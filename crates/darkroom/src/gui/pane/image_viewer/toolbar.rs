@@ -4,12 +4,12 @@
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
 
-use lens::DisplayStretch;
+use lens::{Choice, DisplayStretch};
 use palantir::{
     Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, Ui, VAlign,
     WidgetId,
 };
-use scenarium::{Binding, ConstValue, InputPort};
+use scenarium::{Binding, InputPort};
 
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -87,10 +87,9 @@ impl Controls<'_> {
             .show_icon(ui, self.theme, Icon::Stretch)
         {
             let port = InputPort::new(display.node.node_id, preview_sink::DISPLAY_PORT);
-            let name = ConstValue::Enum(to.name().to_owned());
             out.push_graph(
                 display.node.graph,
-                GraphIntent::set_input(port, Binding::Const(name)),
+                GraphIntent::set_input(port, Binding::Const(to.to_const())),
             );
         }
     }

@@ -67,6 +67,7 @@ use std::collections::btree_map::Entry;
 use std::mem;
 use std::slice;
 
+use common::IntrospectEnum;
 use lens::DisplayStretch;
 use palantir::{DockDrop, DockOperation, DockState, SplitHalf, SplitSide, SplitSize, TabGroup};
 use scenarium::{
@@ -538,7 +539,7 @@ impl Document {
         match self.graphs.graph(graph).wiring().binding(port) {
             Some(Binding::Const(value)) => value
                 .as_enum()
-                .and_then(|name| name.parse().ok())
+                .and_then(DisplayStretch::from_variant)
                 .expect("the const gate holds Display to a stretch's name"),
             Some(Binding::Wire(_)) => unreachable!("Display is const-only"),
             None => DisplayStretch::default(),

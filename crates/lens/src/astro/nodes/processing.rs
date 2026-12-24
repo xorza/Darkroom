@@ -57,7 +57,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             NodeSpec {
                 id: SCNR_FUNC_ID,
                 name: "SCNR",
-                description: "Removes the residual green cast (SCNR).",
+                description: "Removes the residual green cast (SCNR) of a stretched image.",
             },
             "Protection",
             Scnr::apply,
@@ -80,7 +80,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         NodeSpec {
             id: HDR_COMPRESSION_FUNC_ID,
             name: "HDR Compression",
-            description: "Compresses large-scale dynamic range (multiscale HDR).",
+            description: "Compresses the large-scale dynamic range of a stretched image (multiscale HDR).",
         },
         Hdr::apply,
     );
@@ -90,7 +90,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         NodeSpec {
             id: LOCAL_CONTRAST_FUNC_ID,
             name: "Local Contrast",
-            description: "Local contrast enhancement (CLAHE).",
+            description: "Enhances the local contrast of a stretched image (CLAHE).",
         },
         LocalContrast::apply,
     );

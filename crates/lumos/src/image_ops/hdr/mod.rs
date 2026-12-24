@@ -36,9 +36,18 @@ pub struct Hdr {
     /// Number of wavelet scales. Structures coarser than ~`2^scales` px live in the residual and
     /// get compressed. *More* scales → only the very largest structures compress. Clamped to what
     /// the image size supports.
+    #[config(
+        help = "Wavelet scales kept as detail. With more of them, only larger structures are compressed.",
+        min = 1
+    )]
     pub scales: usize,
     /// Compression strength in `[0, 1]`: `0` = no-op, `1` = large-scale brightness flattened to
     /// its geometric mean.
+    #[config(
+        help = "How far the brightness of large structures is evened out: 0 leaves the image as it is, 1 makes it flat.",
+        min = 0.0,
+        max = 1.0
+    )]
     pub amount: f32,
 }
 

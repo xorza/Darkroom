@@ -106,7 +106,9 @@ fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>
                 Ok(())
             }),
         )
-        .description("Removes stars with a StarNet ONNX model (starless + stars).")
+        .description(
+            "Splits a stretched image into starless and stars with a StarNet ONNX model.",
+        )
         .category("Astro")
         .pure()
         .input(1, Image::input("Image"))

@@ -5,9 +5,10 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use imaginarium::{Channels, ColorFormat};
+use lens::Choice;
 use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
 use palantir::{Harness, OffscreenHost, PointerButton};
-use scenarium::{Binding, ConstValue, GraphId, InputPort, NodeId};
+use scenarium::{Binding, GraphId, InputPort, NodeId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_sink;
@@ -578,9 +579,6 @@ fn the_stretch_toggle_sets_the_previews_display() {
             *input,
             InputPort::new(node.node_id(), preview_sink::DISPLAY_PORT)
         );
-        assert_eq!(
-            *binding,
-            Some(Binding::Const(ConstValue::Enum(to.name().to_owned())))
-        );
+        assert_eq!(*binding, Some(Binding::Const(to.to_const())));
     }
 }

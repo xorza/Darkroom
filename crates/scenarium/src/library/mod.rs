@@ -221,7 +221,7 @@ impl Library {
                 .enum_type(id)?
                 .variants()
                 .first()
-                .map(|first| ConstValue::Enum(first.clone())),
+                .map(|first| ConstValue::Enum(first.name.clone())),
             DataType::Any => Some(ConstValue::String(String::new())),
             data_type => data_type.default_value(),
         }

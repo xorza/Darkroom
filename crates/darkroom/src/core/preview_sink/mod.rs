@@ -11,10 +11,10 @@ use std::collections::HashMap;
 use std::mem;
 use std::sync::{Arc, Mutex};
 
-use lens::{DISPLAY_STRETCH_DATA_TYPE, DISPLAY_STRETCH_TYPE_ID, DisplayStretch};
+use lens::{Choice, DisplayStretch};
 use scenarium::{
-    ConstValue, DataType, DynamicValue, EnumType, Func, FuncId, InputDecl, Invocation, Library,
-    LibraryBuilder, PortId, ProgramId, async_lambda,
+    DataType, DynamicValue, Func, FuncId, InputDecl, Invocation, Library, LibraryBuilder, PortId,
+    ProgramId, async_lambda,
 };
 
 /// Stable `FuncId` for the preview node. Persisted in documents, so it must never change.
@@ -53,13 +53,7 @@ pub(crate) const DISPLAY_PORT: PortId = PortId::new(2);
 /// Register the preview func, bound to `sink`, and the enum type its Display port takes.
 pub(crate) fn register(library: &mut LibraryBuilder, sink: Arc<PreviewSink>) {
     library.add(func(sink));
-    library.add_enum(
-        DISPLAY_STRETCH_TYPE_ID,
-        EnumType::new(
-            "Display Stretch",
-            DisplayStretch::ALL.map(DisplayStretch::name),
-        ),
-    );
+    DisplayStretch::register(library);
 }
 
 /// The preview func, bound to the sink its lambda publishes into.
@@ -96,11 +90,9 @@ pub(crate) fn func(sink: Arc<PreviewSink>) -> Func {
     // a run computes.
     .input(
         DISPLAY_PORT.get(),
-        InputDecl::optional("Display", DISPLAY_STRETCH_DATA_TYPE)
+        InputDecl::optional("Display", DisplayStretch::DATA_TYPE)
             .const_only()
-            .default(ConstValue::Enum(
-                DisplayStretch::default().name().to_owned(),
-            ))
+            .default(DisplayStretch::default_const())
             .description(
                 "How the picture maps an image to the screen: Linear as it is, Auto through \
                  a screen stretch. The image itself stays as it is.",

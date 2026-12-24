@@ -339,6 +339,69 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     h.frame(&mut record);
 }
 
+/// An enum's dropdown reads its variants' labels, and a pick writes the variant's name.
+#[test]
+fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
+    use scenarium::{EnumId, EnumType, LibraryBuilder};
+
+    let theme = Theme::new(ColorScheme::Dark);
+    let protection = EnumId::from_u128(1);
+    let mut library = LibraryBuilder::default();
+    library.add_enum(
+        protection,
+        EnumType::new(
+            "Protection",
+            [
+                ("average_neutral", "Average Neutral"),
+                ("maximum_mask", "Maximum Mask"),
+            ],
+        ),
+    );
+    let library = library.build();
+    let id = WidgetId::from_hash("const_editor::enum");
+    let value = ConstValue::Enum("maximum_mask".to_owned());
+    let mut picked = Vec::new();
+    let mut h = Harness::builder(UVec2::new(300, 200)).mono().build();
+    let mut record = |ui: &mut Ui| {
+        let editor = ConstEditor {
+            field: Field {
+                theme: &theme.const_editor.rest,
+                id,
+            },
+            library: &library,
+            value: &value,
+            data_type: DataType::Enum(protection),
+            domain: &ValueDomain::Any,
+        };
+        // At its own height, so the list has room below it.
+        Panel::vstack().id_salt("column").show(ui, |ui| {
+            picked.extend(editor.show(ui));
+        });
+    };
+    h.frame(&mut record);
+    h.click(id);
+    h.frame(&mut record);
+    let shown = |h: &Harness, text: &str| h.widgets(Some(text)).len();
+    assert_eq!(
+        shown(&h, "Maximum Mask"),
+        2,
+        "on the button and in the list"
+    );
+    assert_eq!(shown(&h, "average_neutral"), 0);
+    let row = h.widgets(Some("Average Neutral"));
+    let [row] = row.as_slice() else {
+        panic!("one row reads Average Neutral: {row:?}");
+    };
+    h.click(row.id);
+    h.frame(&mut record);
+    assert_eq!(
+        picked,
+        [ConstEdit::Set(ConstValue::Enum(
+            "average_neutral".to_owned()
+        ))]
+    );
+}
+
 /// Every editor in a column takes the column's width so the boxes line up on both edges: a picker
 /// wider than the floor widens the column, and every other editor fills it; with only narrow values
 /// the column is the floor, `ConstEditorTheme::width`.

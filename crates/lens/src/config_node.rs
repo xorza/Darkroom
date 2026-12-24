@@ -6,15 +6,16 @@ use std::marker::PhantomData;
 use std::mem;
 use std::sync::Arc;
 
-use common::{FieldKind, FieldValue, Introspect};
+use common::{FieldKind, FieldSpan, FieldValue, Introspect};
 use scenarium::Invocation;
 use scenarium::InvokeError;
 use scenarium::async_lambda;
 use scenarium::{
     ConstValue, CustomType, CustomTypeId, CustomValue, DataType, DynamicValue, LibraryBuilder,
 };
-use scenarium::{EnumId, EnumType, FuncBuilder, InputDecl, OutputDecl};
+use scenarium::{EnumId, FloatSpan, FuncBuilder, InputDecl, IntSpan, OutputDecl};
 
+use crate::choice;
 use crate::node_spec::NodeSpec;
 
 /// A config type's wire type id, parsed once at compile time from its `TYPE_ID`.
@@ -101,8 +102,8 @@ impl<T: Introspect> FieldInputs<T> {
     }
 }
 
-/// `builder` with one input per field of `T`, in declaration order, each starting at the field's
-/// default. Read once, as a func is declared, so the fields are read again rather than kept.
+/// `builder` with one input per field of `T`, in declaration order, each with the field's help and
+/// span, starting at its default. Read once, as a func is declared, so the fields are read again rather than kept.
 pub(crate) fn declare_fields<T: Introspect>(builder: FuncBuilder) -> FuncBuilder {
     T::fields().into_iter().fold(builder, |builder, field| {
         let data_type = data_type(&field.kind);
@@ -111,11 +112,28 @@ pub(crate) fn declare_fields<T: Introspect>(builder: FuncBuilder) -> FuncBuilder
         } else {
             InputDecl::optional(field.label, data_type)
         };
-        builder.input(
-            field_number(field.name),
-            input.default(const_value(&field.default)),
-        )
+        let input = input
+            .description(field.help)
+            .default(const_value(&field.default));
+        builder.input(field_number(field.name), spanned(input, field.span))
     })
+}
+
+/// `input` held to `span`, where its field states one.
+fn spanned(input: InputDecl, span: Option<FieldSpan>) -> InputDecl {
+    match span {
+        None => input,
+        Some(FieldSpan::Int { min, max: None }) => input.int_span(IntSpan::at_least(min)),
+        Some(FieldSpan::Int {
+            min,
+            max: Some(max),
+        }) => input.int_span(IntSpan::between(min, max)),
+        Some(FieldSpan::Float { min, max: None }) => input.float_span(FloatSpan::at_least(min)),
+        Some(FieldSpan::Float {
+            min,
+            max: Some(max),
+        }) => input.float_span(FloatSpan::between(min, max)),
+    }
 }
 
 /// Hash the Rust field name so adding or moving a field preserves other bindings without
@@ -154,9 +172,12 @@ fn register_field_enum(library: &mut LibraryBuilder, kind: &FieldKind) {
             type_id,
             display_name,
             variants,
+            labels,
         } => {
-            let id = EnumId::literal(type_id);
-            library.add_enum(id, EnumType::new(*display_name, variants.iter().copied()));
+            library.add_enum(
+                EnumId::literal(type_id),
+                choice::enum_type(display_name, variants, labels),
+            );
         }
         FieldKind::Option(inner) => register_field_enum(library, inner),
         _ => {}
@@ -200,7 +221,7 @@ fn field_value(kind: &FieldKind, value: DynamicValue) -> FieldValue {
 #[cfg(test)]
 mod tests {
     use common::{FieldKind, FieldValue, FloatKind, IntegerKind, IntegerValue};
-    use scenarium::{ConstValue, DataType, DynamicValue, EnumId, LibraryBuilder};
+    use scenarium::{ConstValue, DataType, DynamicValue, EnumId, EnumVariant, LibraryBuilder};
 
     use crate::config_node::{data_type, field_number, field_value, register_field_enum};
 
@@ -220,6 +241,7 @@ mod tests {
             type_id: TYPE_ID,
             display_name: "Mode",
             variants: &["a", "b"],
+            labels: &["A", "Label B"],
         };
         let expected_id = EnumId::literal(TYPE_ID);
         assert_eq!(data_type(&kind), DataType::Enum(expected_id));
@@ -227,6 +249,7 @@ mod tests {
             type_id: TYPE_ID,
             display_name: "Renamed Mode",
             variants: &["a", "b"],
+            labels: &["A", "Label B"],
         };
         assert_eq!(data_type(&renamed), DataType::Enum(expected_id));
 
@@ -236,7 +259,10 @@ mod tests {
         let library = builder.build();
         let entry = library.enum_type(expected_id).unwrap();
         assert_eq!(entry.name(), "Mode");
-        assert_eq!(entry.variants(), ["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            entry.variants(),
+            [("a", "A"), ("b", "Label B")].map(EnumVariant::from)
+        );
     }
 
     #[test]
@@ -247,11 +273,13 @@ mod tests {
             type_id: TYPE_ID,
             display_name: "Mode",
             variants: &["a"],
+            labels: &["A"],
         };
         let conflicting = FieldKind::Enum {
             type_id: TYPE_ID,
             display_name: "Mode",
             variants: &["b"],
+            labels: &["B"],
         };
         let mut library = LibraryBuilder::default();
         register_field_enum(&mut library, &first);

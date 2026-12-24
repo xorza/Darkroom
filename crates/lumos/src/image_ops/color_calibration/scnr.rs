@@ -24,10 +24,19 @@ use crate::image_ops::error::OpError;
 #[derive(Debug, Clone, Copy, Introspect)]
 #[config(type_id = "cb80e688-a5ed-42fd-9087-6a9639a8b056", name = "SCNR")]
 pub struct Scnr {
+    #[config(
+        help = "How much green a pixel may keep: Neutral caps it by red and blue, Mask dims it where red and blue are faint."
+    )]
     pub protection: ScnrProtection,
     /// The blend toward the protection's full-strength green, in `[0, 1]`.
+    #[config(
+        help = "Share of the green cast removed: 0 leaves the image as it is, 1 removes all of it.",
+        min = 0.0,
+        max = 1.0
+    )]
     pub strength: f32,
     /// Scale a corrected pixel to the Rec. 709 luma it had, holding its hue at white.
+    #[config(help = "Brightens each corrected pixel back to the lightness it had.")]
     pub preserve_lightness: bool,
 }
 

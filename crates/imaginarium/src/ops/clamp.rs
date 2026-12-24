@@ -1,32 +1,27 @@
 //! [`Clamp`]: which ends of the nominal range an op holds an `f32` result to.
 
-use std::str::FromStr;
+use common::IntrospectEnum;
 
 /// Clamp to selected ends of `[0, max]`. Integer stores always saturate. Float stores preserve the
 /// result.
 ///
 /// Like Nuke's Grade, [`Self::DEFAULT`] uses [`Self::Black`] so negative backgrounds cannot darken
 /// a later Add and linear highlights survive above white.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `type_id` is this enum's identity to an introspecting consumer, which stores it, so it is
+/// fixed for the life of the type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
+#[config(type_id = "3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")]
 #[repr(u8)]
 pub enum Clamp {
     None,
     Black,
+    #[config(label = "Black and White")]
     BlackAndWhite,
 }
 
 impl Clamp {
     pub const DEFAULT: Self = Self::Black;
-
-    pub const ALL: [Self; 3] = [Self::None, Self::Black, Self::BlackAndWhite];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::None => "None",
-            Self::Black => "Black",
-            Self::BlackAndWhite => "Black and White",
-        }
-    }
 
     /// The least result kept: black, or `−∞` where the clamp holds no black.
     pub(crate) const fn low(self) -> f32 {
@@ -62,21 +57,6 @@ impl Default for Clamp {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("no clamp has this name")]
-pub struct UnknownClamp;
-
-impl FromStr for Clamp {
-    type Err = UnknownClamp;
-
-    fn from_str(name: &str) -> Result<Self, UnknownClamp> {
-        Self::ALL
-            .into_iter()
-            .find(|clamp| clamp.name() == name)
-            .ok_or(UnknownClamp)
-    }
-}
-
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     /// `value` held to `[low, high]` by compare-selects, `low > v ? low : v` then
@@ -90,18 +70,16 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use crate::ops::clamp::{Clamp, UnknownClamp};
+    use common::IntrospectEnum;
 
-    /// Each name parses back to its clamp; any other, a changed case included, is refused.
+    use crate::ops::clamp::Clamp;
+
+    /// The names are what a saved graph holds, so a renamed variant is a format change.
     #[test]
-    fn each_name_parses_back_to_its_clamp() {
-        assert_eq!(
-            Clamp::ALL.map(Clamp::name),
-            ["None", "Black", "Black and White"]
-        );
-        for clamp in Clamp::ALL {
-            assert_eq!(clamp.name().parse(), Ok(clamp));
-        }
-        assert_eq!("black".parse::<Clamp>(), Err(UnknownClamp));
+    fn each_clamp_keeps_its_stored_name_and_label() {
+        assert_eq!(Clamp::VARIANTS, ["none", "black", "black_and_white"]);
+        assert_eq!(Clamp::LABELS, ["None", "Black", "Black and White"]);
+        assert_eq!(Clamp::DISPLAY_NAME, "Clamp");
+        assert_eq!(Clamp::default(), Clamp::Black);
     }
 }

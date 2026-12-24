@@ -20,11 +20,24 @@ const BIN_COUNT: usize = 256;
 #[config(type_id = "eb0062ca-cef9-4fef-a52b-cf3e8e0fce3c")]
 pub struct LocalContrast {
     /// Tile grid count per axis. Fewer/larger tiles = broader structure; ~8 is typical.
+    #[config(
+        help = "Tiles along each side of the image. Fewer, larger tiles bring out broader structure.",
+        min = 1
+    )]
     pub tiles: usize,
     /// Histogram clip limit (`≥ 1`): the per-level amplification cap. `1` ≈ no enhancement; 2–4
     /// typical.
+    #[config(
+        help = "The most the contrast is raised at one level: 1 is hardly any, 2 to 4 usual.",
+        min = 1.0
+    )]
     pub clip_limit: f32,
     /// Blend with the original in `[0, 1]`: `1` = full CLAHE, `0` = identity.
+    #[config(
+        help = "Share of the enhanced image over the original: 0 keeps the original, 1 is the full effect.",
+        min = 0.0,
+        max = 1.0
+    )]
     pub strength: f32,
 }
 

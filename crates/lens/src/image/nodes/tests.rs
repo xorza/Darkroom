@@ -40,7 +40,7 @@ fn enum_defaults_are_exact() {
     assert_eq!(blend.inputs()[2].name, "Mode");
     assert_eq!(
         blend.inputs()[2].default_value,
-        Some(ConstValue::Enum("Normal".to_string())),
+        Some(ConstValue::Enum("normal".to_string())),
     );
 
     for (name, idx) in [("Brightness / Contrast", 3), ("Blend", 4)] {
@@ -48,7 +48,7 @@ fn enum_defaults_are_exact() {
         assert_eq!(func.inputs()[idx].name, "Clamp", "{name}");
         assert_eq!(
             func.inputs()[idx].default_value,
-            Some(ConstValue::Enum("Black".to_string())),
+            Some(ConstValue::Enum("black".to_string())),
             "{name}"
         );
     }
@@ -202,9 +202,9 @@ async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
         let inputs = [
             source,
             destination,
-            ConstValue::Enum("Normal".to_owned()).into(),
+            ConstValue::Enum("normal".to_owned()).into(),
             ConstValue::Float(alpha).into(),
-            ConstValue::Enum("Black".to_owned()).into(),
+            ConstValue::Enum("black".to_owned()).into(),
         ];
         let blend = library.by_name("Blend").unwrap();
         async move { FuncInvoker::default().call(blend, inputs).await }
@@ -246,7 +246,7 @@ async fn an_image_op_reads_each_input_in_its_place() {
     for (node, inputs, want) in [
         (
             "Brightness / Contrast",
-            vec![image(0.25), float(0.125), float(2.0), pick("Black")],
+            vec![image(0.25), float(0.125), float(2.0), pick("black")],
             0.125,
         ),
         (
@@ -254,9 +254,9 @@ async fn an_image_op_reads_each_input_in_its_place() {
             vec![
                 image(0.75),
                 image(0.25),
-                pick("Normal"),
+                pick("normal"),
                 float(0.25),
-                pick("Black"),
+                pick("black"),
             ],
             0.375,
         ),
@@ -265,9 +265,9 @@ async fn an_image_op_reads_each_input_in_its_place() {
             vec![
                 image(0.25),
                 image(0.75),
-                pick("Subtract"),
+                pick("subtract"),
                 float(1.0),
-                pick("Black"),
+                pick("black"),
             ],
             0.5,
         ),
@@ -310,9 +310,9 @@ async fn blend_leaves_a_destination_held_elsewhere() {
                 [
                     image(0.25),
                     destination,
-                    ConstValue::Enum("Normal".to_owned()).into(),
+                    ConstValue::Enum("normal".to_owned()).into(),
                     ConstValue::Float(0.25).into(),
-                    ConstValue::Enum("Black".to_owned()).into(),
+                    ConstValue::Enum("black".to_owned()).into(),
                 ],
             )
             .await

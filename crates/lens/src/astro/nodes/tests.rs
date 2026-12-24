@@ -12,7 +12,8 @@ use lumos::{
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
-    ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library, LogLevel, OutputDemand,
+    ConstValue, DataType, DynamicValue, EnumVariant, FileMode, FuncBehavior, Library, LogLevel,
+    OutputDemand,
 };
 
 use crate::astro::config::preset::Preset;
@@ -231,6 +232,83 @@ fn a_few_knobs_are_the_nodes_own_inputs() {
         Some(ConstValue::Float(f64::from(
             LocalContrast::default().strength
         )))
+    );
+}
+
+/// Each input a config's field makes says what it does, and a number with ends holds a constant to
+/// them; an enum's variants show their labels.
+#[test]
+fn a_configs_inputs_carry_its_help_spans_and_labels() {
+    let lib = library(&MlModelPaths::default());
+    let nodes: Vec<_> = lib
+        .iter()
+        .filter(|func| func.name().starts_with("Build ") && func.name().ends_with(" Config"))
+        .chain(
+            [
+                "Denoise",
+                "HDR Compression",
+                "Local Contrast",
+                "Color Balance",
+            ]
+            .map(|name| lib.by_name(name).unwrap()),
+        )
+        .collect();
+    assert_eq!(nodes.len(), 10);
+    for func in nodes {
+        for input in func.inputs() {
+            assert!(
+                input
+                    .description
+                    .as_ref()
+                    .is_some_and(|help| !help.is_empty()),
+                "{} {}",
+                func.name(),
+                input.name
+            );
+        }
+    }
+
+    let input = |node: &str, name: &str| {
+        let inputs = lib.by_name(node).unwrap().inputs();
+        inputs.iter().find(|input| input.name == name).unwrap()
+    };
+    let admits = |node: &str, name: &str, value: ConstValue| {
+        let mut input = input(node, name).clone();
+        input.default_value = Some(value);
+        lib.admits_default(&input)
+    };
+    for (strength, admitted) in [(0.0, true), (1.0, true), (1.5, false), (-0.1, false)] {
+        assert_eq!(
+            admits("Denoise", "Strength", ConstValue::Float(strength)),
+            admitted,
+            "{strength}"
+        );
+    }
+    for (degree, admitted) in [(0, false), (1, true), (4, true), (5, false)] {
+        assert_eq!(
+            admits("Build Background Config", "Degree", ConstValue::Int(degree)),
+            admitted,
+            "{degree}"
+        );
+    }
+    assert!(!admits(
+        "Build Background Config",
+        "Iterations",
+        ConstValue::Int(-1)
+    ));
+
+    let DataType::Enum(protection) = input("Build SCNR Config", "Protection").data_type else {
+        panic!("a protection is an enum");
+    };
+    assert_eq!(
+        lib.enum_type(protection).unwrap().variants(),
+        [
+            ("average_neutral", "Average Neutral"),
+            ("additive_mask", "Additive Mask"),
+            ("maximum_neutral", "Maximum Neutral"),
+            ("maximum_mask", "Maximum Mask"),
+        ]
+        .map(EnumVariant::from)
     );
 }
 

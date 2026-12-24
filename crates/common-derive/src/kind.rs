@@ -52,6 +52,16 @@ impl Kind {
         matches!(self, Self::Required(_))
     }
 
+    /// The `FieldSpan` case the ends of this field are of, for a number.
+    pub(super) fn span_case(&self) -> Option<TokenStream2> {
+        let (Self::Required(scalar) | Self::Optional(scalar)) = self;
+        match scalar {
+            Scalar::Int(_) => Some(quote!(Int)),
+            Scalar::Float(_) => Some(quote!(Float)),
+            Scalar::Bool | Scalar::Str | Scalar::Enum(_) => None,
+        }
+    }
+
     pub(super) fn tokens(&self) -> TokenStream2 {
         match self {
             Self::Required(scalar) => scalar.tokens(),
@@ -121,6 +131,7 @@ impl Scalar {
                         type_id: <#ty as ::common::IntrospectEnum>::TYPE_ID,
                         display_name: <#ty as ::common::IntrospectEnum>::DISPLAY_NAME,
                         variants: <#ty as ::common::IntrospectEnum>::VARIANTS,
+                        labels: <#ty as ::common::IntrospectEnum>::LABELS,
                     }
                 }
             }

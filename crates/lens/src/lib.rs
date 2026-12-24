@@ -17,11 +17,9 @@ mod random;
 
 // Published surface: only what darkroom consumes.
 pub use astro::nodes::{MlModelPaths, astro_library};
+pub use choice::Choice;
 pub use fs_watch::fs_watch_library;
-pub use image::display_stretch::{
-    DISPLAY_STRETCH_DATA_TYPE, DISPLAY_STRETCH_TYPE_ID, DisplayStretch, DisplayStretchError,
-    UnknownDisplayStretch,
-};
+pub use image::display_stretch::{DisplayStretch, DisplayStretchError};
 pub use image::nodes::image_library;
 pub use image::{IMAGE_TYPE_ID, Image};
 pub use random::random_library;

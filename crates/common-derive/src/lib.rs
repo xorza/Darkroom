@@ -10,22 +10,26 @@
 //! Field types map to a `common::FieldKind`: integers → `Int`, floats → `Float`, `bool` → `Bool`,
 //! `String` → `Str`, `Option<T>` → `T` but not required, anything else → an enum (the type must
 //! impl `common::IntrospectEnum`). `#[config(label = "…")]` on a field or an enum variant
-//! overrides the auto label, the name title-cased. A type's display name is its own name in words
+//! overrides the auto label, the name title-cased. A field states what a person reads of it,
+//! `#[config(help = "…")]`, and a number the closed ends it lies between, `min = …, max = …`, the
+//! `max` left out where nothing bounds it. A type's display name is its own name in words
 //! (`BlendMode` → `Blend Mode`), which `name` overrides on either derive. The enum derive requires
 //! a stable `#[config(type_id = "…")]` UUID and owns the variant strings itself, with no
 //! `Display`/`FromStr` and no derive crate beyond this one, so any crate that depends on `common`
 //! can describe its own config types.
 
+mod field_config;
 mod json_schema;
 mod kind;
 mod type_identity;
 mod words;
 
 use proc_macro::TokenStream;
-use proc_macro2::{Span, TokenStream as TokenStream2};
+use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Field, Fields, Ident, LitStr, parse_macro_input};
+use syn::{Attribute, Data, DeriveInput, Fields, Ident, LitStr, parse_macro_input};
 
+use crate::field_config::FieldConfig;
 use crate::kind::Kind;
 use crate::type_identity::{Derive, TypeIdentity};
 
@@ -58,9 +62,9 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let mut builders = Vec::new();
     for (idx, field) in named.named.iter().enumerate() {
         let fname = field.ident.as_ref().expect("named field");
-        let label = field_label(field)?;
         let kind = Kind::of(&field.ty)?;
-        descs.push(desc(fname, &label, &kind));
+        let config = FieldConfig::parse(field, &kind)?;
+        descs.push(desc(fname, &config, &kind));
         builders.push(builder(idx, fname, &kind));
     }
 
@@ -126,7 +130,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<TokenStream> {
             ));
         }
         let name = words::snake_case(&variant.ident.to_string());
-        let label = config_label(&variant.attrs)?.unwrap_or_else(|| prettify(&name));
+        let label = variant_label(&variant.attrs)?.unwrap_or_else(|| prettify(&name));
         variants.push(&variant.ident);
         names.push(LitStr::new(&name, variant.ident.span()));
         labels.push(LitStr::new(&label, variant.ident.span()));
@@ -136,6 +140,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<TokenStream> {
         impl ::common::IntrospectEnum for #ident {
             const TYPE_ID: &'static str = #type_id;
             const DISPLAY_NAME: &'static str = #display_name;
+            const ALL: &'static [Self] = &[ #(Self::#variants),* ];
             const VARIANTS: &'static [&'static str] = &[ #(#names),* ];
             const LABELS: &'static [&'static str] = &[ #(#labels),* ];
 
@@ -156,8 +161,8 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<TokenStream> {
     .into())
 }
 
-/// The `#[config(label = "…")]` among a field's or a variant's attributes, if it has one.
-fn config_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
+/// The `#[config(label = "…")]` among a variant's attributes, if it has one.
+fn variant_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     let mut label = None;
     for attr in attrs {
         if !attr.path().is_ident("config") {
@@ -177,11 +182,21 @@ fn config_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
     Ok(label)
 }
 
-/// A `FieldDesc { name, label, kind, default, required }`; `d`, the `Default` instance, is in
-/// scope at the call site.
-fn desc(fname: &Ident, label: &str, kind: &Kind) -> TokenStream2 {
-    let name = LitStr::new(&fname.to_string(), Span::call_site());
-    let label = LitStr::new(label, Span::call_site());
+/// The field's `FieldDesc`; `d`, the `Default` instance, is in scope at the call site.
+fn desc(fname: &Ident, config: &FieldConfig, kind: &Kind) -> TokenStream2 {
+    let name = fname.to_string();
+    let label = config
+        .label
+        .as_ref()
+        .map_or_else(|| prettify(&name), LitStr::value);
+    let help = &config.help;
+    let span = config.span.as_ref().map_or_else(
+        || quote!(::core::option::Option::None),
+        |span| {
+            let span = span.tokens();
+            quote!(::core::option::Option::Some(#span))
+        },
+    );
     let required = kind.is_required();
     let field_kind = kind.tokens();
     let default = kind.default_value(fname);
@@ -189,7 +204,9 @@ fn desc(fname: &Ident, label: &str, kind: &Kind) -> TokenStream2 {
         ::common::FieldDesc {
             name: #name,
             label: #label,
+            help: #help,
             kind: #field_kind,
+            span: #span,
             default: #default,
             required: #required,
         }
@@ -199,11 +216,6 @@ fn desc(fname: &Ident, label: &str, kind: &Kind) -> TokenStream2 {
 fn builder(idx: usize, fname: &Ident, kind: &Kind) -> TokenStream2 {
     let read = kind.read(idx, fname);
     quote!(#fname: #read)
-}
-
-fn field_label(field: &Field) -> syn::Result<String> {
-    Ok(config_label(&field.attrs)?
-        .unwrap_or_else(|| prettify(&field.ident.as_ref().expect("named field").to_string())))
 }
 
 fn prettify(name: &str) -> String {
@@ -222,11 +234,11 @@ fn prettify(name: &str) -> String {
 mod tests {
     use syn::{DeriveInput, parse_quote};
 
-    use crate::{config_label, prettify};
+    use crate::{prettify, variant_label};
 
     /// A variant names its label once, with `label` and nothing else.
     #[test]
-    fn config_label_reads_one_label() {
+    fn variant_label_reads_one_label() {
         let variant = |input: DeriveInput| match input.data {
             syn::Data::Enum(data) => data.variants.into_iter().next().unwrap(),
             _ => unreachable!("the fixtures are enums"),
@@ -234,11 +246,11 @@ mod tests {
         let labelled =
             variant(parse_quote! { enum Mode { #[config(label = "Auto STF")] AutoStf } });
         assert_eq!(
-            config_label(&labelled.attrs).unwrap().as_deref(),
+            variant_label(&labelled.attrs).unwrap().as_deref(),
             Some("Auto STF")
         );
         let plain = variant(parse_quote! { enum Mode { AutoStf } });
-        assert_eq!(config_label(&plain.attrs).unwrap(), None);
+        assert_eq!(variant_label(&plain.attrs).unwrap(), None);
         for (input, message) in [
             (
                 parse_quote! { enum Mode { #[config(name = "x")] A } },
@@ -249,7 +261,7 @@ mod tests {
                 "duplicate `label`",
             ),
         ] {
-            let error = config_label(&variant(input).attrs).unwrap_err();
+            let error = variant_label(&variant(input).attrs).unwrap_err();
             assert_eq!(error.to_string(), message);
         }
     }

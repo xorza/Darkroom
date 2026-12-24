@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use criterion::{BenchmarkId, Criterion};
 
-use common::USize2;
 use common::bench::{self, Kind, Scale};
+use common::{IntrospectEnum, USize2};
 
 use crate::bench::fixture::{self, Backend, Backends, Variant};
 use crate::bench::scene::{self, FRAME};
@@ -36,7 +36,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
         let bytes = FRAME.width * format.byte_len();
         group.throughput(fixture::throughput(FRAME.width, 2 * format.byte_len()));
         let kernel = BlendKernel::of(format);
-        for mode in BlendMode::ALL {
+        for &mode in BlendMode::ALL {
             let params = Blend::new(mode, ALPHA);
             for variant in Variant::all(Some(kernel)) {
                 let input = format!(

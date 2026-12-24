@@ -80,13 +80,28 @@ pub struct Denoise {
     /// Number of wavelet scales `J`; scale `j` targets structure ~`2^j` px wide. More scales reach
     /// larger mottle at the cost of touching real extended signal. Clamped to what the image size
     /// supports.
+    #[config(
+        help = "Wavelet scales cleaned, each twice as wide as the one before. More of them reach larger mottle and touch faint broad signal.",
+        min = 1
+    )]
     pub scales: usize,
     /// Threshold in units of each scale's noise σ. Under [`Threshold::Hard`], `k = 3` keeps only
     /// coefficients with a <0.27% chance of being pure noise; higher `k` smooths more aggressively.
+    #[config(
+        help = "How many sigmas of noise a detail must exceed to be kept, above 0. A higher one smooths more."
+    )]
     pub k: f32,
+    #[config(
+        help = "Hard keeps a detail over the threshold whole, Soft lowers each by it, Bivariate weighs a detail by its surroundings."
+    )]
     pub threshold: Threshold,
     /// Blend of the denoised result with the original, in `[0, 1]`: `1` = full denoise, `0` =
     /// no-op. Applied as a fraction of the removed noise, so it's a single global strength dial.
+    #[config(
+        help = "Share of the noise removed: 0 leaves the image as it is, 1 removes all that was found.",
+        min = 0.0,
+        max = 1.0
+    )]
     pub strength: f32,
 }
 

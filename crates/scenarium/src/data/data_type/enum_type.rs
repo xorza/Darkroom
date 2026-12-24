@@ -5,33 +5,77 @@ use common::Id;
 /// The id of an enum a [`DataType::Enum`](crate::DataType::Enum) names.
 pub type EnumId = Id<EnumType>;
 
-/// An enum a library registers: what the editor shows, and the variant names a literal of it
-/// may hold.
+/// An enum a library registers: the name and labels the editor shows, and the variant names a
+/// literal of it may hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumType {
     name: String,
-    variants: Vec<String>,
+    variants: Vec<EnumVariant>,
+}
+
+/// One variant of an [`EnumType`]. The label sits here and not on a port, as every port of the
+/// enum shows the same one and a document that exposes a port would keep it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumVariant {
+    /// What a literal, and so a file, holds.
+    pub name: String,
+    /// What the editor shows.
+    pub label: String,
+}
+
+/// A variant labelled by its name.
+impl From<&str> for EnumVariant {
+    fn from(name: &str) -> Self {
+        Self::from((name, name))
+    }
+}
+
+/// A variant labelled by its name.
+impl From<String> for EnumVariant {
+    fn from(name: String) -> Self {
+        Self {
+            label: name.clone(),
+            name,
+        }
+    }
+}
+
+/// `(name, label)`.
+impl From<(&str, &str)> for EnumVariant {
+    fn from((name, label): (&str, &str)) -> Self {
+        Self {
+            name: name.to_owned(),
+            label: label.to_owned(),
+        }
+    }
 }
 
 impl EnumType {
     /// An enum named `name` of the variants `variants`, in order.
     ///
     /// # Panics
-    /// On an empty or a repeated variant, as [`FileKind::new`](crate::FileKind::new) on an
-    /// extension: a literal names a variant by its name alone.
+    /// On an empty or a repeated name or label, as [`FileKind::new`](crate::FileKind::new) on an
+    /// extension: a literal names a variant by its name alone, and a person picks one by its label.
     pub fn new(
         name: impl Into<String>,
-        variants: impl IntoIterator<Item = impl Into<String>>,
+        variants: impl IntoIterator<Item = impl Into<EnumVariant>>,
     ) -> Self {
         Self::named(name.into(), variants.into_iter().map(Into::into).collect())
     }
 
-    fn named(name: String, variants: Vec<String>) -> Self {
+    fn named(name: String, variants: Vec<EnumVariant>) -> Self {
         for (idx, variant) in variants.iter().enumerate() {
-            assert!(!variant.is_empty(), "an enum variant is not empty");
+            let EnumVariant { name, label } = variant;
+            let before = &variants[..idx];
+            assert!(!name.is_empty(), "an enum variant's name is not empty");
+            assert!(!label.is_empty(), "an enum variant's label is not empty");
             assert!(
-                !variants[..idx].contains(variant),
-                "the enum variant {variant:?} is listed twice"
+                before.iter().all(|other| other.name != *name),
+                "the enum variant {name:?} is listed twice"
+            );
+            assert!(
+                before.iter().all(|other| other.label != *label),
+                "two enum variants are labelled {label:?}"
             );
         }
         Self { name, variants }
@@ -41,12 +85,12 @@ impl EnumType {
         &self.name
     }
 
-    pub fn variants(&self) -> &[String] {
+    pub fn variants(&self) -> &[EnumVariant] {
         &self.variants
     }
 
     pub(crate) fn has_variant(&self, name: &str) -> bool {
-        self.variants.iter().any(|variant| variant == name)
+        self.variants.iter().any(|variant| variant.name == name)
     }
 }
 
@@ -56,12 +100,37 @@ mod tests {
 
     use crate::data::data_type::enum_type::EnumType;
 
-    /// An enum keeps its variants in order; an empty or a repeated one is refused.
+    /// An enum keeps its variants in order, each under its label, a bare name's its own; an empty
+    /// or a repeated name or label is refused.
     #[test]
     fn an_enum_refuses_an_empty_or_a_repeated_variant() {
-        let modes = EnumType::new("Mode", ["Fast", "Exact"]);
-        assert_eq!(modes.variants(), ["Fast", "Exact"]);
-        for variants in [&["Fast", ""][..], &["Fast", "Exact", "Fast"]] {
+        let pairs = |modes: &EnumType| -> Vec<(String, String)> {
+            let variants = modes.variants().iter().cloned();
+            variants.map(|v| (v.name, v.label)).collect()
+        };
+        let pair = |name: &str, label: &str| (name.to_owned(), label.to_owned());
+        assert_eq!(
+            pairs(&EnumType::new("Mode", ["Fast", "Exact"])),
+            [pair("Fast", "Fast"), pair("Exact", "Exact")]
+        );
+        assert_eq!(
+            pairs(&EnumType::new("Mode", ["Fast".to_owned()])),
+            [pair("Fast", "Fast")]
+        );
+        let labelled = EnumType::new("Mode", [("fast", "Fast"), ("exact", "To the Bit")]);
+        assert_eq!(
+            pairs(&labelled),
+            [pair("fast", "Fast"), pair("exact", "To the Bit")]
+        );
+        assert!(labelled.has_variant("exact"));
+        assert!(!labelled.has_variant("To the Bit"), "a label names nothing");
+
+        for variants in [
+            &[("a", "A"), ("", "B")][..],
+            &[("a", "A"), ("b", "")],
+            &[("a", "A"), ("b", "B"), ("a", "C")],
+            &[("a", "A"), ("b", "B"), ("c", "A")],
+        ] {
             assert!(
                 panic::catch_unwind(|| EnumType::new("Mode", variants.iter().copied())).is_err(),
                 "{variants:?}"

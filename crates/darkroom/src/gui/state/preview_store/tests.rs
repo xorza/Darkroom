@@ -3,6 +3,7 @@ use imaginarium::InterleavedImage;
 use super::*;
 use palantir::Harness;
 
+use lens::Choice;
 use scenarium::{Binding, ConstValue, InputPort, Node, NodeId, SpecialNode};
 
 use crate::core::document::internals::DocumentFixture;
@@ -28,7 +29,7 @@ fn document_with_display(node: ProgramId, stretch: DisplayStretch) -> Document {
     let mut document = document_with_preview(node);
     document.graphs.main_mut().set_input_binding(
         InputPort::new(node.node_id(), preview_sink::DISPLAY_PORT),
-        Binding::Const(ConstValue::Enum(stretch.name().to_owned())),
+        Binding::Const(stretch.to_const()),
     );
     document
 }

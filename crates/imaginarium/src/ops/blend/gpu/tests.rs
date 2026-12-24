@@ -1,4 +1,4 @@
-use common::USize2;
+use common::{IntrospectEnum, USize2};
 
 use crate::color::color_format::ColorFormat;
 use crate::gpu::gpu_image::GpuImage;
@@ -33,8 +33,8 @@ fn gpu_matches_cpu() {
         let format = src_cpu.desc().color_format();
         let src = GpuImage::from_image(gpu, &src_cpu).unwrap();
         for (mode, clamp) in BlendMode::ALL
-            .into_iter()
-            .flat_map(|mode| Clamp::ALL.into_iter().map(move |clamp| (mode, clamp)))
+            .iter()
+            .flat_map(|&mode| Clamp::ALL.iter().map(move |&clamp| (mode, clamp)))
         {
             for alpha in [0.0, 0.35, 1.0] {
                 let params = Blend::new(mode, alpha).clamp(clamp);

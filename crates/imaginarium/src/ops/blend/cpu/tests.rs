@@ -1,4 +1,4 @@
-use common::USize2;
+use common::{IntrospectEnum, USize2};
 use simd::{IsaTier, U8_LANES};
 
 use crate::color::color_format::{ColorFormat, SampleType};
@@ -194,8 +194,8 @@ fn every_tier_matches_the_scalar_reference() {
                 }
 
                 for (mode, clamp) in BlendMode::ALL
-                    .into_iter()
-                    .flat_map(|mode| Clamp::ALL.into_iter().map(move |clamp| (mode, clamp)))
+                    .iter()
+                    .flat_map(|&mode| Clamp::ALL.iter().map(move |&clamp| (mode, clamp)))
                 {
                     for alpha in [0.0, 0.35, 1.0, f32::NAN] {
                         let params = Blend::new(mode, alpha).clamp(clamp);
@@ -221,7 +221,7 @@ fn every_tier_matches_the_scalar_reference() {
 /// `−0 · 1 + (−0) · 0 = −0`, and `Black` leaves it `−0`; −0.25 it holds at `+0`.
 #[test]
 fn the_hold_keeps_nan_and_negative_zero() {
-    for clamp in Clamp::ALL {
+    for &clamp in Clamp::ALL {
         assert!(
             hold(f32::NAN, clamp.low(), clamp.high(1.0)).is_nan(),
             "{clamp:?}"

@@ -55,21 +55,46 @@ pub enum BgMode {
 pub struct ExtractBg {
     /// Sample-tile size in px, one robust sky sample each. Larger → smoother, less able to absorb
     /// extended real signal; should be far larger than stars and smaller than the gradient.
+    #[config(
+        help = "Side of a sample tile in pixels: far larger than a star, smaller than the gradient. A larger tile gives a smoother model.",
+        min = 8
+    )]
     pub tile_size: usize,
     /// Polynomial degree (1–4). Capped at 4 (Siril: beyond 4 the fit is unstable).
+    #[config(
+        help = "Degree of the polynomial fitted to the sky. 1 is a plane; a higher one follows more bends.",
+        min = 1,
+        max = 4
+    )]
     pub degree: usize,
+    #[config(
+        help = "Subtract takes out light added to the sky, as light pollution; Divide evens out shading a flat left."
+    )]
     pub mode: BgMode,
     /// A sample tile further above the fitted surface than this many robust σ of the tiles kept is
     /// left out of the next fit: nebulosity, or stars. Tighter than [`Self::reject_below`], as what
     /// is no sky is nearly always brighter than it.
+    #[config(
+        help = "How many sigmas a tile may lie above the fitted sky before the next fit leaves it out, as nebulosity or stars."
+    )]
     pub reject_above: f32,
     /// The same below the surface.
+    #[config(
+        help = "How many sigmas a tile may lie below the fitted sky before the next fit leaves it out."
+    )]
     pub reject_below: f32,
     /// Refit passes at most; they end once a pass keeps the tiles the one before kept. 0 = a single
     /// unrefined fit.
+    #[config(
+        help = "The most times the sky is fitted again without the tiles left out. 0 fits it once.",
+        min = 0
+    )]
     pub iterations: usize,
     /// Minimum normalized divisor in [`BgMode::Divide`], capping noise amplification at `1/floor`×
     /// where the model is dark.
+    #[config(
+        help = "The least a pixel is divided by in Divide, above 0 and up to 1, which caps the noise raised where the sky is dark."
+    )]
     pub divide_floor: f32,
 }
 

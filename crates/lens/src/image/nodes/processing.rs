@@ -8,8 +8,8 @@ use scenarium::async_lambda;
 use scenarium::{ConstValue, DataType, DynamicValue, InvokeError, LibraryBuilder};
 use scenarium::{FloatSpan, Func, InputDecl, OutputDecl};
 
+use crate::choice::Choice;
 use crate::image::format::{CONVERSION_FORMAT_DATATYPE, ConversionFormat};
-use crate::image::nodes::{BLENDMODE_DATATYPE, CLAMP_DATATYPE};
 use crate::image::{IMAGE_DATA_TYPE, Image};
 use std::mem;
 
@@ -38,7 +38,7 @@ fn register_brightness(library: &mut LibraryBuilder) {
                 let value = mem::take(&mut inputs[0]);
                 let brightness = inputs[1].required_f64() as f32;
                 let contrast = inputs[2].required_f64() as f32;
-                let clamp = inputs[3].required_enum_as::<Clamp>();
+                let clamp = Clamp::of(&inputs[3]);
                 let image = adjust_image(
                     ContrastBrightness::new(contrast, brightness).clamp(clamp),
                     value,
@@ -76,14 +76,12 @@ fn register_brightness(library: &mut LibraryBuilder) {
     );
 }
 
-/// The `Clamp` input both color ops take, at [`Clamp::DEFAULT`].
+/// The `Clamp` input both color ops take.
 fn clamp_input() -> InputDecl {
-    InputDecl::required("Clamp", CLAMP_DATATYPE)
-        .default(ConstValue::Enum(Clamp::DEFAULT.name().to_owned()))
-        .description(
-            "The ends of [0, 1] a float result is held to. An integer image saturates to its \
-             range whatever this is.",
-        )
+    Clamp::input(
+        "The ends of [0, 1] a float result is held to. An integer image saturates to its range \
+         whatever this is.",
+    )
 }
 
 fn register_convert(library: &mut LibraryBuilder) {
@@ -144,9 +142,9 @@ fn register_blend(library: &mut LibraryBuilder) {
                 debug_assert_eq!(outputs.len(), 1);
                 let source = inputs[0].required_custom::<Image>();
                 let destination = inputs[1].required_custom::<Image>();
-                let mode = inputs[2].required_enum_as::<BlendMode>();
+                let mode = BlendMode::of(&inputs[2]);
                 let alpha = inputs[3].required_f64() as f32;
-                let clamp = inputs[4].required_enum_as::<Clamp>();
+                let clamp = Clamp::of(&inputs[4]);
                 // Past [0, 1] the mix extrapolates beyond both images.
                 if !(0.0..=1.0).contains(&alpha) {
                     return Err(InvokeError::invalid_input(3, "an alpha in [0, 1]", alpha));
@@ -184,14 +182,17 @@ fn register_blend(library: &mut LibraryBuilder) {
         )
         .input(
             3,
-            InputDecl::required("Mode", BLENDMODE_DATATYPE)
-                .default(ConstValue::Enum(BlendMode::default().name().to_owned()))
+            InputDecl::required("Mode", BlendMode::DATA_TYPE)
+                .default(BlendMode::default_const())
                 .description("Blend mode."),
         )
         .input(
             4,
             InputDecl::required("Alpha", DataType::Float)
-                .description("Blend strength. 1 is full source.")
+                .description(
+                    "Share of the blended result over the destination: 0 keeps the destination, \
+                     1 is the full blend.",
+                )
                 .float_span(FloatSpan::between(0.0, 1.0))
                 .default(1.0),
         )

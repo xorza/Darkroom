@@ -62,6 +62,7 @@ fn each_input_offers_its_variants_under_their_labels() {
     assert_eq!(
         names(offered::<DetectionPreset>()),
         [
+            "default",
             "wide_field",
             "high_resolution",
             "crowded_field",
@@ -111,6 +112,7 @@ fn each_pick_builds_the_preset_it_names() {
         },
     );
     for (pick, preset) in [
+        (DetectionPreset::Default, StarDetectionConfig::default()),
         (
             DetectionPreset::WideField,
             StarDetectionConfig::wide_field(),
@@ -172,6 +174,28 @@ fn each_pick_builds_the_preset_it_names() {
             "{pick:?}"
         );
     }
+}
+
+/// A node left on its first pick runs what its Build node gives with its knobs untouched, so wiring
+/// one in changes nothing by itself.
+#[test]
+fn each_default_pick_is_its_builders_default() {
+    fn assert_same<P: Preset<Config: fmt::Debug>>() {
+        let pick = P::ALL[0].config();
+        let built: P::Config = P::Knobs::default().into();
+        assert_eq!(
+            format!("{pick:?}"),
+            format!("{built:?}"),
+            "{}",
+            P::DISPLAY_NAME
+        );
+    }
+    assert_same::<AutoStretch>();
+    assert_same::<BgMode>();
+    assert_same::<ScnrProtection>();
+    assert_same::<DetectionPreset>();
+    assert_same::<RegistrationPreset>();
+    assert_same::<CombineMethodChoice>();
 }
 
 #[test]

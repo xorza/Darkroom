@@ -131,7 +131,7 @@ impl Fixture {
                 vec![self.lights.clone(), self.masters.clone()]
             }
             "Blend" => {
-                let mode = ConstValue::Enum("Screen".to_owned()).into();
+                let mode = ConstValue::Enum("screen".to_owned()).into();
                 vec![self.frame.clone(), frame(0.2), mode, float(0.5)]
             }
             "Brightness / Contrast" => vec![self.frame.clone(), float(0.1), float(1.5)],

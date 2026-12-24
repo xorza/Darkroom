@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 9 batches, 120 items
+- [Part 2: Plan](#part-2-plan): 9 batches, 115 items
 
 # Part 1: Proposal
 
@@ -2036,47 +2036,6 @@ Each item whose shape differs from its target, and why.
 ## Batch 13: What nodes declare and report
 
 Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `core/worker_bridge`, `gui/pane`, `gui/state`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`, `worker`.
-
-- [ ] **LEN8: The knobs of every Build … Config node have no description and no range.** *api, wrong behavior*
-  - **Where:** crates/lens/src/config_node.rs:106-119 (`declare_fields`); crates/common/src/introspect/mod.rs (`FieldDesc`); crates/common-derive/src/lib.rs; every `#[derive(Introspect)]` config of crates/lens/src/astro/config
-  - **Defect:** `declare_fields` sets label, type and default alone; `FieldDesc` holds nothing more. crates/scenarium/src/decl/value_domain/mod.rs:3-13 refuses "the range in a port's description, which no gate read", so a span belongs in the domain. Reusing Rust doc comments is refused: they hold rustdoc links and code names.
-  - **Who meets it:** any person who sets a config field: no help text, and an impossible value is refused only when the run starts
-  - **Target:** (Declared in the proposal.)
-    Written `#[config(help = "…", min = 0.0, max = 1.0)]`. The derive refuses a field with no `help`, a `min`/`max` on a non-number, and a `max` with no `min`. `declare_fields` maps `help` to `.description(..)` and `span` to `IntSpan`/`FloatSpan`. A range with an open end stays with the config's own `validate`.
-    Tests: the derive on a struct with `min = 0.0, max = 1.0` gives `FieldSpan::Float { min: 0.0, max: Some(1.0) }`; Build Background Config's and Denoise's inputs: Denoise Strength admits 0.0 and 1.0, refuses 1.5 and -0.1; every config node's input has a description.
-  - **Needs:** LEN6
-
-- [ ] **LEN6: A config field's enum shows raw identifiers ("average_neutral") where the same enum elsewhere shows labels.** *structure, wrong behavior*
-  - **Where:** crates/common/src/introspect/mod.rs:178-185 (`FieldKind::Enum`); crates/common-derive/src/kind.rs:120-128; crates/scenarium/src/data/data_type/enum_type.rs; crates/scenarium/src/library/mod.rs:225-245; crates/lens/src/config_node.rs:151-164 and its tests 215-260; crates/lens/src/astro/config/choice.rs:15-36; crates/darkroom/src/gui/pane/graph_ui/node_ui/const_editor/mod.rs:169-192
-  - **Defect:** the derive already emits `LABELS` (crates/common-derive/src/lib.rs:119-139), and `Choice::input` zips them into `ValueVariant`s on each port. Labels on the port would repeat them per port and write them into a document whose compound exposes that port. The enum type is the one place every port of it reads.
-  - **Who meets it:** any person who opens an enum dropdown on a Build … Config node
-  - **Target:** (Declared in the proposal.)
-    The derive fills `labels: <#ty as IntrospectEnum>::LABELS`. `register_field_enum` and `Choice::register` register name/label pairs; `Choice::input` drops its `.variants(..)`. The dropdown shows `label` and stores `name`. `Preset` keeps its `ValueVariant`s, as its port type is a Custom type. Other `EnumType::new` callers compile unchanged through `From<&str>`.
-    Tests: the type of Build SCNR Config's Protection has variants (name, label) `average_neutral/Average Neutral`, `additive_mask/Additive Mask`, `maximum_neutral/Maximum Neutral`, `maximum_mask/Maximum Mask`; the const editor's options for it read the labels and a pick writes `average_neutral`; a repeated label panics.
-  - **Needs:** LEN8 with it (same structs)
-
-- [ ] **LEN5: Stack Lights starts on "Wide Field" detection, and lumos's own default cannot be picked.** *bug, wrong behavior*
-  - **Where:** crates/lens/src/astro/config/stacking.rs:12-32; crates/lens/src/astro/config/preset/tests.rs (names list and `each_pick…`)
-  - **Defect:** crates/lens/src/astro/config/preset/mod.rs:28-42 defaults to `VARIANTS[0]` = `WideField`. crates/lumos/src/star_detection/star_detection_config/mod.rs:62-78: default is fallback FWHM 4.0, min area 5, min stars 10; `wide_field()` is 6.0, 7, 15, "wide stars, FWHM 5-8 px". Registration already lists `Default` first. The name also misleads: a wide-field lens gives small stars. On ten real lights with stars of 2.6 px the two are alike (4,833 and 4,832 stars a light, 0.3624 and 0.3633 px rms), so the pick changes little where the FWHM is estimated. The sample project holds no detection pick.
-  - **Who meets it:** any person who adds Stack Lights and leaves Detection alone
-  - **Target:** `enum DetectionPreset { Default, #[config(label = "Wide Stars")] WideField, HighResolution, CrowdedField, PreciseGround }`, `Default => StarDetectionConfig::default()`. Tests: names are `["default","wide_field","high_resolution","crowded_field","precise_ground"]`; the per-pick table gains the Default row; for every preset family, the default pick's config equals the config of the matching Build node with untouched knobs (this holds the rule for the next family).
-  - **Saved format:** a new variant string `default`; saved `wide_field` keeps its meaning
-
-- [ ] **LEN7: Four nodes do not say they need a stretched image, and Blend's Alpha text is true of one mode only.** *docs, wrong behavior*
-  - **Where:** crates/lens/src/astro/nodes/processing.rs:54, 74, 84; crates/lens/src/astro/nodes/ml.rs:108; crates/lens/src/image/nodes/processing.rs:195
-  - **Defect:** lumos states it for all four: image_ops/color_calibration/scnr.rs:12, image_ops/hdr/mod.rs:31, image_ops/local_contrast/mod.rs:18, image_ops/ml/remove_stars.rs:4, 23. ML Denoise and Color Balance already say theirs. Alpha 1 in Multiply is the product, not "full source".
-  - **Who meets it:** any person who reads a node's description while wiring an astro chain
-  - **Target:** SCNR "Removes the residual green cast (SCNR) of a stretched image."; HDR "Compresses the large-scale dynamic range of a stretched image (multiscale HDR)."; Local Contrast "Enhances the local contrast of a stretched image (CLAHE)."; ML Star Removal "Splits a stretched image into starless and stars with a StarNet ONNX model."; Alpha "Share of the blended result over the destination: 0 keeps the destination, 1 is the full blend."
-
-- [ ] **XDU-6: An enum picked on a node is declared two ways, by a derive and by hand.** *structure*
-  - **Where:** crates/imaginarium/src/ops/blend/mod.rs:36-70, 173-190; crates/imaginarium/src/ops/clamp.rs:21-29, 62-78, 90-107; crates/imaginarium/src/lib.rs:28-29; crates/imaginarium/Cargo.toml; crates/lens/src/image/display_stretch.rs:5-11, 26-66, 78-94; crates/lens/src/lib.rs:16-19; crates/lens/src/image/nodes/mod.rs:14-31; crates/lens/src/image/nodes/processing.rs:41, 79-88, 147-149, 188-190; crates/lens/src/astro/config/choice.rs (moves to crates/lens/src/choice.rs); crates/lens/src/astro/config/preset/mod.rs:26-39; crates/common/src/introspect/mod.rs:311; crates/common-derive/src/lib.rs:134; crates/darkroom/src/core/preview_sink/mod.rs:52-62, 98-108; crates/darkroom/src/core/document/mod.rs:546-550; the sample documents below
-  - **Defect:** four things decide the shape. (1) `ALL` is read by 9 test and bench sites of imaginarium, so deleting it needs a derived list. (2) `DisplayStretch` is registered by darkroom, and `Choice` is `pub(crate)` in lens. (3) `Choice::input` names the port as the enum and makes it required, where Blend's port is "Mode" and Preview's "Display" is optional and const-only. (4) the derive would label `BlackAndWhite` otherwise than today's "Black and White". lumos's `Framing` already carries the derive with its UUID, so an algorithm crate doing so is the precedent.
-  - **Who meets it:** whoever adds a variant: one missed in a hand-written `ALL` cannot be picked, and nothing fails to compile
-  - **Target:** (Declared in the proposal.)
-    Uses: `InputDecl::required("Mode", BlendMode::DATA_TYPE).default(BlendMode::default_const())`; `Clamp::input(..)`; in darkroom `InputDecl::optional("Display", DisplayStretch::DATA_TYPE).const_only().default(DisplayStretch::default_const())`, `DisplayStretch::register(library)`, and `value.as_enum().and_then(DisplayStretch::from_variant)` in `preview_stretch`. Lambdas read `BlendMode::of(&inputs[2])`.
-    Deleted: the three `ALL` arrays, `name()`, `FromStr` impls, `UnknownBlendMode`, `UnknownClamp`, `UnknownDisplayStretch`, `BLENDMODE_*`, `CLAMP_*`, `DISPLAY_STRETCH_*`. `ConversionFormat` stays on `FromStr` and `required_enum_as`: it is "As Is" and every `ColorFormat`, which no fieldless derive can state.
-    Tests: the three round-trip tests assert `VARIANTS` and `LABELS`: `["normal","add","subtract","multiply","screen","overlay"]` / `["Normal","Add","Subtract","Multiply","Screen","Overlay"]`; `["none","black","black_and_white"]` / `["None","Black","Black and White"]`; `["linear","auto"]` / `["Linear","Auto"]`. common's derive test adds `ALL`. lens nodes/tests.rs:38, 46, 176, 178 take "normal" and "black"; preview_sink/tests.rs:29 takes "linear".
-  - **Saved format:** documents: the saved pick of Blend `Mode`, `Clamp` and Preview `Display` goes from "Normal", "Black", "Linear" to "normal", "black", "linear". Edit crates/darkroom/sample/sample.darkroom (16 lines) and crates/darkroom/src/gui/app/session/bench.darkroom (12 lines), every `Enum("Add" | "Black" | "Linear" | "Normal")`; the other literals there are of enums already derived, or `ConversionFormat`. A project saved before keeps the old pick as a ghost constant the load reports; its Blend and Brightness / Contrast nodes need the pick made again, and a Preview shows Linear
 
 - [ ] **LOP5: `OnnxModel` opens a path and carries a public stride no one sets.** *api*
   - **Where:** crates/lumos/src/image_ops/ml/backend/mod.rs:34-95, :145-165; crates/lumos/src/image_ops/ml/backend/tests.rs:121, :148-174, :323; crates/lumos/src/image_ops/ml/tests/real_data_ml_denoise.rs:35; crates/lumos/src/image_ops/ml/tests/real_data_star_removal.rs:23; crates/lens/src/astro/nodes/ml.rs:140-190

@@ -20,7 +20,9 @@ use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
     TextInput, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
-use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain, ValueVariant};
+use scenarium::{
+    ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, ValueDomain, ValueVariant,
+};
 
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
@@ -185,17 +187,17 @@ impl ConstEditor<'_> {
                     .variants();
                 let current = variants
                     .iter()
-                    .find(|v| *v == cur)
+                    .find(|variant| variant.name == cur)
                     .expect("an admitted enum literal names a registered variant");
                 let picked = field.combo(
                     ui,
                     DropdownOptions {
                         options: variants,
-                        label: String::as_str,
+                        label: |variant: &EnumVariant| variant.label.as_str(),
                         current,
                     },
                 )?;
-                Some(ConstValue::Enum(picked.clone()))
+                Some(ConstValue::Enum(picked.name.clone()))
             }
             // No literal form (pick-or-wire ports carry variants, handled above).
             DataType::Custom(_) => return field.unset(ui, value),

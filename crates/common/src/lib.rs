@@ -80,7 +80,7 @@ pub use common_derive::JsonSchema;
 #[cfg(feature = "introspect-derive")]
 pub use common_derive::{Introspect, IntrospectEnum};
 pub use introspect::{
-    FieldDesc, FieldKind, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect,
+    FieldDesc, FieldKind, FieldSpan, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect,
     IntrospectEnum, IntrospectError, IntrospectFloat, IntrospectInteger,
 };
 pub use json_schema::JsonSchema;

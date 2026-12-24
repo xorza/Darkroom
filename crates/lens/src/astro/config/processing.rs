@@ -58,9 +58,15 @@ pub(crate) enum BalanceSource {
     name = "Color Balance"
 )]
 pub(crate) struct ColorBalanceKnobs {
+    #[config(
+        help = "Camera takes the white balance the image's file states, Gains the three below."
+    )]
     source: BalanceSource,
+    #[config(help = "What red is multiplied by under Gains, above 0.")]
     red: f32,
+    #[config(help = "What green is multiplied by under Gains, above 0.")]
     green: f32,
+    #[config(help = "What blue is multiplied by under Gains, above 0.")]
     blue: f32,
 }
 
@@ -108,9 +114,20 @@ impl Preset for AutoStretch {
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "b08bb9a1-db12-43d4-aa57-fe3e3732e917", name = "Stretch")]
 pub(crate) struct StretchKnobs {
+    #[config(
+        help = "The curve that lifts the faint light: an inverse hyperbolic sine, or the midtones curve of a screen preview."
+    )]
     method: AutoStretch,
+    #[config(help = "The level the background is brought to, between 0 and 1.")]
     target_bg: f32,
+    #[config(
+        help = "How many sigmas below the background black lies. A lower one clips more of the shadows.",
+        min = 0.0
+    )]
     shadow_sigmas: f32,
+    #[config(
+        help = "Color Preserving stretches the brightness and keeps each hue; Per Channel stretches each channel by itself, which neutralizes the background."
+    )]
     color: ColorMode,
 }
 
