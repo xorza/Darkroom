@@ -291,7 +291,7 @@ impl PreviewStore {
     /// `max_dim`, as a viewer asks for one it found [`FullView::Unasked`]. Does nothing for an
     /// image asked already, or a value that is no image or is gone.
     ///
-    /// Lazy because the full raster is the source's own resolution (hundreds of MB of RGBA8 for a
+    /// Lazy because the full raster is the source's own resolution (hundreds of MiB of RGBA8 for a
     /// full-sensor frame).
     pub(crate) fn convert_full(&mut self, program_id: ProgramId, max_dim: Option<NonZeroU32>) {
         let Some(StoredContent::Image(image)) = self.entries.get_mut(&program_id) else {

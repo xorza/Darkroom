@@ -15,11 +15,11 @@ pub enum LibrawError {
     #[error("LibRaw could not initialize")]
     Init,
     /// LibRaw refused to open the file: an unsupported format or camera, or a damaged header.
-    #[error("LibRaw could not open the file: {0}")]
-    Open(LibrawCode),
+    #[error("LibRaw could not open the file")]
+    Open(#[source] LibrawCode),
     /// LibRaw failed to decode the file's sensor data.
-    #[error("LibRaw could not unpack the sensor data: {0}")]
-    Unpack(LibrawCode),
+    #[error("LibRaw could not unpack the sensor data")]
+    Unpack(#[source] LibrawCode),
     /// LibRaw decoded the sensor data but met values its format cannot hold, and carried on with
     /// them: a damaged file whose pixels would enter a reader as measurements.
     #[error("the sensor data is corrupt: LibRaw decoded past values its format cannot hold")]
@@ -35,8 +35,8 @@ pub enum LibrawError {
         margin: USizeVec2,
     },
     /// LibRaw's own processing failed.
-    #[error("LibRaw could not process the image: {0}")]
-    Process(LibrawCode),
+    #[error("LibRaw could not process the image")]
+    Process(#[source] LibrawCode),
     /// LibRaw's processing produced an image of no pixels, or not of 16-bit samples.
     #[error("LibRaw processed the image into {width} x {height} x {colors} {bits}-bit samples")]
     ProcessedShape {
@@ -63,7 +63,7 @@ impl LibrawError {
 }
 
 /// A LibRaw return code, as its `LibRaw_errors` names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LibrawCode {
     Unspecified,
     FileUnsupported,
@@ -124,5 +124,21 @@ impl fmt::Display for LibrawCode {
             Self::Other(code) => return write!(f, "LibRaw error {code}"),
         };
         f.write_str(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::ErrorChain;
+
+    use crate::error::{LibrawCode, LibrawError};
+
+    /// The error says which step failed and its code why, once each.
+    #[test]
+    fn a_failed_step_reads_with_its_code() {
+        assert_eq!(
+            ErrorChain::new(&LibrawError::Open(LibrawCode::FileUnsupported)).to_string(),
+            "LibRaw could not open the file: unsupported file format"
+        );
     }
 }

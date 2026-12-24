@@ -106,8 +106,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 
 - **`DATAMAX` is the array's maximum**, "the maximum valid physical value represented by the
   array" ([FITS keyword dictionary](https://heasarc.gsfc.nasa.gov/docs/fcg/standard_dict.html)):
-  it decides a float HDU's scale and flags nothing by default. A saturation level is read from and
-  written to `SATURATE`, SExtractor's default `SATUR_KEY`, and taken as given ("the level at which
+  it decides a float HDU's scale and flags nothing by default. A saturation level is read from
+  `SATURATE`, SExtractor's default `SATUR_KEY`, and taken as given ("the level at which
   arises saturation"); a load that reads `DATAMAX` as MaxIm DL's saturation level
   ([header definitions](https://cdn.diffractionlimited.com/help/maximdl/FITS_File_Header_Definitions.htm))
   takes 0.95 of it, the RAW decoder's margin below an ADC ceiling. `SATURATE` wins where both are

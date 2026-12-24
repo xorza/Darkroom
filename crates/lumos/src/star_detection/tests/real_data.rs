@@ -251,7 +251,7 @@ fn weighted_fit_registration_rms() {
         inliers: weighted_n,
     } = register_with(Some(noise_model));
 
-    println!("PR1 weighted-fit registration:");
+    println!("Weighted-fit registration:");
     println!("  unweighted: RMS {unweighted_rms:.4} px, {unweighted_n} matches");
     println!("  weighted:   RMS {weighted_rms:.4} px, {weighted_n} matches");
 

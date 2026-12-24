@@ -128,7 +128,8 @@ pub(super) fn check_stars(
 }
 
 /// Every star of `catalog` is readable by registration: a finite position and FWHM, and a finite,
-/// positive position σ. The other measurements are not read.
+/// positive position σ. `flux` only ranks the stars and `saturated` only leaves them out, so
+/// neither is checked.
 fn validate_catalog(stars: &[Star], catalog: RegistrationCatalog) -> Result<(), RegistrationError> {
     for (idx, star) in stars.iter().enumerate() {
         if !star.pos.x.is_finite() || !star.pos.y.is_finite() {

@@ -3,8 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Raised once when the editor quits through File ▸ Quit or the shortcut; a close by the title
-/// bar leaves it lowered. Shared, so a driver on another thread tells a quit from a closed window
+/// Raised once when the editor quits: File ▸ Quit, the shortcut, or a title-bar close whose
+/// unsaved-changes prompt was answered; a title-bar close with nothing to ask leaves it lowered.
+/// Shared, so a driver on another thread tells a quit from a closed window
 /// after the app is gone. As Electron keeps a quit (`before-quit`, `will-quit`) apart from a
 /// window's `close`
 /// ([Electron `app`](https://www.electronjs.org/docs/latest/api/app#event-before-quit)).

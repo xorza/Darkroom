@@ -264,7 +264,7 @@ mod tests {
     use crate::core::preview_sink;
     use crate::gui::main_window::dock_panes::tab_label;
 
-    /// Each tab names what it shows: the main graph's pane "Graph", a compound's pane the
+    /// Each tab names what it shows: the main graph's pane "Main", a compound's pane the
     /// compound, and a viewer and a pinned inspector the node inside the compound they show.
     #[test]
     fn a_tab_names_what_it_shows_in_any_graph() {

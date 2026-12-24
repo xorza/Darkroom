@@ -45,7 +45,7 @@ impl Kernels {
 
 impl Gpu {
     /// Opens a device with wgpu's downlevel limits, raised to the adapter's own buffer
-    /// limits: a 24 MP `RGBA_F32` frame is 384 MB, and asking for more than the adapter has
+    /// limits: a 24 MP `RGBA_F32` frame is 366 MiB, and asking for more than the adapter has
     /// would fail the device.
     pub fn new() -> Result<Self, GpuError> {
         let instance = Self::instance();

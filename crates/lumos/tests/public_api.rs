@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::io::{Error, ErrorKind};
 
 use common::{Buffer2, CancelToken, ErrorChain};
@@ -289,6 +290,11 @@ fn stacking_configuration_errors_are_available_from_the_crate_root() {
     assert_eq!(
         ErrorChain::new(&pipeline_error).to_string(),
         "invalid configuration: star detection: sigma_threshold must be finite and positive, got 0"
+    );
+    let cause = pipeline_error.source().unwrap().source().unwrap();
+    assert_eq!(
+        cause.downcast_ref::<InvalidConfigField>().unwrap().field,
+        "sigma_threshold"
     );
 
     let pipeline_error = AlignStackError::Calibration {

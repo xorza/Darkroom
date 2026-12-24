@@ -4,9 +4,9 @@
 //! [`ml_denoise`](crate::image_ops::ml::ml_denoise).
 //!
 //! The tile loop is **sequential** and lets ONNX Runtime use its default (all-core) intra-op
-//! threading. These nets are memory-bandwidth-bound (~125 MB of weights streamed per tile), so
-//! running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted RAM.
-//! A full 24 MP frame takes ~60 s on a 10-core machine.
+//! threading. These nets are memory-bandwidth-bound (111 to 125 MiB of weights streamed per tile),
+//! so running tiles concurrently (one `Session` per worker) was measured slower *and* exhausted
+//! RAM. A full 24 MP frame takes ~60 s on a 10-core machine.
 
 use std::f64::consts;
 
@@ -39,7 +39,7 @@ pub struct OnnxModel {
 }
 
 impl OnnxModel {
-    /// The model a `.onnx` file's bytes hold, its weights copied (about 125 MB for the nets these
+    /// The model a `.onnx` file's bytes hold, its weights copied (111 to 125 MiB for the nets these
     /// filters run).
     ///
     /// # Errors

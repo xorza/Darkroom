@@ -76,6 +76,8 @@ impl InterleavedImage {
         }
     }
 
+    /// This image in `color_format`: a format without alpha drops it, a mono one keeps the luma
+    /// alone, a narrower sample rounds.
     #[must_use]
     pub fn convert(self, color_format: ColorFormat) -> Self {
         if self.desc().color_format() == color_format {
@@ -84,8 +86,8 @@ impl InterleavedImage {
         self.convert_to(color_format)
     }
 
-    /// This image with its alpha channel dropped, in the same sample type: the one layout change
-    /// that loses data, which a caller names. An image with no alpha is itself.
+    /// This image with its alpha channel dropped, in the same sample type; one without alpha is
+    /// itself.
     #[must_use]
     pub fn without_alpha(self) -> Self {
         let format = self.desc().color_format().without_alpha();

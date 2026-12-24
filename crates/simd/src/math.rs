@@ -103,7 +103,7 @@ const LOG_F64_LN2_HI: f64 = 0.693_359_375;
 
 /// Where [`Math::asinh_f32`] switches to `asinh(x) = ln(x) + ln 2`: past 2¹², the dropped
 /// `1/(4x²)` is under 1.5e-8, below the f32 resolution of a value that large.
-pub const ASINH_LOG_FROM: f32 = 4096.0;
+pub(crate) const ASINH_LOG_FROM: f32 = 4096.0;
 
 /// Transcendental functions on any [`Isa`]'s vectors.
 pub trait Math: Isa {
@@ -245,7 +245,7 @@ pub trait Math: Isa {
     /// `asinh(x)` for a finite `x ≥ 0`, within 2ε relative at every magnitude: `log1p(u)` with
     /// `u = x + x²/(1 + √(1 + x²))` — `√(1 + x²) + x − 1` without its cancellation — and
     /// `log1p(u) = ln(1 + u) · u / ((1 + u) − 1)`, whose ratio cancels the rounding of `1 + u`
-    /// (Goldberg 1991); past [`ASINH_LOG_FROM`], `ln x + ln 2`. A negative `x` gives an
+    /// (Goldberg 1991); past 2¹², `ln x + ln 2`. A negative `x` gives an
     /// unspecified value, the same on every Isa; +∞ a finite one, as [`Self::ln_f32`] gives one.
     #[inline(always)]
     fn asinh_f32(self, x: Self::F32) -> Self::F32 {

@@ -82,10 +82,6 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
     h.ui.hold_modifiers(Modifiers::SHIFT);
     h.ui.press(Vec2::new(20.0, 400.0), PointerButton::Left);
     h.frame();
-    // Two steps, as the band anchors where `drag.started()` first fires: a single jump would sweep
-    // a zero-area rect.
-    h.ui.drag_to(Vec2::new(20.0, 390.0));
-    h.frame();
     h.ui.drag_to(Vec2::new(700.0, 60.0));
     h.frame();
     h.ui.release(PointerButton::Left);

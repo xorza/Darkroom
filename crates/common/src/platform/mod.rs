@@ -142,8 +142,7 @@ pub struct SystemMemory;
 
 impl SystemMemory {
     /// The memory this process can allocate now: the host's free memory, or what the system still
-    /// lets a process commit when that is less, as on Windows with a small page file. Read once per run, against a decision every stage
-    /// keeps.
+    /// lets a process commit when that is less, as on Windows with a small page file.
     ///
     /// # Panics
     ///
@@ -368,8 +367,8 @@ pub(crate) mod internals {
     }
 
     impl ScratchFile {
-        /// Whether a scratch file keeps its name in its directory while open: not on Unix, which
-        /// unlinks it at creation, nor on Windows, which deletes it as its last handle closes.
+        /// Whether a scratch file keeps its name in its directory while open: on Windows, which
+        /// deletes it as its last handle closes; not on Unix, which unlinks it at creation.
         pub const KEEPS_NAME: bool = files::internals::SCRATCH_KEEPS_NAME;
     }
 

@@ -129,10 +129,9 @@ async fn a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals() {
     assert_eq!(dir.entry_count(), 1);
 }
 
-/// A blob whose header the store refuses (here one written under the previous format version) is
-/// deleted when the reuse probe rejects it, so the same run recomputes and writes a fresh one.
-/// Without the delete, `store_node`'s skip-if-exists keeps the old file and the node recomputes
-/// on every run. Each session is a fresh engine, so the disk cache is the only source. (A blob
+/// The probe refuses a blob whose header the store cannot read (here one written under the previous
+/// format version), so the node recomputes and its write, made on a known miss, replaces the file.
+/// Each session is a fresh engine, so the disk cache is the only source. (A blob
 /// whose body fails to decode takes the other path, in
 /// `a_probed_blob_that_stops_decoding_fails_its_node_and_self_heals`.)
 #[tokio::test]

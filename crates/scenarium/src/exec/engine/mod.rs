@@ -47,8 +47,9 @@ pub(crate) struct ExecEngine {
     /// The runs executed so far; stamps each node a run used so memory pressure drops the least
     /// recently used first.
     runs: u64,
-    /// The memory the process keeps free for everything else: after each run, values kept while
-    /// memory allows are dropped while allocatable memory is under it. Zero keeps them all.
+    /// The memory the process keeps free for everything else: during and after each run, values
+    /// kept while memory allows are dropped while allocatable memory is under it. Zero keeps them
+    /// all.
     ram_headroom: u64,
     /// Where the allocatable memory is read.
     memory: MemoryProbe,

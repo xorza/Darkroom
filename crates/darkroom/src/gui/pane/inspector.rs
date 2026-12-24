@@ -811,8 +811,6 @@ mod tests {
         );
     }
 
-    /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
-    /// port's ink, and a type the library does not register is a disc in that neutral ink.
     /// An instance's inspector wears its compound mark after the title, as the node does; a
     /// func's node wears none.
     #[test]
@@ -844,6 +842,8 @@ mod tests {
         assert!(!shows_mark(&mut h, probe));
     }
 
+    /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
+    /// port's ink, and a type the library does not register is a disc in that neutral ink.
     #[test]
     fn a_port_dot_wears_its_type_hue() {
         use scenarium::CustomTypeId;

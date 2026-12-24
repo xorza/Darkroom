@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use common::{Buffer2, TempDir, fs};
 use fits_well::FitsReader;
 use fits_well::header::Header;
@@ -366,8 +368,17 @@ enum Refused {
 impl Refused {
     /// The refusal `error` holds; panics on any other error.
     fn of(error: ProductError) -> Self {
+        let cause = error
+            .source()
+            .and_then(|cause| cause.downcast_ref())
+            .cloned();
+        let text = error.to_string();
         match error {
-            ProductError::Refused { refusal, .. } => Self::Product(refusal),
+            ProductError::Refused { path, refusal } => {
+                assert_eq!(cause.as_ref(), Some(&refusal));
+                assert_eq!(text, path.display().to_string());
+                Self::Product(refusal)
+            }
             ProductError::Image(error) => Self::Fits(fits_refusal(error)),
         }
     }

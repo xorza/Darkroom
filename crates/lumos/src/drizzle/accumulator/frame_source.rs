@@ -87,8 +87,8 @@ pub(super) const QUAD_CORNERS: [DVec2; 4] = [
 
 #[derive(Debug)]
 pub(super) struct FrameSource<'a> {
-    /// The channel planes, borrowed once for the frame, since `StackableImage::channel` is an enum
-    /// match or a release assert that a per-deposit read would pay for every output pixel.
+    /// The channel planes, borrowed once for the frame: a lookup per deposit would be paid for
+    /// every output pixel.
     planes: ArrayVec<&'a [f32], 3>,
     mosaic: Option<Mosaic>,
     /// One a channel, or one a color of a mosaic.

@@ -52,8 +52,8 @@ use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 /// The graph pane's UI state: cross-frame geometry, the `NodeUi`, the inspection panels and the
 /// in-flight gesture controllers.
 ///
-/// The document has one graph tab, so one pane and one instance: one pointer means one drag, one
-/// rubber band, one open popup, and fixed canvas widget ids.
+/// One per graph a tab shows; two can be on screen, so what one key or pointer does across panes is
+/// `MainWindow`'s.
 ///
 /// **Bare-canvas gesture arbitration.**
 /// [`CanvasGesture::classify`](canvas_input::CanvasGesture::classify) resolves once per frame, in

@@ -65,8 +65,7 @@ fn slice_and_iteration_preserve_row_major_order() {
     let expected: Vec<usize> = (0..source.len()).filter(|&i| source[i]).collect();
     assert_eq!(visited, expected);
 
-    // A filled buffer has its padding set too, which the walk must not report; a row past one
-    // word reaches its second.
+    // A row past one word reaches its second.
     let filled = BitBuffer2::new_filled(USize2::new(70, 2), true);
     let mut count = 0;
     let mut last = USizeVec2::ZERO;
@@ -148,7 +147,7 @@ fn debug_access_rejects_out_of_bounds_indices_and_coordinates() {
 }
 
 /// A width that is neither a whole word nor a whole 128-bit row: 100 real bits per row in two
-/// words, with 28 bits of padding. Readers must ignore those, as `new_filled(_, true)` sets them.
+/// words, with 28 bits of padding.
 const RAGGED: USize2 = USize2 {
     width: 100,
     height: 3,

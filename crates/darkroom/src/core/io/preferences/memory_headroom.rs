@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How much of the memory the process can allocate the editor leaves free: after each run, the
-/// node outputs kept while memory allows are dropped, the least recently used first, while what
-/// remains allocatable is under it. One setting of the editor, as the machine it runs on is.
+/// How much of the memory the process can allocate the editor leaves free: during and after
+/// each run, the node outputs kept while memory allows are dropped, the least recently used first,
+/// while what remains allocatable is under it. One setting of the editor, as the machine it runs on
+/// is.
 ///
 /// - **Auto is ComfyUI's default**: a tenth of the memory, between 2 and 10 GiB
 ///   ([startup flags](https://docs.comfy.org/development/comfyui-server/startup-flags)), here of

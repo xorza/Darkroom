@@ -18,8 +18,7 @@ use common::Libm;
 /// One clip, where PixInsight and Siril repeat the estimate on the survivors until a clip rejects
 /// nothing: the estimate already holds a rejected sample at the clamp. Estimated again without it,
 /// the survivors look like a complete sample with cut tails, σ shrinks at each repeat, and clean
-/// samples are rejected at several times the Gaussian tail share: 2.3% instead of 0.27% at k = 3
-/// over ten samples.
+/// samples are rejected more often: 2.3% where one clip rejects 1.5%, at k = 3 over ten samples.
 ///
 /// The robust start departs from Siril, which starts from the plain standard deviation: with three
 /// outliers at 10σ among ten samples that start puts all three inside the clamp, and none is

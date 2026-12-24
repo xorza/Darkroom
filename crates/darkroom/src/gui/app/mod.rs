@@ -116,9 +116,9 @@ pub(crate) struct App {
     dialogs: Dialogs,
     /// The image of the window a View command waits on; a second command replaces the first.
     capture: Option<ViewCapture>,
-    /// Throttled sampler behind the status bar's `MEM` clause. On `App` as it measures the process;
-    /// [`MemorySampler::sample`] refreshes at most once per interval, so a second record pass
-    /// repeats the first one's reading.
+    /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
+    /// process; [`MemorySampler::sample`] refreshes at most once per interval, so a second record
+    /// pass repeats the first one's reading.
     memory_sampler: MemorySampler,
     /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
     /// its app tier once the pass is over. A field only so the allocation is reused.

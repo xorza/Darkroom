@@ -177,7 +177,7 @@ where
 }
 
 /// A model a node loaded, kept in its state between runs while the file it read stays the same: a
-/// load reads some 125 MB and builds an ONNX session.
+/// load reads 111 to 125 MiB and builds an ONNX session.
 #[derive(Debug)]
 struct KeptModel<T> {
     path: PathBuf,

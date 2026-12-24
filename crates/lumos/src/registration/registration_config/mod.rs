@@ -90,7 +90,8 @@ impl RegistrationMatchingConfig {
 #[derive(Debug, Clone)]
 pub struct RegistrationConfig {
     /// Which model to fit, with or without a SIP distortion correction, or `Auto` to fit every
-    /// model and take the one of lowest GRIC. Default: `Auto` with no correction.
+    /// model and take the one of lowest GRIC. Default: `Auto`, with a SIP correction of
+    /// up to the fourth order among its candidates.
     pub model: TransformModel,
 
     pub matching: RegistrationMatchingConfig,

@@ -249,7 +249,7 @@ impl UnpackedRaw {
     /// The visible area as a CFA frame: every sample `(v − black) / span`, unclamped, since a
     /// dark's or a bias's noise below its pedestal is data the stack averages, with the flags the
     /// raw values settle. The file is freed before the frame is allocated
-    /// ([`Libraw::release_file`]), and consuming `self` frees LibRaw's state, tens of MB, before a
+    /// ([`Libraw::release_file`]), and consuming `self` frees LibRaw's state, tens of MiB, before a
     /// demosaic allocates its own.
     ///
     /// # Errors

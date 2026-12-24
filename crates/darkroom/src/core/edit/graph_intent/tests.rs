@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use common::ErrorChain;
+
 use glam::Vec2;
 use scenarium::{
     Binding, BindingRejection, Boundary, CacheMode, Compound, CompoundId, ConstValue, DataType,
@@ -2024,6 +2026,10 @@ fn a_wire_onto_a_const_only_input_is_refused() {
             port,
             rejection: BindingRejection::WiredConstOnly,
         };
+        assert_eq!(
+            ErrorChain::new(&expected).to_string(),
+            format!("{expected}: {}", BindingRejection::WiredConstOnly)
+        );
         assert_refused(&mut document, &fixture.library, intent, expected, what);
     }
 

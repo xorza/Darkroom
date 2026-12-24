@@ -29,20 +29,14 @@ pub enum FitsLoadError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Fits(#[from] fits_well::FitsError),
-    #[error("{0}")]
-    Refused(FitsRefusal),
+    #[error(transparent)]
+    Refused(#[from] FitsRefusal),
     #[error(transparent)]
     NullSamples(#[from] NullSamples),
-    #[error("{0}")]
+    #[error(transparent)]
     Scientific(ScientificRefusal),
     #[error("cancelled")]
     Cancelled,
-}
-
-impl From<FitsRefusal> for FitsLoadError {
-    fn from(reason: FitsRefusal) -> Self {
-        Self::Refused(reason)
-    }
 }
 
 impl From<Cancelled> for FitsLoadError {
@@ -52,7 +46,7 @@ impl From<Cancelled> for FitsLoadError {
 }
 
 /// Why a FITS file is refused: one case per refusal a caller can tell apart.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Error)]
 pub enum FitsRefusal {
     /// [`FitsHduSelector::Idx`](crate::FitsHduSelector::Idx) past the file's `hdus`.
     HduOutOfRange {
@@ -265,7 +259,7 @@ pub enum FitsRefusal {
         row: usize,
     },
     /// Six rows that make no X-Trans layout the demosaic works on.
-    XTransPattern(XTransPatternError),
+    XTransPattern(#[source] XTransPatternError),
     /// Some of the four white-balance multipliers `LUMWB*`, but not all.
     PartialWhiteBalance,
     /// A white-balance multiplier `LUMWB*` that is not finite and above zero.
@@ -560,7 +554,7 @@ impl Display for FitsRefusal {
                     "XTRNROW{row} does not hold six X-Trans color digits 0, 1 or 2"
                 )
             }
-            Self::XTransPattern(error) => write!(f, "the X-Trans pattern: {error}"),
+            Self::XTransPattern(_) => write!(f, "the X-Trans pattern"),
             Self::PartialWhiteBalance => {
                 write!(
                     f,

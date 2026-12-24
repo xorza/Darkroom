@@ -9,9 +9,6 @@ use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::tuning;
 use crate::star_detection::star::Star;
 
-// Registration reads only `pos` and `fwhm`, so these fixtures set the FWHM under test and leave
-// the rest at `Star::at`'s default.
-
 /// The noise scale reads the median FWHM of both catalogs together, the middle pair averaged: of
 /// 2, 3, 4 and 2.5, 3.5, 3; of 2, 5 and 4, 3, (3 + 4)/2 = 3.5; of 1.5, 2.5, 3.5 and none, 2.5.
 /// Every value is exact in `f32`.

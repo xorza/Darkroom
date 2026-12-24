@@ -64,9 +64,7 @@ impl StepSignals {
         match outcome {
             Ok(()) => {}
             Err(IntentError::Refused(refusal)) => self.facts.refused = Some(refusal),
-            Err(IntentError::Malformed(malformed)) => {
-                panic!("a widget built a malformed intent: {malformed}");
-            }
+            Err(error @ IntentError::Malformed(_)) => panic!("{}", ErrorChain::new(&error)),
         }
         for step in landed {
             self.fold(step);

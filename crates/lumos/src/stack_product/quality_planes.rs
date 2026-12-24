@@ -3,7 +3,7 @@
 /// Which ancillary per-pixel planes a combine should produce.
 ///
 /// Each plane is a full image-sized allocation, per channel except coverage: a 60 MP RGB stack
-/// costs roughly 240 MB per plane per channel. Callers needing only the image can skip them.
+/// costs 229 MiB per plane per channel. Callers needing only the image can skip them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QualityPlanes {
     pub coverage: bool,

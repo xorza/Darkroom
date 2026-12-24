@@ -1,7 +1,7 @@
 //! [`SavedPaths`]: how a document file holds the paths its path inputs name. In memory no path
 //! needs a folder; the file holds a path inside the document's folder relative to it, so the folder
-//! moves or is copied whole and its files go with it. `crates/darkroom/AGENTS.md`, "Paths in a
-//! document", holds the decisions.
+//! moves or is copied whole and its files go with it. `crates/darkroom/AGENTS.md`, "Paths are
+//! absolute in memory and relative inside the document's folder in the file", holds the decision.
 
 use std::path::{self, Component, Path, PathBuf};
 

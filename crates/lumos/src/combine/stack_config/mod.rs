@@ -120,8 +120,8 @@ impl StackConfig {
     /// [`Self::stack_images`].
     ///
     /// Returns a [`StackProduct`] whose coverage is the fraction of frames with geometric support
-    /// at each pixel. Its per-channel weight map describes the surviving samples; `variance` is
-    /// present for mean output and absent for median output.
+    /// at each pixel. Its per-channel weight map describes the surviving samples;
+    /// `inverse_variance` is present for mean output and absent for median output.
     ///
     /// # Errors
     ///

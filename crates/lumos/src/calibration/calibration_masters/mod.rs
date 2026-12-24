@@ -356,10 +356,10 @@ impl CalibrationMasters {
     ///
     /// # Errors
     ///
-    /// Returns [`CalibrationError`] when the light already lost a part to calibration, the light
-    /// or any stored master is missing CFA metadata, a master's pattern differs from the light,
-    /// the dark does not match it, or a flat would divide a light that holds an offset nothing
-    /// subtracts. Validation completes before the light is mutated.
+    /// Returns [`CalibrationError`] when the light already lost a part to calibration, a
+    /// master's pattern differs from the light, the dark does not match it, or a flat would divide
+    /// a light that holds an offset nothing subtracts. Validation completes before the light is
+    /// mutated.
     pub fn calibrate(&self, image: &mut CfaImage) -> Result<CalibrationOutcome, CalibrationError> {
         // The record comes from the file (`LUMCALB`, `LUMCALD`, `LUMCALF`): input to refuse, not
         // an invariant to assert.

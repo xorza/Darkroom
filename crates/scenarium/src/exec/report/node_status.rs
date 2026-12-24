@@ -15,8 +15,8 @@ pub enum NodeExecStatus {
     MissingInputs {
         ports: Vec<usize>,
     },
-    /// The lambda ran and failed, or the node never ran at all — an errored dependency, a func
-    /// with no implementation, or a cached output that no longer loads.
+    /// The lambda ran and failed, or the node never ran at all: an errored dependency, or a cached
+    /// output that no longer loads.
     Errored {
         error: RunError,
     },

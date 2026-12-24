@@ -8,10 +8,11 @@
 //! Confidence is the Kish effective sample size of the coefficients the sample was taken with. The
 //! flags are the carried flags of the source pixels the sample gave weight; see `FlaggedSources`.
 //!
-//! Both are zero exactly where the sample is outside the source footprint. The combine gates on
-//! coverage alone and divides the noise by confidence, so a covered pixel at zero confidence would
-//! enter its statistics with no finite noise; see `PixelCoverage`, and `FrameCheck::quality_pair`,
-//! which holds caller-supplied planes to the same pairing.
+//! Both are zero together, exactly where the sample has no data: outside the source footprint, or
+//! over excluded pixels alone. The combine gates on coverage alone and divides the noise by
+//! confidence, so a covered pixel at zero confidence would enter its statistics with no finite
+//! noise; see `PixelCoverage`, and `FrameCheck::quality_pair`, which holds caller-supplied planes
+//! to the same pairing.
 //!
 //! **Where the ringing floor acts, confidence describes the kernel's coefficients.** The sample is
 //! then one source pixel, chosen per channel, whose effective size is 1.

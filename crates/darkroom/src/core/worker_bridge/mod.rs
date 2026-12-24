@@ -161,7 +161,7 @@ impl WorkerBridge {
         self.worker.send(WorkerMessage::SetDiskStore(cache))
     }
 
-    /// Keep `bytes` of memory free, dropping kept values past it after each run
+    /// Keep `bytes` of memory free, dropping kept values past it during and after each run
     /// ([`WorkerMessage::SetRamHeadroom`]).
     pub(crate) fn set_ram_headroom(&self, bytes: u64) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::SetRamHeadroom(bytes))

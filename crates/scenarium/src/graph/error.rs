@@ -114,8 +114,12 @@ pub enum GraphValidationError {
     GhostOnBoundInput { port: InputPort },
     #[error("subscription {subscription:?} is made and kept as a ghost")]
     GhostOfSubscription { subscription: Subscription },
-    #[error("node {node_id:?} does not resolve: {reason}")]
-    Unresolved { node_id: NodeId, reason: Unresolved },
+    #[error("node {node_id:?} does not resolve")]
+    Unresolved {
+        node_id: NodeId,
+        #[source]
+        reason: Unresolved,
+    },
     #[error("binding on missing node {node_id:?}")]
     BindingMissingNode { node_id: NodeId },
     #[error(
@@ -135,14 +139,16 @@ pub enum GraphValidationError {
         event: EventPort,
         subscriber: NodeId,
     },
-    #[error("the binding on {port:?} is refused: {rejection}")]
+    #[error("the binding on {port:?} is refused")]
     RejectedBinding {
         port: InputPort,
+        #[source]
         rejection: BindingRejection,
     },
-    #[error("subscription {subscription:?} is refused: {rejection}")]
+    #[error("subscription {subscription:?} is refused")]
     RejectedSubscription {
         subscription: Subscription,
+        #[source]
         rejection: SubscriptionRejection,
     },
     #[error("the wire into {port:?} closes a data cycle")]

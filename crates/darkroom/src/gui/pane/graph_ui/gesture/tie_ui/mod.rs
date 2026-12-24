@@ -1,6 +1,7 @@
 //! The tie line: Shift+RMB-drag, or Ctrl+Shift+LMB-drag, across wires ties them into a new tie, or
-//! into the first tie it crosses. `crates/darkroom/AGENTS.md`, "Wire ties", "The line only ties",
-//! holds the decision. The ties themselves, their targets and knobs, are [`tie_widget`].
+//! into the first tie it crosses. `crates/darkroom/AGENTS.md`, "Wire ties", "The tie line is
+//! Shift+RMB-drag", holds the decision. The ties themselves, their targets and knobs, are
+//! [`tie_widget`].
 
 pub(crate) mod tie_line;
 pub(crate) mod tie_menu_ui;

@@ -3,10 +3,11 @@
 //! One bit per element, rows padded to 128 bits for word-based operations.
 //!
 //! **Reach for this on per-pixel masks, not per-item ones.** The 8x pays when the mask is
-//! frame-sized and the saving is memory traffic: cosmic-ray holds three at once, 14 MB packed
-//! against 113 MB. It loses on masks that count stars or point matches: at 10⁴ elements both forms
-//! fit L1, so packing adds a shift and a mask to every read. Measured at +49% on star-detection's
-//! O(n²) deduplication and +82% on registration's fill-scatter-scan, which stay `Vec<bool>`.
+//! frame-sized and the saving is memory traffic: cosmic-ray holds three at once, for a 24 MP
+//! frame 8.6 MiB packed against 68.7 MiB. It loses on masks that count stars or point matches: at
+//! 10⁴ elements both forms fit L1, so packing adds a shift and a mask to every read. Measured at
+//! +49% on star-detection's O(n²) deduplication and +82% on registration's fill-scatter-scan, which
+//! stay `Vec<bool>`.
 
 mod dilation;
 mod erosion;

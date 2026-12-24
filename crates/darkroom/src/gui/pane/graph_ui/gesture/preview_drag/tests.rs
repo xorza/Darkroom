@@ -36,7 +36,7 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
         PointerButton::Left,
     );
     h.frame();
-    // `first_drag_started` polls the drag edge, not the press, so the pointer has to move past
+    // `PortLayer::started_drag` names the drag edge, not the press, so the pointer has to move past
     // palantir's threshold.
     h.ui.drag_to(from + Vec2::new(90.0, 40.0));
     let spawned = h.frame();

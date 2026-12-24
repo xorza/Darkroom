@@ -1,4 +1,4 @@
-//! This process's own memory, for the status bar's `MEM` clause.
+//! This process's own memory, for the status bar's `Memory` clause.
 //!
 //! It counts everything the process alone holds: the graph cache the bar already reports, plus
 //! decoded images, GPU driver allocations, and the allocator's own retained arenas, which is why it

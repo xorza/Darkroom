@@ -146,7 +146,7 @@ impl Parked {
     }
 }
 
-/// The memory override the spilled run plans against: under the 3.5 GB that twelve demosaiced
+/// The memory override the spilled run plans against: under the 3.2 GiB that twelve demosaiced
 /// 24 MP lights alone hold, so the run spills them.
 const SPILLED_MACHINE_BYTES: u64 = 4 << 30;
 

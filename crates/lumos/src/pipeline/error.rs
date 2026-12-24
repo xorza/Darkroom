@@ -78,18 +78,18 @@ pub enum AlignStackError {
 /// configuration, named by the stage — the stages' fields share names — or a rule across them.
 #[derive(Debug, thiserror::Error)]
 pub enum AlignStackConfigError {
-    #[error("star detection: {0}")]
-    Detection(InvalidConfigField),
-    #[error("registration: {0}")]
-    Registration(InvalidConfigField),
-    #[error("cosmic-ray rejection: {0}")]
-    CosmicRay(InvalidConfigField),
-    #[error("combine: {0}")]
-    Stack(InvalidConfigField),
-    #[error("drizzle: {0}")]
-    Drizzle(InvalidConfigField),
-    #[error("frame filter: {0}")]
-    Filter(InvalidConfigField),
+    #[error("star detection")]
+    Detection(#[source] InvalidConfigField),
+    #[error("registration")]
+    Registration(#[source] InvalidConfigField),
+    #[error("cosmic-ray rejection")]
+    CosmicRay(#[source] InvalidConfigField),
+    #[error("combine")]
+    Stack(#[source] InvalidConfigField),
+    #[error("drizzle")]
+    Drizzle(#[source] InvalidConfigField),
+    #[error("frame filter")]
+    Filter(#[source] InvalidConfigField),
     #[error("the anchor's size")]
     AnchorSize(#[source] FrameDescError),
     #[error("reference index {idx} out of range ({count} frames)")]

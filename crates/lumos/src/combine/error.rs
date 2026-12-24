@@ -53,7 +53,7 @@ pub enum StackError {
     UnknownFwhm { idx: usize },
 
     /// [`RejectionScale::CcdModel`](crate::RejectionScale::CcdModel) needs the frame's gain for its
-    /// photon term, and the first frame of the set states none.
+    /// photon term; `idx` is the first frame that states none.
     #[error(
         "frame {idx} states no gain, which CCD-model rejection needs; use Robust rejection or \
          give every frame its gain"

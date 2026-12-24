@@ -499,9 +499,8 @@ impl RuntimeCache {
     /// Identify every executing node's filesystem paths in one off-thread pass, before the digests
     /// that fold them are stamped.
     ///
-    /// A prefetch, not a decision: a path that fails to stamp leaves its node's digest `None`, and
-    /// [`Self::restamp`] re-stamps it at its turn, where the failure belongs to one
-    /// node.
+    /// A prefetch, not a decision: a path that fails to stamp leaves its node [`Stamp::Deferred`],
+    /// and [`Self::restamp`] re-stamps it at its turn, where the failure belongs to one node.
     pub(crate) async fn prepare(
         &mut self,
         program: &CompiledGraph,

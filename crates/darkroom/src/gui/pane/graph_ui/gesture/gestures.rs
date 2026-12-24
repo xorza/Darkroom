@@ -50,7 +50,7 @@ pub(crate) struct Gestures {
     pub(crate) tie_ui: TieUi,
     pub(crate) tie_widgets: TieWidgets,
     pub(crate) tie_menu: TieMenuUi,
-    /// The camera's input in flight: a pan drag's latch and the run of wheel or pinch input.
+    /// A pan drag's latch.
     pub(crate) camera: CameraGesture,
     /// The frame's edges, kept so each frame reuses the capacity: at most three a button.
     actions: Vec<PointerAction>,

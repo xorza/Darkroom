@@ -316,8 +316,6 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
                 record.node.graph_ctx.graph(),
                 GraphIntent::set_input(input.port(), None),
             ),
-            // Boundary ports route the interface — no const affordance, so an
-            // unbound one has nothing to seed (its label double-click renames).
             None => {
                 if let Some(default) = input.default() {
                     record.stage.out.push_graph(

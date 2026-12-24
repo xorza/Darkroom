@@ -39,7 +39,7 @@ fn embed_icon() {
 }
 
 /// Reserve the 8 MiB main thread stack Linux and macOS give, where the Windows linker's
-/// default is 1 MB
+/// default is 1 MiB
 /// ([thread stack size](https://learn.microsoft.com/en-us/windows/win32/procthread/thread-stack-size)).
 /// Rust does not set the main thread's stack, and `libtest` runs tests on spawned threads, so
 /// `tests/main_stack.rs` reads the reserve the binary states. Slint and Zed's storybook crate

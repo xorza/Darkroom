@@ -63,8 +63,8 @@ enum NodeOutcome {
     Ran { secs: f64 },
     /// Its lambda ran but errored: an invoke failure, or a cancel mid-invoke.
     Failed { error: RunError },
-    /// Never ran: an upstream dependency errored, its func has no implementation, or the cached
-    /// output it was to reuse failed to load.
+    /// Never ran: an upstream dependency errored, or the cached output it was to reuse failed to
+    /// load.
     Skipped { error: RunError },
 }
 
@@ -563,9 +563,9 @@ impl ExecFrame<'_, '_> {
                 return false;
             }
             // A path that would not read denies this node a cache key, not the ability to run: its
-            // digest stays `None`, so it runs uncached. Only the lambda knows what the path was
-            // for. This arm must not stay quiet, or a node that asked to be cached and never is
-            // goes unseen.
+            // stamp stays `Stamp::Deferred`, so it runs uncached. Only the lambda knows what the
+            // path was for. This arm must not stay quiet, or a node that asked to be cached and
+            // never is goes unseen.
             Err(error) => {
                 self.ctx.log_node(
                     program.program_ids[node_idx],

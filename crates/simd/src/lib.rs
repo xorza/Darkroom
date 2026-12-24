@@ -58,7 +58,7 @@ pub use crate::isa::{Isa, Mask};
 pub use crate::isa_tier::IsaTier;
 pub use crate::kernel::Kernel;
 pub use crate::mask8::Mask8;
-pub use crate::math::{ASINH_LOG_FROM, Math};
+pub use crate::math::Math;
 pub use crate::u8x32::{U8_LANES, U8x32};
 pub use crate::u16x16::{U16_LANES, U16x16};
 

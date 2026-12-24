@@ -123,7 +123,7 @@ impl Pair {
         })
     }
 
-    /// `transform` under `correction`: the SIP correction the precise presets add, taken about the
+    /// `transform` under `correction`: the default's SIP correction, taken about the
     /// origin `register` places it at.
     pub(super) fn model(&self, transform: TransformType, correction: Correction) -> FitModel {
         match correction {
@@ -147,7 +147,7 @@ impl Pair {
             .into_warp()
     }
 
-    /// The warp `register` fits to the pair with the SIP correction the precise presets add.
+    /// The warp `register` fits to the pair with the default's SIP correction.
     pub(crate) fn sip_warp(&self) -> WarpTransform {
         self.fit(self.model(TransformType::Similarity, Correction::Sip))
             .result

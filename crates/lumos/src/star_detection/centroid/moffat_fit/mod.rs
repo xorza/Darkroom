@@ -50,7 +50,7 @@ enum PowStrategy {
     /// beta is an integer: `1 / u^n`.
     Int { n: u32 },
     /// General case: `exp(−β·ln u)`, within about 1e-14 relative of the power, far under the
-    /// pixel quadrature's 2⁻²⁵.
+    /// pixel quadrature's `PIXEL_MEAN_TOLERANCE`.
     General { neg_beta: f64 },
 }
 
@@ -110,14 +110,14 @@ impl LmModel<5> for MoffatFixedBeta {
         self.quadrature = PixelQuadrature::gauss_legendre(order);
     }
 
-    /// From α and β; at the narrowest α the fit admits, with β just above 1, the order is 11.
+    /// The least that meets [`PIXEL_MEAN_TOLERANCE`] at α and β.
     fn sufficient_order(&self, params: &[f64; 5]) -> usize {
         let profile = AnalyticProfile::Moffat {
             alpha: params[3],
             beta: self.beta,
         };
         PixelQuadrature::sufficient_order(profile, PIXEL_MEAN_TOLERANCE)
-            .expect("a Moffat of FWHM 1.18 or wider at β above 1 needs order 11")
+            .expect("an order meets the tolerance for a Moffat of FWHM 1.18 or wider at β above 1")
     }
 
     #[inline]

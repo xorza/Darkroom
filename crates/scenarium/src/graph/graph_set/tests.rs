@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::panic;
 use std::panic::AssertUnwindSafe;
 
@@ -564,6 +565,8 @@ fn a_load_keeps_every_inputs_node_and_one_outputs_node() {
             ..
         }
     ));
+    let cause = error.error.source().unwrap();
+    assert_eq!(cause.downcast_ref(), Some(&Unresolved::NoInterface));
 
     let report = set.reconcile(&library, &Manifest::default());
     assert_eq!(

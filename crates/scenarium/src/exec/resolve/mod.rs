@@ -16,14 +16,14 @@ use crate::exec::schedule::{Delivery, NodeState, RunSchedule};
 /// **Mutates `cache`** only to stamp each runnable node and name its twin; a disk-cache frontier
 /// is probed from its blob header here and decoded later by the run loop.
 ///
-/// A running consumer marks exactly the producer ports it reads; reuse, missing-input nodes and
-/// missing lambdas stop the walk. A producer is classified only after every downstream consumer
+/// A running consumer marks exactly the producer ports it reads; reuse and missing-input
+/// nodes stop the walk. A producer is classified only after every downstream consumer
 /// has contributed, so cache coverage is checked against exact demand, not the planner's
 /// structural over-approximation.
 ///
-/// A digest folding a Bind-delivered path value not yet readable folds to `None` here
-/// ("uncacheable, must run", keeping the node's cone alive); the run loop prepares the identity
-/// and re-stamps at reach time, possibly improving `Run` to a reuse.
+/// A node whose digest folds a Bind-delivered path value not yet readable is stamped
+/// `Stamp::Deferred` here, which must run and keeps the node's cone alive; the run loop prepares
+/// the identity and re-stamps at reach time, possibly improving `Run` to a reuse.
 pub(crate) async fn sweep(
     program: &CompiledGraph,
     schedule: &mut RunSchedule,

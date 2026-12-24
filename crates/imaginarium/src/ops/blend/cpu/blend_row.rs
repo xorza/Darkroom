@@ -1,8 +1,8 @@
 //! Blend packed channels in parallel, selecting `src` for RGBA alpha lanes so they use `Normal`.
 //!
 //! Match [`Sample::to_unit`] by dividing. Reciprocal multiplication differs for 126 byte values.
-//! Round the alpha products and sum separately. Exact `div_scale` measured 1.00–1.16× slower on a
-//! mobile AMD CPU because division overlaps the other arithmetic here.
+//! Round the alpha products and sum separately. Exact `Isa::div_full_scale` measured
+//! 1.00–1.16× slower on a mobile AMD CPU because division overlaps the other arithmetic here.
 
 use simd::{
     F32_LANES, F32x8, I32_LANES, I32x8, Isa, Kernel, Mask8, U8_LANES, U8x32, U16_LANES, U16x16,

@@ -87,7 +87,7 @@ impl Hdr {
     /// positive, so the residual lies within the range of `L` and the factor within
     /// `65536^amount`; an intensity at or below zero stays there. Only the smoothed residual is
     /// computed, a streaming à trous over two reused planes, never the layer pyramid (`scales`
-    /// full planes at ~100 MB each on a real master).
+    /// full planes at 92 MiB each on a 24 MP master).
     ///
     /// A fill has no log, and one read as black would brighten the data beside it, so a frame with
     /// fills is smoothed by normalized convolution (Knutsson and Westin, CVPR 1993): the data and
