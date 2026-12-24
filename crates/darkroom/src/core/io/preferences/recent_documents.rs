@@ -29,6 +29,24 @@ impl RecentDocuments {
         self.retain(|listed| listed != path);
     }
 
+    /// This session's list, then the documents of `on_disk` that neither it nor `base`, what the
+    /// session last knew of the file, lists: another editor's, and not one this session forgot.
+    pub(super) fn merged(&self, on_disk: &Self, base: &Self) -> Self {
+        let theirs = on_disk
+            .paths
+            .iter()
+            .filter(|path| !self.paths.contains(path) && !base.paths.contains(path));
+        Self {
+            paths: self
+                .paths
+                .iter()
+                .chain(theirs)
+                .take(Self::CAP)
+                .cloned()
+                .collect(),
+        }
+    }
+
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&Path) -> bool) {
         self.paths.retain(|listed| keep(listed));
     }
@@ -94,6 +112,22 @@ mod tests {
             listed(&recent),
             ["n7", "n6", "n5", "n4", "n2", "n1", "n0", "a", "c"]
         );
+    }
+
+    /// The session's documents come first, then another editor's from the file, `d`; `b`, which the
+    /// session forgot, stays forgotten though the file lists it. The cap cuts the file's.
+    #[test]
+    fn a_merge_adds_what_another_editor_opened() {
+        let recent = |names: &[&str]| RecentDocuments {
+            paths: names.iter().map(PathBuf::from).collect(),
+        };
+        let (base, session) = (recent(&["a", "b"]), recent(&["c", "a"]));
+        let on_disk = recent(&["d", "b", "a"]);
+        assert_eq!(session.merged(&on_disk, &base), recent(&["c", "a", "d"]));
+
+        let full = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
+        let merged = recent(&full).merged(&recent(&["x", "y"]), &RecentDocuments::default());
+        assert_eq!(listed(&merged), [&full[..], &["x"]].concat());
     }
 
     /// A file of twelve with a repeat loads as the first ten distinct paths.

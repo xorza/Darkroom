@@ -1,10 +1,17 @@
 //! [`PreferencesStore`]: where a session's preferences persist.
+//!
+//! - **Two editors merge their preferences by field, under a lock**, as `QSettings` merges an INI
+//!   file under an advisory lock ([docs](https://doc.qt.io/qt-6/qsettings.html)): a save takes the
+//!   choices its session changed, and the rest from the file as it then lies. Refused: following the
+//!   file live, which changes a running editor under a person's hands; the last writer, which drops
+//!   the other's choices.
 
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use common::{ErrorChain, fs};
+use common::{ErrorChain, FileLock, fs};
 
 use crate::core::io::preferences::error::{
     PreferencesLoadError, PreferencesParseError, PreferencesReadError, PreferencesSaveError,
@@ -16,6 +23,10 @@ use crate::platform;
 
 /// The most backups of unparsable preferences files one folder holds; past it the file stays put.
 pub(super) const BACKUP_COUNT_MAX: u32 = 100;
+
+/// How long a save waits for another editor's. A save takes a few milliseconds, and the wait holds
+/// a frame.
+const LOCK_WAIT_MAX: Duration = Duration::from_millis(200);
 
 /// Where a session reads its preferences from and writes changes back to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,12 +151,57 @@ impl PreferencesStore {
         }
     }
 
-    pub(crate) fn save(&self, preferences: &Preferences) -> Result<Saved, PreferencesSaveError> {
-        match self {
-            Self::File(path) => preferences.save_to(path).map(|()| Saved::File),
-            Self::Memory => Ok(Saved::Memory),
+    /// Put what `session` changed since `base`, the preferences this session last loaded or saved,
+    /// into the file, and leave the rest as the file has it by now. A missing file takes the session
+    /// whole; one that does not read is left alone, as a person may be editing it.
+    pub(crate) fn save(
+        &self,
+        base: &Preferences,
+        session: &Preferences,
+    ) -> Result<Saved, PreferencesSaveError> {
+        let Self::File(path) = self else {
+            return Ok(Saved::Memory);
+        };
+        // A first run has no configuration directory, and both the lock and the file's temporary
+        // copy lie in it. Skipped for the bare-name fallback, whose parent is empty.
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|source| PreferencesSaveError::CreateDir {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
+        let _writing = match FileLock::lock_within(lock_name(path), LOCK_WAIT_MAX) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return Err(PreferencesSaveError::Locked { path: path.clone() }),
+            Err(source) => {
+                return Err(PreferencesSaveError::Lock {
+                    path: path.clone(),
+                    source,
+                });
+            }
+        };
+        match Preferences::read(path)? {
+            Some(on_disk) => {
+                let merged = Preferences::merged(&on_disk, base, session);
+                if merged != on_disk {
+                    merged.save_to(path)?;
+                }
+            }
+            None => session.save_to(path)?,
+        }
+        Ok(Saved::File)
     }
+}
+
+/// The file whose lock guards the one at `path`: its own, as each write replaces the preferences
+/// file and a lock stays with the file it was taken on.
+pub(super) fn lock_name(path: &Path) -> PathBuf {
+    let mut name = OsString::from(path.file_name().unwrap_or_default());
+    name.push(".lock");
+    path.with_file_name(name)
 }
 
 /// Move the file at `path` to the first free `<stem>.invalid.<ext>`, then

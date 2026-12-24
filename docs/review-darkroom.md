@@ -107,10 +107,6 @@ pub(crate) struct Decoded { file: FileOwned, archive: Option<ZipArchive<File>>, 
 pub(crate) fn needs_unpack(&self, path: &Path) -> bool;         // a bundled file it names is not in the folder
 pub(crate) fn into_loaded(self, path: &Path, progress: &JobProgress) -> Result<Loaded, DocumentLoadError>;
 
-// io/preferences/
-pub(crate) fn merged(on_disk: &Preferences, base: &Preferences, session: &Preferences) -> Preferences;
-pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<Saved, PreferencesSaveError>;
-PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoadError) }           // beside its other cases
 ```
 
 ### `gui/`
@@ -338,10 +334,6 @@ named.
   [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)).
   Refused: the sum of the directions, which cancels for two opposite wires; each turned to the
   first's way, which hangs on which is first and jumps as one passes a right angle to it.
-- **Two editors merge their preferences by field, under a lock**, as `QSettings` merges an INI file
-  under an advisory lock ([docs](https://doc.qt.io/qt-6/qsettings.html)). Refused: following the file
-  live, which changes a running editor under a person's hands; the last writer, which drops the
-  other's choices.
 - **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
   cancellation stop processing
   ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
@@ -370,28 +362,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 11: preferences
-
-Files: `gui/pane/preferences.rs`, `core/io/preferences/`, `app/mod.rs`.
-
-- [ ] **11.1** `preferences.rs:156`: each step of a drag on the memory field is a durable write on the frame,
-  30 from 2 to 32 GiB. `edited.committed`.
-- [ ] **11.2** `preferences.rs:45`: the form does not scroll, so a short pane hides its last sections.
-  `Scroll::vertical()`, as the inspector.
-- [ ] **11.3** `preferences.rs:251`: picking a file that came back keeps "File not found". Browse clears
-  `checked`.
-- [ ] **11.4** `core/io/preferences/mod.rs:260`, `preferences_store.rs`: the last of two editors to quit
-  writes back all the other changed. `PreferencesStore::save(base, session)`: take `<file>.lock`, as the
-  file itself is replaced by each write; read the file; write `merged`; `base` is `App`'s
-  `saved_preferences`. A field takes the session's value where it differs from `base`, else the
-  file's; the window is the session's; the recent documents are the session's, then those of the file
-  that neither the session nor `base` lists, to the cap. A missing file takes the session whole. One
-  that does not read or parse, as a person edits it, is left alone: `PreferencesSaveError::Reread`. A
-  lock held for 200 ms gives `Locked`, so a stopped process cannot hold a frame. `merged`
-  destructures, so a new field has to choose. Tests: B sets the library folder, A only moves its
-  window: the file holds both; both set one field: the later save stands; a document A forgot stays
-  forgotten and one B opened stays listed; a file that does not parse keeps its bytes.
 
 ## Batch 12: the canvas
 
@@ -540,3 +510,5 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **10.9** `pan_drag::fold` takes the held drag's anchor and travel, and each camera ends its own drag.
 - **10.1** the zero-travel half of the test is palantir's: a scrub back to its start stores the anchor
   itself, whose digits past the decimals its rounding dropped.
+- **11.4** a session that changed nothing writes nothing, so a hand-edited file keeps its form, and the
+  lock file that cannot be opened is its own case, `PreferencesSaveError::Lock`.

@@ -103,6 +103,9 @@ pub(crate) struct App {
     /// change.
     preferences: Preferences,
     /// The copy last handed to the store, which [`Self::sync_preferences`] compares with.
+    synced_preferences: Preferences,
+    /// The copy the store last took, or loaded: what a save's changes are told by. Behind
+    /// [`Self::synced_preferences`] while a save failed, so the next one still brings its changes.
     saved_preferences: Preferences,
     /// Where [`Self::preferences`] persist: [`PreferencesStore::Memory`] when the file existed
     /// but could not be read or set aside, so the file stays as it is.
@@ -209,6 +212,7 @@ impl App {
             status,
             themes: Themes::new(),
             quitting: QuitFlag::default(),
+            synced_preferences: preferences.clone(),
             saved_preferences: preferences.clone(),
             preferences,
             preferences_store,
@@ -843,7 +847,7 @@ impl App {
     /// Allocates only on a change. Refused: a clone per frame; a setter per field, against
     /// palantir's bound widgets.
     fn sync_preferences(&mut self) {
-        if self.preferences.same_choices(&self.saved_preferences) {
+        if self.preferences.same_choices(&self.synced_preferences) {
             return;
         }
         self.runtime.set_ml_model_paths(&self.preferences.ml_models);
@@ -852,18 +856,23 @@ impl App {
         self.save_preferences();
     }
 
-    /// Persist the preferences, surfacing a failed write in the status bar. A failed write counts
-    /// as saved: the next change tries again, and an unchanged frame writes nothing.
+    /// Persist the preferences, surfacing a failed write in the status bar. The next change tries a
+    /// failed one again, and an unchanged frame writes nothing.
     fn save_preferences(&mut self) {
-        match self.preferences_store.save(&self.preferences) {
-            Ok(Saved::File) => self.status.succeeded(StatusFamily::Preferences),
-            // Kept in the session: a failed load's report stays up.
-            Ok(Saved::Memory) => {}
+        let store = &self.preferences_store;
+        match store.save(&self.saved_preferences, &self.preferences) {
+            Ok(saved) => {
+                self.saved_preferences.clone_from(&self.preferences);
+                // A memory store keeps them in the session: a failed load's report stays up.
+                if saved == Saved::File {
+                    self.status.succeeded(StatusFamily::Preferences);
+                }
+            }
             Err(err) => self
                 .status
                 .error(StatusFamily::Preferences, ErrorChain::new(&err).to_string()),
         }
-        self.saved_preferences.clone_from(&self.preferences);
+        self.synced_preferences.clone_from(&self.preferences);
     }
 
     fn pick_ml_model(&mut self, kind: MlModelKind) {
