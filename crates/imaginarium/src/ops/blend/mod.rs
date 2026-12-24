@@ -115,27 +115,22 @@ impl Blend {
         self
     }
 
-    /// Blends `src` (the top layer) over `dst` (the bottom one) into `output` on the CPU. An alpha
+    /// Blends `src` (the top layer) over `dst` (the bottom one) in place on the CPU. An alpha
     /// channel is always mixed by `alpha` alone; the mode applies to the color channels.
     ///
     /// # Panics
-    /// Panics unless all three images share a descriptor.
-    pub fn apply_cpu(
-        self,
-        src: &InterleavedImage,
-        dst: &InterleavedImage,
-        output: &mut InterleavedImage,
-    ) {
-        cpu::apply(self, src, dst, output);
+    /// Panics unless both images share a descriptor.
+    pub fn apply_cpu(self, src: &InterleavedImage, dst: &mut InterleavedImage) {
+        cpu::apply(self, src, dst);
     }
 
-    /// Blends `src` over `dst` into `output` on the GPU, as [`Self::apply_cpu`] does.
+    /// Blends `src` over `dst` in place on the GPU, as [`Self::apply_cpu`] does.
     ///
     /// # Panics
-    /// Panics unless all three images share a descriptor.
+    /// Panics unless both images share a descriptor.
     #[cfg(feature = "wgpu")]
-    pub fn apply_gpu(self, gpu: &Gpu, src: &GpuImage, dst: &GpuImage, output: &mut GpuImage) {
-        gpu::apply(self, gpu, src, dst, output);
+    pub fn apply_gpu(self, gpu: &Gpu, src: &GpuImage, dst: &mut GpuImage) {
+        gpu::apply(self, gpu, src, dst);
     }
 }
 

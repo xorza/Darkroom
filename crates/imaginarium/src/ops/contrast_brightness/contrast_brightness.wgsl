@@ -21,7 +21,7 @@ fn main(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = linear_index(gid, groups);
-    if w * 4u >= params.byte_len {
+    if w >= arrayLength(&data) {
         return;
     }
 

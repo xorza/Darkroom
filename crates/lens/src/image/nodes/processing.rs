@@ -160,13 +160,12 @@ fn register_blend(library: &mut LibraryBuilder) {
                         destination.desc(),
                     ));
                 }
-                let mut output = imaginarium::InterleavedImage::new_zeroed(source.desc());
+                let mut blended = Image::take_interleaved(mem::take(&mut inputs[1]));
                 Blend::new(mode, alpha).clamp(clamp).apply_cpu(
-                    &source.interleaved(),
-                    &destination.interleaved(),
-                    &mut output,
+                    &inputs[0].required_custom::<Image>().interleaved(),
+                    &mut blended,
                 );
-                outputs[0] = DynamicValue::from_custom(Image::from(output));
+                outputs[0] = DynamicValue::from_custom(Image::from(blended));
                 Ok(())
             }),
         )
@@ -223,14 +222,20 @@ fn register_transform(library: &mut LibraryBuilder) {
                 );
                 let scale = Vec2::new(scalar(1), scalar(2));
                 let warp = AffineWarp::new()
-                    .scale(scale)
+                    .scale_around(scale, center)
                     .rotate_around(scalar(3), center)
                     .translate(Vec2::new(scalar(4), scalar(5)));
                 if !warp.is_invertible() {
+                    // The input at fault: one that is no number, else a scale of zero, else a scale
+                    // whose inverse no `f32` holds.
+                    let idx = (1..6)
+                        .find(|&idx| !scalar(idx).is_finite())
+                        .or_else(|| (1..3).find(|&idx| scalar(idx) == 0.0))
+                        .unwrap_or(1);
                     return Err(InvokeError::invalid_input(
-                        1,
-                        "a scale, rotation and translation that make an invertible transform",
-                        (1..6).map(scalar).collect::<Vec<f32>>(),
+                        idx,
+                        "a value that makes an invertible transform",
+                        scalar(idx),
                     ));
                 }
                 let mut output = imaginarium::InterleavedImage::new_zeroed(image.desc());
@@ -239,9 +244,10 @@ fn register_transform(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .description("Applies scale, rotation, and translation to an image.")
+        .description("Scales, then rotates, then translates an image.")
         .category("Image")
         .pure()
+        .revision(1)
         .input(
             1,
             InputDecl::required("Image", IMAGE_DATA_TYPE).description("Image to transform."),
@@ -249,13 +255,17 @@ fn register_transform(library: &mut LibraryBuilder) {
         .input(
             2,
             InputDecl::required("Scale X", DataType::Float)
-                .description("Horizontal scale factor. 1 leaves width unchanged.")
+                .description(
+                    "Horizontal scale factor, about the image center. 1 leaves width unchanged.",
+                )
                 .default(1.0),
         )
         .input(
             3,
             InputDecl::required("Scale Y", DataType::Float)
-                .description("Vertical scale factor. 1 leaves height unchanged.")
+                .description(
+                    "Vertical scale factor, about the image center. 1 leaves height unchanged.",
+                )
                 .default(1.0),
         )
         .input(
@@ -267,13 +277,13 @@ fn register_transform(library: &mut LibraryBuilder) {
         .input(
             5,
             InputDecl::required("Translate X", DataType::Float)
-                .description("Horizontal shift in pixels.")
+                .description("Horizontal shift in pixels, after the scale and rotation.")
                 .default(0.0),
         )
         .input(
             6,
             InputDecl::required("Translate Y", DataType::Float)
-                .description("Vertical shift in pixels.")
+                .description("Vertical shift in pixels, after the scale and rotation.")
                 .default(0.0),
         )
         .output(

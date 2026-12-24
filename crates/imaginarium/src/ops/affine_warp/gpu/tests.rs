@@ -10,13 +10,11 @@ use crate::internals::gpu::test_gpu;
 use crate::internals::image_diff::assert_matches_cpu;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
 
-/// A few ULP can change the nearest pixel, so test nearest only at exact positions (identity and
-/// doubling). Bilinear sampling is continuous and also covers rotation and shrinking.
+/// A few ULP can change the nearest pixel, so test nearest only at exact positions: identity,
+/// doubling and shifts, one of them past the image. Bilinear sampling is continuous and also covers rotation and shrinking.
 #[test]
 fn gpu_matches_cpu() {
-    let Some(gpu) = test_gpu() else {
-        return;
-    };
+    let gpu = test_gpu();
     let (width, height) = (13, 9);
     let center = Vec2::new(6.5, 4.5);
     let cases = [
@@ -32,6 +30,16 @@ fn gpu_matches_cpu() {
             false,
         ),
         (AffineWarp::new().scale(Vec2::new(0.5, 0.75)), [7, 7], false),
+        (
+            AffineWarp::new().translate(Vec2::new(0.5, 0.0)),
+            [width, height],
+            true,
+        ),
+        (
+            AffineWarp::new().translate(Vec2::splat(1000.0)),
+            [width, height],
+            true,
+        ),
     ];
     for format in ColorFormat::ALL {
         let image = create_test_image(format, USize2::new(width, height), 3);

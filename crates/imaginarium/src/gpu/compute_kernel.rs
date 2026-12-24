@@ -179,9 +179,7 @@ mod tests {
     /// leaving the last row part-empty.
     #[test]
     fn rows_of_workgroups_cover_each_index_once() {
-        let Some(gpu) = test_gpu() else {
-            return;
-        };
+        let gpu = test_gpu();
         let shader = "
             struct Params { count: u32 }
             @group(0) @binding(0) var<uniform> params: Params;

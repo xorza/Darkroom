@@ -7,7 +7,9 @@ backend**. lens runs its ops as nodes; lumos holds its frames' planes and
 reads rasters through its codecs.
 
 - **GPU is optional**, behind the `wgpu` feature (off by default). CPU paths
-  compile and pass without it.
+  compile and pass without it. The tests of a build with it need a GPU
+  adapter, a headless machine a software Vulkan driver, and fail without one:
+  a test that skips passes, and nobody sees that it did not run.
 - **Every format.** A new op or shader handles the full format set, or
   declares the narrower list it supports.
 - **One rounding rule.** Narrowing into an integer sample rounds to nearest,
@@ -46,3 +48,11 @@ reads rasters through its codecs.
   [GIMP's](https://docs.gimp.org/3.2/en/file-jpeg-export.html) default. Refused: a raster format
   that carries its quality, as the quality is known before the path is and the format after.
 - **A BigTIFF is written only past what a classic TIFF holds**, 4 GiB, as fewer programs read one.
+- **A warp's steps act in the order of their calls**, and a scale or a turn may name the point that
+  stays put: the order in which
+  [CSS](https://drafts.csswg.org/css-transforms-2/#ctm) composes its translate, rotate and scale
+  about an origin, read from the point outwards. Refused: a call that multiplies from the right, as
+  `glam`'s own product reads, which moves an image before it scales it.
+- **Nearest takes the pixel whose area holds the point**, the rule of a GPU's texture unit. Refused:
+  rounding a centre-based position to even, under which a half-pixel shift doubles some pixels and
+  drops others.

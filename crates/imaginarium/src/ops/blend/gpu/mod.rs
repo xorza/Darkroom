@@ -7,15 +7,8 @@ use crate::gpu::packed_layout::PackedLayout;
 use crate::ops::blend::Blend;
 use crate::ops::blend::pipeline;
 
-pub(super) fn apply(
-    params: Blend,
-    gpu: &Gpu,
-    src: &GpuImage,
-    dst: &GpuImage,
-    output: &mut GpuImage,
-) {
+pub(super) fn apply(params: Blend, gpu: &Gpu, src: &GpuImage, dst: &mut GpuImage) {
     src.desc.assert_same(dst.desc, "src/dst");
-    src.desc.assert_same(output.desc, "src/output");
 
     let uniform = Params {
         // `BlendMode` is `#[repr(u8)]`; the shader's mode contract depends on this order.
@@ -29,7 +22,7 @@ pub(super) fn apply(
         gpu,
         KernelJob {
             params: bytemuck::bytes_of(&uniform),
-            buffers: &[src.read_buffer(), dst.read_buffer(), output.write_buffer()],
+            buffers: &[src.read_buffer(), dst.write_buffer()],
             invocations: uniform.layout.words(),
             output: OutputStart::AsIs,
         },

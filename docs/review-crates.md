@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 10 batches, 139 items
+- [Part 2: Plan](#part-2-plan): 10 batches, 132 items
 
 # Part 1: Proposal
 
@@ -2038,33 +2038,6 @@ Files: `Cargo.toml`; `common`: `fs`, `libm_ext.rs`; `imaginarium`: `Cargo.toml`,
 
 The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) each raise their revision (SCA1).
 
-- [ ] **LEN1, IMG1: `AffineWarp` applies its steps in reverse order, so Transform translates before it scales and rotates, and it scales about the top-left corner.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/ops/affine_warp/mod.rs:54-79; crates/lens/src/image/nodes/processing.rs:220-235 (chain and refusal), :249-278 (port texts); crates/lens/src/image/nodes/tests.rs:211-241
-  - **Defect:** `self.transform *= M` makes the last call act on the point first. crates/imaginarium/examples/affine_warp.rs:86-87, 95-96 writes `.scale(0.9)` then `.translate(center * 0.1)`, which recentres only if translate comes after scale, so the crate's own example expects the order below. Every imaginarium test and bench is single-step (or `rotate_around` alone), so nothing pinned changes. Python: the tables below.
-  - **Who meets it:** any person who sets a Translate together with a Scale or Rotation on Transform, or a Scale alone (the image slides toward or off the top-left)
-  - **Target:** (Declared in the proposal.)
-    Node: `AffineWarp::new().scale_around(scale, center).rotate_around(angle, center).translate(shift)`. Scale X/Y port texts end "about the image center"; Translate texts say "after the scale and rotation". This is the order of CSS (matrix = origin, translate, rotate, scale, minus origin: https://drafts.csswg.org/css-transforms-2/#ctm) and the pivot the Rotation port already names.
-    The refusal names the port at fault: the first non-finite input's index; else the zero scale's index (1 or 2); else 1. The existing four refusal rows then expect 1, 2, 3, 5.
-    Tests. imaginarium: point (50,50), `rotate(π/2)` about (50,50) then `translate(10,0)` maps to (60,50). Node, mono 3×3 `10,20,…,90` row by row, bilinear: rotation π/2 + Translate X 1 = `[0,70,40, 0,80,50, 0,90,60]`; rotation π/2 + Translate Y 1 = `[0,0,0, 70,40,10, 80,50,20]`; scale 1/3 on both = the middle pixel 50, the rest 0; scale 2 on both + Translate X 1 = `[25,30,35, 40,45,50, 55,60,65]`. Compare rotation rows within 1e-4 on `f32` (sin/cos of π/2 are not exact); integer formats exactly.
-  - **Decision:** one answer with SCA1: a raised `Func::revision` drops the stored results of the five funcs whose code changes here (LEN1, IMG2, IMG3, SCD-4, SIM1).
-  - **Needs:** SCA1 (`revision`)
-
-- [ ] **IMG8: Two shaders' end-of-buffer test wraps for an image within a few words of 4 GiB.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/ops/blend/blend.wgsl (`if w * 4u >= params.byte_len`); crates/imaginarium/src/ops/contrast_brightness/contrast_brightness.wgsl (same line)
-  - **Defect:** the dispatch rounds up to whole rows (gpu/compute_kernel.rs), so `w` passes 2^30 and `w * 4u` wraps to a small number. LEN12 rewrites that shader's bindings, so the two land together.
-  - **Who meets it:** latent: no shipped caller runs a GPU op; library API only
-  - **Target:** `if w >= arrayLength(&dst) { return; }`, `&data` in the contrast shader. The inner `offset >= params.byte_len` test then cannot wrap. No test at size; the parity tests hold the rest.
-  - **Needs:** LEN12
-
-- [ ] **LEN12: Blend allocates a full output image although it owns its destination.** *ram, cost*
-  - **Where:** crates/lens/src/image/nodes/processing.rs:145-169; crates/imaginarium/src/ops/blend/mod.rs:118-139, cpu/mod.rs, cpu/blend_row.rs:55-92, blend.wgsl, gpu/mod.rs, bench.rs:112-121, cpu/tests.rs:17, gpu/tests.rs; crates/imaginarium/src/interleaved/row_groups.rs (`zip`); crates/imaginarium/examples/blend.rs:20, 39, examples/pipeline.rs:63
-  - **Defect:** `ContrastBrightness::apply_cpu(&mut image)` is already in place and `Image::take_interleaved` copies only when the image is held elsewhere. `row_groups::zip` has no other user. Its overlapping last group is right for a separate output and wrong in place: it would blend some samples twice.
-  - **Who meets it:** any person who blends: 24 MP RGB f32 is 288 MB more at the peak
-  - **Target:** (Declared in the proposal.)
-    `zip_in_place` runs a partial tail in `padded` scratch groups and copies back the live part, as `in_place` beside it does. The node checks alpha and descriptors on the borrows, then `Image::take_interleaved(mem::take(&mut inputs[1]))`.
-    Tests: the scalar-against-tier table on rows of 1..=3·N+1 samples, which fails if a tail sample is blended twice (Add, alpha 1, src 0.25, dst 0.5 = 0.75 everywhere); a destination held elsewhere is unchanged after the node. Measure `cargo bench-all -- 'blend'`; keep unless a case is slower past the noise floor of docs/PERF.md.
-  - **Needs:** IMG8 with it (same shader); before XTE1
-
 - [ ] **SIM1: The asinh stretch turns pixels far below black white.** *bug, wrong result*
   - **Where:** crates/lumos/src/image_ops/stretch/simd/mod.rs:131-138; crates/lumos/src/image_ops/stretch/mod.rs:400-411 (the scalar eval); crates/simd/src/math.rs:243-250 (doc)
   - **Defect:** Python f32 model: for x under about -4096, `x²/(1+√(1+x²))` cancels `x` and `1 + u` rounds to a wrong positive number: asinh(-24_750_000) = +1.0986, asinh(-53_191_068) = +1.6094. With β = 1e-9 the sample -0.024_75 comes out 0.0513, and 847 of 19 999 samples on [-1, 0) come out bright. β this small comes from the auto solver alone, as the node offers no explicit β. The kernel's doc promises "not positive, or NaN". `MidtoneCurve`'s kernel already clamps its input first.
@@ -2078,12 +2051,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Who meets it:** any person who uses Logarithm on a power of ten or two
   - **Target:** `libm_log(self, base)`: base 10 is `self.libm_log10()`, base 2 is `self.libm_log2()`, else the quotient; doc: "exact on the powers of 10 and 2, where a quotient of two rounded logarithms is not". Tests: `1000.0_f64.libm_log(10.0) == 3.0`, `2f64.powi(29).libm_log(2.0) == 29.0`, `2.0_f64.libm_log(3.0) == 0.630_929_753_571_457_5` (unchanged); node row Logarithm(1000, 10) = 3.0.
   - **Note:** The revision of the func goes up with this change (SCA1)
-
-- [ ] **IMG6: Nearest sampling rounds a half position to the even pixel, so a half-pixel shift doubles some pixels and drops others.** *bug, wrong result*
-  - **Where:** crates/imaginarium/src/ops/affine_warp/cpu/packed_source.rs:48-54; crates/imaginarium/src/ops/affine_warp/shader.wgsl:50-52; crates/imaginarium/src/ops/affine_warp/cpu/tests.rs:57-79
-  - **Defect:** `translate(0.5, 0)` on `[10,20,30,40]` samples -0.5, 0.5, 1.5, 2.5, which `round_ties_even` takes to 0, 0, 2, 2 = `[10,10,30,30]`. `(pos + 0.5).floor()` can itself round up for a position just under a half.
-  - **Who meets it:** latent: only an example, tests and benches use `FilterMode::Nearest`; Transform is bilinear
-  - **Target:** nearest takes the source point in pixel-area coordinates, before the 0.5 taken off for bilinear, and floors it, the rule of every GPU texture unit: `fn nearest<const N: usize>(self, point: Vec2)` reads `(point.x.floor() as i32, point.y.floor() as i32)`; the shader the same. The caller passes the unshifted point to nearest and `point - 0.5` to bilinear. Tests: `translate(0.5, 0)` keeps `[10,20,30,40]`; the 2× downscale of `[10,20,30,40]` is `[20,40]`, its test renamed to say that a tie takes the later pixel; the 2× upscale stays `[0,0,100,100]`.
 
 - [ ] **XDU-9: `PlanarDesc::checked` and `InterleavedDesc::checked` are one check written twice, and their `new`s differ.** *dup*
   - **Where:** crates/imaginarium/src/planar/planar_desc.rs:24-52; crates/imaginarium/src/interleaved/interleaved_desc.rs:20-52; crates/imaginarium/src/error/mod.rs:10-24
@@ -2104,13 +2071,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     No new test. `cargo gate-ship` and `gate-lint` over `--features internals` show a wrong gate.
   - **Needs:** none; `get_or_default` goes here alone
 
-- [ ] **SIM2: `F32x8::min_positive`, kept for a measured NEON gain, lost both its callers.** *perf, cost*
-  - **Where:** crates/imaginarium/src/ops/contrast_brightness/cpu/affine_row.rs:131; crates/imaginarium/src/ops/blend/cpu/blend_row.rs:182; else the op itself: crates/simd/src/f32x8.rs:47, backend/neon/f32x8.rs:114, backend/neon/mod.rs:6, backend/portable/f32x8.rs:87, tests.rs:121
-  - **Defect:** a search finds only the simd test calling it; docs/PERF.md records it as kept, contrast f32 0.83-0.84 and blend f32 0.89-0.94. Both bounds are positive or +∞ in every lane (`Clamp::high`), which is its contract.
-  - **Who meets it:** any person who runs contrast or blend on an f32 image on aarch64
-  - **Target:** `self.low.max(values).min_positive(self.high)` at both sites, results bit-identical, held by the existing tier tests. Measured on aarch64, three alternating rounds: 17 % off contrast and 6 to 13 % off blend, past the 4 % set for it, so the op stays and gets its callers back.
-  - **Needs:** LEN12 (same blend row)
-
 - [ ] **SIM3: No test holds RCD's vector tiers to the scalar reference.** *test*
   - **Where:** crates/lumos/src/image/cfa/demosaic/bayer/rcd/tile.rs:684-696
   - **Defect:** rcd/tests.rs calls the dispatched `demosaic` alone, and `estimate_green` on the portable tier alone. The pattern is markesteijn/tile.rs:816-850.
@@ -2123,12 +2083,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
   - **Who meets it:** maintainers
   - **Target:** both docs "within 2ε relative"; the test sweeps -708 to 709 by 0.5, ends included, padded to whole lanes, and asserts `error <= 2.0 * f64::EPSILON` against `libm`; the 1e-300 escape goes. If a run shows up to 3ε, doc and test both say 3ε.
 
-- [ ] **IMG12: No test holds a cut file, a big-endian or compressed TIFF, or a warp with a translation on the GPU.** *test*
-  - **Where:** crates/imaginarium/src/codec/tests.rs:136-235; crates/imaginarium/src/ops/affine_warp/gpu/tests.rs:20-35; crates/imaginarium/src/ops/blend/gpu/tests.rs; crates/imaginarium/src/ops/contrast_brightness/gpu/tests.rs
-  - **Defect:** read all three; the cases are absent. A row with `1e30, INF` cannot be asked of a GPU: gpu/packed.wgsl notes that WGSL lets an implementation assume no infinity, `1e30 · 1e30` is one, and `assert_matches_cpu` is an absolute 1e-6.
-  - **Who meets it:** maintainers
-  - **Target:** `raw_tiff` takes a byte order; a big-endian u16 pixel 0x0102 reads 258; photometric 0 (WhiteIsZero) `[0,255]` reads `[255,0]`; one LZW and one Deflate file made with the `tiff` encoder equal the uncompressed one; a PNG and a TIFF cut to half their bytes error (JPEG with IMG5). GPU warp rows: `translate(0.5, 0)` bilinear, `translate(1000, 1000)` all zero. One f32 row `[-1.0, 0.0, 1.0, 2.0]` through blend and contrast under each `Clamp`, GPU against CPU.
-
 - [ ] **XTE1: Most node funcs are never run by a test that looks at their output.** *test*
   - **Where:** crates/lens/src/image/nodes/tests.rs:203-241; crates/lens/src/astro/nodes/tests.rs; crates/scenarium/src/internals/func_invoker.rs:33-55
   - **Defect:** Blend and Transform assert `is_ok()` alone; a lambda reads `inputs[n]` by position, so a swap passes. `channel_affine.rs` confirms the contrast formula (0.5·(1-c) + b + v·c).
@@ -2137,12 +2091,6 @@ The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) eac
     Brightness / Contrast 0.25, brightness 0.125, contrast 2 = 0.125. Blend Normal, alpha 0.25, source 0.75, destination 0.25 = 0.375; Subtract, alpha 1, source 0.25, destination 0.75 = 0.5. Convert RGB u8 (0,255,51) to RGBA u8 = (0,255,51,255); "As Is" = the same descriptor and bytes. Transform: LEN1's rows, and Translate X 1 alone = `[0,10,20, 0,40,50, 0,70,80]`, Translate Y 1 alone = `[0,0,0, 10,20,30, 40,50,60]`.
     Each lumos op node equals the op's own `apply` on a clone of the frame, for two configs whose outputs differ. Build Masters with one role wired at a time: `Masters`' `Display` names that role alone. Stack Lights with a dark wired logs a calibration. The ML nodes need a model: ml.rs's tests say that only `real-data` runs them.
   - **Needs:** LEN1, LEN12
-
-- [ ] **XTE4: Imaginarium's GPU tests pass without running when no device opens.** *test*
-  - **Where:** crates/imaginarium/src/internals/mod.rs:54-77; ops/contrast_brightness/gpu/tests.rs:15; ops/blend/gpu/tests.rs:16; ops/affine_warp/gpu/tests.rs:17; gpu/compute_kernel.rs:182; gpu/gpu_image.rs:218; gpu/mod.rs:167; .github/workflows/ci.yml:49
-  - **Defect:** all six sites return early on `None`; libtest hides a passing test's stderr, so the "skipped" line is never seen. palantir's AGENTS.md rules "Every test needs a GPU adapter", and the same gate builds on it. A machine without `wgpu` still has `gate-lint-nogpu`.
-  - **Who meets it:** maintainers; CI stays green if its software Vulkan driver stops installing
-  - **Target:** `pub(crate) fn test_gpu() -> &'static Gpu` over `static TEST_GPU: LazyLock<Gpu>`, which panics with `"no GPU device, install a software Vulkan driver: {ErrorChain}"`; the six `let … else` become `let gpu = test_gpu();`. The CI comment: "imaginarium's GPU tests need a device, and a runner has no GPU." imaginarium's AGENTS.md: "The tests need a GPU adapter; a headless machine a software Vulkan driver."
 
 ## Batch 13: What nodes declare and report
 

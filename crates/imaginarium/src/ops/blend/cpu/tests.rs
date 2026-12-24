@@ -1,5 +1,5 @@
 use common::USize2;
-use simd::IsaTier;
+use simd::{IsaTier, U8_LANES};
 
 use crate::color::color_format::{ColorFormat, SampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
@@ -11,10 +11,10 @@ use crate::ops::blend::{Blend, BlendMode};
 use crate::ops::clamp::Clamp;
 use crate::ops::clamp::internals::hold;
 
-/// Blends `src` over `dst` into a fresh image through the public CPU entry point.
+/// `src` blended over a copy of `dst` through the public CPU entry point.
 fn blend(params: Blend, src: &InterleavedImage, dst: &InterleavedImage) -> InterleavedImage {
-    let mut output = InterleavedImage::new_zeroed(dst.desc());
-    params.apply_cpu(src, dst, &mut output);
+    let mut output = dst.clone();
+    params.apply_cpu(src, &mut output);
     output
 }
 
@@ -131,6 +131,49 @@ fn alpha_zero_returns_dst_and_alpha_one_returns_src() {
     }
 }
 
+/// Every row length up to three steps of the widest kernel, 32 `u8` samples, and one more. Added
+/// once, 0.25 over 0.5 is 0.75; a tail sample that two steps took would be 1.
+#[test]
+fn every_sample_of_a_row_is_blended_once() {
+    let params = Blend::new(BlendMode::Add, 1.0);
+    let row = |format, width, sample: &[u8]| {
+        InterleavedImage::new_with_data(
+            InterleavedDesc::new(USize2::new(width, 1), format),
+            sample.repeat(width),
+        )
+        .unwrap()
+    };
+    // 64 + 127 = 191 and 16 384 + 32 767 = 49 151.
+    let samples = [
+        (ColorFormat::MONO_U8, vec![64], vec![127], vec![191]),
+        (
+            ColorFormat::MONO_U16,
+            16_384_u16.to_ne_bytes().to_vec(),
+            32_767_u16.to_ne_bytes().to_vec(),
+            49_151_u16.to_ne_bytes().to_vec(),
+        ),
+        (
+            ColorFormat::MONO_F32,
+            0.25_f32.to_ne_bytes().to_vec(),
+            0.5_f32.to_ne_bytes().to_vec(),
+            0.75_f32.to_ne_bytes().to_vec(),
+        ),
+    ];
+    for tier in IsaTier::supported() {
+        for (format, src, dst, sum) in &samples {
+            for width in 1..=3 * U8_LANES + 1 {
+                let mut output = row(*format, width, dst);
+                cpu::apply_on(tier, params, &row(*format, width, src), &mut output);
+                assert_eq!(
+                    output.bytes(),
+                    row(*format, width, sum).bytes(),
+                    "{tier} {format} {width}"
+                );
+            }
+        }
+    }
+}
+
 /// A step covers eight `u8` or two `f32` pixels. Widths 1, 3, 17 and 64 exercise short rows, tails
 /// and whole steps. Include exceptional floats and a NaN alpha even for integer paths.
 #[test]
@@ -156,8 +199,8 @@ fn every_tier_matches_the_scalar_reference() {
                 {
                     for alpha in [0.0, 0.35, 1.0, f32::NAN] {
                         let params = Blend::new(mode, alpha).clamp(clamp);
-                        let mut output = InterleavedImage::new_zeroed(dst.desc());
-                        cpu::apply_on(tier, params, &src, &dst, &mut output);
+                        let mut output = dst.clone();
+                        cpu::apply_on(tier, params, &src, &mut output);
                         let reference = scalar(params, &src, &dst);
 
                         assert!(
@@ -199,12 +242,12 @@ fn the_hold_keeps_nan_and_negative_zero() {
 
 /// The scalar reference over every row of `src` and `dst`, past the kernels.
 fn scalar(params: Blend, src: &InterleavedImage, dst: &InterleavedImage) -> InterleavedImage {
-    let mut output = InterleavedImage::new_zeroed(dst.desc());
+    let mut output = dst.clone();
     let format = src.desc().color_format();
     let stride = src.desc().row_byte_len();
-    let rows = src.bytes().chunks(stride).zip(dst.bytes().chunks(stride));
-    for ((src_row, dst_row), out_row) in rows.zip(output.bytes_mut().chunks_mut(stride)) {
-        cpu::internals::scalar_row(params, format, src_row, dst_row, out_row);
+    let rows = src.bytes().chunks(stride);
+    for (src_row, dst_row) in rows.zip(output.bytes_mut().chunks_mut(stride)) {
+        cpu::internals::scalar_row(params, format, src_row, dst_row);
     }
     output
 }

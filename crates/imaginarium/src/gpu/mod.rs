@@ -160,13 +160,10 @@ mod tests {
         }
     }
 
-    /// A device exists when the host has a GPU, and it binds at least wgpu's downlevel
-    /// 128 MiB storage buffer.
+    /// A device binds at least wgpu's downlevel 128 MiB storage buffer.
     #[test]
     fn a_device_binds_large_buffers() {
-        let Some(gpu) = test_gpu() else {
-            return;
-        };
+        let gpu = test_gpu();
         assert!(
             gpu.max_buffer_byte_len() >= 128 << 20,
             "{}",

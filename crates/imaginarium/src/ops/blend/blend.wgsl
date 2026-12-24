@@ -14,8 +14,7 @@ struct Params {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> src: array<u32>;
-@group(0) @binding(2) var<storage, read> dst: array<u32>;
-@group(0) @binding(3) var<storage, read_write> output: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dst: array<u32>;
 
 fn blend_channel(s: f32, d: f32, mode: u32) -> f32 {
     switch mode {
@@ -46,7 +45,7 @@ fn main(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = linear_index(gid, groups);
-    if w * 4u >= params.byte_len {
+    if w >= arrayLength(&dst) {
         return;
     }
 
@@ -65,5 +64,5 @@ fn main(
         let blended = blend_elem(s, d, is_alpha) * scale;
         out_word = out_word | pack(blended, shift, sample_byte_len);
     }
-    output[w] = out_word;
+    dst[w] = out_word;
 }

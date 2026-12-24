@@ -215,9 +215,7 @@ mod tests {
     /// back byte for byte through both readback paths and a buffer copy.
     #[test]
     fn upload_and_read_back_round_trip() {
-        let Some(gpu) = test_gpu() else {
-            return;
-        };
+        let gpu = test_gpu();
         for format in ColorFormat::ALL {
             let image = create_test_image(format, USize2::new(7, 3), 11);
             let uploaded = GpuImage::from_image(gpu, &image).unwrap();

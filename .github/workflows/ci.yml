@@ -46,7 +46,7 @@ jobs:
       - uses: xorza/rust-ci/setup@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
         with:
           apt-packages: libssl-dev pkg-config
-      # So imaginarium's GPU tests run on a runner with no GPU instead of skipping.
+      # imaginarium's GPU tests need a device, and a runner has no GPU.
       - uses: xorza/rust-ci/lavapipe@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
       - uses: xorza/rust-ci/crash-capture@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
       # The gate of AGENTS.md, one step per command. Each runs past an earlier failure, so one run

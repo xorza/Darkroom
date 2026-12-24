@@ -134,6 +134,8 @@ a prototype timed and taken back out.
   rounds, NEON in cache. Contrast 0.834 of the time for each layout; blend 0.875 to 0.898 for normal,
   add, subtract and multiply, 0.911 to 0.914 for screen, 0.942 to 0.945 for overlay. In µs, before
   and after: contrast RGBA 2.13 and 1.77, blend normal RGBA 2.83 and 2.49.
+  - It is in the code, with a blend in place of its destination: integer blends 0.94 to 0.956 of the
+    time in cache, a full-frame blend 0.85 to 1.0, two ABBA rounds.
 - **Tests over 1 s**, two runs of `cargo gate-test`, all in `lumos`, in seconds:
 
   | Test | First | Second |

@@ -45,16 +45,20 @@ impl<'a, T: Sample> PackedSource<'a, T> {
         px
     }
 
+    /// The pixel whose area holds `point`, pixel `(x, y)` covering `[x, x + 1) × [y, y + 1)`, as
+    /// [Vulkan](https://docs.vulkan.org/spec/latest/chapters/textures.html) selects a nearest
+    /// texel. Rounding the centre-based position instead takes a point between two pixels to the
+    /// even one, so a half-pixel shift doubles some and drops the others.
     #[inline]
-    pub(super) fn nearest<const N: usize>(self, pos: Vec2) -> [f32; 4] {
-        // `round_ties_even` matches WGSL `round`, which rounds halves to even.
-        let x = pos.x.round_ties_even() as i32;
-        let y = pos.y.round_ties_even() as i32;
-        self.read::<N>(x, y)
+    pub(super) fn nearest<const N: usize>(self, point: Vec2) -> [f32; 4] {
+        self.read::<N>(point.x.floor() as i32, point.y.floor() as i32)
     }
 
+    /// The mix of the four pixels whose centres surround `point`, a pixel's centre lying ½ past
+    /// its corner.
     #[inline]
-    pub(super) fn bilinear<const N: usize>(self, pos: Vec2) -> [f32; 4] {
+    pub(super) fn bilinear<const N: usize>(self, point: Vec2) -> [f32; 4] {
+        let pos = point - 0.5;
         let fx0 = pos.x.floor();
         let fy0 = pos.y.floor();
         let fx = pos.x - fx0;

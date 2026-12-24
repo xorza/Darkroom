@@ -47,11 +47,14 @@ fn read_pixel(x: i32, y: i32) -> vec4<f32> {
     return color;
 }
 
-fn sample_nearest(pos: vec2<f32>) -> vec4<f32> {
-    return read_pixel(i32(round(pos.x)), i32(round(pos.y)));
+// The pixel whose area holds the point.
+fn sample_nearest(point: vec2<f32>) -> vec4<f32> {
+    return read_pixel(i32(floor(point.x)), i32(floor(point.y)));
 }
 
-fn sample_bilinear(pos: vec2<f32>) -> vec4<f32> {
+// The mix of the four pixels whose centres surround the point.
+fn sample_bilinear(point: vec2<f32>) -> vec4<f32> {
+    let pos = point - vec2<f32>(0.5, 0.5);
     let x0 = i32(floor(pos.x));
     let y0 = i32(floor(pos.y));
     let fx = pos.x - f32(x0);
@@ -75,13 +78,13 @@ fn main(
     let out_y = pixel / params.output_size.x;
 
     let out_pos = vec2<f32>(f32(out_x) + 0.5, f32(out_y) + 0.5);
-    let src_pos = params.inv_matrix * out_pos + params.inv_translation - vec2<f32>(0.5, 0.5);
+    let src_point = params.inv_matrix * out_pos + params.inv_translation;
 
     var color: vec4<f32>;
     if params.filter_mode == 0u {
-        color = sample_nearest(src_pos);
+        color = sample_nearest(src_point);
     } else {
-        color = sample_bilinear(src_pos);
+        color = sample_bilinear(src_point);
     }
 
     let base = pixel * params.channel_count;
