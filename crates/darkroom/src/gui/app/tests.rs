@@ -455,6 +455,7 @@ fn wires_anchored(app: &App) -> usize {
     use crate::gui::port_ref::PortRef;
 
     let geometry = app.session.geometry();
+    let view = &app.session.open.document().main_view;
     app.session
         .open
         .document()
@@ -467,8 +468,9 @@ fn wires_anchored(app: &App) -> usize {
             Binding::Const(_) => None,
         })
         .filter(|&(input, output)| {
-            geometry.ports.center(PortRef::from(input)).is_some()
-                && geometry.ports.center(PortRef::from(output)).is_some()
+            [PortRef::from(input), PortRef::from(output)]
+                .into_iter()
+                .all(|port| geometry.ports.center(view, port).is_some())
         })
         .count()
 }

@@ -495,7 +495,7 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
             let pos = draw_ctx
                 .geometry()
                 .ports
-                .center(port)
+                .center(node_ctx.graph_ctx.view(), port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
             let spawn = PreviewSpawn {
                 port: output.port(),

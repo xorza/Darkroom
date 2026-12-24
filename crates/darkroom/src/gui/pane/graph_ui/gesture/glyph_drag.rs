@@ -3,6 +3,7 @@
 use glam::Vec2;
 use scenarium::NodeId;
 
+use crate::core::document::graph_view::GraphView;
 use crate::gui::node_key::NodeKey;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
 
@@ -50,9 +51,14 @@ impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
     /// else `pointer` in canvas-world coords (see
     /// [`world_pointer`](crate::gui::pane::graph_ui::canvas::world_pointer)). `None` when neither
     /// resolves (pointer off-window, or a snap target not yet measured); the preview doesn't paint.
-    pub(crate) fn free_end(self, pointer: Option<Vec2>, layer: &PortLayer<B>) -> Option<Vec2> {
+    pub(crate) fn free_end(
+        self,
+        pointer: Option<Vec2>,
+        layer: &PortLayer<B>,
+        view: &GraphView,
+    ) -> Option<Vec2> {
         match self.snap {
-            Some(key) => layer.center(key),
+            Some(key) => layer.center(view, key),
             None => pointer,
         }
     }

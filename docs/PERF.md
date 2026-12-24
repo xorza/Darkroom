@@ -107,6 +107,8 @@ a prototype timed and taken back out.
     of view and no rule yet for a ghost wire's ends: 0.24 ms less in both cases.
   - The cull asked before a node's declaration is resolved: 0.04 ms less in both cases, alone or on
     top of the first.
+  - The first is in the code, with the rule for a ghost wire's ends: `cached` 0.60 → 0.37 ms and
+    `pan` 0.68 → 0.46 ms.
 - **Pack Resources over 100 files of 50 MiB**: 4.1 s, and 3.9 s with every copy there already, all in
   one frame. The files were in the page cache, so a cold disk takes longer.
 - **A save of a `.darkroomz` that bundles 20 FITS files of 50 MiB**, 16-bit noise that deflates to

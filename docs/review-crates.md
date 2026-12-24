@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 13 batches, 181 items
+- [Part 2: Plan](#part-2-plan): 12 batches, 179 items
 
 # Part 1: Proposal
 
@@ -2027,27 +2027,6 @@ Each item whose shape differs from its target, and why.
   nothing.
 - **DND4.** One test holds the second pass a resize takes, on the canvas; an image viewer's fit reads
   its size in the same pass and gets no test of its own.
-
-## Batch 9: The canvas and its gestures
-
-Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`.
-
-- [ ] **DND8: Four loops repeat one committed-wire body, and two of them find a wire's ends another way than the ties do.** *dup*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/draw/wire/mod.rs:189-330; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs
-  - **Defect:** scene/tie_layout/mod.rs:102-116 `Span::of` resolves both ends of any `WireKey`, ghost-aware, and `TieLayout` uses it; the live loops read `ports.center` and `events.center`. For a live wire the two agree, as a declared port is in the live layer.
-  - **Who meets it:** none; readers of the code
-  - **Target:** (Declared in the proposal.)
-    `draw_committed` resolves `Span::of`, ORs `wire_end_hovered`, `lit` and `wid::lit_by_tie`, takes `ties.pieces(key)` or the one straight piece, calls `draw_wire`, and marks `mark_broken_input` for a data key or `mark_broken_subscription` for an event key. The four loops become a key and a tint each, in today's order: ghosts, data, events. draw/wire/tests.rs and the breaker tests hold the behavior.
-
-- [ ] **DND6, DND9: `CanvasGeometry` stores each port's center, derived from two values it can read, and keeps a `drag_started` nobody reads.** *perf, cost*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/mod.rs:22-27, 103-110, 129-261; crates/darkroom/src/gui/pane/graph_ui/scene/canvas_geometry/port_layer.rs:22-32, 53-91, 107-127, 172-188; crates/darkroom/src/gui/pane/graph_ui/scene/tie_layout/mod.rs:102-116; the callers of `center`
-  - **Defect:** `rebuild` writes `layout_center` and `reposition` writes it again after the drain. A culled node still pays an offset read, an insert, and the two again in `reposition`, per port. `drag_started` is read only in `PortLayer::record`, on the value just built.
-  - **Who meets it:** any person with a large graph, on every recorded frame. Measured on 1,000 nodes, 10 of them in view: a prototype of the target, without its rule for a ghost wire's ends, took 0.24 ms off a frame of 0.59 ms (`cached`) and of 0.67 ms (`pan`)
-  - **Target:** time it with `integration/editor_frame/large_graph`, before and after.
-    (Declared in the proposal.)
-    `reposition`, `replay` and `replay_cached` go; `rebuild` skips a node with no body rect after its `has_unmeasured` check. Changed: how an end picks its layer. An offset outlives its port's declaration, so "live layer, else ghost layer" would put a ghost wire on a port that is gone. A live wire's ends read `ports`, `events` and `triggers` alone, as a committed wire joins two declared ports. A ghost wire's ends ask the node whether it declares the port (`NodeCtx::input` / `output` and the event and trigger forms) and read the live layer if so, else the ghost one. `Span::of` takes the `GraphCtx` and the `WireForm` for it. `started` becomes a local in `record`, the field goes, and the doc at canvas_geometry/mod.rs:22-27 is corrected.
-    Tests: keep `a_culled_nodes_ports_stay_anchored…` and `a_dragged_nodes_ports_follow_it…`. New: record a node, drop one of its ports from its declaration leaving a ghost wire, one frame: the ghost end is at the ghost dot's center, not at the old offset. Refused, measured: the cull asked before a node's declaration is resolved, which saves 0.04 ms of the same frame.
-  - **Needs:** DND8 (one place that resolves a wire's ends)
 
 ## Batch 10: Inspector, viewer and interface card
 

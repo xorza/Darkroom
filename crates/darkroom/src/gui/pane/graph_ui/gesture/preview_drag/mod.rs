@@ -50,7 +50,7 @@ pub(crate) fn start(ui: &mut Ui, ctx: CanvasCtx<'_>) -> Option<GrabStart> {
     let func = preview_sink::registered(graph_ctx.library())?;
     // A port that hasn't measured has no position to start from, so no node is created, rather
     // than stranding a card at the canvas origin.
-    let center = geometry.ports.center(port)?;
+    let center = geometry.ports.center(graph_ctx.view(), port)?;
     let node_id = NodeId::unique();
     // A brand-new node is in no selection yet, so it drags alone. The anchor is the port circle,
     // the widget that owns this press, as the node has no response to poll yet; started there, so

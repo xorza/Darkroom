@@ -45,7 +45,7 @@ impl WireUi {
     /// Drives the in-flight wire: latches a fresh drag, tracks the snap target, and resolves on
     /// the button's release.
     ///
-    /// The first port whose `PortLayer::first_drag_started` fires starts a wire. While it is held,
+    /// The first port whose `PortLayer::started_drag` names starts a wire. While it is held,
     /// every port is rescanned each frame for the topmost opposite-kind port under the pointer
     /// (`drag.snap`). On release a compatible snap commits, a drop on a boundary node exposes the
     /// port, an input dropped on its own body gets a const, and a drop on empty canvas returns the
@@ -118,11 +118,11 @@ impl WireUi {
             return;
         };
         let start_port = drag.from;
-        let Some(start) = geometry.ports.center(start_port) else {
+        let Some(start) = geometry.ports.center(graph_ctx.view(), start_port) else {
             return;
         };
         let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera());
-        let Some(end) = drag.free_end(pointer, &geometry.ports) else {
+        let Some(end) = drag.free_end(pointer, &geometry.ports, graph_ctx.view()) else {
             return;
         };
         // Oriented by kind (`p0` the output end), so the preview matches the committed curve.

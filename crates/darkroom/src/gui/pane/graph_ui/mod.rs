@@ -45,6 +45,7 @@ use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::selection::Selection;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 
@@ -249,11 +250,10 @@ impl GraphUi {
 
     fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
-        self.geometry.reposition(graph_ctx.view());
         let geometry = &self.geometry;
-        self.ties
-            .rebuild(graph_ctx.view(), |wire| Span::of(geometry, wire));
-        let geometry = &self.geometry;
+        self.ties.rebuild(graph_ctx.view(), |wire| {
+            Span::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))
+        });
         let theme = graph_ctx.theme();
         let viewport = graph_ctx.camera();
         // The selection to paint: the live rubber-band preview while a band is in flight, else
@@ -401,7 +401,13 @@ mod tests {
                     .node_world_rect(graph_ctx.node(node_id).unwrap())
                     .unwrap()
             });
-            let centers = ports.map(|port| h.graph_ui.geometry.ports.center(port).unwrap());
+            let centers = ports.map(|port| {
+                h.graph_ui
+                    .geometry
+                    .ports
+                    .center(graph_ctx.view(), port)
+                    .unwrap()
+            });
             (rects, centers)
         };
         h.prime(2);

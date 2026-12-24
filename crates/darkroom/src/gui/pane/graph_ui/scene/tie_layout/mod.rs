@@ -8,8 +8,9 @@ use glam::Vec2;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
-use crate::gui::pane::graph_ui::scene::wire::Wire;
+use crate::gui::pane::graph_ui::scene::wire::{Wire, WireForm};
 use crate::gui::port_ref::PortRef;
 
 /// World units between two strands of a band, and the band's length past its outer strands.
@@ -100,16 +101,22 @@ pub(crate) struct Span {
 }
 
 impl Span {
-    /// `wire`'s ends as `geometry` places them, or `None` while a port has not recorded yet.
-    pub(crate) fn of(geometry: &CanvasGeometry, wire: WireKey) -> Option<Self> {
+    /// The ends of `wire`, of the graph in view, as `geometry` places them, or `None` while a port
+    /// has not recorded yet.
+    pub(crate) fn of(
+        geometry: &CanvasGeometry,
+        graph_ctx: GraphCtx<'_>,
+        wire: WireKey,
+        form: WireForm,
+    ) -> Option<Self> {
         let (start, end) = match wire {
             WireKey::Data(DataWire { output, input }) => (
-                geometry.port_center(PortRef::from(output))?,
-                geometry.port_center(PortRef::from(input))?,
+                geometry.port_center(graph_ctx, PortRef::from(output), form)?,
+                geometry.port_center(graph_ctx, PortRef::from(input), form)?,
             ),
             WireKey::Event(subscription) => (
-                geometry.event_center(subscription.event)?,
-                geometry.trigger_center(subscription.trigger)?,
+                geometry.event_center(graph_ctx, subscription.event, form)?,
+                geometry.trigger_center(graph_ctx, subscription.trigger, form)?,
             ),
         };
         Some(Self { start, end })

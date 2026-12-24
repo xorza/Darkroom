@@ -525,6 +525,11 @@ impl<'a> NodeCtx<'a> {
         }
     }
 
+    /// Whether the node shows the trigger `trigger`, its own or a row's.
+    pub(crate) fn has_trigger(self, trigger: PortId) -> bool {
+        self.triggers().contains(trigger)
+    }
+
     /// Every `TriggerPort` the node shows, its own or its rows': [`Self::event_ports`] for a
     /// subscription's other end.
     pub(crate) fn trigger_ports(self) -> impl Iterator<Item = TriggerPort> {
