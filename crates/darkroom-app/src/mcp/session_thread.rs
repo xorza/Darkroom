@@ -17,6 +17,7 @@ use darkroom::driver::{Driver, OpenMode, SessionConfig};
 
 use crate::mcp::connection::UNANSWERED_MAX;
 use crate::mcp::content::{Content, ToolAnswer};
+use crate::mcp::params::ParamError;
 use crate::mcp::server_end::ServerEnd;
 
 thread_local! {
@@ -360,6 +361,12 @@ impl fmt::Debug for Posted {
 impl From<DriverError> for ToolError {
     fn from(error: DriverError) -> Self {
         Self(ErrorChain::new(&error).to_string())
+    }
+}
+
+impl From<ParamError> for ToolError {
+    fn from(error: ParamError) -> Self {
+        Self(error.to_string())
     }
 }
 

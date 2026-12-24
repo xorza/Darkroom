@@ -90,6 +90,12 @@ impl Region {
                 let max = point(world.max())?;
                 // Not `from_min_max`: a rect of negative size is a caller's empty region.
                 let size = max - min;
+                // A finite rect of the canvas can overflow under the camera.
+                if !min.is_finite() || !size.is_finite() {
+                    return Err(DriverError::EmptyRegion {
+                        region: format!("{self:?}"),
+                    });
+                }
                 Ok(Some(Rect::new(min.x, min.y, size.x, size.y)))
             }
         }

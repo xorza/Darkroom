@@ -51,13 +51,6 @@ pub enum DriverError {
     #[error("the caller no longer waits for the run")]
     GivenUp,
     #[error(
-        "'{chord}' is not a key chord: write modifiers and one key joined by '+', as ctrl+shift+z, \
-         enter, escape, f2, delete or a single character"
-    )]
-    BadChord { chord: String },
-    #[error("a pinch factor of {factor} zooms nowhere; give a positive one, above 1 to zoom in")]
-    BadPinch { factor: f32 },
-    #[error(
         "{found:?} is a control character no key types; type a newline or a tab, or press the key"
     )]
     Untypable { found: char },

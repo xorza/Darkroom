@@ -19,6 +19,9 @@ use palantir::{DebugOverlayConfig, SystemScale};
 const MAX_WINDOW_SIDE: u32 = 8192;
 /// The smallest scale a session takes: at a quarter, a 12 px label is 3 pixels high.
 const MIN_SCALE: f32 = 0.25;
+/// The largest scale a session takes, past every display's: a window of one pixel still answers a
+/// shot at it.
+const MAX_SCALE: f32 = 8.0;
 
 pub(crate) const HELP: &str = "\
 darkroom node-graph editor
@@ -36,7 +39,7 @@ Options:
                        software one
       --debug-overlay  Paint each frame's damage and the frame stats over the window
       --size <WxH>     The headless window's physical size [default: 1600x1000]
-      --scale <SCALE>  The headless window's physical pixels per logical pixel, 0.25 or more
+      --scale <SCALE>  The headless window's physical pixels per logical pixel, 0.25 to 8
                        [default: 1]
   -h, --help           Print help
   -V, --version        Print version
@@ -111,8 +114,7 @@ impl fmt::Display for CliError {
 #[derive(Clone, Copy, Debug)]
 struct WindowSize(UVec2);
 
-/// Physical pixels per logical pixel, finite and at least [`MIN_SCALE`], so a label stays
-/// readable.
+/// Physical pixels per logical pixel, from [`MIN_SCALE`] to [`MAX_SCALE`].
 #[derive(Clone, Copy, Debug)]
 struct WindowScale(SystemScale);
 
@@ -295,13 +297,13 @@ impl FromStr for WindowScale {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         text.parse::<f32>()
             .ok()
-            .filter(|scale| *scale >= MIN_SCALE)
+            .filter(|scale| (MIN_SCALE..=MAX_SCALE).contains(scale))
             .and_then(SystemScale::new)
             .map(Self)
             .ok_or_else(|| {
                 format!(
                     "'{text}' is no scale; give the physical pixels per logical pixel, \
-                     {MIN_SCALE} or more"
+                     {MIN_SCALE} to {MAX_SCALE}"
                 )
             })
     }
@@ -509,9 +511,10 @@ mod tests {
     }
 
     /// A size is `WxH` in whole pixels, each side from 1 to 8192, the edges taken; anything else
-    /// is refused with the form to write. A scale is a number from a quarter, the edge taken.
+    /// is refused with the form to write. A scale is a number from a quarter to 8, the edges
+    /// taken.
     #[test]
-    fn a_window_size_is_width_x_height_and_a_scale_reads_at_a_quarter() {
+    fn a_window_size_is_width_x_height_and_a_scale_is_a_quarter_to_8() {
         for (text, size) in [("1600x1000", [1600, 1000]), ("1x8192", [1, 8192])] {
             assert_eq!(text.parse::<WindowSize>().unwrap().0, UVec2::from(size));
         }
@@ -527,12 +530,14 @@ mod tests {
                 format!("'{none}' is no window; give each side from 1 to 8192 pixels")
             );
         }
-        assert_eq!("0.25".parse::<WindowScale>().unwrap().0.get(), 0.25);
-        for bad in ["0.24", "NaN", "inf", "-2", "two"] {
+        for (text, scale) in [("0.25", 0.25), ("8", 8.0)] {
+            assert_eq!(text.parse::<WindowScale>().unwrap().0.get(), scale);
+        }
+        for bad in ["0.24", "8.01", "1e6", "NaN", "inf", "-2", "two"] {
             assert_eq!(
                 bad.parse::<WindowScale>().unwrap_err(),
                 format!(
-                    "'{bad}' is no scale; give the physical pixels per logical pixel, 0.25 or more"
+                    "'{bad}' is no scale; give the physical pixels per logical pixel, 0.25 to 8"
                 )
             );
         }

@@ -341,11 +341,8 @@ pub struct NodeDetails { pub events: Vec<String>, pub disabled: bool, .. }
 pub struct LegendNode { pub graph: String, .. }
 
 // mcp/params.rs
-#[derive(Clone, Copy, Debug)]
-struct Finite(f32);                                                 // Deserialize refuses the rest
-struct ShotParams { max_side: Option<NonZeroU32>, .. }
 const DRAG_STEPS_MAX: u32 = 600;
-enum ParamError { BadChord(..), BadPinch(..), TooManySteps { steps: NonZeroU32 } }
+ParamError::TooManySteps { steps: NonZeroU32 }
 // mcp/session_thread.rs, on the `Clone` handle
 pub(super) fn close(&self) -> Result<(), SessionGone>;              // Tasks, with run_and_wait
 // mcp/server_end.rs
@@ -645,22 +642,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 4: numbers at the tool's border
-
-Files: `crates/darkroom-app/src/{cli.rs,mcp/params.rs,mcp/tool.rs}`, `driver/{shot,locator,error}.rs`.
-
-- [ ] **4.1 [ran]** `params.rs:135,168,173,175,230`, `shot.rs:80`: `1e39` reads as infinity. In a shot's world
-  region it ends the session, beside a window the window; in a scroll it answers success and does nothing.
-  `Finite` for the five fields.
-- [ ] **4.2** `shot.rs` `Region::rect`, `locator.rs` `EditorTarget::World`: a finite world point can still
-  overflow under the camera. `EmptyRegion` and `LocateMiss::OffScreen`. Test:
-  `Rect::new(3e38, 0.0, 3e38, 10.0)`.
-- [ ] **4.3 [ran]** `cli.rs:298`: `--scale 1e6` starts and panics at the first shot. A ceiling, as `--size`
-  has: 8, at which a 1 x 1 window still answers a shot.
-- [ ] **4.4 [ran]** `params.rs:88`: `max_side: 0` is refused after the whole batch played.
-  `Option<NonZeroU32>`.
-- [ ] **4.5** `driver/error.rs`: `BadChord` and `BadPinch` are made in `params.rs` alone. `ParamError` there.
 
 ## Batch 5: paths, archives and the load
 
@@ -1023,3 +1004,6 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   closes the window itself, so one route closes it.
 - **3.5, 3.8** the recover prompt has a `RecoverStep` of its own, as it holds copies and not the document;
   the document's answers are `DocumentAnswer`, since `gui::dialogs` holds a `DialogAnswer`.
+- **4.2** the locator needed no check: a point past an `f32` is on no canvas and reads as off screen
+  already, which a test now holds.
+- **4.5** `ParamError` writes its own `Display`, as `CliError` beside it does, so the crate takes no `thiserror`.

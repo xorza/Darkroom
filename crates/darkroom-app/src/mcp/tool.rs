@@ -1,7 +1,6 @@
 //! [`Tool`]: the editor's tools, each a job on the editor's thread.
 
 use std::borrow::Cow;
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -261,11 +260,7 @@ fn wait_run(
 }
 
 fn shot(driver: &mut Driver, params: ShotParams) -> Result<Vec<Content>, ToolError> {
-    let Some(max_side) = NonZeroU32::new(params.max_side.unwrap_or(MAX_SIDE)) else {
-        return Err(ToolError(
-            "max_side is 0; give the picture's longer side in pixels".to_string(),
-        ));
-    };
+    let max_side = params.max_side.unwrap_or(MAX_SIDE);
     let shot = driver.shot(&Region::from(params.region), max_side)?;
     let legend = json(&ShotLegend {
         path: &shot.path,

@@ -413,14 +413,16 @@ fn a_press_is_refused_where_its_target_is_covered() {
     let report = driver.act(&[onto(-apart), click(node(CONVERT))]).unwrap();
     assert_eq!(report.selection, [CONVERT]);
 
-    let away = Locator::app(EditorTarget::World(Vec2::splat(1e4)));
-    assert!(matches!(
-        driver.act(&[click(away)]),
-        Err(ActFailure {
-            error: DriverError::Locate(LocateError::OffScreen { .. }),
-            ..
-        })
-    ));
+    for away in [1e4, f32::MAX, f32::MIN] {
+        let away = Locator::app(EditorTarget::World(Vec2::splat(away)));
+        assert!(matches!(
+            driver.act(&[click(away)]),
+            Err(ActFailure {
+                error: DriverError::Locate(LocateError::OffScreen { .. }),
+                ..
+            })
+        ));
+    }
 }
 
 /// Two clicks on a node's title with a key between them stay two clicks: the second waits out
@@ -712,8 +714,8 @@ fn a_folder_a_copy_would_break_is_refused() {
 /// it to 100 × 95 and the legend by 1/4, exactly. A node's shot is its body as the canvas shows
 /// it, (40, 119) to (317, 351), with 24 px around it, clamped to the window and rounded out:
 /// (16, 95) to (341, 375), 325 × 280, the body at (24, 24) in it. A rect of the canvas at the
-/// node's place, 100 × 50 at zoom 1, starts at the body's corner, and one past the window or of
-/// negative size is empty. A pane's shot is its rect, rounded out; a name no visible tab shows
+/// node's place, 100 × 50 at zoom 1, starts at the body's corner, and one past the window, of
+/// negative size or whose far edge overflows an `f32` is empty. A pane's shot is its rect, rounded out; a name no visible tab shows
 /// lists those that are. The CPU display lays the node out where the GPU one does, and has no
 /// shots and no device to lose.
 #[test]
@@ -798,20 +800,16 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .unwrap();
     assert_eq!(world.size, UVec2::new(100, 50));
     assert_eq!(world.legend[0].rect, [0.0, 0.0, 100.0, 50.0]);
-    assert!(matches!(
-        driver.shot(
-            &Region::World(Rect::new(1e4, 1e4, 10.0, 10.0)),
-            NonZeroU32::new(1000).unwrap()
-        ),
-        Err(DriverError::EmptyRegion { .. })
-    ));
-    assert!(matches!(
-        driver.shot(
-            &Region::World(Rect::new(corner.x, corner.y, -10.0, 10.0)),
-            NonZeroU32::new(1000).unwrap()
-        ),
-        Err(DriverError::EmptyRegion { .. })
-    ));
+    for none in [
+        Rect::new(1e4, 1e4, 10.0, 10.0),
+        Rect::new(corner.x, corner.y, -10.0, 10.0),
+        Rect::new(3e38, 0.0, 3e38, 10.0),
+    ] {
+        assert!(matches!(
+            driver.shot(&Region::World(none), NonZeroU32::new(1000).unwrap()),
+            Err(DriverError::EmptyRegion { .. })
+        ));
+    }
     // The title: a short window's status bar covers the footer a node's locator presses.
     let settled = driver.act(&[click(Locator::app(EditorTarget::NodeHeader(
         BRIGHTNESS.to_string(),
