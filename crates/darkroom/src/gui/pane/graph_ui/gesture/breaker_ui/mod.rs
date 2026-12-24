@@ -49,9 +49,13 @@ impl BreakerUi {
             Some(CanvasGesture::Breaker(button)) => Some(button),
             _ => None,
         };
+        let zoom = ctx.graph_ctx().camera().zoom;
         match self.stroke.step(ui, ctx, latch) {
-            StrokeStep::Started(at) => self.scribble.restart(at),
-            StrokeStep::Moved(at) => self.scribble.add_point(at, ctx.graph_ctx().camera().zoom),
+            StrokeStep::Started { from, at } => {
+                self.scribble.restart(from);
+                self.scribble.add_point(at, zoom);
+            }
+            StrokeStep::Moved(at) => self.scribble.add_point(at, zoom),
             StrokeStep::Released => {
                 release(&mut self.scribble, ctx.graph_ctx().graph(), stage.out);
             }

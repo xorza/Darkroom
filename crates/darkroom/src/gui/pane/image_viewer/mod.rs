@@ -533,8 +533,9 @@ impl ImageViewer {
             self.pan_anchor = Some(v.pan);
         }
         let drag = resp.left.drag.delta().or_else(|| resp.middle.drag.delta());
-        pan_drag::fold(&mut self.pan_anchor, drag, &mut v.pan);
-        VIEWER_ZOOM.fold_scroll(&mut v, ScrollFrame::of(ui, &resp));
+        pan_drag::fold(&mut self.pan_anchor, drag, &mut v, |v| {
+            VIEWER_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
+        });
         self.view = Some(v);
     }
 }

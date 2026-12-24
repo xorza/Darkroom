@@ -1,5 +1,5 @@
+use scenarium::DataType;
 use scenarium::internals::test_graph::TestGraph;
-use scenarium::{DataType, NodeId};
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;

@@ -1,5 +1,5 @@
 use palantir::Ui;
-use scenarium::{Binding, Boundary, GraphId, InputPort, OutputPort, PortId};
+use scenarium::{Binding, Boundary, GraphId, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -36,6 +36,11 @@ impl WireUi {
 
     pub(crate) const fn in_flight(&self) -> bool {
         self.state.is_some()
+    }
+
+    /// The node whose port holds the drag.
+    pub(crate) fn held_node(&self) -> Option<NodeId> {
+        self.state.map(GlyphDrag::node)
     }
 
     /// Drives the in-flight wire: latches a fresh drag, tracks the snap target, and resolves on

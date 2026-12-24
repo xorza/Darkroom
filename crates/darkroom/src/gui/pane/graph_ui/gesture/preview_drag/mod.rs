@@ -58,6 +58,7 @@ pub(crate) fn start(ui: &mut Ui, ctx: CanvasCtx<'_>) -> Option<GrabStart> {
     Some(GrabStart {
         grab: Grab {
             item: ItemId::Node(node_id),
+            held_by: ItemId::Node(port.node_id),
             members: Rc::from([DragStart {
                 item: ItemId::Node(node_id),
                 pos: center,

@@ -69,55 +69,36 @@ impl TieWidgets {
         self.knob.is_some()
     }
 
+    pub(crate) fn held_tie(&self) -> Option<TieId> {
+        self.knob.map(|knob| knob.tie)
+    }
+
     /// Pre-record: turns a held knob's band to the pointer. The frames of one knob drag fold into
     /// one undo entry; Esc puts the angle back.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
-        let ctx = stage.ctx;
-        let out = &mut *stage.out;
-        let Some(knob) = self.knob.as_ref().copied() else {
+        let graph_ctx = stage.ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        let Some(knob) = self.knob else {
             return;
         };
-        let turn = |angle| GraphIntent::SetTieAngle {
-            tie: knob.tie,
-            angle,
-            gesture: Some(knob.gesture),
-        };
-        if ctx.cancelled() {
-            out.push_graph(ctx.graph_ctx().graph(), turn(knob.from));
+        if stage.ctx.cancelled() {
+            stage.out.push_graph(graph, knob.set(knob.from));
             self.knob = None;
             return;
         }
-        let graph_ctx = ctx.graph_ctx();
-        let center = graph_ctx.view().ties.get(&knob.tie).map(|tie| tie.pos);
-        let (Some(center), Some(_)) = (
-            center,
-            ui.response_for(wid::tie_knob(ctx.graph_ctx().graph(), knob.tie))
-                .left
-                .drag
-                .delta(),
-        ) else {
+        let drag = ui.response_for(wid::tie_knob(graph, knob.tie)).left.drag;
+        if drag.delta().is_none() || !graph_ctx.view().ties.contains_key(&knob.tie) {
             self.knob = None;
             return;
-        };
-        let snap = if ui.modifiers().contains(Modifiers::SHIFT) {
-            AngleSnap::Steps
-        } else {
-            AngleSnap::Free
-        };
-        if let Some(pointer) = ui
-            .response_for(canvas::outer_wid(graph_ctx.graph()))
-            .pointer_local
-        {
-            let offset = graph_ctx.camera().to_world(pointer) - center;
-            out.push_graph(
-                graph_ctx.graph(),
-                turn(TieAngle::Pinned(knob_angle(offset, snap))),
-            );
+        }
+        if let Some(turned) = knob.turn(ui, graph_ctx) {
+            stage.out.push_graph(graph, turned);
         }
     }
 
     pub(crate) fn act_on_knob(
         &mut self,
+        ui: &mut Ui,
         tie: TieId,
         action: PointerAction,
         stage: &mut Stage<'_, CanvasCtx<'_>>,
@@ -137,14 +118,44 @@ impl TieWidgets {
                 );
             }
             PointerEdge::DragStarted => {
-                self.knob = Some(KnobDrag {
+                let graph_ctx = stage.ctx.graph_ctx();
+                let knob = KnobDrag {
                     tie,
-                    from: stage.ctx.graph_ctx().view().ties[&tie].angle,
+                    from: graph_ctx.view().ties[&tie].angle,
                     gesture: stage.out.open_gesture(),
-                });
+                };
+                // Turned at once, as a drag is past its threshold when it latches, and a flick
+                // may let go before the next frame.
+                if let Some(turned) = knob.turn(ui, graph_ctx) {
+                    stage.out.push_graph(graph_ctx.graph(), turned);
+                }
+                self.knob = Some(knob);
             }
             _ => {}
         }
+    }
+}
+
+impl KnobDrag {
+    const fn set(self, angle: TieAngle) -> GraphIntent {
+        GraphIntent::SetTieAngle {
+            tie: self.tie,
+            angle,
+            gesture: Some(self.gesture),
+        }
+    }
+
+    /// The band turned to the pointer, by whole [`SNAP_DEGREES`] steps under Shift; `None` with no
+    /// pointer or no such tie.
+    fn turn(self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) -> Option<GraphIntent> {
+        let center = graph_ctx.view().ties.get(&self.tie)?.pos;
+        let snap = if ui.modifiers().contains(Modifiers::SHIFT) {
+            AngleSnap::Steps
+        } else {
+            AngleSnap::Free
+        };
+        let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera())?;
+        Some(self.set(TieAngle::Pinned(knob_angle(pointer - center, snap))))
     }
 }
 
@@ -162,10 +173,11 @@ impl TiePass<'_, '_> {
             .filter(|band| band.strand_count() > 0)
         {
             let axes = BandAxes::of(band);
-            if !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
+            let item = ItemId::Tie(band.tie);
+            let held = draw_ctx.is_held(item);
+            if !held && !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
                 continue;
             }
-            let item = ItemId::Tie(band.tie);
             let selected = draw_ctx.is_selected(item);
             let ink = if self.line.cross_band(band.tie, axes.reach()) {
                 BandInk::Crossed
@@ -190,7 +202,7 @@ impl TiePass<'_, '_> {
                 .size((Sizing::fixed(hit.size.w), Sizing::fixed(hit.size.h)))
                 .sense(Sense::CLICK | Sense::DRAG)
                 .show(ui, |_| {});
-            if selected {
+            if selected || held {
                 record_knob(ui, graph, band.tie, axes.knob_center());
             }
         }
@@ -223,6 +235,7 @@ pub(crate) fn grab(graph_ctx: GraphCtx<'_>, tie: TieId) -> GrabStart {
     GrabStart {
         grab: Grab {
             item,
+            held_by: item,
             members,
             handle: wid::tie_body(graph_ctx.graph(), tie),
         },

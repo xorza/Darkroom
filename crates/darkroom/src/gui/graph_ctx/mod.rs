@@ -113,6 +113,11 @@ impl<'a> GraphCtx<'a> {
         self.through.copied()
     }
 
+    /// This context drawn through `camera`, the one the frame's record will use.
+    pub(crate) const fn with_camera(self, camera: Viewport) -> Self {
+        Self { camera, ..self }
+    }
+
     /// This context read through `through` in place of the pane's instance, as a pinned
     /// inspector keeps the instance it was pinned to.
     pub(crate) const fn through_instance<'b>(

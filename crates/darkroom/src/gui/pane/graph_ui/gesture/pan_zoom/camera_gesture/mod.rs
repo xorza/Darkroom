@@ -33,9 +33,10 @@ impl CameraGesture {
         self.pan.is_some()
     }
 
-    /// Reads the outer canvas's response, computes the target viewport, and emits a
+    /// Reads the outer canvas's response, computes the target viewport, emits a
     /// `GraphIntent::SetViewport` when it changed, the only thing that moves the document's
-    /// camera. Three sources:
+    /// camera, and returns the stored camera the frame leaves. Three sources, which add up in one
+    /// frame:
     ///
     /// - **Middle-button drag** (`Sense::DRAG` + `Ui::drag_delta_by`): pan, `anchor + delta` from
     ///   the latch until release. Left-drag stays with rubber-band selection.
@@ -45,7 +46,7 @@ impl CameraGesture {
     ///   zoom out, and `-y` (wheel up) → zoom in.
     /// - **Pinch** (`Sense::PINCH`): zoom about the cursor, with the `Response::pointer_local`
     ///   pivot.
-    pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
+    pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) -> Viewport {
         let ctx = stage.ctx;
         // The stored camera, not the landed one the canvas draws: the input folds onto the exact
         // pan, so a zoom keeps its pivot under the pointer.
@@ -53,8 +54,11 @@ impl CameraGesture {
         if ctx.cancelled()
             && let Some(back) = self.cancel_pan(viewport)
         {
-            stage.out.push_graph(stage.ctx.graph_ctx().graph(), back);
-            return;
+            stage.out.push_graph(
+                ctx.graph_ctx().graph(),
+                GraphIntent::SetViewport { to: back },
+            );
+            return back;
         }
         let resp = ui.response_for(canvas::outer_wid(stage.ctx.graph_ctx().graph()));
         let mut v = viewport;
@@ -63,30 +67,30 @@ impl CameraGesture {
         if ctx.input().gesture == Some(CanvasGesture::Pan) {
             self.pan = Some(viewport.pan);
         }
-        pan_drag::fold(&mut self.pan, resp.middle.drag.delta(), &mut v.pan);
-        pan_zoom::CANVAS_ZOOM.fold_scroll(&mut v, ScrollFrame::of(ui, &resp));
+        pan_drag::fold(&mut self.pan, resp.middle.drag.delta(), &mut v, |v| {
+            pan_zoom::CANVAS_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
+        });
         // Exact float `!=` would emit on the last-bit noise the zoom-about-cursor algebra leaves;
         // `approximately_eq` reads at the pan's own magnitude rather than a fixed epsilon a
         // four-digit pan would swamp.
         let unchanged =
             v.pan.approximately_eq(viewport.pan) && v.zoom.approximately_eq(viewport.zoom);
-        if !unchanged {
-            stage.out.push_graph(
-                stage.ctx.graph_ctx().graph(),
-                GraphIntent::SetViewport { to: v },
-            );
+        if unchanged {
+            return viewport;
         }
+        stage
+            .out
+            .push_graph(ctx.graph_ctx().graph(), GraphIntent::SetViewport { to: v });
+        v
     }
 
-    /// Drops the pan drag in flight and puts the camera back where it latched, at `viewport`'s
-    /// zoom, as Esc does; `None` with no pan in flight.
-    fn cancel_pan(&mut self, viewport: Viewport) -> Option<GraphIntent> {
+    /// Drops the pan drag in flight and takes back its travel from `viewport`, as Esc does, keeping
+    /// what was scrolled and zoomed meanwhile; `None` with no pan in flight.
+    fn cancel_pan(&mut self, viewport: Viewport) -> Option<Viewport> {
         let start = self.pan.take()?;
-        Some(GraphIntent::SetViewport {
-            to: Viewport {
-                pan: start,
-                ..viewport
-            },
+        Some(Viewport {
+            pan: start,
+            ..viewport
         })
     }
 }

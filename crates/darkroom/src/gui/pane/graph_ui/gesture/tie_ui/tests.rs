@@ -96,8 +96,7 @@ fn crossed(tie_first: bool) -> Crossed {
 }
 
 /// Draws a Shift+RMB tie line from `from` to `to` and releases it, returning the release frame's
-/// intents. The line latches where the drag first moves, so the first step is a short one toward
-/// `to`.
+/// intents.
 fn tie_line(h: &mut CanvasHarness, from: Vec2, to: Vec2) -> Vec<GraphIntent> {
     h.ui.hold_modifiers(held(false, true));
     h.ui.press(from, PointerButton::Right);
@@ -172,6 +171,27 @@ fn a_line_across_a_tie_joins_it() {
     );
     assert_eq!(added.len(), 3, "the three other wires join: {added:?}");
     assert_eq!(*to, [ItemId::Tie(tie)].into_iter().collect());
+}
+
+/// A flick is one move in one frame: the line runs from the press, so it ties what it passed.
+#[test]
+fn a_flick_across_wires_ties_them() {
+    let Crossed { mut h, x, .. } = crossed(false);
+    let top = h.screen(Vec2::ZERO).y;
+    h.ui.hold_modifiers(held(false, true));
+    h.ui.press(Vec2::new(x, top + 5.0), PointerButton::Right);
+    h.ui.drag_to(Vec2::new(x, 790.0));
+    h.frame();
+    h.ui.release(PointerButton::Right);
+    let intents = h.frame();
+    assert!(
+        matches!(
+            &*intents,
+            [GraphIntent::TieWires { wires, .. }, GraphIntent::SetSelection { .. }]
+                if wires.len() == 4
+        ),
+        "{intents:?}"
+    );
 }
 
 #[test]
@@ -301,6 +321,23 @@ fn the_knob_of_a_selected_tie_pins_and_frees_its_angle() {
     );
     h.ui.release(PointerButton::Left);
     h.frame();
+
+    // A flick turns it in the one frame it is held.
+    let (mut h, tie) = one_tie(true);
+    h.ui.press(wid::tie_knob(GraphId::Main, tie), PointerButton::Left);
+    h.ui.drag_to(h.screen(Vec2::new(470.0, 310.0)));
+    let flicked = h.frame();
+    assert!(
+        matches!(
+            &*flicked,
+            [GraphIntent::SetTieAngle { angle, gesture: Some(_), .. }]
+                if *angle == TieAngle::Pinned(90.0)
+        ),
+        "{flicked:?}"
+    );
+    h.ui.release(PointerButton::Left);
+    let released = h.frame();
+    assert!(released.is_empty(), "{released:?}");
 
     let (mut h, tie) = one_tie(true);
     h.document_mut().main_view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(30.0);

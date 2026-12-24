@@ -124,6 +124,13 @@ impl GraphUi {
         // One classification for the whole frame; each controller applies it to its own state, and
         // one with nothing in flight does nothing.
         let input = self.gestures.read_input(ui, graph_ctx.graph());
+        let camera = self
+            .gestures
+            .camera
+            .input(ui, &mut stage.with(UnsettledCtx::new(graph_ctx, input)));
+        // The record draws through the camera this frame leaves, so every later controller reads
+        // the pointer through it.
+        let graph_ctx = graph_ctx.with_camera(camera.landed(ui.display()));
         let unsettled = UnsettledCtx::new(graph_ctx, input);
         self.gestures
             .before_geometry(ui, &mut stage.with(unsettled));
@@ -244,6 +251,7 @@ impl GraphUi {
         // The selection to paint: the live rubber-band preview while a band is in flight, else
         // the committed set. The preview stays out of the document, so no edit is recorded.
         let gestures = &mut self.gestures;
+        let held = gestures.held_item();
         let selected = gestures.selection_ui.preview().map_or_else(
             || Selection::Committed(graph_ctx.selected()),
             Selection::swept,
@@ -286,6 +294,7 @@ impl GraphUi {
                             selected,
                             cull,
                             detail: DetailLevel::at(viewport.zoom, theme.font.body),
+                            held,
                         };
                         gestures.selection_ui.record(ui, draw_ctx);
                         {

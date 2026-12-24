@@ -26,6 +26,9 @@ pub(crate) struct DrawCtx<'a> {
     pub(super) selected: Selection<'a>,
     pub(super) cull: CullRegion,
     pub(super) detail: DetailLevel,
+    /// The item recorded whatever the cull says; see
+    /// [`Gestures::held_item`](crate::gui::pane::graph_ui::gesture::gestures::Gestures::held_item).
+    pub(super) held: Option<ItemId>,
 }
 
 impl<'a> DrawCtx<'a> {
@@ -60,6 +63,10 @@ impl<'a> DrawCtx<'a> {
 
     pub(crate) const fn words(self) -> Visibility {
         self.detail.words()
+    }
+
+    pub(crate) fn is_held(self, item: ItemId) -> bool {
+        self.held == Some(item)
     }
 
     pub(crate) fn is_selected(self, item: ItemId) -> bool {

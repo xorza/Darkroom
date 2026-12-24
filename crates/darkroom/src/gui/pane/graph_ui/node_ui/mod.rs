@@ -61,8 +61,8 @@ impl NodeUi {
         self.focus_kept_last = None;
     }
 
-    /// Records the body of every scene node `pass` retains (plus the focus-owning node); culled
-    /// ones are skipped entirely.
+    /// Records the body of every scene node `pass` retains, plus the one that owns the focus and the
+    /// one whose widget holds the pointer; culled ones are skipped entirely.
     pub(super) fn draw_all(&mut self, ui: &mut Ui, pass: &mut NodePass<'_, '_>) {
         let draw_ctx = pass.stage.ctx;
         // Paint back-to-front, so the last item drawn is frontmost; `GraphIntent::Raise` lifts a
@@ -89,6 +89,7 @@ impl NodeUi {
             let world = draw_ctx.geometry().node_world_rect(n);
             if !draw_ctx.cull().keeps_node(world)
                 && !keeps_focus
+                && !draw_ctx.is_held(ItemId::Node(n.node_id))
                 && self.focus_kept_last != Some(n.node_id)
             {
                 // A breaker that panned or zoomed mid-stroke still cuts what it crossed out of

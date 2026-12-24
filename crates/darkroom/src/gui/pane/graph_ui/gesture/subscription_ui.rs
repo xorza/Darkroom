@@ -72,6 +72,11 @@ impl SubscriptionUi {
         self.state.as_ref().is_some()
     }
 
+    /// The node whose glyph holds the drag.
+    pub(crate) fn held_node(&self) -> Option<NodeId> {
+        self.state.map(InFlight::node)
+    }
+
     /// Drives the in-flight event wire: latches a fresh drag from an event or a trigger glyph,
     /// tracks the snapped opposite end, and commits `SetSubscription { to: true }` on release over
     /// a valid target. The context's Esc drops the wire.

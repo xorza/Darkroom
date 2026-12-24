@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 13 batches, 196 items
+- [Part 2: Plan](#part-2-plan): 13 batches, 191 items
 
 # Part 1: Proposal
 
@@ -2025,51 +2025,6 @@ Each item whose shape differs from its target, and why.
 ## Batch 9: The canvas and its gestures
 
 Files: `darkroom`: `gui/graph_ctx`, `gui/main_window`, `gui/pane`, `gui/widgets`.
-
-- [ ] **DGE1, DND1: The canvas cull drops the node or tie whose widget holds the pointer, which ends its drag as a release.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/mod.rs:85-93; crates/darkroom/src/gui/pane/graph_ui/gesture/tie_ui/tie_widget.rs:165; crates/darkroom/src/gui/pane/graph_ui/gesture/group_drag/mod.rs:34-46, 170-185; crates/darkroom/src/gui/pane/graph_ui/gesture/tie_ui/tie_widget.rs:213-231; crates/darkroom/src/gui/pane/graph_ui/gesture/preview_drag/mod.rs:58-70; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs; crates/darkroom/src/gui/pane/graph_ui/mod.rs:283-345
-  - **Defect:** node_ui/mod.rs:85 exempts the keyboard focus only. palantir/src/input/mod.rs `on_scroll` routes by hover target, not by capture, so the camera moves under a held press; `settle` abandons the press of a widget gone from the cascade. Next frame `replay_cached` writes `dragging: false`, which wire_ui/mod.rs:79 reads as the release: over an input it commits, over bare canvas it opens the palette. Cascade membership is by record, not by visibility, so recording the node is enough, as the focus exemption shows. A const editor scrubbed in a node is already safe: the chip is focusable, a press focuses it, and the focus exemption holds.
-  - **Who meets it:** any person who scrolls or zooms the canvas with a wire, event wire, node, tie or knob held until its source leaves the view, or drags a node wholly past the pane's edge (pointer over the inspector)
-  - **Target:** the record keeps the item that owns the widget a gesture is driven by. It must be the owner of the handle, not `Grab::item`: a preview spawn's handle is the source node's port circle.
-    (Declared in the proposal.)
-    `held_item` is, in order: the wire's or subscription's `from.node()`, the group drag's `held_by`, the knob's tie. At most one is latched. `held_by` equals `item` in `node_grab` and `tie_widget::grab`, and is the source node in `preview_drag::start`. `record_canvas` reads it before the probes borrow the controllers. `draw_all` skips the cull when `held == Some(ItemId::Node(id))`, `TiePass::record` when `held == Some(ItemId::Tie(tie))`, and there it also records the knob. No one-frame hysteresis: the input stage reads the release ahead of the record.
-    Tests (`CanvasHarness`): press an output, drag 40 px over bare canvas, set `viewport.pan` to (-5000, -5000), run 3 frames: each returns no intent, `wire_ui.in_flight()` is true, `new_node_ui.in_flight()` is false; release: the palette is open and no intent was raised. The same table for an event glyph (nothing raised on release), a body drag (each frame still a `MoveSelection`), a preview spawn, a tie, and a knob (`tie_widgets.in_flight()` stays true).
-  - **Needs:** DGE2 is what keeps the kept node under the pointer; land them together
-
-- [ ] **DGE2: A node, tie or preview drag leaves the pointer when the camera pans or zooms during it.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/group_drag/mod.rs:49-52, 78-87, 97-136; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:139-143; crates/darkroom/src/gui/pane/graph_ui/gesture/pan_zoom/camera_gesture/mod.rs:48-79; crates/darkroom/src/gui/graph_ctx/mod.rs:55-107; crates/darkroom/src/gui/pane/graph_ui/mod.rs:129-147
-  - **Defect:** palantir/src/input/capture.rs `delta = transform.inverse_vector(press.travel)`: screen travel over the zoom of now, blind to a pan. Grab at (40, 40), drag (50, 0), pan 100 px: offset stays (50, 0). The camera's `SetViewport` drains after the input stage, so every gesture also reads the camera one frame behind the record. The comment at group_drag/mod.rs:128 is wrong: travel is kept when the pointer leaves the surface, and `None` is the release alone.
-  - **Who meets it:** any person who scrolls the canvas while dragging a node, the one way to carry it further than the window
-  - **Target:** `GraphCtx` already carries the camera, so it is replaced there and no reader changes.
-    (Declared in the proposal.)
-    `GraphUi::input` runs the camera first, then composes `graph_ctx.with_camera(v.landed(ui.display()))` and builds the `UnsettledCtx` for all later controllers from it (group drag, knob, band, strokes, palette). `view().viewport` stays the stored one. `latch` takes the `GraphCtx`: `pressed_at = camera.to_world(pointer_local) - delta`, with `pointer_local` of the outer canvas. Each frame: handle's delta `None` ends the drag; else, with a pointer, `offset = camera.to_world(pointer_local) - pressed_at`; without a pointer push nothing. React Flow measures so ([XYDrag](https://github.com/xyflow/xyflow/blob/main/packages/system/src/xydrag/XYDrag.ts)). Correct the comment.
-    Tests: grab at a whole-pixel point, drag (50, 0), then a scroll that pans the camera by (0, -100): that same frame's `MoveSelection.offset == (50, 100)`. Drag (50, 0) at zoom 1, then zoom to 2 about the pointer with it still: the offset stays (50, 0) (today (25, 0)); 50 px more travel to the right makes it (75, 0). Existing exact tests hold with a still camera; press them on whole pixels, as the subtraction now runs in world units.
-  - **Needs:** DGE1
-
-- [ ] **DGE3: The breaker and the tie line start where the drag latched, not at the press, so a fast stroke misses what it crossed first.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/button_stroke.rs:16-24, 41-60; crates/darkroom/src/gui/pane/graph_ui/gesture/breaker_ui/mod.rs:52-54; crates/darkroom/src/gui/pane/graph_ui/gesture/tie_ui/mod.rs (its `StrokeStep` match, :56 on)
-  - **Defect:** button_stroke.rs:46-51 hands out `to_world(pointer_local)` of the latch frame. selection_ui/mod.rs:81-85 already opens at `p - travel` and says why. `Scribble::add_point` (scribble/mod.rs:71) drops a sample within 4 px, so the press point plus the latch point is two points whenever the travel passes the threshold.
-  - **Who meets it:** any person who flicks a cut across a wire; every drag loses at least the 4 px threshold, 18 px by touch
-  - **Target:** (Declared in the proposal.)
-    `from = camera.to_world(local - travel)`, `travel = resp.button(button).drag.delta()`; a latch needs button, pointer and travel. `BreakerUi`: `scribble.restart(from); scribble.add_point(at, zoom)`. `TieUi`: `line.restart(from, zoom); line.reach(at, zoom)`. Fix the doc of `tie_line` in tie_ui/tests.rs ("The line latches where the drag first moves").
-    Tests: one wire; right-press 40 px above its middle, one `drag_to` 40 px below, one frame, release, one frame: exactly `[SetInput { input, to: None }]`. The same with Shift over a wire in no tie: `[TieWires { .. }, SetSelection { .. }]`.
-
-- [ ] **DGE5: A tie knob's drag turns nothing on its latch frame, and a drag of one move is lost.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/gesture/tie_ui/tie_widget.rs:74-117, 119-148; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:193
-  - **Defect:** `act_on_knob` on `DragStarted` stores the drag only, and `input` runs ahead of it in `before_geometry`. A release in the next frame gives `delta() == None`, which clears the knob with no intent. `GroupDrag::latch` moves on its latch frame and its doc gives the reason.
-  - **Who meets it:** any person who flicks a selected tie's knob; a driver step of one move
-  - **Target:** (Declared in the proposal.)
-    Both `input` and the latch push `turn`. `turn` holds the Shift read and `knob_angle`.
-    Test, in `the_knob_of_a_selected_tie_pins_and_frees_its_angle` on a fresh fixture: press the knob, one `drag_to` (470, 310) straight below the center, one frame: exactly one `SetTieAngle { angle: Pinned(90.0), gesture: Some(_) }`; release and frame: no further one.
-
-- [ ] **DGE6: Scrolling or zooming during a middle-drag pan jumps back on the next frame, on the canvas and in the image viewer.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/widgets/pan_drag.rs; crates/darkroom/src/gui/pane/graph_ui/gesture/pan_zoom/camera_gesture/mod.rs:66-67; crates/darkroom/src/gui/pane/image_viewer/mod.rs:530-538
-  - **Defect:** each frame sets `pan = anchor + delta` and only then folds the scroll, so the next frame drops the scroll's pan but keeps its zoom. By hand: pan (100, 0), zoom 1.05 about (500, 400) gives (500 - 400*1.05, 400 - 400*1.05) = (80, -20); 1 px more gives (101, 0) today.
-  - **Who meets it:** any person who turns the wheel while holding it down, or pinches during a pan
-  - **Target:** one fold for both surfaces, which rebases the anchor by what the scroll added:
-    (Declared in the proposal.)
-    Esc then takes back the pointer's travel and keeps the scroll, at the zoom of now.
-    Tests: anchor (0, 0), delta (100, 0), zoom 1.05 about (500, 400): pan (80, -20) within 1e-4 (1.05 is not an f32); then delta (101, 0) with no scroll: (81, -20). A 40 px scroll during a pan stays in the next frame. The two pan tests take the new signature with an empty scroll.
 
 - [ ] **DGE4: With two graph panes in view, one Esc acts in both and can change the active graph.** *bug, wrong behavior*
   - **Where:** crates/darkroom/src/gui/main_window/mod.rs:80-98; crates/darkroom/src/gui/pane/graph_ui/mod.rs:129-147; crates/darkroom/src/gui/pane/graph_ui/gesture/gestures.rs:122-145

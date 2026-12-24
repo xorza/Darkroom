@@ -2,15 +2,28 @@
 
 use glam::Vec2;
 
-/// Write into `pan` the pan a drag of total `delta` gives from the pan `anchor` latched, and end
-/// the drag on a `None` delta, its release. Measured from the latch rather than integrated, so a
-/// dropped frame cannot drift; an idle anchor drives nothing.
-pub(crate) fn fold(anchor: &mut Option<Vec2>, delta: Option<Vec2>, pan: &mut Vec2) {
-    let Some(delta) = delta else {
-        *anchor = None;
-        return;
-    };
-    if let Some(start) = *anchor {
-        *pan = start + delta;
+use crate::core::document::viewport::Viewport;
+
+/// Pans `v` by a drag of total `delta` from the pan `anchor` latched, then folds this frame's
+/// `scroll` onto it. A `None` delta, the drag's release, ends the drag; an idle anchor drives
+/// nothing.
+///
+/// Measured from the latch rather than integrated, so a dropped frame cannot drift; the anchor
+/// moves by what the scroll changed, so the next frame measures from the scrolled pan.
+pub(crate) fn fold(
+    anchor: &mut Option<Vec2>,
+    delta: Option<Vec2>,
+    v: &mut Viewport,
+    scroll: impl FnOnce(&mut Viewport),
+) {
+    match (&anchor, delta) {
+        (Some(start), Some(delta)) => v.pan = *start + delta,
+        (_, None) => *anchor = None,
+        (None, Some(_)) => {}
+    }
+    let dragged = v.pan;
+    scroll(v);
+    if let Some(start) = anchor {
+        *start += v.pan - dragged;
     }
 }

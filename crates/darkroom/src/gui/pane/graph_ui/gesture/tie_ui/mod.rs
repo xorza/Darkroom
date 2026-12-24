@@ -55,7 +55,10 @@ impl TieUi {
         };
         let zoom = ctx.graph_ctx().camera().zoom;
         match self.stroke.step(ui, ctx, latch) {
-            StrokeStep::Started(at) => self.line.restart(at, zoom),
+            StrokeStep::Started { from, at } => {
+                self.line.restart(from, zoom);
+                self.line.reach(at, zoom);
+            }
             StrokeStep::Moved(at) => self.line.reach(at, zoom),
             StrokeStep::Released => release(&self.line, ctx.graph_ctx(), stage.out),
             StrokeStep::Idle => {}
