@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 11 batches, 164 items
+- [Part 2: Plan](#part-2-plan): 11 batches, 160 items
 
 # Part 1: Proposal
 
@@ -2029,37 +2029,12 @@ Each item whose shape differs from its target, and why.
   its size in the same pass and gets no test of its own.
 - **DAP-1:** after an open the folder the opened document is in stays, whatever opened it, as an open in place may name the open copy's own document; and no copy is made for an editor that answers nothing.
 - **DAP-8:** `RunCounts::of(&App)` in `driver/run_watch.rs` reads the counts, in place of `App::run_counts`, so the GUI does not import the driver; the launch counts from zero, as its document's run is one to wait for.
+- **DAP-4:** `NotStarted` is a case of `Session`, not of `Ended`, so no server ends for a session that never was.
+- **XOW-4:** the worker's own panic is held by two tests that meet, the worker bridge's drop, which resumes the lambda's payload, and a table over `Ended::after_drop_panicked`, in place of one test that kills a worker through the server, which needed a door into the runtime host for it alone.
 
 ## Batch 11: The driver, the MCP server and the packages
 
 Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `AGENTS.md`, `core/io`, `core/runtime_host`, `driver`, `gui/app`, `gui/dialogs`; `darkroom-app`: `build.rs`, `mcp`, `packaging/linux`, `packaging/macos`; `scenarium`: `decl/value_domain`.
-
-- [ ] **DAP-4: With `--mcp` and a window, a session that does not start, or that panics, leaves the client waiting with no answer.** *bug, wrong behavior*
-  - **Where:** crates/darkroom-app/src/mcp/mod.rs:63-91; connection.rs:62-92; session_thread.rs:77-82, :126-157, :192-236; crates/darkroom/src/driver/mod.rs:121-136; crates/darkroom/src/driver/window_backend.rs:38-42; crates/darkroom/AGENTS.md ("The process is the session")
-  - **Defect:** `Driver::over` settles, and a hidden window gives `WindowHidden` at once (palantir remote/mod.rs `check_waiting`); mod.rs:73-77 then returns with stdin unread while the window keeps stdout open. After a panic `serve` closes and returns the same way. A panic in a closure run on the window's own thread is not this case: palantir has no `catch_unwind` there, so the process ends and the client sees it, which makes `WindowBackend::with_app`'s doc ("the window stays, and the session ends") false.
-  - **Who meets it:** who runs `darkroom --mcp` with its window (the shipped `.mcp.json` is headless): a window that starts minimized or covered, or a panic on the driver's thread in a build that unwinds
-  - **Target:** three parts.
-    1. A hidden window is no failed start: `Driver::window` accepts `Err(DriverError::WindowHidden)` from the launch settle, as each later call settles again or says it is hidden.
-    2. Any other failed start is an ended session: `Ended::NotStarted(String)`, and `SessionThread::not_started(error: &DriverError) -> Self`, which spawns the same thread over `Session::Ended(..)`, so `initialize` and `tools/list` answer and each call says why.
-    3. `enum ServeUntil { SessionOrClient, Client }`, a parameter of `Connection::serve`; `serve_window` passes `Client`, whose wait on `receiver` skips `ServerEnd::Session(_)`. The window's end still ends the process.
-    The texts lose "the server is ending" and "the server ends with it": the cause alone is true in both modes. Fix `with_app`'s doc.
-    Tests over pipes: `ServeUntil::Client`, a job that panics "boom", then `darkroom_state` is `isError` and starts "the session ended when the editor panicked: boom", a second call too, and closing the input ends the server with `ClientLeft`; a `not_started` session answers `tools/list` with six tools and a call with its reason. The pinned strings of tests.rs change.
-
-- [ ] **XOW-4: The MCP server's panic answer loses the worker's own panic, and its process-wide map is not needed.** *ownership, wrong behavior*
-  - **Where:** crates/darkroom-app/src/mcp/session_thread.rs:21-23, 113, 176-195, 228-326
-  - **Defect:** the hook records registered threads alone, and the worker panics on `darkroom-worker`. The next command then panics in `RuntimeHost::dispatch`, which is what the call answers; `drop(driver)` re-raises the worker's payload by `resume_unwind`, which runs no hook, and `end` discards it: `why` stays as it was for `Ended::Panic`, and `dropped.is_err()` drops the payload for the others. The first of the two routes is the common one.
-  - **Who meets it:** an agent whose node lambda panics, in a build that unwinds (`mcp`, dev): it reads "worker exited while the host was still running", or "a panic the hook did not see", not the cause
-  - **Target:** one file.
-    (Declared in the proposal.)
-    `PANICS`, `PanicRecord` and `take_panic` go. `Session::run` clears `LAST_PANIC` ahead of the job, so an older caught panic cannot answer for it; on `Err(payload)` it ends the session first and answers from the reason `end` returns. In `end`, a drop that panics gives `Ended::Panic(text)` for Quit and Closed, and for `Ended::Panic(first)` gives `Ended::Panic(format!("{first}, after {text}"))` when the two differ. The `thread_local!` carries `#[expect(clippy::disallowed_types, reason = "a panic hook takes no user data")]`.
-    Tests: a job that calls `resume_unwind(Box::new("worker".to_owned()))` answers with `worker`; `panic!("here")` answers with `here` and `session_thread.rs`; `panic_text` of a `Box<u8>` is "a panic with no message"; a session whose worker lambda panicked and whose next command fails answers with the lambda's own message.
-
-- [ ] **DAP-2: A misspelt tool argument is dropped, and the call does something else and reports success.** *bug, wrong behavior*
-  - **Where:** crates/darkroom-app/src/mcp/params.rs:26-216; crates/common-derive/src/json_schema.rs:28, :90-108, :160-172, :206-211, tests :279-330; crates/common/src/json_schema/schema.rs:38-42, :79-87, :163-179; crates/common/src/json_schema/tests.rs
-  - **Defect:** no type of params.rs has the attribute, serde ignores unknown fields by default ([container attributes](https://serde.rs/container-attrs.html#deny_unknown_fields)), `object()` writes `closed: false`. `_meta` sits beside `arguments`, not in it (protocol.rs:300-310), so a closed object refuses nothing a client adds. params.rs is the derive's only user outside its tests.
-  - **Who meets it:** any agent that misspells an optional argument; `darkroom_open {"path": ..}` replaces the open document with a new one, offscreen with its unsaved edits
-  - **Target:** make the omission impossible instead of adding a switch. The derive REQUIRES `#[serde(deny_unknown_fields)]` on a struct, and on an enum with a named-field variant, else the compile error "JsonSchema takes `#[serde(deny_unknown_fields)]` on a type with named fields, as its schema refuses other properties". Every object is then closed: `ObjectShape::closed` goes, and `serialize_constraints` always writes `additionalProperties: false`. `Case::of` becomes `Container::of(attrs) -> syn::Result<Container>`, `struct Container { case: Case, closed: bool }`; a struct still refuses `rename_all`. Put the attribute on `OpenParams`, `ActParams`, `StateParams`, `UiParams`, `ShotParams`, `WaitRunParams`, `ActionParam`, `LocatorParam`; `AnswerParam`, `RegionParam` and the unit enums have no named field, and serde already refuses a second key there.
-    Tests: the first case of `what_the_schema_cannot_state_is_refused` becomes `struct A { a: u32 }` with the new message, and a struct with the attribute expands; `Every`, `Place` and `Both` take the attribute, and the expected JSON gains `"additionalProperties": false` on the root and on `moved_by`'s object. In the "bad" table of `an_opened_project_is_driven_through_the_tools`: `{"click": {"at": {"screen": [1,1]}, "modifiers": ["ctrl"]}}` starts with "the arguments do not read: unknown field `modifiers`"; `darkroom_open {"path": project}` is an error and `document` stays.
 
 - [ ] **DAP-5: A node, title or port locator presses whatever covers it, and a canvas point off the canvas presses the neighbouring pane, both reported as done.** *bug, wrong behavior*
   - **Where:** crates/darkroom/src/driver/locator.rs:43-107; crates/darkroom/src/driver/shot.rs:75-100
@@ -2099,13 +2074,6 @@ Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `
   - **Defect:** the drained `Vec` moves into the closure and drops with it on `NativeDialog` and `NoFrame`. Offscreen the read cannot fail.
   - **Who meets it:** `darkroom --mcp` with a window: a `darkroom_state` that fails while a native dialog or a busy thread holds it loses the warnings that say why
   - **Target:** `State::of(app, ui, detail, nodes)` sets `log: Vec::new()`; `Driver::state` reads, then `state.log = self.log.drain()`. `act`'s argument and its comment go. No test: the failure needs a window, and the order is one line.
-
-- [ ] **DAP-19: Nothing tests how a call's JSON becomes an action, nor `darkroom_wait_run` through the server.** *test*
-  - **Where:** crates/darkroom-app/src/mcp/params.rs:223-344; crates/darkroom-app/src/mcp/tests.rs
-  - **Defect:** tests.rs plays `hover`, `click` (node, screen, nth), `key`, a bad pinch and `lose_device`; the driver's tests build `Action` by hand. `Action`, `Locator` and `Region` derive `PartialEq`.
-  - **Who meets it:** latent: a swapped `from` and `to`, or a wrong modifier, in `TryFrom<ActionParam>` passes the gate
-  - **Target:** one table in params.rs, no editor, through `serde_json::from_value`: each `ActionParam`, `LocatorParam` and `RegionParam` variant against its driver value. Among them `{"drag": {"from": {"screen": [1,2]}, "to": {"screen": [3,4]}, "button": "right", "mods": ["shift","meta"], "steps": 3}}` → `Play::Drag` with point (1,2), point (3,4), `Right`, `SHIFT | META`, 3; the same with the last three left out → `Left`, `NONE`, `DRAG_STEPS`; `{"scroll": {"at": .., "delta": [5,7]}}` → `WheelDelta::pixels((5,7))`. In tests.rs, `darkroom_wait_run` after an open of `fixture::previews_beside_a_save` answers a state, and a second call says no run was started.
-  - **Needs:** DAP-2, DAP-7, DAP-8
 
 - [ ] **DAP-9: The app states macOS 11 and links ONNX Runtime objects built for macOS 13.4.** *bug, crash*
   - **Where:** crates/darkroom-app/packaging/macos/Info.plist:24-25; .cargo/config.toml; crates/darkroom-app/packaging/macos/bundle.sh:58-67

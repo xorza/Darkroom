@@ -142,7 +142,8 @@ impl Driver {
         Self::over(Backend::Offscreen(Box::new(offscreen)), log)
     }
 
-    /// A driver of the editor in the desktop window `link` reaches, whose logs `log` keeps.
+    /// A driver of the editor in the desktop window `link` reaches, whose logs `log` keeps. A
+    /// window that starts hidden runs no frame yet, which each call says until it shows.
     pub fn window(link: WindowLink, log: LogRing) -> Result<Self, DriverError> {
         Self::over(Backend::Window(WindowBackend::new(link)), log)
     }
@@ -161,8 +162,10 @@ impl Driver {
             copied: Vec::new(),
             shots: 0,
         };
-        driver.backend.settle("the launch")?;
-        Ok(driver)
+        match driver.backend.settle("the launch") {
+            Ok(_) | Err(DriverError::WindowHidden) => Ok(driver),
+            Err(error) => Err(error),
+        }
     }
 
     /// The directory this session's copies and files live in, removed when the driver drops.

@@ -212,7 +212,7 @@ fn act(session: &mut Session, params: ActParams) -> Result<Vec<Content>, ToolErr
             session.quit();
             return Ok(vec![Content::Text(format!(
                 "The editor quit at action {} of {count}, as the action asked, and the session is \
-                 closed; the actions after it did not run, and the server ends.",
+                 closed; the actions after it did not run.",
                 (ran + 1).min(count)
             ))]);
         }

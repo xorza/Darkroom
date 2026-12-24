@@ -26,6 +26,7 @@ pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
 pub(crate) const RUN_TIMEOUT_S_MAX: f32 = 3600.0;
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct OpenParams {
     /// The `.darkroom` or `.darkroomz` document to open, absolute or relative to the server's
     /// working directory; absent, a new unsaved document, which File ▸ Save As names.
@@ -48,6 +49,7 @@ impl OpenParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ActParams {
     /// The steps, played in order; the editor settles after each. The first to fail stops the rest.
     pub(crate) actions: Vec<ActionParam>,
@@ -56,6 +58,7 @@ pub(crate) struct ActParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StateParams {
     /// `concise` (the default): each graph's nodes and selection, the focus, the status and the
     /// undo. `detailed` adds each node's id, ports, bindings and run status, and each graph's
@@ -67,6 +70,7 @@ pub(crate) struct StateParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UiParams {
     /// Only the widgets whose text contains this, ignoring case.
     pub(crate) filter: Option<String>,
@@ -75,6 +79,7 @@ pub(crate) struct UiParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ShotParams {
     /// What to picture; the whole window by default.
     #[serde(default)]
@@ -84,6 +89,7 @@ pub(crate) struct ShotParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WaitRunParams {
     /// Seconds to wait for the run, from 0 to 3600, 60 by default.
     pub(crate) timeout_s: Option<f32>,
@@ -99,7 +105,7 @@ pub(crate) enum DetailParam {
 
 /// One step of input.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum ActionParam {
     /// Move the pointer there.
     Hover(LocatorParam),
@@ -145,7 +151,7 @@ pub(crate) enum ActionParam {
 
 /// A place in the window: by what the editor shows first, by text next, by position last.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum LocatorParam {
     /// A node's body, by its name or its id.
     Node(String),
@@ -344,4 +350,181 @@ fn modifiers(mods: &[ModParam]) -> ShortcutMods {
         }
     }
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use darkroom::DialogAnswer;
+    use darkroom::driver::action::{Action, Play};
+    use darkroom::driver::locator::{EditorTarget, Locator, Side};
+    use darkroom::driver::shot::Region;
+    use glam::Vec2;
+    use palantir::Action as PalantirAction;
+    use palantir::{PointerButton, Rect, ShortcutMods, WheelDelta, ZoomFactor};
+    use serde_json::json;
+
+    use crate::mcp::params::{ActionParam, RegionParam};
+
+    /// Each way to write a place, as the hover there.
+    #[test]
+    fn a_locator_reads_as_the_place_it_names() {
+        let node = |name: &str| Locator::app(EditorTarget::Node(name.to_owned()));
+        for (written, read) in [
+            (json!({ "node": "Blur" }), node("Blur")),
+            (
+                json!({ "header": "Blur" }),
+                Locator::app(EditorTarget::NodeHeader("Blur".to_owned())),
+            ),
+            (
+                json!({ "port": { "node": "Blur", "side": "in", "port": "Image" } }),
+                Locator::app(EditorTarget::Port {
+                    node: "Blur".to_owned(),
+                    side: Side::In,
+                    port: "Image".to_owned(),
+                }),
+            ),
+            (
+                json!({ "port": { "node": "Blur", "side": "out", "port": "0" } }),
+                Locator::app(EditorTarget::Port {
+                    node: "Blur".to_owned(),
+                    side: Side::Out,
+                    port: "0".to_owned(),
+                }),
+            ),
+            (
+                json!({ "world": [1.0, 2.0] }),
+                Locator::app(EditorTarget::World(Vec2::new(1.0, 2.0))),
+            ),
+            (json!({ "text": "Save" }), Locator::text("Save")),
+            (
+                json!({ "screen": [1.0, 2.0] }),
+                Locator::point(Vec2::new(1.0, 2.0)),
+            ),
+            (
+                json!({ "offset": { "of": { "node": "Blur" }, "by": [3.0, 4.0] } }),
+                node("Blur").offset(Vec2::new(3.0, 4.0)),
+            ),
+            (
+                json!({ "nth": { "of": { "node": "Blur" }, "index": 2 } }),
+                node("Blur").nth(2),
+            ),
+        ] {
+            let param: ActionParam = serde_json::from_value(json!({ "hover": written })).unwrap();
+            assert_eq!(
+                Action::try_from(param).unwrap(),
+                Action::Play(Play::Hover(read))
+            );
+        }
+    }
+
+    /// Each action as an agent writes it, with every optional field given and with all left out.
+    #[test]
+    fn an_action_reads_as_the_step_it_names() {
+        let at = |x: f32, y: f32| Locator::point(Vec2::new(x, y));
+        for (written, read) in [
+            (
+                json!({ "click": {
+                    "at": { "screen": [1.0, 2.0] }, "button": "middle", "mods": ["ctrl", "alt"],
+                } }),
+                Action::Play(Play::Click {
+                    at: at(1.0, 2.0),
+                    button: PointerButton::Middle,
+                    mods: ShortcutMods::CTRL | ShortcutMods::ALT,
+                }),
+            ),
+            (
+                json!({ "click": { "at": { "screen": [1.0, 2.0] } } }),
+                Action::Play(Play::Click {
+                    at: at(1.0, 2.0),
+                    button: PointerButton::Left,
+                    mods: ShortcutMods::NONE,
+                }),
+            ),
+            (
+                json!({ "double_click": { "screen": [1.0, 2.0] } }),
+                Action::Play(Play::DoubleClick(at(1.0, 2.0))),
+            ),
+            (
+                json!({ "drag": {
+                    "from": { "screen": [1.0, 2.0] }, "to": { "screen": [3.0, 4.0] },
+                    "button": "right", "mods": ["shift", "meta"], "steps": 3,
+                } }),
+                Action::Play(Play::Drag {
+                    from: at(1.0, 2.0),
+                    to: at(3.0, 4.0),
+                    button: PointerButton::Right,
+                    mods: ShortcutMods::SHIFT | ShortcutMods::META,
+                    steps: 3.try_into().unwrap(),
+                }),
+            ),
+            (
+                json!({ "drag": {
+                    "from": { "screen": [1.0, 2.0] }, "to": { "screen": [3.0, 4.0] },
+                } }),
+                Action::Play(Play::Drag {
+                    from: at(1.0, 2.0),
+                    to: at(3.0, 4.0),
+                    button: PointerButton::Left,
+                    mods: ShortcutMods::NONE,
+                    steps: PalantirAction::DRAG_STEPS,
+                }),
+            ),
+            (
+                json!({ "scroll": { "at": { "screen": [1.0, 2.0] }, "delta": [5.0, 7.0] } }),
+                Action::Play(Play::Scroll {
+                    at: at(1.0, 2.0),
+                    delta: WheelDelta::pixels(Vec2::new(5.0, 7.0)),
+                }),
+            ),
+            (
+                json!({ "pinch": { "at": { "screen": [1.0, 2.0] }, "factor": 1.5 } }),
+                Action::Play(Play::Pinch {
+                    at: at(1.0, 2.0),
+                    factor: ZoomFactor::new(1.5).unwrap(),
+                }),
+            ),
+            (
+                json!({ "key": "ctrl+shift+z" }),
+                Action::Play(Play::Key("ctrl+shift+z".parse().unwrap())),
+            ),
+            (
+                json!({ "type": "text" }),
+                Action::Play(Play::InsertText("text".to_owned())),
+            ),
+            (
+                json!({ "answer": { "path": "/a" } }),
+                Action::Answer(DialogAnswer::Path(PathBuf::from("/a"))),
+            ),
+            (
+                json!({ "answer": { "paths": ["/a", "/b"] } }),
+                Action::Answer(DialogAnswer::Paths(["/a", "/b"].map(PathBuf::from).into())),
+            ),
+            (
+                json!({ "answer": "cancel" }),
+                Action::Answer(DialogAnswer::Cancel),
+            ),
+            (json!("lose_device"), Action::LoseDevice),
+        ] {
+            let param: ActionParam = serde_json::from_value(written).unwrap();
+            assert_eq!(Action::try_from(param).unwrap(), read);
+        }
+    }
+
+    #[test]
+    fn a_region_reads_as_what_it_pictures() {
+        for (written, read) in [
+            (json!("window"), Region::Window),
+            (json!({ "pane": "main" }), Region::Pane("main".to_owned())),
+            (json!({ "node": "Blur" }), Region::Node("Blur".to_owned())),
+            (
+                json!({ "world": [1.0, 2.0, 3.0, 4.0] }),
+                Region::World(Rect::new(1.0, 2.0, 3.0, 4.0)),
+            ),
+        ] {
+            let param: RegionParam = serde_json::from_value(written).unwrap();
+            assert_eq!(Region::from(param), read);
+        }
+    }
 }

@@ -33,11 +33,8 @@ impl WindowBackend {
         &mut self.remote
     }
 
-    /// `f` run on the main thread between two of the window's frames, against the last.
-    ///
-    /// # Panics
-    ///
-    /// When `f` panics there, with its message: the window stays, and the session ends.
+    /// `f` run on the main thread between two of the window's frames, against the last. A panic in
+    /// it is the window's, which ends the process as any panic on that thread does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
         f: impl FnOnce(&mut App, &Ui) -> R + Send + 'static,

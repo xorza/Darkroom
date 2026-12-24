@@ -53,7 +53,8 @@ desktop for an agent or a test.
   the two it knows until a client drops them. Refused: `rmcp`, 25 crates more and an async
   runtime for a server that never waits for two things at once.
 - **The process is the session**: an open replaces the project, a quit or a panic ends the
-  server. Refused: sessions inside one server.
+  server. Beside a window the server stays past the session's end and answers each call with why,
+  as the window keeps the process and its pipes open. Refused: sessions inside one server.
 - **A project opens in place**, as a person's Open does; `copy` opens a copy in a temp folder.
   Refused: a copy by default, whose saves a person watching would have to find.
 - **A driven session leaves the preferences file alone**: it starts on the defaults and keeps its

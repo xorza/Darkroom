@@ -20,7 +20,7 @@ use common::{CondvarExt as _, MutexExt as _, thread as threads};
 use crate::mcp::protocol::{
     Body, Message, Protocol, ProtocolError, Refused, Request, RequestId, Response, Step,
 };
-use crate::mcp::server_end::{LeftOnDrop, ServerEnd, ServerEnds};
+use crate::mcp::server_end::{LeftOnDrop, ServeUntil, ServerEnd, ServerEnds};
 use crate::mcp::session_thread::{SessionThread, Tasks};
 
 /// The requests the server holds without an answer; a client waits for most answers before it
@@ -47,12 +47,17 @@ impl Connection<BufReader<Stdin>, BufWriter<Stdout>> {
 }
 
 impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
-    /// Serve `session`, whose end `ends` is told of, until the client leaves or the session ends,
-    /// and say which. A call that runs as the client leaves finishes and the ones that wait are
-    /// dropped; when the session ends they get the error that says why.
+    /// Serve `session`, whose end `ends` is told of, for as long as `until` says, and say what
+    /// ended it. A call that runs as the client leaves finishes and the ones that wait are dropped;
+    /// when the session ends they get the error that says why.
     ///
     /// The thread that reads is left to the process: nothing interrupts a read of stdin.
-    pub(crate) fn serve(self, session: &SessionThread, ends: ServerEnds) -> ServerEnd {
+    pub(crate) fn serve(
+        self,
+        session: &SessionThread,
+        ends: ServerEnds,
+        until: ServeUntil,
+    ) -> ServerEnd {
         let Self { input, output } = self;
         let ServerEnds { sender, receiver } = ends;
         // One past the answers, for the end.
@@ -79,7 +84,10 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
             }
         });
         let end = receiver
-            .recv()
+            .iter()
+            .find(|end| {
+                until == ServeUntil::SessionOrClient || matches!(end, ServerEnd::ClientLeft)
+            })
             .expect("the reader tells that the client left");
         if let ServerEnd::Session(_) = end {
             session.settle();

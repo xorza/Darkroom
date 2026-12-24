@@ -4,8 +4,8 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::ext::IdentExt as _;
 use syn::{
-    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, FieldsNamed, Lit, LitStr, Meta,
-    Variant,
+    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, FieldsNamed, Ident, Lit, LitStr,
+    Meta, Variant,
 };
 
 /// The schema impl of a struct with named fields, or an enum in serde's external tagging.
@@ -19,21 +19,32 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let definition = match &input.data {
         Data::Struct(data) => {
-            refuse_serde(&input.attrs)?;
+            let container = Container::of(&input.attrs)?;
             let Fields::Named(fields) = &data.fields else {
                 return Err(syn::Error::new_spanned(
                     ident,
                     "JsonSchema requires a struct's fields to be named",
                 ));
             };
+            if container.case != Case::AsWritten {
+                return Err(syn::Error::new_spanned(ident, UNKNOWN));
+            }
+            container.require_closed(ident)?;
             object(fields)?
         }
         Data::Enum(data) => {
-            let case = Case::of(&input.attrs)?;
+            let container = Container::of(&input.attrs)?;
+            if data
+                .variants
+                .iter()
+                .any(|variant| matches!(variant.fields, Fields::Named(_)))
+            {
+                container.require_closed(ident)?;
+            }
             let mut names = Vec::new();
             let mut others = Vec::new();
             for variant in &data.variants {
-                match variant_schema(variant, case)? {
+                match variant_schema(variant, container.case)? {
                     VariantSchema::Name(name) => names.push(name),
                     VariantSchema::Own(schema) => others.push(schema),
                 }
@@ -65,18 +76,34 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
+/// What serde's attributes on a type say of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Container {
+    case: Case,
+    /// `deny_unknown_fields`.
+    closed: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Case {
     AsWritten,
     Snake,
 }
 
-impl Case {
-    /// The case the container attributes `attrs` give: `rename_all = "snake_case"`, or none.
+impl Container {
+    /// The container attributes among `attrs`: `rename_all = "snake_case"` and
+    /// `deny_unknown_fields`, each or none.
     fn of(attrs: &[Attribute]) -> syn::Result<Self> {
-        let mut case = Self::AsWritten;
+        let mut container = Self {
+            case: Case::AsWritten,
+            closed: false,
+        };
         for attr in serde_attrs(attrs) {
             attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("deny_unknown_fields") {
+                    container.closed = true;
+                    return Ok(());
+                }
                 if !meta.path.is_ident("rename_all") {
                     return Err(meta.error(UNKNOWN));
                 }
@@ -84,13 +111,25 @@ impl Case {
                 if spelled.value() != "snake_case" {
                     return Err(syn::Error::new_spanned(spelled, UNKNOWN));
                 }
-                case = Self::Snake;
+                container.case = Case::Snake;
                 Ok(())
             })?;
         }
-        Ok(case)
+        Ok(container)
     }
 
+    /// serde skips a field it does not know unless told, so a misspelt optional one would do
+    /// nothing and say nothing.
+    fn require_closed(self, ident: &Ident) -> syn::Result<()> {
+        if self.closed {
+            Ok(())
+        } else {
+            Err(syn::Error::new_spanned(ident, OPEN))
+        }
+    }
+}
+
+impl Case {
     /// `variant` as serde writes it: its `snake_case` puts an underscore before every capital past
     /// the first, an acronym's included, where the persisted names of `IntrospectEnum` keep an
     /// acronym whole.
@@ -113,6 +152,9 @@ impl Case {
 
 const UNKNOWN: &str = "JsonSchema does not know this `serde` attribute, so the schema would not be \
                        what is parsed";
+
+const OPEN: &str = "JsonSchema takes `#[serde(deny_unknown_fields)]` on a type with named fields, \
+                    as its schema refuses other properties";
 
 #[derive(Debug)]
 enum VariantSchema {
@@ -166,7 +208,6 @@ fn object(fields: &FieldsNamed) -> syn::Result<TokenStream> {
     Ok(quote!(::common::json_schema::Schema::new(
         ::common::json_schema::Shape::Object(::common::json_schema::ObjectShape {
             properties: ::std::vec![ #(#properties),* ],
-            closed: false,
         })
     )))
 }
@@ -248,7 +289,7 @@ fn doc(attrs: &[Attribute]) -> syn::Result<Option<String>> {
 mod tests {
     use syn::{DeriveInput, parse_quote};
 
-    use crate::json_schema::{Case, UNKNOWN, expand};
+    use crate::json_schema::{Case, OPEN, UNKNOWN, expand};
 
     /// serde's `snake_case` splits before every capital past the first; with no `rename_all` a
     /// variant keeps its own spelling.
@@ -267,21 +308,25 @@ mod tests {
     /// Each attribute and shape whose schema would not be what serde parses is a compile error.
     #[test]
     fn what_the_schema_cannot_state_is_refused() {
-        let cases: [(DeriveInput, &str); 11] = [
-            (
-                parse_quote! { #[serde(deny_unknown_fields)] struct A { a: u32 } },
-                UNKNOWN,
-            ),
+        let cases: [(DeriveInput, &str); 12] = [
+            (parse_quote! { struct A { a: u32 } }, OPEN),
+            (parse_quote! { enum A { B { a: u32 }, C } }, OPEN),
             (
                 parse_quote! { #[serde(rename_all = "snake_case")] struct A { a: u32 } },
                 UNKNOWN,
             ),
             (
-                parse_quote! { struct A { #[serde(rename = "b")] a: u32 } },
+                parse_quote! {
+                    #[serde(deny_unknown_fields)]
+                    struct A { #[serde(rename = "b")] a: u32 }
+                },
                 UNKNOWN,
             ),
             (
-                parse_quote! { struct A { #[serde(default = "one")] a: u32 } },
+                parse_quote! {
+                    #[serde(deny_unknown_fields)]
+                    struct A { #[serde(default = "one")] a: u32 }
+                },
                 UNKNOWN,
             ),
             (
@@ -313,10 +358,16 @@ mod tests {
         for (input, message) in cases {
             assert_eq!(expand(&input).unwrap_err().to_string(), message);
         }
-        let taken: DeriveInput = parse_quote! {
-            #[serde(rename_all = "snake_case")]
-            enum A { B { #[serde(default)] c: u32 }, D }
-        };
-        assert!(expand(&taken).is_ok());
+        let taken: [DeriveInput; 3] = [
+            parse_quote! { #[serde(deny_unknown_fields)] struct A { a: u32 } },
+            parse_quote! {
+                #[serde(rename_all = "snake_case", deny_unknown_fields)]
+                enum A { B { #[serde(default)] c: u32 }, D }
+            },
+            parse_quote! { enum A { B(u32), C } },
+        ];
+        for input in taken {
+            assert!(expand(&input).is_ok());
+        }
     }
 }
