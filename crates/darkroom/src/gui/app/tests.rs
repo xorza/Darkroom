@@ -3,7 +3,7 @@ use std::mem;
 
 use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
-use palantir::{Harness, Key, WindowCommand};
+use palantir::{AgentWindow, Harness, Key, WindowCommand};
 use scenarium::{
     Compound, DataType, Func, GraphId, InputPort, Interface, Node, NodeId, OutputPort, PortId,
 };
@@ -12,28 +12,26 @@ use super::*;
 use crate::core::clip::Clip;
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
-use crate::core::document::graph_view::NodePlacement;
-use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::internals::{
+    DocumentFixture, add_instance, holding, insert_compound, library_file,
+};
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
-use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::internals::save;
 use crate::core::recovery::internals::leave_behind;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::gui::app::confirm_dialog::part_wid;
 use crate::gui::app::export_dialog::bundle_wid;
 use crate::gui::command::Command;
-use crate::gui::dialogs::{DialogAnswer, DialogFallback};
+use crate::gui::dialogs::DialogAnswer;
 
 /// Write an empty document to `path`.
 fn save_empty(path: &Path) {
-    OpenDocument::default()
-        .save_to(
-            &Library::default(),
-            path,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .unwrap();
+    save(
+        OpenDocument::default().document(),
+        &Library::default(),
+        path,
+    );
 }
 
 /// A frame whether or not the window owes one.
@@ -51,29 +49,10 @@ fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str
     frame(ui, app);
 }
 
-/// An app launched on `document`, as the command line names one, with `preferences` in memory.
-fn launch(ui: &mut Harness, preferences: Preferences, document: Option<PathBuf>) -> App {
-    let opened = PreferencesStore::Memory.open();
-    App::new(
-        ui.ui_mut(),
-        LaunchInputs {
-            preferences: OpenedPreferences {
-                preferences,
-                ..opened
-            },
-            document,
-            recovery: None,
-            dialogs: Dialogs::new(DialogFallback::Refuse),
-        },
-    )
-}
-
-/// Frames until no job runs, its landing among them.
-fn finish_job(ui: &mut Harness, app: &mut App) {
-    while app.jobs.status().is_some() {
-        assert!(ui.wait_for_wake(Duration::from_secs(10)));
-        frame(ui, app);
-    }
+/// Frames until the app settles, the jobs and the scans it waits for landed.
+fn settle(ui: &mut Harness, app: &mut App) {
+    ui.ui_mut().request_repaint();
+    ui.session(app).settle().unwrap();
 }
 
 /// An archive in `dir` of a document of one Load Image node, which carries the file it reads,
@@ -107,10 +86,8 @@ fn launch_recovering(ui: &mut Harness, folder: &Path) -> App {
     App::new(
         ui.ui_mut(),
         LaunchInputs {
-            preferences: PreferencesStore::Memory.open(),
-            document: None,
             recovery: Some(folder.to_path_buf()),
-            dialogs: Dialogs::new(DialogFallback::Refuse),
+            ..LaunchInputs::offscreen()
         },
     )
 }
@@ -438,7 +415,13 @@ fn a_launch_owes_a_run_for_its_document() {
     let dir = TempDir::new("darkroom-launch-run");
     let path = fixture::previews_beside_a_save(dir.path());
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = launch(&mut ui, Preferences::default(), Some(path.clone()));
+    let mut app = App::new(
+        ui.ui_mut(),
+        LaunchInputs {
+            document: Some(path.clone()),
+            ..LaunchInputs::offscreen()
+        },
+    );
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert!(app.requests.take_run(), "the launch owes a run");
     assert!(!app.requests.take_run(), "one run");
@@ -465,6 +448,12 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
     let dotted = dir.join(".").join("plain.darkroom");
     assert_ne!(dotted.as_os_str(), plain.as_os_str());
     let failed = |path: &Path| Some(format!("load failed: {}", path.display()));
+    let launch = |ui: &mut Harness, preferences: Preferences, document: Option<PathBuf>| {
+        let mut launch = LaunchInputs::offscreen();
+        launch.preferences.preferences = preferences;
+        launch.document = document;
+        App::new(ui.ui_mut(), launch)
+    };
 
     // The argument, the last document and whether it is reopened; what opens, what stays the last
     // document, and how the status line begins.
@@ -524,7 +513,7 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
             assert_eq!(app.session.open.path(), None, "{case}");
             assert_eq!(app.preferences.document_path.as_ref(), last, "{case}");
         }
-        finish_job(&mut ui, &mut app);
+        settle(&mut ui, &mut app);
 
         let path = app.session.open.path().map(Path::as_os_str);
         assert_eq!(path, opened.map(|path| path.as_os_str()), "{case}");
@@ -601,7 +590,7 @@ fn an_archive_unpacks_beside_the_open_document() {
                 &mut app.requests,
             );
         }
-        finish_job(&mut ui, &mut app);
+        settle(&mut ui, &mut app);
         assert!(app.session.opening.is_none());
         assert_eq!(app.session.dialog.is_some(), edited);
         if let Some(answer) = answer {
@@ -647,7 +636,7 @@ fn an_unpack_gives_way_to_a_cancel_and_to_another_document() {
 
         let opens = matches!(stop, AppCommand::OpenAt(_));
         app.run_command(stop);
-        finish_job(&mut ui, &mut app);
+        settle(&mut ui, &mut app);
         let expected = if opens { Some(plain.clone()) } else { before };
         assert_eq!(app.session.open.path(), expected.as_deref());
         assert!(app.session.opening.is_none());
@@ -791,9 +780,8 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
             ui.ui_mut(),
             LaunchInputs {
                 preferences: store.clone().open(),
-                document: None,
-                recovery: None,
                 dialogs,
+                ..LaunchInputs::offscreen()
             },
         );
         let status = app.status.cur().map(|message| message.line.to_owned());
@@ -1061,9 +1049,7 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
         ui.ui_mut(),
         LaunchInputs {
             preferences: store.clone().open(),
-            document: None,
-            recovery: None,
-            dialogs: Dialogs::new(DialogFallback::Refuse),
+            ..LaunchInputs::offscreen()
         },
     );
     frame(&mut ui, &mut app);
@@ -1328,8 +1314,8 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
 /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
 /// resources folder and points its path there, as one undo entry, once the copies are made: a
 /// second command until then is refused, and an input given another file meanwhile keeps it. New,
-/// a cancel and a Save As each stop a pack, which then edits nothing. An untitled document has no folder, so the command only
-/// says so.
+/// a cancel and a Save As each stop a pack, which then edits nothing. An untitled document has no
+/// folder, so the command only says so.
 #[test]
 fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     use scenarium::{ConstValue, InputPort, Node, PortId};
@@ -1338,15 +1324,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     use crate::core::document::graph_view::NodePlacement;
 
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::new(
-        ui.ui_mut(),
-        LaunchInputs {
-            preferences: PreferencesStore::Memory.open(),
-            document: None,
-            recovery: None,
-            dialogs: Dialogs::new(DialogFallback::Refuse),
-        },
-    );
+    let mut app = App::offscreen(ui.ui_mut());
     app.run_command(AppCommand::File(FileCommand::PackResources));
     assert!(
         app.status
@@ -1376,10 +1354,8 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
             .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.clone())));
         port
     });
-    let mut open = OpenDocument::over(scene);
     let document = dir.join("scene.darkroom");
-    open.save_to(library, &document, SavedPaths::Relative, Overwrite::Always)
-        .unwrap();
+    save(&scene, library, &document);
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
 
     app.run_command(AppCommand::File(FileCommand::PackResources));
@@ -1403,16 +1379,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
         app.runtime.library.cur(),
         &mut app.requests,
     );
-    let mut settle = |app: &mut App| {
-        while {
-            ui.ui_mut().request_repaint();
-            ui.frame_app(app);
-            app.jobs.status().is_some()
-        } {
-            assert!(ui.wait_for_wake(Duration::from_secs(10)));
-        }
-    };
-    settle(&mut app);
+    settle(&mut ui, &mut app);
     assert!(app.status.cur().is_none(), "the refusal left with the job");
     let copy = dir
         .join("scene.darkroom-resources")
@@ -1445,7 +1412,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     app.run_command(AppCommand::File(FileCommand::CancelJob));
     app.run_command(AppCommand::File(FileCommand::PackResources));
     assert!(app.status.cur().is_some());
-    settle(&mut app);
+    settle(&mut ui, &mut app);
     assert!(app.status.cur().is_none());
 
     // The copies would lie beside the old file. A plain save moves nothing.
@@ -1456,7 +1423,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     app.dialogs
         .queue(DialogAnswer::Path(dir.join("moved.darkroom")));
     app.run_command(AppCommand::File(FileCommand::SaveAs));
-    settle(&mut app);
+    settle(&mut ui, &mut app);
     assert!(
         app.status
             .cur()
@@ -1468,7 +1435,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
 
     app.run_command(AppCommand::File(FileCommand::PackResources));
     app.perform(PendingTransition::New);
-    settle(&mut app);
+    settle(&mut ui, &mut app);
     assert!(app.session.open.document().graphs.main().is_empty());
     assert!(!app.session.open.can_undo());
 }
@@ -1674,12 +1641,9 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
 /// that changed since the scan.
 #[test]
 fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
-    use std::thread;
-    use std::time::Instant;
-
     use scenarium::{DataType, GraphSet, InputDecl, InputPort, Numbered, PortId, Ports};
 
-    use crate::core::document::sync_state::{DefinitionDigest, Synced};
+    use crate::core::document::sync_state::Synced;
 
     let dir = TempDir::new("darkroom-follow-on-open");
     let folder = dir.join("library");
@@ -1697,36 +1661,19 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         }),
     );
     let theirs = Compound::new("Denoise", Interface::default());
-    let mut file = Document::default();
-    insert_compound(&mut file, compound, theirs.clone());
-    file.sides.get_mut(&compound).unwrap().shared = true;
-    let save = |document: Document, path: &Path| {
-        OpenDocument::over(document)
-            .save_to(
-                &Library::default(),
-                path,
-                SavedPaths::Relative,
-                Overwrite::Always,
-            )
-            .unwrap();
-    };
-    save(file, &folder.join("lib.darkroom"));
+    let save = |document: Document, path: &Path| save(&document, &Library::default(), path);
+    save(
+        library_file(compound, theirs.clone()),
+        &folder.join("lib.darkroom"),
+    );
     let digest = |graphs: &GraphSet| graphs.digest(compound);
     let following = |held: &Compound, amount: Option<i64>| {
-        let mut document = Document::default();
-        insert_compound(&mut document, compound, held.clone());
-        let synced = DefinitionDigest::of(&document.graphs, compound);
+        let mut document = holding(compound, held.clone());
+        let synced = Synced::level(&document.graphs, compound);
         let side = document.sides.get_mut(&compound).unwrap();
         side.follows = true;
-        side.synced = Some(Synced {
-            library: synced.clone(),
-            local: synced,
-        });
-        let node = document.graphs.main_mut().add(Node::instance(compound));
-        document
-            .main_view
-            .node_placements
-            .insert(node, NodePlacement::default());
+        side.synced = Some(synced);
+        let node = add_instance(&mut document, compound);
         if let Some(amount) = amount {
             document.graphs.main_mut().set_input_binding(
                 InputPort::new(node, input),
@@ -1741,13 +1688,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     let mut app = App::offscreen(ui.ui_mut());
     app.adopt_document(OpenDocument::over(following(&ours, Some(3))));
     app.preferences.library_folder = Some(folder);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while app.library_scan.library().entries().is_empty() {
-        assert!(Instant::now() < deadline, "the scan lands");
-        thread::yield_now();
-        ui.ui_mut().request_repaint();
-        ui.frame_app(&mut app);
-    }
+    settle(&mut ui, &mut app);
     let library = app.library_scan.library().entry(compound).unwrap().digest;
     assert_eq!(digest(&app.session.open.document().graphs), library);
     assert_eq!(
@@ -1788,30 +1729,20 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         let entry = app.library_scan.library().entry(compound);
         entry.map(|entry| entry.digest)
     };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while listed(&app).is_none_or(|digest| digest == library) {
-        assert!(Instant::now() < deadline, "the scan lands");
-        thread::yield_now();
-        ui.ui_mut().request_repaint();
-        ui.frame_app(&mut app);
-    }
+    settle(&mut ui, &mut app);
+    assert_ne!(listed(&app), Some(library));
     let document = app.session.open.document();
     assert_eq!(listed(&app), Some(digest(&document.graphs)));
     assert_eq!(
         document.sides[&compound].synced,
-        Some(Synced {
-            library: DefinitionDigest::of(&document.graphs, compound),
-            local: DefinitionDigest::of(&document.graphs, compound),
-        })
+        Some(Synced::level(&document.graphs, compound))
     );
     assert_eq!(line(&app), None);
 
     // The file moved since the scan: the publish says so and has the folder read again, and what
     // it said stands past the scan.
     let ours = listed(&app);
-    let mut file = Document::default();
-    insert_compound(&mut file, compound, theirs);
-    file.sides.get_mut(&compound).unwrap().shared = true;
+    let file = library_file(compound, theirs);
     let shared = app.preferences.library_folder.clone().unwrap();
     save(file, &shared.join("lib.darkroom"));
     app.run_command(AppCommand::Publish { compound });
@@ -1819,13 +1750,9 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         path: shared.join("lib.darkroom"),
     };
     assert_eq!(line(&app), Some(moved.to_string()));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while listed(&app).is_none_or(|digest| Some(digest) == ours) {
-        assert!(Instant::now() < deadline, "the scan lands");
-        thread::yield_now();
-        ui.ui_mut().request_repaint();
-        ui.frame_app(&mut app);
-    }
+    settle(&mut ui, &mut app);
+    assert!(listed(&app).is_some());
+    assert_ne!(listed(&app), ours);
     assert_eq!(line(&app), Some(moved.to_string()));
 }
 
@@ -2007,10 +1934,7 @@ fn an_export_writes_its_file_and_says_what_stopped_it() {
         let to = dir.join(name);
         app.dialogs.queue(DialogAnswer::Path(to.clone()));
         press(&mut ui, &mut app, "export", "export");
-        while app.jobs.status().is_some() {
-            assert!(ui.wait_for_wake(Duration::from_secs(10)));
-            frame(&mut ui, &mut app);
-        }
+        settle(&mut ui, &mut app);
         assert_eq!(app.status.cur().is_none(), written, "{name}");
         assert_eq!(fs::is_file(&to), written, "{name}");
         if !written {

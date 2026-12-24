@@ -9,11 +9,9 @@ use palantir::{
     RequestedGpu,
 };
 
-use crate::core::io::preferences::preferences_store::PreferencesStore;
 use crate::driver::error::DriverError;
 use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
 use crate::gui::app::{App, LaunchInputs};
-use crate::gui::dialogs::{DialogFallback, Dialogs};
 
 /// The UI time one frame takes, as the harness's own settle steps it.
 const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -55,15 +53,7 @@ impl Offscreen {
                 .depth(depth)
                 .build(),
         );
-        let app = App::new(
-            harness.ui_mut(),
-            LaunchInputs {
-                preferences: PreferencesStore::Memory.open(),
-                document: None,
-                recovery: None,
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        );
+        let app = App::new(harness.ui_mut(), LaunchInputs::offscreen());
         Ok(Self {
             app,
             display: config.display,

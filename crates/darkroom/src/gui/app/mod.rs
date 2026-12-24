@@ -50,7 +50,7 @@ use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
 use crate::gui::app::replace_dialog::ReplaceDialog;
 use crate::gui::app::session::Session;
 use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
-use crate::gui::dialogs::{Dialogs, SavedFile};
+use crate::gui::dialogs::{DialogFallback, Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
     AppCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand, ViewCommand,
 };
@@ -164,6 +164,19 @@ pub(crate) struct LaunchInputs {
     pub(crate) recovery: Option<PathBuf>,
     /// Where path picks are answered.
     pub(crate) dialogs: Dialogs,
+}
+
+impl LaunchInputs {
+    /// Those of an app with no person at it: a new document, the preferences in memory, no recovery
+    /// copy, and each dialog refused.
+    pub(crate) fn offscreen() -> Self {
+        Self {
+            preferences: PreferencesStore::Memory.open(),
+            document: None,
+            recovery: None,
+            dialogs: Dialogs::new(DialogFallback::Refuse),
+        }
+    }
 }
 
 impl App {
@@ -1460,9 +1473,7 @@ pub(crate) mod internals {
     use scenarium::CompiledGraph;
 
     use crate::core::document::Document;
-    use crate::core::io::preferences::preferences_store::PreferencesStore;
     use crate::gui::app::{App, LaunchInputs};
-    use crate::gui::dialogs::{DialogFallback, Dialogs};
     use crate::gui::state::run_state::RunState;
 
     impl App {
@@ -1481,18 +1492,10 @@ pub(crate) mod internals {
             self.runtime.run_program(compiled);
         }
 
-        /// An app on a new document, its preferences in memory and its dialogs refused, for a
-        /// test that drives it frame by frame.
+        /// An app launched with [`LaunchInputs::offscreen`], for a test that drives it frame by
+        /// frame.
         pub(crate) fn offscreen(ui: &mut Ui) -> Self {
-            Self::new(
-                ui,
-                LaunchInputs {
-                    preferences: PreferencesStore::Memory.open(),
-                    document: None,
-                    recovery: None,
-                    dialogs: Dialogs::new(DialogFallback::Refuse),
-                },
-            )
+            Self::new(ui, LaunchInputs::offscreen())
         }
     }
 }

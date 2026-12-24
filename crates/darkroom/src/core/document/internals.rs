@@ -23,6 +23,7 @@ use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::route::Route;
+use crate::core::document::sync_state::{DefinitionDigest, Synced};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
@@ -43,6 +44,43 @@ pub(crate) fn insert_compound(document: &mut Document, id: CompoundId, compound:
     let mut side = CompoundSide::new(&compound.graph);
     spread(&mut side.view);
     document.insert_compound(id, compound, side);
+}
+
+/// A document that holds `compound` under `id`.
+pub(crate) fn holding(id: CompoundId, compound: Compound) -> Document {
+    let mut document = Document::default();
+    insert_compound(&mut document, id, compound);
+    document
+}
+
+/// The document of a library file, which shares `compound` under `id`.
+pub(crate) fn library_file(id: CompoundId, compound: Compound) -> Document {
+    let mut file = holding(id, compound);
+    file.sides.get_mut(&id).expect("it was inserted").shared = true;
+    file
+}
+
+/// Add an instance of compound `id`, which `document` holds, to the main graph at the next slot.
+pub(crate) fn add_instance(document: &mut Document, id: CompoundId) -> NodeId {
+    assert!(
+        document.graphs.compound(id).is_some(),
+        "the document holds the compound"
+    );
+    let node_id = document.graphs.main_mut().add(Node::instance(id));
+    let slot = document.main_view.node_placements.len();
+    place(&mut document.main_view, node_id, row_pos(slot));
+    node_id
+}
+
+impl Synced {
+    /// A last share of compound `id` as `graphs` holds it, on both sides.
+    pub(crate) fn level(graphs: &GraphSet, id: CompoundId) -> Self {
+        let digest = DefinitionDigest::of(graphs, id);
+        Self {
+            library: digest.clone(),
+            local: digest,
+        }
+    }
 }
 
 /// Place `node_id` at `pos`, frontmost, so paint order is the order [`DocumentFixture::node`]
@@ -145,17 +183,9 @@ impl DocumentFixture {
         node_id
     }
 
-    /// Add an instance of compound `id`, which the document holds, at the next slot.
+    /// See [`add_instance`].
     pub(crate) fn add_instance(&mut self, id: CompoundId) -> NodeId {
-        assert!(
-            self.document.graphs.compound(id).is_some(),
-            "the document holds the compound"
-        );
-        let node = Node::instance(id);
-        let node_id = self.document.graphs.main_mut().add(node);
-        let slot = self.document.main_view.node_placements.len();
-        place(&mut self.document.main_view, node_id, row_pos(slot));
-        node_id
+        add_instance(&mut self.document, id)
     }
 
     /// A node of the fixture's plain func, which the library then holds: a sink with three

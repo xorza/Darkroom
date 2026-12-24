@@ -1,13 +1,7 @@
 use palantir::SrgbaU8;
 
 use super::*;
-
-fn assert_close(actual: f32, expected: f32) {
-    assert!(
-        (actual - expected).abs() < 1e-6,
-        "expected ~{expected}, got {actual}"
-    );
-}
+use crate::gui::pane::graph_ui::internals::assert_close;
 
 fn solid(paint: &WirePaint) -> Option<RgbaF32> {
     paint.ramp.is_none().then_some(paint.color)

@@ -146,3 +146,13 @@ impl UndoStep {
         step.absorb(next);
     }
 }
+
+#[cfg(test)]
+impl UndoStep {
+    /// Revert `steps` from the last to the first, as an undo of the entry they make does.
+    pub(crate) fn revert_all(steps: &[Self], document: &mut Document) {
+        for step in steps.iter().rev() {
+            step.revert(document);
+        }
+    }
+}

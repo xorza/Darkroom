@@ -36,6 +36,14 @@ impl GraphUi {
     }
 }
 
+/// Assert that `actual` is `expected` but for rounding: a few steps of an `f32` of the wire tests' size.
+pub(crate) fn assert_close(actual: f32, expected: f32) {
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "expected ~{expected}, got {actual}"
+    );
+}
+
 /// Surface every canvas test records at unless it is about size, wide enough for
 /// [`DocumentFixture`]'s row of nodes.
 const SURFACE: UVec2 = UVec2::new(1200, 800);

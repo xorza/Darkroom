@@ -1,5 +1,8 @@
 //! The user-facing outcome log shared by every frontend: the last failure or warning of each
 //! family, which stands until a success of its family clears it. The status bar shows the latest.
+//! As each of VS Code's diagnostic collections is cleared alone
+//! ([API](https://code.visualstudio.com/api/references/vscode-api#DiagnosticCollection)). Refused:
+//! one slot, where an unrelated success erased a failed save.
 //!
 //! **`tracing` is the record.** Every entry is emitted through it, so nothing here keeps a
 //! history. A worker report's entry is emitted as the worker posts it and parked later through

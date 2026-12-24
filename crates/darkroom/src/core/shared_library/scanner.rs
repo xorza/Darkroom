@@ -184,10 +184,9 @@ mod tests {
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
-    use crate::core::document::internals::{DocumentFixture, insert_compound};
+    use crate::core::document::internals::{DocumentFixture, library_file};
     use crate::core::io::document;
-    use crate::core::io::document::Replace;
-    use crate::core::io::document::saved_paths::SavedPaths;
+    use crate::core::io::document::internals::save;
     use crate::core::shared_library::Listing;
     use crate::core::shared_library::scanner::LibraryScanner;
 
@@ -218,23 +217,10 @@ mod tests {
         let dir = TempDir::new("darkroom-scanner");
         let folder = dir.join("library");
         fs::create_dir(&folder).unwrap();
-        let mut fixture = DocumentFixture::default();
-        let id = CompoundId::from_u128(1);
-        insert_compound(
-            &mut fixture.document,
-            id,
-            Compound::new("Denoise", Interface::default()),
-        );
-        fixture.document.sides.get_mut(&id).unwrap().shared = true;
+        let denoise = Compound::new("Denoise", Interface::default());
+        let file = library_file(CompoundId::from_u128(1), denoise);
         let written = dir.join("a.darkroom");
-        document::save(
-            &fixture.document,
-            &Library::default(),
-            &written,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(&file, &Library::default(), &written);
 
         let (mut scanner, wakes) = scanner();
         assert_eq!(scanner.library().generation, 0);

@@ -27,8 +27,8 @@ use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::io::document;
-use crate::core::io::document::Replace;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{EditSource, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
@@ -93,14 +93,11 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
     changed.add(chain.src.clone());
     changed.add(moved.build());
     changed.add(chain.dst.clone());
-    document::save(
+    save(
         &Document::from(GraphSet::from(chain.graph.clone())),
         &chain.library(),
         &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
 
     let same = OpenDocument::load(path.clone(), &chain.library()).unwrap();
     assert!(same.report.is_empty());
@@ -186,14 +183,11 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
     let mut lacking = Library::default();
     lacking.add(chain.src.clone());
     lacking.add(chain.dst.clone());
-    document::save(
+    save(
         &Document::from(GraphSet::from(chain.graph.clone())),
         &chain.library(),
         &first,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
 
     let mut loaded = OpenDocument::load(first, &lacking).unwrap();
     assert_eq!(
@@ -640,14 +634,7 @@ fn wiring_the_library_refuses_is_removed_at_load() {
         graph.insert(producer, Node::from(&probe));
         graph.insert(consumer, Node::from(&probe));
         wire(&mut graph);
-        document::save(
-            &Document::from(GraphSet::from(graph)),
-            &library,
-            &path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(&Document::from(GraphSet::from(graph)), &library, &path);
         OpenDocument::load(path.clone(), &library).unwrap()
     };
 
@@ -753,14 +740,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
         let mut graph = Graph::default();
         graph.insert(node, Node::from(&blend));
         graph.set_input_binding(alpha, Binding::Const(ConstValue::Float(value)));
-        document::save(
-            &Document::from(GraphSet::from(graph)),
-            &library,
-            &path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(&Document::from(GraphSet::from(graph)), &library, &path);
         OpenDocument::load(path.clone(), &library).unwrap()
     };
 
@@ -840,14 +820,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
             Binding::Const(ConstValue::FsPath(value.to_string())),
         );
     }
-    document::save(
-        &document,
-        library.cur(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, library.cur(), &path);
 
     let loaded = OpenDocument::load(path, library.cur()).unwrap();
 
@@ -893,8 +866,7 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
         Compound::new("held", Interface::default()),
     );
     document.enter(held, None);
-    let (paths, replace) = (SavedPaths::Relative, Replace::Any);
-    document::save(&document, &library, &path, paths, replace).unwrap();
+    save(&document, &library, &path);
     let text = fs::read_to_string(&path).unwrap();
     let ratio = text.find("Ratio(").unwrap() + "Ratio(".len();
     let end = ratio + text[ratio..].find(')').unwrap();
@@ -958,14 +930,7 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
             .insert(NodeId::from_u128(node_id), NodePlacement::default());
     }
     fixture.add_instance(a);
-    document::save(
-        &fixture.document,
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&fixture.document, &Library::default(), &path);
 
     let first = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let ghosted: Vec<(GraphId, NodeId, DetachReason)> = first
@@ -1026,14 +991,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         InputPort::new(instance, choice),
         Binding::Const(ConstValue::Enum("Bicubic".to_string())),
     );
-    document::save(
-        &document,
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &Library::default(), &path);
 
     let loaded = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let named = |data_type, port| UnknownType {
@@ -1061,14 +1019,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         .insert(ghost, NodePlacement::default());
     let mut holding = Library::default();
     holding.add(gone);
-    document::save(
-        &document,
-        &holding,
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &holding, &path);
     let loaded = OpenDocument::load(path, &Library::default()).unwrap();
     assert_eq!(
         loaded.report.reconciled.repairs,

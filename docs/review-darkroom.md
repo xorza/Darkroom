@@ -238,15 +238,8 @@ No file moves any more.
 
 ## Decisions
 
-Each goes into the document named once its batch lands: `crates/darkroom/AGENTS.md` where no other is
-named.
-
-- **The active graph is one an open tab shows**, and only a pane's request moves it. Refused: any
-  edit, as a pack or a library update edits graphs nobody looks at.
-- **A status stands until its own source clears it**, the latest on show, as each of VS Code's
-  diagnostic collections is cleared alone
-  ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
-  unrelated success erased a failed save.
+Each is in the document it governs: `crates/darkroom/AGENTS.md`, palantir's `AGENTS.md`, or the module
+doc of what it is about.
 
 ## Looked at and kept
 
@@ -269,15 +262,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 16: fixtures
-
-- [ ] **16.1** About 40 sites spell out `document::save(.., SavedPaths::Relative, Replace::Any)`, a library file
-  with one compound, or a share on both sides. In `core/document/internals.rs`: `save`, `library_file`,
-  `Synced::level`, `add_instance`.
-- [ ] **16.2** `app/tests.rs:1342,1385`: two loops record full frames until the scan lands. A settle, after 8.7.
-- [ ] **16.3** `assert_close` in two wire test files; `revert` and `undo_all` in two edit test files; six empty
-  documents and five `LaunchInputs` in `app/tests.rs`. One of each.
 
 ## Changed
 
@@ -351,3 +335,5 @@ gate and its `AGENTS.md` entry.
 - **14.4** `App::open_at_launch` opens through the one route of every open, and `OpenDocument`'s with its
   `Launched` is gone. So a named file that does not load leaves the recent documents too, and is
   no longer the last one if it was.
+- **16.1** `save` sits in `core/io/document`'s `internals`: `core/document` may not import `io`, as the test
+  of the module order holds. `holding`, a document with one compound, joins `library_file`.

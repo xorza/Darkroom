@@ -18,13 +18,13 @@ use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_job::JobProgress;
-use crate::core::io::document::internals::write_unchecked;
+use crate::core::io::document::internals::{save, write_unchecked};
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::{
     RefusedEntry, folder, needs_unpack, unpack, unpack_within,
 };
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, Replace, SaveReport, decode, load, save};
+use crate::core::io::document::{self, Replace, SaveReport, decode, load};
 
 fn save_bundling(
     document: &Document,
@@ -104,14 +104,7 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert!(fs::metadata(&unpacked).unwrap().permissions().readonly());
 
     let again = dir.join("elsewhere.darkroomz");
-    save(
-        &loaded.document.document,
-        &library,
-        &again,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&loaded.document.document, &library, &again);
     fs::remove_file(&source).unwrap();
     fs::remove_dir_all(folder(&archive)).unwrap();
     let reloaded = load(&again).unwrap();
@@ -319,14 +312,7 @@ fn a_save_keeps_what_the_open_could_not_unpack() {
 
     let other = dir.join("other.darkroomz");
     for path in [&blocked, &other] {
-        let report = save(
-            &loaded.document.document,
-            &library,
-            path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        let report = save(&loaded.document.document, &library, path);
         assert_eq!(report.missing, []);
     }
     fs::remove_file(folder(&blocked)).unwrap();
@@ -339,8 +325,7 @@ fn a_save_keeps_what_the_open_could_not_unpack() {
         );
         // The person deletes the folder while the project is open.
         fs::remove_dir_all(folder(path)).unwrap();
-        let mode = (SavedPaths::Relative, Replace::Any);
-        save(&again.document.document, &library, path, mode.0, mode.1).unwrap();
+        save(&again.document.document, &library, path);
         let again = load(path).unwrap();
         assert_eq!(
             fs::read(path_of(&again.document.document, port)).unwrap(),
@@ -357,14 +342,7 @@ fn a_file_held_nowhere_is_missing_and_keeps_its_name() {
     let name = format!("resources/{}/c.fits", digest(b"absent"));
     let gone = folder(&path).join(digest(b"absent")).join("c.fits");
     let (DocumentFixture { document, library }, port) = reading(gone.to_str().unwrap());
-    let report = save(
-        &document,
-        &library,
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    let report = save(&document, &library, &path);
     assert_eq!(report.missing, [ResourceName::parse(&name).unwrap()]);
     assert_eq!(
         report.missing_line("saved").as_deref(),
@@ -384,7 +362,6 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
     let name = format!("resources/{}/a.fits", digest(b"pixels"));
     let (DocumentFixture { document, library }, port) = reading(&name);
     let plain = dir.join("plain.darkroom");
-    let saved = (SavedPaths::Relative, Replace::Any);
     write_unchecked(&document, &plain);
     let mut zip = ZipWriter::new(fs::create(&path).unwrap());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -408,7 +385,7 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
     fs::set_permissions(&unpacked, permissions).unwrap();
     fs::write(&unpacked, b"edited").unwrap();
 
-    save(&loaded, &library, &path, saved.0, saved.1).unwrap();
+    save(&loaded, &library, &path);
     let mut archive = ZipArchive::new(fs::open(&path).unwrap()).unwrap();
     let mut entry = archive.by_name(&name).unwrap();
     assert_eq!(entry.compression(), CompressionMethod::Stored);
@@ -419,7 +396,14 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
 
     fs::remove_file(&path).unwrap();
     let other = dir.join("other.darkroomz");
-    let error = save(&loaded, &library, &other, saved.0, saved.1).unwrap_err();
+    let error = document::save(
+        &loaded,
+        &library,
+        &other,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, DocumentSaveError::ResourceChanged { path } if *path == Path::new(&unpacked)),
         "{error:?}"

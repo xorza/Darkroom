@@ -4,35 +4,28 @@ use std::path::Path;
 use common::{TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, Func, FuncId,
-    GhostBinding, GhostSource, GraphId, GraphSet, InputDecl, InputPort, InputState, Interface,
-    Library, Manifest, Node, NodeId, Numbered, PlacementRejection, PortId, Ports, SavedPort,
-    internals,
+    GhostBinding, GhostSource, GraphId, InputDecl, InputPort, InputState, Interface, Library,
+    Manifest, Node, NodeId, Numbered, PlacementRejection, PortId, Ports, SavedPort, internals,
 };
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
-use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::internals::{
+    DocumentFixture, add_instance, holding, insert_compound, library_file,
+};
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document;
-use crate::core::io::document::Replace;
 use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::internals::save;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{OpenDocument, Overwrite};
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::{Listing, ScanProblem, SharedLibrary, problems_line, scan};
-
-/// A document sharing `compound` under `id`, or holding it unshared.
-fn library_file(id: CompoundId, compound: Compound, shared: bool) -> Document {
-    let mut fixture = DocumentFixture::default();
-    insert_compound(&mut fixture.document, id, compound);
-    fixture.document.sides.get_mut(&id).unwrap().shared = shared;
-    fixture.document
-}
 
 /// A scan lists each compound a file shares and not one it holds unshared; an id two files share
 /// with equal digests is one entry, and with differing ones one per file; a file that does not
@@ -45,23 +38,16 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     let mut changed = denoise.clone();
     changed.decl.name = "Denoise, changed".to_string();
     let files = [
-        ("a.darkroom", library_file(id, denoise.clone(), true)),
-        ("b.darkroom", library_file(id, denoise, true)),
-        ("c.darkroomz", library_file(id, changed, true)),
+        ("a.darkroom", library_file(id, denoise.clone())),
+        ("b.darkroom", library_file(id, denoise)),
+        ("c.darkroomz", library_file(id, changed)),
         (
             "d.darkroom",
-            library_file(hidden, Compound::new("Hidden", Interface::default()), false),
+            holding(hidden, Compound::new("Hidden", Interface::default())),
         ),
     ];
     for (name, held) in &files {
-        document::save(
-            held,
-            &Library::default(),
-            &dir.join(name),
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(held, &Library::default(), &dir.join(name));
     }
     fs::write(dir.join("broken.darkroom"), b"not a document").unwrap();
     fs::write(dir.join("notes.txt"), b"ignored").unwrap();
@@ -109,15 +95,6 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     );
 }
 
-/// A last share of compound `id` as `graphs` holds it, both sides equal.
-fn level(graphs: &GraphSet, id: CompoundId) -> Synced {
-    let digest = DefinitionDigest::of(graphs, id);
-    Synced {
-        library: digest.clone(),
-        local: digest,
-    }
-}
-
 fn inputs(ids: &[u32]) -> Interface {
     Interface::new(Ports {
         inputs: ids
@@ -152,15 +129,8 @@ fn an_update_takes_the_librarys_definition() {
         .set_input_binding(InputPort::new(inside, PortId::new(1)), within);
     theirs.decl.name = "Denoise, theirs".to_string();
     theirs.decl.interface = inputs(&[2]);
-    let file = library_file(id, theirs.clone(), true);
-    document::save(
-        &file,
-        &Library::default(),
-        &dir.join("lib.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    let file = library_file(id, theirs.clone());
+    save(&file, &Library::default(), &dir.join("lib.darkroom"));
     let shared = scan(dir.path());
     let entry = shared.entry(id).unwrap().clone();
 
@@ -172,7 +142,7 @@ fn an_update_takes_the_librarys_definition() {
         .graphs
         .main_mut()
         .set_input_binding(port, Binding::Const(ConstValue::Int(5)));
-    let synced = level(&fixture.document.graphs, id);
+    let synced = Synced::level(&fixture.document.graphs, id);
     fixture.document.sides.get_mut(&id).unwrap().synced = Some(synced);
     let DocumentFixture { document, library } = fixture;
     let before = document.clone();
@@ -202,7 +172,7 @@ fn an_update_takes_the_librarys_definition() {
     );
     assert_eq!(
         updated.sides[&id].synced,
-        Some(level(&shared.document(&entry).graphs, id))
+        Some(Synced::level(&shared.document(&entry).graphs, id))
     );
     updated.validate().unwrap();
     let _ = open.undo();
@@ -226,15 +196,8 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     their_library.add(theirs_only.clone());
     let mut theirs = original.clone();
     let inside = theirs.graph.add(Node::from(&theirs_only));
-    let file = library_file(id, theirs, true);
-    document::save(
-        &file,
-        &their_library,
-        &dir.join("lib.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    let file = library_file(id, theirs);
+    save(&file, &their_library, &dir.join("lib.darkroom"));
     let shared = scan(dir.path());
     let entry = shared.entry(id).unwrap().clone();
     assert_eq!(
@@ -274,7 +237,7 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
 fn a_compound_with_no_side_in_a_library_file_is_carried_at_the_origin() {
     let dir = TempDir::new("darkroom-library-sideless");
     let [outer, inner] = [1, 2].map(CompoundId::from_u128);
-    let mut file = library_file(inner, Compound::new("Inner", Interface::default()), false);
+    let mut file = holding(inner, Compound::new("Inner", Interface::default()));
     let mut enclosing = Compound::new("Outer", Interface::default());
     enclosing.graph.add(Node::instance(inner));
     insert_compound(&mut file, outer, enclosing);
@@ -312,26 +275,19 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     let original = Compound::new("Denoise", inputs(&[1]));
     let mut theirs = original.clone();
     theirs.decl.name = "Denoise, theirs".to_string();
-    let mut file = library_file(followed, theirs.clone(), true);
+    let mut file = library_file(followed, theirs.clone());
     for id in [still, mine] {
         insert_compound(&mut file, id, theirs.clone());
         file.sides.get_mut(&id).unwrap().shared = true;
     }
     file.sides.get_mut(&still).unwrap().locked = true;
-    document::save(
-        &file,
-        &Library::default(),
-        &dir.join("lib.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&file, &Library::default(), &dir.join("lib.darkroom"));
     let shared = scan(dir.path());
 
     let mut fixture = DocumentFixture::default();
     for id in [followed, still, mine] {
         insert_compound(&mut fixture.document, id, original.clone());
-        let synced = level(&fixture.document.graphs, id);
+        let synced = Synced::level(&fixture.document.graphs, id);
         let side = fixture.document.sides.get_mut(&id).unwrap();
         side.synced = Some(synced);
         side.follows = id != still;
@@ -440,14 +396,7 @@ fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
     );
     let mut library = Library::default();
     library.add(reader);
-    document::save(
-        &library_file(id, compound, true),
-        &library,
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&library_file(id, compound), &library, &path);
 
     let scanned = scan(dir.path());
     assert_eq!(scanned.entries().len(), 1);
@@ -481,14 +430,11 @@ fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
 
 /// A folder with one library file sharing `compound` under `id`, as a scan reads it.
 fn share(dir: &TempDir, id: CompoundId, compound: Compound, library: &Library) -> SharedLibrary {
-    document::save(
-        &library_file(id, compound, true),
+    save(
+        &library_file(id, compound),
         library,
         &dir.join("lib.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
     scan(dir.path())
 }
 
@@ -609,14 +555,11 @@ fn a_follower_survives_a_save_and_an_open() {
         Binding::Const(ConstValue::FsPath(picked.to_str().unwrap().to_owned())),
     );
     let share = |compound: &Compound| {
-        document::save(
-            &library_file(id, compound.clone(), true),
+        save(
+            &library_file(id, compound.clone()),
             &older,
             &folder.join("lib.darkroom"),
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        );
         scan(&folder)
     };
     let shared = share(&compound);
@@ -687,7 +630,7 @@ fn a_follower_goes_on_following_once_what_it_places_was_shared_alone() {
     let write = |outer_name: &str, inner_name: &str| {
         let mut outer_as = nesting.clone();
         outer_as.decl.name = outer_name.to_owned();
-        let mut file = library_file(inner, leaf(inner_name), true);
+        let mut file = library_file(inner, leaf(inner_name));
         insert_compound(&mut file, outer, outer_as);
         file.sides.get_mut(&outer).unwrap().shared = true;
         save(&file, &library, &path);
@@ -802,10 +745,6 @@ fn carry(id: CompoundId, compound: Compound, library: DefinitionDigest) -> Carri
     }
 }
 
-fn save(document: &Document, library: &Library, path: &Path) {
-    document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap();
-}
-
 /// Publish `document`'s compound `id` over the entry `shared` lists, as the app does.
 fn publish(
     document: &Document,
@@ -824,16 +763,6 @@ fn publish(
     )
 }
 
-/// An instance of `id` in the main graph, laid out.
-fn add_instance(document: &mut Document, id: CompoundId) -> NodeId {
-    let node = document.graphs.main_mut().add(Node::instance(id));
-    document
-        .main_view
-        .node_placements
-        .insert(node, NodePlacement::default());
-    node
-}
-
 /// A func that gained input 2, default 9, since the library file was saved. An author's cleared
 /// input 2 is written cleared, another node of the file takes the 9, and the file's own instance
 /// keeps the 7 on the input the author's interface dropped, as a ghost under its old name.
@@ -847,7 +776,7 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
         library.add(func.clone());
         (func, library)
     });
-    let mut file = library_file(id, Compound::new("Denoise", inputs(&[1])), true);
+    let mut file = library_file(id, Compound::new("Denoise", inputs(&[1])));
     let beside = file.graphs.main_mut().add(Node::from(&older.0));
     file.main_view
         .node_placements
@@ -862,7 +791,7 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
 
     let mut mine = Compound::new("Denoise, mine", inputs(&[2]));
     let cleared = InputPort::new(mine.graph.add(Node::from(&newer.0)), two);
-    let document = library_file(id, mine.clone(), false);
+    let document = holding(id, mine.clone());
     publish(&document, id, &shared, &newer.1).unwrap();
 
     let written = document::load(&dir.join("lib.darkroom"))
@@ -907,14 +836,14 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
     let path = dir.join("lib.darkroom");
     let [id, second] = [1, 2].map(CompoundId::from_u128);
     let named = |name: &str| Compound::new(name, Interface::default());
-    let mut file = library_file(id, named("Denoise"), true);
+    let mut file = library_file(id, named("Denoise"));
     save(&file, &library, &path);
     let shared = scan(dir.path());
     insert_compound(&mut file, second, named("Sharpen"));
     file.sides.get_mut(&second).unwrap().shared = true;
     save(&file, &library, &path);
 
-    let document = library_file(id, named("Denoise, mine"), false);
+    let document = holding(id, named("Denoise, mine"));
     publish(&document, id, &shared, &library).unwrap();
     let names = || {
         let library = scan(dir.path());
@@ -937,7 +866,7 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
     assert_eq!(fs::read(&path).unwrap(), before);
 
     // The file's main graph places 1 as the last of 8 levels; the author's 1 places 3 in it.
-    let mut deep = library_file(id, named("last"), true);
+    let mut deep = library_file(id, named("last"));
     let mut inner = id;
     for at in 11..18 {
         let mut outer = named("level");
@@ -949,7 +878,7 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
     save(&deep, &library, &path);
     let before = fs::read(&path).unwrap();
     let third = CompoundId::from_u128(3);
-    let mut document = library_file(third, named("deeper"), false);
+    let mut document = holding(third, named("deeper"));
     let mut placing = named("last");
     placing.graph.add(Node::instance(third));
     insert_compound(&mut document, id, placing);
@@ -988,7 +917,7 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
         compound
     };
     let write = |outer_as: &Compound, inner_as: Option<&Compound>| {
-        let mut file = library_file(outer, outer_as.clone(), true);
+        let mut file = library_file(outer, outer_as.clone());
         if let Some(held) = inner_as {
             insert_compound(&mut file, inner, held.clone());
             file.sides.get_mut(&inner).unwrap().shared = true;
@@ -1093,7 +1022,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         .set_input_binding(file, Binding::Const(ConstValue::FsPath(picked.clone())));
     let mut places = Compound::new("Places", Interface::default());
     places.graph.add(Node::instance(inner));
-    let mut document = library_file(inner, reads, false);
+    let mut document = holding(inner, reads);
     insert_compound(&mut document, outer, places);
     let archive = dir.join("project.darkroomz");
     document::save_bundling(
@@ -1109,7 +1038,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
 
     for name in ["lib.darkroomz", "lib.darkroom"] {
         let path = folder.join(name);
-        let old = library_file(outer, Compound::new("Old", Interface::default()), true);
+        let old = library_file(outer, Compound::new("Old", Interface::default()));
         save(&old, &library, &path);
         let Published { digests, report } =
             publish(document, outer, &scan(&folder), &library).unwrap();
@@ -1128,7 +1057,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         for (id, library) in digests {
             assert_eq!(
                 written.sides[&id].synced,
-                Some(level(&written.graphs, id)),
+                Some(Synced::level(&written.graphs, id)),
                 "{name}"
             );
             assert_eq!(written.sides[&id].shared, id == outer);
@@ -1184,11 +1113,11 @@ fn a_publish_shares_only_what_its_file_lists() {
     base_outer.graph.add(Node::instance(inner));
     for listed in [true, false] {
         let dir = TempDir::new("darkroom-library-publish-two");
-        let first = library_file(inner, base_inner.clone(), false);
+        let first = holding(inner, base_inner.clone());
         let first = beside(first, outer, base_outer.clone(), true);
         save(&first, &library, &dir.join("a.darkroom"));
         if listed {
-            let second = library_file(inner, base_inner.clone(), true);
+            let second = library_file(inner, base_inner.clone());
             save(&second, &library, &dir.join("b.darkroom"));
         }
         let shared = scan(dir.path());
@@ -1227,7 +1156,7 @@ fn a_publish_that_would_part_two_equal_files_is_refused() {
     let mut base_outer = named("Outer");
     base_outer.graph.add(Node::instance(inner));
     let [a, b] = ["a.darkroom", "b.darkroom"].map(|name| dir.join(name));
-    let twin = library_file(inner, base_inner.clone(), true);
+    let twin = library_file(inner, base_inner.clone());
     save(&twin, &library, &b);
     save(&beside(twin, outer, base_outer.clone(), true), &library, &a);
     let shared = scan(dir.path());
@@ -1284,7 +1213,7 @@ fn an_open_library_file_is_no_copy_of_itself() {
     ));
 
     // The file moves on in another window while its own copy follows.
-    let synced = level(&open.document().graphs, id);
+    let synced = Synced::level(&open.document().graphs, id);
     let side = open.document_mut().sides.get_mut(&id).unwrap();
     (side.follows, side.synced) = (true, Some(synced));
     shared = share(&dir, id, named("Denoise 2"), &library);
@@ -1318,7 +1247,7 @@ fn an_update_takes_out_the_inner_copies_it_leaves_unused() {
     base_inner.graph.add(Node::instance(deep));
     let base_deep = named("Deep");
     let write = |inner_name: &str| {
-        let file = library_file(deep, base_deep.clone(), false);
+        let file = holding(deep, base_deep.clone());
         let file = beside(file, inner, renamed(&base_inner, inner_name), false);
         let file = beside(file, outer, base_outer.clone(), true);
         save(&file, &library, &dir.join("lib.darkroom"));

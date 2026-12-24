@@ -407,19 +407,32 @@ pub(crate) fn paths_leaving_folder(path: &Path) -> Result<Vec<String>, DocumentL
     ))
 }
 
-#[cfg(test)]
+#[cfg(feature = "internals")]
 pub(crate) mod internals {
     use std::path::Path;
 
-    use common::{SerdeFormat, fs};
-    use scenarium::Manifest;
+    use scenarium::Library;
 
     use crate::core::document::Document;
-    use crate::core::io::document::FileRef;
+    use crate::core::io::document;
+    use crate::core::io::document::saved_paths::SavedPaths;
+    use crate::core::io::document::{Replace, SaveReport};
+
+    /// Save `document` to `path`, its paths relative and over whatever is there; what the save
+    /// reports.
+    pub(crate) fn save(document: &Document, library: &Library, path: &Path) -> SaveReport {
+        document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap()
+    }
 
     /// Write `document` to `path` as it is, unchecked, with an empty manifest: a file holding
     /// what no save writes, as a relative path that climbs out of its folder.
+    #[cfg(test)]
     pub(crate) fn write_unchecked(document: &Document, path: &Path) {
+        use common::{SerdeFormat, fs};
+        use scenarium::Manifest;
+
+        use crate::core::io::document::FileRef;
+
         let file = FileRef {
             document,
             manifest: &Manifest::default(),

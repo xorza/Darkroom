@@ -28,8 +28,7 @@ use lens::DisplayStretch;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::io::document as io_document;
-use crate::core::io::document::Replace;
-use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
@@ -420,14 +419,7 @@ fn project_of_doubles(dir: &Path) -> PathBuf {
         at.x += 300.0;
     }
     let path = dir.join("doubles.darkroom");
-    io_document::save(
-        &fixture.document,
-        library.cur(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&fixture.document, library.cur(), &path);
     path
 }
 
@@ -1246,14 +1238,11 @@ fn a_save_writes_the_format_its_extension_names() {
     let dir = TempDir::new("darkroom-driver-format");
     let fixture = fixture::project(dir.path(), &[BRIGHTNESS]);
     let path = dir.join("scene.darkroomz");
-    io_document::save(
+    save(
         &io_document::load(&fixture).unwrap().document.document,
         RuntimeLibrary::stock().cur(),
         &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
     driver.open(&path, OpenMode::InPlace).unwrap();
     let zipped = |path: &Path| fs::read(path).unwrap().starts_with(b"PK");
     assert!(zipped(&path), "premise: the project is zipped");

@@ -3,8 +3,9 @@ use palantir::ColorScheme;
 use scenarium::{Compound, CompoundId, GraphId, InstancePath, Interface, Node, NodeId};
 
 use crate::core::document::Document;
-use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::document::sync_state::{DefinitionDigest, Synced};
+use crate::core::document::internals::{DocumentFixture, insert_compound, library_file};
+use crate::core::document::sync_state::Synced;
+use crate::core::io::document::internals::save;
 use crate::gui::pane::graph_ui::pane_header::crumbs::{Crumb, CrumbTarget, for_each_crumb};
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
@@ -286,35 +287,17 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     use common::TempDir;
     use scenarium::Library;
 
-    use crate::core::io::document;
-    use crate::core::io::document::Replace;
-    use crate::core::io::document::saved_paths::SavedPaths;
     use crate::core::shared_library::scan;
     use crate::gui::app::session::internals::SessionHarness;
     use crate::gui::frame::app_command::AppCommand;
 
     let dir = TempDir::new("darkroom-band-library");
     let compound = CompoundId::from_u128(1);
-    let mut library_file = DocumentFixture::default();
-    insert_compound(
-        &mut library_file.document,
-        compound,
-        Compound::new("Adjust", Interface::default()),
-    );
-    library_file
-        .document
-        .sides
-        .get_mut(&compound)
-        .unwrap()
-        .shared = true;
-    document::save(
-        &library_file.document,
-        &Library::default(),
-        &dir.join("library.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    let share = |compound: CompoundId, name: &str| {
+        let file = library_file(compound, Compound::new(name, Interface::default()));
+        save(&file, &Library::default(), &dir.join("library.darkroom"));
+    };
+    share(compound, "Adjust");
 
     let mut fixture = DocumentFixture::default();
     insert_compound(
@@ -374,36 +357,18 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert!(chip(&h, "publish").is_none(), "in sync");
     // Level by equality alone, as a pasted copy is, it starts to follow from the library's
     // definition of now, so the library's next change is an update to it.
-    let digest = DefinitionDigest::of(&document.graphs, compound);
     let sides = &mut h.session.open.document_mut().sides;
     sides.get_mut(&compound).unwrap().synced = None;
     press(&mut h, "follow");
-    let side = &h.session.open.document().sides[&compound];
+    let document = h.session.open.document();
+    let side = &document.sides[&compound];
     assert!(side.follows);
-    assert_eq!(
-        side.synced,
-        Some(Synced {
-            library: digest.clone(),
-            local: digest,
-        })
-    );
+    assert_eq!(side.synced, Some(Synced::level(&document.graphs, compound)));
 
     // The library moves on, so Follow brings its definition with it, one entry to undo.
     press(&mut h, "follow");
     let document = h.session.open.document().clone();
-    let mut library_file = DocumentFixture::default();
-    let moved = Compound::new("Adjust more", Interface::default());
-    insert_compound(&mut library_file.document, compound, moved);
-    let side = library_file.document.sides.get_mut(&compound).unwrap();
-    side.shared = true;
-    document::save(
-        &library_file.document,
-        &Library::default(),
-        &dir.join("library.darkroom"),
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    share(compound, "Adjust more");
     // A header of its own, as a scan made here is no newer than the first.
     let mut h = SessionHarness::new(DocumentFixture {
         document,

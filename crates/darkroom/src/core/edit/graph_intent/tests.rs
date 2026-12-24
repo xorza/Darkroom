@@ -83,12 +83,6 @@ fn commit_all(
 }
 
 #[track_caller]
-fn undo_all(document: &mut Document, steps: &[UndoStep]) {
-    for step in steps.iter().rev() {
-        step.revert(document);
-    }
-}
-
 fn replace(node_id: NodeId, with: Node) -> GraphIntent {
     GraphIntent::ReplaceNode {
         node_id,
@@ -396,9 +390,7 @@ fn select_and_remove_ghosts_reach_every_ghost_of_the_graph() {
     assert_eq!(graph.ghost_nodes().len(), 0);
     assert!(graph.ghost_wiring().is_empty());
     document.validate().unwrap();
-    for step in steps.iter().rev() {
-        step.revert(&mut document);
-    }
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(document, before);
 }
 
@@ -438,7 +430,7 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
         [knob, bare].map(|input| GraphIntent::SetInput { input, to: None }),
     );
     assert_eq!(bindings(&document), [seven(), None]);
-    undo_all(&mut document, &cut);
+    UndoStep::revert_all(&cut, &mut document);
     assert_eq!(bindings(&document), [wire(), wire()]);
     for step in &cut {
         step.apply(&mut document);
@@ -485,7 +477,7 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
         [seven(), None],
         "a duplicate drops the wires from outside it as a cut does"
     );
-    undo_all(&mut document, &copy);
+    UndoStep::revert_all(&copy, &mut document);
 
     let removal = commit_all(
         &mut document,
@@ -512,7 +504,7 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
     document
         .validate()
         .expect("a removal leaves a valid document");
-    undo_all(&mut document, &removal);
+    UndoStep::revert_all(&removal, &mut document);
     assert_eq!(bindings(&document), [wire(), wire()]);
     document
         .validate()
@@ -558,7 +550,7 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
             defaulted,
             "by a removal: {remove_producer}"
         );
-        undo_all(&mut document, &went);
+        UndoStep::revert_all(&went, &mut document);
         assert_eq!(states(&document), onto_ghost);
     }
     let undeclared = InputPort::new(node, PortId::new(9));
@@ -1095,7 +1087,7 @@ fn duplicate_clones_wiring_and_selects_the_copies() {
         "the subscription to unselected c is dropped"
     );
 
-    undo_all(&mut document, &steps);
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(
         document.graphs.main().len(),
         3,
@@ -2251,7 +2243,7 @@ fn releasing_a_ties_last_wire_removes_the_tie() {
     assert!(!document.main_view.ties.contains_key(&held));
     assert!(!document.main_view.selected.contains(&ItemId::Tie(held)));
     document.validate().unwrap();
-    undo_all(&mut document, &steps);
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(document, before);
 }
 
@@ -2327,7 +2319,7 @@ fn wiring_edits_take_the_routes_of_the_wires_they_end() {
         document
             .validate()
             .unwrap_or_else(|error| panic!("{what}: {error}"));
-        undo_all(&mut document, &steps);
+        UndoStep::revert_all(&steps, &mut document);
         assert_eq!(document, before, "{what}: the revert puts it back");
     }
 }
@@ -2649,7 +2641,7 @@ fn duplicate_takes_the_ties_inside_the_set() {
             .collect()
     );
 
-    undo_all(&mut document, &steps);
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(document, before);
 }
 

@@ -25,13 +25,14 @@
 //!   it through. Refused: the view inside scenarium's `Compound`, which puts the editor's layout
 //!   in the framework; a `GraphSet` generic over what a host keeps beside a compound, which
 //!   threads a type parameter through the scope and the compile.
-//! - **The window has one active graph**, the graph of the pane that last took input: the menu
-//!   bar, the status bar, the selection's inspector and each shortcut act on it, and an edit that
-//!   removes it hands that to the main graph. As VS Code's active editor, the one that
-//!   "currently has focus"
+//! - **The window has one active graph, which an open tab shows**, the graph of the pane that last
+//!   took input: the menu bar, the status bar, the selection's inspector and each shortcut act on
+//!   it. Where its last tab goes, a graph on screen takes its place, else the main graph. As VS
+//!   Code's active editor, the one that "currently has focus"
 //!   ([`window.activeTextEditor`](https://code.visualstudio.com/api/references/vscode-api)).
 //!   Refused: the main graph's selection as the one selection; the active graph moved only by an
-//!   edit, which leaves the menus on a pane no longer in front.
+//!   edit, which leaves the menus on a pane no longer in front; moved by any edit, as a pack or a
+//!   library update edits graphs nobody looks at.
 //! - **One pane per graph, shown through one instance.** The main graph has its tab and each
 //!   compound at most one, whose `through` names the instance whose statuses, previews and timings
 //!   it shows; opened from the palette it shows none. As Blender's Tab and ComfyUI's navigation

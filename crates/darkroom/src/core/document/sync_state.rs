@@ -426,11 +426,8 @@ mod tests {
             document
                 .graphs
                 .put_compound(BESIDE, leaf("beside, published"));
-            let published = DefinitionDigest::of(&document.graphs, BESIDE);
-            document.sides.get_mut(&BESIDE).unwrap().synced = Some(Synced {
-                library: published.clone(),
-                local: published,
-            });
+            let published = Synced::level(&document.graphs, BESIDE);
+            document.sides.get_mut(&BESIDE).unwrap().synced = Some(published);
             let standing = |document: &Document, inner: &str| {
                 let library = library(inner, "beside, published");
                 SyncState::of(document, OUTER, &library)
