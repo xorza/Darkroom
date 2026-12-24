@@ -18,7 +18,7 @@ use crate::io::fits::CHUNK_BYTES;
 use crate::io::fits::error::{FitsAllocation, FitsLoadError, FitsRefusal};
 use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsDataMax, FitsFloatScale};
 use crate::io::fits::metadata;
-use crate::io::fits::metadata::domain_keywords;
+use crate::io::fits::metadata::domain_keywords::{DomainRecord, RecordedScale};
 
 /// Above this, a floating-point HDU's `DATAMAX` is read as declaring ADU samples rather than
 /// normalized ones. Siril's threshold, and well clear of both the `[0, 1]` convention and the
@@ -29,10 +29,13 @@ const FLOAT_ADU_DATAMAX_MIN: f64 = 10.0;
 /// camera that writes ADU into a float FITS digitizes at. Siril and PixInsight both use it.
 const FLOAT_ADU_DIVISOR: f64 = 65_535.0;
 
-/// How a load reads one HDU's samples: what a three-plane image is, how a floating-point image is
-/// scaled, and what its `DATAMAX` states.
+/// How a load reads one HDU's samples: what lumos recorded of them, what a three-plane image is, how a
+/// floating-point image is scaled, and what its `DATAMAX` states.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct HduRule {
+pub(super) struct HduRule<'a> {
+    /// What lumos recorded of the samples, for an image it wrote and no program rewrote since: it
+    /// decides over `float_scale` and `data_max`.
+    pub(super) record: Option<&'a DomainRecord>,
     pub(super) cube: FitsCubeInterpretation,
     pub(super) float_scale: FitsFloatScale,
     pub(super) data_max: FitsDataMax,
@@ -76,7 +79,7 @@ impl<'a> FitsHduDescription<'a> {
     /// fits-well's reader holds reading the chunks.
     pub(super) fn plan(
         self,
-        rule: HduRule,
+        rule: HduRule<'_>,
         tiles: Option<&[usize]>,
         reader: impl FnOnce(&[ArrayVec<Range<usize>, 3>]) -> Result<u64, FitsError>,
     ) -> Result<FitsDecodePlan, FitsLoadError> {
@@ -84,7 +87,7 @@ impl<'a> FitsHduDescription<'a> {
         let stored_bitpix = self.image.bitpix;
         let scaling = self.image.scaling;
         let sample_type = SampleType::from_scaling(stored_bitpix, scaling);
-        let sample_scale = self.sample_scale(rule.float_scale)?;
+        let sample_scale = self.sample_scale(rule)?;
         let saturation = self.saturation(rule.data_max);
         let decoded_bytes = checked_bytes(
             desc.sample_count(),
@@ -194,8 +197,23 @@ impl<'a> FitsHduDescription<'a> {
     /// `DATAMAX` absent it scans the data, and a divisor read off each frame's own extrema differs
     /// frame to frame, which `combine` rejects. The scan still refuses a frame taken as normalized
     /// whose samples reach past Siril's threshold ([`SampleScale::check_maximum`]).
-    fn sample_scale(&self, float_scale: FitsFloatScale) -> Result<SampleScale, FitsLoadError> {
-        let (header, stored, scaling) = (self.header, self.image.bitpix, &self.image.scaling);
+    fn sample_scale(&self, rule: HduRule<'_>) -> Result<SampleScale, FitsLoadError> {
+        // A lumos-written file stores its samples already normalized, with the scale they were
+        // normalized by; that record beats every guess below.
+        if let Some(record) = rule.record {
+            let scale = record.scale.unwrap_or(RecordedScale {
+                scale: 1.0,
+                origin: ScaleOrigin::Assumed,
+            });
+            return Ok(SampleScale {
+                divisor: scale.scale,
+                scale: scale.scale,
+                origin: scale.origin,
+                pedestal: 0.0,
+                maximum: MaximumRule::Any,
+            });
+        }
+        let (stored, scaling) = (self.image.bitpix, &self.image.scaling);
         // Samples in the source's units, a `PEDESTAL` among them.
         let in_source_units = |full_scale: f64| -> Result<SampleScale, FitsLoadError> {
             Ok(SampleScale {
@@ -212,24 +230,6 @@ impl<'a> FitsHduDescription<'a> {
             FitsBitpix::I32 => f64::from(u32::MAX),
             FitsBitpix::I64 => u64::MAX as f64,
             FitsBitpix::F32 | FitsBitpix::F64 => {
-                // A lumos-written file stores its samples already normalized, with the scale they
-                // were normalized by as `BSCALE`; that record beats every guess below.
-                if let Some(origin) = domain_keywords::read_origin(header)? {
-                    let recorded = scaling.bscale;
-                    if !recorded.is_finite() || recorded <= 0.0 || scaling.bzero != 0.0 {
-                        return Err(FitsLoadError::from(FitsRefusal::RecordedScale {
-                            bscale: recorded,
-                            bzero: scaling.bzero,
-                        }));
-                    }
-                    return Ok(SampleScale {
-                        divisor: recorded,
-                        scale: recorded,
-                        origin,
-                        pedestal: 0.0,
-                        maximum: MaximumRule::Any,
-                    });
-                }
                 // "Already normalized" says where the samples sit, not what a unit of them is worth
                 // in the source's own terms, so without a unit the scale stays a guess. A
                 // `PEDESTAL` is in 16-bit units even beside normalized samples.
@@ -245,7 +245,7 @@ impl<'a> FitsHduDescription<'a> {
                         maximum: MaximumRule::Any,
                     })
                 };
-                return match float_scale {
+                return match rule.float_scale {
                     FitsFloatScale::Normalized { unit } => {
                         normalized(unit.map(declared_full_scale).transpose()?)
                     }

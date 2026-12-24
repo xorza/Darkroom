@@ -38,6 +38,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::OpError;
 use crate::image_ops::stretch::simd::{
     AsinhOf, GhsBaseOf, GhsSlopeOf, ToneColorPreserve, TonePlane, VectorTone,
@@ -247,7 +248,7 @@ fn apply_per_channel_image(image: &mut LinearImage, method: StretchMethod) -> Re
     for channel in 0..image.channel_count() {
         curves.push(Curve::of(method, || Bg::of_channel(image, channel))?);
     }
-    for (plane, curve) in image.planes_mut().zip(curves) {
+    for (plane, curve) in image.planes_mut(Edit::Rescales).zip(curves) {
         apply_curve_plane(plane.pixels_mut(), curve);
     }
     Ok(())
@@ -593,7 +594,7 @@ fn apply_tone_plane<T: VectorTone + Sync>(plane: &mut [f32], black: BlackPoint, 
 /// reduces to the curve on that plane.
 fn apply_color_preserving_image(image: &mut LinearImage, curve: Curve) {
     if !image.is_rgb() {
-        for plane in image.planes_mut() {
+        for plane in image.planes_mut(Edit::Rescales) {
             apply_curve_plane(plane.pixels_mut(), curve);
         }
         return;
@@ -614,7 +615,7 @@ fn apply_color_preserving_tone<T: VectorTone + Sync>(
     black: BlackPoint,
     curve: T,
 ) {
-    image.rgb_blocks_mut(|_, [red, green, blue]| {
+    image.rgb_blocks_mut(Edit::Rescales, |_, [red, green, blue]| {
         ToneColorPreserve {
             red,
             green,

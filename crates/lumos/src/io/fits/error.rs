@@ -110,11 +110,10 @@ pub enum FitsRefusal {
     SizeOverflow {
         allocation: FitsAllocation,
     },
-    /// The `BSCALE` of a lumos-written file, which is not finite and positive, or comes with a
-    /// `BZERO` other than 0.
-    RecordedScale {
-        bscale: f64,
-        bzero: f64,
+    /// A Lumos image that has to be as Lumos wrote it, in a bundle or a stack product, and that
+    /// another program wrote since.
+    Rewritten {
+        hdu: usize,
     },
     /// [`FitsFloatScale::FullScale`](crate::FitsFloatScale::FullScale) that is not finite and
     /// positive.
@@ -335,7 +334,7 @@ impl Display for FitsRefusal {
             }
             Self::CubeNeedsRgb => write!(
                 f,
-                "three-plane FITS cube requires FitsCubeInterpretation::Rgb"
+                "the file holds a cube of three planes, which nothing says are red, green and blue"
             ),
             Self::PlaneCount { planes } => {
                 write!(f, "unsupported channel count (NAXIS3): {planes}")
@@ -348,10 +347,9 @@ impl Display for FitsRefusal {
                 write!(f, "FITS sample count overflows: {shape:?}")
             }
             Self::SizeOverflow { allocation } => write!(f, "FITS {allocation} size overflows"),
-            Self::RecordedScale { bscale, bzero } => write!(
+            Self::Rewritten { hdu } => write!(
                 f,
-                "a lumos-written BSCALE {bscale} must be finite and positive, with BZERO 0 \
-                 (got {bzero})"
+                "HDU {hdu} was written by lumos and rewritten by another program"
             ),
             Self::DeclaredFullScale { scale } => write!(
                 f,
@@ -367,13 +365,13 @@ impl Display for FitsRefusal {
             ),
             Self::UndeclaredFloatScale { maximum } => write!(
                 f,
-                "floating-point samples reach {maximum}, but nothing declares their scale; give \
-                 FitsFloatScale::FullScale, or a DATAMAX"
+                "floating-point samples reach {maximum}, and the file does not state their full \
+                 scale; set Full Scale (65535 for 16-bit data)"
             ),
             Self::DividedTwice { maximum, scale } => write!(
                 f,
                 "floating-point samples reach {maximum}, so they are normalized already and not in \
-                 units of a full scale of {scale}; give FitsFloatScale::Normalized with that unit"
+                 units of a full scale of {scale}; leave Full Scale unset"
             ),
             Self::SectionLen {
                 rows,
@@ -391,8 +389,7 @@ impl Display for FitsRefusal {
                 f,
                 "the file names no color pattern, but the four positions of its 2 × 2 grid read \
                  {:.1}, {:.1}, {:.1} and {:.1}, further apart than its noise of {sigma:.1} allows \
-                 a mono sensor; set the sensor to its Bayer pattern, or to mono if it is one \
-                 (FitsLoadConfig::undeclared_cfa)",
+                 a mono sensor; set Sensor to its Bayer pattern, or to Mono if it is one",
                 medians[0], medians[1], medians[2], medians[3]
             ),
             Self::NotLumosCfa { hdu } => {

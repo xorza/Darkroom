@@ -4,6 +4,7 @@ use crate::bg_mesh::mesh_workspace::{
     DEFAULT_SIGMA_CLIP_MAX_ITERATIONS, MedianFilter, MeshParams, MeshWorkspace,
 };
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::rgb::Rgb;
 use crate::image_ops::error::OpError;
 use crate::math::statistics;
@@ -37,7 +38,7 @@ impl NeutralizeBg {
         let bg = channel_bgs(image)?;
         let target = bg.r.min(bg.g).min(bg.b);
         let (dr, dg, db) = (target - bg.r, target - bg.g, target - bg.b);
-        image.map_rgb(move |px| Rgb {
+        image.map_rgb(Edit::Shifts, move |px| Rgb {
             r: px.r + dr,
             g: px.g + dg,
             b: px.b + db,

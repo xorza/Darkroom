@@ -11,6 +11,7 @@ use crate::image::flat_gain::FlatGain;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::internals::images::mono_image;
 use crate::registration::distortion::sip::SipModel;
@@ -281,7 +282,7 @@ fn warp_into_overwrites_dirty_buffers_completely() {
                     let fresh = params.warp(image, transform);
 
                     let mut sentinel = WarpResult::new(desc);
-                    for plane in sentinel.image.planes_mut() {
+                    for plane in sentinel.image.planes_mut(Edit::KeepsScale) {
                         plane.pixels_mut().fill(f32::NAN);
                     }
                     sentinel.coverage.pixels_mut().fill(f32::NAN);

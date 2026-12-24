@@ -1,16 +1,12 @@
 //! [`CfaImage`]: a sensor's single-channel mosaic before demosaicing, and what a peek at its file
 //! says about it.
 
-use std::f64::consts::FRAC_1_SQRT_2;
 use std::path::Path;
 
-use common::{Buffer2, CancelToken, par};
-use imaginarium::{ChannelLayout, PlanarDesc};
-use rayon::prelude::*;
+use common::{Buffer2, CancelToken};
 
 use crate::bit_buffer2::BitBuffer2;
 use crate::error::Cancelled;
-use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::cfa_lattice::{CfaLattice, Gathered};
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::Demosaic;
@@ -24,11 +20,9 @@ use crate::image::frame::Frame;
 use crate::image::linear_image::LinearImage;
 use crate::image::masked_plane::MaskedPlane;
 use crate::image::metadata::image_metadata::ImageMetadata;
-use crate::image::metadata::image_provenance::DemosaicProvenance;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
 use crate::io::error::WriteError;
 use crate::io::fits;
-use glam::USizeVec2;
 
 /// Raw CFA image: one channel of sensor data under a color filter pattern.
 pub type CfaImage = Frame<MosaicPlane>;
@@ -270,109 +264,6 @@ impl Frame<MosaicPlane> {
         );
         image.set_flat_gain(self.flat_gain);
         Ok(image)
-    }
-
-    /// A plane to register this mosaic on, as Siril registers CFA frames for its CFA drizzle
-    /// (`interpolate_nongreen`): each green photosite as it is, and every other filled from the
-    /// green photosites of its 3×3 neighbourhood, weighed 1 beside it and 1/√2 on a diagonal. On a
-    /// Bayer mosaic that is the mean of its four green neighbours, on X-Trans of the hexagon's.
-    /// Stars are measured on green alone at its full resolution, with no color interpolated across
-    /// an edge as a demosaic would.
-    ///
-    /// A filled photosite carries the flags of the greens it was filled from, but a repaired
-    /// green's own: its value is an estimate, and its flags stay on it as `Self::demosaic` keeps
-    /// them. One with no green neighbour, which only a frame narrower than its pattern has, keeps
-    /// its own sample and flags. A mono frame is its own proxy, its metadata whole: nothing was
-    /// filled, so its quantization step and flat gain still hold.
-    pub fn green_proxy(&self) -> LinearImage {
-        const GREEN: usize = CfaColor::Green.idx();
-        let size = self.size();
-        let desc = PlanarDesc::new(size, ChannelLayout::Mono);
-        if self.samples.cfa_type == CfaType::Mono {
-            let mut image =
-                LinearImage::from_interleaved(desc, self.samples.data.pixels().to_vec());
-            image.metadata = self.metadata.clone();
-            image.set_flags(self.flags.clone());
-            image.set_flat_gain(self.flat_gain.clone());
-            return image;
-        }
-        let mut metadata = self.metadata.clone();
-        metadata.derived.after_interpolation(None);
-        if let Some(provenance) = metadata.derived.provenance_mut() {
-            provenance.demosaic = DemosaicProvenance::GreenProxy;
-        }
-        let cfa_type = self.samples.cfa_type;
-        let flags = self.flags.as_ref();
-        let mut pixels = vec![0.0f32; size.pixel_count()];
-        let mut proxy_flags = flags.map(|_| vec![0u8; size.pixel_count()]);
-        let rows = par::chunks_mut(&mut pixels, size.width).enumerate();
-        let fill_row = |y: usize, row: &mut [f32], mut row_flags: Option<&mut [u8]>| {
-            for (x, sample) in row.iter_mut().enumerate() {
-                let idx = y * size.width + x;
-                let own_flags = flags.map_or(0, |flags| flags.at(idx).byte());
-                if cfa_type.slot_at(USizeVec2::new(x, y)) == GREEN {
-                    *sample = self.samples.data[idx];
-                    if let Some(row_flags) = row_flags.as_deref_mut() {
-                        row_flags[x] = own_flags;
-                    }
-                    continue;
-                }
-                let (mut sum, mut weight, mut carried) = (0.0f64, 0.0f64, 0u8);
-                for dy in -1isize..=1 {
-                    for dx in -1isize..=1 {
-                        let (Some(nx), Some(ny)) =
-                            (x.checked_add_signed(dx), y.checked_add_signed(dy))
-                        else {
-                            continue;
-                        };
-                        if (dx, dy) == (0, 0)
-                            || nx >= size.width
-                            || ny >= size.height
-                            || cfa_type.slot_at(USizeVec2::new(nx, ny)) != GREEN
-                        {
-                            continue;
-                        }
-                        let tap = if dx == 0 || dy == 0 {
-                            1.0
-                        } else {
-                            FRAC_1_SQRT_2
-                        };
-                        let neighbour = ny * size.width + nx;
-                        sum += tap * f64::from(self.samples.data[neighbour]);
-                        weight += tap;
-                        let green =
-                            flags.map_or_else(QualityFlags::default, |flags| flags.at(neighbour));
-                        let passed = if green.intersects(QualityFlags::REPAIRED) {
-                            QualityFlags::default()
-                        } else {
-                            green
-                        };
-                        carried |= passed.byte();
-                    }
-                }
-                let (value, value_flags) = if weight > 0.0 {
-                    ((sum / weight) as f32, carried)
-                } else {
-                    (self.samples.data[idx], own_flags)
-                };
-                *sample = value;
-                if let Some(row_flags) = row_flags.as_deref_mut() {
-                    row_flags[x] = value_flags;
-                }
-            }
-        };
-        match proxy_flags.as_mut() {
-            Some(proxy_flags) => rows
-                .zip(par::chunks_mut(proxy_flags, size.width))
-                .for_each(|((y, row), row_flags)| fill_row(y, row, Some(row_flags))),
-            None => rows.for_each(|(y, row)| fill_row(y, row, None)),
-        }
-        let mut image = LinearImage::from_interleaved(desc, pixels);
-        image.metadata = metadata;
-        image.set_flags(
-            proxy_flags.and_then(|bytes| PixelFlags::from_bytes(Buffer2::new(size, bytes))),
-        );
-        image
     }
 }
 

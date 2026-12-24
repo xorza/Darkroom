@@ -15,6 +15,7 @@ use scenarium::{
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
+use crate::astro::config::full_scale::FullScale;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::astro_frame_paths_type;
@@ -50,13 +51,14 @@ enum Caching {
 }
 
 /// What Build Masters stacks: the frames of each role, none for a role left unwired, the defect
-/// threshold, where the masters are kept, and the sensor of files that name none.
+/// threshold, where the masters are kept, and the sensor and full scale of files that state none.
 #[derive(Debug)]
 struct MastersRequest {
     frames: CalibrationSet<Vec<PathBuf>>,
     sigma: SigmaThreshold,
     caching: Caching,
     sensor: SensorChoice,
+    full_scale: FullScale,
 }
 
 impl MastersRequest {
@@ -80,7 +82,7 @@ impl MastersRequest {
                     Caching::BesideFrames => Some(&cache),
                 },
             },
-            &self.sensor.ingest(),
+            &self.sensor.ingest(self.full_scale),
             ProgressMonitor::new(progress, cancel.clone()),
         )
     }
@@ -123,7 +125,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 cancel = ctx.cancel_flag(),
                 progress = runtime::step_progress(ctx.steps()),
             } => {
-                debug_assert_eq!(inputs.len(), 7);
+                debug_assert_eq!(inputs.len(), 8);
                 debug_assert_eq!(outputs.len(), 1);
 
                 let frames = |idx: usize| {
@@ -150,6 +152,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         Caching::Off
                     },
                     sensor: SensorChoice::of(&inputs[6]),
+                    full_scale: FullScale::of(7, &inputs[7])?,
                 };
 
                 let masters = runtime::run_cancellable(cancel, move |cancel| {
@@ -160,7 +163,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .revision(1)
+        .revision(2)
         .description(
             "Stacks selected FITS or camera-RAW calibration frames (darks/flats/bias/flat-darks) \
                  into calibration masters. With `cache` on, each master is written next to its \
@@ -189,6 +192,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 .default(true),
         )
         .input(7, SensorChoice::input(SensorChoice::DESCRIPTION))
+        .input(8, FullScale::input())
         .output(
             1,
             OutputDecl::new("Masters", MASTERS_DATA_TYPE)

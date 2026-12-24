@@ -6,7 +6,9 @@ use common::TempDir;
 use common::internals::alone;
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
-use lumos::{FitsFloatScale, IngestConfig, LinearImage, Transform, WarpConfig, WarpTransform};
+use lumos::{
+    FitsFloatScale, IngestConfig, LinearImage, Pedestal, Transform, WarpConfig, WarpTransform,
+};
 
 use crate::HEAP;
 use crate::budget::Budget;
@@ -104,6 +106,9 @@ impl Session {
         let mut ingest = IngestConfig::with_cache_dir(self.scratch.join("cache"));
         ingest.memory_override = Some(budget.memory_override());
         ingest.decode.fits.float_scale = FitsFloatScale::Normalized { unit: None };
+        // The sky stands on zero signal: a cosmic-ray pass with no gain reads its photon noise off
+        // it, and a frame keeping an offset nothing states is refused.
+        ingest.decode.fits.pedestal = Pedestal::Removed;
         ingest
     }
 

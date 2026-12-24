@@ -134,6 +134,17 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **An integer FITS that states no saturation level shows its own**: a maximum near `2^b − 1` that
   eight samples share, as a 14-bit camera stored unscaled in 16 bits clips at a quarter of its
   container. Refused: the container's level alone, which flags none of its stars.
+- **What lumos records of an image holds while the file is as lumos wrote it**: its checksums there and
+  its scaling the one the record repeats in `LUMSCALE`. Siril keeps the cards it does not know, resets
+  a float image's scaling to `BSCALE = 1` and writes checksums only when asked
+  ([source](https://gitlab.com/free-astro/siril/-/blob/master/src/io/fits_keywords.c)), so the record
+  of a frame it saved is of other samples. Such a frame reads as any program's, with no record, flags
+  or gain; a stack product or a bundle, which is nothing without its record, is refused. Refused:
+  `BSCALE` alone, which says nothing of who wrote it; a refusal of every such file, which shuts out a
+  frame a person only looked at and saved.
+- **A float FITS whose samples pass what a normalized image holds, and that states no scale, is
+  refused with the setting that answers it**, `Full Scale` in the editor. Refused: 65535 for
+  it, as Siril divides, which is a guess that a 12-bit or a summed frame proves wrong.
 - **`preview` reads a three-plane FITS cube as RGB** whatever `FitsCubeInterpretation` says, and
   clamps a mosaic's preview to `[0, 1]` from either container, recorded as `clipped`, through one
   `LoadCtx::demosaic_preview`; `linear` and `cfa` keep refusing an undeclared cube.

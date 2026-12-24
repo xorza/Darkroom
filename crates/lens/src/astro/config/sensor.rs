@@ -3,6 +3,7 @@
 use common::IntrospectEnum;
 use lumos::{BayerPattern, IngestConfig, Mosaic, UndeclaredCfa};
 
+use crate::astro::config::full_scale::FullScale;
 use crate::choice::Choice;
 
 /// Lumos's [`UndeclaredCfa`], with the four Bayer patterns named; an X-Trans file states its own.
@@ -28,10 +29,11 @@ impl SensorChoice {
     pub(crate) const DESCRIPTION: &str = "The sensor of FITS files that name no color pattern. Auto takes them as mono and refuses \
          a frame that shows a pattern. A file that names its pattern keeps it.";
 
-    /// How a run reads its frames under this choice.
-    pub(crate) fn ingest(self) -> IngestConfig {
+    /// How a run reads its frames under this choice and `full_scale`.
+    pub(crate) fn ingest(self, full_scale: FullScale) -> IngestConfig {
         let mut ingest = IngestConfig::default();
         ingest.decode.fits.undeclared_cfa = self.into();
+        ingest.decode.fits.float_scale = full_scale.into();
         ingest
     }
 }
@@ -55,6 +57,7 @@ mod tests {
     use common::IntrospectEnum;
     use lumos::{BayerPattern, Mosaic, UndeclaredCfa};
 
+    use crate::astro::config::full_scale::FullScale;
     use crate::astro::config::sensor::SensorChoice;
 
     /// Each pick a graph stores reaches the FITS reader as its own sensor.
@@ -75,7 +78,9 @@ mod tests {
         );
         assert_eq!(SensorChoice::LABELS, expected.map(|(_, label, _)| label));
         for (variant, _, sensor) in expected {
-            let ingest = SensorChoice::from_variant(variant).unwrap().ingest();
+            let ingest = SensorChoice::from_variant(variant)
+                .unwrap()
+                .ingest(FullScale::UNSET);
             assert_eq!(ingest.decode.fits.undeclared_cfa, sensor, "{variant}");
         }
     }

@@ -56,8 +56,8 @@ pub enum BundleError {
     /// A master's HDU is not an uncompressed 32-bit float image.
     #[error("the {role} master of the bundle is not an uncompressed BITPIX=-32 image")]
     MasterEncoding { role: MasterRole },
-    /// A master's HDU states another role, or another prepared state, than its `EXTNAME`'s.
-    #[error("the {role} master of the bundle states another role or prepared state")]
+    /// A master's HDU states another prepared state than its `EXTNAME`'s.
+    #[error("the {role} master of the bundle states another prepared state")]
     MasterRecord { role: MasterRole },
     #[error("the {role} master of the bundle")]
     Master {

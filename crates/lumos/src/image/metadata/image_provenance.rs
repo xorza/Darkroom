@@ -27,23 +27,6 @@ pub enum SourceProvenance {
     },
 }
 
-impl SourceProvenance {
-    pub const fn decoder(&self) -> DecoderProvenance {
-        match self {
-            Self::Fits(_) => DecoderProvenance::FitsWell,
-            Self::CameraRaw => DecoderProvenance::LibRaw,
-            Self::Raster { .. } => DecoderProvenance::Imaginarium,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DecoderProvenance {
-    FitsWell,
-    LibRaw,
-    Imaginarium,
-}
-
 /// How a raster's samples relate to light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RasterTransfer {
@@ -73,9 +56,6 @@ pub enum DemosaicProvenance {
     LibRaw,
     /// No demosaic: a CFA drizzle put each photosite into the channel of its color alone.
     CfaDrizzle,
-    /// No demosaic: the green photosites as they are, the others filled from their green
-    /// neighbours; a plane to register on, not a color image.
-    GreenProxy,
 }
 
 impl DemosaicProvenance {
@@ -89,7 +69,7 @@ impl DemosaicProvenance {
     /// [`Demosaic::support`]: crate::image::cfa::demosaic::Demosaic::support
     pub(crate) const fn bound_reach(self) -> usize {
         match self {
-            Self::None | Self::LibRaw | Self::CfaDrizzle | Self::GreenProxy => 0,
+            Self::None | Self::LibRaw | Self::CfaDrizzle => 0,
             Self::LumosRcd => 5,
             Self::LumosMarkesteijn {
                 passes: MarkesteijnPasses::One,

@@ -13,6 +13,7 @@ use crate::frame_store::frame_buffers::{FrameBuffers, NewFrame};
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::registration::resample::cut_window::WindowScratch;
 use crate::registration::resample::flagged_sources::FlagScratch;
@@ -257,7 +258,8 @@ impl WarpResult {
                     confidence,
                     flags,
                 });
-            let mut planes: ArrayVec<&mut Buffer2<f32>, 3> = warped.planes_mut().collect();
+            let mut planes: ArrayVec<&mut Buffer2<f32>, 3> =
+                warped.planes_mut(Edit::KeepsScale).collect();
             match planes.as_mut_slice() {
                 [mono] => par::chunks_mut(mono.pixels_mut(), width)
                     .zip(quality_rows)

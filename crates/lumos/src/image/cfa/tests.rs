@@ -1,5 +1,4 @@
 use common::Libm;
-use std::f64::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
@@ -569,91 +568,6 @@ fn a_balanced_demosaic_keeps_neutral_detail_neutral() {
             );
         }
     }
-}
-
-/// The green proxy keeps every green photosite and fills the others from the greens of their 3×3
-/// neighbourhood, weighed 1 beside and 1/√2 on a diagonal, over the mosaic `v = x + 10y`.
-///
-/// RGGB: red (0, 0) has greens (1, 0) and (0, 1) beside it, 1 and 10, so 5.5; blue (1, 1) has
-/// greens 10, 12, 1 and 21 beside it, so 11, as a Bayer site's diagonals are never green.
-/// X-Trans: red (2, 0) has greens (1, 0) and (3, 0) beside it, 1 and 3, and (1, 1) and (3, 1) on
-/// its diagonals, 11 and 13, so `(4 + 24r) / (2 + 2r)` with `r = 1/√2`. A filled photosite carries
-/// the flags of the greens it was filled from: green (1, 0) is saturated, and so are the red
-/// (0, 0) and blue (1, 1) it fills, while blue (3, 3), whose greens are (2, 3), (4, 3), (3, 2)
-/// and (3, 4), carries nothing: the defect repaired at green (3, 2) stays on it. The null at
-/// green (2, 5), which no repair filled, reaches red (2, 4) beside it.
-#[test]
-fn the_green_proxy_fills_each_photosite_from_its_greens() {
-    let size = USize2::new(6, 6);
-    let pixels: Vec<f32> = (0..size.pixel_count())
-        .map(|idx| (idx % 6 + 10 * (idx / 6)) as f32)
-        .collect();
-    let mut bayer = make_cfa(
-        size,
-        pixels.clone(),
-        CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-    );
-    bayer.add_flags_where(QualityFlags::SATURATED, |idx| idx == 1);
-    let repaired = QualityFlags::DEFECT.union(QualityFlags::REPAIRED);
-    bayer.add_flags_where(repaired, |idx| idx == 15);
-    bayer.add_flags_where(QualityFlags::NO_DATA, |idx| idx == 32);
-    let proxy = bayer.green_proxy();
-    let plane = proxy.channel(0);
-    assert_eq!(plane[(0, 0)], 5.5);
-    assert_eq!(plane[(1, 1)], 11.0);
-    assert_eq!(plane[(1, 0)], 1.0, "a green photosite is kept");
-    let flags = proxy.flags().unwrap();
-    for (pixel, expected) in [
-        (1, QualityFlags::SATURATED),
-        (0, QualityFlags::SATURATED),
-        (7, QualityFlags::SATURATED),
-        (21, QualityFlags::default()),
-        (15, repaired),
-        (26, QualityFlags::NO_DATA),
-        (32, QualityFlags::NO_DATA),
-    ] {
-        assert_eq!(flags.at(pixel), expected, "pixel {pixel}");
-    }
-    assert_eq!(
-        proxy.metadata.derived.provenance().map(|p| p.demosaic),
-        bayer
-            .metadata
-            .derived
-            .provenance()
-            .map(|_| DemosaicProvenance::GreenProxy)
-    );
-
-    let xtrans = make_cfa(
-        size,
-        pixels.clone(),
-        CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-    )
-    .green_proxy();
-    let r = FRAC_1_SQRT_2;
-    let expected = ((4.0 + 24.0 * r) / (2.0 + 2.0 * r)) as f32;
-    let actual = xtrans.channel(0)[(2, 0)];
-    assert!(
-        (actual - expected).abs() <= f32::EPSILON * expected,
-        "{actual}, expected {expected}"
-    );
-
-    // A filled mosaic mixes its samples, so its quantization step goes; a mono frame is its own
-    // proxy.
-    let quantized = |cfa_type| {
-        let mut frame = make_cfa(size, pixels.clone(), cfa_type);
-        frame.metadata.derived.set_quantization_sigma(Some(0.25));
-        frame
-    };
-    let bayer = quantized(CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb))).green_proxy();
-    assert_eq!(bayer.metadata.derived.quantization_sigma(), None);
-    let mono = quantized(CfaType::Mono);
-    let proxy = mono.green_proxy();
-    assert_eq!(proxy.channel(0).pixels(), mono.data().pixels());
-    assert_eq!(proxy.metadata.derived.quantization_sigma(), Some(0.25));
-    assert_eq!(
-        proxy.metadata.derived.provenance().map(|p| p.demosaic),
-        mono.metadata.derived.provenance().map(|p| p.demosaic)
-    );
 }
 
 /// A 2×1 frame holds 8 bytes of samples, 2 of flags, and the 8 bytes of a one-grid gain of its

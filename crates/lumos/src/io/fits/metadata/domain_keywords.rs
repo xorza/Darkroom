@@ -6,15 +6,17 @@
 //! including the origin of an assumed scale, is written to keep a reloaded master commensurate
 //! with its source frames.
 
-use fits_well::header::{Header, Keyword};
-use fits_well::image::Scaling;
+use fits_well::header::{Header, Keyword, keywords};
+use fits_well::image::{Bitpix, Metadata as FitsMetadata, Scaling};
 
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::{Pedestal, ScaleOrigin};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 
-/// Whether the `BSCALE` the samples carry was declared or assumed. Its presence marks a
-/// lumos-written scale; see `SampleScale` in the decoder for how a reader uses it.
+/// The scale the samples were divided by when lumos wrote them, beside the `BSCALE` any program may
+/// rewrite.
+const RECORDED_SCALE: Keyword = Keyword::new("LUMSCALE");
+/// Whether [`RECORDED_SCALE`] was declared or assumed: present exactly when it is.
 pub(crate) const SCALE_ORIGIN: Keyword = Keyword::new("LUMSORIG");
 pub(crate) const PEDESTAL: Keyword = Keyword::new("LUMPED");
 pub(crate) const PEDESTAL_LEVEL: Keyword = Keyword::new("LUMPEDLV");
@@ -42,10 +44,11 @@ pub(crate) fn scaling(metadata: &ImageMetadata) -> Scaling {
         })
 }
 
-/// Write what `metadata` says its samples are worth beside the `BSCALE` of [`scaling`]: the rest
-/// of the domain, the quantization σ, and whether every saturated pixel is flagged.
+/// Write what `metadata` says its samples are worth beside the `BSCALE` of [`scaling`]: the domain,
+/// the quantization σ, and whether every saturated pixel is flagged.
 pub(super) fn write(header: &mut Header, metadata: &ImageMetadata) -> fits_well::Result<()> {
     if let Some(domain) = metadata.derived.domain() {
+        header.set(RECORDED_SCALE, domain.scale)?;
         header.set(
             SCALE_ORIGIN,
             match domain.origin {
@@ -85,13 +88,68 @@ pub(super) fn write(header: &mut Header, metadata: &ImageMetadata) -> fits_well:
     Ok(())
 }
 
-/// Whether the header records that every saturated pixel is flagged.
-pub(crate) fn read_saturation_flagged(header: &Header) -> Result<bool, FitsLoadError> {
-    Ok(header.get_logical(SATURATION_FLAGGED)?.unwrap_or(false))
+/// The scale a lumos-written file states of its samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RecordedScale {
+    /// What one stored sample is worth in the source's own units.
+    pub(crate) scale: f64,
+    pub(crate) origin: ScaleOrigin,
 }
 
-/// The origin of a lumos-written `BSCALE`, or `None` when the header records none.
-pub(crate) fn read_origin(header: &Header) -> Result<Option<ScaleOrigin>, FitsLoadError> {
+/// What a lumos-written header records of its samples, while the file is still as lumos wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DomainRecord {
+    /// `None` for an image of no domain, as a stretched one.
+    pub(crate) scale: Option<RecordedScale>,
+    pub(crate) pedestal: Option<Pedestal>,
+    pub(crate) quantization_sigma: Option<f32>,
+    /// Whether every saturated pixel is flagged.
+    pub(crate) saturation_flagged: bool,
+}
+
+/// The record of `header`, one that lumos stamped as an image of its own, whose samples are stored
+/// as `stored`; `None`, logged, when another program wrote the HDU since.
+///
+/// A program that saves the file again keeps the cards it does not know and restates the scaling:
+/// Siril writes `BSCALE = 1` beside samples it left as they were. So the record holds only while the
+/// HDU keeps both checksums, which lumos always writes and such a program drops unless told
+/// otherwise, and is scaled as the record says. The scales compare exactly, as a header states the
+/// shortest text that reads back as the same number.
+pub(crate) fn read(
+    header: &Header,
+    stored: &FitsMetadata<'_>,
+) -> Result<Option<DomainRecord>, FitsLoadError> {
+    let scale = match (read_origin(header)?, header.get_real(RECORDED_SCALE)?) {
+        (Some(origin), Some(scale)) if scale.is_finite() && scale > 0.0 => {
+            Some(Some(RecordedScale { scale, origin }))
+        }
+        (None, None) => Some(None),
+        _ => None,
+    };
+    let written = scale.filter(|scale| {
+        stored.bitpix == Bitpix::F32
+            && stored.scaling.bzero == 0.0
+            && stored.scaling.bscale == scale.map_or(1.0, |recorded| recorded.scale)
+    });
+    let summed = header.contains(keywords::CHECKSUM)? && header.contains(keywords::DATASUM)?;
+    let Some(scale) = written.filter(|_| summed) else {
+        tracing::warn!(
+            bscale = stored.scaling.bscale,
+            bzero = stored.scaling.bzero,
+            "another program wrote this image since lumos did; what lumos recorded of its samples \
+             is not read"
+        );
+        return Ok(None);
+    };
+    Ok(Some(DomainRecord {
+        scale,
+        pedestal: read_pedestal(header)?,
+        quantization_sigma: read_quantization_sigma(header)?,
+        saturation_flagged: header.get_logical(SATURATION_FLAGGED)?.unwrap_or(false),
+    }))
+}
+
+fn read_origin(header: &Header) -> Result<Option<ScaleOrigin>, FitsLoadError> {
     match header.get_text(SCALE_ORIGIN)?.map(str::trim) {
         None => Ok(None),
         Some(DECLARED) => Ok(Some(ScaleOrigin::Declared)),
@@ -103,8 +161,7 @@ pub(crate) fn read_origin(header: &Header) -> Result<Option<ScaleOrigin>, FitsLo
     }
 }
 
-/// The recorded pedestal, or `None` when the header records none.
-pub(crate) fn read_pedestal(header: &Header) -> Result<Option<Pedestal>, FitsLoadError> {
+fn read_pedestal(header: &Header) -> Result<Option<Pedestal>, FitsLoadError> {
     match header.get_text(PEDESTAL)?.map(str::trim) {
         None => Ok(None),
         Some(REMOVED) => Ok(Some(Pedestal::Removed)),
@@ -119,7 +176,7 @@ pub(crate) fn read_pedestal(header: &Header) -> Result<Option<Pedestal>, FitsLoa
     }
 }
 
-pub(crate) fn read_quantization_sigma(header: &Header) -> Result<Option<f32>, FitsLoadError> {
+fn read_quantization_sigma(header: &Header) -> Result<Option<f32>, FitsLoadError> {
     header
         .get_real(QUANTIZATION_SIGMA)?
         .map(|value| {

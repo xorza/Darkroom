@@ -25,6 +25,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
 use crate::image::linear_image::{LinearImage, PlanesWithFlags};
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::denoise::simd::{ShrinkRow, WINDOW};
 use crate::image_ops::error::OpError;
 use crate::math::wavelet;
@@ -129,7 +130,7 @@ impl Denoise {
         let size = image.size();
         let scales = self.scales.min(wavelet::max_scales(size));
         let mut smooths = Smooths::new(size);
-        let PlanesWithFlags { planes, flags } = image.planes_mut_with_flags();
+        let PlanesWithFlags { planes, flags } = image.planes_mut_with_flags(Edit::KeepsScale);
         let excluded = |idx: usize| flags.is_some_and(|flags| flags.is_flagged(idx));
         for plane in planes {
             let sigma = NoisePlane {

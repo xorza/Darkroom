@@ -9,23 +9,11 @@ use super::*;
 use crate::combine::error::StackError;
 use crate::drizzle::blot_rejection::BlotRejection;
 use crate::image::cfa::bayer_pattern::BayerPattern;
-use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
-use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::ingest::error::AdmissionError;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::synthetic::camera::Camera;
-use crate::internals::synthetic::metrics;
-use crate::internals::synthetic::observe::{Observation, SimFrame, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
 use crate::internals::test_rng::TestRng;
-use crate::registration::registrar::Registrar;
-use crate::registration::registration_config::RegistrationConfig;
-use crate::registration::transform::TransformType;
-use crate::registration::transform_model::{ModelChoice, TransformModel};
-use crate::star_detection::star_detection_config::StarDetectionConfig;
-use crate::star_detection::star_detector::StarDetector;
 use common::TempDir;
 use glam::{DVec2, USizeVec2};
 
@@ -269,100 +257,5 @@ fn a_cfa_drizzle_refuses_a_frame_of_another_pattern() {
             }))
         ),
         "{error:?}"
-    );
-}
-
-/// The green proxy registers a dithered pair to the transform the demosaiced pair registers to,
-/// and both to the truth: an RGGB rendering of one star field, the second frame shifted by
-/// (3.37, −2.61), red and blue photosites at 0.6 and 0.8 of the green's response.
-///
-/// The bound is the registration's own error: a translation fitted to `n` pairs is their mean
-/// offset, off by `σ√2/√n` per axis for centroid error `σ` per axis, measured against the
-/// render's truth on the proxies' detections; five of those, √2 for the distance. The two fits
-/// differ by no more than both errors together.
-#[test]
-fn the_green_proxy_registers_a_pair_as_the_demosaiced_pair_does() {
-    let size = USize2::new(256, 256);
-    let seed = 7;
-    let truth = Transform::translation(DVec2::new(3.37, -2.61));
-    let scene = Scene::scatter(
-        size,
-        Scatter {
-            count: 60,
-            flux: (6.0, 16.0),
-            placement: Placement::Uniform { margin: 16.0 },
-            seed,
-        },
-        BgField::Uniform { level: 0.1 },
-    );
-    let camera = Camera::realistic(4.0);
-    let reference = render(&scene, &camera, &Observation::reference(seed));
-    let target = render(
-        &scene,
-        &camera,
-        &Observation {
-            transform: truth,
-            ..Observation::reference(seed + 1)
-        },
-    );
-    let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
-    let mosaic = |frame: &SimFrame| -> CfaImage {
-        let gains = [0.6, 1.0, 0.8];
-        let pixels = frame
-            .image
-            .channel(0)
-            .iter()
-            .enumerate()
-            .map(|(idx, &value)| {
-                let pos = USizeVec2::new(idx % size.width, idx / size.width);
-                value * gains[rggb.slot_at(pos)]
-            })
-            .collect();
-        make_cfa(size, pixels, rggb)
-    };
-
-    let mut config = StarDetectionConfig::default();
-    config.fwhm.mode = None;
-    config.filter.min_snr = 5.0;
-    config.extraction.sigma_threshold = 3.0;
-    let mut detector = StarDetector::new(config);
-    let registrar = Registrar::new(RegistrationConfig {
-        model: TransformModel::Plain(ModelChoice::Fixed(TransformType::Translation)),
-        ..Default::default()
-    });
-    let mut register_on = |reference: LinearImage, target: LinearImage| {
-        let stars = [
-            detector.detect(&reference).stars,
-            detector.detect(&target).stars,
-        ];
-        let result = registrar.register(&stars[0], &stars[1]).unwrap();
-        (
-            result.warp().linear().apply(DVec2::ZERO),
-            result.matches().len(),
-            stars,
-        )
-    };
-    let (proxy, inliers, proxy_stars) = register_on(
-        mosaic(&reference).green_proxy(),
-        mosaic(&target).green_proxy(),
-    );
-    let demosaic = |frame: &SimFrame| mosaic(frame).demosaic_measured(MarkesteijnPasses::One);
-    let (demosaiced, _, _) = register_on(demosaic(&reference), demosaic(&target));
-
-    let sigma =
-        metrics::centroid_sigma(&[(&reference, &proxy_stars[0]), (&target, &proxy_stars[1])]);
-    let bound = 5.0 * sigma * 2f64.sqrt() / (inliers as f64).sqrt() * 2f64.sqrt();
-    let shift = truth.apply(DVec2::ZERO);
-    assert!(
-        proxy.distance(shift) <= bound,
-        "the proxy registers {proxy}, the truth {shift}, bound {bound}"
-    );
-    assert!(
-        demosaiced.distance(shift) <= bound,
-        "the demosaiced frames register {demosaiced}, the truth {shift}, bound {bound}"
-    );
-    assert!(
-        proxy.distance(demosaiced) <= 2.0 * bound,
-        "the proxy registers {proxy}, the demosaiced frames {demosaiced}"
     );
 }

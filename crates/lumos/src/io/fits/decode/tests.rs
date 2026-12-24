@@ -67,8 +67,9 @@ fn fits_ctx(edit: impl FnOnce(&mut FitsLoadConfig)) -> LoadCtx {
 }
 
 /// The default load's rule for an HDU read as `cube`.
-const fn rule(cube: FitsCubeInterpretation) -> HduRule {
+const fn rule(cube: FitsCubeInterpretation) -> HduRule<'static> {
     HduRule {
+        record: None,
         cube,
         float_scale: FitsFloatScale::Auto,
         data_max: FitsDataMax::DataMaximum,

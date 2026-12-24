@@ -9,7 +9,7 @@ use lumos::{
     NeutralizeBg, OpError, Scnr, ScnrProtection, Stretch,
 };
 use scenarium::{
-    Func, FuncBuilder, FuncId, FuncLambda, Invocation, LibraryBuilder, OutputDecl, async_lambda,
+    FuncBuilder, FuncId, FuncLambda, Invocation, LibraryBuilder, OutputDecl, async_lambda,
 };
 
 use crate::astro::config::preset::Preset;
@@ -38,7 +38,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         "Method",
         Stretch::apply,
     )
-    .revision(1)
+    .revision(2)
     .build());
     library.add(
         preset_func::<BgMode>(
@@ -50,7 +50,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Mode",
             ExtractBg::apply,
         )
-        .revision(1)
+        .revision(2)
         .build(),
     );
     library.add(
@@ -63,7 +63,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Protection",
             Scnr::apply,
         )
-        .revision(1)
+        .revision(2)
         .build(),
     );
     let denoise = fields_func::<Denoise>(
@@ -75,7 +75,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         Denoise::apply,
     );
-    library.add(denoise);
+    library.add(denoise.build());
     let hdr = fields_func::<Hdr>(
         library,
         NodeSpec {
@@ -85,7 +85,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         Hdr::apply,
     );
-    library.add(hdr);
+    library.add(hdr.revision(1).build());
     let local_contrast = fields_func::<LocalContrast>(
         library,
         NodeSpec {
@@ -95,7 +95,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         LocalContrast::apply,
     );
-    library.add(local_contrast);
+    library.add(local_contrast.revision(1).build());
     let color_balance = fields_func::<ColorBalanceKnobs>(
         library,
         NodeSpec {
@@ -105,7 +105,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         },
         |knobs, image| ColorBalance::from(knobs).apply(image),
     );
-    library.add(color_balance);
+    library.add(color_balance.revision(1).build());
     library.add(
         processing_builder(
             NodeSpec {
@@ -122,7 +122,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .revision(1)
+        .revision(2)
         .build(),
     );
 }
@@ -152,7 +152,7 @@ where
 
 /// A node over a `T` of a few plain knobs: the image, and `T`'s fields as inputs at the op's
 /// defaults, the config run by `op`.
-fn fields_func<T>(library: &mut LibraryBuilder, spec: NodeSpec, op: FrameOp<T>) -> Func
+fn fields_func<T>(library: &mut LibraryBuilder, spec: NodeSpec, op: FrameOp<T>) -> FuncBuilder
 where
     T: Introspect + Clone + fmt::Debug + Send + Sync + 'static,
 {
@@ -170,7 +170,7 @@ where
             Ok(())
         }),
     );
-    declare_fields::<T>(builder).build()
+    declare_fields::<T>(builder)
 }
 
 /// What every node here declares: the image as input 1 and the processed image as output 1, for

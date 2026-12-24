@@ -5,7 +5,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use common::fs;
-use fits_well::header::Header;
+use fits_well::header::{Header, keywords};
 use fits_well::image::Borrowed;
 use fits_well::{FitsReader, FitsWriter};
 
@@ -54,10 +54,29 @@ pub(crate) fn load_cfa(bytes: &[u8], ctx: &LoadCtx) -> Result<CfaImage, FitsLoad
 /// a test reaches the checks behind the checksum.
 pub(crate) fn rewritten_fits(
     bytes: &[u8],
+    edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
+) -> Vec<u8> {
+    rewritten_by(FitsWriter::new(Vec::new()).with_checksums(), bytes, edit)
+}
+
+/// `bytes`, a FITS file, as a program that keeps no checksum saves it again, each header passed
+/// through `edit`.
+pub(crate) fn unsummed_fits(bytes: &[u8], edit: impl Fn(&mut Header)) -> Vec<u8> {
+    rewritten_by(FitsWriter::new(Vec::new()), bytes, |_, header, _| {
+        for sum in [keywords::CHECKSUM, keywords::DATASUM] {
+            header.remove(sum).unwrap();
+        }
+        edit(header);
+        true
+    })
+}
+
+fn rewritten_by(
+    mut writer: FitsWriter<Vec<u8>>,
+    bytes: &[u8],
     mut edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
 ) -> Vec<u8> {
     let mut reader = FitsReader::from_bytes(bytes).unwrap();
-    let mut writer = FitsWriter::new(Vec::new()).with_checksums();
     for idx in 0..reader.hdus().len() {
         let mut header = reader.hdus()[idx].header.clone();
         let mut data = reader.read_data_unit(idx).unwrap();

@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use fits_well::FitsReader;
 use fits_well::header::Header;
-use fits_well::image::{Image, SampleType};
+use fits_well::image::{Bitpix, Image, Metadata as FitsMetadata, SampleType, Scaling};
 
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
@@ -13,12 +13,14 @@ use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::sample_domain::{Pedestal, ScaleOrigin};
 use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::internals::fits::{fits_bytes, fits_refusal, load_cfa};
 use crate::io::fits::cfa;
 use crate::io::fits::error::FitsRefusal;
+use crate::io::fits::metadata::domain_keywords::{DomainRecord, RecordedScale};
 use crate::io::fits::metadata::{
     self, domain_keywords, parse_sexagesimal, read_camera_white_balance, read_row_order,
 };
@@ -148,7 +150,20 @@ fn sexagesimal_dms_preserves_sign() {
 fn invalid_sexagesimal_values_are_rejected() {
     assert!(parse_sexagesimal("05 35").is_none());
     assert!(parse_sexagesimal("").is_none());
-    assert!(parse_sexagesimal("abc def ghi").is_none());
+    for value in [
+        "abc def ghi",
+        "nan nan nan",
+        "inf 0 0",
+        "05 -35 17",
+        "05 60 00",
+        "05 00 60",
+    ] {
+        assert_eq!(parse_sexagesimal(value), None, "{value}");
+    }
+    assert_eq!(
+        parse_sexagesimal("05 59 59.9"),
+        Some(5.0 + 59.0 / 60.0 + 59.9 / 3600.0)
+    );
 }
 
 /// NASA's `FLENGTH` is in metres where every camera program's keywords are in millimetres, which
@@ -549,30 +564,128 @@ fn each_header_rule_is_refused_as_its_own_case() {
         FitsRefusal::WhiteBalanceRange
     );
 
+    // A record another program may have rewritten is read only where the scaling and the checksums
+    // stand, so each case starts from one that holds.
+    let recorded = |entries: &[(&str, &str)]| {
+        let mut header = header(entries);
+        header.set("LUMSCALE", 2.0).unwrap();
+        for sum in ["CHECKSUM", "DATASUM"] {
+            header.set(sum, "0").unwrap();
+        }
+        header
+    };
+    let read = |header: &Header| {
+        domain_keywords::read(
+            header,
+            &FitsMetadata {
+                shape: &[1, 1],
+                bitpix: Bitpix::F32,
+                scaling: Scaling {
+                    bscale: 2.0,
+                    ..Scaling::IDENTITY
+                },
+            },
+        )
+    };
     assert_eq!(
-        fits_refusal(
-            domain_keywords::read_origin(&header(&[("LUMSORIG", "GUESSED")])).unwrap_err()
-        ),
+        fits_refusal(read(&recorded(&[("LUMSORIG", "GUESSED")])).unwrap_err()),
         FitsRefusal::ScaleOrigin {
             value: "GUESSED".to_owned()
         }
     );
+    let with_pedestal = |state| recorded(&[("LUMSORIG", "DECLARED"), ("LUMPED", state)]);
     assert_eq!(
-        fits_refusal(domain_keywords::read_pedestal(&header(&[("LUMPED", "HALF")])).unwrap_err()),
+        fits_refusal(read(&with_pedestal("HALF")).unwrap_err()),
         FitsRefusal::Pedestal {
             value: "HALF".to_owned()
         }
     );
     assert_eq!(
-        fits_refusal(domain_keywords::read_pedestal(&header(&[("LUMPED", "KEPT")])).unwrap_err()),
+        fits_refusal(read(&with_pedestal("KEPT")).unwrap_err()),
         FitsRefusal::PedestalLevel
     );
-    let mut negative = Header::new();
+    let mut negative = with_pedestal("REMOVED");
     negative.set("LUMQSIG", -1.0).unwrap();
     assert_eq!(
-        fits_refusal(domain_keywords::read_quantization_sigma(&negative).unwrap_err()),
+        fits_refusal(read(&negative).unwrap_err()),
         FitsRefusal::KeywordOutOfRange {
             keyword: "LUMQSIG".to_owned()
         }
     );
+    negative.set("LUMQSIG", 0.5).unwrap();
+    assert_eq!(
+        read(&negative).unwrap(),
+        Some(DomainRecord {
+            scale: Some(RecordedScale {
+                scale: 2.0,
+                origin: ScaleOrigin::Declared,
+            }),
+            pedestal: Some(Pedestal::Removed),
+            quantization_sigma: Some(0.5),
+            saturation_flagged: false,
+        })
+    );
+}
+
+/// `bytes` with the text `from`, once in them, made `to`: a card no writer makes.
+fn patched(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let at = bytes
+        .windows(from.len())
+        .position(|window| window == from.as_bytes())
+        .unwrap();
+    bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
+    bytes
+}
+
+/// A capture program pads `OBJECT` with NULs or lets a TAB in, and the frame is written again with
+/// what the header can state of it.
+#[test]
+fn text_a_header_cannot_state_is_mended_as_it_is_read() {
+    let mut header = Header::new();
+    header.set("OBJECT", "M31xyz").unwrap();
+    let image = Image::from_u16(vec![1, 1], &[7]).unwrap();
+    let bytes = fits_bytes(image.view(), Some(&header));
+    for (stated, expected) in [
+        ("M31\0\0\0", Some("M31")),
+        ("M\t31\0\0", Some("M?31")),
+        ("\0\0\0\0\0\0", None),
+    ] {
+        let loaded = load_cfa(
+            &patched(bytes.clone(), "M31xyz", stated),
+            &LoadCtx::default(),
+        )
+        .unwrap();
+        assert_eq!(loaded.metadata.header.object.as_deref(), expected);
+        let mut again = Cursor::new(Vec::new());
+        cfa::write(&loaded, &mut again).unwrap();
+        let again = load_cfa(again.get_ref(), &LoadCtx::default()).unwrap();
+        assert_eq!(again.metadata.header.object.as_deref(), expected);
+    }
+}
+
+/// A card with nothing after its `=` states nothing: the frame loads with no unit, its rows first to
+/// last and its scale assumed, as without the card.
+#[test]
+fn a_card_of_no_value_is_read_as_absent() {
+    let mut header = Header::new();
+    header.set("BUNIT", "ADU").unwrap();
+    header.set("ROWORDER", "BOTTOM-UP").unwrap();
+    header.set("DATAMAX", 65_535.0).unwrap();
+    let image = Image::new([1, 1], vec![0.5f32], Scaling::IDENTITY).unwrap();
+    let mut bytes = fits_bytes(image.view(), Some(&header));
+    for keyword in ["BUNIT   =", "ROWORDER=", "DATAMAX ="] {
+        let at = bytes
+            .windows(keyword.len())
+            .position(|window| window == keyword.as_bytes())
+            .unwrap();
+        bytes[at + keyword.len()..at + 80].fill(b' ');
+    }
+    let loaded = load_cfa(&bytes, &LoadCtx::default()).unwrap();
+    let derived = &loaded.metadata.derived;
+    assert_eq!(derived.row_order(), Some(RowOrder::TopDown));
+    let domain = derived.domain().unwrap();
+    assert_eq!(domain.unit, None);
+    assert_eq!(domain.origin, ScaleOrigin::Assumed);
+    assert_eq!(loaded.data().pixels(), [0.5]);
 }

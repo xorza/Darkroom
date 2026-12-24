@@ -93,8 +93,8 @@ pub use image::metadata::fits_checksum_provenance::{FitsChecksumProvenance, Fits
 pub use image::metadata::fits_transfer_provenance::{FitsHduProvenance, FitsTransferProvenance};
 pub use image::metadata::image_metadata::ImageMetadata;
 pub use image::metadata::image_provenance::{
-    ColorProvenance, DecoderProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer,
-    RowOrder, SourceProvenance,
+    ColorProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer, RowOrder,
+    SourceProvenance,
 };
 pub use image::metadata::mosaic_noise::MosaicNoise;
 pub use image::metadata::observation_header::ObservationHeader;

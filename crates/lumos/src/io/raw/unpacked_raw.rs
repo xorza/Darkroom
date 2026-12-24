@@ -20,6 +20,7 @@ use crate::image::metadata::image_provenance::{
 };
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+use crate::io::header_text::header_text;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raw::black_level::{
     BlackLevel, DecodedRaw, DngLevels, FlagRule, LibrawBlack, Photosites,
@@ -80,14 +81,6 @@ impl UnpackedRaw {
         let decoder = raw::identified(&libraw)?;
         libraw.unpack(threads)?;
         let layout = libraw.layout()?;
-        // The raw buffer is read as rows of `raw_width` samples: any other pitch would shear it.
-        let pitch = libraw.raw_pitch();
-        if pitch != 2 * layout.raw.width {
-            return Err(RawError::RawPitch {
-                pitch,
-                width: layout.raw.width,
-            });
-        }
         let zero_is_bad = libraw.zero_is_bad();
 
         let idata = libraw.image_data();
@@ -261,10 +254,16 @@ impl UnpackedRaw {
     ///
     /// # Errors
     ///
-    /// [`RawError::NotACfaFrame`] for a sensor LibRaw delivers already processed, and
-    /// [`RawError::NoRawImage`] when LibRaw unpacked no buffer.
+    /// [`RawError::NotACfaFrame`] for a sensor LibRaw delivers already processed,
+    /// [`RawError::NoRawImage`] when LibRaw unpacked no buffer, and [`RawError::RawPitch`] when its
+    /// rows are not of one sample a photosite.
     pub(super) fn into_cfa_image(mut self) -> Result<CfaImage, RawError> {
         let cfa_type = self.cfa_type.ok_or(RawError::NotACfaFrame)?;
+        // The raw buffer is read as rows of `raw_width` samples: any other pitch would shear it.
+        let (pitch, width) = (self.libraw.raw_pitch(), self.layout.raw.width);
+        if pitch != 2 * width {
+            return Err(RawError::RawPitch { pitch, width });
+        }
         self.libraw.release_file();
         let raw = self.libraw.raw_image().ok_or(RawError::NoRawImage)?;
         let DecodedRaw { mut pixels, flags } = self.decode(raw);
@@ -383,11 +382,7 @@ pub(super) fn saturation_level(black: f64, linear_max: u32, maximum: u32) -> f64
 
 /// The camera LibRaw names by its normalized `make` and `model`, joined by a space.
 pub(super) fn instrument(make: &str, model: &str) -> Option<String> {
-    let text = |field: &str| {
-        let text = field.trim();
-        (!text.is_empty()).then(|| text.to_owned())
-    };
-    match (text(make), text(model)) {
+    match (header_text(make), header_text(model)) {
         (Some(make), Some(model)) => Some(format!("{make} {model}")),
         (make, model) => make.or(model),
     }

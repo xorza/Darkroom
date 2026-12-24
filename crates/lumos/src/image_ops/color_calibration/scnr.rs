@@ -5,6 +5,7 @@ use common::{Introspect, IntrospectEnum};
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image::rgb::Rgb;
 use crate::image_ops::error::OpError;
 
@@ -141,10 +142,10 @@ impl Scnr {
             ..px
         };
         if !self.preserve_lightness {
-            image.map_rgb(cut);
+            image.map_rgb(Edit::Rescales, cut);
             return;
         }
-        image.map_rgb(|px| {
+        image.map_rgb(Edit::Rescales, |px| {
             let cut = cut(px);
             let luma = cut.luma();
             let lit = cut.scale_in_display(px.luma() / luma);

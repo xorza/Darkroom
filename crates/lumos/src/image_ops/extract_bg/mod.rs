@@ -23,6 +23,7 @@ use crate::bit_buffer2::BitBuffer2;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::OpError;
 use crate::math::lstsq::Lstsq;
 use crate::math::statistics::median_mad::MedianMad;
@@ -129,7 +130,11 @@ impl ExtractBg {
         let surfaces = (0..image.channel_count())
             .map(|channel| self.fit_plane(image.channel(channel), fills.as_ref(), &mut workspace))
             .collect::<Result<ArrayVec<Surface, 3>, OpError>>()?;
-        for (plane, surface) in image.planes_mut().zip(&surfaces) {
+        let edit = match self.mode {
+            BgMode::Subtract => Edit::Shifts,
+            BgMode::Divide => Edit::Rescales,
+        };
+        for (plane, surface) in image.planes_mut(edit).zip(&surfaces) {
             self.remove_from(plane, surface);
         }
         Ok(())

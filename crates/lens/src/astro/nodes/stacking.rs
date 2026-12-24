@@ -16,6 +16,7 @@ use scenarium::{
     InvokeResult, LibraryBuilder, OutputDecl, OutputDemand,
 };
 
+use crate::astro::config::full_scale::FullScale;
 use crate::astro::config::preset::Preset;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
@@ -45,6 +46,9 @@ const ALIGN_TO: usize = 10;
 const FRAMING: usize = 11;
 const QUALITY_LIMIT: usize = 12;
 const OTHER_NIGHTS: usize = 13;
+
+/// The input the full scale of the lights arrives on.
+const FULL_SCALE: usize = 14;
 
 /// The output the drizzled image leaves by.
 const DRIZZLED: usize = 3;
@@ -302,7 +306,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 progress = runtime::step_progress(ctx.steps()),
                 quality = quality(demand),
             } => {
-                debug_assert_eq!(inputs.len(), 14);
+                debug_assert_eq!(inputs.len(), 15);
                 debug_assert_eq!(outputs.len(), 4);
 
                 let night = Night::of_inputs(mem::take(&mut inputs[0]), &inputs[1]);
@@ -312,7 +316,8 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 let align_to = align_to(mem::take(&mut inputs[ALIGN_TO]), &inputs[REFERENCE])?;
                 let reference = reference(&inputs[REFERENCE])?;
                 let drizzle = drizzle(demand, &inputs[DRIZZLE_SCALE], &inputs[DROP_SIZE])?;
-                let ingest = SensorChoice::of(&inputs[6]).ingest();
+                let ingest = SensorChoice::of(&inputs[6])
+                    .ingest(FullScale::of(FULL_SCALE, &inputs[FULL_SCALE])?);
                 let cosmic_ray = inputs[COSMIC_RAYS].required_bool().then(CosmicRayConfig::default);
                 let mut config = AlignStackConfig {
                     detection: DetectionPreset::resolve(&inputs[2]),
@@ -390,7 +395,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .revision(1)
+        .revision(2)
         .description("Calibrates, aligns, and stacks selected light frames into one image.")
         .category("Astro")
         .pure()
@@ -468,6 +473,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 "Lights with masters of their own, from Light Set nodes, stacked with these.",
             ),
         )
+        .input(15, FullScale::input())
         .output(
             1,
             OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Stacked image."),

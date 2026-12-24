@@ -421,8 +421,18 @@ fn a_product_edited_out_of_its_format_is_refused() {
             }),
             Refused::from(ProductRefusal::Version {
                 version: 5,
-                expected: 10,
+                expected: 11,
             }),
+        ),
+        (
+            "an image another program scaled again",
+            Box::new(|idx, header, _| {
+                if idx == 0 {
+                    header.set("BSCALE", 1.0).unwrap();
+                }
+                true
+            }),
+            Refused::from(FitsRefusal::Rewritten { hdu: 0 }),
         ),
         (
             "no weight kind",

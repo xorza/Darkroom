@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
-use common::{MutexExt, TempDir};
+use common::{ErrorChain, MutexExt, TempDir, fs};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
     AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, Denoise, DrizzleScale, ExtractBg, Hdr,
@@ -101,7 +101,10 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
         let outputs = FuncInvoker::default()
             .call(
                 load,
-                [ConstValue::FsPath(path.display().to_string()).into()],
+                [
+                    ConstValue::FsPath(path.display().to_string()).into(),
+                    DynamicValue::Unbound,
+                ],
             )
             .await
             .unwrap();
@@ -135,6 +138,81 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
             );
         }
     }
+}
+
+/// A mono floating-point FITS file of `samples` and no `DATAMAX`, as a program that states no scale
+/// writes one.
+fn undeclared_fits(samples: [f32; 2]) -> Vec<u8> {
+    let mut file: Vec<u8> = [
+        "SIMPLE  =                    T",
+        "BITPIX  =                  -32",
+        "NAXIS   =                    2",
+        "NAXIS1  =                    2",
+        "NAXIS2  =                    1",
+        "END",
+    ]
+    .iter()
+    .flat_map(|card| format!("{card:<80}").into_bytes())
+    .collect();
+    file.resize(2880, b' ');
+    file.extend(samples.into_iter().flat_map(f32::to_be_bytes));
+    file.resize(2 * 2880, 0);
+    file
+}
+
+/// Samples of 0 and 65535 in a file that states no scale are refused by each node that loads files,
+/// in words that name the input to set; at 65535 they read 0 and 1. Two pixels hold no stars, so the
+/// stack still fails, past its load.
+#[tokio::test]
+async fn a_full_scale_reads_the_files_that_state_none() {
+    let dir = TempDir::new("lens-full-scale");
+    let path = dir.join("adu.fits");
+    fs::write(&path, undeclared_fits([0.0, 65_535.0])).unwrap();
+    let path = path.display().to_string();
+    let library = library(&MlModelPaths::default());
+    let run = async |name: &str, scale: Option<f64>| {
+        let func = library.by_name(name).unwrap();
+        let mut inputs = default_inputs(func);
+        inputs[0] = match name {
+            "Load Astro Image" => ConstValue::FsPath(path.clone()),
+            _ => ConstValue::FsPaths(vec![path.clone(); 3]),
+        }
+        .into();
+        let input = func
+            .inputs()
+            .iter()
+            .position(|input| input.name == "Full Scale")
+            .unwrap();
+        if let Some(scale) = scale {
+            inputs[input] = ConstValue::Float(scale).into();
+        }
+        if name == "Build Masters" {
+            // Kept nowhere, so each run reads the frames.
+            inputs[5] = ConstValue::Bool(false).into();
+        }
+        invoker()
+            .call(func, inputs)
+            .await
+            .map_err(|error| ErrorChain::new(&error).to_string())
+    };
+    let refusal = "floating-point samples reach 65535, and the file does not state their full scale; \
+                   set Full Scale (65535 for 16-bit data)";
+    for name in ["Load Astro Image", "Build Masters", "Stack Lights"] {
+        let refused = run(name, None).await.unwrap_err();
+        assert!(refused.contains(refusal), "{name}: {refused}");
+    }
+    let loaded = run("Load Astro Image", Some(65_535.0)).await.unwrap();
+    let image = Image::take_planar(loaded[0].clone()).unwrap();
+    assert_eq!(image.channel(0).pixels(), [0.0, 1.0]);
+    let built = run("Build Masters", Some(65_535.0)).await.unwrap();
+    let masters = built[0].required_custom::<Masters>();
+    assert_eq!(
+        masters.masters.components().count(),
+        2,
+        "the dark and its defects"
+    );
+    let stacked = run("Stack Lights", Some(65_535.0)).await.unwrap_err();
+    assert!(!stacked.contains("full scale"), "{stacked}");
 }
 
 /// Every preset input is one required, wireable input of its detailed config's wire type,
@@ -362,7 +440,7 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
     let rows: [(&str, &[&str], &[&str]); 13] = [
-        ("Load Astro Image", &["Path"], &["Image"]),
+        ("Load Astro Image", &["Path", "Full Scale"], &["Image"]),
         (
             "Build Masters",
             &[
@@ -373,6 +451,7 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Sigma",
                 "Cache",
                 "Sensor",
+                "Full Scale",
             ],
             &["Masters"],
         ),
@@ -398,6 +477,7 @@ fn astro_nodes_are_registered_with_their_ports() {
                 "Framing",
                 "Quality Limit",
                 "Other Nights",
+                "Full Scale",
             ],
             &["Image", "Coverage", "Weight", "Drizzled"],
         ),
@@ -646,7 +726,11 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
 
     let load = library.by_name("Load Astro Image").unwrap();
     let path = ConstValue::FsPath(dir.join("first.fits").display().to_string()).into();
-    inputs[10] = invoker().call(load, vec![path]).await.unwrap().remove(0);
+    inputs[10] = invoker()
+        .call(load, vec![path, DynamicValue::Unbound])
+        .await
+        .unwrap()
+        .remove(0);
     inputs[5] = DynamicValue::Unbound;
     inputs[11] = ConstValue::Enum("reference".to_owned()).into();
     let mut node = invoker();

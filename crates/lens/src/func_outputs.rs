@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
-use common::{SerdeFormat, TempDir, USize2, env, fs};
+use common::{CancelToken, SerdeFormat, TempDir, USize2, env, fs};
 use imaginarium::JpegQuality;
+use lumos::{DecodeConfig, FitsFloatScale, LoadCtx, Pedestal};
 use scenarium::{ConstValue, DynamicValue, Func, FuncBehavior, FuncId, Library};
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,8 @@ fn library() -> Library {
 #[derive(Debug)]
 struct Fixture {
     dir: TempDir,
+    /// The synthetic frame, its unit worth 65535 ADU over no pedestal, so an op that leaves its
+    /// scale wrong moves its output.
     frame: DynamicValue,
     lights: DynamicValue,
     masters: DynamicValue,
@@ -75,8 +78,8 @@ impl Fixture {
         ]
         .map(|(name, shift)| write_light(&dir, name, &STARS, shift));
         let mut fixture = Self {
+            frame: declared(&dir, frame(0.05)),
             dir,
-            frame: frame(0.05),
             lights: ConstValue::FsPaths(lights.to_vec()).into(),
             masters: DynamicValue::Unbound,
         };
@@ -185,6 +188,24 @@ impl Fixture {
         }
         hasher.finalize().into()
     }
+}
+
+/// `frame` as a file that states no scale holds it, read as normalized from 65535 ADU.
+fn declared(dir: &TempDir, frame: DynamicValue) -> DynamicValue {
+    let path = dir.join("frame.fits");
+    Image::take_planar(frame)
+        .unwrap()
+        .write_fits(&path)
+        .unwrap();
+    let mut decode = DecodeConfig::default();
+    decode.fits.float_scale = FitsFloatScale::Normalized {
+        unit: Some(65_535.0),
+    };
+    decode.fits.pedestal = Pedestal::Removed;
+    let image = LoadCtx::new(decode, CancelToken::never())
+        .linear(&path)
+        .unwrap();
+    DynamicValue::from_custom(Image::from(image))
 }
 
 /// Every pure func's output is the reference's, or its revision is not. A func with no reference

@@ -17,6 +17,7 @@ use ort::value::TensorRef;
 
 use crate::error::Cancelled;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::MlError;
 use glam::USizeVec2;
 
@@ -278,7 +279,7 @@ impl TileBlend {
             if desc.is_rgb() {
                 for (c, channel) in channels.iter_mut().enumerate() {
                     let sums = &mut channel[band.clone()];
-                    let row = image.channel_mut(c).row_mut(y);
+                    let row = image.channel_mut(c, Edit::KeepsScale).row_mut(y);
                     for ((out, &sum), &wt) in row.iter_mut().zip(&*sums).zip(&*weight) {
                         *out = (sum / wt).clamp(0.0, 1.0);
                     }
@@ -288,7 +289,7 @@ impl TileBlend {
                 let [red, green, blue] = channels
                     .each_mut()
                     .map(|channel| &mut channel[band.clone()]);
-                let row = image.channel_mut(0).row_mut(y);
+                let row = image.channel_mut(0, Edit::KeepsScale).row_mut(y);
                 for (i, out) in row.iter_mut().enumerate() {
                     *out = ((red[i] + green[i] + blue[i]) / (3.0 * weight[i])).clamp(0.0, 1.0);
                 }

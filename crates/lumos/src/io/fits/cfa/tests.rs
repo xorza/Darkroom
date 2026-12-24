@@ -3,13 +3,17 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use common::{Buffer2, USize2};
+use common::{Buffer2, CancelToken, USize2};
 use fits_well::FitsReader;
 use fits_well::header::Header;
 use fits_well::io::{ChecksumReport, ChecksumStatus};
 use glam::USizeVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
+use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::calibration::calibration_set::CalibrationSet;
+use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
+use crate::calibration::error::CalibrationError;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
@@ -24,10 +28,14 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{DomainMap, Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
-use crate::internals::fits::{fits_refusal, load_cfa, load_linear, open_fits, rewritten_fits};
+use crate::internals::fits::{
+    fits_refusal, load_cfa, load_linear, open_fits, rewritten_fits, unsummed_fits,
+};
+use crate::io::decode_config::DecodeConfig;
 use crate::io::fits::cfa;
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::error::FitsRefusal;
+use crate::io::fits::fits_load_config::FitsFloatScale;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::fits::lumos_format::VERSION_KEYWORD;
 use crate::io::load_ctx::LoadCtx;
@@ -537,7 +545,7 @@ fn master_cfa_save_load_round_trips_data_and_pattern() {
         FitsRefusal::FormatVersion {
             format: "CFAIMAGE",
             version: Some(0),
-            expected: 5
+            expected: 6
         }
     );
 
@@ -577,4 +585,114 @@ fn master_cfa_fits_round_trips_mono_and_xtrans_patterns() {
         assert_eq!(loaded.cfa_type(), cfa_type, "{name}");
         assert_eq!(loaded.data().pixels(), image.data().pixels(), "{name}");
     }
+}
+
+/// Siril resets a float image's scaling as it reads one, saves it with `BSCALE = 1`, keeps every card
+/// it does not know and writes checksums only when asked. The samples are then a normalized image's
+/// of no stated scale, and none of what lumos recorded holds: not the scale of 65535, the quantization
+/// σ, or the flags beside it. So the master relates to no light of a declared scale, through every
+/// load. With its scale left as it was and the checksums gone it reads 512 ADU, 512/65535 of the scale a
+/// caller has to give. The file as lumos wrote it keeps all of it.
+#[test]
+fn a_master_another_program_saved_again_loses_its_record() {
+    const SCALE: f64 = 65_535.0;
+    let level = (512.0 / SCALE) as f32;
+    let declared = SampleDomain {
+        scale: SCALE,
+        origin: ScaleOrigin::Declared,
+        pedestal: Pedestal::Kept(512.0),
+        unit: None,
+    };
+    let assumed = SampleDomain {
+        scale: 1.0,
+        origin: ScaleOrigin::Assumed,
+        pedestal: Pedestal::Unknown,
+        unit: None,
+    };
+    let size = USize2::new(2, 1);
+    let mut master = make_cfa(size, vec![level; 2], CfaType::Mono);
+    let derived = &mut master.metadata.derived;
+    derived.set_domain(Some(declared.clone()));
+    derived.set_quantization_sigma(Some(0.25));
+    derived.set_saturation_flagged(true);
+    master.set_flags(PixelFlags::from_fn(size, |idx| {
+        QualityFlags::from_byte(4 * u8::from(idx == 1))
+    }));
+    let file = written(&master);
+    let ctx = LoadCtx::default();
+
+    let own = load_cfa(&file, &ctx).unwrap();
+    assert_eq!(own.metadata.derived.domain(), Some(&declared));
+    assert_eq!(own.metadata.derived.quantization_sigma(), Some(0.25));
+    assert!(own.metadata.derived.saturation_flagged());
+    assert_eq!(own.flags().unwrap().bytes(), &[0, 4]);
+
+    let unscaled = |header: &mut Header| {
+        if header.get_integer("NAXIS").unwrap() == Some(2) && header.contains("LUMSCALE").unwrap() {
+            header.set("BSCALE", 1.0).unwrap();
+        }
+    };
+    for saved in [
+        rewritten_fits(&file, |_, header, _| {
+            unscaled(header);
+            true
+        }),
+        unsummed_fits(&file, unscaled),
+    ] {
+        let cfa = load_cfa(&saved, &ctx).unwrap();
+        let linear = load_linear(&saved, &ctx).unwrap();
+        let preview = open_fits(&saved, &ctx).unwrap().preview(&ctx).unwrap();
+        for (derived, flags, samples) in [
+            (&cfa.metadata.derived, cfa.flags(), cfa.data().pixels()),
+            (
+                &linear.metadata.derived,
+                linear.flags(),
+                linear.channel(0).pixels(),
+            ),
+            (
+                &preview.metadata.derived,
+                preview.flags(),
+                preview.channel(0).pixels(),
+            ),
+        ] {
+            assert_eq!(derived.domain(), Some(&assumed));
+            assert_eq!(derived.quantization_sigma(), None);
+            assert!(!derived.saturation_flagged());
+            assert!(flags.is_none());
+            assert_eq!(samples, [level; 2]);
+        }
+        let masters = CalibrationMasters::from_images(
+            CalibrationSet {
+                bias: Some(cfa),
+                ..CalibrationSet::default()
+            },
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
+        .unwrap();
+        let mut light = make_cfa(size, vec![0.5; 2], CfaType::Mono);
+        light.metadata.derived.set_domain(Some(declared.clone()));
+        assert!(matches!(
+            masters.calibrate(&mut light),
+            Err(CalibrationError::SampleDomainMismatch { .. })
+        ));
+    }
+
+    let kept_scale = unsummed_fits(&file, |_| {});
+    assert_eq!(
+        fits_refusal(load_cfa(&kept_scale, &ctx).unwrap_err()),
+        FitsRefusal::UndeclaredFloatScale { maximum: 512.0 }
+    );
+    let mut decode = DecodeConfig::default();
+    decode.fits.float_scale = FitsFloatScale::FullScale(SCALE);
+    let stated = load_cfa(&kept_scale, &LoadCtx::new(decode, CancelToken::never())).unwrap();
+    assert_eq!(stated.data().pixels(), [level; 2]);
+    assert_eq!(
+        stated.metadata.derived.domain(),
+        Some(&SampleDomain {
+            pedestal: Pedestal::Unknown,
+            ..declared
+        })
+    );
+    assert_eq!(stated.metadata.derived.quantization_sigma(), None);
 }

@@ -1,4 +1,5 @@
 pub(crate) mod dark_comparison_keywords;
+pub(crate) mod demosaic_keywords;
 pub(crate) mod domain_keywords;
 pub(crate) mod stated_cfa;
 
@@ -19,6 +20,7 @@ use crate::image::metadata::stack_record::StackRecord;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::metadata::dark_comparison_keywords::DarkComparisonKeywords;
 use crate::io::fits::metadata::stated_cfa::top_down_phase;
+use crate::io::header_text::header_text;
 
 /// Root of the six keywords `XTRNROW0` to `XTRNROW5`, one X-Trans pattern row each, in the phase of
 /// the rows as stored whatever `ROWORDER` says.
@@ -304,7 +306,9 @@ pub(super) fn write_image(
     header.set_optional(Field::Iso.keyword(), metadata.header.iso.map(i64::from))?;
     header.set_optional(Field::Filter.keyword(), metadata.header.filter.as_deref())?;
     header.set_optional(Field::Gain.keyword(), metadata.header.gain)?;
-    header.set_optional(Field::Egain.keyword(), metadata.header.egain)?;
+    // The electrons of an ADU say nothing of samples no scale relates to one.
+    let egain = metadata.derived.domain().and(metadata.header.egain);
+    header.set_optional(Field::Egain.keyword(), egain)?;
     header.set_optional(Field::CcdTemp.keyword(), metadata.header.ccd_temp)?;
     header.set_optional(Field::CameraTemp.keyword(), metadata.header.camera_temp)?;
     header.set_optional(
@@ -498,28 +502,31 @@ fn celestial_reference(header: &Header, prefix: &str) -> Option<f64> {
     })
 }
 
+/// `value`, a whole number and its minutes and seconds, each from 0 below 60; `None` for any other
+/// form.
 fn parse_sexagesimal(value: &str) -> Option<f64> {
     let parts: Vec<f64> = value
         .split([' ', ':'])
         .filter(|part| !part.is_empty())
         .map(|part| part.trim().parse().ok())
         .collect::<Option<Vec<_>>>()?;
-    if parts.len() != 3 {
+    let [whole, minutes, seconds] = *parts.as_slice() else {
+        return None;
+    };
+    let sixtieths = 0.0..60.0;
+    if !whole.is_finite() || !sixtieths.contains(&minutes) || !sixtieths.contains(&seconds) {
         return None;
     }
-    let sign = if parts[0].is_sign_negative() {
-        -1.0
-    } else {
-        1.0
-    };
-    Some(sign * (parts[0].abs() + parts[1] / 60.0 + parts[2] / 3600.0))
+    let sign = if whole.is_sign_negative() { -1.0 } else { 1.0 };
+    Some(sign * (whole.abs() + minutes / 60.0 + seconds / 3600.0))
 }
 
+/// The text of `key`, held to what a header can state; `None` for one that states nothing.
 pub(super) fn read_text(
     header: &Header,
     key: impl TryInto<RecordName, Error: Into<fits_well::FitsError>>,
 ) -> Result<Option<String>, FitsLoadError> {
-    Ok(header.get_text(key)?.map(str::to_owned))
+    Ok(header.get_text(key)?.and_then(header_text))
 }
 
 fn read_real_where(

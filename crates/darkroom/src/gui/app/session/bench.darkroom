@@ -1278,6 +1278,14 @@
                             default_value: None,
                         ),
                     ),
+                    (
+                        id: 15,
+                        port: (
+                            name: "Full Scale",
+                            data_type: Float,
+                            default_value: None,
+                        ),
+                    ),
                 ],
                 outputs: [
                     (
@@ -1500,6 +1508,14 @@
                             name: "Sensor",
                             data_type: Enum(("5795b61b-ff6b-4317-80f5-45714d78e9a2")),
                             default_value: Some(Enum("auto")),
+                        ),
+                    ),
+                    (
+                        id: 8,
+                        port: (
+                            name: "Full Scale",
+                            data_type: Float,
+                            default_value: None,
                         ),
                     ),
                 ],

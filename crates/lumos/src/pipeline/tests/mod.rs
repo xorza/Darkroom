@@ -29,6 +29,7 @@ use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::per_color::PerColor;
 use crate::image::error::FrameDimensionMismatch;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::bits;
@@ -1155,7 +1156,7 @@ fn ram_and_streaming_tiers_produce_identical_stacks() {
             let mut frame = frame.clone();
             if idx == 1 || idx == 3 {
                 let width = frame.width();
-                let pixels = frame.channel_mut(0).pixels_mut();
+                let pixels = frame.channel_mut(0, Edit::KeepsScale).pixels_mut();
                 for y in 10..18 {
                     pixels[y * width + 20..y * width + 30].fill(f32::NAN);
                 }

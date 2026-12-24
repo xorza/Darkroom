@@ -1246,7 +1246,7 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
         CalibrationMasters::read_bundle(&path, &CancelToken::never()),
         Err(BundleError::Version {
             found: 4,
-            expected: 7
+            expected: 8
         })
     ));
 
@@ -1361,6 +1361,29 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
     assert!(matches!(
         set(3, "EXTNAME", "MASTER_BIAS"),
         BundleError::DuplicateExtension { extname } if extname == "MASTER_BIAS"
+    ));
+    assert!(matches!(
+        refused(&mut |idx, header, _| {
+            if idx == 4 {
+                header.set("BSCALE", 2.0).unwrap();
+            }
+            true
+        }),
+        BundleError::Master {
+            role: MasterRole::Bias,
+            source: FitsLoadError::Refused(FitsRefusal::Rewritten { hdu: 4 }),
+        }
+    ));
+    assert!(matches!(
+        refused(&mut |idx, header, _| {
+            if idx == 3 {
+                header.remove("LUMPREP").unwrap();
+            }
+            true
+        }),
+        BundleError::MasterRecord {
+            role: MasterRole::Flat
+        }
     ));
     assert!(matches!(
         refused(&mut |idx, _, _| !(1..=3).contains(&idx)),

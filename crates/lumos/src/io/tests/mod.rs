@@ -108,7 +108,8 @@ fn saved_tiff_round_trips_its_samples() {
 }
 
 /// A float TIFF's NaN is a null like a FITS one: the default policy fills it with the median of
-/// the finite samples (0.5) and flags it `NO_DATA`, and `Reject` refuses the load.
+/// the finite samples (0.5) and flags it `NO_DATA`, and `Reject` refuses the load. A preview does
+/// the same: of 1, NaN, 3 and an infinity it fills two with a value that is finite.
 #[test]
 fn a_float_tiffs_nulls_follow_the_load_policy() {
     let samples = vec![0.25f32, f32::NAN, 0.5, 0.75];
@@ -141,6 +142,35 @@ fn a_float_tiffs_nulls_follow_the_load_policy() {
         ),
         "{refused:?}"
     );
+
+    let samples = [1.0f32, f32::NAN, 3.0, f32::INFINITY];
+    let image = InterleavedImage::new_with_data(
+        InterleavedDesc::new(USize2::new(2, 2), ColorFormat::MONO_F32),
+        bytemuck::cast_slice(&samples).to_vec(),
+    )
+    .unwrap();
+    let ctx = LoadCtx::default();
+    let preview = raster::preview(tiff(&image), RasterFormat::Tiff, &ctx).unwrap();
+    assert!(preview.channel(0).iter().all(|sample| sample.is_finite()));
+    assert_eq!(preview.flags().unwrap().bytes(), &[0, 1, 0, 1]);
+    let linear = raster::linear(tiff(&image), RasterFormat::Tiff, &ctx).unwrap();
+    assert_eq!(preview.channel(0), linear.channel(0));
+    assert_eq!(
+        preview.flags().unwrap().bytes(),
+        linear.flags().unwrap().bytes()
+    );
+    for refused in [
+        raster::preview(tiff(&image), RasterFormat::Tiff, &strict),
+        raster::linear(tiff(&image), RasterFormat::Tiff, &strict),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(RasterLoadError::NullSamples(NullSamples {
+                count: 2,
+                first_idx: 1,
+            }))
+        ));
+    }
 }
 
 fn tiff(image: &InterleavedImage) -> Cursor<Vec<u8>> {

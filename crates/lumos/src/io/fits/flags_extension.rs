@@ -22,7 +22,6 @@ use crate::io::fits::extension_claims::{ExtensionClaims, IMAGE_KEYWORD, PRIMARY}
 use crate::io::fits::lumos_extension::{DescribedImage, LumosExtension};
 use crate::io::fits::lumos_format::LumosFormat;
 use crate::io::fits::plane_hdu::{FlagBytes, PlaneHdu};
-use common::USize2;
 use glam::USizeVec2;
 
 pub(crate) const FLAGS_EXTNAME: &str = "LUMFLAGS";
@@ -120,12 +119,6 @@ pub(crate) fn join(
     Ok(PixelFlags::from_bytes(bytes))
 }
 
-/// The bytes of a flags HDU [`locate`] found, as read, as the plane of the `size` image
-/// they are for.
-pub(crate) fn plane(bytes: Vec<u8>, size: USize2) -> Buffer2<u8> {
-    Buffer2::new(size, bytes)
-}
-
 /// The keyword that names the flag at its bit `i`: `LUMFBi`.
 fn bit_keyword(flag: QualityFlags) -> fits_well::Result<Keyword> {
     const FLAG_BIT: Keyword = Keyword::new("LUMFB");
@@ -141,7 +134,7 @@ mod tests {
     use crate::internals::fits::fits_refusal;
     use crate::io::fits::error::FitsRefusal;
     use crate::io::fits::flags_extension;
-    use common::USize2;
+    use common::{Buffer2, USize2};
     use glam::USizeVec2;
 
     /// The stored flags join those the decode found, bit by bit. Stored, row-major over 3×2:
@@ -157,7 +150,7 @@ mod tests {
             3 => QualityFlags::SATURATED,
             _ => QualityFlags::default(),
         });
-        let plane = |bytes| flags_extension::plane(bytes, size);
+        let plane = |bytes| Buffer2::new(size, bytes);
         let joined = flags_extension::join(plane(vec![0, 1, 6, 0, 24, 32]), decoded.as_ref())
             .unwrap()
             .unwrap();

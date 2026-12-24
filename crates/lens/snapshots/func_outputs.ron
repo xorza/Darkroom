@@ -6,18 +6,18 @@
     ),
     ("300a2ec5-0ccd-47ec-b282-030eea41441c"): (
         name: "HDR Compression",
-        revision: 0,
-        output: "7531e232d991ba68d402cb288afc47461cf81b6a6c5ab38f6158a42ddf847ea6",
+        revision: 1,
+        output: "b825e30418001a5fee46263e814502ef3087df17e82ec332b61175ed1684aab2",
     ),
     ("5a8c9043-61ca-4a5a-8e55-ce27c804e84b"): (
         name: "Neutralize Background",
-        revision: 1,
-        output: "eb21859972804bcab10129759e0cc6fd264d8f7aa512e2d2ec988cf581399e84",
+        revision: 2,
+        output: "ec4a7707e675a1040af80f525ea67eb768b49372e38b960f5f0c26d74968cd9f",
     ),
     ("61c17dfa-8369-446b-b6e7-d91d62d344ee"): (
         name: "Denoise",
         revision: 0,
-        output: "a49dfbbc3568615f427ad9146db1cded49b7a9974c8e50bc17d8fc4db6d633ab",
+        output: "2c6bc684f1fd10a67206c704c0727c146b24e9c2187cae0bb3d8576f2c78a734",
     ),
     ("63d1035a-dc4a-4ac4-9618-b11fc131767c"): (
         name: "Light Set",
@@ -26,8 +26,8 @@
     ),
     ("6a28b732-2704-454b-8afd-0a91d385458a"): (
         name: "Local Contrast",
-        revision: 0,
-        output: "2ecb3f7c87387d27480b66d49f0c011a3e6df937146e7ba3a6cc3ef06d7cf5d3",
+        revision: 1,
+        output: "ae1263df2175c39123a69ea9955d78998ea9a8b9cd10a857ae72b8fc861e6ee0",
     ),
     ("6c6f92e7-0f74-454c-acc4-68691cb8462f"): (
         name: "Build Detection Config",
@@ -66,13 +66,13 @@
     ),
     ("b02f5c42-7bda-48f6-81dd-81338efbb126"): (
         name: "Stack Lights",
-        revision: 1,
+        revision: 2,
         output: "e605d7edefcc32bec439a48e8d852ba60f90eff0101a735405bc4121d2580e5f",
     ),
     ("c15248e0-006a-4a4a-9aae-b1fc7886dea1"): (
         name: "Auto Stretch",
-        revision: 1,
-        output: "f97594e07ffb54a7b34f9892eb6225e9c12bd2fbcd3cae4c120d4194b036d019",
+        revision: 2,
+        output: "26c92d207b95e5d5e8d1d536110c983a6214ab54ae49581e0de249b0647d4676",
     ),
     ("c99c2613-a381-4ef1-9fca-b75aa9656cd2"): (
         name: "Transform",
@@ -86,8 +86,8 @@
     ),
     ("e27c2a02-ec2a-4c6d-afea-60d1276ff8e1"): (
         name: "Extract Background",
-        revision: 1,
-        output: "e47f331f76bb32ffe298535cfe9beb761e8a5c00d4c266a7c354ed5cced717d0",
+        revision: 2,
+        output: "f5a7e824c816e28f178ef911e35c1ca53be6bf8b8a8d8155c2a73572831708b3",
     ),
     ("ebe9a4d0-2cb1-4354-b66e-8e7bee7cb860"): (
         name: "Brightness / Contrast",
@@ -96,22 +96,22 @@
     ),
     ("ef0c2661-8553-4302-9251-95b2d383af19"): (
         name: "SCNR",
-        revision: 1,
-        output: "3f408b6dd246136524e9d799de72a059b6610c3325ddfc21d9576abc0f860df5",
+        revision: 2,
+        output: "6162bda1af2fbdfbc15d2433d1bc88a4637304a02af363c761cc144cac9fe321",
     ),
     ("f2f6f1ff-5b10-409c-900f-d6b48750a529"): (
         name: "Build Masters",
-        revision: 1,
-        output: "6029668c27940292b58aedd1d6e39ff3762d96c5cdffebcb0ba8dd937b572695",
+        revision: 2,
+        output: "395fa4da1228bd06a3fb36458770fefe12087748334a79a55dcdcd6a556b67cc",
     ),
     ("f6b2434f-d654-478b-91c9-f2a71e94fdcb"): (
         name: "Color Balance",
-        revision: 0,
-        output: "a39755ed80f6c59d90fdc64044641fa07ea11b948a590347824ba4645e8b5dbd",
+        revision: 1,
+        output: "21def3d7f5056e674c7ddbdd702dac3a2904d2a6440851d87646b1f5ccc4f2a2",
     ),
     ("fbcc8899-efc3-40e0-a6fd-8743f86edbd3"): (
         name: "Load Astro Image",
-        revision: 1,
+        revision: 2,
         output: "3d6ce6117f98f08a6f2933a5d675b2542bb261339c259fbef4fa604d4ef31236",
     ),
 }

@@ -40,7 +40,7 @@ use common::USize2;
 
 /// The version of the primary and the defect table headers alike; a reader refuses any other. A
 /// bundle holds no flat-dark.
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 const BUNDLE_FORMAT: LumosFormat = LumosFormat {
     name: "CALMASTR",
     version: VERSION,
@@ -225,7 +225,7 @@ impl<R: Read + Seek> BundleReader<'_, R> {
             return Err(BundleError::MasterEncoding { role });
         }
         let prepared = hdu.header.get_logical("LUMPREP")?.unwrap_or(false);
-        if hdu.header.get_text("LUMROLE")? != Some(role.extname()) || prepared != role.prepared() {
+        if prepared != role.prepared() {
             return Err(BundleError::MasterRecord { role });
         }
         // Every HDU's checksum was verified before any was read.

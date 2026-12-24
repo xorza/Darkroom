@@ -3,12 +3,13 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::image_ops::color_calibration::color_balance::ColorBalance;
 use crate::image_ops::color_calibration::neutralize_bg::NeutralizeBg;
 use crate::image_ops::color_calibration::scnr::Scnr;
 use crate::image_ops::denoise::Denoise;
 use crate::image_ops::error::OpError;
-use crate::image_ops::extract_bg::ExtractBg;
+use crate::image_ops::extract_bg::{BgMode, ExtractBg};
 use crate::image_ops::hdr::Hdr;
 use crate::image_ops::local_contrast::LocalContrast;
 use crate::image_ops::stretch::{ColorMode, Stretch, StretchMethod};
@@ -18,11 +19,19 @@ use common::USize2;
 /// An op under test, applied in place.
 type Op = fn(&mut LinearImage) -> Result<(), OpError>;
 
-/// Every op that changes the samples drops the noise facts that described them: a 128 × 128 RGB
-/// frame with a quantization σ and a mosaic noise leaves each op with neither. The background tiles
-/// are 16 px, so the frame holds 64 of them and its gradient is there to remove.
+/// Every op that changes the samples drops what no longer describes them. A 128 × 128 RGB frame with a
+/// quantization σ and a mosaic noise leaves each op with neither. Its scale of 65535 ADU, 131070
+/// electrons a unit at 2 e⁻/ADU, holds after a denoise and, with the pedestal unknown, after an offset;
+/// a gain or a curve leaves no scale at all. The background tiles are 16 px, so the frame holds 64 of
+/// them and its gradient is there to remove.
 #[test]
-fn every_op_drops_the_noise_of_the_samples_it_changed() {
+fn every_op_drops_the_facts_of_the_samples_it_changed() {
+    let domain = |pedestal| SampleDomain {
+        scale: 65_535.0,
+        origin: ScaleOrigin::Declared,
+        pedestal,
+        unit: Some("ADU".to_owned()),
+    };
     let desc = PlanarDesc::new((128, 128), ChannelLayout::Rgb);
     let frame = || {
         let mut image = LinearImage::from_interleaved(
@@ -48,22 +57,45 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
             photosite_shares: [0.25, 0.5, 0.25],
         }));
         image
+            .metadata
+            .derived
+            .set_domain(Some(domain(Pedestal::Removed)));
+        image.metadata.header.egain = Some(2.0);
+        image
     };
-    let ops: [(&str, Op); 8] = [
-        ("stretch", |image| Stretch::default().apply(image)),
-        ("denoise", |image| Denoise::default().apply(image)),
-        ("background extraction", |image| {
+    assert_eq!(frame().metadata.electrons_per_unit(), Some(131_070.0));
+    let kept = Some(domain(Pedestal::Removed));
+    let shifted = Some(domain(Pedestal::Unknown));
+    let ops: [(&str, Option<SampleDomain>, Op); 10] = [
+        ("stretch", None, |image| Stretch::default().apply(image)),
+        ("stretch of each channel", None, |image| {
+            Stretch {
+                color: ColorMode::PerChannel,
+                ..Stretch::default()
+            }
+            .apply(image)
+        }),
+        ("denoise", kept, |image| Denoise::default().apply(image)),
+        ("background extraction", shifted.clone(), |image| {
             ExtractBg {
                 tile_size: 16,
                 ..ExtractBg::default()
             }
             .apply(image)
         }),
-        ("local contrast", |image| {
+        ("background division", None, |image| {
+            ExtractBg {
+                tile_size: 16,
+                mode: BgMode::Divide,
+                ..ExtractBg::default()
+            }
+            .apply(image)
+        }),
+        ("local contrast", None, |image| {
             LocalContrast::default().apply(image)
         }),
-        ("hdr", |image| Hdr::default().apply(image)),
-        ("color balance", |image| {
+        ("hdr", None, |image| Hdr::default().apply(image)),
+        ("color balance", None, |image| {
             ColorBalance::Gains {
                 red: 2.0,
                 green: 1.0,
@@ -71,10 +103,12 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
             }
             .apply(image)
         }),
-        ("neutralize background", |image| NeutralizeBg.apply(image)),
-        ("scnr", |image| Scnr::default().apply(image)),
+        ("neutralize background", shifted, |image| {
+            NeutralizeBg.apply(image)
+        }),
+        ("scnr", None, |image| Scnr::default().apply(image)),
     ];
-    for (name, op) in ops {
+    for (name, expected, op) in ops {
         let before = frame();
         let mut after = frame();
         op(&mut after).unwrap();
@@ -89,6 +123,12 @@ fn every_op_drops_the_noise_of_the_samples_it_changed() {
         );
         assert_eq!(after.metadata.derived.quantization_sigma(), None, "{name}");
         assert_eq!(after.metadata.derived.mosaic_noise(), None, "{name}");
+        assert_eq!(
+            after.metadata.electrons_per_unit(),
+            expected.as_ref().map(|_| 131_070.0),
+            "{name}"
+        );
+        assert_eq!(after.metadata.derived.domain(), expected.as_ref(), "{name}");
     }
 }
 

@@ -14,13 +14,14 @@ use crate::io::fits::metadata;
 use crate::io::fits::metadata::domain_keywords;
 use crate::io::fits::plane_hdu::{FloatPlanes, PlaneHdu};
 
-/// 5: every flag is kept, in a `LUMFLAGS` extension, and the header records each part calibration
+/// 6: the scale stated in `LUMSCALE` beside `BSCALE`, which another program may rewrite. 5: every flag
+/// is kept, in a `LUMFLAGS` extension, and the header records each part calibration
 /// removed (`LUMCALB`, `LUMCALD`, `LUMCALF`) and what its dark was compared on (`LUMDK*`). A file
 /// of an earlier version is refused, so a master cached by one, whose record is missing, is rebuilt
 /// instead.
 pub(super) const CFA_FITS_FORMAT: LumosFormat = LumosFormat {
     name: "CFAIMAGE",
-    version: 5,
+    version: 6,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +65,8 @@ pub(crate) fn write(image: &CfaImage, out: impl Write + Seek) -> Result<(), Writ
             prepared: false,
         },
     )?;
-    frame_file::write(&primary, image, out)
+    frame_file::write(&primary, image, out)?;
+    Ok(())
 }
 
 /// The HDU of `cfa` with its per-HDU `hdu_metadata`: its mosaic, `NO_DATA` backed out as NaN, the
@@ -79,7 +81,6 @@ pub(crate) fn hdu<'a>(
     CFA_FITS_FORMAT.stamp(&mut header)?;
     if let Some(extname) = hdu_metadata.extname {
         header.set("EXTNAME", extname)?;
-        header.set("LUMROLE", extname)?;
     }
     if hdu_metadata.prepared {
         header.set("LUMPREP", true)?;

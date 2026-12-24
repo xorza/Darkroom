@@ -89,6 +89,7 @@ fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>
                 Ok(())
             }),
         )
+        .revision(1)
         .description(
             "Splits a stretched image into starless and stars with a StarNet ONNX model.",
         )

@@ -14,7 +14,7 @@ use crate::error::Cancelled;
 use crate::frame::frame_info::DecoderBytes;
 use crate::image::frame_desc::MAX_SIDE;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::derived_facts::DerivedFacts;
+use crate::image::metadata::derived_facts::{DerivedFacts, Edit};
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::image_provenance::{
     ColorProvenance, DemosaicProvenance, ImageProvenance, RasterTransfer, RowOrder,
@@ -91,15 +91,7 @@ pub(crate) fn linear(
     let mut image = LinearImage::from(
         PlanarImage::try_from(decoded).expect("a float mono or RGB raster has planes"),
     );
-    let size = image.desc().size();
-    let flags = {
-        let mut planes = image
-            .planes_mut()
-            .map(|plane| CountedPlane::count(plane.pixels_mut()))
-            .collect::<ArrayVec<CountedPlane<'_>, 3>>();
-        ctx.decode.nulls.resolve(&mut planes, size, None)?
-    };
-    image.set_flags(flags);
+    resolve_nulls(&mut image, ctx)?;
     // A float raster is taken as it stands: one sample is one unit of whatever the file held,
     // whose span and zero point it does not state.
     image.metadata.derived = DerivedFacts::builder()
@@ -114,7 +106,23 @@ pub(crate) fn linear(
     Ok(image)
 }
 
-/// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped.
+/// Fill the non-finite samples of `image`, decoded from a float raster, and flag their pixels
+/// `NO_DATA`, by the context's policy.
+fn resolve_nulls(image: &mut LinearImage, ctx: &LoadCtx) -> Result<(), RasterLoadError> {
+    let size = image.desc().size();
+    let flags = {
+        let mut planes = image
+            .planes_mut(Edit::KeepsScale)
+            .map(|plane| CountedPlane::count(plane.pixels_mut()))
+            .collect::<ArrayVec<CountedPlane<'_>, 3>>();
+        ctx.decode.nulls.resolve(&mut planes, size, None)?
+    };
+    image.set_flags(flags);
+    Ok(())
+}
+
+/// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped and
+/// the nulls of a floating-point one resolved by the context's policy.
 pub(crate) fn preview(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -123,7 +131,8 @@ pub(crate) fn preview(
     let decoded = read(source, format)?;
     Cancelled::check(&ctx.cancel)?;
     check_side(decoded.desc().size())?;
-    let alpha_dropped = decoded.desc().color_format().has_alpha();
+    let color_format = decoded.desc().color_format();
+    let alpha_dropped = color_format.has_alpha();
     let planes = PlanarImage::without_alpha(&decoded);
     let mut image = LinearImage::from(planes);
     image.metadata = ImageMetadata {
@@ -136,6 +145,9 @@ pub(crate) fn preview(
             ))
             .build(),
     };
+    if color_format.sample_type.is_float() {
+        resolve_nulls(&mut image, ctx)?;
+    }
     Ok(image)
 }
 

@@ -1172,6 +1172,14 @@
                             default_value: None,
                         ),
                     ),
+                    (
+                        id: 2,
+                        port: (
+                            name: "Full Scale",
+                            data_type: Float,
+                            default_value: None,
+                        ),
+                    ),
                 ],
                 outputs: [
                     (

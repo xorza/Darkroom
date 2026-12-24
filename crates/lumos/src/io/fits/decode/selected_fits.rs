@@ -3,6 +3,7 @@
 use std::io::{Read, Seek};
 
 use arrayvec::ArrayVec;
+use common::Buffer2;
 use fits_well::FitsError;
 use fits_well::error::ExpectedHdu;
 use fits_well::image::View as FitsView;
@@ -29,6 +30,7 @@ use crate::io::fits::flags_extension;
 use crate::io::fits::gain_extension::{self, LocatedGain};
 use crate::io::fits::linear::LINEAR_FITS_FORMAT;
 use crate::io::fits::lumos_extension::{DescribedImage, WeightUnits};
+use crate::io::fits::metadata::domain_keywords::{self, DomainRecord};
 use crate::io::fits::metadata::stated_cfa::{CfaOrigin, SensorCfa};
 use crate::io::fits::tile_parallel;
 use crate::io::load_ctx::LoadCtx;
@@ -45,8 +47,10 @@ pub(crate) struct SelectedFits {
     /// The sensor pattern of a single-plane image; a cube's mosaic keywords describe the frame
     /// before someone else's demosaic, so they say nothing about its planes.
     cfa: Option<SensorCfa>,
-    /// Whether the image is one Lumos wrote, whose checksum is then required to be valid.
-    lumos_written: bool,
+    /// What lumos recorded of the samples, for an image it wrote and no program rewrote since, whose
+    /// checksum is then required to be valid. Without it the flags and the gain beside the image are
+    /// not read either: they describe samples another program wrote.
+    record: Option<DomainRecord>,
     flags_hdu: Option<usize>,
     gain: Option<LocatedGain>,
     pub(super) gain_bytes: usize,
@@ -60,7 +64,7 @@ pub(crate) struct SelectedFits {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Checksum {
-    /// Judged under the load's policy from the bytes the decode reads; an image Lumos wrote
+    /// Judged under the load's policy from the bytes the decode reads; an image as Lumos wrote it
     /// requires a valid one.
     Judged,
     /// Verified before the decode, as a calibration bundle verifies every HDU it holds.
@@ -89,8 +93,7 @@ impl SelectedFits {
         if !CFA_FITS_FORMAT.check_image(&reader.hdus()[idx].header)? {
             return Err(FitsRefusal::NotLumosCfa { hdu: idx }.into());
         }
-        let selected = selection::selected_hdu(reader.hdus(), idx)?;
-        Self::of(reader, selected, FitsCubeInterpretation::Reject, ctx)
+        Self::own(reader, idx, FitsCubeInterpretation::Reject, ctx)
     }
 
     /// The image at the primary HDU of `reader`, whatever else the file holds: a stack product's.
@@ -98,8 +101,23 @@ impl SelectedFits {
         reader: &mut StreamReader<R>,
         ctx: &LoadCtx,
     ) -> Result<Self, FitsLoadError> {
-        let selected = selection::selected_hdu(reader.hdus(), 0)?;
-        Self::of(reader, selected, ctx.decode.fits.cube, ctx)
+        Self::own(reader, 0, ctx.decode.fits.cube, ctx)
+    }
+
+    /// The Lumos image at HDU `idx` of `reader`, one of the images of a Lumos file: refused when
+    /// another program wrote it since, as the rest of the file describes lumos's samples.
+    fn own<R: Read + Seek>(
+        reader: &mut StreamReader<R>,
+        idx: usize,
+        cube: FitsCubeInterpretation,
+        ctx: &LoadCtx,
+    ) -> Result<Self, FitsLoadError> {
+        let selected = selection::selected_hdu(reader.hdus(), idx)?;
+        let selected = Self::of(reader, selected, cube, ctx)?;
+        if selected.record.is_none() {
+            return Err(FitsRefusal::Rewritten { hdu: idx }.into());
+        }
+        Ok(selected)
     }
 
     fn of<R: Read + Seek>(
@@ -122,7 +140,13 @@ impl SelectedFits {
         let image = reader
             .image(selected.idx)
             .map_err(|source| not_an_image(source, selected.idx))?;
+        let record = if lumos_cfa || lumos_linear {
+            domain_keywords::read(image.header(), &image.metadata())?
+        } else {
+            None
+        };
         let rule = HduRule {
+            record: record.as_ref(),
             cube,
             float_scale: ctx.decode.fits.float_scale,
             data_max: ctx.decode.fits.data_max,
@@ -153,8 +177,14 @@ impl SelectedFits {
             scale: Some(plan.sample_scale.scale),
             weight_units: WeightUnits::Unitless,
         };
-        let flags_hdu = flags_extension::locate(reader.hdus(), selected.idx, &described)?;
-        let gain = gain_extension::locate(reader.hdus(), selected.idx, &described)?;
+        let (flags_hdu, gain) = if record.is_some() {
+            (
+                flags_extension::locate(reader.hdus(), selected.idx, &described)?,
+                gain_extension::locate(reader.hdus(), selected.idx, &described)?,
+            )
+        } else {
+            (None, None)
+        };
         let mut extension_bytes = ArrayVec::new();
         if let Some(flags_hdu) = flags_hdu {
             extension_bytes.push(extension_read_bytes(reader, flags_hdu)?);
@@ -174,7 +204,7 @@ impl SelectedFits {
             selected,
             plan,
             cfa,
-            lumos_written: lumos_cfa || lumos_linear,
+            record,
             flags_hdu,
             gain,
             gain_bytes,
@@ -249,12 +279,13 @@ impl SelectedFits {
             hdu: self.selected,
             header: image.header(),
             plan: &self.plan,
+            record: self.record.as_ref(),
             mosaic,
             ctx,
         };
         let mut decoded = match checksum {
             Checksum::Judged => {
-                let policy = if self.lumos_written {
+                let policy = if self.record.is_some() {
                     FitsChecksumPolicy::RequireValid
                 } else {
                     ctx.decode.fits.checksum
@@ -269,7 +300,7 @@ impl SelectedFits {
                 .pop()
                 .expect("a flags extension is one plane");
             decoded.flags =
-                flags_extension::join(flags_extension::plane(bytes, size), decoded.flags.as_ref())?;
+                flags_extension::join(Buffer2::new(size, bytes), decoded.flags.as_ref())?;
         }
         if let Some(LocatedGain { hdu, key }) = self.gain {
             let shared = if let Some(shared) = key.and_then(|key| gains.get(key)) {

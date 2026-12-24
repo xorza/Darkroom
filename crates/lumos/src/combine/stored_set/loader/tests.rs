@@ -22,6 +22,7 @@ use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::derived_facts::Edit;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::cfa::make_cfa;
 use crate::internals::fits::write_fits;
@@ -287,7 +288,7 @@ impl FrameStep<LinearImage> for AddOne {
     type Error = Infallible;
 
     fn apply(&self, _idx: usize, image: &mut LinearImage) -> Result<(), Infallible> {
-        for plane in image.planes_mut() {
+        for plane in image.planes_mut(Edit::KeepsScale) {
             for sample in plane.pixels_mut() {
                 *sample += 1.0;
             }
