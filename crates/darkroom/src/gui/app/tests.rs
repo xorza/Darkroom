@@ -10,6 +10,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::insert_compound;
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
+use crate::core::io::document::saved_paths::SavedPaths;
 
 /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
 /// pointing the node at a file that does not exist.
@@ -85,8 +86,6 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
     use common::{TempDir, fs};
     use glam::UVec2;
     use palantir::Harness;
-
-    use crate::core::io::document::saved_paths::SavedPaths;
 
     let dir = TempDir::new("darkroom-discard-prompt");
     let handed = dir.join("handed.darkroom");
@@ -268,8 +267,6 @@ fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
     use glam::UVec2;
     use palantir::Harness;
 
-    use crate::core::io::document::saved_paths::SavedPaths;
-
     let dir = TempDir::new("darkroom-driven-open");
     let document = dir.join("scene.darkroom");
     OpenDocument::default()
@@ -325,7 +322,6 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
     use glam::UVec2;
     use palantir::Harness;
 
-    use crate::core::io::document::saved_paths::SavedPaths;
     use crate::gui::dialogs::DialogAnswer;
     use crate::gui::dialogs::DialogFallback;
 
@@ -966,7 +962,6 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
 
     use crate::core::document::Document;
     use crate::core::document::graph_view::NodePlacement;
-    use crate::core::io::document::saved_paths::SavedPaths;
     use crate::gui::dialogs::DialogFallback;
 
     let mut ui = Harness::new(UVec2::new(800, 600));
@@ -1293,7 +1288,7 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
 /// A compound that follows the library takes the library's definition as the scan lands, the
 /// constant its new interface has no port for kept as a ghost, which the frame ends saying; and
 /// as a document opens after the scan, as one undo entry. A follower in sync leaves its document
-/// clean.
+/// clean. A publish then puts this document's definition in the library.
 #[test]
 fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     use std::thread;
@@ -1402,6 +1397,29 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     app.open_driven(&dir.join("level.darkroom"), UnsavedEdits::Discard)
         .unwrap();
     assert!(!app.session.open.is_dirty(), "in sync already");
+
+    // A publish writes the file, records both sides' digests, and has the folder read again.
+    let mut mine = following(&ours, None);
+    mine.sides.get_mut(&compound).unwrap().follows = false;
+    app.adopt_document(OpenDocument::over(mine));
+    app.run_command(AppCommand::Publish { compound });
+    let listed = |app: &App| app.library_scan.library().entry(compound).unwrap().digest;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listed(&app) == library {
+        assert!(Instant::now() < deadline, "the scan lands");
+        thread::yield_now();
+        ui.ui_mut().request_repaint();
+        ui.frame_app(&mut app);
+    }
+    let document = app.session.open.document();
+    assert_eq!(listed(&app), digest(&document.graphs));
+    assert_eq!(
+        document.sides[&compound].synced,
+        Some(Synced {
+            library: listed(&app),
+            local: digest(&document.graphs),
+        })
+    );
 }
 
 /// Unsaved work a crashed session left is asked about at the next launch, over whatever document

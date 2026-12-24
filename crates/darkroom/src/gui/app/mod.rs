@@ -21,8 +21,6 @@ use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentSaveError;
 use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
 use crate::core::io::document::resources::{self, pack};
-use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, Replace};
 use crate::core::io::export;
 use crate::core::io::preferences::preferences_store::{
     OpenFailure, OpenedPreferences, PreferencesStore, Saved,
@@ -33,6 +31,7 @@ use crate::core::io::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library;
+use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::scanner::LibraryScanner;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
@@ -866,9 +865,9 @@ impl App {
         }
     }
 
-    /// Write `compound`'s definition and those it places into the library file that holds it,
-    /// marked shared, the file reconciled and written whole; then record the digest as the one
-    /// the copy last shared. A failure names itself on the status bar and writes nothing.
+    /// Write `compound`'s definition and those it places into the library file that holds it, then
+    /// record each as last shared at what the file now holds. A failure names itself on the status
+    /// bar and writes nothing.
     fn publish(&mut self, compound: CompoundId) {
         let library = self.library_scan.library();
         let Some(entry) = library.entry(compound) else {
@@ -878,31 +877,36 @@ impl App {
             );
             return;
         };
-        let path = library.path(entry).to_path_buf();
-        let document = self.session.open.document();
-        let digest = document.graphs.digest(compound);
-        let funcs = self.runtime.library.cur();
-        let file = shared_library::published(
-            library.document(entry),
-            library.manifest(entry),
-            document,
-            compound,
-            funcs,
+        let outcome = publish::publish(
+            Publish {
+                path: library.path(entry),
+                expected: entry.digest,
+                document: self.session.open.document(),
+                id: compound,
+            },
+            self.runtime.library.cur(),
         );
-        match document::save(&file, funcs, &path, SavedPaths::Relative, Replace::Any) {
-            Ok(report) => {
+        match outcome {
+            Ok(Published { digests, report }) => {
                 self.status.succeeded(StatusFamily::Library);
                 if let Some(line) = report.missing_line("published") {
                     self.status.warn(StatusFamily::Library, line);
                 }
-                self.requests.push_compound(CompoundIntent::Synced {
-                    id: compound,
-                    library: digest,
+                let synced = digests.into_iter().map(|(id, library)| {
+                    DocumentRequest::Compound(CompoundIntent::Synced { id, library })
                 });
+                self.session
+                    .apply_edits(synced, self.runtime.library.cur(), &mut self.requests);
+                self.library_scan.rescan();
             }
-            Err(error) => self
-                .status
-                .error(StatusFamily::Library, ErrorChain::new(&error).to_string()),
+            Err(error) => {
+                self.status
+                    .error(StatusFamily::Library, ErrorChain::new(&error).to_string());
+                // The file is not the one the scan read.
+                if matches!(error, PublishError::Moved { .. } | PublishError::Load(_)) {
+                    self.library_scan.rescan();
+                }
+            }
         }
     }
 

@@ -118,6 +118,16 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
     })
 }
 
+/// Give `document` the paths a load of its save to `path` holds: relative in the file, and each
+/// bundled file where that load unpacks it. No file is read or written.
+pub(crate) fn read_back(document: &mut Document, path: &Path) -> Result<(), DocumentLoadError> {
+    if DocumentFormat::of_path(path) == Some(DocumentFormat::ZippedRon) {
+        resources::relocate(document, path);
+    }
+    SavedPaths::Relative.apply(document, path);
+    saved_paths::resolve(document, path)
+}
+
 /// `path` as memory holds a document's: absolute, its folder resolved by the file system where it
 /// goes through `..`, or a file picked in that folder would lie outside it by name. A link with no
 /// `..` stays as the person typed it.

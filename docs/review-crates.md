@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 15 batches, 212 items
+- [Part 2: Plan](#part-2-plan): 14 batches, 210 items
 
 # Part 1: Proposal
 
@@ -2016,31 +2016,11 @@ Each item whose shape differs from its target, and why.
   leaves out a definition that only a held one places: a second place of one whose inner compound
   the document holds in another form added a copy nothing placed. A clip that names a compound twice
   or under no id is no clip, where it panicked. A clip's header stays, as its form did not change.
-
-## Batch 7: Compounds and the shared library
-
-Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/shared_library`, `gui/app`, `gui/command`, `gui/frame`, `gui/pane`, `sample/sample.darkroom`; `scenarium`: `graph`, `library`.
-
-- [ ] **SCG-6: Publish reads the author's definition against the library file's older manifest and changes it.** *bug, wrong result*
-  - **Where:** crates/darkroom/src/core/shared_library/mod.rs:227-254
-  - **Defect:** `Before::of` (crates/scenarium/src/graph/load.rs:37) reads the file's manifest for every node of the set, the author's included; `seed_defaults` (load.rs:597) seeds a port that manifest lacks. With `Manifest::default()` in the second pass, a ghost it makes takes no saved name (`note_ghosts` reads `before`). `file.graphs.manifest(library)` lists every port as it is now, so nothing counts as gained and ghosts keep their names. The file's own instances of the compound get neither the names nor the defaults an Update gives them, as `put_compound` skips the interface edit.
-  - **Who meets it:** an author who cleared an input that its func gained after the library file was last saved, then publishes; every follower then gets the default back
-  - **Target:** the merge inside `publish` (DCO6), `fn merged(file: Loaded, document: &Document, id: CompoundId, library: &Library) -> Result<Document, PlacementRejection>`:
-    1. `file.document.reconcile(library, &file.manifest)`: the file's own content against its own manifest.
-    2. `file.graphs.admit_definitions(..)` with every definition of `document.graphs.placed_first(id)`; a refusal writes nothing.
-    3. for each of them in that order: when the file holds the id, `plan_interface(id, new interface, library, RefusedFate::Ghost)` and `write_interface(.., ChangeSide::After)`, as an Update does; then `put_compound` and its side.
-    4. `let manifest = file.graphs.manifest(library); file.reconcile(library, &manifest)`.
-    Test: the file is saved with F {1}; F is now {1, 2 default 9}; the author's copy has 2 cleared. The written compound equals the author's, input 2 is `Unbound`; another node of F in the file holds 9; the file's main-graph instance of a compound whose interface lost input 1 keeps its 7 there as a ghost named as the old port.
-  - **Needs:** SCG-2 (`admit_definitions`), SCG-5 (instances take new defaults)
-
-- [ ] **DCO6: Publish writes the library file as the last scan read it, so it undoes a change the scan has not seen.** *bug, data loss*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:685-725; crates/darkroom/src/core/shared_library/mod.rs:222-255; crates/darkroom/src/core/shared_library/scanner.rs; crates/darkroom/src/core/io/document/resources/mod.rs:155-175
-  - **Defect:** `published` clones `library.document(entry)`, the scan's copy, and `document::save` replaces the whole file. `LibraryScanner::watch` returns `None` on failure and the folder is then read at start alone. Also: the app marks only the published compound as synced, while the compounds it places are written over the library's too and keep a stale `synced`.
-  - **Who meets it:** two people who share a library folder on a network share, or one person whose system gives no watch, publishing after the file changed
-  - **Target:** (Declared in the proposal.)
-    `publish` loads `path`; when the fresh document lacks `id`, or its digest is not `expected`, it writes nothing and answers `Moved`. The question the header asked is then always about what the write replaces. The returned digests are of the merged document after `relocate` for a `.darkroomz` and as it is for a `.darkroom`, so nothing is read back. `App::publish` queues one `CompoundIntent::Synced` per returned pair, in one batch, and calls `rescan` on success and on `Moved`. The write passes `Replace::Unchanged` with the stamp of that load (DCO5), so a change between the read and the write answers `Moved` too.
-    Tests (TempDir): scan, then write the file with a second shared compound, publish the first: the file holds both. Change the first on disk after the scan: `Moved`, file bytes unchanged. Publish a definition reading an unpacked resource into a `.darkroomz`, scan: the entry's digest equals the returned one and the state is `InSync`. Publish C, which places D: both sides hold `synced`.
-  - **Needs:** DED6 + DCO7, SCG-6
+- **DCO6.** `publish` answers a `Published { digests, report }`, as the status bar still names each
+  bundled file the write could not carry; the digests are read off `document::read_back`, which
+  writes and reads the relative paths too, so a path the load spells another way digests alike. The
+  app lands the marks at once through `Session::apply_edits`: queued, as before, they outlived the
+  frame's drain and the next frame's assert stopped a debug build.
 
 ## Batch 8: Runs, events and the cache
 

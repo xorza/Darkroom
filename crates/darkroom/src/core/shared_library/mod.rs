@@ -29,18 +29,18 @@
 //! - **A copy tells an update from an edit of its own** by the digests of its last share
 //!   ([`SyncState`]).
 
+pub(crate) mod publish;
 pub(crate) mod scanner;
 
 use std::path::{Path, PathBuf};
 
 use common::fs;
-use scenarium::{Compound, CompoundDigest, CompoundId, Library, Manifest};
+use scenarium::{Compound, CompoundDigest, CompoundId, Manifest};
 use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::{SyncState, Synced};
+use crate::core::document::sync_state::SyncState;
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
@@ -272,44 +272,6 @@ impl SharedLibrary {
             })
             .collect()
     }
-}
-
-/// `file`, a library document, with `document`'s compound `id` and each one it places written in
-/// place of the definitions it holds under their ids, or beside them, each marked as last shared
-/// at its digest and `id` marked shared, then reconciled against `library` and `manifest`, the
-/// file's own, as what places them there may no longer fit their ports. A publish writes it
-/// whole over the file.
-pub(crate) fn published(
-    file: &Document,
-    manifest: &Manifest,
-    document: &Document,
-    id: CompoundId,
-    library: &Library,
-) -> Document {
-    let mut file = file.clone();
-    for placed in document.graphs.placed_first(id) {
-        let definition = document
-            .graphs
-            .compound(placed)
-            .expect("a placed compound is held")
-            .into();
-        let digest = document.graphs.digest(placed);
-        let side = CompoundSide {
-            through: None,
-            synced: Some(Synced {
-                library: digest,
-                local: digest,
-            }),
-            shared: placed == id || file.sides.get(&placed).is_some_and(|held| held.shared),
-            ..document.sides[&placed].clone()
-        };
-        file.graphs.put_compound(placed, definition);
-        file.sides.insert(placed, side);
-    }
-    for repair in file.reconcile(library, manifest).repairs {
-        tracing::info!(target: "darkroom::library", "publishing: {repair}");
-    }
-    file
 }
 
 #[cfg(test)]

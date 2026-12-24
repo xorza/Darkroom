@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use common::{TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundDigest, CompoundId, ConstValue, DataType, FileKindId, FileMode,
-    Func, FuncId, GhostBinding, GhostSource, GraphId, InputDecl, InputPort, Interface, Library,
-    Manifest, Node, Numbered, PlacementRejection, PortId, Ports, SavedPort, internals,
+    Func, FuncId, GhostBinding, GhostSource, GraphId, InputDecl, InputPort, InputState, Interface,
+    Library, Manifest, Node, NodeId, Numbered, PlacementRejection, PortId, Ports, SavedPort,
+    internals,
 };
 
 use crate::core::document::Document;
@@ -21,7 +23,8 @@ use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::OpenDocument;
-use crate::core::shared_library::{ScanProblem, SharedLibrary, problems_line, published, scan};
+use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
+use crate::core::shared_library::{ScanProblem, SharedLibrary, problems_line, scan};
 
 /// A document sharing `compound` under `id`, or holding it unshared.
 fn library_file(id: CompoundId, compound: Compound, shared: bool) -> Document {
@@ -132,10 +135,9 @@ fn inputs(ids: &[u32]) -> Interface {
 /// A local copy that last shared `original`, with an instance holding a constant on input 1, and
 /// a library file sharing a changed definition under the same id, input 1 gone: an update puts
 /// the library's definition in place, keeps the constant as a ghost, records the library's digest
-/// as shared, and one undo takes it all back. A publish of the local copy writes it over the
-/// file's, marked shared, and the file's own instance loses what the local interface lacks.
+/// as shared, and one undo takes it all back.
 #[test]
-fn an_update_takes_the_librarys_definition_and_a_publish_gives_ours() {
+fn an_update_takes_the_librarys_definition() {
     let dir = TempDir::new("darkroom-library-update");
     let id = CompoundId::from_u128(1);
     let original = Compound::new("Denoise", inputs(&[1, 2]));
@@ -201,42 +203,6 @@ fn an_update_takes_the_librarys_definition_and_a_publish_gives_ours() {
     updated.validate().unwrap();
     let _ = open.undo();
     assert_eq!(open.document(), &before, "one entry takes the update back");
-
-    let mut file_with_instance = shared.document(&entry).clone();
-    let theirs_instance = Node::instance(id);
-    let placed = file_with_instance.graphs.main_mut().add(theirs_instance);
-    file_with_instance
-        .main_view
-        .node_placements
-        .insert(placed, NodePlacement::default());
-    let held_port = InputPort::new(placed, PortId::new(2));
-    file_with_instance
-        .graphs
-        .main_mut()
-        .set_input_binding(held_port, Binding::Const(ConstValue::Int(9)));
-    let mut ours = before;
-    let mut changed = Compound::from(ours.graphs.compound(id).unwrap());
-    changed.decl.name = "Denoise, ours".to_string();
-    changed.decl.interface = inputs(&[1]);
-    ours.graphs.put_compound(id, changed.clone());
-    let written = published(
-        &file_with_instance,
-        shared.manifest(&entry),
-        &ours,
-        id,
-        &library,
-    );
-    assert_eq!(written.graphs.compound(id), Some(changed.as_ref()));
-    assert!(written.sides[&id].shared);
-    assert_eq!(
-        written.sides[&id].synced,
-        Some(level(ours.graphs.digest(id)))
-    );
-    assert!(
-        written.graphs.main().wiring().binding(held_port).is_none(),
-        "the file's instance loses the port our interface does not hold"
-    );
-    written.validate().unwrap();
 }
 
 /// An update whose definition holds a node of a func this build lacks: the definition is parsed
@@ -393,7 +359,7 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     let inside = GraphId::Compound(followed);
     let add = GraphIntent::add_node(
         glam::Vec2::ZERO,
-        scenarium::NodeId::unique(),
+        NodeId::unique(),
         Node::from(scenarium::Boundary::Inputs),
     );
     assert_eq!(
@@ -748,5 +714,249 @@ fn carry(id: CompoundId, compound: Compound, library: CompoundDigest) -> Carried
         compound,
         library: Some(library),
         locked: false,
+    }
+}
+
+fn save(document: &Document, library: &Library, path: &Path) {
+    document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap();
+}
+
+/// Publish `document`'s compound `id` over the entry `shared` lists, as the app does.
+fn publish(
+    document: &Document,
+    id: CompoundId,
+    shared: &SharedLibrary,
+    library: &Library,
+) -> Result<Published, PublishError> {
+    let entry = shared.entry(id).unwrap();
+    publish::publish(
+        Publish {
+            path: shared.path(entry),
+            expected: entry.digest,
+            document,
+            id,
+        },
+        library,
+    )
+}
+
+/// An instance of `id` in the main graph, laid out.
+fn add_instance(document: &mut Document, id: CompoundId) -> NodeId {
+    let node = document.graphs.main_mut().add(Node::instance(id));
+    document
+        .main_view
+        .node_placements
+        .insert(node, NodePlacement::default());
+    node
+}
+
+/// A func that gained input 2, default 9, since the library file was saved. An author's cleared
+/// input 2 is written cleared, another node of the file takes the 9, and the file's own instance
+/// keeps the 7 on the input the author's interface dropped, as a ghost under its old name.
+#[test]
+fn a_publish_writes_the_authors_definition_as_it_is() {
+    let dir = TempDir::new("darkroom-library-publish");
+    let id = CompoundId::from_u128(1);
+    let [one, two] = [1, 2].map(PortId::new);
+    let func = |ids: &[u32]| {
+        ids.iter()
+            .fold(
+                internals::stub_func(FuncId::from_u128(0xf), "gainer"),
+                |func, &id| {
+                    let input = InputDecl::optional(format!("in {id}"), DataType::Int);
+                    func.input(id, input.default(9))
+                },
+            )
+            .build()
+    };
+    let [older, newer] = [func(&[1]), func(&[1, 2])].map(|func| {
+        let mut library = Library::default();
+        library.add(func.clone());
+        (func, library)
+    });
+    let mut file = library_file(id, Compound::new("Denoise", inputs(&[1])), true);
+    let beside = file.graphs.main_mut().add(Node::from(&older.0));
+    file.main_view
+        .node_placements
+        .insert(beside, NodePlacement::default());
+    let instance = add_instance(&mut file, id);
+    let seven = Binding::Const(ConstValue::Int(7));
+    file.graphs
+        .main_mut()
+        .set_input_binding(InputPort::new(instance, one), seven);
+    save(&file, &older.1, &dir.join("lib.darkroom"));
+    let shared = scan(dir.path());
+
+    let mut mine = Compound::new("Denoise, mine", inputs(&[2]));
+    let cleared = InputPort::new(mine.graph.add(Node::from(&newer.0)), two);
+    let document = library_file(id, mine.clone(), false);
+    publish(&document, id, &shared, &newer.1).unwrap();
+
+    let written = document::load(&dir.join("lib.darkroom")).unwrap().document;
+    assert_eq!(written.graphs.compound(id), Some(mine.as_ref()));
+    assert_eq!(
+        written
+            .graphs
+            .graph(GraphId::Compound(id))
+            .input_state(cleared),
+        InputState::Unbound
+    );
+    assert!(written.sides[&id].shared);
+    let main = written.graphs.main();
+    assert_eq!(
+        main.input_state(InputPort::new(beside, two)),
+        InputState::Live(Binding::Const(ConstValue::Int(9)))
+    );
+    assert_eq!(
+        main.input_state(InputPort::new(instance, one)),
+        InputState::Ghost(GhostBinding {
+            input: Some(SavedPort {
+                name: "in 1".to_owned(),
+                data_type: DataType::Int,
+            }),
+            source: GhostSource::Const(ConstValue::Int(7)),
+        })
+    );
+    written.validate().unwrap();
+    written.graphs.validate_with(&newer.1).unwrap();
+}
+
+/// What a scan has not seen survives a publish: a compound shared beside the published one since.
+/// The published one itself changed since is another question than the one asked, so nothing is
+/// written; nor is it where the file would nest past the bound.
+#[test]
+fn a_publish_merges_into_the_file_as_it_is_now() {
+    let dir = TempDir::new("darkroom-library-publish-moved");
+    let library = Library::default();
+    let path = dir.join("lib.darkroom");
+    let [id, second] = [1, 2].map(CompoundId::from_u128);
+    let named = |name: &str| Compound::new(name, Interface::default());
+    let mut file = library_file(id, named("Denoise"), true);
+    save(&file, &library, &path);
+    let shared = scan(dir.path());
+    insert_compound(&mut file, second, named("Sharpen"));
+    file.sides.get_mut(&second).unwrap().shared = true;
+    save(&file, &library, &path);
+
+    let document = library_file(id, named("Denoise, mine"), false);
+    publish(&document, id, &shared, &library).unwrap();
+    let names = || {
+        let library = scan(dir.path());
+        let mut names: Vec<String> = library
+            .entries()
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(names(), ["Denoise, mine", "Sharpen"]);
+
+    let before = fs::read(&path).unwrap();
+    let error = publish(&document, id, &shared, &library).unwrap_err();
+    assert!(
+        matches!(&error, PublishError::Moved { path: moved } if *moved == path),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    // The file's main graph places 1 as the last of 8 levels; the author's 1 places 3 in it.
+    let mut deep = library_file(id, named("last"), true);
+    let mut inner = id;
+    for at in 11..18 {
+        let mut outer = named("level");
+        outer.graph.add(Node::instance(inner));
+        inner = CompoundId::from_u128(at);
+        insert_compound(&mut deep, inner, outer);
+    }
+    add_instance(&mut deep, inner);
+    save(&deep, &library, &path);
+    let before = fs::read(&path).unwrap();
+    let third = CompoundId::from_u128(3);
+    let mut document = library_file(third, named("deeper"), false);
+    let mut placing = named("last");
+    placing.graph.add(Node::instance(third));
+    insert_compound(&mut document, id, placing);
+    let error = publish(&document, id, &scan(dir.path()), &library).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            PublishError::Placement(PlacementRejection::TooDeep {
+                graph: GraphId::Main,
+                levels: 9
+            })
+        ),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+/// The digest a publish answers for each compound it wrote is the one the next scan reads, so the
+/// author's copies are in sync: of a compound that reads a file bundled in the author's archive,
+/// which unpacks beside the library's, and of the one that places it. A plain file names both
+/// paths as they are.
+#[test]
+fn a_published_copy_is_in_sync_with_the_next_scan() {
+    let dir = TempDir::new("darkroom-library-publish-digest");
+    let folder = dir.join("library");
+    fs::create_dir(&folder).unwrap();
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let reader = path_func(FileMode::Open);
+    let mut library = Library::default();
+    library.add(reader.clone());
+    let picked = dir.join("model.onnx");
+    fs::write(&picked, b"model").unwrap();
+    let picked = picked.to_str().unwrap().to_owned();
+
+    let mut reads = Compound::new("Reads", Interface::default());
+    let file = InputPort::new(reads.graph.add(Node::from(&reader)), PortId::new(1));
+    reads
+        .graph
+        .set_input_binding(file, Binding::Const(ConstValue::FsPath(picked.clone())));
+    let mut places = Compound::new("Places", Interface::default());
+    places.graph.add(Node::instance(inner));
+    let mut document = library_file(inner, reads, false);
+    insert_compound(&mut document, outer, places);
+    let archive = dir.join("project.darkroomz");
+    document::save_bundling(
+        &document,
+        &document.graphs.manifest(&library),
+        &archive,
+        &BTreeSet::from([picked]),
+        &JobProgress::default(),
+    )
+    .unwrap();
+    let document = OpenDocument::load(archive, &library).unwrap().open;
+    let document = document.document();
+
+    for name in ["lib.darkroomz", "lib.darkroom"] {
+        let path = folder.join(name);
+        let old = library_file(outer, Compound::new("Old", Interface::default()), true);
+        save(&old, &library, &path);
+        let Published { digests, report } =
+            publish(document, outer, &scan(&folder), &library).unwrap();
+        assert_eq!(report.missing, []);
+
+        let scanned = scan(&folder);
+        assert!(scanned.problems().is_empty(), "{:?}", scanned.problems());
+        let written = scanned.document(scanned.entry(outer).unwrap());
+        assert_eq!(
+            digests,
+            [outer, inner]
+                .map(|id| (id, written.graphs.digest(id)))
+                .into(),
+            "{name}"
+        );
+        for (id, library) in digests {
+            assert_eq!(written.sides[&id].synced, Some(level(library)), "{name}");
+            assert_eq!(written.sides[&id].shared, id == outer);
+            let mut marked = document.clone();
+            CompoundIntent::Synced { id, library }
+                .commit(&mut marked, &Library::default(), &mut Vec::new())
+                .unwrap();
+            let state = SyncState::of(marked.sides[&id].synced, marked.graphs.digest(id), library);
+            assert_eq!(state, SyncState::InSync);
+        }
+        fs::remove_file(&path).unwrap();
     }
 }

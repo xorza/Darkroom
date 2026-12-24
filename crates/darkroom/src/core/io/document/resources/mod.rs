@@ -119,16 +119,27 @@ pub(crate) fn unpack(
         .iter()
         .filter_map(|name| unpack_entry(zip, &root, name).err())
         .collect();
-    document.map_paths(|value| {
-        let place = ResourceName::parse(value)?.unpacked_in(&root);
-        Some(
-            place
-                .into_os_string()
-                .into_string()
-                .expect("a Unicode folder joined with a Unicode name"),
-        )
-    });
+    document.map_paths(|value| Some(place(&ResourceName::parse(value)?, &root)));
     refused
+}
+
+/// Put each unpacked path of `document`, in any archive's resources folder, where a load of
+/// `archive` unpacks it. The bytes do not move.
+pub(crate) fn relocate(document: &mut Document, archive: &Path) {
+    let root = folder(archive);
+    // As in `unpack`: such a folder holds nothing a document in memory can name.
+    if root.to_str().is_none() {
+        return;
+    }
+    document.map_paths(|value| Some(place(&ResourceName::of_unpacked(Path::new(value))?, &root)));
+}
+
+/// The path of `name` unpacked in `root`, a Unicode one.
+fn place(name: &ResourceName, root: &Path) -> String {
+    name.unpacked_in(root)
+        .into_os_string()
+        .into_string()
+        .expect("a Unicode folder joined with a Unicode name")
 }
 
 /// Unpack the entry `name` of `zip` into `root`, or find it there unpacked.

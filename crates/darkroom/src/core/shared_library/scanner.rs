@@ -86,6 +86,13 @@ impl LibraryScanner {
         });
     }
 
+    /// Ask for a scan at the next poll, as the watch does; with no folder followed there is none.
+    pub(crate) fn rescan(&self) {
+        if let Some(followed) = &self.followed {
+            followed.changed.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Take a finished scan in and start the one the folder's changes asked for. Once a frame;
     /// `true` when the library changed.
     pub(crate) fn poll(&mut self) -> bool {
