@@ -20,27 +20,37 @@ use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
-use crate::core::shared_library::{LibraryEntry, publish};
+use crate::core::shared_library::{LibraryEntry, Listing, publish};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::node_ui::header::read_only_icon;
-use crate::gui::pane::graph_ui::pane_header::PaneHeader;
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 
-/// A compound's standing against the library: a digest walks the whole definition, so it is not
-/// worked out each frame.
+/// What a compound pane keeps of the library across frames.
+#[derive(Debug, Default)]
+pub(super) struct LibraryActions {
+    standing: Option<Standing>,
+    publish_ask: Option<PublishAsk>,
+}
+
+/// The compound's standing against the one definition the library lists: a digest walks the whole
+/// definition, so it is not worked out each frame.
 #[derive(Debug)]
-pub(super) struct SyncCache {
-    compound: CompoundId,
+struct Standing {
     at: ReadAt,
-    state: Option<SyncState>,
-    /// The compounds whose changes in the library a publish overwrites
-    /// ([`publish::overwritten`]), while one waits on its confirmation.
-    publish_asked: Option<Vec<String>>,
+    state: SyncState,
+}
+
+/// A publish that waits on its confirmation. It holds while the definitions it was asked of stand.
+#[derive(Debug)]
+struct PublishAsk {
+    at: ReadAt,
+    /// The compounds whose changes in the library it overwrites ([`publish::overwritten`]).
+    overwritten: Vec<String>,
 }
 
 /// Names in one run of words, the first two and how many more.
@@ -57,44 +67,37 @@ impl fmt::Display for Names<'_> {
     }
 }
 
-impl PaneHeader {
-    /// Where `compound` of the pane's document stands against the library, reusing the last
-    /// answer while neither changed; `None` when the library lists no one entry under its id.
-    pub(super) fn sync(
-        &mut self,
-        graph_ctx: GraphCtx<'_>,
-        compound: CompoundId,
-    ) -> Option<SyncState> {
+/// What the library has under `compound`, as the pane's document meets it.
+pub(super) fn listing(graph_ctx: GraphCtx<'_>, compound: CompoundId) -> Listing<'_> {
+    let open = graph_ctx.open().canonical_path();
+    graph_ctx.shared().listing(compound, open)
+}
+
+impl LibraryActions {
+    /// Where the pane's compound stands against `entry`, the one the library lists under its id,
+    /// reusing the last answer while neither side changed.
+    pub(super) fn state(&mut self, graph_ctx: GraphCtx<'_>, entry: &LibraryEntry) -> SyncState {
         let at = graph_ctx.read_at();
-        if let Some(cache) = &self.sync
-            && (cache.compound, cache.at) == (compound, at)
+        if let Some(standing) = &self.standing
+            && standing.at == at
         {
-            return cache.state;
+            return standing.state;
         }
-        let document = graph_ctx.document();
-        let shared = graph_ctx.shared();
-        let state = shared
-            .entry(compound)
-            .map(|entry| SyncState::of(document, compound, &shared.document(entry).graphs));
-        self.sync = Some(SyncCache {
-            compound,
-            at,
-            state,
-            publish_asked: None,
-        });
+        let theirs = &graph_ctx.shared().document(entry).graphs;
+        let state = SyncState::of(graph_ctx.document(), entry.id, theirs);
+        self.standing = Some(Standing { at, state });
         state
     }
 
     /// A compound pane's actions, standing against the library: Make Unique once another
     /// instance places it; Update, then Publish, which asks before it writes, while it differs from the
     /// library and follows it not; following the library; and the lock.
-    pub(super) fn compound_actions(
+    pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         stage: &mut Stage<'_, GraphCtx<'_>>,
         compound: CompoundId,
     ) {
-        let sync = self.sync(stage.ctx, compound);
         let graph_ctx = stage.ctx;
         let theme = graph_ctx.theme();
         let document = graph_ctx.document();
@@ -116,28 +119,32 @@ impl PaneHeader {
             stage.out.push_enter(unique.copy, Some(through));
         }
         let side = &document.sides[&compound];
-        let entry = shared.entry(compound);
-        match (side.follows, sync, entry) {
-            (false, Some(state), Some(entry)) if state != SyncState::InSync => {
-                if Chip::new(
-                    library_wid(compound, "update"),
-                    "Update \u{2014} put the library's definition in place of this one",
-                )
-                .show_icon(ui, theme, Icon::Update)
-                {
-                    let mut plan = Plan::default();
-                    plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
-                    stage.out.push_plan(graph_ctx.graph(), plan);
-                }
-                if state != SyncState::UpdateAvailable {
-                    self.publish(ui, stage, entry);
-                }
-            }
-            _ => {}
-        }
+        let listed = match listing(graph_ctx, compound) {
+            Listing::One(entry) => Some((entry, self.state(graph_ctx, entry))),
+            Listing::Absent | Listing::OpenFile | Listing::Several | Listing::Outdated => None,
+        };
         let follows = side.follows;
-        let can_follow = matches!(sync, Some(SyncState::InSync | SyncState::UpdateAvailable));
-        if follows || can_follow {
+        if !follows
+            && let Some((entry, state)) = listed
+            && state != SyncState::InSync
+        {
+            if Chip::new(
+                library_wid(compound, "update"),
+                "Update \u{2014} put the library's definition in place of this one",
+            )
+            .show_icon(ui, theme, Icon::Update)
+            {
+                let mut plan = Plan::default();
+                plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
+                stage.out.push_plan(graph_ctx.graph(), plan);
+            }
+            if state != SyncState::UpdateAvailable {
+                self.publish(ui, stage, entry);
+            }
+        }
+        let followable = listed
+            .filter(|&(_, state)| matches!(state, SyncState::InSync | SyncState::UpdateAvailable));
+        if follows || followable.is_some() {
             let tooltip = if follows {
                 "Follows the library \u{2014} click to make this copy local and edit it"
             } else {
@@ -150,8 +157,8 @@ impl PaneHeader {
                 // A copy that starts to follow comes to the library's definition with it, as one
                 // edit: the next scan alone would bring it there, and none may come.
                 let mut plan = Plan::default();
-                if !follows && let Some(entry) = entry {
-                    plan.compound(if sync == Some(SyncState::UpdateAvailable) {
+                if !follows && let Some((entry, state)) = followable {
+                    plan.compound(if state == SyncState::UpdateAvailable {
                         CompoundIntent::Update(Box::new(shared.update(entry)))
                     } else {
                         // Level by equality alone, as a copy pasted from another document, it would
@@ -191,25 +198,24 @@ impl PaneHeader {
     fn publish(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, entry: &LibraryEntry) {
         let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
         let compound = entry.id;
-        let publish_asked = &mut self
-            .sync
-            .as_mut()
-            .expect("the standing was read this frame")
-            .publish_asked;
-        let theme = graph_ctx.theme();
+        let (theme, at) = (graph_ctx.theme(), graph_ctx.read_at());
+        self.publish_ask.take_if(|ask| ask.at != at);
         if Chip::new(
             library_wid(compound, "publish"),
             "Publish \u{2014} write this definition into the library file",
         )
-        .selected(publish_asked.is_some())
+        .selected(self.publish_ask.is_some())
         .show_icon(ui, theme, Icon::Publish)
         {
-            *publish_asked = publish_asked.is_none().then(|| {
+            self.publish_ask = self.publish_ask.is_none().then(|| {
                 let scanned = graph_ctx.shared().document(entry);
-                publish::overwritten(graph_ctx.document(), compound, scanned)
+                PublishAsk {
+                    at,
+                    overwritten: publish::overwritten(graph_ctx.document(), compound, scanned),
+                }
             });
         }
-        let Some(overwritten) = publish_asked else {
+        let Some(PublishAsk { overwritten, .. }) = &self.publish_ask else {
             return;
         };
         let path = graph_ctx.shared().path(entry);
@@ -233,14 +239,14 @@ impl PaneHeader {
             Icon::Check,
         ) {
             out.push_app(AppCommand::Publish { compound });
-            *publish_asked = None;
+            self.publish_ask = None;
         }
         if Chip::new(library_wid(compound, "publish_no"), "Cancel").show_icon(
             ui,
             theme,
             Icon::Cross,
         ) {
-            *publish_asked = None;
+            self.publish_ask = None;
         }
     }
 }

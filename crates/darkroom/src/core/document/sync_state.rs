@@ -6,19 +6,20 @@
 //!   neither form passes for an edit. Refused: one digest for both, by which a copy nobody edited
 //!   reads changed here and stops following; version numbers, which order two copies and say
 //!   nothing of a third made beside them.
-//! - **Each half holds the definition's own digest beside the whole one** ([`DefinitionDigest`]),
-//!   and a copy stands where its own definition and each compound it places stand ([`SyncState::of`]):
-//!   one that moved only by a compound since shared on its own did not change. Refused: the whole
-//!   digests alone, by which a publish or an update of a placed compound leaves each copy around it
-//!   reading changed here, and a follower among them stops following; recording a new share on every
-//!   copy around a compound that shares, which each way to share must remember to do, and which
-//!   passes an edit of the outer copy for shared.
+//! - **Each half holds the own digest of the definition and of each one it places**
+//!   ([`DefinitionDigest`]), and a copy changed where one under it is as no share under it recorded
+//!   ([`SyncState::of`]): one that moved only by a compound since shared on its own did not change.
+//!   A share stands on its own, and asks nothing of the shares of the compounds it places, which
+//!   may have none. Refused: the whole digests alone, by which a publish or an update of a placed
+//!   compound leaves each copy around it reading changed here, and a follower among them stops
+//!   following; recording a new share on every copy around a compound that shares, which each way
+//!   to share must remember to do, and which passes an edit of the outer copy for shared.
 //! - **A change of form that is no edit settles the copy**: a load, a save and a reconcile rewrite
 //!   paths, defaults and ghosts, and each takes what was untouched before it for untouched after
 //!   it ([`Document::settle`](crate::core::document::Document::settle)). So a file holds the digest
 //!   of the form it writes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use scenarium::{CompoundDigest, CompoundId, GraphSet};
 use serde::{Deserialize, Serialize};
@@ -26,13 +27,14 @@ use serde::{Deserialize, Serialize};
 use crate::core::document::Document;
 
 /// What one side's definition was at a share.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DefinitionDigest {
     /// Over the definition and each one it places.
     pub(crate) whole: CompoundDigest,
-    /// Over the definition alone ([`GraphSet::own_digest`]).
-    pub(crate) own: CompoundDigest,
+    /// Over the definition alone ([`GraphSet::own_digest`]), and so over each one it places, however
+    /// deep, by the id this side holds it under.
+    pub(crate) own: BTreeMap<CompoundId, CompoundDigest>,
 }
 
 impl DefinitionDigest {
@@ -40,26 +42,39 @@ impl DefinitionDigest {
     pub(crate) fn of(graphs: &GraphSet, id: CompoundId) -> Self {
         Self {
             whole: graphs.digest(id),
-            own: graphs.own_digest(id),
+            own: graphs
+                .placed_first(id)
+                .into_iter()
+                .map(|placed| (placed, graphs.own_digest(placed)))
+                .collect(),
         }
     }
 }
 
 /// The last share of a copy with the library, by a place, an update, a follow or a publish: each
 /// side's digest then.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Synced {
     pub(crate) library: DefinitionDigest,
     pub(crate) local: DefinitionDigest,
 }
 
-/// The compounds whose digest, whole and own each, is as at their last share: what a change of form
-/// that is no edit settles ([`Document::settle`]).
+/// The digests that are as at the last share that holds them: what a change of form that is no edit
+/// settles ([`Document::settle`]).
 #[derive(Debug, Default)]
 pub(crate) struct UntouchedDigests {
+    /// The compounds whose whole digest is.
     pub(crate) whole: Vec<CompoundId>,
-    pub(crate) own: Vec<CompoundId>,
+    pub(crate) own: Vec<OwnUntouched>,
+}
+
+/// The own digest of `definition` as the last share of `holder`, itself or a compound around it,
+/// holds it.
+#[derive(Debug)]
+pub(crate) struct OwnUntouched {
+    pub(crate) holder: CompoundId,
+    pub(crate) definition: CompoundId,
 }
 
 /// Where a copy of a library compound stands against the library. A two-way comparison cannot tell
@@ -83,39 +98,27 @@ impl SyncState {
             library.compound(id).is_some(),
             "a copy stands against a definition the library holds"
         );
-        let theirs: HashMap<CompoundId, CompoundDigest> = library.digests(id).into_iter().collect();
-        let mut known = HashMap::new();
-        for (placed, local) in document.graphs.digests(id) {
-            // One the library's definition does not place may still be in its file.
-            let theirs = theirs.get(&placed).copied().or_else(|| {
-                let held = library.compound(placed).is_some();
-                held.then(|| library.digest(placed))
-            });
-            let state = if theirs == Some(local) {
-                Self::InSync
-            } else if let Some(synced) = document.sides[&placed].synced {
-                Self::new(
-                    local != synced.local.whole
-                        && edited(&document.graphs, placed, synced.local.own, |inner| {
-                            known
-                                .get(&inner)
-                                .is_none_or(|state: &Self| state.changed_here())
-                        }),
-                    theirs.is_some_and(|theirs| theirs != synced.library.whole)
-                        && edited(library, placed, synced.library.own, |inner| {
-                            // One this copy does not place is held here under another id, if at
-                            // all, so what it last shared is not known.
-                            !places(&document.graphs, placed, inner)
-                                || known.get(&inner).is_none_or(|state| state.changed_there())
-                        }),
-                )
-            } else {
-                // A definition the library lacks did not change there.
-                Self::new(true, theirs.is_some())
-            };
-            known.insert(placed, state);
+        let (ours, theirs) = (Side::of(&document.graphs, id), Side::of(library, id));
+        if ours.whole() == theirs.whole() {
+            return Self::InSync;
         }
-        known[&id]
+        let Some(synced) = &document.sides[&id].synced else {
+            return Self::ChangedInBoth;
+        };
+        let shares = || {
+            let placed = ours.digests.keys();
+            placed.filter_map(|placed| document.sides[placed].synced.as_ref())
+        };
+        Self::new(
+            ours.whole() != synced.local.whole
+                && ours.changed(&theirs, |id, own| {
+                    shares().any(|share| share.local.own.get(&id) == Some(&own))
+                }),
+            theirs.whole() != synced.library.whole
+                && theirs.changed(&ours, |id, own| {
+                    shares().any(|share| share.library.own.get(&id) == Some(&own))
+                }),
+        )
     }
 
     const fn new(here: bool, there: bool) -> Self {
@@ -125,10 +128,6 @@ impl SyncState {
             (true, false) => Self::ChangedHere,
             (true, true) => Self::ChangedInBoth,
         }
-    }
-
-    const fn changed_here(self) -> bool {
-        matches!(self, Self::ChangedHere | Self::ChangedInBoth)
     }
 
     pub(crate) const fn changed_there(self) -> bool {
@@ -146,25 +145,46 @@ impl SyncState {
     }
 }
 
-/// Whether compound `id` of `graphs` is another definition than the one of own digest `own`, or places
-/// one that `changed`.
-fn edited(
-    graphs: &GraphSet,
+/// A definition on one side of a comparison, and each one it places.
+struct Side<'a> {
+    graphs: &'a GraphSet,
     id: CompoundId,
-    own: CompoundDigest,
-    changed: impl Fn(CompoundId) -> bool,
-) -> bool {
-    graphs.own_digest(id) != own || placed(graphs, id).any(changed)
+    /// The whole digest of each.
+    digests: HashMap<CompoundId, CompoundDigest>,
 }
 
-fn places(graphs: &GraphSet, id: CompoundId, inner: CompoundId) -> bool {
-    placed(graphs, id).any(|placed| placed == inner)
-}
+impl<'a> Side<'a> {
+    fn of(graphs: &'a GraphSet, id: CompoundId) -> Self {
+        Self {
+            graphs,
+            id,
+            digests: graphs.digests(id).into_iter().collect(),
+        }
+    }
 
-/// The compounds the instances of compound `id`, which `graphs` holds, place.
-fn placed(graphs: &GraphSet, id: CompoundId) -> impl Iterator<Item = CompoundId> {
-    let compound = graphs.compound(id).expect("the caller found it");
-    compound.graph.placed().map(|(_, placed)| placed)
+    fn whole(&self) -> CompoundDigest {
+        self.digests[&self.id]
+    }
+
+    /// Whether one of these definitions is another than each share `recorded`, by its own digest.
+    /// One `other` holds too, under whatever id, did not change, nor did what it places.
+    fn changed(&self, other: &Self, recorded: impl Fn(CompoundId, CompoundDigest) -> bool) -> bool {
+        let level: HashSet<CompoundDigest> = other.digests.values().copied().collect();
+        let mut seen = HashSet::from([self.id]);
+        let mut left = vec![self.id];
+        while let Some(id) = left.pop() {
+            if level.contains(&self.digests[&id]) {
+                continue;
+            }
+            if !recorded(id, self.graphs.own_digest(id)) {
+                return true;
+            }
+            let compound = self.graphs.compound(id).expect("a digested compound");
+            let placed = compound.graph.placed().map(|(_, placed)| placed);
+            left.extend(placed.filter(|&placed| seen.insert(placed)));
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -266,11 +286,32 @@ mod tests {
         // The names here of the outer and the inner copy, the inner one's last share, and the names
         // in the library.
         let cases = [
-            ("ours", "a", base, "theirs", "a", SyncState::InSync),
-            ("ours", "b", base, "theirs", "a", SyncState::ChangedHere),
-            ("ours", "a", base, "theirs", "b", SyncState::UpdateAvailable),
-            ("ours", "b", base, "theirs", "c", SyncState::ChangedInBoth),
-            ("ours", "b", base, "theirs", "b", SyncState::InSync),
+            ("ours", "a", base.clone(), "theirs", "a", SyncState::InSync),
+            (
+                "ours",
+                "b",
+                base.clone(),
+                "theirs",
+                "a",
+                SyncState::ChangedHere,
+            ),
+            (
+                "ours",
+                "a",
+                base.clone(),
+                "theirs",
+                "b",
+                SyncState::UpdateAvailable,
+            ),
+            (
+                "ours",
+                "b",
+                base.clone(),
+                "theirs",
+                "c",
+                SyncState::ChangedInBoth,
+            ),
+            ("ours", "b", base.clone(), "theirs", "b", SyncState::InSync),
             (
                 "ours",
                 "b",
@@ -326,8 +367,8 @@ mod tests {
             let mut document = Document::default();
             insert_compound(&mut document, INNER, leaf(inner));
             insert_compound(&mut document, OUTER, placing(outer, INNER));
-            document.sides.get_mut(&INNER).unwrap().synced = inner_synced;
-            document.sides.get_mut(&OUTER).unwrap().synced = outer_synced;
+            document.sides.get_mut(&INNER).unwrap().synced = inner_synced.clone();
+            document.sides.get_mut(&OUTER).unwrap().synced = outer_synced.clone();
             assert_eq!(
                 SyncState::of(&document, OUTER, &nested(their_outer, their_inner)),
                 state,
@@ -350,6 +391,55 @@ mod tests {
         for (their_inner, state) in [("a", SyncState::InSync), ("b", SyncState::UpdateAvailable)] {
             let library = nested("theirs", their_inner);
             assert_eq!(SyncState::of(&document, OUTER, &library), state);
+        }
+    }
+
+    /// A share stands on its own: Outer's names each definition it places, so once Beside is published
+    /// alone, a change to Inner reads as made on its side alone, though Inner has no share, as a pasted
+    /// compound that starts to follow leaves it. So it does where the document holds Inner under an id
+    /// of its own.
+    #[test]
+    fn a_placed_compound_with_no_share_reads_against_the_outer_ones() {
+        let both = |name: &str, inner: CompoundId| {
+            let mut outer = placing(name, inner);
+            outer
+                .graph
+                .insert(NodeId::from_u128(10), Node::instance(BESIDE));
+            outer
+        };
+        let library = |inner: &str, beside: &str| {
+            set(&[
+                (INNER, &leaf(inner)),
+                (BESIDE, &leaf(beside)),
+                (OUTER, &both("outer", INNER)),
+            ])
+        };
+        for inner_id in [INNER, CompoundId::from_u128(4)] {
+            let mut document = Document::default();
+            insert_compound(&mut document, inner_id, leaf("inner"));
+            insert_compound(&mut document, BESIDE, leaf("beside"));
+            insert_compound(&mut document, OUTER, both("outer", inner_id));
+            document.sides.get_mut(&OUTER).unwrap().synced = Some(Synced {
+                library: DefinitionDigest::of(&library("inner", "beside"), OUTER),
+                local: DefinitionDigest::of(&document.graphs, OUTER),
+            });
+            document
+                .graphs
+                .put_compound(BESIDE, leaf("beside, published"));
+            let published = DefinitionDigest::of(&document.graphs, BESIDE);
+            document.sides.get_mut(&BESIDE).unwrap().synced = Some(Synced {
+                library: published.clone(),
+                local: published,
+            });
+            let standing = |document: &Document, inner: &str| {
+                let library = library(inner, "beside, published");
+                SyncState::of(document, OUTER, &library)
+            };
+            assert_eq!(standing(&document, "inner"), SyncState::InSync);
+            assert_eq!(standing(&document, "inner 2"), SyncState::UpdateAvailable);
+            document.graphs.put_compound(inner_id, leaf("inner, mine"));
+            assert_eq!(standing(&document, "inner"), SyncState::ChangedHere);
+            assert_eq!(standing(&document, "inner 2"), SyncState::ChangedInBoth);
         }
     }
 

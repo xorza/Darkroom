@@ -476,8 +476,7 @@ impl ProjectFiles {
 
 /// Whether `path` is in `folder`, by whatever name it is reached.
 fn holds(folder: &Path, path: &Path) -> bool {
-    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    real(path).starts_with(real(folder))
+    fs::resolved(path).starts_with(fs::resolved(folder))
 }
 
 /// Remove the folder of a copy no document is open from. One that stays goes with the session

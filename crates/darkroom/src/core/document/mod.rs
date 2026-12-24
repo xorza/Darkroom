@@ -88,7 +88,7 @@ use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::path_holder::PathHolder;
 use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
-use crate::core::document::sync_state::{DefinitionDigest, UntouchedDigests};
+use crate::core::document::sync_state::{DefinitionDigest, OwnUntouched, UntouchedDigests};
 use crate::core::document::tab_ref::{TabHome, TabRef};
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
@@ -667,19 +667,26 @@ impl Document {
     pub(crate) fn untouched(&self) -> UntouchedDigests {
         let mut untouched = UntouchedDigests::default();
         for (&id, side) in &self.sides {
-            let Some(synced) = side.synced else {
+            let Some(synced) = &side.synced else {
                 continue;
             };
             if self.graphs.compound(id).is_none() {
                 continue;
             }
-            let now = DefinitionDigest::of(&self.graphs, id);
-            if now.whole == synced.local.whole {
+            if self.graphs.digest(id) == synced.local.whole {
                 untouched.whole.push(id);
             }
-            if now.own == synced.local.own {
-                untouched.own.push(id);
-            }
+            let shared = synced.local.own.iter();
+            let own = shared.filter(|&(&definition, &digest)| {
+                self.graphs.compound(definition).is_some()
+                    && self.graphs.own_digest(definition) == digest
+            });
+            untouched
+                .own
+                .extend(own.map(|(&definition, _)| OwnUntouched {
+                    holder: id,
+                    definition,
+                }));
         }
         untouched
     }
@@ -690,9 +697,9 @@ impl Document {
             let whole = self.graphs.digest(id);
             self.last_local(id).whole = whole;
         }
-        for &id in &untouched.own {
-            let own = self.graphs.own_digest(id);
-            self.last_local(id).own = own;
+        for &OwnUntouched { holder, definition } in &untouched.own {
+            let own = self.graphs.own_digest(definition);
+            self.last_local(holder).own.insert(definition, own);
         }
     }
 

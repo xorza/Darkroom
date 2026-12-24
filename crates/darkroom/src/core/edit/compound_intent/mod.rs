@@ -7,6 +7,12 @@
 //!   of the same asset will get the same changes" ([editing
 //!   assets](https://www.sidefx.com/docs/houdini/assets/edit.html)). Refused: a draft with Apply, a
 //!   mode to enter and leave.
+//! - **An update takes out the inner copies it leaves unused**, in its own undo entry, where nobody
+//!   edited, marked or opened them: an update brought them, and one undo brings them back. As Blender
+//!   leaves data with no user out of a save
+//!   ([#61209](https://projects.blender.org/blender/blender/issues/61209)). Refused: keeping them,
+//!   one more for each change of the library; taking out each unused compound, as a person deletes
+//!   an instance and means to place it again.
 //! - **An edit of the set of graphs is a request of its own**, committed into the same history
 //!   entry as the graph edits of its batch, so a collapse is one undo. Refused: a graph intent on
 //!   the main graph that writes other graphs, which hides what it touches.
@@ -21,6 +27,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::document::sync_state::{DefinitionDigest, Synced};
+use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::step::change::Change;
@@ -62,7 +69,8 @@ pub(crate) enum CompoundIntent {
         shared: bool,
     },
     /// Put the library's definition in place of the copy under its id, keeping each instance's
-    /// bindings that the library's interface holds. Boxed: whole definitions.
+    /// bindings that the library's interface holds, and take out the untouched copies of what the
+    /// last one placed that nothing uses now. Boxed: whole definitions.
     Update(Box<Update>),
     /// Record that compound `id` as it stands is a copy of the library's definition of digest
     /// `library`, as a publish and a follow do.
@@ -226,6 +234,9 @@ impl CompoundIntent {
                     .map(|new| (new.id, &new.compound.graph))
                     .collect();
                 definitions.insert(id, &compound.graph);
+                let last = document.sides[&id].synced.clone();
+                let mut last_placed = document.graphs.placed_first(id);
+                last_placed.pop();
                 document
                     .graphs
                     .admit_definitions(definitions)
@@ -261,14 +272,42 @@ impl CompoundIntent {
                     },
                 };
                 UndoStep::Definition(Box::new(definition_step)).land(document, steps);
-                let Some(copied) = definition.library else {
-                    return Ok(());
-                };
-                synced(document, id, copied)
+                if let Some(copied) = definition.library {
+                    synced(document, id, copied).land(document, steps);
+                }
+                if let Some(last) = last {
+                    remove_left(document, &last_placed, &last.local, steps);
+                }
+                return Ok(());
             }
         };
         step.land(document, steps);
         Ok(())
+    }
+}
+
+/// Take out what an update left behind: each of `placed`, the compounds the definition before it
+/// placed, those they place before them, that nothing uses and nobody touched. One edited since the
+/// `last` share, shared, following, locked or shown in a tab stays, as does one a node places.
+fn remove_left(
+    document: &mut Document,
+    placed: &[CompoundId],
+    last: &DefinitionDigest,
+    steps: &mut Vec<UndoStep>,
+) {
+    for &id in placed.iter().rev() {
+        let side = &document.sides[&id];
+        let left = !side.shared
+            && side.read_only().is_none()
+            && document.graphs.uses(id).next().is_none()
+            && last.own.get(&id) == Some(&document.graphs.own_digest(id))
+            && document
+                .layout
+                .find_tab(TabRef::Graph(GraphId::Compound(id)))
+                .is_none();
+        if left {
+            UndoStep::Compound(Box::new(SetCompound::removal(document, id))).land(document, steps);
+        }
     }
 }
 
@@ -290,7 +329,7 @@ fn mark(
     edit: impl FnOnce(&mut SideMarks),
 ) -> Option<UndoStep> {
     let from = document.sides.get(&id)?.marks();
-    let mut to = from;
+    let mut to = from.clone();
     edit(&mut to);
     Some(UndoStep::Side(SetSide {
         id,

@@ -920,13 +920,13 @@ fn the_sample_project_opens_clean() {
     let shared = shared_library::scan(&sample.parent().unwrap().join("library"));
     let mut shares = 0;
     for (&id, side) in &open.document.sides {
-        if let Some(synced) = side.synced {
+        if let Some(synced) = &side.synced {
             let theirs = shared.document(shared.entry(id).unwrap());
             let held = Synced {
                 library: DefinitionDigest::of(&theirs.graphs, id),
                 local: DefinitionDigest::of(&open.document.graphs, id),
             };
-            assert_eq!(synced, held, "{id:?}");
+            assert_eq!(*synced, held, "{id:?}");
             shares += 1;
         }
     }

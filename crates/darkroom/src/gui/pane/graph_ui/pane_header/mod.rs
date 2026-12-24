@@ -30,15 +30,15 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
-use crate::gui::pane::graph_ui::pane_header::library_actions::SyncCache;
+use crate::gui::pane::graph_ui::pane_header::library_actions::LibraryActions;
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::{pill, support};
 
-/// What the header keeps across frames: its standing against the library, and a zoom drag's start.
+/// What the header keeps across frames: what it asks of the library, and a zoom drag's start.
 #[derive(Debug, Default)]
 pub(crate) struct PaneHeader {
-    sync: Option<SyncCache>,
+    library: LibraryActions,
     zoom_scrub: Option<Viewport>,
 }
 
@@ -85,7 +85,7 @@ impl PaneHeader {
                                     Text::new(MAIN).style(&bold).show(ui);
                                 }
                                 GraphId::Compound(compound) => {
-                                    self.compound_path(ui, stage, compound);
+                                    crumbs::show(ui, stage, compound, &mut self.library);
                                 }
                             });
                     });
@@ -99,7 +99,7 @@ impl PaneHeader {
                                 .id(band_wid(graph).with("actions"))
                                 .child_align(VAlign::Center);
                             pill::dress(actions, theme).show(ui, |ui| {
-                                self.compound_actions(ui, stage, compound);
+                                self.library.show(ui, stage, compound);
                             });
                         }
                         let zoom = Panel::hstack().id(zoom_pill_wid(graph));

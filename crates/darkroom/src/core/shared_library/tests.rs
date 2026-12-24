@@ -22,9 +22,9 @@ use crate::core::io::document::Replace;
 use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::OpenDocument;
+use crate::core::open_document::{OpenDocument, Overwrite};
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
-use crate::core::shared_library::{ScanProblem, SharedLibrary, problems_line, scan};
+use crate::core::shared_library::{Listing, ScanProblem, SharedLibrary, problems_line, scan};
 
 /// A document sharing `compound` under `id`, or holding it unshared.
 fn library_file(id: CompoundId, compound: Compound, shared: bool) -> Document {
@@ -88,10 +88,10 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
             (id, "Denoise, changed", "c.darkroomz".to_string()),
         ]
     );
-    assert!(
-        library.entry(id).is_none(),
-        "two digests under one id name no one entry"
-    );
+    let equal: Vec<_> = library.paths(&library.entries()[0]).collect();
+    assert_eq!(equal, [dir.join("a.darkroom"), dir.join("b.darkroom")]);
+    assert!(matches!(library.listing(id, None), Listing::Several));
+    assert!(matches!(library.listing(hidden, None), Listing::Absent));
     assert!(
         matches!(
             library.problems(),
@@ -113,7 +113,7 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
 fn level(graphs: &GraphSet, id: CompoundId) -> Synced {
     let digest = DefinitionDigest::of(graphs, id);
     Synced {
-        library: digest,
+        library: digest.clone(),
         local: digest,
     }
 }
@@ -183,11 +183,7 @@ fn an_update_takes_the_librarys_definition() {
     );
 
     let mut queue = DocumentQueue::default();
-    queue.push_compound(CompoundIntent::Update(Box::new(Update {
-        id,
-        carried: shared.carried(&entry),
-        manifest: shared.manifest(&entry).clone(),
-    })));
+    queue.push_compound(CompoundIntent::Update(Box::new(shared.update(&entry))));
     let facts = open.drain_requests(&mut queue, &library);
     assert_eq!((facts.dropped, facts.ghosted), (0, 1));
     let updated = open.document();
@@ -254,11 +250,7 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     let DocumentFixture { document, library } = fixture;
     let mut open = OpenDocument::over(document);
     let mut queue = DocumentQueue::default();
-    queue.push_compound(CompoundIntent::Update(Box::new(Update {
-        id,
-        carried: shared.carried(&entry),
-        manifest: shared.manifest(&entry).clone(),
-    })));
+    queue.push_compound(CompoundIntent::Update(Box::new(shared.update(&entry))));
     let _ = open.drain_requests(&mut queue, &library);
     let updated = open.document();
     let held = &updated.graphs.compound(id).unwrap().graph;
@@ -355,7 +347,7 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
         library,
     } = fixture;
 
-    let updates = shared.follower_updates(&document);
+    let updates = shared.follower_updates(&document, None);
     assert_eq!(
         updates.iter().map(|update| update.id).collect::<Vec<_>>(),
         [followed]
@@ -518,7 +510,7 @@ fn place(document: &mut Document, id: CompoundId, shared: &SharedLibrary, librar
 }
 
 fn follow(document: &mut Document, shared: &SharedLibrary, library: &Library) -> usize {
-    let updates = shared.follower_updates(document);
+    let updates = shared.follower_updates(document, None);
     let count = updates.len();
     for update in updates {
         CompoundIntent::Update(Box::new(update))
@@ -534,6 +526,19 @@ fn path_func(mode: FileMode) -> Func {
         .input(
             1,
             InputDecl::optional("file", DataType::File { kind, mode }),
+        )
+        .build()
+}
+
+/// A func that gains an input between versions: one of default 9 for each of `ids`.
+fn gainer(ids: &[u32]) -> Func {
+    ids.iter()
+        .fold(
+            internals::stub_func(FuncId::from_u128(0x6a1), "gainer"),
+            |func, &id| {
+                let input = InputDecl::optional(format!("in {id}"), DataType::Int);
+                func.input(id, input.default(9))
+            },
         )
         .build()
 }
@@ -587,17 +592,6 @@ fn a_follower_survives_a_save_and_an_open() {
     fs::create_dir(&folder).unwrap();
     let id = CompoundId::from_u128(1);
     let reader = path_func(FileMode::Open);
-    let gainer = |ids: &[u32]| {
-        ids.iter()
-            .fold(
-                internals::stub_func(FuncId::from_u128(0x6a1), "gainer"),
-                |func, &id| {
-                    let input = InputDecl::optional(format!("in {id}"), DataType::Int);
-                    func.input(id, input.default(9))
-                },
-            )
-            .build()
-    };
     let library = |gainer: Func| {
         let mut library = Library::default();
         library.add(reader.clone());
@@ -775,7 +769,7 @@ fn an_update_past_a_bound_is_refused_whole() {
         compound.graph.add(Node::instance(ids[8]));
         let deeper = Compound::new("level 9", Interface::default());
         let carried = vec![
-            carry(ids[8], deeper, digest),
+            carry(ids[8], deeper, digest.clone()),
             carry(ids[7], compound, digest),
         ];
         Update {
@@ -822,10 +816,9 @@ fn publish(
     let entry = shared.entry(id).unwrap();
     publish::publish(
         Publish {
-            path: shared.path(entry),
-            scanned: shared.document(entry),
+            shared,
+            entry,
             document,
-            id,
         },
         library,
     )
@@ -849,18 +842,7 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
     let dir = TempDir::new("darkroom-library-publish");
     let id = CompoundId::from_u128(1);
     let [one, two] = [1, 2].map(PortId::new);
-    let func = |ids: &[u32]| {
-        ids.iter()
-            .fold(
-                internals::stub_func(FuncId::from_u128(0xf), "gainer"),
-                |func, &id| {
-                    let input = InputDecl::optional(format!("in {id}"), DataType::Int);
-                    func.input(id, input.default(9))
-                },
-            )
-            .build()
-    };
-    let [older, newer] = [func(&[1]), func(&[1, 2])].map(|func| {
+    let [older, newer] = [gainer(&[1]), gainer(&[1, 2])].map(|func| {
         let mut library = Library::default();
         library.add(func.clone());
         (func, library)
@@ -1159,4 +1141,258 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         }
         fs::remove_file(&path).unwrap();
     }
+}
+
+fn named(name: &str) -> Compound {
+    Compound::new(name, Interface::default())
+}
+
+fn renamed(base: &Compound, name: &str) -> Compound {
+    let mut compound = base.clone();
+    compound.decl.name = name.to_owned();
+    compound
+}
+
+/// `base`, a file that shares some compounds, with `compound` beside them under `id`.
+fn beside(mut base: Document, id: CompoundId, compound: Compound, shared: bool) -> Document {
+    insert_compound(&mut base, id, compound);
+    base.sides.get_mut(&id).unwrap().shared = shared;
+    base
+}
+
+/// Record what a publish wrote as shared, as the app does.
+fn record(document: &mut Document, published: Published, library: &Library) {
+    for (id, digest) in published.digests {
+        CompoundIntent::Synced {
+            id,
+            library: digest,
+        }
+        .commit(document, library, &mut Vec::new())
+        .unwrap();
+    }
+}
+
+/// Outer and Inner are shared by a file each, and Outer's holds an Inner of its own unshared. A publish
+/// of Outer writes the author's Inner there, which is no share of it with the file that lists it: it
+/// stays changed here, so no update takes the change back. Where no file lists Inner, the write is.
+#[test]
+fn a_publish_shares_only_what_its_file_lists() {
+    let library = Library::default();
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let base_inner = named("Inner");
+    let mut base_outer = named("Outer");
+    base_outer.graph.add(Node::instance(inner));
+    for listed in [true, false] {
+        let dir = TempDir::new("darkroom-library-publish-two");
+        let first = library_file(inner, base_inner.clone(), false);
+        let first = beside(first, outer, base_outer.clone(), true);
+        save(&first, &library, &dir.join("a.darkroom"));
+        if listed {
+            let second = library_file(inner, base_inner.clone(), true);
+            save(&second, &library, &dir.join("b.darkroom"));
+        }
+        let shared = scan(dir.path());
+        let mut document = Document::default();
+        place(&mut document, outer, &shared, &library);
+        let mine = renamed(&base_inner, "Inner, mine");
+        document.graphs.put_compound(inner, mine);
+
+        let published = publish(&document, outer, &shared, &library).unwrap();
+        let written: Vec<CompoundId> = published.digests.keys().copied().collect();
+        let shares: &[CompoundId] = if listed { &[outer] } else { &[outer, inner] };
+        assert_eq!(written, shares);
+        record(&mut document, published, &library);
+        let next = scan(dir.path());
+        assert_eq!(standing(&document, outer, &next), SyncState::InSync);
+        let file = next.document(next.entry(outer).unwrap());
+        assert_eq!(
+            file.graphs.compound(inner).unwrap().decl.name,
+            "Inner, mine"
+        );
+        assert_eq!(file.sides[&inner].synced.is_some(), !listed);
+        if listed {
+            assert_eq!(standing(&document, inner, &next), SyncState::ChangedHere);
+        }
+    }
+}
+
+/// A definition two files hold alike is one entry; a publish that would part them is refused, naming
+/// both, and writes nothing, whether it is the published one or one it places.
+#[test]
+fn a_publish_that_would_part_two_equal_files_is_refused() {
+    let dir = TempDir::new("darkroom-library-publish-twice");
+    let library = Library::default();
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let base_inner = named("Inner");
+    let mut base_outer = named("Outer");
+    base_outer.graph.add(Node::instance(inner));
+    let [a, b] = ["a.darkroom", "b.darkroom"].map(|name| dir.join(name));
+    let twin = library_file(inner, base_inner.clone(), true);
+    save(&twin, &library, &b);
+    save(&beside(twin, outer, base_outer.clone(), true), &library, &a);
+    let shared = scan(dir.path());
+    let mut document = Document::default();
+    place(&mut document, outer, &shared, &library);
+    let before = [&a, &b].map(|path| fs::read(path).unwrap());
+
+    let outer_alone = {
+        let mut document = document.clone();
+        let mine = renamed(&base_outer, "Outer, mine");
+        document.graphs.put_compound(outer, mine);
+        document
+    };
+    document
+        .graphs
+        .put_compound(inner, renamed(&base_inner, "Inner, mine"));
+    for published in [inner, outer] {
+        let error = publish(&document, published, &shared, &library).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PublishError::HeldTwice { name, paths }
+                    if name == "Inner" && *paths == [a.clone(), b.clone()]
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("a.darkroom, "), "{error}");
+        assert_eq!([&a, &b].map(|path| fs::read(path).unwrap()), before);
+    }
+    // One that leaves Inner as both files hold it parts nothing.
+    publish(&outer_alone, outer, &shared, &library).unwrap();
+}
+
+/// A library file open in the editor is not compared with itself, by whatever path it was opened, and
+/// updates no follower of its own; another document is.
+#[test]
+fn an_open_library_file_is_no_copy_of_itself() {
+    let dir = TempDir::new("darkroom-library-open-file");
+    let id = CompoundId::from_u128(1);
+    let library = Library::default();
+    let mut shared = share(&dir, id, named("Denoise"), &library);
+    let folder = dir.path().file_name().unwrap();
+    let path = dir.path().join("..").join(folder).join("lib.darkroom");
+    let mut open = OpenDocument::load(path, &library).unwrap().open;
+    let resolved = open.canonical_path().unwrap().to_path_buf();
+    assert!(matches!(
+        shared.listing(id, Some(&resolved)),
+        Listing::OpenFile
+    ));
+    let other = dir.join("other.darkroom");
+    assert!(matches!(
+        shared.listing(id, Some(&other)),
+        Listing::One(entry) if entry.id == id
+    ));
+
+    // The file moves on in another window while its own copy follows.
+    let synced = level(&open.document().graphs, id);
+    let side = open.document_mut().sides.get_mut(&id).unwrap();
+    (side.follows, side.synced) = (true, Some(synced));
+    shared = share(&dir, id, named("Denoise 2"), &library);
+    let updates =
+        |open: Option<&Path>, document: &Document| shared.follower_updates(document, open).len();
+    assert_eq!(updates(Some(&resolved), open.document()), 0);
+    assert_eq!(updates(None, open.document()), 1);
+
+    // Saved elsewhere, it is a copy as any other document.
+    open.save_to(&library, &other, SavedPaths::Relative, Overwrite::Always)
+        .unwrap();
+    assert!(matches!(
+        shared.listing(id, open.canonical_path()),
+        Listing::One(_)
+    ));
+}
+
+/// Outer follows and Inner, which it places, does not, so each change to Inner in the library comes in
+/// beside the held copy, which goes once nothing places it. One the author edited stays, as does one
+/// the main graph places, one locked and one a tab shows. One undo takes an update back whole.
+#[test]
+fn an_update_takes_out_the_inner_copies_it_leaves_unused() {
+    type Keep = fn(&mut Document, CompoundId);
+
+    let library = Library::default();
+    let dir = TempDir::new("darkroom-library-update-inner");
+    let [outer, inner, deep] = [1, 2, 3].map(CompoundId::from_u128);
+    let mut base_outer = named("Outer");
+    base_outer.graph.add(Node::instance(inner));
+    let mut base_inner = named("Inner");
+    base_inner.graph.add(Node::instance(deep));
+    let base_deep = named("Deep");
+    let write = |inner_name: &str| {
+        let file = library_file(deep, base_deep.clone(), false);
+        let file = beside(file, inner, renamed(&base_inner, inner_name), false);
+        let file = beside(file, outer, base_outer.clone(), true);
+        save(&file, &library, &dir.join("lib.darkroom"));
+        scan(dir.path())
+    };
+    let names = |document: &Document| {
+        let mut names: Vec<String> = document
+            .graphs
+            .compounds()
+            .map(|(_, compound)| compound.decl.name.clone())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    let level = write("Inner");
+    let held = {
+        let mut document = Document::default();
+        place(&mut document, outer, &level, &library);
+        document.sides.get_mut(&outer).unwrap().follows = true;
+        document
+    };
+    assert_eq!(names(&held), ["Deep", "Inner", "Outer"]);
+
+    let mut document = held.clone();
+    for name in ["Inner 2", "Inner 3"] {
+        assert_eq!(follow(&mut document, &write(name), &library), 1);
+        assert_eq!(names(&document), ["Deep", name, "Outer"]);
+        document.validate().unwrap();
+    }
+
+    let next = write("Inner 2");
+    let kept: [(&str, Keep); 4] = [
+        ("placed", |document, inner| {
+            let _ = add_instance(document, inner);
+        }),
+        ("locked", |document, inner| {
+            document.sides.get_mut(&inner).unwrap().locked = true;
+        }),
+        ("shared", |document, inner| {
+            document.sides.get_mut(&inner).unwrap().shared = true;
+        }),
+        ("shown", |document, inner| document.enter(inner, None)),
+    ];
+    for (why, keep) in kept {
+        let mut document = held.clone();
+        keep(&mut document, inner);
+        assert_eq!(follow(&mut document, &next, &library), 1, "{why}");
+        assert_eq!(
+            names(&document),
+            ["Deep", "Inner", "Inner 2", "Outer"],
+            "{why}"
+        );
+    }
+
+    // An edit of Inner stops the follower, so the author asks for the update.
+    let mut document = held.clone();
+    let mine = renamed(&base_inner, "Inner, mine");
+    document.graphs.put_compound(inner, mine);
+    assert_eq!(follow(&mut document, &next, &library), 0);
+    let update = next.update(next.entry(outer).unwrap());
+    CompoundIntent::Update(Box::new(update))
+        .commit(&mut document, &library, &mut Vec::new())
+        .unwrap();
+    assert_eq!(
+        names(&document),
+        ["Deep", "Inner 2", "Inner, mine", "Outer"]
+    );
+
+    let mut open = OpenDocument::over(held.clone());
+    let mut queue = DocumentQueue::default();
+    let update = next.update(next.entry(outer).unwrap());
+    queue.push_compound(CompoundIntent::Update(Box::new(update)));
+    let _ = open.drain_requests(&mut queue, &library);
+    assert_eq!(names(open.document()), ["Deep", "Inner 2", "Outer"]);
+    let _ = open.undo();
+    assert_eq!(open.document(), &held);
 }

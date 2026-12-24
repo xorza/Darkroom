@@ -32,6 +32,9 @@ struct Followed {
     folder: PathBuf,
     /// Set by the watch when the folder changes; the next poll starts a scan.
     changed: Arc<AtomicBool>,
+    /// [`LibraryScanner::rescan`] was called and no scan has started since, so one that lands
+    /// first may hold the files as they were.
+    rescan_asked: bool,
     /// `None` until the first scan makes it, while a scan holds it, and where the system gives
     /// none: the folder is then read at start alone.
     watch: Option<FolderWatch>,
@@ -81,16 +84,28 @@ impl LibraryScanner {
         self.followed = folder.map(|folder| Followed {
             folder: folder.to_path_buf(),
             changed: Arc::new(AtomicBool::new(true)),
+            rescan_asked: false,
             watch: None,
             pending: None,
         });
     }
 
-    /// Ask for a scan at the next poll, as the watch does; with no folder followed there is none.
-    pub(crate) fn rescan(&self) {
-        if let Some(followed) = &self.followed {
+    /// Ask for a scan at the next poll, as a file of the folder is known to have changed: the library
+    /// is [outdated](SharedLibrary::outdated) until it lands. With no folder followed there is none.
+    pub(crate) fn rescan(&mut self) {
+        if let Some(followed) = &mut self.followed {
             followed.changed.store(true, Ordering::Relaxed);
+            followed.rescan_asked = true;
+            self.library.outdated = true;
+            (self.wake)();
         }
+    }
+
+    /// Whether a scan runs or the next poll starts one.
+    pub(crate) fn is_scanning(&self) -> bool {
+        self.followed.as_ref().is_some_and(|followed| {
+            followed.pending.is_some() || followed.changed.load(Ordering::Relaxed)
+        })
     }
 
     /// Take a finished scan in and start the one the folder's changes asked for. Once a frame;
@@ -104,13 +119,14 @@ impl LibraryScanner {
             match pending.try_recv() {
                 Ok(Landed { mut library, watch }) => {
                     library.generation = self.library.generation + 1;
+                    library.outdated = followed.rescan_asked;
                     self.library = library;
                     followed.watch = watch;
                     followed.pending = None;
                     landed = true;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => followed.pending = None,
+                Err(TryRecvError::Disconnected) => panic!("a library scan does not panic"),
             }
         }
         if followed.pending.is_none() && followed.changed.swap(false, Ordering::Relaxed) {
@@ -125,6 +141,7 @@ impl Followed {
     /// watch is there before the scan reads, so no change falls between them.
     fn start_scan(&mut self, wake: &Wake) -> Receiver<Landed> {
         let (post, landed) = mpsc::channel();
+        self.rescan_asked = false;
         let watch = self.watch.take();
         let (folder, changed, wake) = (
             self.folder.clone(),
@@ -156,17 +173,22 @@ fn watch_folder(folder: &Path, changed: Arc<AtomicBool>, wake: Wake) -> Option<F
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
     use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver};
     use std::time::Duration;
 
     use common::{TempDir, fs};
-    use scenarium::{Compound, CompoundId, Interface, Library};
+    use glam::Vec2;
+    use scenarium::{Compound, CompoundId, ConstValue, Interface, Library};
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
 
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::io::document;
     use crate::core::io::document::Replace;
     use crate::core::io::document::saved_paths::SavedPaths;
+    use crate::core::shared_library::Listing;
     use crate::core::shared_library::scanner::LibraryScanner;
 
     /// A scanner and what its wake sends.
@@ -232,6 +254,66 @@ mod tests {
         let generation = scanner.library().generation;
         scanner.follow(Some(&folder));
         assert_eq!(scanner.library().generation, generation);
+    }
+
+    /// A rescan outdates the library until one started after it lands: a scan under way may have
+    /// read the files as they were. It wakes the window, which polls.
+    #[test]
+    fn a_rescan_outdates_the_library_until_it_lands() {
+        let dir = TempDir::new("darkroom-scanner-rescan");
+        let id = CompoundId::from_u128(1);
+        let (mut scanner, wakes) = scanner();
+        assert!(!scanner.is_scanning());
+        scanner.rescan();
+        assert!(!scanner.is_scanning(), "no folder is followed");
+        scanner.follow(Some(dir.path()));
+        assert!(scanner.is_scanning(), "the next poll starts one");
+        assert!(!scanner.poll());
+        scanner.rescan();
+        wakes
+            .try_recv()
+            .expect("a rescan wakes, or the scan under way did");
+        let outdated = |scanner: &LibraryScanner| {
+            matches!(scanner.library().listing(id, None), Listing::Outdated)
+        };
+        assert!(outdated(&scanner));
+        poll_until(&mut scanner, &wakes, |_| true);
+        assert!(outdated(&scanner), "it was under way");
+        assert!(scanner.is_scanning());
+        poll_until(&mut scanner, &wakes, |_| true);
+        assert!(!outdated(&scanner));
+    }
+
+    /// An archive that bundles a file of another content than its name says is refused at each scan,
+    /// and what the scan stages to find out asks for no other: the folder comes to rest.
+    #[test]
+    fn a_refused_entry_does_not_scan_the_folder_for_ever() {
+        let dir = TempDir::new("darkroom-scanner-refused");
+        let folder = dir.join("library");
+        fs::create_dir(&folder).unwrap();
+        let name = format!("resources/{}/a.fits", blake3::hash(b"named").to_hex());
+        let mut fixture = DocumentFixture::default();
+        let ghost = fixture.ghost_node_at(Vec2::ZERO);
+        fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![name.clone()]));
+        let plain = dir.join("plain.darkroom");
+        document::internals::write_unchecked(&fixture.document, &plain);
+        let text = fs::read(&plain).unwrap();
+        let mut zip = ZipWriter::new(fs::create(folder.join("a.darkroomz")).unwrap());
+        for (entry, bytes) in [("document.ron", &*text), (&name, b"held")] {
+            zip.start_file(entry, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        let (mut scanner, wakes) = scanner();
+        scanner.follow(Some(&folder));
+        poll_until(&mut scanner, &wakes, |_| true);
+        assert_eq!(scanner.library().problems().len(), 1);
+        // Each wait hears what the last scan's own writes raised, if anything.
+        let mut scans = 0;
+        while wakes.recv_timeout(Duration::from_millis(200)).is_ok() {
+            scans += usize::from(scanner.poll());
+            assert!(scans < 5, "each scan asks for the next");
+        }
     }
 
     /// A scan of a folder no longer followed lands nowhere.

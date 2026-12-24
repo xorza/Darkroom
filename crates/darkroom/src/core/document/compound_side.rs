@@ -36,7 +36,7 @@ pub(crate) struct CompoundSide {
     pub(crate) locked: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SideMarks {
     pub(crate) shared: bool,
@@ -64,16 +64,16 @@ impl CompoundSide {
         }
     }
 
-    pub(crate) const fn marks(&self) -> SideMarks {
+    pub(crate) fn marks(&self) -> SideMarks {
         SideMarks {
             shared: self.shared,
-            synced: self.synced,
+            synced: self.synced.clone(),
             follows: self.follows,
             locked: self.locked,
         }
     }
 
-    pub(crate) const fn set_marks(&mut self, marks: SideMarks) {
+    pub(crate) fn set_marks(&mut self, marks: SideMarks) {
         let SideMarks {
             shared,
             synced,

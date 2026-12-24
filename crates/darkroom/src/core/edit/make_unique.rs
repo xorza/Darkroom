@@ -161,14 +161,14 @@ mod tests {
             let marks = SideMarks {
                 shared: true,
                 synced: Some(Synced {
-                    library: digest,
+                    library: digest.clone(),
                     local: digest,
                 }),
                 follows: true,
                 locked,
             };
             let side = fixture.document.sides.get_mut(&id).unwrap();
-            side.set_marks(marks);
+            side.set_marks(marks.clone());
             let node = fixture.plain_node();
             let DocumentFixture {
                 mut document,

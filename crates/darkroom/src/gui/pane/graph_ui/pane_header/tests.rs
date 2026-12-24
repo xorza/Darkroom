@@ -333,7 +333,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert_eq!(
         side.synced,
         Some(Synced {
-            library: digest,
+            library: digest.clone(),
             local: digest,
         })
     );
@@ -373,6 +373,17 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert_eq!(standing(&h), (true, true));
     assert!(h.undo());
     assert_eq!(standing(&h), (false, false), "one entry took both back");
+
+    // The library's own file, open here, is no copy: the path says so and offers nothing.
+    h.prime(2);
+    let own = "this is the library's file";
+    assert!(chip(&h, "update").is_some());
+    assert!(h.ui.widgets(Some(own)).is_empty());
+    h.session.open.set_path(dir.join("library.darkroom"));
+    h.prime(2);
+    assert!(chip(&h, "update").is_none());
+    assert!(chip(&h, "follow").is_none());
+    assert!(!h.ui.widgets(Some(own)).is_empty());
 }
 
 /// Two names read whole, and past them the rest are counted.

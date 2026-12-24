@@ -61,24 +61,10 @@ Only what the target adds or changes. A type with no declaration here stays as i
 pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
 pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
 
-// sync_state.rs
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DefinitionDigest {
-    pub(crate) whole: CompoundDigest,
-    /// The own digest of the definition and of each one it places, by the id this side holds it under.
-    pub(crate) own: BTreeMap<CompoundId, CompoundDigest>,
-}
-pub(crate) struct UntouchedDigests { whole: Vec<CompoundId>, own: Vec<OwnUntouched> }
-struct OwnUntouched { holder: CompoundId, definition: CompoundId }
-
 // wire_key.rs
 pub(crate) fn of_wiring(wiring: &Wiring) -> impl Iterator<Item = WireKey> + '_;
 pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = WireKey> + '_;
 ```
-
-- `DefinitionDigest`: a share stands on its own, and asks nothing of the shares of the compounds it
-  places. `own` always holds the definition's own id; `of(graphs, id)` is the only constructor.
 
 ### `core/edit/`, `core/clip/`, `core/open_document/`
 
@@ -96,14 +82,7 @@ pub(crate) struct EditFacts {
 
 // open_document/mod.rs
 pub(crate) const fn definition_revision(&self) -> u64;
-pub(crate) fn canonical_path(&self) -> Option<&Path>;
 pub(crate) fn from_loaded(path: PathBuf, loaded: document::Loaded, library: &Library) -> Loaded;   // batch 14
-/// The open document's file; `OpenDocument::on_disk` holds it.
-struct OpenFile {
-    at: OnDisk,                                                 // what a recovery copy holds
-    canonical: PathBuf,                                         // `at.path` with its links resolved
-}
-
 ```
 
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
@@ -115,21 +94,6 @@ struct OpenFile {
 ### `core/shared_library/`, `core/io/`
 
 ```rust
-// shared_library/mod.rs
-pub(crate) struct LibraryEntry {
-    pub(crate) id: CompoundId, pub(crate) name: String, pub(crate) digest: CompoundDigest,
-    files: Vec<usize>,                                          // each file that holds it, never empty
-}
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Listing<'a> { Absent, OpenFile, One(&'a LibraryEntry), Several }
-struct LibraryFile { path: PathBuf, canonical: PathBuf, document: Document, manifest: Manifest }
-pub(crate) fn listing(&self, id: CompoundId, open: Option<&Path>) -> Listing<'_>;   // `open` canonical
-pub(crate) fn is_shared_through(&self, id: CompoundId, path: &Path) -> bool;
-// shared_library/publish.rs
-PublishError::HeldTwice { paths: Vec<PathBuf> }
-// shared_library/scanner.rs
-pub(crate) fn is_scanning(&self) -> bool;
-
 // io/document/file_job.rs
 pub(crate) enum JobKind { Pack, Export, Open }                  // Open: batch 14
 pub(crate) enum JobResult {
@@ -152,9 +116,6 @@ pub(crate) fn merged(on_disk: &Preferences, base: &Preferences, session: &Prefer
 pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<Saved, PreferencesSaveError>;
 PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoadError) }           // beside its other cases
 ```
-
-- `Listing` splits what `entry`'s `None` stood for. Update, Publish and Follow are offered for `One`
-  alone; `OpenFile` reads "this is the library's file", `Several` "in several versions in the library".
 
 ### `core/worker_outbox/`, `core/worker_bridge/`, `crates/scenarium`
 
@@ -202,14 +163,6 @@ pub(crate) fn read_only(self) -> bool;
 pub(crate) fn float_decimals(value: f64) -> usize;
 pub(crate) struct ShownValue<'a>(pub(crate) &'a ConstValue);        // by the value's own kind
 pub(crate) struct TypeLabel<'a> { .. }                              // moved from port_row
-
-// pane/graph_ui/pane_header/library_actions.rs
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ReadAt { definitions: u64, scan: u64 }
-#[derive(Default)]
-pub(super) struct LibraryActions { standing: Option<Standing>, publish_ask: Option<PublishAsk> }
-struct Standing { at: ReadAt, state: Option<SyncState> }
-struct PublishAsk { at: ReadAt, overwritten: Vec<String> }
 
 // pane/graph_ui/gesture/
 pub(crate) struct CameraGesture { held: Option<Held> }
@@ -405,12 +358,6 @@ RuntimeHost::{run_once, run_previews, run_node, start_event_loop}
    └─ the post ends in `Fence(runs_asked)`
 RuntimeHost::{evict_cache, flush_cache} -> Result<(), NoCompiledWork>
 
-App::publish(CompoundId)
-├─ SharedLibrary::listing(id, open) -> Listing; One alone goes on, with one file
-├─ publish::publish -> Result<Published, PublishError>     [I/O]
-├─ CompoundIntent::Synced for each `is_shared_through` the file
-└─ LibraryScanner::rescan → Wake
-
 Clip::parse(&str) -> Option<Clip> → Clip::paste
 └─ Entered::parse (orders by GraphSet::placed_first) → bring_into → Fragment::remap -> Remapped → Plan::commit
 
@@ -449,21 +396,6 @@ named.
 
 - **The active graph is one an open tab shows**, and only a pane's request moves it. Refused: any
   edit, as a pack or a library update edits graphs nobody looks at.
-- **A share holds the digest of each definition under it**, so no other share has to exist for it to
-  be read. Refused: a share recorded on each placed compound, which each way to share must remember
-  and which misses a copy that came in under another id. Module doc of `sync_state`.
-- **A share is with the copy the library lists.** A compound another file lists keeps its own share
-  when a compound around it is published. Refused: recording every nested one, by which the author's
-  own change read as an update.
-- **An update takes out the inner copies it leaves unused**, in its own undo entry, where nobody
-  edited, marked or opened them: the update brought them, and one undo brings them back. Blender
-  leaves data with no user out of a save
-  ([#61209](https://projects.blender.org/blender/blender/issues/61209)). Refused: keeping
-  them, one more for each change of the library; taking out each unused compound, as a person deletes
-  an instance and means to place it again.
-- **The document that is open is not its own library.** Refused: comparing it with its last scan.
-- **A definition two files hold is not published**: the error names both. Refused: writing the first,
-  after which the library lists none; writing both, which can fail between them.
 - **A status stands until its own source clears it**, the latest on show, as each of VS Code's
   diagnostic collections is cleared alone
   ([API](https://code.visualstudio.com/api/references/vscode-api)). Refused: one slot, where an
@@ -545,45 +477,10 @@ gate and its `AGENTS.md` entry.
 Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_in.rs,compound_intent/}`,
 `app/mod.rs`, `graph_ui/pane_header/`, `sample/sample.darkroom`. After 1.8 and 7.1.
 
-- [ ] **8.1** `sync_state.rs` `SyncState::of`: the open issue of `docs/ISSUES.md`. A follower whose placed
-  compound has no share of its own reads changed here and stops following, with no word.
-  `DefinitionDigest::own` holds each definition below. A copy is changed here when its `whole` moved and
-  some definition under it, not level with the library's, has an own digest that no share under it
-  recorded; changed there by the same rule on the library's side. The two digests lose `Copy`; the sample
-  is saved again in the editor; the issue goes. Tests: the issue's case, and the same with the inner
-  under another id.
-- [ ] **8.2** `publish.rs:86`: the question names a nested compound nobody changed in that file.
-  `overwritten` reads the published compound's own share: `synced.library.own.get(&placed)`. After 8.1.
-- [ ] **8.3 [ran]** `app/mod.rs` `publish`: publishing Outer records a share on Inner, which another file
-  lists, so the author's change to Inner reads "update available" and Update reverts it.
-  `is_shared_through` keeps what the written file lists or nobody does. Test: two files; Inner stays
-  `ChangedHere`.
-- [ ] **8.4** `shared_library/mod.rs:205`, `pane_header`, `app/mod.rs` `publish`: a library file open in the
-  editor is compared with itself: "changed in the library" on each edit, and a Publish that makes the next
-  save conflict. `Listing::OpenFile`: `LibraryFile::canonical`, taken at the scan, against
-  `OpenFile::canonical`, taken at the open, the save and the restore; a path that does not resolve
-  stands as it is.
-- [ ] **8.5** `shared_library/mod.rs:171`: publishing a compound two equal files hold leaves the library
-  listing none, and followers stop in silence. `LibraryEntry::files`, `PublishError::HeldTwice`,
-  `Listing::Several`.
-- [ ] **8.6** `compound_intent/mod.rs:225`: each update of a follower leaves the last inner copy unused.
-  Its last steps take out, those placed first last, each compound the old definition placed, however
-  deep, that no node places now, whose own digest is the one the old share's `local.own` holds, that
-  is not shared, following or locked, and that no tab shows. Tests: two library changes of the inner
-  leave one inner copy; an edited one stays, as does one the main graph places; one undo brings all
-  back.
-- [ ] **8.7** `scanner.rs`, `app/mod.rs:1250`: a driver settles before a scan lands. `is_scanning` joins
-  `is_busy`, and `rescan` wakes. The header shows no standing while the rescan of its own publish runs.
-- [ ] **8.8** `scanner.rs:113`: a panic of the scan reads as an empty library. It panics here, as
-  `Recovery::land` does.
-- [ ] **8.9** `pane_header.rs:137,363`: the publish question lives in a cache and panics unless `sync` ran
-  first. `LibraryActions` with `ReadAt`; `Crumb` and its kin narrow to the folder.
 - [ ] **8.10 [unsettled]** `resources/mod.rs` `unpack_entry`: on Windows a scan that stages a bad entry below
   the watched folder may ask for the next scan, without end. First a test on the Windows lane: does a
   `WatchDepth::Folder` watch hear a file made in a subfolder? If so, a scan does not stage again an entry
-  refused under the same file stamp.
-- [ ] **8.11** `shared_library/tests.rs:180,251,584,846`: two tests build an `Update` by hand past
-  `SharedLibrary::update`, and one func is built twice.
+  refused under the same file stamp. The test is `a_refused_entry_does_not_scan_the_folder_for_ever`.
 
 ## Batch 9: the worker's word
 
@@ -820,3 +717,9 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   empty document ends at once; it answers that the run is over, as one was asked for, and not `NoRun`.
 - **7.1** a third family, `Follow`, holds the line of the followers a scan updated, which else took the place
   of the scan's own problems.
+- **8.3** the publish itself keeps to what the file lists, so the file's own copy of another file's compound
+  records no share either.
+- **8.5** `HeldTwice` names the definition too, as it is raised for each one the write changes, one the
+  published places among them.
+- **8.7** the library says it is outdated, `Listing::Outdated`, from the rescan until one started after it
+  lands, so a follower and a publish wait for it as the header does.

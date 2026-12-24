@@ -29,9 +29,9 @@ use crate::core::io::preferences::{Preferences, WindowState};
 use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::runtime_host::RuntimeHost;
-use crate::core::shared_library;
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::scanner::LibraryScanner;
+use crate::core::shared_library::{self, Listing};
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
@@ -877,19 +877,26 @@ impl App {
     /// bar and writes nothing.
     fn publish(&mut self, compound: CompoundId) {
         let library = self.library_scan.library();
-        let Some(entry) = library.entry(compound) else {
-            self.status.warn(
-                StatusFamily::Publish,
-                "the library lists no one definition under this compound".to_string(),
-            );
-            return;
+        let open = &self.session.open;
+        let listed = match library.listing(compound, open.canonical_path()) {
+            Listing::One(entry) => Ok(entry),
+            Listing::Absent => Err("the library lists no definition of this compound"),
+            Listing::OpenFile => Err("the library's file is this one, which a save writes"),
+            Listing::Several => Err("the library lists several versions of this compound"),
+            Listing::Outdated => Err("the library is being read again; publish once it has been"),
+        };
+        let entry = match listed {
+            Ok(entry) => entry,
+            Err(why) => {
+                self.status.warn(StatusFamily::Publish, why.to_string());
+                return;
+            }
         };
         let outcome = publish::publish(
             Publish {
-                path: library.path(entry),
-                scanned: library.document(entry),
-                document: self.session.open.document(),
-                id: compound,
+                shared: library,
+                entry,
+                document: open.document(),
             },
             self.runtime.library.cur(),
         );
@@ -1034,10 +1041,11 @@ impl App {
     /// Update each compound that follows the library from the library as last scanned, where the
     /// library's copy moved and this one is as it last synced, as one undo entry, and say so.
     fn follow_library(&mut self) {
+        let open = &self.session.open;
         let updates = self
             .library_scan
             .library()
-            .follower_updates(self.session.open.document());
+            .follower_updates(open.document(), open.canonical_path());
         let ids: Vec<CompoundId> = updates.iter().map(|update| update.id).collect();
         let updates: Vec<DocumentRequest> = updates
             .into_iter()
@@ -1050,16 +1058,15 @@ impl App {
         self.session
             .apply_edits(updates, self.runtime.library.cur(), &mut self.requests);
         // One the document refused is named by the edit's own line.
-        let (library, sides) = (
-            self.library_scan.library(),
-            &self.session.open.document().sides,
-        );
+        let (library, open) = (self.library_scan.library(), &self.session.open);
         let count = ids
             .iter()
             .filter(|&&id| {
-                let synced = sides.get(&id).and_then(|side| side.synced);
-                let entry = library.entry(id);
-                synced.map(|synced| synced.library.whole) == entry.map(|entry| entry.digest)
+                let Listing::One(entry) = library.listing(id, open.canonical_path()) else {
+                    return false;
+                };
+                let synced = &open.document().sides[&id].synced;
+                synced.as_ref().map(|synced| synced.library.whole) == Some(entry.digest)
             })
             .count();
         if count > 0 {
@@ -1239,7 +1246,9 @@ impl palantir::App for App {
     /// A preview converts on its thread and a job runs on its own, each of which wakes the window
     /// when its result lands.
     fn is_busy(&self) -> bool {
-        self.run_state.previews().in_flight() || self.jobs.status().is_some()
+        self.run_state.previews().in_flight()
+            || self.jobs.status().is_some()
+            || self.library_scan.is_scanning()
     }
 }
 

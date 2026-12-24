@@ -37,7 +37,7 @@ use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport};
 use crate::core::open_document::load_report::LoadReport;
 use crate::core::status_log::{StatusFamily, StatusLog};
-use common::ErrorChain;
+use common::{ErrorChain, fs};
 use scenarium::{GraphId, Library, Manifest};
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +82,7 @@ impl StepSignals {
 pub(crate) struct OpenDocument {
     document: Document,
     /// Its file, once it has one.
-    on_disk: Option<OnDisk>,
+    file: Option<OpenFile>,
     /// Whether `document` differs from its file. Set by any content-changing edit
     /// (including undo/redo replay), cleared by [`Self::save_to`]; navigation leaves it alone, see
     /// [`UndoStep::dirties_document`](crate::core::edit::step::undo_step::UndoStep::dirties_document).
@@ -119,7 +119,7 @@ impl Default for OpenDocument {
     fn default() -> Self {
         Self {
             document: Document::default(),
-            on_disk: None,
+            file: None,
             dirty: false,
             revisions: HashMap::new(),
             content_revision: 0,
@@ -143,12 +143,17 @@ impl OpenDocument {
         &self.document
     }
 
-    pub(crate) const fn on_disk(&self) -> Option<&OnDisk> {
-        self.on_disk.as_ref()
+    pub(crate) fn on_disk(&self) -> Option<&OnDisk> {
+        self.file.as_ref().map(|file| &file.at)
+    }
+
+    /// Where its file resolves to, by which a file of the library is told to be this one.
+    pub(crate) fn canonical_path(&self) -> Option<&Path> {
+        self.file.as_ref().map(|file| &*file.canonical)
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
-        self.on_disk.as_ref().map(|on_disk| on_disk.path.as_path())
+        self.on_disk().map(|on_disk| &*on_disk.path)
     }
 
     pub(crate) const fn is_dirty(&self) -> bool {
@@ -370,7 +375,7 @@ impl OpenDocument {
         };
         let open = Self {
             document,
-            on_disk: Some(OnDisk { path, stamp }),
+            file: Some(OpenFile::new(OnDisk { path, stamp })),
             dirty: !report.reconciled.repairs.is_empty(),
             ..Self::default()
         };
@@ -392,7 +397,7 @@ impl OpenDocument {
         };
         let open = Self {
             document,
-            on_disk,
+            file: on_disk.map(OpenFile::new),
             dirty: true,
             ..Self::default()
         };
@@ -486,7 +491,7 @@ impl OpenDocument {
         paths: SavedPaths,
         overwrite: Overwrite,
     ) -> Result<SaveReport, DocumentSaveError> {
-        let replace = match (overwrite, &self.on_disk) {
+        let replace = match (overwrite, self.on_disk()) {
             (
                 Overwrite::IfUnchanged,
                 Some(OnDisk {
@@ -497,10 +502,10 @@ impl OpenDocument {
             _ => Replace::Any,
         };
         let report = document::save(&self.document, library, path, paths, replace)?;
-        self.on_disk = Some(OnDisk {
+        self.file = Some(OpenFile::new(OnDisk {
             path: path.to_path_buf(),
             stamp: report.stamp,
-        });
+        }));
         self.dirty = false;
         Ok(report)
     }
@@ -516,7 +521,25 @@ pub(crate) enum EditSource {
     App,
 }
 
-/// The file of an open document: where it is, and the version this session read or wrote last.
+/// The file of an open document.
+#[derive(Debug)]
+struct OpenFile {
+    /// What a recovery copy holds.
+    at: OnDisk,
+    /// The path of `at` with its links resolved, which the library's files compare with.
+    canonical: PathBuf,
+}
+
+impl OpenFile {
+    fn new(at: OnDisk) -> Self {
+        Self {
+            canonical: fs::resolved(&at.path),
+            at,
+        }
+    }
+}
+
+/// Where the file of an open document is, and the version this session read or wrote last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OnDisk {
@@ -597,9 +620,9 @@ pub(crate) mod internals {
     use std::path::PathBuf;
 
     use crate::core::document::Document;
-    #[cfg(test)]
-    use crate::core::open_document::OnDisk;
     use crate::core::open_document::OpenDocument;
+    #[cfg(test)]
+    use crate::core::open_document::{OnDisk, OpenFile};
 
     impl OpenDocument {
         pub(crate) fn over(document: Document) -> Self {
@@ -628,7 +651,7 @@ pub(crate) mod internals {
 
         #[cfg(test)]
         pub(crate) fn set_path(&mut self, path: PathBuf) {
-            self.on_disk = Some(OnDisk { path, stamp: None });
+            self.file = Some(OpenFile::new(OnDisk { path, stamp: None }));
         }
     }
 }

@@ -21,7 +21,7 @@ impl SetSide {
             .sides
             .get_mut(&self.id)
             .expect("history replays a side change against the compound it recorded")
-            .set_marks(*self.marks.half(dir));
+            .set_marks(self.marks.half(dir).clone());
     }
 
     pub(super) fn is_noop(&self) -> bool {

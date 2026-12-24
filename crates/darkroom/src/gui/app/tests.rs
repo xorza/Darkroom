@@ -1457,7 +1457,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         let side = document.sides.get_mut(&compound).unwrap();
         side.follows = true;
         side.synced = Some(Synced {
-            library: synced,
+            library: synced.clone(),
             local: synced,
         });
         let node = document.graphs.main_mut().add(Node::instance(compound));
@@ -1521,16 +1521,20 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     mine.sides.get_mut(&compound).unwrap().follows = false;
     app.adopt_document(OpenDocument::over(mine));
     app.run_command(AppCommand::Publish { compound });
-    let listed = |app: &App| app.library_scan.library().entry(compound).unwrap().digest;
+    // `None` while the library is outdated.
+    let listed = |app: &App| {
+        let entry = app.library_scan.library().entry(compound);
+        entry.map(|entry| entry.digest)
+    };
     let deadline = Instant::now() + Duration::from_secs(5);
-    while listed(&app) == library {
+    while listed(&app).is_none_or(|digest| digest == library) {
         assert!(Instant::now() < deadline, "the scan lands");
         thread::yield_now();
         ui.ui_mut().request_repaint();
         ui.frame_app(&mut app);
     }
     let document = app.session.open.document();
-    assert_eq!(listed(&app), digest(&document.graphs));
+    assert_eq!(listed(&app), Some(digest(&document.graphs)));
     assert_eq!(
         document.sides[&compound].synced,
         Some(Synced {
@@ -1554,7 +1558,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     };
     assert_eq!(line(&app), Some(moved.to_string()));
     let deadline = Instant::now() + Duration::from_secs(5);
-    while listed(&app) == ours {
+    while listed(&app).is_none_or(|digest| Some(digest) == ours) {
         assert!(Instant::now() < deadline, "the scan lands");
         thread::yield_now();
         ui.ui_mut().request_repaint();
