@@ -48,15 +48,8 @@ pub enum DriverError {
     RunTimeout { seconds: f32 },
     #[error("no run was started since the last wait; start one in a darkroom_act, as with ctrl+r")]
     NoRun,
-    #[error("the caller no longer waits for the run")]
+    #[error("the caller no longer waits for the answer")]
     GivenUp,
-    #[error(
-        "'{chord}' is not a key chord: write modifiers and one key joined by '+', as ctrl+shift+z, \
-         enter, escape, f2, delete or a single character"
-    )]
-    BadChord { chord: String },
-    #[error("a pinch factor of {factor} zooms nowhere; give a positive one, above 1 to zoom in")]
-    BadPinch { factor: f32 },
     #[error(
         "{found:?} is a control character no key types; type a newline or a tab, or press the key"
     )]

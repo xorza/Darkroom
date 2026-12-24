@@ -16,7 +16,11 @@ use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::PaletteEntry
 pub(super) enum PaletteRow {
     Func(FuncId),
     Special(SpecialNode),
-    Compound(CompoundId),
+    /// `used` as the refilter found it: a scan of the whole graph set.
+    Compound {
+        id: CompoundId,
+        used: bool,
+    },
     Library {
         id: CompoundId,
         digest: CompoundDigest,
@@ -28,6 +32,7 @@ pub(super) enum PaletteRow {
 pub(super) struct Listed {
     pub(super) row: PaletteRow,
     pub(super) landing: Option<Landing>,
+    rank: Rank,
 }
 
 /// What the palette's rows are read from: the library's funcs, the document's compounds and the
@@ -45,12 +50,12 @@ impl PaletteRow {
         match self {
             Self::Func(id) => sources.library.by_id(id).map(PaletteEntry::Func),
             Self::Special(special) => Some(PaletteEntry::Special(special)),
-            Self::Compound(id) => {
+            Self::Compound { id, used } => {
                 let compound = sources.graphs.compound(id)?;
                 Some(PaletteEntry::Compound {
                     id,
                     compound: compound.decl,
-                    used: sources.graphs.uses(id).next().is_some(),
+                    used,
                 })
             }
             Self::Library { id, digest } => sources
@@ -65,6 +70,15 @@ impl PaletteRow {
             Self::Inputs => Some(PaletteEntry::Inputs),
         }
     }
+
+    /// Whether `other` lists the same thing, whatever changed in it since.
+    fn lists(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Compound { id, .. }, Self::Compound { id: other, .. })
+            | (Self::Library { id, .. }, Self::Library { id: other, .. }) => id == other,
+            _ => self == other,
+        }
+    }
 }
 
 /// The rows the palette's query matched, in the order they list, and the runs a caption heads.
@@ -73,8 +87,9 @@ impl PaletteRow {
 /// ranked by how they match ([`Rank`]), then category and name, as one run under no caption: the
 /// best match leads, where the focus starts.
 ///
-/// Filtered and sorted only when the palette opens or its query changes; the frames between record
-/// straight off the kept rows with no allocation. Both buffers keep their capacity.
+/// Filtered and sorted only when the palette opens, its query changes or a definition does; the
+/// frames between record straight off the kept rows with no allocation. Both buffers keep their
+/// capacity.
 #[derive(Debug, Default)]
 pub(super) struct PaletteRows {
     rows: Vec<Listed>,
@@ -132,14 +147,22 @@ impl PaletteRows {
         self.rows.clear();
         self.runs.clear();
         self.grouped = query_lc.is_empty();
-        for entry in entries.filter(|entry| Rank::of(*entry, query_lc).is_some()) {
+        for entry in entries {
+            let Some(rank) = Rank::of(entry, query_lc) else {
+                continue;
+            };
             let row = entry.row();
             match dropped {
-                None => self.rows.push(Listed { row, landing: None }),
+                None => self.rows.push(Listed {
+                    row,
+                    landing: None,
+                    rank,
+                }),
                 Some(dropped) => dropped.each_landing(sources.library, entry.ports(), |landing| {
                     self.rows.push(Listed {
                         row,
                         landing: Some(landing),
+                        rank,
                     });
                 }),
             }
@@ -153,11 +176,11 @@ impl PaletteRows {
         // Case-insensitive by comparison, not by key: a folded key per row would allocate. The
         // raw-order fallback keeps two categories that fold alike in runs of their own.
         self.rows.sort_by(|a, b| {
-            let (a, b) = (entry(a), entry(b));
-            Rank::of(a, query_lc)
-                .cmp(&Rank::of(b, query_lc))
-                .then_with(|| lowercase_cmp(a.category(), b.category()))
-                .then_with(|| lowercase_cmp(a.name(), b.name()))
+            a.rank.cmp(&b.rank).then_with(|| {
+                let (a, b) = (entry(a), entry(b));
+                lowercase_cmp(a.category(), b.category())
+                    .then_with(|| lowercase_cmp(a.name(), b.name()))
+            })
         });
         if !self.grouped {
             if !self.rows.is_empty() {
@@ -192,6 +215,13 @@ impl PaletteRows {
 
     pub(super) fn get(&self, idx: usize) -> Option<Listed> {
         self.rows.get(idx).copied()
+    }
+
+    /// Where the row that `listed` was, before a refilter, is now.
+    pub(super) fn position(&self, listed: Listed) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|now| now.row.lists(listed.row) && now.landing == listed.landing)
     }
 }
 

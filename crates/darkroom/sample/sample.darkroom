@@ -753,7 +753,7 @@
                 ),
                 ("1597eb8d-1700-4637-9d30-37da1b6d28d4"): (
                     pos: (666.7481, 447.80124),
-                    z: 30,
+                    z: 32,
                 ),
                 ("3b60adfe-c8f3-4913-8de3-eef560a90417"): (
                     pos: (502.47113, 932.26245),
@@ -785,7 +785,7 @@
                 ),
                 ("a47d4036-480f-47fe-b367-432c2662c8c5"): (
                     pos: (-1017.08716, 763.8066),
-                    z: 20,
+                    z: 31,
                 ),
                 ("ae3e2593-782b-47a6-ab2e-feffa1cb6636"): (
                     pos: (1004.17786, 918.57874),
@@ -897,16 +897,22 @@
                     ),
                     selected: [],
                 ),
-                through: None,
+                through: Some([
+                    ("a47d4036-480f-47fe-b367-432c2662c8c5"),
+                ]),
                 shared: false,
                 synced: Some((
                     library: (
                         whole: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
-                        own: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        own: {
+                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        },
                     ),
                     local: (
                         whole: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
-                        own: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        own: {
+                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        },
                     ),
                 )),
                 follows: true,
@@ -1203,10 +1209,10 @@
             Custom(("a69f9a9c-3be7-4d8b-abb1-dbd5c9ee4da2")): "Image",
             Custom(("b08bb9a1-db12-43d4-aa57-fe3e3732e917")): "Stretch",
             Enum(("3360655d-16af-47d8-a1bb-7ef0b3f0ddf9")): "Clamp",
-            Enum(("54d531cf-d353-4e30-8ea7-8823a9b5305f")): "BlendMode",
-            Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")): "DisplayStretch",
+            Enum(("54d531cf-d353-4e30-8ea7-8823a9b5305f")): "Blend Mode",
+            Enum(("a2400ac8-e657-4a83-8382-ea9b36c15b0c")): "Display Stretch",
             FileKind(("404e04fb-f5c4-43dd-9ee0-684ab9b16200")): "Image",
-            FileKind(("5009fdc9-bc05-4fe1-acaf-8e13bce260bf")): "Astro image",
+            FileKind(("5009fdc9-bc05-4fe1-acaf-8e13bce260bf")): "Astro Image",
         },
     ),
 )

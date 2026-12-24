@@ -6,9 +6,8 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
-use crate::core::document::graph_view::NodePlacement;
-use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::compound_side::{CompoundSide, ReadOnly};
+use crate::core::document::internals::{DocumentFixture, add_instance, insert_compound};
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
@@ -24,12 +23,6 @@ fn commit(
     let mut steps = Vec::new();
     intent.commit(document, library, &mut steps)?;
     Ok(steps)
-}
-
-fn revert(document: &mut Document, steps: &[UndoStep]) {
-    for step in steps.iter().rev() {
-        step.revert(document);
-    }
 }
 
 fn input(id: u32, name: &str) -> Numbered<InputDecl> {
@@ -72,11 +65,7 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
     document.validate().unwrap();
     let with = document.clone();
 
-    let placed = document.graphs.main_mut().add(Node::instance(id));
-    document
-        .main_view
-        .node_placements
-        .insert(placed, NodePlacement::default());
+    let placed = add_instance(&mut document, id);
     assert_eq!(
         commit(&mut document, &library, CompoundIntent::Remove { id }).unwrap_err(),
         IntentError::Refused(EditRefusal::CompoundInUse { uses: 1 })
@@ -87,12 +76,12 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
 
     let removed = commit(&mut document, &library, CompoundIntent::Remove { id }).unwrap();
     assert_eq!(document, empty);
-    revert(&mut document, &removed);
+    UndoStep::revert_all(&removed, &mut document);
     assert_eq!(
         document, with,
         "an undone removal brings the side back as it was"
     );
-    revert(&mut document, &added);
+    UndoStep::revert_all(&added, &mut document);
     assert_eq!(document, empty);
 }
 
@@ -155,7 +144,7 @@ fn an_interface_edit_drops_wires_and_their_ties_in_every_graph_and_undo_restores
         "a reorder changes no view"
     );
     assert_eq!(document.sides, before.sides);
-    revert(&mut document, &reordered);
+    UndoStep::revert_all(&reordered, &mut document);
     assert_eq!(document, before);
 
     let removed = commit(
@@ -189,7 +178,7 @@ fn an_interface_edit_drops_wires_and_their_ties_in_every_graph_and_undo_restores
     assert!(document.view(graph).routes.is_empty());
     assert!(document.view(graph).ties.is_empty());
     document.validate().unwrap();
-    revert(&mut document, &removed);
+    UndoStep::revert_all(&removed, &mut document);
     assert_eq!(document, before, "both wires, routes and ties come back");
 }
 
@@ -229,7 +218,7 @@ fn a_rename_takes_a_free_name_and_undoes() {
     let steps = rename(&mut document, denoise, "  Stars  ");
     assert_eq!(steps.len(), 1);
     assert_eq!(name(&document, denoise), "Stars");
-    revert(&mut document, &steps);
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(name(&document, denoise), "Denoise");
 
     rename(&mut document, denoise, "Clean");
@@ -331,6 +320,34 @@ fn an_input_an_interface_edit_unwires_takes_its_default() {
     let inside = document.graphs.graph(GraphId::Compound(holder)).wiring();
     assert_eq!(inside.binding(InputPort::new(inner, out)).cloned(), seven);
     document.graphs.validate_with(&library).unwrap();
-    revert(&mut document, &steps);
+    UndoStep::revert_all(&steps, &mut document);
     assert_eq!(document, before);
+}
+
+/// The interface of a compound that takes no edit is refused, whatever keeps it.
+#[test]
+fn a_read_only_compound_keeps_its_interface() {
+    let id = CompoundId::from_u128(1);
+    for why in [ReadOnly::Locked, ReadOnly::Follows] {
+        let mut fixture = DocumentFixture::default();
+        let compound = Compound::new("inner", Interface::default());
+        insert_compound(&mut fixture.document, id, compound);
+        let side = fixture.document.sides.get_mut(&id).unwrap();
+        side.locked = why == ReadOnly::Locked;
+        side.follows = why == ReadOnly::Follows;
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        let before = document.clone();
+        let intent = CompoundIntent::SetInterface {
+            id,
+            to: Box::new(inputs(vec![input(1, "a")])),
+        };
+        assert_eq!(
+            intent.commit(&mut document, &library, &mut Vec::new()),
+            Err(IntentError::Refused(EditRefusal::ReadOnly { why }))
+        );
+        assert_eq!(document, before, "{why:?}");
+    }
 }

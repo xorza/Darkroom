@@ -48,9 +48,14 @@ impl TieUi {
     /// Drives the line from the outer canvas response: latches it on a tie chord, moves its end
     /// with the pointer, and on release ties what the last record pass found it crossing. The
     /// context's Esc drops it.
-    pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    pub(crate) fn input(
+        &mut self,
+        ui: &Ui,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        latching: Option<CanvasGesture>,
+    ) {
         let ctx = stage.ctx;
-        let latch = match ctx.gesture() {
+        let latch = match latching {
             Some(CanvasGesture::Tie(button)) => Some(button),
             _ => None,
         };

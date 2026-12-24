@@ -218,9 +218,13 @@ impl GraphUi {
         self.gestures
             .subscription_ui
             .bake_snap_hover(&mut self.geometry);
-        if let Some(PaneAsk::Frame(framing)) = self.ask {
+        // A pane just opened has no size yet, nor its nodes: the ask stays until it has both.
+        if let Some(PaneAsk::Frame(framing)) = self.ask
+            && !self.geometry.has_unmeasured()
+            && let Some(pane) = canvas::size(ui, stage.ctx.graph())
+        {
             self.ask = None;
-            let moved = framing.intent(ui, stage.ctx, &self.geometry);
+            let moved = framing.intent(pane, stage.ctx, &self.geometry);
             stage.out.extend_graph(stage.ctx.graph(), moved);
         }
     }
@@ -289,11 +293,12 @@ impl GraphUi {
                     .size(SizeSpec::FILL)
                     .transform(TranslateScale::new(viewport.pan, viewport.zoom))
                     .show(ui, |ui| {
-                        let cull = CullRegion::from_size(
+                        let cull = CullRegion::new(
                             ui.response_for(canvas::outer_wid(graph_ctx.graph()))
                                 .layout_rect
                                 .map(|rect| rect.size),
                             &viewport,
+                            theme.elevation.card_reach(),
                         );
                         // Built outside the probe scope so both passes read the same refs.
                         let draw_ctx = DrawCtx {
@@ -396,10 +401,8 @@ mod tests {
         let geometry = |h: &CanvasHarness| {
             let graph_ctx = h.ctx.graph_ctx();
             let rects = [producer, consumer].map(|node_id| {
-                h.graph_ui
-                    .geometry
-                    .node_world_rect(graph_ctx.node(node_id).unwrap())
-                    .unwrap()
+                let pos = graph_ctx.node(node_id).unwrap().pos;
+                h.graph_ui.geometry.node_world_rect(node_id, pos).unwrap()
             });
             let centers = ports.map(|port| {
                 h.graph_ui
@@ -608,7 +611,8 @@ mod tests {
             requests[..],
             [DocumentRequest::Graph {
                 graph: GraphId::Main,
-                intent: GraphIntent::SetViewport { .. }
+                intent: GraphIntent::SetViewport { .. },
+                gesture: None,
             }],
         ));
         let mut again = settle(&mut h);

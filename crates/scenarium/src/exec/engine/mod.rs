@@ -10,8 +10,8 @@ use common::{CancelToken, is_debug};
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
 use crate::exec::cache::runtime_cache::RuntimeCache;
+use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::cache::runtime_cache::cache_flush_report::CacheFlushReport;
-use crate::exec::cache::runtime_cache::error::CacheNodeFailure;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::engine::error::InstallValidationError;
 use crate::exec::error::ExecResult;
@@ -129,7 +129,7 @@ impl ExecEngine {
     pub(crate) async fn evict_cache(
         &mut self,
         program_ids: impl IntoIterator<Item = ProgramId>,
-    ) -> Vec<CacheNodeFailure> {
+    ) -> CacheEviction {
         self.cache.evict(&self.compiled, program_ids).await
     }
 

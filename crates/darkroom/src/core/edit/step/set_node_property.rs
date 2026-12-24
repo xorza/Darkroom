@@ -57,6 +57,7 @@ impl Reversible for SetNodeProperty {
     fn facts(&self) -> EditFacts {
         EditFacts {
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

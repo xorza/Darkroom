@@ -1,7 +1,8 @@
 //! [`WireKey`]: one wire of the graph, named by both of its ends.
 
 use scenarium::{
-    Graph as CoreGraph, InputPort, NodeId, OutputPort, Subscription, SubscriptionState,
+    EventPort, GhostWiring, Graph as CoreGraph, InputPort, NodeId, NodeRemap, OutputPort, PortId,
+    PortMap, Subscription, SubscriptionState, Wiring,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,11 +23,62 @@ pub(crate) struct DataWire {
 }
 
 impl WireKey {
+    /// Each wire of `wiring`, data wires first.
+    pub(crate) fn of_wiring(wiring: &Wiring) -> impl Iterator<Item = Self> + '_ {
+        let data = wiring
+            .wires()
+            .map(|(input, output)| Self::Data(DataWire { output, input }));
+        data.chain(wiring.subscriptions().map(Self::Event))
+    }
+
+    /// [`Self::of_wiring`] for ghost wires.
+    pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = Self> + '_ {
+        let data = ghosts
+            .wires()
+            .map(|(input, output)| Self::Data(DataWire { output, input }));
+        data.chain(
+            ghosts
+                .subscriptions()
+                .map(|(subscription, _)| Self::Event(subscription)),
+        )
+    }
+
     pub(crate) const fn ends(self) -> [NodeId; 2] {
         match self {
             Self::Data(DataWire { output, input }) => [output.node_id, input.node_id],
             Self::Event(subscription) => [subscription.event.node_id, subscription.trigger.node_id],
         }
+    }
+
+    /// This wire where `remap` moves the ports of `node_id`: a trigger, which it does not name,
+    /// stays. `None` where a port of its own has no match.
+    pub(crate) fn remapped(self, node_id: NodeId, remap: &NodeRemap) -> Option<Self> {
+        let moved = |map: &PortMap, held: NodeId, port: PortId| {
+            if held == node_id {
+                map.get(port)
+            } else {
+                Some(port)
+            }
+        };
+        Some(match self {
+            Self::Data(DataWire { output, input }) => Self::Data(DataWire {
+                output: OutputPort {
+                    port: moved(&remap.outputs, output.node_id, output.port)?,
+                    ..output
+                },
+                input: InputPort {
+                    port: moved(&remap.inputs, input.node_id, input.port)?,
+                    ..input
+                },
+            }),
+            Self::Event(Subscription { event, trigger }) => Self::Event(Subscription {
+                event: EventPort {
+                    event: moved(&remap.events, event.node_id, event.event)?,
+                    ..event
+                },
+                trigger,
+            }),
+        })
     }
 
     /// Whether `graph` holds this wire, live or as a ghost. A wire is the same wire as a ghost,

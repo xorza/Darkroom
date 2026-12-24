@@ -74,15 +74,13 @@ impl CanvasGeometry {
         self.has_unmeasured
     }
 
-    /// The node's world-space (inner-canvas pre-transform) body rect this frame: the scene's
-    /// current position combined with the cached size, so a node the document moved under a live
-    /// gesture culls and hits where it is today. `None` until the node's first record.
-    pub(crate) fn node_world_rect(&self, node: NodeCtx<'_>) -> Option<Rect> {
-        let size = *self.node_sizes.get(&node.node_id)?;
-        Some(Rect {
-            min: node.pos,
-            size,
-        })
+    /// The world-space (inner-canvas pre-transform) body rect of the node placed at `pos`: that and
+    /// the cached size, so a node the document moved under a live gesture culls and hits where it is
+    /// today. `None` until the node's first record. By id and place, not a resolved node: the cull
+    /// asks for every node and drops most.
+    pub(crate) fn node_world_rect(&self, node_id: NodeId, pos: Vec2) -> Option<Rect> {
+        let size = *self.node_sizes.get(&node_id)?;
+        Some(Rect { min: pos, size })
     }
 
     /// The node's post-transform, clipped body rect, the frame a raw `Ui::pointer_pos` lives in,

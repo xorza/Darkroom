@@ -1,15 +1,18 @@
-//! [`ModuleOrder`]: the order a crate's top-level modules import each other in, for the crate's
-//! own test to hold.
+//! [`ModuleOrder`]: the order the modules of a crate, or of one of its folders, import each other in,
+//! for the crate's own test to hold.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::fs;
 
-/// The order a crate's top-level modules keep, held against every `crate::` path of its shipped
-/// code.
+/// The order the modules of one folder keep, held against every `crate::` path of their shipped
+/// code that names one.
 #[derive(Debug, Clone, Copy)]
 pub struct ModuleOrder {
+    /// The module whose children the order holds, as `core` for those of `crate::core`; empty for
+    /// the crate's top-level modules.
+    pub within: &'static str,
     /// Each tier imports only the tiers before it, and no other module of its own.
     pub tiers: &'static [&'static [&'static str]],
     /// Modules that do not ship and may import any other.
@@ -19,11 +22,12 @@ pub struct ModuleOrder {
 }
 
 impl ModuleOrder {
-    /// Hold the order against the crate whose sources are under `src`.
+    /// Hold the order against the crate whose sources are under `src`; a fault names a file from
+    /// the folder of [`Self::within`].
     ///
     /// # Panics
     /// Naming every fault at once: a file and the import it holds against the order, a grouped
-    /// `crate::{…}` path, which hides the modules it names, a module with no place, a listed
+    /// path, as `crate::{…}`, which hides the modules it names, a module with no place, a listed
     /// module with no file or two places, a kept edge no file holds against the order.
     pub fn assert_held(&self, src: &Path) {
         let faults = self.faults(src);
@@ -38,15 +42,20 @@ impl ModuleOrder {
         let mut faults = BTreeSet::new();
         let mut found = BTreeSet::new();
         let mut kept = BTreeSet::new();
-        for path in rust_files(src) {
+        let (root, prefix) = if self.within.is_empty() {
+            (src.to_path_buf(), "crate::".to_owned())
+        } else {
+            (src.join(self.within), format!("crate::{}::", self.within))
+        };
+        for path in rust_files(&root) {
             let parts: Vec<&str> = path
-                .strip_prefix(src)
+                .strip_prefix(&root)
                 .unwrap()
                 .iter()
                 .map(|part| part.to_str().unwrap())
                 .collect();
             let module = parts[0].trim_end_matches(".rs");
-            if module == "lib" {
+            if module == "lib" || module == "mod" {
                 continue;
             }
             found.insert(module.to_owned());
@@ -61,9 +70,9 @@ impl ModuleOrder {
                 continue;
             }
             let file = parts.join("/");
-            for target in named_modules(&fs::read_to_string(&path).unwrap()) {
+            for target in named_modules(&fs::read_to_string(&path).unwrap(), &prefix) {
                 if target == "{" {
-                    faults.insert(format!("{file} groups its `crate::` imports"));
+                    faults.insert(format!("{file} groups its `{prefix}` imports"));
                 } else if target != module && self.tier(target).is_some_and(|to| to >= from) {
                     if let Some(&edge) = self.kept.iter().find(|&&edge| edge == (module, target)) {
                         kept.insert(edge);
@@ -123,16 +132,16 @@ fn ships(parts: &[&str]) -> bool {
         .any(|part| ["tests", "tests.rs", "bench", "bench.rs"].contains(part))
 }
 
-/// The name after each `crate::` of the shipped code of `text`, a module's or a crate-root item's,
-/// and `{` for a grouped path.
-fn named_modules(text: &str) -> Vec<&str> {
+/// The name after each `prefix` in the shipped code of `text`, a module's or an item's, and `{` for a
+/// grouped path.
+fn named_modules<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
     let is_name = |c: char| c.is_alphanumeric() || c == '_';
     let mut named = Vec::new();
     for line in shipped(text) {
         if line.trim_start().starts_with("//") {
             continue;
         }
-        for (at, prefix) in line.match_indices("crate::") {
+        for (at, _) in line.match_indices(prefix) {
             if line[..at].ends_with(is_name) {
                 continue;
             }
@@ -192,6 +201,7 @@ mod tests {
     use crate::TempDir;
 
     const ORDER: ModuleOrder = ModuleOrder {
+        within: "",
         tiers: &[&["base"], &["left", "right"], &["top"]],
         outside: &["internals"],
         kept: &[("base", "top")],
@@ -269,6 +279,40 @@ mod tests {
                 "right.rs imports top",
                 "stray has no place in the order"
             ]
+        );
+    }
+
+    /// The order of one folder's modules names their files from it, and reads the paths into that
+    /// folder alone: one to another top-level module or to an item of the folder's own file is not
+    /// its to judge. The folder's own file, as the crate's, may import any.
+    #[test]
+    fn a_folder_keeps_an_order_of_its_own() {
+        let order = ModuleOrder {
+            within: "left",
+            tiers: &[&["a"], &["b"]],
+            outside: &[],
+            kept: &[],
+        };
+        let held = [
+            ("left/mod.rs", "use crate::left::b::B;\n"),
+            (
+                "left/a.rs",
+                "use crate::top::Top;\nuse crate::left::Left;\nuse crate::top::left::b::B;\n",
+            ),
+            ("left/b/mod.rs", "use crate::left::a::A;\n"),
+        ];
+        order.assert_held(tree(&held).path());
+        let broken = [
+            held[0],
+            (
+                "left/a.rs",
+                "use crate::left::b::B;\nuse crate::left::{b::C};\n",
+            ),
+            held[2],
+        ];
+        assert_eq!(
+            order.faults(tree(&broken).path()),
+            ["a.rs groups its `crate::left::` imports", "a.rs imports b"]
         );
     }
 

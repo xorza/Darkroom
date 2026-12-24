@@ -1,35 +1,8 @@
 use std::sync::Arc;
 
-use scenarium::{FileKind, FileKindId, FileMode, GraphId, PortId};
+use scenarium::{GraphId, PortId};
 
 use super::*;
-
-/// The type line of a port tooltip: a path names its kind, mode and extensions, everything else
-/// the library's own name for the type, so a tooltip and a palette entry can't disagree.
-#[test]
-fn type_label_names_a_path_by_its_kind_and_any_other_type_as_the_library_does() {
-    let image = FileKindId::from_u128(1);
-    let mut library = Library::default();
-    library.add_file_kind(image, FileKind::new("Image", ["png"]));
-    let graphs = GraphSet::default();
-    let label = |data_type| {
-        TypeLabel {
-            graphs: &graphs,
-            library: &library,
-            data_type,
-        }
-        .to_string()
-    };
-    assert_eq!(label(DataType::Any), "Any");
-    assert_eq!(label(DataType::Float), "Float");
-    assert_eq!(
-        label(DataType::File {
-            kind: image,
-            mode: FileMode::Save,
-        }),
-        "Image · save path (png)"
-    );
-}
 
 /// "Add preview" spawns a node already reading the port it was raised from, offset clear of it, as
 /// one batch, so a single undo removes the node and its wire.
@@ -37,7 +10,7 @@ fn type_label_names_a_path_by_its_kind_and_any_other_type_as_the_library_does() 
 fn add_preview_spawns_a_node_already_wired_to_the_port() {
     use scenarium::{InputPort, OutputPort};
 
-    let func = preview_sink::func(Arc::default());
+    let func = preview_func::func(Arc::default());
     let producer = NodeId::unique();
     let port = OutputPort::new(producer, PortId::new(3));
     let center = Vec2::new(100.0, 40.0);

@@ -79,6 +79,10 @@ fn percent_reads_whole_then_two_significant_digits() {
         (0.05, "5.0%"),
         (0.004, "0.40%"),
         (0.000_4, "0.040%"),
+        // 9.96 % rounds to 10.0, 0.996 % to 1.00.
+        (0.0996, "10%"),
+        (0.0994, "9.9%"),
+        (0.009_96, "1.0%"),
     ];
     for (factor, expected) in cases {
         assert_eq!(Percent::new(factor).to_string(), expected, "{factor}");

@@ -228,6 +228,7 @@ mod tests {
     #[test]
     fn the_node_caches_are_swept_only_after_the_revision_moves() {
         use crate::core::edit::document_request::DocumentRequest;
+        use crate::core::open_document::EditSource;
 
         let fixture = DocumentFixture::probes(2);
         let (stays, leaves) = (fixture.node(0), fixture.node(1));
@@ -249,12 +250,13 @@ mod tests {
         window.reconcile(&h.ctx.open);
         assert!(cached(&window, leaves), "no revision move, no sweep");
 
-        let _facts = h.ctx.open.apply_edits(
-            [DocumentRequest::Graph {
-                graph: GraphId::Main,
-                intent: GraphIntent::RemoveNode { node_id: stays },
-            }],
+        let _facts = h.ctx.open.commit(
+            [DocumentRequest::edit(
+                GraphId::Main,
+                GraphIntent::RemoveNode { node_id: stays },
+            )],
             &h.ctx.library,
+            EditSource::App,
         );
         window.reconcile(&h.ctx.open);
         assert!(!cached(&window, stays) && !cached(&window, leaves));

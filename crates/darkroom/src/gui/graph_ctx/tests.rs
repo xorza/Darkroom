@@ -114,14 +114,15 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
     };
 
     use crate::core::document::graph_view::NodePlacement;
-    use crate::gui::graph_ctx::ghost_port::GhostPort;
+    use crate::gui::graph_ctx::ghost_port::PortLabel::{Named, Numbered as Unnamed};
+    use crate::gui::graph_ctx::ghost_port::{GhostPort, PortLabel};
     use crate::gui::port_ref::PortRef;
 
     fn rows<'a>(
         ports: impl Iterator<Item = GhostPort<'a>>,
-    ) -> Vec<(PortRef, Option<&'a str>, Option<DataType>, bool)> {
+    ) -> Vec<(PortRef, PortLabel<'a>, Option<DataType>, bool)> {
         ports
-            .map(|port| (port.port, port.name, port.data_type, port.held.is_some()))
+            .map(|port| (port.port, port.label, port.data_type, port.held.is_some()))
             .collect()
     }
 
@@ -215,7 +216,7 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
         rows(node.ghost_inputs()),
         [(
             PortRef::input(ghost, PortId::new(1)),
-            Some("Strength"),
+            Named("Strength"),
             Some(DataType::Float),
             true
         )]
@@ -224,16 +225,16 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
         rows(node.ghost_outputs()),
         [(
             PortRef::output(ghost, PortId::new(1)),
-            Some("Image"),
+            Named("Image"),
             Some(DataType::Int),
             false
         )]
     );
     assert_eq!(
         node.ghost_events()
-            .map(|event| (event.event, event.name))
+            .map(|event| (event.event, event.label))
             .collect::<Vec<_>>(),
-        [(EventPort::new(ghost, PortId::new(1)), Some("done"))]
+        [(EventPort::new(ghost, PortId::new(1)), Named("done"))]
     );
     assert_eq!(
         node.ghost_count(),
@@ -245,17 +246,22 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
     assert_eq!(rows(producer.ghost_inputs()), []);
     assert_eq!(
         rows(producer.ghost_outputs()),
-        [(PortRef::output(a, PortId::new(7)), None, None, false)],
+        [(
+            PortRef::output(a, PortId::new(7)),
+            Unnamed(PortId::new(7)),
+            None,
+            false
+        )],
         "two ghost wires read output 7: one row"
     );
     assert_eq!(
         producer
             .ghost_events()
-            .map(|event| (event.event, event.name))
+            .map(|event| (event.event, event.label))
             .collect::<Vec<_>>(),
         [
-            (EventPort::new(a, PortId::new(4)), None),
-            (EventPort::new(a, PortId::new(5)), None)
+            (EventPort::new(a, PortId::new(4)), Unnamed(PortId::new(4))),
+            (EventPort::new(a, PortId::new(5)), Unnamed(PortId::new(5)))
         ]
     );
     // A ghost trigger where a ghost subscription ends on a node that has no trigger: the ghost
@@ -269,15 +275,38 @@ fn a_node_shows_the_ghost_ports_its_ghosts_name() {
         [
             (
                 PortRef::input(b, PortId::new(8)),
-                Some("Gain"),
+                Named("Gain"),
                 Some(DataType::Float),
                 true
             ),
-            (PortRef::input(b, PortId::new(9)), None, None, true),
+            (
+                PortRef::input(b, PortId::new(9)),
+                Unnamed(PortId::new(9)),
+                None,
+                true
+            ),
         ],
         "input 1 is declared, so its ghost sits on its own row"
     );
     assert_eq!(consumer.ghost_count(), 4);
+    // Each port reads by its declaration's name, else its save's, else its number.
+    assert_eq!(
+        consumer.shown_input(PortId::new(1)),
+        Named(consumer.inputs().next().unwrap().name())
+    );
+    assert_eq!(consumer.shown_input(PortId::new(8)), Named("Gain"));
+    assert_eq!(consumer.shown_input(PortId::new(9)).to_string(), "#9");
+    assert_eq!(node.shown_input(PortId::new(1)), Named("Strength"));
+    assert_eq!(node.shown_output(PortId::new(1)), Named("Image"));
+    assert_eq!(node.shown_event(PortId::new(1)), Named("done"));
+    assert_eq!(
+        producer.shown_output(PortId::new(7)),
+        Unnamed(PortId::new(7))
+    );
+    assert_eq!(
+        producer.shown_event(PortId::new(4)),
+        Unnamed(PortId::new(4))
+    );
     assert!(consumer.input(PortId::new(1)).unwrap().ghost().is_some());
     assert_eq!(
         graph_ctx.ghost_end_type(PortRef::output(ghost, PortId::new(1)), None),

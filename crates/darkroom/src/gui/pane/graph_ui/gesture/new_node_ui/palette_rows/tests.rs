@@ -205,9 +205,9 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
         graphs: &graphs,
         shared: &shared,
     };
-    let entries = [used, unused]
+    let entries = [(used, true), (unused, false)]
         .into_iter()
-        .filter_map(|id| PaletteRow::Compound(id).entry(sources));
+        .filter_map(|(id, used)| PaletteRow::Compound { id, used }.entry(sources));
     let mut rows = PaletteRows::default();
     rows.refilter(sources, entries, "", None);
     let listed: Vec<(String, String, Option<String>)> = rows

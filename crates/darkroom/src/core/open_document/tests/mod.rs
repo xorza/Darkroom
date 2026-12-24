@@ -1,10 +1,12 @@
+mod round_trip;
+
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use common::{TempDir, fs};
 use glam::Vec2;
-use lens::MlModelPaths;
+use palantir::{DockError, SplitSize};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
@@ -12,22 +14,24 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::{DocumentRepair, ForeignPath};
+use crate::core::document::path_holder::PathHolder;
+use crate::core::document::reconciled::{DocumentRepair, ForeignPath};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::edit_facts::EditFacts;
+use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::io::document;
-use crate::core::io::document::Replace;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
+use crate::core::open_document::{EditSource, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
-use crate::core::status_log::StatusLog;
 use scenarium::{
     Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
     DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
@@ -72,124 +76,6 @@ fn a_new_document_opens_on_the_workspace() {
     assert!(!open.is_dirty(), "a layout is no edit");
 }
 
-/// A remembered document comes back as the open one; none remembered is an empty document; an
-/// unloadable one degrades to an empty document, is reported, and is forgotten.
-#[test]
-fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
-    let dir = TempDir::new("darkroom-open-document");
-    let path = dir.join("preferred.darkroom");
-    document::save(
-        &Document::default(),
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
-    let mut status = StatusLog::default();
-    let launch = |remembered: Option<&Path>, status: &mut StatusLog| {
-        let Launched {
-            open,
-            forgot_remembered,
-        } = OpenDocument::open_at_launch(None, remembered, status, &Library::default());
-        (open.path().map(Path::to_path_buf), forgot_remembered)
-    };
-
-    assert_eq!(
-        launch(Some(&path), &mut status),
-        (Some(path.clone()), false)
-    );
-    assert_eq!(launch(None, &mut status), (None, false));
-    assert_eq!(status.lines().count(), 0, "neither reports a failure");
-
-    assert_eq!(
-        launch(Some(Path::new("invalid.json")), &mut status),
-        (None, true)
-    );
-    assert_eq!(
-        status.lines().collect::<Vec<_>>(),
-        ["load failed: invalid.json must use the .darkroom or .darkroomz extension"]
-    );
-}
-
-/// A command-line document outranks the remembered one, which stands; an unloadable argument
-/// degrades to an empty document, not to the remembered one, which still stands.
-#[test]
-fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
-    let dir = TempDir::new("darkroom-open-document-argument");
-    let named = dir.join("named.darkroom");
-    document::save(
-        &Document::default(),
-        &Library::default(),
-        &named,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
-    // An unloadable remembered file: a named document wins over it untried.
-    let remembered = Path::new("remembered.darkroom");
-    let mut status = StatusLog::default();
-
-    // The `.` component proves the path went through `std::path::absolute`, the one thing that
-    // strips it. Compared as `OsStr`, since `Path`'s own `==` skips `.` components.
-    let argument = dir.join(".").join("named.darkroom");
-    assert_ne!(
-        argument.as_os_str(),
-        named.as_os_str(),
-        "the fixture has to differ before the load"
-    );
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(argument),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert_eq!(open.path().map(Path::as_os_str), Some(named.as_os_str()));
-    assert!(!forgot_remembered);
-    assert_eq!(status.lines().count(), 0);
-
-    let missing = dir.join("missing.darkroom");
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(missing.clone()),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert!(open.path().is_none());
-    assert!(!forgot_remembered, "the remembered one is not what failed");
-    // The tail is the OS's own wording for a missing file, so only the part we compose is pinned.
-    let lines = status.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 1, "one failure, not two: {lines:?}");
-    let prefix = format!("load failed: {}: ", missing.display());
-    assert!(lines[0].starts_with(&prefix), "got {:?}", lines[0]);
-
-    // An empty argument has no absolute form, so it does not load, and says so.
-    let mut status = StatusLog::default();
-    let Launched {
-        open,
-        forgot_remembered,
-    } = OpenDocument::open_at_launch(
-        Some(PathBuf::new()),
-        Some(remembered),
-        &mut status,
-        &Library::default(),
-    );
-    assert!(open.path().is_none() && !forgot_remembered);
-    let lines = status.lines().collect::<Vec<_>>();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].starts_with("load failed: : "),
-        "got {:?}",
-        lines[0]
-    );
-}
-
 /// A node names its func by id and its wiring names ports by id, so a func whose ports changed
 /// still resolves: the load holds each binding to the ports as they are and keeps as a ghost
 /// only what they refuse, here a wire into an input retyped to `String` and a wire from an output
@@ -207,14 +93,11 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
     changed.add(chain.src.clone());
     changed.add(moved.build());
     changed.add(chain.dst.clone());
-    document::save(
+    save(
         &Document::from(GraphSet::from(chain.graph.clone())),
         &chain.library(),
         &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
 
     let same = OpenDocument::load(path.clone(), &chain.library()).unwrap();
     assert!(same.report.is_empty());
@@ -222,7 +105,7 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
 
     let loaded = OpenDocument::load(path, &changed).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [
             DocumentRepair::Graph {
                 graph: GraphId::Main,
@@ -300,18 +183,15 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
     let mut lacking = Library::default();
     lacking.add(chain.src.clone());
     lacking.add(chain.dst.clone());
-    document::save(
+    save(
         &Document::from(GraphSet::from(chain.graph.clone())),
         &chain.library(),
         &first,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    );
 
     let mut loaded = OpenDocument::load(first, &lacking).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Main,
             repair: Repair::GhostedNode {
@@ -374,7 +254,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
 
     let reattached = OpenDocument::load(ghosted, &chain.library()).unwrap();
     assert_eq!(
-        reattached.report.repairs,
+        reattached.report.reconciled.repairs,
         [
             DocumentRepair::Graph {
                 graph: GraphId::Main,
@@ -468,6 +348,8 @@ impl Chain {
 /// a camera move between two frames records nothing and seals nothing.
 #[test]
 fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
+    type Edit = (Option<GestureId>, GraphIntent);
+
     let fixture = DocumentFixture::sample();
     let (node, other) = (fixture.node(0), fixture.node(1));
     let DocumentFixture { document, library } = fixture;
@@ -479,10 +361,13 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         item: ItemId::Node(node),
         pos: start,
     }]);
-    let frame = |x: f32| GraphIntent::MoveSelection {
-        gesture,
-        members: Rc::clone(&members),
-        offset: Vec2::new(x, 0.0),
+    let frame = |x: f32| {
+        let offset = Vec2::new(x, 0.0);
+        let members = Rc::clone(&members);
+        (
+            Some(gesture),
+            GraphIntent::MoveSelection { members, offset },
+        )
     };
     // Moving and selecting remeasure nothing; each step touches the main graph, and a camera
     // move, which records no step, touches none.
@@ -491,8 +376,14 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         touched: Touched::Graph(GraphId::Main),
         ..EditFacts::NONE
     };
-    let mut drain = |open: &mut OpenDocument, intents: Vec<GraphIntent>, facts: EditFacts| {
-        queue.extend_graph(GraphId::Main, intents);
+
+    let mut drain = |open: &mut OpenDocument, edits: Vec<Edit>, facts: EditFacts| {
+        for (gesture, intent) in edits {
+            match gesture {
+                Some(gesture) => queue.extend_graph_in(gesture, GraphId::Main, [intent]),
+                None => queue.push_graph(GraphId::Main, intent),
+            }
+        }
         assert_eq!(open.drain_requests(&mut queue, &library), facts);
     };
 
@@ -503,7 +394,7 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     };
     drain(
         &mut open,
-        vec![GraphIntent::SetViewport { to: zoomed }],
+        vec![(None, GraphIntent::SetViewport { to: zoomed })],
         EditFacts::NONE,
     );
     drain(&mut open, vec![frame(9.0)], main);
@@ -511,9 +402,12 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         &mut open,
         vec![
             frame(12.0),
-            GraphIntent::SetSelection {
-                to: BTreeSet::from([ItemId::Node(other)]),
-            },
+            (
+                None,
+                GraphIntent::SetSelection {
+                    to: BTreeSet::from([ItemId::Node(other)]),
+                },
+            ),
         ],
         main,
     );
@@ -551,9 +445,10 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
 }
 
 /// A graph's revision moves on a change of its node set alone, not on a move, a selection, or an
-/// edit of another graph; an edit, its undo and its redo each leave the document dirty.
+/// edit of another graph; the definition revision on what a digest reads, a name among it, and not
+/// on a move; an edit, its undo and its redo each leave the document dirty.
 #[test]
-fn the_revision_follows_the_node_set_and_every_edit_dirties() {
+fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
     let fixture = DocumentFixture::sample();
     let node = fixture.node(0);
     let DocumentFixture {
@@ -574,12 +469,10 @@ fn the_revision_follows_the_node_set_and_every_edit_dirties() {
     };
     let start = open.graph_revision(GraphId::Main);
 
-    let gesture = DocumentQueue::default().open_gesture();
     let placed = open.document.main_view.node_placements[&node].pos;
     drain(
         &mut open,
         GraphIntent::MoveSelection {
-            gesture,
             members: Rc::from([DragStart {
                 item: ItemId::Node(node),
                 pos: placed,
@@ -598,7 +491,20 @@ fn the_revision_follows_the_node_set_and_every_edit_dirties() {
         start,
         "a move and a selection keep it"
     );
+    assert_eq!(open.definition_revision(), 0, "and leave each definition");
     assert!(open.dirty, "a move is an edit");
+    drain(
+        &mut open,
+        GraphIntent::RenameNode {
+            node_id: node,
+            to: "Renamed".to_owned(),
+        },
+    );
+    assert_eq!(open.graph_revision(GraphId::Main), start);
+    assert_eq!(open.definition_revision(), 1);
+    let _ = open.undo();
+    let _ = open.undo();
+    assert_eq!(open.definition_revision(), 2, "the rename's undo alone");
 
     drain(&mut open, GraphIntent::RemoveNode { node_id: node });
     let removed = open.graph_revision(GraphId::Main);
@@ -647,7 +553,6 @@ fn a_cancel_takes_the_gesture_back_whole() {
         pos: Vec2::new(40.0, 40.0),
     }]);
     let frame = |x: f32| GraphIntent::MoveSelection {
-        gesture,
         members: Rc::clone(&placed),
         offset: Vec2::new(x, 0.0),
     };
@@ -657,7 +562,7 @@ fn a_cancel_takes_the_gesture_back_whole() {
 
     queue.extend_graph_in(gesture, GraphId::Main, [spawn]);
     drain(&mut open, &mut queue);
-    queue.push_graph(GraphId::Main, frame(10.0));
+    queue.extend_graph_in(gesture, GraphId::Main, [frame(10.0)]);
     drain(&mut open, &mut queue);
     assert!(open.document.graphs.main().find(spawned).is_some());
     queue.push_cancel(gesture, GraphId::Main, frame(0.0));
@@ -668,8 +573,9 @@ fn a_cancel_takes_the_gesture_back_whole() {
     );
     assert!(!open.can_undo(), "and no entry is left");
 
-    // Sealed by an edit in between, the gesture is a packed entry the cancel
-    // leaves alone: the fallback move puts the member back as its own entry.
+    // Split by an edit in between, the gesture is a packed entry and the open one of the frames
+    // after it: the cancel takes the open one back, and a move of its own puts the member where the
+    // drag began.
     let start = open.document.main_view.node_placements[&node].pos;
     let gesture = queue.open_gesture();
     let members: Rc<[DragStart]> = Rc::from([DragStart {
@@ -677,11 +583,10 @@ fn a_cancel_takes_the_gesture_back_whole() {
         pos: start,
     }]);
     let moved = |x: f32| GraphIntent::MoveSelection {
-        gesture,
         members: Rc::clone(&members),
         offset: Vec2::new(x, 0.0),
     };
-    queue.push_graph(GraphId::Main, moved(10.0));
+    queue.extend_graph_in(gesture, GraphId::Main, [moved(10.0)]);
     drain(&mut open, &mut queue);
     queue.push_graph(
         GraphId::Main,
@@ -690,9 +595,17 @@ fn a_cancel_takes_the_gesture_back_whole() {
         },
     );
     drain(&mut open, &mut queue);
+    queue.extend_graph_in(gesture, GraphId::Main, [moved(25.0)]);
+    drain(&mut open, &mut queue);
     queue.push_cancel(gesture, GraphId::Main, moved(0.0));
     drain(&mut open, &mut queue);
     assert_eq!(open.document.main_view.node_placements[&node].pos, start);
+    let _ = open.undo();
+    assert_eq!(
+        open.document.main_view.node_placements[&node].pos,
+        start + Vec2::new(10.0, 0.0),
+        "the cancel is one entry, over the frames before the selection"
+    );
     assert!(
         open.can_undo(),
         "the drag and the selection stay in the history"
@@ -721,14 +634,7 @@ fn wiring_the_library_refuses_is_removed_at_load() {
         graph.insert(producer, Node::from(&probe));
         graph.insert(consumer, Node::from(&probe));
         wire(&mut graph);
-        document::save(
-            &Document::from(GraphSet::from(graph)),
-            &library,
-            &path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(&Document::from(GraphSet::from(graph)), &library, &path);
         OpenDocument::load(path.clone(), &library).unwrap()
     };
 
@@ -764,9 +670,12 @@ fn wiring_the_library_refuses_is_removed_at_load() {
                 graph: GraphId::Main,
                 repair,
             },
-        ] = &*loaded.report.repairs
+        ] = &*loaded.report.reconciled.repairs
         else {
-            panic!("one graph repair, got {:?}", loaded.report.repairs);
+            panic!(
+                "one graph repair, got {:?}",
+                loaded.report.reconciled.repairs
+            );
         };
         repair.clone()
     };
@@ -831,14 +740,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
         let mut graph = Graph::default();
         graph.insert(node, Node::from(&blend));
         graph.set_input_binding(alpha, Binding::Const(ConstValue::Float(value)));
-        document::save(
-            &Document::from(GraphSet::from(graph)),
-            &library,
-            &path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        save(&Document::from(GraphSet::from(graph)), &library, &path);
         OpenDocument::load(path.clone(), &library).unwrap()
     };
 
@@ -846,7 +748,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
     assert!(inside.report.is_empty(), "{:?}", inside.report);
     let outside = load(1.7);
     assert_eq!(
-        outside.report.repairs,
+        outside.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Main,
             repair: Repair::GhostedBinding {
@@ -863,14 +765,12 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
 /// paths naming the inputs beside it.
 #[test]
 fn the_sample_project_opens_clean() {
-    use lens::MlModelPaths;
-
     use crate::core::document::sync_state::{DefinitionDigest, Synced};
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::core::shared_library;
 
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let Loaded { open, report } = OpenDocument::load(sample.clone(), library.cur()).unwrap();
     assert!(report.is_empty(), "{report:?}");
     // Each compound it last shared with the library beside it both hold as they shared it: a change
@@ -878,13 +778,13 @@ fn the_sample_project_opens_clean() {
     let shared = shared_library::scan(&sample.parent().unwrap().join("library"));
     let mut shares = 0;
     for (&id, side) in &open.document.sides {
-        if let Some(synced) = side.synced {
+        if let Some(synced) = &side.synced {
             let theirs = shared.document(shared.entry(id).unwrap());
             let held = Synced {
                 library: DefinitionDigest::of(&theirs.graphs, id),
                 local: DefinitionDigest::of(&open.document.graphs, id),
             };
-            assert_eq!(synced, held, "{id:?}");
+            assert_eq!(*synced, held, "{id:?}");
             shares += 1;
         }
     }
@@ -906,7 +806,7 @@ fn the_sample_project_opens_clean() {
 fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
     let dir = TempDir::new("darkroom-open-foreign");
     let path = dir.join("scene.darkroom");
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let load_image = library.cur().by_name("Load Image").unwrap().clone();
     let mut fixture = DocumentFixture::default();
     let bound = [
@@ -920,14 +820,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
             Binding::Const(ConstValue::FsPath(value.to_string())),
         );
     }
-    document::save(
-        &document,
-        library.cur(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, library.cur(), &path);
 
     let loaded = OpenDocument::load(path, library.cur()).unwrap();
 
@@ -935,7 +828,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
         .into_iter()
         .filter(|(_, value)| !Path::new(value).is_absolute())
         .map(|(node_id, value)| ForeignPath {
-            node: NodeAddr::new(GraphId::Main, node_id),
+            holder: PathHolder::Input(NodeAddr::new(GraphId::Main, node_id)),
             path: value.to_string(),
         })
         .collect();
@@ -944,13 +837,72 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
         1,
         "one is absolute here and the other is not"
     );
-    assert_eq!(loaded.report.foreign_paths, foreign);
-    assert!(loaded.report.repairs.is_empty());
+    assert_eq!(loaded.report.reconciled.foreign_paths, foreign);
+    assert!(loaded.report.reconciled.repairs.is_empty());
     assert!(!loaded.open.dirty);
     assert_eq!(
         loaded.report.to_string(),
         "the document names 1 path(s) this system cannot read as written"
     );
+}
+
+/// A file whose pane layout palantir refuses, one of a split past its bounds, opens with its graph
+/// on one pane, the main graph active, dirty, and says so; text that is no layout fails the load.
+#[test]
+fn a_layout_that_does_not_load_is_reset_and_reported() {
+    let dir = TempDir::new("darkroom-open-layout");
+    let held = CompoundId::from_u128(1);
+    let path = dir.join("scene.darkroom");
+    let mut fixture = DocumentFixture::default();
+    fixture.node_at(Vec2::new(10.0, 20.0));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    document.layout = OpenDocument::new_document().document.layout;
+    insert_compound(
+        &mut document,
+        held,
+        Compound::new("held", Interface::default()),
+    );
+    document.enter(held, None);
+    save(&document, &library, &path);
+    let text = fs::read_to_string(&path).unwrap();
+    let ratio = text.find("Ratio(").unwrap() + "Ratio(".len();
+    let end = ratio + text[ratio..].find(')').unwrap();
+    let with_ratio = |ratio_text: &str| {
+        fs::write(&path, [&text[..ratio], ratio_text, &text[end..]].concat()).unwrap();
+        OpenDocument::load(path.clone(), &library)
+    };
+
+    let Loaded { open, report } = with_ratio("7.5").unwrap();
+    let error = DockError::SplitSize {
+        size: SplitSize::Ratio(7.5),
+    };
+    assert_eq!(
+        report.reconciled.repairs,
+        [
+            DocumentRepair::LayoutReset { error },
+            DocumentRepair::ActiveReset {
+                graph: GraphId::Compound(held)
+            },
+        ]
+    );
+    assert_eq!(
+        report.reconciled.repairs[0].to_string(),
+        "reset the panes: split size Ratio(7.5) out of bounds"
+    );
+    let tabs: Vec<TabRef> = open.document.layout.all_tabs().collect();
+    assert_eq!(tabs, [TabRef::Graph(GraphId::Main)]);
+    assert_eq!(open.document.active(), GraphId::Main);
+    assert_eq!(open.document.graphs, document.graphs);
+    assert_eq!(open.document.main_view, document.main_view);
+    assert!(open.is_dirty(), "a save keeps the reset");
+
+    assert!(matches!(
+        with_ratio("wide").unwrap_err(),
+        DocumentLoadError::Deserialize { .. }
+    ));
 }
 
 /// A file whose two compounds place each other opens with the loop broken at one instance, kept
@@ -978,18 +930,12 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
             .insert(NodeId::from_u128(node_id), NodePlacement::default());
     }
     fixture.add_instance(a);
-    document::save(
-        &fixture.document,
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&fixture.document, &Library::default(), &path);
 
     let first = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let ghosted: Vec<(GraphId, NodeId, DetachReason)> = first
         .report
+        .reconciled
         .repairs
         .iter()
         .filter_map(|repair| match repair {
@@ -1000,10 +946,13 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
             _ => None,
         })
         .collect();
-    assert_eq!(ghosted.len(), 1, "{:?}", first.report.repairs);
+    assert_eq!(ghosted.len(), 1, "{:?}", first.report.reconciled.repairs);
     assert_eq!(ghosted[0].2, DetachReason::Recursive);
     let second = OpenDocument::load(path, &Library::default()).unwrap();
-    assert_eq!(second.report.repairs, first.report.repairs);
+    assert_eq!(
+        second.report.reconciled.repairs,
+        first.report.reconciled.repairs
+    );
     assert_eq!(second.open.document(), first.open.document());
 }
 
@@ -1042,14 +991,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         InputPort::new(instance, choice),
         Binding::Const(ConstValue::Enum("Bicubic".to_string())),
     );
-    document::save(
-        &document,
-        &Library::default(),
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &Library::default(), &path);
 
     let loaded = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let named = |data_type, port| UnknownType {
@@ -1061,11 +1003,11 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         }],
     };
     assert_eq!(
-        loaded.report.unknown_types,
+        loaded.report.reconciled.unknown_types,
         [named(unknown, port), named(unknown_enum, choice)]
     );
     assert_eq!(loaded.open.document(), &document, "kept as written");
-    assert!(loaded.report.repairs.is_empty());
+    assert!(loaded.report.reconciled.repairs.is_empty());
     assert!(!loaded.open.dirty, "a type kept as written is no change");
 
     let ghost = NodeId::from_u128(9);
@@ -1077,17 +1019,10 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         .insert(ghost, NodePlacement::default());
     let mut holding = Library::default();
     holding.add(gone);
-    document::save(
-        &document,
-        &holding,
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &holding, &path);
     let loaded = OpenDocument::load(path, &Library::default()).unwrap();
     assert_eq!(
-        loaded.report.repairs,
+        loaded.report.reconciled.repairs,
         [DocumentRepair::Graph {
             graph: GraphId::Compound(id),
             repair: Repair::GhostedNode {
@@ -1097,7 +1032,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         }]
     );
     assert_eq!(
-        loaded.report.repairs[0].to_string(),
+        loaded.report.reconciled.repairs[0].to_string(),
         format!(
             "in compound {id:?}, kept {ghost:?} as a ghost node: the library holds no func under \
              its id"
@@ -1143,10 +1078,10 @@ fn a_save_asks_before_it_writes_over_another_version() {
     assert_eq!(fs::read(&path).unwrap(), ours);
 }
 
-/// A launch through `..` opens the file under its folder's own name, so a file picked in that
+/// A path through `..` opens the file under its folder's own name, so a file picked in that
 /// folder is saved relative to it; through a folder that is not there it opens nothing.
 #[test]
-fn a_launch_through_a_parent_folder_names_the_folder_itself() {
+fn a_path_through_a_parent_folder_names_the_folder_itself() {
     let dir = TempDir::new("darkroom-launch-parent");
     let path = dir.join("a.darkroom");
     let library = Library::default();
@@ -1154,22 +1089,17 @@ fn a_launch_through_a_parent_folder_names_the_folder_itself() {
         .save_to(&library, &path, SavedPaths::Relative, Overwrite::Always)
         .unwrap();
     let argument = dir.join("sub").join("..").join("a.darkroom");
-    let launch = || {
-        let mut status = StatusLog::default();
-        let launched =
-            OpenDocument::open_at_launch(Some(argument.clone()), None, &mut status, &library);
-        let failed = status
-            .cur()
-            .is_some_and(|message| message.line.starts_with("load failed: "));
-        assert_eq!(failed, launched.open.path().is_none());
-        launched.open.path().map(Path::to_path_buf)
+    let open = || {
+        let path = document::absolute_path(&argument).ok()?;
+        let loaded = OpenDocument::load(path, &library).ok()?;
+        loaded.open.path().map(Path::to_path_buf)
     };
     let climbs = |path: &Path| path.components().any(|part| part == Component::ParentDir);
     // Windows folds `..` as text, and then the folder that is not there is no matter.
-    assert!(!launch().is_some_and(|path| climbs(&path)));
+    assert!(!open().is_some_and(|path| climbs(&path)));
 
     fs::create_dir(dir.join("sub")).unwrap();
-    let opened = launch().expect("the document opened");
+    let opened = open().expect("the document opened");
     assert!(!climbs(&opened), "{}", opened.display());
     let base = opened.parent().unwrap();
     assert_eq!(
@@ -1203,4 +1133,35 @@ fn a_launch_through_a_parent_folder_names_the_folder_itself() {
         .unwrap();
     let text = fs::read_to_string(&opened).unwrap();
     assert!(text.contains("\"x.fits\""), "{text}");
+}
+
+/// An edit raised in a pane makes its graph the active one; one the app raised, as a landed pack
+/// does, leaves it, and so does one of a graph no tab shows.
+#[test]
+fn an_edit_of_the_app_leaves_the_active_graph() {
+    let active = |source: EditSource, tabbed: bool| {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let mut held = Compound::new("held", Interface::default());
+        let node_id = held.graph.add(fixture.plain_node());
+        insert_compound(&mut fixture.document, id, held);
+        let graph = GraphId::Compound(id);
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        if tabbed {
+            document.enter(id, None);
+            document.activate(GraphId::Main);
+        }
+        let mut open = OpenDocument::over(document);
+        let to = "Renamed".to_owned();
+        let edit = DocumentRequest::edit(graph, GraphIntent::RenameNode { node_id, to });
+        let facts = open.commit([edit], &library, source);
+        assert_eq!(facts.touched, Touched::Graph(graph));
+        open.document.active() == graph
+    };
+    assert!(active(EditSource::Pane, true));
+    assert!(!active(EditSource::App, true));
+    assert!(!active(EditSource::Pane, false));
 }

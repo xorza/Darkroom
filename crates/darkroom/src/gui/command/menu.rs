@@ -11,7 +11,7 @@
 
 use palantir::{Configure, MenuItem, MenuSeparator, Ui};
 
-use crate::core::document::pane_kind::PaneKind;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
@@ -54,7 +54,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
             Row(C::SaveDocumentAs),
             Separator,
             Row(C::PackResources),
-            Row(C::CancelPack),
+            Row(C::CancelJob),
             Separator,
             Row(C::ShowPane(PaneKind::Preferences)),
             Separator,

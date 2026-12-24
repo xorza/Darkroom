@@ -6,22 +6,19 @@ use std::sync::{Arc, OnceLock};
 use common::{CancelToken, TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId, GraphId,
-    InputDecl, InputPort, Interface, Library, Node, PortId, internals,
+    InputDecl, InputPort, Interface, Library, Node, Numbered, PortId, Ports, internals,
 };
 
 use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::pack::{
-    PackError, PackedInput, copy_all, repointed, sources,
+    PackError, Repointed, copy_all, repointed, sources,
 };
 
 /// The whole of a pack, as one step.
-fn pack(
-    document: &Document,
-    library: &Library,
-    root: &Path,
-) -> Result<Vec<PackedInput>, PackError> {
+fn pack(document: &Document, library: &Library, root: &Path) -> Result<Vec<Repointed>, PackError> {
     let copies = copy_all(
         &sources(document, library, root),
         root,
@@ -64,7 +61,8 @@ fn a_cancelled_pack_stops_and_leaves_no_temporary_file() {
 
 /// A node reading one file on input 1 and several on 2, writing one on 3, and reading a folder on
 /// 4: a pack copies `a.png` and `b.png` once each into `<digest>/<name>`, read-only, and names the
-/// copies on the two reading inputs alone, none in a locked compound; a second pack finds every
+/// copies on the two reading inputs alone, and `c.png` the default of an interface input that reads
+/// it, none in a locked compound; a second pack finds every
 /// file in the folder and changes nothing.
 #[test]
 fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
@@ -106,7 +104,20 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
     );
     // A locked compound reading `b.png` too, which takes no edit, so the pack leaves it.
     let locked = CompoundId::from_u128(9);
-    let mut inner = Compound::new("locked", Interface::default());
+    let default = |id, mode, path: &str| {
+        let value = ConstValue::FsPath(path.to_owned());
+        let decl = InputDecl::optional("default", kind(mode)).default(value);
+        Numbered::new(PortId::new(id), decl)
+    };
+    let interface = |inputs| {
+        Interface::new(Ports {
+            inputs,
+            outputs: Vec::new(),
+        })
+    };
+    let dark = file("dark.png", b"dark");
+    let reads_dark = interface(vec![default(1, FileMode::Open, &dark)]);
+    let mut inner = Compound::new("locked", reads_dark);
     let inner_node = inner.graph.add(Node::from(&reader));
     inner.graph.set_input_binding(
         InputPort::new(inner_node, PortId::new(1)),
@@ -114,6 +125,20 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
     );
     insert_compound(&mut fixture.document, locked, inner);
     fixture.document.sides.get_mut(&locked).unwrap().locked = true;
+    // An open one whose interface reads `c.png` by default and writes the same file.
+    let c = file("c.png", b"ccc");
+    let opened = CompoundId::from_u128(10);
+    let defaults = |read: &str| {
+        interface(vec![
+            default(1, FileMode::Open, read),
+            default(2, FileMode::Save, &c),
+        ])
+    };
+    insert_compound(
+        &mut fixture.document,
+        opened,
+        Compound::new("open", defaults(&c)),
+    );
     let root = dir.path().join("doc.darkroom-resources");
 
     let packed = pack(&fixture.document, &fixture.library, &root).unwrap();
@@ -128,29 +153,40 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
     assert_eq!(
         packed,
         [
-            PackedInput {
+            Repointed::Input {
                 graph: GraphId::Main,
                 port: port(1),
                 value: ConstValue::FsPath(a_copy.clone()),
             },
-            PackedInput {
+            Repointed::Input {
                 graph: GraphId::Main,
                 port: port(2),
                 value: ConstValue::FsPaths(vec![a_copy.clone(), b_copy]),
+            },
+            Repointed::Interface {
+                compound: opened,
+                to: Box::new(defaults(&copy(b"ccc", "c.png"))),
             },
         ]
     );
     assert_eq!(fs::read(&a_copy).unwrap(), b"aaaa");
     assert!(fs::metadata(&a_copy).unwrap().permissions().readonly());
     let digests = fs::read_dir(&root).unwrap().count();
-    assert_eq!(digests, 2, "one folder for each content, no staging left");
+    assert_eq!(digests, 3, "one folder for each content, no staging left");
 
     let mut moved = fixture.document.clone();
-    for PackedInput { graph, port, value } in packed {
-        moved
-            .graphs
-            .graph_mut(graph)
-            .set_input_binding(port, Binding::Const(value));
+    for repointed in packed {
+        match repointed {
+            Repointed::Input { graph, port, value } => moved
+                .graphs
+                .graph_mut(graph)
+                .set_input_binding(port, Binding::Const(value)),
+            Repointed::Interface { compound, to } => {
+                CompoundIntent::SetInterface { id: compound, to }
+                    .commit(&mut moved, &fixture.library, &mut Vec::new())
+                    .unwrap();
+            }
+        }
     }
     assert_eq!(
         pack(&moved, &fixture.library, &root).unwrap(),
@@ -169,7 +205,7 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
     moved.graphs.main_mut().set_input_binding(port(2), None);
     assert_eq!(
         pack(&moved, &fixture.library, &root).unwrap(),
-        [PackedInput {
+        [Repointed::Input {
             graph: GraphId::Main,
             port: port(1),
             value: ConstValue::FsPath(a_copy.clone()),

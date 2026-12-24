@@ -57,6 +57,9 @@ async fn node_patches_stream_before_completion() {
             }
             WorkerReport::Activity(activity) => panic!("unexpected activity: {activity:?}"),
             WorkerReport::Cleared => panic!("unexpected clear"),
+            WorkerReport::Evicted { .. } => panic!("unexpected eviction"),
+            WorkerReport::Ended => panic!("unexpected end"),
+            WorkerReport::Fence(fence) => panic!("unexpected fence: {fence}"),
             WorkerReport::Error(error) => panic!("unexpected worker error: {error}"),
         }
     }

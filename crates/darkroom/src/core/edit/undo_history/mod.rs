@@ -1,21 +1,14 @@
-//! Bitcode-packed undo/redo history in one byte buffer.
+//! Undo/redo history, each entry packed with bitcode in a buffer of its own.
 //!
-//! Every entry, undoable and redoable, lives packed back-to-back in one `bytes: Vec<u8>`, with a
-//! parallel `entries` table of byte ranges. A `cursor` splits the applied entries
-//! (`entries[..cursor]`) from the undone ones (`entries[cursor..]`), so undo/redo are a cursor
-//! step plus one deserialize. A fresh edit discards the redoable tail, appends, and trims the
-//! oldest entries off the front to honor a byte budget.
-//!
-//! Front eviction is O(1): a `head` marks the first live byte, so dropping the oldest entry
-//! advances `head` with no memmove. The dead `[0, head)` prefix is reclaimed lazily by a `drain`
-//! once it grows past the budget, so that one memmove amortizes over a budget of evictions.
+//! A `cursor` splits the applied entries (`entries[..cursor]`) from the undone ones
+//! (`entries[cursor..]`), so undo/redo are a cursor step plus one deserialize. A fresh edit
+//! discards the redoable tail, appends, and drops the oldest entries over the byte budget.
 //!
 //! A held gesture is the one entry not packed yet. Its frames fold into one decoded step in
 //! place, packed once when the gesture is sealed: by the next edit, an undo or a redo. A gesture
 //! that ends where it started records nothing.
 
 use std::collections::VecDeque;
-use std::ops::Range;
 
 use common::SerdeFormat;
 
@@ -34,22 +27,18 @@ struct OpenGesture {
 
 #[derive(Debug)]
 pub(crate) struct UndoHistory {
-    /// The packed history buffer. Live entries occupy `[head, len)`; `[0, head)` is the evicted,
-    /// not yet reclaimed dead prefix. Entry ranges are absolute indices into it.
-    bytes: Vec<u8>,
-    /// First live byte of `bytes`, advanced on eviction and reclaimed by `trim_to_limit`.
-    head: usize,
-    /// Byte range of each packed entry's serialized steps in `bytes`.
-    entries: VecDeque<Range<usize>>,
+    /// Oldest first, each its serialized steps.
+    entries: VecDeque<Vec<u8>>,
+    /// The sum of the entries' bytes.
+    packed_bytes: usize,
     /// Boundary between applied (`entries[..cursor]`) and undone (`entries[cursor..]`) entries.
     cursor: usize,
     /// The held gesture's entry, applied and newer than every packed one.
     /// While it is open there is no undone tail: opening it discarded that.
     open: Option<OpenGesture>,
-    /// Live-byte budget (`len - head`). When a push overflows it the oldest entries are dropped;
-    /// the just-pushed entry always survives, even when it alone exceeds the budget. Bounds
-    /// history by memory rather than entry count, since one entry can dwarf many small ones.
-    /// Physical `bytes` peaks at ~2x this between compactions.
+    /// The budget of `packed_bytes`. When a push overflows it the oldest entries are dropped; the
+    /// just-pushed entry always survives, even when it alone exceeds the budget. Bounds history by
+    /// memory rather than entry count, since one entry can dwarf many small ones.
     max_bytes: usize,
 }
 
@@ -72,9 +61,8 @@ impl UndoHistory {
     pub(crate) fn new(max_bytes: usize) -> Self {
         assert!(max_bytes > 0, "undo history needs a positive byte budget");
         Self {
-            bytes: Vec::new(),
-            head: 0,
             entries: VecDeque::new(),
+            packed_bytes: 0,
             cursor: 0,
             open: None,
             max_bytes,
@@ -113,24 +101,22 @@ impl UndoHistory {
         steps.clear();
     }
 
-    /// Take back the held `gesture`'s entry whole and forget it, as Esc does: each step replays
-    /// backwards, newest first, leaving not even an entry. `false`, touching nothing, when the
-    /// open entry is not `gesture`'s, as an edit in between sealed it.
+    /// Take back the held `gesture`'s open entry and forget it, as Esc does: each step replays
+    /// backwards, newest first, leaving not even an entry. Nothing where the open entry is not
+    /// `gesture`'s, as an edit in between sealed it.
     pub(crate) fn withdraw(
         &mut self,
         gesture: GestureId,
         document: &mut Document,
         on_step: &mut dyn FnMut(&UndoStep),
-    ) -> bool {
-        if self.open.as_ref().is_none_or(|open| open.id != gesture) {
-            return false;
-        }
-        let open = self.open.take().expect("checked above");
+    ) {
+        let Some(open) = self.open.take_if(|open| open.id == gesture) else {
+            return;
+        };
         for step in open.steps.iter().rev() {
             step.revert(document);
             on_step(step);
         }
-        true
     }
 
     pub(crate) fn undo(
@@ -143,7 +129,7 @@ impl UndoHistory {
             return false;
         }
         self.cursor -= 1;
-        let steps = deserialize_steps(&self.bytes[self.entries[self.cursor].clone()]);
+        let steps = deserialize_steps(&self.entries[self.cursor]);
         for step in steps.iter().rev() {
             step.revert(document);
             on_step(step);
@@ -160,7 +146,7 @@ impl UndoHistory {
         if self.cursor == self.entries.len() {
             return false;
         }
-        let steps = deserialize_steps(&self.bytes[self.entries[self.cursor].clone()]);
+        let steps = deserialize_steps(&self.entries[self.cursor]);
         for step in &steps {
             step.apply(document);
             on_step(step);
@@ -169,50 +155,11 @@ impl UndoHistory {
         true
     }
 
-    /// Drop the redoable tail (`entries[cursor..]`) and its bytes. Truncates from the end, so no
-    /// memmove; if that empties the live region, reclaim the dead prefix too.
+    /// Drop the redoable tail (`entries[cursor..]`).
     fn discard_redo(&mut self) {
-        if self.cursor < self.entries.len() {
-            let cut = self.entries[self.cursor].start;
-            self.bytes.truncate(cut);
-            self.entries.truncate(self.cursor);
-            if self.entries.is_empty() {
-                self.bytes.clear();
-                self.head = 0;
-            }
+        for entry in self.entries.drain(self.cursor..) {
+            self.packed_bytes -= entry.len();
         }
-    }
-
-    fn trim_to_limit(&mut self) {
-        // Runs only right after a push, where every entry is applied, which the eviction
-        // `cursor -= 1` below relies on.
-        debug_assert_eq!(
-            self.cursor,
-            self.entries.len(),
-            "trim_to_limit expects all entries applied"
-        );
-        // Always keep the last (just-pushed) entry.
-        while self.entries.len() > 1 && self.bytes.len() - self.head > self.max_bytes {
-            let removed = self.entries.pop_front().unwrap();
-            self.head = removed.end;
-            self.cursor -= 1;
-        }
-        // Lazily, so the one memmove amortizes over a budget of evictions and physical `bytes`
-        // stays ~2× the budget.
-        if self.head > self.max_bytes {
-            self.bytes.drain(0..self.head);
-            for range in &mut self.entries {
-                range.start -= self.head;
-                range.end -= self.head;
-            }
-            self.head = 0;
-        }
-        debug_assert!(
-            self.entries
-                .front()
-                .map_or(self.head == 0, |range| range.start == self.head),
-            "head must mark the oldest live entry's start"
-        );
     }
 
     /// Pack the open gesture's entry, if one is open. A gesture that ended where it started
@@ -227,30 +174,28 @@ impl UndoHistory {
         }
     }
 
-    /// Append `steps` as the newest applied entry, then trim to the budget.
+    /// Append `steps` as the newest applied entry, then drop the oldest over the budget.
     fn pack(&mut self, steps: &[UndoStep]) {
-        let range = append_steps(&mut self.bytes, steps);
-        self.entries.push_back(range);
+        debug_assert!(
+            !steps.is_empty(),
+            "undo history should not store empty step batches"
+        );
+        debug_assert!(!self.can_redo(), "a push follows a discarded tail");
+        let entry = SerdeFormat::Bitcode
+            .serialize(steps)
+            .expect("bitcode serialize of in-memory undo steps is infallible");
+        self.packed_bytes += entry.len();
+        self.entries.push_back(entry);
+        while self.entries.len() > 1 && self.packed_bytes > self.max_bytes {
+            let dropped = self.entries.pop_front().expect("counted above");
+            self.packed_bytes -= dropped.len();
+        }
         self.cursor = self.entries.len();
-        self.trim_to_limit();
     }
 }
 
 fn deserialize_steps(bytes: &[u8]) -> Vec<UndoStep> {
     SerdeFormat::Bitcode.deserialize(bytes).unwrap()
-}
-
-fn append_steps(buffer: &mut Vec<u8>, steps: &[UndoStep]) -> Range<usize> {
-    debug_assert!(
-        !steps.is_empty(),
-        "undo history should not store empty step batches"
-    );
-    let start = buffer.len();
-    SerdeFormat::Bitcode
-        .serialize_into(steps, buffer)
-        .expect("bitcode serialize of in-memory undo steps is infallible");
-    let end = buffer.len();
-    start..end
 }
 
 #[cfg(test)]

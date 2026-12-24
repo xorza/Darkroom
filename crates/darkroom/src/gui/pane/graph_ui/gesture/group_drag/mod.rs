@@ -112,7 +112,7 @@ impl GroupDrag {
             pressed_at: pointer - travel,
         };
         if let Some(offset) = anchor.offset(ui, graph_ctx) {
-            out.push_graph(graph, anchor.frame(offset));
+            out.extend_graph_in(gesture, graph, [anchor.frame(offset)]);
         }
         self.anchor = Some(anchor);
     }
@@ -148,8 +148,8 @@ impl GroupDrag {
             return;
         }
         if ctx.cancelled() {
-            // The gesture's whole entry goes back, a joined spawn too; should an edit in between
-            // have sealed it, the members go back to where the drag latched them.
+            // The gesture's open entry goes back, a joined spawn too; where an edit in between
+            // sealed the frames before it, the members go back to where the drag latched them.
             stage
                 .out
                 .push_cancel(anchor.gesture, graph_ctx.graph(), anchor.frame(Vec2::ZERO));
@@ -164,7 +164,7 @@ impl GroupDrag {
         if let Some(offset) = anchor.offset(ui, graph_ctx) {
             stage
                 .out
-                .push_graph(graph_ctx.graph(), anchor.frame(offset));
+                .extend_graph_in(anchor.gesture, graph_ctx.graph(), [anchor.frame(offset)]);
         }
     }
 }
@@ -179,7 +179,6 @@ impl Anchor {
     /// The frame of this drag that puts every member at its start plus `offset`.
     fn frame(&self, offset: Vec2) -> GraphIntent {
         GraphIntent::MoveSelection {
-            gesture: self.gesture,
             members: Rc::clone(&self.grab.members),
             offset,
         }

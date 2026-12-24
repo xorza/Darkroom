@@ -56,6 +56,12 @@ pub fn non_unicode_name(idx: u8) -> OsString {
     platform::internals::non_unicode_name(idx)
 }
 
+/// Make a socket at `path`, which is neither a file nor a folder; `false` on Windows, which keeps
+/// none in a folder a test can list.
+pub fn make_socket(path: &Path) -> bool {
+    platform::internals::make_socket(path)
+}
+
 /// The publication temporaries beside `destination`, which a failed publication must not leave
 /// behind: every file named like the ones [`fs`](crate::fs) writes before it renames.
 pub fn publication_temp_files(destination: &Path) -> Vec<PathBuf> {

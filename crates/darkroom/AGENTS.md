@@ -65,10 +65,32 @@ desktop for an agent or a test.
   person's own; an answer that waits for a later act, which the person's own dialog would take.
 - **A screenshot is product API**, the request View ▸ Copy View as Image makes. Refused: a
   test-only readback.
+- **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
+  cancellation stop processing
+  ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
+  Refused: cutting an action in half, which can leave a button held.
+- **A driven session keeps its last 64 shots.** Its answer carries the picture itself, so the file is a
+  copy an agent may read again soon. Refused: all of them, in a folder that is RAM on some systems.
 - **A lost device is replaced offscreen too**, through the call the start made, so an agent sees
   the editor recover. Refused: a session that ends with its device.
 - **No CPU display in the product**: headless needs a GPU adapter, a software one included.
   Refused: a silent fallback, which passes tests that never ran.
+
+### The session
+
+- **A session ends by `App::quit` alone**, the window's close button too, and it takes the recovery
+  out of the app. Refused: a flag beside a recovery that can still write.
+- **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
+  dropping the quit or the open, which the person then asks for twice.
+- **A dialog about the open document dies with it; the question about a crash does not**, so it is a
+  field of `App` and shows while no other is up.
+
+### The worker
+
+- **The worker's word is one ordered stream**, `WorkerOutbox`: its reports and the values its previews
+  publish, under one lock, so what it lets go takes its value along, and it reports an eviction it
+  made. Refused: a store of values beside the reports, which a clear did not empty; the editor
+  predicting an eviction.
 
 ### The document
 
@@ -81,6 +103,18 @@ desktop for an agent or a test.
 - **Paths are absolute in memory and relative inside the document's folder in the file**, never
   with `..`. Refused: relative paths in memory, which an undo after Save As would point at
   another file ([Blender](https://docs.blender.org/manual/en/latest/files/blend/open_save.html)).
+- **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
+  left to unpack; Kdenlive too extracts an archived project in a step of its own
+  ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
+  The open document takes edits meanwhile, and one made since the open was asked is asked about before
+  the archive takes its place. A driver's open stays on the frame, as its caller waits. Refused: one
+  frame as long as the disk takes; a job for each open, which makes a plain file's open two steps for
+  nothing.
+- **An interface input's path default is a path the document holds**, saved, packed, listed and
+  stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
+  ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was
+  not authored for others. Refused: no default on a path port, by which each instance needs its path
+  set by hand.
 - **A path in another system's absolute form stays as the file holds it**; the load report names
   it and the node that reads it fails. Refused: refusing the load, which makes a project
   unopenable for one outside path; clearing the input, which a Save then loses.
@@ -90,6 +124,15 @@ desktop for an agent or a test.
 - **The camera is outside the undo history**, as Photoshop keeps pan and zoom out of History.
 - **A held gesture is one entry, and Esc takes it back whole.** Refused: Blender's Shift+D, where
   Esc leaves the copy.
+- **Esc puts a drag back where it began, whatever landed in between.** The open entry is withdrawn,
+  then the start is applied as a plain edit, a no-op when the entry was whole. Refused: holding a
+  landed job or library update until the drag ends, which leaves a driver that holds a button waiting
+  on work that cannot land. An edit from elsewhere still splits the undo entry, as it came between.
+- **A gesture that was cut off commits nothing it had only drawn**: palantir tells a release from a
+  press that lost its window, as the web tells `pointerup` from `pointercancel`
+  ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event)). A value field
+  and a moved node keep where they got to, as each frame showed it. Refused: one edge for both, by
+  which a half-drawn cut deleted what lay under it.
 
 ### Wire ties
 
@@ -98,10 +141,27 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 - **A route is stored, a strand's slot is derived** each frame by the barycenter heuristic
   (Sugiyama, Tagawa, Toda 1981), as strands cross after nodes move.
+- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
+  method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
+  Technique for Drawing Directed Graphs", section 3,
+  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Ties have no ranks, as two wires may
+  pass two ties in opposite orders, so a sweep goes by the bands' order and reads both neighbors.
+  Refused: the ends alone, one neighbor a sweep, and an order from the neighbors' centers, each with
+  more crossings over random layouts; the median, better by that paper on large ranks and one more
+  rule for a band of a few strands.
+- **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
+  standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
+  [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)),
+  and it points as most of them run. Refused: the sum of the directions, which cancels for two opposite
+  wires; each turned to the first's way, which hangs on which is first and jumps as one passes a right
+  angle to it.
 - **The tie line is Shift+RMB-drag**, Ctrl+Shift+LMB on a trackpad, which has no right-button
   drag, the breaker's chord plus Shift, as Blender adds reroutes; it only ties, and Delete or the
   tie's menu removes one.
 - **A wire is both of its ends**, so a rewire drops its route in the same undo step.
+- **Replace keeps the route of a wire it carries over**, under the new port's number where that
+  differs: the node keeps its id and its place, so the wire joins the same two ends. Refused: dropping
+  each, by which every ribbon round a node is tied again after a Replace.
 - **A tie is an item** in the one selection, and a node set takes the ties inside it. Refused: a
   second selection set.
 - **One wire leaves through the tie's menu.** Refused: dragging a strand out of the band.
@@ -136,10 +196,10 @@ run. Refused: a pass-through node, which changes the graph for layout.
   a small graph while its compound takes edits, a padlock while its author locked it, a chain
   while it follows the library, and a press opens the compound. The card stays a node's, as a lock
   guards only what lies inside, and the instance's wiring and constants live in the graph that
-  holds it; inside a read-only compound its constants and its interface's ports show disabled,
-  each editor's face kept. Its menu offers Open, Expand, Make Unique, Make Local while it follows
-  the library, and Lock or Unlock. As Blender's group node, entered from the
-  icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)), and
+  holds it; inside a read-only compound its constants, its interface's ports and each control that
+  edits a node show disabled, each editor's face kept. Its menu offers Open, Expand, Make Unique,
+  Make Local while it follows the library, and Lock or Unlock. As Blender's group node, entered
+  from the icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)), and
   Houdini's badge of a locked or unlocked asset
   ([editing assets](https://www.sidefx.com/docs/houdini/assets/edit.html)). Refused: a dimmed
   card for a locked compound, which says its instance takes no edit when it does; a lock badge
@@ -173,6 +233,22 @@ run. Refused: a pass-through node, which changes the graph for layout.
   preview's picture do the reading at a distance. Refused: Blender's header wash by category
   ([ThemeNodeEditor](https://docs.blender.org/api/current/bpy.types.ThemeNodeEditor.html)), a third
   use of seven hues; a color a person gives a node, which belongs with visual node groups.
+- **A float shows the fewest decimals, three at least, that hold it within 0.5 %**, as Blender raises
+  a field's precision so that 0.00001 does not read 0.00
+  ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
+  Refused: a fixed count, by which 0.0004 read 0.000 and a scrub stored 0; significant digits alone,
+  which drop the zeros that line a column up; an exponent form past palantir's 15 decimals.
+- **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
+  device. Refused: the texture's, which a device's limit changes.
+- **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and
+  those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
+  worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
+  which shows the thumbnail at each flip; keeping each until its node goes, which has no bound.
+- **A full texture uploads a bounded number of bytes a frame**, through palantir's `stream_image`, the
+  thumbnail over it until it is whole, as Bevy bounds what a frame sends to the GPU
+  ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
+  Refused: one write, which holds the frame it lands in; tiles drawn side by side, whose seams a
+  linear filter shows.
 - **A good run is quiet, and one cause gets one red frame**: a node a failure skipped says so in
   its footer.
 - **Undo reads "Undo"**, as commands reach the history as batches of intents. Refused: a step name

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use glam::Vec2;
-use palantir::{Border, Modifiers, Paint, Rect, Shape, Ui};
+use palantir::{Border, Drag, Modifiers, Paint, Rect, Shape, Ui};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -68,13 +68,18 @@ impl SelectionUi {
     /// Drives the gesture from the outer-canvas response: latches on an unmodified left-drag-start,
     /// tracks the live corner, and recomputes the swept set every frame (read back via
     /// [`Self::preview`]). `Document`/undo are touched once, by the committing `SetSelection` on
-    /// release. The context's Esc drops the band without emitting.
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    /// release. The context's Esc and a drag cut off drop the band without emitting.
+    pub(crate) fn input(
+        &mut self,
+        ui: &mut Ui,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        latching: Option<CanvasGesture>,
+    ) {
         let ctx = stage.ctx;
         let graph_ctx = ctx.graph_ctx();
         let resp = ui.response_for(canvas::outer_wid(stage.ctx.graph_ctx().graph()));
         if self.band.is_none()
-            && ctx.gesture() == Some(CanvasGesture::Select)
+            && latching == Some(CanvasGesture::Select)
             && let Some(p) = resp.pointer_local
             && let Some(travel) = resp.left.drag.delta()
         {
@@ -110,7 +115,7 @@ impl SelectionUi {
         for n in graph_ctx.nodes() {
             // The cached-size world rect, so nodes the viewport cull skipped still sweep.
             // Never-measured nodes (first frame) can't be hit yet.
-            let Some(body) = ctx.geometry().node_world_rect(n) else {
+            let Some(body) = ctx.geometry().node_world_rect(n.node_id, n.pos) else {
                 continue;
             };
             if rect.intersects(body) {
@@ -129,11 +134,14 @@ impl SelectionUi {
         // properties `Selection::Swept` promises are restored here.
         swept.sort_unstable();
         swept.dedup();
-        // Still dragging → stash the updated corner. A `None` delta is the release edge that
-        // commits, and only that frame pays for the owned set the intent carries.
-        if resp.left.drag.delta().is_some() {
-            self.band = Some(band);
-            return;
+        // Only the release commits, and only its frame pays for the owned set the intent carries.
+        match resp.left.drag {
+            Drag::Started { .. } | Drag::Active { .. } => {
+                self.band = Some(band);
+                return;
+            }
+            Drag::Cut | Drag::None => return,
+            Drag::Stopped => {}
         }
         stage.out.push_graph(
             stage.ctx.graph_ctx().graph(),

@@ -90,7 +90,7 @@ mod tests {
 
     use crate::core::document::compound_side::{ReadOnly, SideMarks};
     use crate::core::document::internals::{DocumentFixture, insert_compound};
-    use crate::core::document::sync_state::{DefinitionDigest, Synced};
+    use crate::core::document::sync_state::Synced;
     use crate::core::edit::document_queue::DocumentQueue;
     use crate::core::edit::error::{EditRefusal, IntentError};
     use crate::core::edit::graph_intent::GraphIntent;
@@ -157,18 +157,14 @@ mod tests {
             let compound = Compound::new("Denoise", Interface::default());
             insert_compound(&mut fixture.document, id, compound);
             let picked = fixture.add_instance(id);
-            let digest = DefinitionDigest::of(&fixture.document.graphs, id);
             let marks = SideMarks {
                 shared: true,
-                synced: Some(Synced {
-                    library: digest,
-                    local: digest,
-                }),
+                synced: Some(Synced::level(&fixture.document.graphs, id)),
                 follows: true,
                 locked,
             };
             let side = fixture.document.sides.get_mut(&id).unwrap();
-            side.set_marks(marks);
+            side.set_marks(marks.clone());
             let node = fixture.plain_node();
             let DocumentFixture {
                 mut document,

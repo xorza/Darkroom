@@ -1,8 +1,11 @@
 use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
-use common::{TempDir, fs};
+use common::{CancelToken, TempDir, fs};
+use glam::Vec2;
 use scenarium::{
     Binding, ConstValue, DataType, FileKindId, FileMode, FuncId, InputDecl, InputPort, Library,
     PortId, internals,
@@ -13,13 +16,15 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
-use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_job::JobProgress;
-use crate::core::io::document::internals::write_unchecked;
+use crate::core::io::document::internals::{save, write_unchecked};
 use crate::core::io::document::resources::resource_name::ResourceName;
-use crate::core::io::document::resources::{RefusedEntry, folder, unpack};
+use crate::core::io::document::resources::{
+    RefusedEntry, folder, needs_unpack, unpack, unpack_within,
+};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, Replace, SaveReport, decode, load, save};
+use crate::core::io::document::{self, Replace, SaveReport, decode, load};
 
 fn save_bundling(
     document: &Document,
@@ -89,7 +94,7 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
 
     let loaded = load(&archive).unwrap();
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-    let unpacked = path_of(&loaded.document, port);
+    let unpacked = path_of(&loaded.document.document, port);
     // blake3 of "pixels" names the folder: the file's content, not its name.
     assert_eq!(
         Path::new(&unpacked),
@@ -99,19 +104,12 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert!(fs::metadata(&unpacked).unwrap().permissions().readonly());
 
     let again = dir.join("elsewhere.darkroomz");
-    save(
-        &loaded.document,
-        &library,
-        &again,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&loaded.document.document, &library, &again);
     fs::remove_file(&source).unwrap();
     fs::remove_dir_all(folder(&archive)).unwrap();
     let reloaded = load(&again).unwrap();
     assert!(reloaded.refused.is_empty(), "{:?}", reloaded.refused);
-    let moved = path_of(&reloaded.document, port);
+    let moved = path_of(&reloaded.document.document, port);
     assert_eq!(
         Path::new(&moved),
         folder(&again).join(digest(b"pixels")).join("frame.fits")
@@ -147,7 +145,13 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let unpacked = |name: &str| {
         let (DocumentFixture { mut document, .. }, port) = reading(name);
         let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
-        let refused = unpack(&mut opened, &archive, &mut document);
+        let refused = unpack(
+            &mut opened,
+            &archive,
+            &mut document,
+            &JobProgress::default(),
+        )
+        .unwrap();
         (path_of(&document, port), refused)
     };
     let place = |bytes: &[u8], file: &str| {
@@ -182,6 +186,107 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     assert!(fs::exists(&stale), "another document may name it");
 }
 
+/// What is not unpacked yet is held to the free space by the sizes its entries state, before any
+/// of it is written: 4 + 6 bytes do not fit in 9 and fit in 10, and one there already counts for
+/// nothing. Its paths name the place each would unpack to all the same.
+#[test]
+fn an_archive_larger_than_the_free_space_unpacks_nothing() {
+    let dir = TempDir::new("darkroom-resources-space");
+    let archive = dir.join("scene.darkroomz");
+    let [first, second] =
+        [b"four".as_slice(), b"sixsix"].map(|bytes| format!("resources/{}/a.fits", digest(bytes)));
+    archive_of_entries(&archive, &[(&first, b"four"), (&second, b"sixsix")]);
+    let mut fixture = DocumentFixture::default();
+    let ghost = fixture.ghost_node_at(Vec2::ZERO);
+    fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![first, second]));
+    let root = folder(&archive);
+    let places =
+        [b"four".as_slice(), b"sixsix"].map(|bytes| root.join(digest(bytes)).join("a.fits"));
+    let unpacked = |free| {
+        let mut document = fixture.document.clone();
+        let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
+        let refused = unpack_within(
+            free,
+            &mut opened,
+            &archive,
+            &mut document,
+            &JobProgress::default(),
+        )
+        .unwrap();
+        let mut named = Vec::new();
+        document.for_each_path(|_, path| named.push(PathBuf::from(path)));
+        assert_eq!(named, places);
+        refused
+    };
+
+    assert!(matches!(
+        unpacked(Some(9)).as_slice(),
+        [RefusedEntry::NoSpace { path, count: 2, size: 10, free: 9 }] if *path == root
+    ));
+    assert!(!fs::exists(&root));
+    assert!(unpacked(Some(10)).is_empty());
+    assert_eq!(fs::read(&places[0]).unwrap(), b"four");
+    assert!(unpacked(Some(0)).is_empty(), "both are there");
+    fs::remove_dir_all(&root).unwrap();
+    assert!(unpacked(None).is_empty(), "no figure is no limit");
+    assert_eq!(fs::read(&places[1]).unwrap(), b"sixsix");
+}
+
+/// An unpack told to stop after its first file writes no other and leaves no temporary: the file
+/// that landed stays, so the next one writes the rest alone, and then nothing is left to unpack. An
+/// entry the archive lacks is none to unpack.
+#[test]
+fn an_unpack_stops_between_two_files_and_the_next_takes_up_from_there() {
+    let dir = TempDir::new("darkroom-resources-cancel");
+    let archive = dir.join("scene.darkroomz");
+    let [first, second, absent] = [b"first".as_slice(), b"second", b"absent"]
+        .map(|bytes| format!("resources/{}/a.fits", digest(bytes)));
+    archive_of_entries(&archive, &[(&first, b"first"), (&second, b"second")]);
+    let mut fixture = DocumentFixture::default();
+    let ghost = fixture.ghost_node_at(Vec2::ZERO);
+    fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![first, second, absent]));
+    let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
+    let mut unpack = |progress: &JobProgress| {
+        let mut document = fixture.document.clone();
+        let refused = unpack(&mut opened, &archive, &mut document, progress);
+        let left = needs_unpack(&opened, &archive, &fixture.document);
+        let mut files: Vec<_> = fs::read_dir(folder(&archive))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort_unstable();
+        (refused, left, files)
+    };
+
+    // The wake comes with the count, then with each file that is done.
+    let cancel = Arc::new(OnceLock::<CancelToken>::new());
+    let wakes = AtomicUsize::new(0);
+    let progress = JobProgress::watched(Arc::new({
+        let cancel = Arc::clone(&cancel);
+        move || {
+            if wakes.fetch_add(1, Ordering::Relaxed) == 1 {
+                cancel.get().unwrap().cancel();
+            }
+        }
+    }));
+    cancel.set(progress.cancel.clone()).unwrap();
+    let mut both = [digest(b"first"), digest(b"second")];
+    both.sort_unstable();
+    let (refused, left, files) = unpack(&progress);
+    assert!(matches!(refused, Err(DocumentLoadError::Cancelled)));
+    assert!(left);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(both.contains(&files[0]));
+
+    let (refused, left, files) = unpack(&JobProgress::default());
+    assert!(matches!(
+        refused.unwrap().as_slice(),
+        [RefusedEntry::Missing { .. }]
+    ));
+    assert!(!left);
+    assert_eq!(files, both);
+}
+
 /// A file where the resources folder would go: nothing unpacks, yet a save keeps the bytes, in
 /// place and as another archive, and the next open that can unpacks them.
 #[test]
@@ -203,31 +308,29 @@ fn a_save_keeps_what_the_open_could_not_unpack() {
         "{:?}",
         loaded.refused
     );
-    assert_eq!(Path::new(&path_of(&loaded.document, port)), place);
+    assert_eq!(Path::new(&path_of(&loaded.document.document, port)), place);
 
     let other = dir.join("other.darkroomz");
     for path in [&blocked, &other] {
-        let report = save(
-            &loaded.document,
-            &library,
-            path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .unwrap();
+        let report = save(&loaded.document.document, &library, path);
         assert_eq!(report.missing, []);
     }
     fs::remove_file(folder(&blocked)).unwrap();
     for path in [&blocked, &other] {
         let again = load(path).unwrap();
         assert!(again.refused.is_empty(), "{:?}", again.refused);
-        assert_eq!(fs::read(path_of(&again.document, port)).unwrap(), b"good");
+        assert_eq!(
+            fs::read(path_of(&again.document.document, port)).unwrap(),
+            b"good"
+        );
         // The person deletes the folder while the project is open.
         fs::remove_dir_all(folder(path)).unwrap();
-        let mode = (SavedPaths::Relative, Replace::Any);
-        save(&again.document, &library, path, mode.0, mode.1).unwrap();
+        save(&again.document.document, &library, path);
         let again = load(path).unwrap();
-        assert_eq!(fs::read(path_of(&again.document, port)).unwrap(), b"good");
+        assert_eq!(
+            fs::read(path_of(&again.document.document, port)).unwrap(),
+            b"good"
+        );
     }
 }
 
@@ -239,21 +342,14 @@ fn a_file_held_nowhere_is_missing_and_keeps_its_name() {
     let name = format!("resources/{}/c.fits", digest(b"absent"));
     let gone = folder(&path).join(digest(b"absent")).join("c.fits");
     let (DocumentFixture { document, library }, port) = reading(gone.to_str().unwrap());
-    let report = save(
-        &document,
-        &library,
-        &path,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    let report = save(&document, &library, &path);
     assert_eq!(report.missing, [ResourceName::parse(&name).unwrap()]);
     assert_eq!(
         report.missing_line("saved").as_deref(),
         Some("saved; 1 bundled file is missing: c.fits")
     );
     let decoded = decode(&path).unwrap();
-    assert_eq!(path_of(&decoded.file.document, port), name);
+    assert_eq!(path_of(&decoded.file.document.document, port), name);
 }
 
 /// An entry of the archive being replaced is copied as it lies: stored stays stored, which a
@@ -266,7 +362,6 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
     let name = format!("resources/{}/a.fits", digest(b"pixels"));
     let (DocumentFixture { document, library }, port) = reading(&name);
     let plain = dir.join("plain.darkroom");
-    let saved = (SavedPaths::Relative, Replace::Any);
     write_unchecked(&document, &plain);
     let mut zip = ZipWriter::new(fs::create(&path).unwrap());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -279,7 +374,7 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
     }
     zip.finish().unwrap();
 
-    let loaded = load(&path).unwrap().document;
+    let loaded = load(&path).unwrap().document.document;
     let unpacked = path_of(&loaded, port);
     let mut permissions = fs::metadata(&unpacked).unwrap().permissions();
     #[expect(
@@ -290,7 +385,7 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
     fs::set_permissions(&unpacked, permissions).unwrap();
     fs::write(&unpacked, b"edited").unwrap();
 
-    save(&loaded, &library, &path, saved.0, saved.1).unwrap();
+    save(&loaded, &library, &path);
     let mut archive = ZipArchive::new(fs::open(&path).unwrap()).unwrap();
     let mut entry = archive.by_name(&name).unwrap();
     assert_eq!(entry.compression(), CompressionMethod::Stored);
@@ -301,7 +396,14 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
 
     fs::remove_file(&path).unwrap();
     let other = dir.join("other.darkroomz");
-    let error = save(&loaded, &library, &other, saved.0, saved.1).unwrap_err();
+    let error = document::save(
+        &loaded,
+        &library,
+        &other,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap_err();
     assert!(
         matches!(&error, DocumentSaveError::ResourceChanged { path } if *path == Path::new(&unpacked)),
         "{error:?}"

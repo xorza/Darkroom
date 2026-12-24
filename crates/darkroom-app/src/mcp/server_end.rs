@@ -8,6 +8,8 @@ use crate::mcp::session_thread::Ended;
 pub(crate) enum ServerEnd {
     ClientLeft,
     Session(Ended),
+    /// The window the server runs beside is gone, and the process ends once the answers are written.
+    WindowClosed,
 }
 
 /// What the server serves until.
@@ -15,9 +17,9 @@ pub(crate) enum ServerEnd {
 pub(crate) enum ServeUntil {
     /// The session ends or the client leaves: the process ends then, and its pipes with it.
     SessionOrClient,
-    /// The client leaves: past the session's end each call answers why it ended, as the process
-    /// goes on and a client would wait for an answer that never comes.
-    Client,
+    /// The client leaves or the window closes: past the session's end each call answers why it
+    /// ended, as the process goes on and a client would wait for an answer that never comes.
+    ClientOrWindow,
 }
 
 /// The ends the server's threads tell of, of which the first counts that [`ServeUntil`] names.
@@ -39,10 +41,19 @@ impl Drop for LeftOnDrop {
     }
 }
 
+impl ServeUntil {
+    pub(crate) const fn ends_at(self, end: &ServerEnd) -> bool {
+        match end {
+            ServerEnd::ClientLeft | ServerEnd::WindowClosed => true,
+            ServerEnd::Session(_) => matches!(self, Self::SessionOrClient),
+        }
+    }
+}
+
 impl ServerEnds {
-    /// Room for an end from each of the three threads that tell one: the reader, the writer and
-    /// the editor's. None waits to tell it.
-    const TELLERS: usize = 3;
+    /// Room for an end from each of the four threads that tell one: the reader, the writer, the
+    /// editor's and the window's. None waits to tell it.
+    const TELLERS: usize = 4;
 
     pub(crate) fn new() -> Self {
         let (sender, receiver) = mpsc::sync_channel(Self::TELLERS);

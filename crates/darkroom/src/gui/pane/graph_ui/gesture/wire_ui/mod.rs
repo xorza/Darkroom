@@ -11,7 +11,7 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
+use crate::gui::pane::graph_ui::gesture::glyph_drag::{GlyphDrag, GlyphStep};
 use crate::gui::pane::graph_ui::gesture::preview_drag;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
@@ -42,12 +42,20 @@ impl WireUi {
         self.state.map(GlyphDrag::node)
     }
 
-    /// Drives the in-flight wire: latches a fresh drag, tracks the snap target, and resolves on
-    /// the button's release.
+    /// Starts a wire off the port a drag started on this frame. The output column drops out while
+    /// the preview-spawn chord is held: that chord is the preview drag's, so the two controllers
+    /// never both latch one press.
+    pub(crate) fn latch(&mut self, ui: &mut Ui, geometry: &CanvasGeometry) {
+        let preview_chord = preview_drag::modifier_held(ui);
+        self.state = GlyphDrag::latch(&geometry.ports, |port| {
+            !preview_chord || port.kind == PortKind::Input
+        });
+    }
+
+    /// Drives the in-flight wire: tracks the snap target, and resolves on the button's release.
     ///
-    /// The first port whose `PortLayer::started_drag` names starts a wire. While it is held,
-    /// every port is rescanned each frame for the topmost opposite-kind port under the pointer
-    /// (`drag.snap`). On release a compatible snap commits, a drop on a boundary node exposes the
+    /// While the wire is held, every port is rescanned each frame for the topmost opposite-kind port
+    /// under the pointer (`drag.snap`). On release a compatible snap commits, a drop on a boundary node exposes the
     /// port, an input dropped on its own body gets a const, and a drop on empty canvas returns the
     /// port the wire grew out of, which the palette opens on. The context's Esc drops the wire
     /// without emitting.
@@ -58,29 +66,13 @@ impl WireUi {
     ) -> Option<PortRef> {
         let ctx = stage.ctx;
         let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
-        // Latch only when idle. The output column drops out while the preview-spawn chord is held:
-        // that chord is the preview drag's, so the two controllers never both latch one press.
-        let preview_chord = preview_drag::modifier_held(ui);
-        if self.state.is_none()
-            && let Some(drag) = GlyphDrag::latch(&geometry.ports, |port| {
-                !preview_chord || port.kind == PortKind::Input
-            })
-            && graph_ctx.contains(drag.node())
-        {
-            self.state = Some(drag);
-        }
-        if ctx.cancelled() {
-            self.state = None;
-        }
-        let mut drag = self.state.take()?;
-        // A drag spans frames, and undo runs before this input stage, so the node the wire grew out
-        // of can be deleted under it. The gesture drops rather than re-latching; a commit against
-        // a dead producer is refused at the edit boundary anyway.
-        if !graph_ctx.contains(drag.node()) {
+        let mut drag = self.state.take().filter(|_| !ctx.cancelled())?;
+        let step = drag.step(&geometry.ports);
+        if step == GlyphStep::Dropped {
             return None;
         }
         drag.snap = scan_snap_target(ui, ctx, drag.from);
-        if drag.held(&geometry.ports) {
+        if step == GlyphStep::Held {
             self.state = Some(drag);
             return None;
         }

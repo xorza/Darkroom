@@ -19,7 +19,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::app::App;
 use crate::gui::app::session::internals::SessionHarness;
 use crate::gui::command::Command;
@@ -77,7 +77,7 @@ fn a_settled_frame_records_without_allocating() {
     let view = &mut fixture.document.main_view;
     view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(30.0);
     view.selected.insert(ItemId::Tie(tie));
-    let preview = fixture.add(&preview_sink::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func(Arc::default()));
     fixture.document.validate().unwrap();
     app.adopt_document(OpenDocument::over(fixture.document));
     app.run_state.previews_mut().publish(
@@ -92,11 +92,10 @@ fn a_settled_frame_records_without_allocating() {
         ui.ui_mut().request_repaint();
         ui.frame_app(app)
     };
-    let runs_before = app.run_state.runs_ended();
     let deadline = Instant::now() + RUN_WAIT;
     loop {
         full_frame(&mut ui, &mut app);
-        if app.run_state.ended_since(runs_before) && !app.is_busy() && !ui.has_pending_wake() {
+        if app.runs_are_over() && !app.is_busy() && !ui.has_pending_wake() {
             break;
         }
         assert!(
@@ -104,6 +103,7 @@ fn a_settled_frame_records_without_allocating() {
             "the document's run did not end and settle within {RUN_WAIT:?}"
         );
     }
+    assert_eq!(app.runs_asked(), 1, "the adopted document's own");
     for _ in 0..SETTLE_FRAMES {
         full_frame(&mut ui, &mut app);
     }
@@ -145,7 +145,7 @@ fn a_menu_chord_leaves_the_others_watched() {
 #[test]
 fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_sink::func(Arc::default())));
+    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
     let mut test = SessionHarness::new(fixture);
     test.run_state.previews_mut().publish(
         node,
@@ -246,7 +246,7 @@ fn dirty_flag_tracks_content_edits_not_navigation() {
 #[test]
 fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
     let mut fixture = DocumentFixture::default();
-    let preview = preview_sink::func(Arc::default());
+    let preview = preview_func::func(Arc::default());
     fixture.library.add(preview.clone());
     let mut test = SessionHarness::new(fixture);
     let node_id = NodeId::unique();
@@ -342,7 +342,7 @@ fn the_run_chip_menu_switches_run_on_change() {
 fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
     // A viewer tab names the preview node whose value it shows.
     let mut fixture = DocumentFixture::default();
-    let node_id = fixture.add(&preview_sink::func(Arc::default()));
+    let node_id = fixture.add(&preview_func::func(Arc::default()));
     let mut test = SessionHarness::new(fixture);
     let tab = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id)));
 
@@ -515,7 +515,7 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
         [ItemId::Node(shared)].into_iter().collect()
     );
     assert!(document.view(right).selected.is_empty());
-    assert_eq!(document.active, left);
+    assert_eq!(document.active(), left);
 }
 
 /// One Esc acts once across the panes in view: with nothing in flight it clears the active graph's
@@ -555,7 +555,7 @@ fn an_esc_acts_in_one_pane() {
         test.drain();
         assert_eq!(place(&test), start);
         let document = test.session.open.document();
-        assert_eq!(document.active, left);
+        assert_eq!(document.active(), left);
         [left, right].map(|graph| document.view(graph).selected.len())
     };
     assert_eq!(esc(false), [0, 1]);

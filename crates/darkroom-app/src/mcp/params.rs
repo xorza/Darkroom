@@ -1,14 +1,15 @@
 //! The tools' inputs as an agent writes them, and their conversion to the driver's types. The
 //! JSON shape is this crate's: the driver's types carry no schema.
 
+use std::fmt;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use common::JsonSchema;
+use common::json_schema::{Definitions, Schema};
 use darkroom::DialogAnswer;
 use darkroom::driver::OpenMode;
 use darkroom::driver::action::{Action, Play};
-use darkroom::driver::error::DriverError;
 use darkroom::driver::locator::{EditorTarget, Locator, Side};
 use darkroom::driver::shot::Region;
 use darkroom::driver::state::Detail;
@@ -19,11 +20,13 @@ use serde::Deserialize;
 
 /// The longer side of a shot when the call names none: enough to read a node's labels in a
 /// whole window, at about 1,300 tokens for a 16:10 picture.
-pub(crate) const MAX_SIDE: u32 = 1280;
+pub(crate) const MAX_SIDE: NonZeroU32 = NonZeroU32::new(1280).expect("1280 is not 0");
 pub(crate) const UI_LIMIT: usize = 50;
 pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
 /// An hour, past any run an agent waits for in one call.
 pub(crate) const RUN_TIMEOUT_S_MAX: f32 = 3600.0;
+/// Ten seconds of frames, as each step waits for one: past any drag that shows a move on its way.
+pub(crate) const DRAG_STEPS_MAX: u32 = 600;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -61,8 +64,8 @@ pub(crate) struct ActParams {
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateParams {
     /// `concise` (the default): each graph's nodes and selection, the focus, the status and the
-    /// undo. `detailed` adds each node's id, ports, bindings and run status, and each graph's
-    /// wires and camera.
+    /// undo. `detailed` adds each node's id, ports, bindings, events and run status, and each
+    /// graph's wires, event wires and camera.
     #[serde(default)]
     pub(crate) detail: DetailParam,
     /// Only the nodes whose name contains this, and the wires with one at either end.
@@ -74,7 +77,7 @@ pub(crate) struct StateParams {
 pub(crate) struct UiParams {
     /// Only the widgets whose text contains this, ignoring case.
     pub(crate) filter: Option<String>,
-    /// The most widgets to list, 50 by default; the reply says how many it left out.
+    /// The most widgets to list; the reply says how many it left out.
     pub(crate) limit: Option<usize>,
 }
 
@@ -84,14 +87,14 @@ pub(crate) struct ShotParams {
     /// What to picture; the whole window by default.
     #[serde(default)]
     pub(crate) region: RegionParam,
-    /// The picture's longer side at most, in pixels; 1280 by default.
-    pub(crate) max_side: Option<u32>,
+    /// The picture's longer side at most, in pixels.
+    pub(crate) max_side: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WaitRunParams {
-    /// Seconds to wait for the run, from 0 to 3600, 60 by default.
+    /// Seconds to wait for the run.
     pub(crate) timeout_s: Option<f32>,
 }
 
@@ -128,11 +131,14 @@ pub(crate) enum ActionParam {
         button: ButtonParam,
         #[serde(default)]
         mods: Vec<ModParam>,
-        /// Pointer moves on the way, at least 1; 8 by default.
+        /// Pointer moves on the way, at least 1.
         steps: Option<NonZeroU32>,
     },
     /// Scroll there by `delta` logical pixels; a positive `y` scrolls content down.
-    Scroll { at: LocatorParam, delta: [f32; 2] },
+    Scroll {
+        at: LocatorParam,
+        delta: [Finite; 2],
+    },
     /// Pinch there by `factor`; above 1 zooms in.
     Pinch { at: LocatorParam, factor: f32 },
     /// One key chord: modifiers and one key joined by `+`, as `ctrl+z`, `shift+delete`, `enter`,
@@ -158,23 +164,23 @@ pub(crate) enum LocatorParam {
     Node(String),
     /// A node's title bar, by its name or id: drag it to move the node, double-click to rename.
     Header(String),
-    /// A port circle: the node by name or id, `in` or `out`, the port by name or index.
+    /// A port's glyph: the node by name or id, the side, the port by name or index.
     Port {
         node: String,
         side: SideParam,
         port: String,
     },
     /// A point of the graph canvas, `[x, y]` in the coordinates nodes are placed in.
-    World([f32; 2]),
+    World([Finite; 2]),
     /// The one visible interactive widget whose text is exactly this: a button, a menu item, a
     /// tab, a field.
     Text(String),
     /// A point of the window, `[x, y]` in logical pixels.
-    Screen([f32; 2]),
+    Screen([Finite; 2]),
     /// Another locator's point, moved by `[dx, dy]` logical pixels.
-    Offset { of: Box<Self>, by: [f32; 2] },
-    /// The match at `index`, from 0, of a `node` or `text` locator that matches several, in the
-    /// order an ambiguity error lists them.
+    Offset { of: Box<Self>, by: [Finite; 2] },
+    /// The match at `index`, from 0, of a locator that matches several, in the order an ambiguity
+    /// error lists them.
     Nth { of: Box<Self>, index: usize },
 }
 
@@ -183,6 +189,11 @@ pub(crate) enum LocatorParam {
 pub(crate) enum SideParam {
     In,
     Out,
+    /// The events the node fires, which an event wire leaves.
+    Event,
+    /// Where an event wire lands: the node's own, named `trigger`, or an `Outputs` node's, each
+    /// named as its event.
+    Trigger,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
@@ -227,7 +238,58 @@ pub(crate) enum RegionParam {
     /// A node by name or id, with a 24 px margin.
     Node(String),
     /// A rect of the canvas, `[x, y, w, h]` in the coordinates nodes are placed in.
-    World([f32; 4]),
+    World([Finite; 4]),
+}
+
+/// A number an `f32` holds. JSON's `1e39` reads as infinity there, which no coordinate is.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "f32")]
+pub(crate) struct Finite(f32);
+
+impl TryFrom<f32> for Finite {
+    type Error = &'static str;
+
+    fn try_from(value: f32) -> Result<Self, &'static str> {
+        if value.is_finite() {
+            Ok(Self(value))
+        } else {
+            Err("a number is past what a 32-bit float holds, about 3.4e38")
+        }
+    }
+}
+
+impl JsonSchema for Finite {
+    fn define(defs: &mut Definitions) -> Schema {
+        f32::define(defs)
+    }
+}
+
+/// Why an argument that reads as JSON is no input.
+#[derive(Debug)]
+pub(crate) enum ParamError {
+    BadChord { chord: String },
+    BadPinch { factor: f32 },
+    TooManySteps { steps: NonZeroU32 },
+}
+
+impl fmt::Display for ParamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadChord { chord } => write!(
+                f,
+                "'{chord}' is not a key chord: write modifiers and one key joined by '+', as \
+                 ctrl+shift+z, enter, escape, f2, delete or a single character"
+            ),
+            Self::BadPinch { factor } => write!(
+                f,
+                "a pinch factor of {factor} zooms nowhere; give a positive one, above 1 to zoom in"
+            ),
+            Self::TooManySteps { steps } => write!(
+                f,
+                "a drag of {steps} steps is over the {DRAG_STEPS_MAX} one may take; each is a frame"
+            ),
+        }
+    }
 }
 
 impl From<DetailParam> for Detail {
@@ -239,11 +301,11 @@ impl From<DetailParam> for Detail {
     }
 }
 
-/// A key is parsed here, so a batch with a bad one is refused before any of it plays.
+/// What no input can be is refused here, before any of its batch plays.
 impl TryFrom<ActionParam> for Action {
-    type Error = DriverError;
+    type Error = ParamError;
 
-    fn try_from(action: ActionParam) -> Result<Self, DriverError> {
+    fn try_from(action: ActionParam) -> Result<Self, ParamError> {
         let play = |action: Play| Ok(Self::Play(action));
         match action {
             ActionParam::Hover(at) => play(Play::Hover(at.into())),
@@ -259,25 +321,31 @@ impl TryFrom<ActionParam> for Action {
                 button,
                 mods,
                 steps,
-            } => play(Play::Drag {
-                from: from.into(),
-                to: to.into(),
-                button: button.into(),
-                mods: modifiers(&mods),
-                steps: steps.unwrap_or(PalantirAction::DRAG_STEPS),
-            }),
+            } => {
+                let steps = steps.unwrap_or(PalantirAction::DRAG_STEPS);
+                if steps.get() > DRAG_STEPS_MAX {
+                    return Err(ParamError::TooManySteps { steps });
+                }
+                play(Play::Drag {
+                    from: from.into(),
+                    to: to.into(),
+                    button: button.into(),
+                    mods: modifiers(&mods),
+                    steps,
+                })
+            }
             ActionParam::Scroll { at, delta } => play(Play::Scroll {
                 at: at.into(),
-                delta: WheelDelta::pixels(Vec2::from(delta)),
+                delta: WheelDelta::pixels(vec2(delta)),
             }),
             ActionParam::Pinch { at, factor } => play(Play::Pinch {
                 at: at.into(),
-                factor: ZoomFactor::new(factor).ok_or(DriverError::BadPinch { factor })?,
+                factor: ZoomFactor::new(factor).ok_or(ParamError::BadPinch { factor })?,
             }),
             ActionParam::Key(chord) => {
                 let shortcut = chord
                     .parse::<Shortcut>()
-                    .map_err(|_| DriverError::BadChord { chord })?;
+                    .map_err(|_| ParamError::BadChord { chord })?;
                 play(Play::Key(shortcut))
             }
             ActionParam::Type(text) => play(Play::InsertText(text)),
@@ -297,13 +365,15 @@ impl From<LocatorParam> for Locator {
                 side: match side {
                     SideParam::In => Side::In,
                     SideParam::Out => Side::Out,
+                    SideParam::Event => Side::Event,
+                    SideParam::Trigger => Side::Trigger,
                 },
                 port,
             }),
-            LocatorParam::World(point) => Self::app(EditorTarget::World(Vec2::from(point))),
+            LocatorParam::World(point) => Self::app(EditorTarget::World(vec2(point))),
             LocatorParam::Text(text) => Self::text(text),
-            LocatorParam::Screen(point) => Self::point(Vec2::from(point)),
-            LocatorParam::Offset { of, by } => Self::from(*of).offset(Vec2::from(by)),
+            LocatorParam::Screen(point) => Self::point(vec2(point)),
+            LocatorParam::Offset { of, by } => Self::from(*of).offset(vec2(by)),
             LocatorParam::Nth { of, index } => Self::from(*of).nth(index),
         }
     }
@@ -335,9 +405,16 @@ impl From<RegionParam> for Region {
             RegionParam::Window => Self::Window,
             RegionParam::Pane(name) => Self::Pane(name),
             RegionParam::Node(node) => Self::Node(node),
-            RegionParam::World([x, y, w, h]) => Self::World(Rect::new(x, y, w, h)),
+            RegionParam::World(rect) => {
+                let [x, y, w, h] = rect.map(|Finite(v)| v);
+                Self::World(Rect::new(x, y, w, h))
+            }
         }
     }
+}
+
+fn vec2(xy: [Finite; 2]) -> Vec2 {
+    Vec2::from(xy.map(|Finite(v)| v))
 }
 
 fn modifiers(mods: &[ModParam]) -> ShortcutMods {
@@ -364,9 +441,9 @@ mod tests {
     use glam::Vec2;
     use palantir::Action as PalantirAction;
     use palantir::{PointerButton, Rect, ShortcutMods, WheelDelta, ZoomFactor};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use crate::mcp::params::{ActionParam, RegionParam};
+    use crate::mcp::params::{ActionParam, RegionParam, ShotParams};
 
     /// Each way to write a place, as the hover there.
     #[test]
@@ -450,14 +527,14 @@ mod tests {
             (
                 json!({ "drag": {
                     "from": { "screen": [1.0, 2.0] }, "to": { "screen": [3.0, 4.0] },
-                    "button": "right", "mods": ["shift", "meta"], "steps": 3,
+                    "button": "right", "mods": ["shift", "meta"], "steps": 600,
                 } }),
                 Action::Play(Play::Drag {
                     from: at(1.0, 2.0),
                     to: at(3.0, 4.0),
                     button: PointerButton::Right,
                     mods: ShortcutMods::SHIFT | ShortcutMods::META,
-                    steps: 3.try_into().unwrap(),
+                    steps: 600.try_into().unwrap(),
                 }),
             ),
             (
@@ -527,5 +604,39 @@ mod tests {
             let param: RegionParam = serde_json::from_value(written).unwrap();
             assert_eq!(Region::from(param), read);
         }
+    }
+
+    /// `f32::MAX` is about 3.4028e38: each coordinate takes 3e38 and refuses 1e39, which an `f32`
+    /// reads as infinity. A picture has a side of at least one pixel.
+    #[test]
+    fn a_number_no_input_holds_does_not_read() {
+        let action = |action: Value| serde_json::from_value::<ActionParam>(action).err();
+        let shot = |shot: Value| serde_json::from_value::<ShotParams>(shot).err();
+        let at = json!({ "screen": [1.0, 2.0] });
+        let written = |v: f64| {
+            [
+                action(json!({ "hover": { "world": [v, 0.0] } })),
+                action(json!({ "hover": { "screen": [0.0, v] } })),
+                action(json!({ "hover": { "offset": { "of": at, "by": [v, 0.0] } } })),
+                action(json!({ "scroll": { "at": at, "delta": [0.0, v] } })),
+                shot(json!({ "region": { "world": [0.0, 0.0, v, 1.0] } })),
+            ]
+        };
+        for read in written(3e38) {
+            assert!(read.is_none(), "{read:?}");
+        }
+        for v in [1e39, -1e39] {
+            for refused in written(v) {
+                assert_eq!(
+                    refused.unwrap().to_string(),
+                    "a number is past what a 32-bit float holds, about 3.4e38"
+                );
+            }
+        }
+        assert!(shot(json!({ "max_side": 1 })).is_none());
+        assert_eq!(
+            shot(json!({ "max_side": 0 })).unwrap().to_string(),
+            "invalid value: integer `0`, expected a nonzero u32"
+        );
     }
 }

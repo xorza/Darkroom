@@ -1,7 +1,5 @@
 //! [`Tool`]: the editor's tools, each a job on the editor's thread.
 
-use std::borrow::Cow;
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -11,15 +9,17 @@ use darkroom::driver::Driver;
 use darkroom::driver::action::Action;
 use darkroom::driver::error::{ActFailure, DriverError};
 use darkroom::driver::shot::{LegendNode, Region};
+use darkroom::driver::shot_files::SHOTS_KEPT;
 use darkroom::driver::state::{Detail, NODE_LIMIT, State};
 use glam::UVec2;
+use palantir::Action as PalantirAction;
 use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value};
 
 use crate::mcp::content::Content;
 use crate::mcp::params::{
-    ActParams, MAX_SIDE, OpenParams, RUN_TIMEOUT_S, RUN_TIMEOUT_S_MAX, ShotParams, StateParams,
-    UI_LIMIT, UiParams, WaitRunParams,
+    ActParams, DRAG_STEPS_MAX, MAX_SIDE, OpenParams, RUN_TIMEOUT_S, RUN_TIMEOUT_S_MAX, ShotParams,
+    StateParams, UI_LIMIT, UiParams, WaitRunParams,
 };
 use crate::mcp::session_thread::{Job, Session, ToolError};
 
@@ -72,65 +72,74 @@ impl Tool {
         }
     }
 
-    /// What the tool does and answers, with an example.
-    pub(crate) fn description(self) -> Cow<'static, str> {
+    /// What the tool does and answers, with its defaults and an example.
+    pub(crate) fn description(self) -> String {
         match self {
-            Self::State => Cow::Owned(format!(
+            Self::State => format!(
                 "The editor as text: the open document, whether it has unsaved edits, whether an \
-             undo is possible, each graph (the main graph first, then each compound, the active \
-             one marked) with each of its nodes by name with its rect on screen and its \
-             selection, the focus, the status line, and the warnings and errors logged since the \
-             last call. detailed adds each node's id, ports, bindings and run status, and each \
-             graph's wires and camera. nodes keeps the nodes whose name contains it and the \
-             wires with one at either end; each graph's list stops at {NODE_LIMIT} nodes, and \
-             the answer says how many it left out. Example: \
-             {{\"detail\": \"detailed\", \"nodes\": \"Blur\"}}"
-            )),
-            Self::Open => Cow::Borrowed(
-                "Open a .darkroom or .darkroomz project in the editor, in place of the open document; \
-        with no project, a new unsaved document, which a Save As names. A project that does not \
-        open leaves the open document as it was. The project opens where \
-        it is, so saves reach the original; copy opens a copy of its folder in the session's own \
-        directory in RAM instead, so nothing the session does reaches the original. \
-        Answers with the build the server runs, the session directory, and the editor's state. \
-        Example: {\"project\": \"crates/darkroom/sample/sample.darkroom\"}",
+                 undo is possible, each graph (the main graph first, then each compound, the \
+                 active one marked) with each of its nodes by name with its rect on screen and \
+                 its selection, the focus, the status line, and the warnings and errors logged \
+                 since the last call. detailed adds each node's id, ports, bindings, events, \
+                 triggers and run status and whether it is disabled, and each graph's wires, \
+                 event wires and camera. nodes keeps the nodes whose name contains it and the \
+                 wires with one at either end; each graph's list stops at {NODE_LIMIT} nodes, and \
+                 the answer says how many it left out. Example: \
+                 {{\"detail\": \"detailed\", \"nodes\": \"Blur\"}}"
             ),
-            Self::Act => Cow::Borrowed(
-                "Play input into the editor: clicks, double clicks, drags, scrolls, \
-        pinches, key chords, typed text, the answers file dialogs take, and a GPU device loss, \
-        \"lose_device\", to see the editor recover. The editor settles \
-        after each action; the first that fails stops the rest, and one that quits the editor \
-        ends the session and the server. An answer is for a dialog of the same call: one no dialog \
-        took is dropped and counted in unused_answers. Name each place with a locator: \
-        node, header, port, text, world, screen, offset or nth. Answers with the selection, the \
-        dirty flag and the focus, and with a shot when one is asked. Example: {\"actions\": \
-        [{\"click\": {\"at\": {\"node\": \"Blur\"}}}, {\"drag\": {\"from\": {\"port\": {\"node\": \
-        \"Load Image\", \"side\": \"out\", \"port\": \"Image\"}}, \"to\": {\"port\": {\"node\": \
-        \"Blur\", \"side\": \"in\", \"port\": \"Image\"}}}}, {\"key\": \"ctrl+s\"}], \"shot\": \
-        {\"region\": {\"node\": \"Blur\"}}}",
+            Self::Open => "Open a .darkroom or .darkroomz project in the editor, in place of the \
+                 open document; with no project, a new unsaved document, which a Save As names. A \
+                 project that does not open leaves the open document as it was. The project opens \
+                 where it is, so saves reach the original; copy opens a copy of its folder in the \
+                 session's own directory in RAM instead, so nothing the session does reaches the \
+                 original. Answers with the build the server runs, the session directory, and the \
+                 editor's state. Example: \
+                 {\"project\": \"crates/darkroom/sample/sample.darkroom\"}"
+                .to_owned(),
+            Self::Act => format!(
+                "Play input into the editor: clicks, double clicks, drags, scrolls, pinches, key \
+                 chords, typed text, the answers file dialogs take, and a GPU device loss, \
+                 \"lose_device\", to see the editor recover. The editor settles after each \
+                 action; the first that fails stops the rest, a cancelled call stops before its \
+                 next one, and one that quits the editor ends the session and the server. A drag \
+                 takes {DRAG_STEPS} steps on its way unless steps says, at most {DRAG_STEPS_MAX}. \
+                 An answer is for a dialog of the same call: one no dialog took is dropped and \
+                 counted in unused_answers. Name each place with a locator: node, header, port, \
+                 text, world, screen, offset or nth. An event wire goes from a port of side event \
+                 to one of side trigger. Answers with the selection, the dirty flag and the \
+                 focus, and with a shot when one is asked. Example: {{\"actions\": \
+                 [{{\"click\": {{\"at\": {{\"node\": \"Blur\"}}}}}}, {{\"drag\": {{\"from\": \
+                 {{\"port\": {{\"node\": \"Load Image\", \"side\": \"out\", \"port\": \
+                 \"Image\"}}}}, \"to\": {{\"port\": {{\"node\": \"Blur\", \"side\": \"in\", \
+                 \"port\": \"Image\"}}}}}}}}, {{\"key\": \"ctrl+s\"}}], \"shot\": {{\"region\": \
+                 {{\"node\": \"Blur\"}}}}}}",
+                DRAG_STEPS = PalantirAction::DRAG_STEPS,
             ),
-            Self::Ui => Cow::Borrowed(
-                "The visible widgets that take input, in paint order: each one's text, \
-        its rect in logical pixels, and whether it clicks, drags, takes the focus or is disabled. \
-        Use it to find the text a text locator names. filter keeps the widgets whose text contains \
-        it, ignoring case; limit caps the list at 50 by default and the answer says how many it \
-        left out. Example: {\"filter\": \"save\"}",
+            Self::Ui => format!(
+                "The visible widgets that take input, in paint order: each one's text, its rect \
+                 in logical pixels, and whether it clicks, drags, takes the focus or is disabled. \
+                 Use it to find the text a text locator names. filter keeps the widgets whose \
+                 text contains it, ignoring case; limit caps the list, at {UI_LIMIT} by default, \
+                 and the answer says how many it left out. Example: {{\"filter\": \"save\"}}"
             ),
-            Self::Shot => Cow::Borrowed(
-                "A picture of the editor as a user's screenshot gives it: the window, a \
-        pane by its tab's name, a node by name with a margin, or a rect of the canvas. It is \
-        scaled so that its longer side is at most max_side pixels, 1280 by default, and comes with \
-        a legend of each visible node and port at its rect in the picture's pixels, so a point \
-        seen in it becomes a locator. Read darkroom_state first: text \
-        costs fewer tokens. Example: {\"region\": {\"node\": \"Blur\"}, \"max_side\": 800}",
+            Self::Shot => format!(
+                "A picture of the editor as a user's screenshot gives it: the window, the \
+                 default, a pane by its tab's name, a node by name with a margin, or a rect of \
+                 the canvas. It is scaled so that its longer side is at most max_side pixels, \
+                 {MAX_SIDE} by default, and comes with a legend of each visible node and port of \
+                 each graph on screen at its rect in the picture's pixels, so a point seen in it \
+                 becomes a locator. It is written to path too, where the last {SHOTS_KEPT} shots \
+                 stay. Read darkroom_state first: text costs fewer tokens. Example: \
+                 {{\"region\": {{\"node\": \"Blur\"}}, \"max_side\": 800}}"
             ),
-            Self::WaitRun => Cow::Borrowed(
-                "Wait until the run a darkroom_act or darkroom_open started last on the \
-        editor's worker has finished and the editor settles, for at most timeout_s seconds, 60 by \
-        default; a run that finished already answers at once, and with none started since the last \
-        wait the answer is an error that says so. An open runs the previews in Run on Change; else start the run in a \
-        darkroom_act, as with the toolbar's run button, a node's run chip or ctrl+r. \
-        Example: {\"timeout_s\": 120}",
+            Self::WaitRun => format!(
+                "Wait until the run a darkroom_act or darkroom_open started last on the editor's \
+                 worker has finished and the editor settles, for at most timeout_s seconds, \
+                 {RUN_TIMEOUT_S} by default and up to {RUN_TIMEOUT_S_MAX}; a run that finished \
+                 already answers at once, and with none started since the last wait the answer is \
+                 an error that says so. An open runs the previews in Run on Change; else start \
+                 the run in a darkroom_act, as with the toolbar's run button, a node's run chip \
+                 or ctrl+r. Example: {{\"timeout_s\": 120}}"
             ),
         }
     }
@@ -151,7 +160,7 @@ impl Tool {
         Ok(match self {
             Self::Act => {
                 let params = ActParams::deserialize(arguments)?;
-                Job::new(|session, _| act(session, params))
+                Job::new(|session, given_up| act(session, params, given_up))
             }
             Self::Open => {
                 let params = OpenParams::deserialize(arguments)?;
@@ -196,14 +205,18 @@ fn open(session: &mut Session, params: &OpenParams) -> Result<Vec<Content>, Tool
     Ok(vec![json(&opened)?])
 }
 
-fn act(session: &mut Session, params: ActParams) -> Result<Vec<Content>, ToolError> {
+fn act(
+    session: &mut Session,
+    params: ActParams,
+    given_up: &dyn Fn() -> bool,
+) -> Result<Vec<Content>, ToolError> {
     let actions = params
         .actions
         .into_iter()
         .map(Action::try_from)
         .collect::<Result<Vec<_>, _>>()?;
     let count = actions.len();
-    let report = match session.driver()?.act(&actions) {
+    let report = match session.driver()?.act(&actions, given_up) {
         Ok(report) => report,
         Err(ActFailure {
             ran,
@@ -261,11 +274,7 @@ fn wait_run(
 }
 
 fn shot(driver: &mut Driver, params: ShotParams) -> Result<Vec<Content>, ToolError> {
-    let Some(max_side) = NonZeroU32::new(params.max_side.unwrap_or(MAX_SIDE)) else {
-        return Err(ToolError(
-            "max_side is 0; give the picture's longer side in pixels".to_string(),
-        ));
-    };
+    let max_side = params.max_side.unwrap_or(MAX_SIDE);
     let shot = driver.shot(&Region::from(params.region), max_side)?;
     let legend = json(&ShotLegend {
         path: &shot.path,

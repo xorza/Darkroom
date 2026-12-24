@@ -4,20 +4,14 @@ use std::time::Duration;
 use common::{TempDir, fs};
 
 use crate::core::document::internals::DocumentFixture;
-use crate::core::io::recovery::internals::leave_behind;
-use crate::core::io::recovery::{INTERVAL, OpenedRecovery, Recovery, WRITE_POLL};
 use crate::core::open_document::{Loaded, OpenDocument};
+use crate::core::recovery::internals::leave_behind;
+use crate::core::recovery::{INTERVAL, OpenedRecovery, Recovery, WRITE_POLL};
 
 fn opened(folder: &Path) -> Recovery {
     let OpenedRecovery { recovery, left } = Recovery::open(folder).unwrap();
     assert!(left.is_empty(), "{left:?}");
     recovery
-}
-
-fn wait(recovery: &Recovery) {
-    while recovery.is_writing() {
-        std::thread::yield_now();
-    }
 }
 
 const fn at(seconds: u64) -> Duration {
@@ -43,23 +37,23 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     );
     open.set_dirty(true);
     assert_eq!(recovery.tick(&open, &library, at(10)), Some(WRITE_POLL));
-    wait(&recovery);
+    recovery.finish_write();
     assert_eq!(recovery.tick(&open, &library, at(11)), None);
     let written = fs::read(&file).unwrap();
     fs::remove_file(&file).unwrap();
     assert_eq!(recovery.tick(&open, &library, at(100)), None);
     assert!(!fs::exists(&file), "no edit since");
 
-    open.touch_content();
+    open.touch_definition();
     assert_eq!(recovery.tick(&open, &library, at(100)), Some(WRITE_POLL));
-    wait(&recovery);
-    open.touch_content();
+    recovery.finish_write();
+    open.touch_definition();
     assert_eq!(recovery.tick(&open, &library, at(101)), Some(at(29)));
     assert_eq!(recovery.tick(&open, &library, at(129)), Some(at(1)));
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     assert_eq!(recovery.tick(&open, &library, at(130)), Some(WRITE_POLL));
-    wait(&recovery);
+    recovery.finish_write();
     assert_eq!(
         recovery.tick(&open, &library, at(131)),
         Some(at(29)),
@@ -67,7 +61,7 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     );
     fs::remove_dir(&file).unwrap();
     assert_eq!(recovery.tick(&open, &library, at(160)), Some(WRITE_POLL));
-    wait(&recovery);
+    recovery.finish_write();
     assert_eq!(recovery.tick(&open, &library, at(161)), None);
     assert_eq!(fs::read(&file).unwrap(), written, "the same document");
 
@@ -95,7 +89,7 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
 
     let mut live = opened(folder);
     live.tick(&open, &library, at(0));
-    wait(&live);
+    live.finish_write();
     assert!(fs::exists(live.file()));
     drop(opened(folder));
     let lost = live.file().to_path_buf();
@@ -112,13 +106,21 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     assert_eq!(restored.path(), open.path());
     assert!(restored.is_dirty());
     assert!(fs::exists(&lost), "until this session's own is written");
+    // A write that fails keeps it too.
+    let own = recovery.file().to_path_buf();
+    fs::create_dir(&own).unwrap();
+    recovery.tick(&restored, &library, at(0));
+    recovery.finish_write();
+    assert!(recovery.holds_restored());
+    assert!(fs::exists(&lost));
+    fs::remove_dir(&own).unwrap();
     assert_eq!(
-        recovery.tick(&restored, &library, at(0)),
+        recovery.tick(&restored, &library, INTERVAL),
         Some(WRITE_POLL),
-        "at once"
+        "its turn"
     );
-    wait(&recovery);
-    recovery.tick(&restored, &library, at(1));
+    recovery.finish_write();
+    recovery.tick(&restored, &library, INTERVAL + at(1));
     assert!(!fs::exists(&lost));
     assert!(fs::exists(recovery.file()));
 }

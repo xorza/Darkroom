@@ -8,11 +8,12 @@ use scenarium::{
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::io::document::file_job::{JobKind, JobStatus};
 use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command, Scope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
@@ -28,7 +29,7 @@ const fn ordinal(command: Command) -> usize {
         Command::SaveDocument => 2,
         Command::SaveDocumentAs => 3,
         Command::PackResources => 4,
-        Command::CancelPack => 5,
+        Command::CancelJob => 5,
         Command::Quit => 6,
         Command::Undo => 7,
         Command::Redo => 8,
@@ -118,6 +119,15 @@ fn select(h: &mut SessionHarness, node_id: NodeId) {
 }
 
 fn availability(h: &mut SessionHarness, command: Command) -> Availability {
+    availability_during(h, command, None)
+}
+
+/// [`availability`] while the shell's file job stands at `job`.
+fn availability_during(
+    h: &mut SessionHarness,
+    command: Command,
+    job: Option<JobStatus>,
+) -> Availability {
     let display = h.ui.ui_mut().display();
     let app = AppCtx::new(
         &h.theme,
@@ -125,7 +135,7 @@ fn availability(h: &mut SessionHarness, command: Command) -> Availability {
         &h.run_state,
         &h.shared,
         h.preferences.run_mode,
-        None,
+        job,
     );
     let doc = DocCtx::new(app, &h.session.open);
     command.availability(GraphCtx::of(doc, doc.active(), display))
@@ -248,7 +258,7 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     insert_compound(&mut fixture.document, held, compound);
     let graph = GraphId::Compound(held);
     let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
-    h.session.open.document_mut().active = graph;
+    h.session.open.document_mut().activate(graph);
     // Not in a document a save takes, as no wire runs through it: what a command offers reads the
     // selection alone.
     let lone_tie = Tie {
@@ -306,6 +316,36 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     }
 }
 
+/// Export Compound writes a file, so it waits while another file job runs, as a save does; with no
+/// compound to export it is not offered at all.
+#[test]
+fn an_export_waits_for_the_file_job() {
+    let held = CompoundId::from_u128(1);
+    let mut fixture = DocumentFixture::default();
+    insert_compound(
+        &mut fixture.document,
+        held,
+        Compound::new("Held", Interface::default()),
+    );
+    let graph = GraphId::Compound(held);
+    let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+    h.session.open.document_mut().activate(graph);
+    let packing = JobStatus {
+        kind: JobKind::Pack,
+        done: 1,
+        count: 3,
+    };
+    let export = Command::ExportCompound;
+    for (job, expected) in [
+        (None, Availability::Available),
+        (Some(packing), Availability::Unavailable),
+    ] {
+        assert_eq!(availability_during(&mut h, export, job), expected);
+    }
+    h.session.open.document_mut().activate(GraphId::Main);
+    assert_eq!(availability(&mut h, export), Availability::Unavailable);
+}
+
 /// Cut removes what its clip took and no more: a selected ghost node, which a copy skips, stays.
 #[test]
 fn a_cut_leaves_the_ghost_node_it_did_not_copy() {
@@ -340,7 +380,7 @@ fn a_boundary_node_alone_is_not_offered_to_copy() {
         let graph = GraphId::Compound(held);
         let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
         let document = h.session.open.document_mut();
-        document.active = graph;
+        document.activate(graph);
         document.sides.get_mut(&held).unwrap().view.selected = [ItemId::Node(inputs)].into();
         for command in [
             Command::Cut,

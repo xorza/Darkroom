@@ -42,10 +42,15 @@ impl BreakerUi {
     /// `SetInput { to: None }`, `SetSubscription { to: false }`). `RemoveNode` supersedes any
     /// per-edge severing on the same target, as its undo step already detaches every incoming edge
     /// and pin. The context's Esc drops the scribble without emitting.
-    pub(crate) fn input(&mut self, ui: &Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    pub(crate) fn input(
+        &mut self,
+        ui: &Ui,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+        latching: Option<CanvasGesture>,
+    ) {
         let ctx = stage.ctx;
         // The classifier hands back the latching button, which the stroke polls for continuation.
-        let latch = match ctx.gesture() {
+        let latch = match latching {
             Some(CanvasGesture::Breaker(button)) => Some(button),
             _ => None,
         };

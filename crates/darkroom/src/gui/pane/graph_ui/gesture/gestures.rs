@@ -117,6 +117,32 @@ impl Gestures {
             || camera.in_flight()
     }
 
+    /// Whether a gesture holds a pressed button. A second one latches none beside it, but for the
+    /// camera's, which moves the canvas under any. Destructured like [`Self::reset`].
+    const fn pointer_held(&self) -> bool {
+        let Self {
+            group_drag,
+            breaker_ui,
+            wire_ui,
+            subscription_ui,
+            new_node_ui: _,
+            node_menu: _,
+            selection_ui,
+            tie_ui,
+            tie_widgets,
+            tie_menu: _,
+            camera: _,
+            actions: _,
+        } = self;
+        group_drag.in_flight()
+            || breaker_ui.in_flight()
+            || wire_ui.in_flight()
+            || subscription_ui.in_flight()
+            || selection_ui.in_flight()
+            || tie_ui.in_flight()
+            || tie_widgets.in_flight()
+    }
+
     /// The item whose widget holds the pointer for the gesture in flight, of which there is at most
     /// one. The canvas records it wherever the camera goes: palantir ends the press of a widget
     /// that left the cascade, which every gesture reads as its release.
@@ -141,7 +167,7 @@ impl Gestures {
     ) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
-        let active = graph_ctx.graph() == graph_ctx.document().active;
+        let active = graph_ctx.graph() == graph_ctx.document().active();
         let escape = match scope {
             EscapeScope::Gestures if cancel && self.in_flight() => Escape::Cancels,
             EscapeScope::Selection if plain && active => Escape::Deselects,
@@ -168,19 +194,24 @@ impl Gestures {
     ) {
         // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
         // centers; `preview_drag::modifier_held` keeps them disjoint.
-        if !self.group_drag.in_flight()
+        if !self.pointer_held()
             && let Some(start) = preview_drag::start(ui, stage.ctx)
         {
             self.group_drag
                 .latch(start, stage.ctx.graph_ctx(), ui, stage.out);
         }
+        if !self.pointer_held() {
+            self.wire_ui.latch(ui, stage.ctx.geometry());
+        }
         let dropped = self.wire_ui.input(ui, stage);
-        // Subscription wires latch and commit here; an emitter glyph and a data port can't both
-        // latch (different widget-id spaces).
+        if !self.pointer_held() {
+            self.subscription_ui.latch(stage.ctx.geometry());
+        }
         self.subscription_ui.input(ui, stage);
-        self.selection_ui.input(ui, stage);
-        self.breaker_ui.input(ui, stage);
-        self.tie_ui.input(ui, stage);
+        let latching = stage.ctx.gesture().filter(|_| !self.pointer_held());
+        self.selection_ui.input(ui, stage, latching);
+        self.breaker_ui.input(ui, stage, latching);
+        self.tie_ui.input(ui, stage, latching);
         let added = stage.ctx.gesture() == Some(CanvasGesture::NewNode);
         if let Some(purpose) = dropped
             .map(Purpose::Wire)
@@ -198,8 +229,8 @@ impl Gestures {
         self.actions = actions;
     }
 
-    /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or a
-    /// drag's latch on a node's handle, a tie or its knob.
+    /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or, with
+    /// no other gesture held, a drag's latch on a node's handle, a tie or its knob.
     fn act_on(
         &mut self,
         ui: &mut Ui,
@@ -207,6 +238,9 @@ impl Gestures {
         stage: &mut Stage<'_, CanvasCtx<'_>>,
         ties: &TieLayout,
     ) {
+        if action.edge == PointerEdge::DragStarted && self.pointer_held() {
+            return;
+        }
         let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
         if action.id == canvas::outer_wid(graph) {
             deselect_on_click(action, stage);
@@ -341,7 +375,7 @@ mod tests {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tie::TieId;
-    use crate::core::preview_sink::{self, PreviewSink};
+    use crate::core::preview_func;
     use crate::gui::pane::graph_ui::internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::port_ref::PortRef;
@@ -362,9 +396,7 @@ mod tests {
 
     fn fixture() -> Held {
         let mut fixture = DocumentFixture::default();
-        fixture
-            .library
-            .add(preview_sink::func(Arc::<PreviewSink>::default()));
+        fixture.library.add(preview_func::func(Arc::default()));
         let node = fixture.node_at(Vec2::new(40.0, 200.0));
         let to = fixture.node_at(Vec2::new(700.0, 200.0));
         let wire = fixture.wire(
@@ -376,6 +408,34 @@ mod tests {
         let mut h = CanvasHarness::new(fixture);
         h.prime(3);
         Held { h, node, tie }
+    }
+
+    /// A second button latches no gesture beside the one held: the right button's cut across a wire
+    /// does nothing while the left holds a node, and starts once the node is let go.
+    #[test]
+    fn one_gesture_holds_the_pointer_at_a_time() {
+        let Held { mut h, node, .. } = fixture();
+        let from = h.node_center(node);
+        h.ui.press(from, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(from + Vec2::new(0.0, 300.0));
+        h.frame();
+        assert!(h.graph_ui.gestures.group_drag.in_flight());
+        let stroke = |h: &mut CanvasHarness| {
+            let at = h.screen(Vec2::new(300.0, 700.0));
+            h.ui.press(at, PointerButton::Right);
+            h.frame();
+            h.ui.drag_to(at + Vec2::new(40.0, 0.0));
+            h.frame();
+            h.graph_ui.gestures.breaker_ui.in_flight()
+        };
+        assert!(!stroke(&mut h));
+        assert!(h.graph_ui.gestures.group_drag.in_flight(), "it goes on");
+        h.ui.release(PointerButton::Right);
+        h.ui.release(PointerButton::Left);
+        h.prime(3);
+        assert!(!h.graph_ui.gestures.group_drag.in_flight());
+        assert!(stroke(&mut h));
     }
 
     /// A gesture goes on while the camera carries the item that holds it out of view: the item

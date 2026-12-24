@@ -28,6 +28,9 @@ pub(crate) struct EditFacts {
     /// change none of it. Run on Change reads this, not the content revision, which a drag moves
     /// every frame. Refused: a run on every revision, a compile each drag frame.
     pub(crate) program: bool,
+    /// What a compound's digest or its last share reads changed: what [`Self::program`] says, a
+    /// name or a side. A move, a selection, a stacking and a tie change none of it.
+    pub(crate) definition: bool,
 }
 
 impl EditFacts {
@@ -42,6 +45,7 @@ impl EditFacts {
         ghosted: 0,
         touched: Touched::Nothing,
         program: false,
+        definition: false,
     };
 
     /// Whether this edit leaves a frontend's cached geometry behind. A new node has no cached
@@ -68,6 +72,7 @@ impl BitOr for EditFacts {
             ghosted: self.ghosted + rhs.ghosted,
             touched: self.touched | rhs.touched,
             program: self.program || rhs.program,
+            definition: self.definition || rhs.definition,
         }
     }
 }
@@ -103,6 +108,13 @@ mod tests {
             (
                 EditFacts {
                     binding_kind: true,
+                    ..EditFacts::NONE
+                },
+                true,
+            ),
+            (
+                EditFacts {
+                    ports: true,
                     ..EditFacts::NONE
                 },
                 true,

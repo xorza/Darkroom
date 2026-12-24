@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use glam::Vec2;
-use palantir::{Rect, Response};
+use palantir::{Drag, Rect, Response};
 
 use scenarium::NodeId;
 
@@ -45,8 +45,7 @@ impl<K: NodeKey> PortLayer<K> {
         if let Some(rect) = r.layout_rect {
             self.offsets.insert(key, rect.center() - node_min);
         }
-        let started = r.left.drag.started();
-        if started && self.started_drag.is_none() {
+        if r.left.drag.started() && self.started_drag.is_none() {
             self.started_drag = Some(key);
         }
         self.live.insert(
@@ -54,7 +53,7 @@ impl<K: NodeKey> PortLayer<K> {
             PortInfo {
                 screen_rect: r.rect,
                 hovered: r.hovered(),
-                dragging: started || r.left.drag.delta().is_some(),
+                drag: r.left.drag,
             },
         );
     }
@@ -103,8 +102,9 @@ impl<K: NodeKey> PortLayer<K> {
         self.started_drag
     }
 
-    pub(crate) fn dragging(&self, key: K) -> bool {
-        self.live.get(&key).is_some_and(|i| i.dragging)
+    /// The left drag on `key`'s glyph: [`Drag::None`] for one its node no longer shows.
+    pub(crate) fn drag(&self, key: K) -> Drag {
+        self.live.get(&key).map_or(Drag::None, |i| i.drag)
     }
 
     pub(crate) fn is_hovered(&self, key: K) -> bool {
@@ -129,7 +129,6 @@ struct PortInfo {
     /// `rebuild`, and forced on via `set_hovered` for an active drag's snap target, which
     /// palantir's drag-capture suppression hides.
     hovered: bool,
-    /// Continuous: a drag is live on this port, the frame it started among them. Read on the start
-    /// port to detect release.
-    dragging: bool,
+    /// Read on the port a wire started from, for how its drag ends.
+    drag: Drag,
 }

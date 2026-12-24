@@ -14,7 +14,7 @@ use scenarium::{Binding, InputPort};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::frame::requests::Requests;
 use crate::gui::pane::image_viewer::PreviewDisplay;
 use crate::gui::theme::Theme;
@@ -64,11 +64,10 @@ impl Controls<'_> {
             };
         }
     }
-}
 
-impl Controls<'_> {
     /// The Display toggle: on while the preview shows through the auto stretch. A click sets the
-    /// preview node's Display, one undo step, so the card and every viewer of the node agree.
+    /// preview node's Display, one undo step, so the card and every viewer of the node agree;
+    /// disabled where the node takes no edit.
     pub(super) fn stretch_toggle(self, ui: &mut Ui, display: PreviewDisplay, out: &mut Requests) {
         let auto = display.stretch == DisplayStretch::Auto;
         let (tooltip, to) = if auto {
@@ -84,9 +83,10 @@ impl Controls<'_> {
         };
         if Chip::new(self.wid("stretch"), tooltip)
             .selected(auto)
+            .disabled(display.read_only)
             .show_icon(ui, self.theme, Icon::Stretch)
         {
-            let port = InputPort::new(display.node.node_id, preview_sink::DISPLAY_PORT);
+            let port = InputPort::new(display.node.node_id, preview_func::DISPLAY_PORT);
             out.push_graph(
                 display.node.graph,
                 GraphIntent::set_input(port, Binding::Const(to.to_const())),
@@ -102,8 +102,7 @@ pub(super) fn controls_wid(target: ViewTarget, key: &'static str) -> WidgetId {
 
 /// A readout pill, the text sibling of the toolbar pills at their height: dresses `panel`
 /// (caller-configured id and placement) in the shared pill chrome around one line of `text` in
-/// `ink`, cut with an ellipsis past `max_width`. Used by the header readout and the empty-pane
-/// hint.
+/// `ink`, cut with an ellipsis past `max_width`. Every line the viewer writes over its pane.
 #[derive(Debug)]
 pub(super) struct Readout<'a> {
     pub(super) panel: Panel,

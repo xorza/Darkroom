@@ -10,7 +10,7 @@ use scenarium::NodeId;
 use scenarium::NodeStatus;
 
 use crate::core::wake;
-use crate::core::worker_bridge::report_mailbox::ReportMailbox;
+use crate::core::worker_outbox::WorkerOutbox;
 use crate::gui::state::preview_store::StoredContent;
 
 fn node_id(n: u128) -> ProgramId {
@@ -40,6 +40,12 @@ fn completed_status(executed: &[(ProgramId, f64)], errored: &[ProgramId]) -> Wor
     }))
 }
 
+fn drained(outbox: &WorkerOutbox) -> Vec<WorkerReport> {
+    let mut drained = Drained::default();
+    outbox.drain(&mut drained);
+    drained.reports.into()
+}
+
 fn run_state(nodes: impl IntoIterator<Item = ProgramId>) -> RunState {
     RunState {
         compiled: Some(Arc::new(CompiledGraph::bare(nodes))),
@@ -47,10 +53,10 @@ fn run_state(nodes: impl IntoIterator<Item = ProgramId>) -> RunState {
     }
 }
 
-/// Eviction projects exactly the cone it reaches: a node outside it keeps its RAM figure and its
-/// preview, because its value is still cached.
+/// An eviction the worker reports drops what the evicted nodes show and takes its measured total: a
+/// node it did not reach keeps its RAM figure and its preview, because its value is still cached.
 #[test]
-fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else() {
+fn an_eviction_drops_the_evicted_nodes_and_keeps_everything_else() {
     let evicted_node = node_id(1);
     let remaining_node = node_id(2);
     let mut state = run_state([evicted_node, remaining_node]);
@@ -74,11 +80,15 @@ fn clearing_cache_projections_drops_the_evicted_cone_and_keeps_everything_else()
         .previews
         .seed(remaining_node, StoredContent::Text("kept".into()));
 
-    state.clear_cache_projections(&[evicted_node]);
+    state.apply_report(
+        WorkerReport::Evicted {
+            program_ids: vec![evicted_node],
+            cache_ram_bytes: 12,
+        },
+        &mut StatusLog::default(),
+    );
 
-    // The global total deduplicates shared values, so it cannot be projected from per-node figures
-    // and reads as unknown until the next run.
-    assert_eq!(state.cache_ram_bytes, 0);
+    assert_eq!(state.cache_ram_bytes, 12, "what the worker measured");
     assert_eq!(state.ram_bytes(evicted_node), 0);
     assert_eq!(
         state.ram_bytes(remaining_node),
@@ -272,7 +282,7 @@ fn a_step_changes_a_running_node_alone() {
     let mut rs = run_state([inside, idle]);
     let mut log = StatusLog::default();
     let mut apply = |rs: &mut RunState, report| {
-        rs.apply_reports(&mut VecDeque::from([report]), &mut log);
+        rs.apply_reports([report], &mut log);
     };
     let phase = |phase| WorkerReport::Progress {
         program_id: inside,
@@ -321,22 +331,21 @@ fn a_step_changes_a_running_node_alone() {
     assert_eq!(rs.status(inside), ExecStatus::None);
 }
 
-/// The mailbox holds the last step of each node, in its place after the node's start, and keeps
+/// The outbox holds the last step of each node, in its place after the node's start, and keeps
 /// the start itself.
 #[test]
 fn a_step_supersedes_the_step_before_it_of_its_node() {
     let [a, b] = [1, 2].map(node_id);
-    let mailbox = ReportMailbox::default();
-    mailbox.post(WorkerReport::Progress {
+    let outbox = WorkerOutbox::default();
+    outbox.post(WorkerReport::Progress {
         program_id: a,
         phase: RunPhase::Started { at: Instant::now() },
     });
-    mailbox.post(working(b, 1));
+    outbox.post(working(b, 1));
     for done in [1, 2, 3] {
-        mailbox.post(working(a, done));
+        outbox.post(working(a, done));
     }
-    let mut kept = VecDeque::new();
-    assert_eq!(mailbox.drain(&mut kept), 0, "no step ends a run");
+    let kept = drained(&outbox);
     let kept: Vec<_> = kept
         .into_iter()
         .map(|report| match report {
@@ -448,26 +457,21 @@ fn completed_snapshot_replaces_the_previous_run() {
 }
 
 /// A failed run leaves no results to show, so an execution error clears the last run's statuses. A
-/// flush that wrote nothing fails no run, so the last completed run's statuses stand. A completed
-/// run and a failed one each end a run; the flush ends none.
+/// flush that wrote nothing fails no run, so the last completed run's statuses stand, and what it
+/// says stands past the next run.
 #[test]
 fn only_a_failed_run_clears_the_last_run_statuses() {
     let node = node_id(1);
     let mut rs = run_state([node]);
     let mut log = StatusLog::default();
-    assert!(!rs.ended_since(0), "no run has ended");
-    rs.apply_report(WorkerReport::Activity(WorkerActivity::Executing), &mut log);
-    assert!(!rs.ended_since(0), "the run executes");
     rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
-    assert_eq!(rs.runs_ended(), 1);
-    assert!(rs.ended_since(0));
-    assert!(!rs.ended_since(1), "no run ended after the count read 1");
-    rs.apply_report(WorkerReport::Activity(WorkerActivity::Executing), &mut log);
-    assert!(!rs.ended_since(0), "a later run executes");
 
     rs.apply_report(flush_wrote_nothing(node), &mut log);
     assert_eq!(rs.status(node), ExecStatus::Executed(1.0));
-    assert_eq!(rs.runs_ended(), 1, "the flush ends no run");
+    rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
+    assert!(log.cur().is_some(), "a good run says nothing of the cache");
+    log.succeeded(StatusFamily::Cache);
+    assert_eq!(log.cur(), None);
 
     rs.apply_report(
         WorkerReport::Error(WorkerError::Exec {
@@ -476,7 +480,6 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
         &mut log,
     );
     assert_eq!(rs.status(node), ExecStatus::None);
-    assert_eq!(rs.runs_ended(), 2);
 }
 
 /// A node a failure before it stopped reads as skipped, not failed, so the one node that failed
@@ -622,11 +625,11 @@ fn event_loop_stream([a, b]: [ProgramId; 2]) -> Vec<WorkerReport> {
     stream
 }
 
-/// Each prefix of [`event_loop_stream`] folds through the mailbox to what folding each of its
+/// Each prefix of [`event_loop_stream`] folds through the outbox to what folding each of its
 /// reports leaves. The whole stream keeps 8 of its 30 reports: on each side of the barrier, the
 /// last `Completed`, the error after it and the last `Activity`, with the `Installed` and the
 /// barrier: the run 3 `Completed` drops the run 1 one, the run 4 error the run 2 one, and the run 7
-/// error the run 5 one, which leaves 3 superseded runs.
+/// error the run 5 one.
 #[test]
 fn a_merged_report_stream_folds_as_the_whole_stream() {
     let nodes = [1, 2].map(node_id);
@@ -639,28 +642,20 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
             folded.apply_report(report, &mut folded_log);
         }
 
-        let mailbox = ReportMailbox::default();
+        let outbox = WorkerOutbox::default();
         for report in event_loop_stream(nodes).into_iter().take(prefix_len) {
-            mailbox.post(report);
+            outbox.post(report);
         }
         let mut merged = RunState::new(wake::internals::noop());
         let mut merged_log = StatusLog::default();
-        let mut kept = VecDeque::new();
-        let superseded_runs = mailbox.drain(&mut kept);
+        let kept = drained(&outbox);
         if prefix_len == whole_len {
             assert_eq!(kept.len(), 8);
-            assert_eq!(superseded_runs, 3);
         }
-        merged.runs_ended += superseded_runs;
         for report in kept {
             merged.apply_report(report, &mut merged_log);
         }
 
-        assert_eq!(
-            merged.runs_ended(),
-            folded.runs_ended(),
-            "prefix {prefix_len}"
-        );
         assert_eq!(merged.nodes, folded.nodes, "prefix {prefix_len}");
         assert_eq!(merged.activity, folded.activity, "prefix {prefix_len}");
         assert_eq!(
@@ -673,35 +668,51 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
             format!("{:?}", folded_log.cur()),
             "prefix {prefix_len}"
         );
-        if prefix_len == whole_len {
-            assert_eq!(folded.runs_ended(), 7);
-        }
     }
 }
 
 /// A long event loop behind a hidden window keeps the install and the last run alone: 100 runs that
-/// each complete leave the `Installed`, the last `Completed` and the last `Activity`, and carry the
-/// other 99 runs as a count.
+/// each complete leave the `Installed`, the last `Completed` and the last `Activity`.
 #[test]
 fn a_long_event_loop_keeps_its_last_run_alone() {
     let [a, b] = [1, 2].map(node_id);
-    let mailbox = ReportMailbox::default();
-    mailbox.post(installed(&[a, b]));
+    let outbox = WorkerOutbox::default();
+    outbox.post(installed(&[a, b]));
     for _ in 0..100 {
         for report in event_run(a, completed_status(&[(a, 1.0)], &[])) {
-            mailbox.post(report);
+            outbox.post(report);
         }
     }
-    let mut kept = VecDeque::new();
-    assert_eq!(mailbox.drain(&mut kept), 99);
+    let kept = drained(&outbox);
     assert!(matches!(
-        kept.make_contiguous(),
+        kept.as_slice(),
         [
             WorkerReport::Installed { .. },
             WorkerReport::Completed(_),
             WorkerReport::Activity(WorkerActivity::EventLoop),
         ]
     ));
+}
+
+/// A run is over by its fence, and by no run that ends: the one an earlier ask was cancelled in ends
+/// after it. A fence answers for each before it, so the last alone is kept.
+#[test]
+fn a_run_asked_for_is_over_by_its_fence_alone() {
+    let node = node_id(1);
+    let mut rs = run_state([node]);
+    let mut log = StatusLog::default();
+    let outbox = WorkerOutbox::default();
+    outbox.post(WorkerReport::Fence(1));
+    outbox.post(WorkerReport::Fence(2));
+    outbox.post(completed_status(&[(node, 1.0)], &[]));
+    let kept = drained(&outbox);
+    assert_eq!(kept.len(), 2);
+    for report in kept {
+        rs.apply_report(report, &mut log);
+    }
+    assert_eq!(rs.runs_over(), 2);
+    rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
+    assert_eq!(rs.runs_over(), 2);
 }
 
 /// Each row folds into every instance its path lies inside, outermost first. Two instances of one
@@ -726,7 +737,7 @@ fn each_row_folds_into_every_instance_above_it() {
     ]);
     let mut log = StatusLog::default();
     state.apply_reports(
-        &mut VecDeque::from([completed_status(
+        [completed_status(
             &[
                 (id(&[i1, a]), 1.0),
                 (id(&[i1, b]), 2.0),
@@ -735,7 +746,7 @@ fn each_row_folds_into_every_instance_above_it() {
                 (id(&[i2, n, c]), 0.25),
             ],
             &[id(&[i2, b])],
-        )]),
+        )],
         &mut log,
     );
     let instance = |state: &RunState, ids: &[NodeId]| {
@@ -765,7 +776,7 @@ fn each_row_folds_into_every_instance_above_it() {
 
     let at = Instant::now();
     state.apply_reports(
-        &mut VecDeque::from([
+        [
             WorkerReport::Progress {
                 program_id: id(&[i1, b]),
                 phase: RunPhase::Started { at },
@@ -774,7 +785,7 @@ fn each_row_folds_into_every_instance_above_it() {
                 program_id: id(&[i1, a]),
                 phase: RunPhase::Started { at },
             },
-        ]),
+        ],
         &mut log,
     );
     assert_eq!(instance(&state, &[i1]), running(at));
@@ -856,23 +867,22 @@ fn a_value_is_read_against_the_program_installed_with_it() {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::runtime_library::RuntimeLibrary;
 
-    let runtime = RuntimeLibrary::new(&lens::MlModelPaths::default());
+    let runtime = RuntimeLibrary::stock();
     let mut fixture = DocumentFixture::default();
     let [p, q] =
         [(); 2].map(|()| ProgramId::from(fixture.add(runtime.cur().by_name("Preview").unwrap())));
     for (installed, converts) in [(p, true), (q, false)] {
         let mut state = RunState::new(wake::internals::noop());
         assert!(state.compiled.is_none());
-        state.published.insert(p, DynamicValue::from(5_i64));
         state.apply_reports(
-            &mut VecDeque::from([WorkerReport::Installed {
+            [WorkerReport::Installed {
                 compiled: Arc::new(CompiledGraph::bare([installed])),
                 cache_ram_bytes: 0,
-            }]),
+            }],
             &mut StatusLog::default(),
         );
-        state.queue_published(&fixture.document);
-        assert!(state.published.is_empty(), "taken either way");
+        let published = [(p, DynamicValue::from(5_i64))];
+        state.queue_published(published.into_iter(), &fixture.document);
         assert_eq!(state.previews.holds(p), converts, "{installed:?}");
     }
 }

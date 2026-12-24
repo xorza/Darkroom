@@ -358,3 +358,80 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     assert_eq!(lists_inputs(GraphId::Compound(id)), 1);
     assert_eq!(lists_inputs(GraphId::Main), 0);
 }
+
+/// The rows an open palette lists follow a definition that changes under it, as a followed
+/// compound's update does: the focus stays on its row, or goes to the first where that row went, and
+/// a pick lands the wire on a port the definition declares.
+#[test]
+fn an_open_palette_follows_a_definition_that_changes() {
+    use palantir::Key;
+    use scenarium::{
+        Binding, Compound, CompoundId, InputDecl, Interface, Numbered, OutputPort, Ports,
+    };
+
+    use crate::core::document::internals::insert_compound;
+
+    let taking = |names: &[(u32, &str)]| {
+        let input = |&(id, name): &(u32, &str)| {
+            Numbered::new(PortId::new(id), InputDecl::optional(name, DataType::Int))
+        };
+        Interface::new(Ports {
+            inputs: names.iter().map(input).collect(),
+            outputs: vec![],
+        })
+    };
+    let id = CompoundId::from_u128(1);
+    let mut fixture = DocumentFixture::probes(1);
+    let source = fixture.node(0);
+    let compound = Compound::new("Mix", taking(&[(1, "a"), (2, "b"), (3, "c")]));
+    insert_compound(&mut fixture.document, id, compound);
+    let mut h = CanvasHarness::new(fixture);
+    h.prime(2);
+    let output = PortRef::output(source, PortId::new(1));
+    h.ui.press(wid::port_circle(GraphId::Main, output), PointerButton::Left);
+    h.frame();
+    h.ui.drag_to(Vec2::new(600.0, 600.0));
+    h.frame();
+    h.ui.release(PointerButton::Left);
+    h.prime(2);
+    let landings = |h: &CanvasHarness| {
+        let search = &h.graph_ui.gestures.new_node_ui.search;
+        let ports = (0..search.rows.len())
+            .filter_map(|idx| search.rows.get(idx)?.landing)
+            .map(|landing| landing.port.get())
+            .collect::<Vec<_>>();
+        (ports, search.focused)
+    };
+    let redefine = |h: &mut CanvasHarness, names| {
+        h.redefine(id, taking(names));
+        h.prime(1);
+    };
+    // The probe's one input, then the compound's.
+    assert_eq!(landings(&h), (vec![1, 1, 2, 3], 0));
+    for _ in 0..2 {
+        h.ui.key(Key::ArrowDown);
+        h.prime(1);
+    }
+    assert_eq!(landings(&h).1, 2);
+    redefine(&mut h, &[(2, "b"), (3, "c")]);
+    assert_eq!(landings(&h), (vec![1, 2, 3], 1), "the focus stays on b");
+    h.ui.key(Key::ArrowDown);
+    h.prime(1);
+    redefine(&mut h, &[(2, "b")]);
+    assert_eq!(landings(&h), (vec![1, 2], 0), "c went");
+    h.ui.key(Key::ArrowDown);
+    h.prime(1);
+
+    h.ui.key(Key::Enter);
+    let picked = h.frame();
+    let [
+        GraphIntent::AddNode { node_id, .. },
+        GraphIntent::SetInput { input, to },
+    ] = &*picked
+    else {
+        panic!("a node and its wire: {picked:?}");
+    };
+    assert_eq!((input.node_id, input.port), (*node_id, PortId::new(2)));
+    let wired = Binding::Wire(OutputPort::new(source, PortId::new(1)));
+    assert_eq!(*to, Some(wired));
+}

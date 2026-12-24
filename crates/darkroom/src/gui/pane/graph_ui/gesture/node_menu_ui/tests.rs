@@ -6,10 +6,10 @@ use scenarium::{Binding, GraphId, InputPort, NodeId, PortId, ProgramId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command::Command;
 use crate::gui::command::menu::{MenuRow, NODE_MENU};
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::pane_ask::PaneAsk;

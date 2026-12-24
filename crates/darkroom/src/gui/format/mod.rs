@@ -9,6 +9,7 @@ pub(crate) mod path_preview;
 pub(crate) mod percent;
 pub(crate) mod pixel_size;
 pub(crate) mod shown_value;
+pub(crate) mod type_label;
 
 use std::io::Cursor;
 use std::str;

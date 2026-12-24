@@ -14,23 +14,25 @@
 //!   and a read-only title, and a copy of a node that cannot run has little use.
 //! - **An edit takes a ghost and never makes one.** Binding or clearing an input removes the
 //!   ghost on it in the same step, and a removed node takes the ghosts that touch it; an undo
-//!   puts each back. Only a load makes a ghost or makes one live again.
+//!   puts each back. A ghost is made, or made live again, where a definition or a library moves
+//!   under the graph: a load, an update, a replaced node, and what a paste or a place brings in.
 //! - **View and layout state is repaired, not refused.** Refused: refusing the file, as a bad
 //!   viewport alone would keep the graph closed.
-//! - **A removal closes what stops resolving.** Every removal, edit, undo or redo, goes through
-//!   [`Document::remove_node`], which closes each tab and clears each `through` it broke; an
-//!   undo does not reopen the tab. Refused: scanning every tab each frame.
+//! - **A removal closes what stops resolving.** Every step that takes a node out, applied, undone
+//!   or redone, ends in [`Document::prune_views`], which closes each tab and clears each `through`
+//!   it broke; an undo does not reopen the tab. Refused: scanning every tab each frame.
 //! - **The editor keeps a side beside each compound**: its view and the instance its pane shows
 //!   it through. Refused: the view inside scenarium's `Compound`, which puts the editor's layout
 //!   in the framework; a `GraphSet` generic over what a host keeps beside a compound, which
 //!   threads a type parameter through the scope and the compile.
-//! - **The window has one active graph**, the graph of the pane that last took input: the menu
-//!   bar, the status bar, the selection's inspector and each shortcut act on it, and an edit that
-//!   removes it hands that to the main graph. As VS Code's active editor, the one that
-//!   "currently has focus"
+//! - **The window has one active graph, which an open tab shows**, the graph of the pane that last
+//!   took input: the menu bar, the status bar, the selection's inspector and each shortcut act on
+//!   it. Where its last tab goes, a graph on screen takes its place, else the main graph. As VS
+//!   Code's active editor, the one that "currently has focus"
 //!   ([`window.activeTextEditor`](https://code.visualstudio.com/api/references/vscode-api)).
 //!   Refused: the main graph's selection as the one selection; the active graph moved only by an
-//!   edit, which leaves the menus on a pane no longer in front.
+//!   edit, which leaves the menus on a pane no longer in front; moved by any edit, as a pack or a
+//!   library update edits graphs nobody looks at.
 //! - **One pane per graph, shown through one instance.** The main graph has its tab and each
 //!   compound at most one, whose `through` names the instance whose statuses, previews and timings
 //!   it shows; opened from the palette it shows none. As Blender's Tab and ComfyUI's navigation
@@ -47,13 +49,15 @@
 
 pub(crate) mod compound_side;
 pub(crate) mod error;
+pub(crate) mod free_name;
 pub(crate) mod graph_revision;
 pub(crate) mod graph_view;
 pub(crate) mod inspect_target;
 pub(crate) mod item_id;
-mod layout_file;
-pub(crate) mod load_report;
-pub(crate) mod pane_kind;
+pub(crate) mod path_holder;
+pub(crate) mod path_use;
+pub(crate) mod read_document;
+pub(crate) mod reconciled;
 pub(crate) mod route;
 pub(crate) mod sync_state;
 pub(crate) mod tab_ref;
@@ -66,7 +70,6 @@ pub(crate) mod wire_key;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::mem;
-use std::slice;
 
 use common::IntrospectEnum;
 use lens::DisplayStretch;
@@ -76,31 +79,31 @@ use scenarium::{
     GraphId, GraphSet, InputPort, InstancePath, Library, Manifest, Node, NodeAddr, NodeId,
     PathForm, ProgramId,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::error::DocumentValidationError;
+use crate::core::document::free_name::free_name;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
-use crate::core::document::sync_state::{DefinitionDigest, UntouchedDigests};
+use crate::core::document::path_holder::PathHolder;
+use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
+use crate::core::document::sync_state::{DefinitionDigest, OwnUntouched, UntouchedDigests};
 use crate::core::document::tab_ref::{TabHome, TabRef};
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::free_name::free_name;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
 /// layout showing them.
 ///
-/// A decoded document is made consistent once, by [`Self::reconcile`] at load; every edit after
-/// keeps it so.
+/// One read from a file is a [`ReadDocument`](read_document::ReadDocument) until it is made
+/// consistent, by [`Self::reconcile`] at load; every edit after keeps it so.
 ///
-/// The fields are public so a caller can borrow several at once; accessor methods would each
-/// borrow the whole `Document`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The fields but `active` are public so a caller can borrow several at once; accessor methods would
+/// each borrow the whole `Document`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Document {
     /// Each graph holds only nodes its scope resolves, and keeps the rest as ghost nodes.
     pub(crate) graphs: GraphSet,
@@ -109,11 +112,11 @@ pub(crate) struct Document {
     /// One per compound of `graphs`.
     pub(crate) sides: BTreeMap<CompoundId, CompoundSide>,
     /// The pane arrangement. Mutated only through a `DockOperation`, none of which is undoable.
-    #[serde(with = "layout_file")]
+    #[serde(serialize_with = "read_document::serialize_layout")]
     pub(crate) layout: DockState<TabRef>,
-    /// The graph the window's commands act on. View state, not undoable; a request against a
-    /// graph makes it the active one.
-    pub(crate) active: GraphId,
+    /// The graph the window's commands act on, one an open tab shows. View state, not undoable.
+    /// [`Self::activate`] and [`Self::settle_active`] alone write it.
+    active: GraphId,
     /// The preview the following viewer shows, the one last pressed. View state, saved and not
     /// undoable; `None` until a press, and again once its path stops naming a preview.
     pub(crate) active_preview: Option<ProgramId>,
@@ -140,6 +143,29 @@ impl Default for Document {
 }
 
 impl Document {
+    pub(crate) const fn active(&self) -> GraphId {
+        self.active
+    }
+
+    /// Make `graph` the active one, where an open tab shows it.
+    pub(crate) fn activate(&mut self, graph: GraphId) {
+        if self.layout.find_tab(TabRef::Graph(graph)).is_some() {
+            self.active = graph;
+        }
+    }
+
+    /// Hand the active graph on where no open tab shows it any more: to a graph on screen, else to
+    /// the main graph, whose tab never closes.
+    fn settle_active(&mut self) {
+        if self.layout.find_tab(TabRef::Graph(self.active)).is_none() {
+            self.active = self
+                .layout
+                .active_tabs()
+                .find_map(TabRef::graph)
+                .unwrap_or(GraphId::Main);
+        }
+    }
+
     /// The view of `graph`.
     ///
     /// # Panics
@@ -191,13 +217,14 @@ impl Document {
 
     /// Apply a change of the pane arrangement, then make the graph the focused pane shows the
     /// active one, since a tab picked or a pane focused is input on that pane. A focused pane
-    /// that shows no graph leaves the active graph as it was.
+    /// that shows no graph leaves the active graph as it was, unless its tab closed.
     pub(crate) fn apply_view(&mut self, op: DockOperation<TabRef>) {
         self.layout.apply(op);
         let focused = self.layout.focused();
         if let Some(TabRef::Graph(graph)) = self.layout.group(focused).map(TabGroup::active_tab) {
-            self.active = graph;
+            self.activate(graph);
         }
+        self.settle_active();
     }
 
     /// Bring `tab` into view: where it is open, make it its group's visible tab; else open it in
@@ -314,8 +341,9 @@ impl Document {
     }
 
     /// Show `compound`'s pane through `through`, open or focus its tab, and make it the active
-    /// graph. Navigation: it records nothing. A compound the set no longer holds, or a path that
-    /// names no instance of it, enters nothing.
+    /// graph. A new tab joins the focused group where that holds a graph's, else the main graph's.
+    /// Navigation: it records nothing. A compound the set no longer holds, or a path that names no
+    /// instance of it, enters nothing.
     pub(crate) fn enter(&mut self, compound: CompoundId, through: Option<InstancePath>) {
         let graph = GraphId::Compound(compound);
         let Some(side) = self.sides.get_mut(&compound) else {
@@ -325,10 +353,17 @@ impl Document {
             return;
         }
         side.through = through;
-        self.layout.apply(DockOperation::OpenTab {
-            tab: TabRef::Graph(graph),
-        });
-        self.active = graph;
+        let tab = TabRef::Graph(graph);
+        let among_graphs = self
+            .layout
+            .group(self.layout.focused())
+            .is_some_and(|group| group.tabs().iter().any(|open| open.graph().is_some()));
+        if among_graphs || self.layout.find_tab(tab).is_some() {
+            self.layout.apply(DockOperation::OpenTab { tab });
+        } else {
+            self.open_in_group_of(tab, self.layout.pinned());
+        }
+        self.activate(graph);
     }
 
     /// Put `compound` into the document under `id`, with `side` beside it.
@@ -347,7 +382,7 @@ impl Document {
     }
 
     /// Take compound `id` and its side out, close each tab and clear each `through` that stopped
-    /// resolving, and hand the active graph to the main graph when it was `id`.
+    /// resolving.
     ///
     /// # Panics
     /// If the document holds no compound `id`, or a node places it.
@@ -357,9 +392,6 @@ impl Document {
             .remove_compound(id)
             .expect("a removed compound is in the set");
         let side = self.sides.remove(&id).expect("each compound has a side");
-        if self.active == GraphId::Compound(id) {
-            self.active = GraphId::Main;
-        }
         self.prune_views(&mut |_| {});
         (compound, side)
     }
@@ -384,7 +416,7 @@ impl Document {
         (replaced, view)
     }
 
-    /// [`free_name`] among the compounds' names but `except`'s, the one being renamed.
+    /// [`free_name()`] among the compounds' names but `except`'s, the one being renamed.
     pub(crate) fn free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String {
         free_name(wanted, self.graphs.compounds().len(), |name| {
             self.graphs
@@ -433,18 +465,16 @@ impl Document {
             return Some(graph);
         }
         self.layout.apply(DockOperation::ActivateTab { tab });
-        self.active = graph;
+        self.activate(graph);
         None
     }
 
-    /// Drop a node of `graph`, its placement and its selection membership, then each tab and
-    /// each `through` the removal stopped resolving.
-    pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedNode {
+    /// Drop a node of `graph`, its placement and its selection membership. What shows it stays for
+    /// [`Self::prune_views`], as another node may take its place first.
+    pub(crate) fn detach_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedNode {
         let slot = self.slot_mut(graph);
         unplace(slot.view, node_id);
-        let record = slot.graph.detach_node(node_id);
-        self.prune_views(&mut |_| {});
-        record
+        slot.graph.detach_node(node_id)
     }
 
     /// Point instance `node_id` of `graph` at `compound`, then clear each `through` and close each
@@ -462,16 +492,16 @@ impl Document {
         self.prune_views(&mut |_| {});
     }
 
-    /// [`Self::remove_node`] for a ghost node, which has no viewer and places nothing.
-    pub(crate) fn remove_ghost_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedGhost {
+    /// [`Self::detach_node`] for a ghost node.
+    pub(crate) fn detach_ghost_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedGhost {
         let slot = self.slot_mut(graph);
         unplace(slot.view, node_id);
         slot.graph.detach_ghost_node(node_id)
     }
 
-    /// Clear each stale `through` and active preview, then close each tab the document stopped
-    /// holding, handing `pruned` each change.
-    fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
+    /// Clear each stale `through` and active preview, close each tab the document stopped holding,
+    /// then hand on an active graph no tab shows, handing `pruned` each change.
+    pub(crate) fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
         if let Some(program_id) = self.active_preview
             && !self.holds_preview_node(program_id)
         {
@@ -500,6 +530,11 @@ impl Document {
         for tab in stale {
             pruned(DocumentRepair::TabClosed { tab });
         }
+        let prev = self.active;
+        self.settle_active();
+        if self.active != prev {
+            pruned(DocumentRepair::ActiveReset { graph: prev });
+        }
     }
 
     /// Whether a tab may be open: `Preferences`, the reference, the following viewer and the
@@ -522,6 +557,17 @@ impl Document {
         }
     }
 
+    /// Whether a viewer on screen shows `program_id`, its tab its group's visible one.
+    pub(crate) fn viewed(&self, program_id: ProgramId) -> bool {
+        self.layout.active_tabs().any(|tab| match tab {
+            TabRef::Viewer(ViewTarget::Node(shown)) => shown == program_id,
+            TabRef::Viewer(ViewTarget::Active) => self.active_preview == Some(program_id),
+            TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
+                false
+            }
+        })
+    }
+
     /// Whether `program_id` names a preview node the document holds. Stricter than a graph's
     /// [`Graph::holds`](scenarium::Graph::holds): the preview store holds textures up to 8192²
     /// RGBA8, so a value whose key is not a live preview node releases at the next sweep.
@@ -537,7 +583,7 @@ impl Document {
             .graphs
             .graph_at(program_id.path())
             .expect("a stored preview's node is in the set");
-        let port = InputPort::new(program_id.node_id(), preview_sink::DISPLAY_PORT);
+        let port = InputPort::new(program_id.node_id(), preview_func::DISPLAY_PORT);
         match self.graphs.graph(graph).wiring().binding(port) {
             Some(Binding::Const(value)) => value
                 .as_enum()
@@ -548,24 +594,31 @@ impl Document {
         }
     }
 
-    /// Whether Run on Change runs `program_id`: a preview node the document holds, not disabled.
+    /// Whether Run on Change runs `program_id`: a live preview node the document holds.
     pub(crate) fn runs_preview(&self, program_id: ProgramId) -> bool {
         self.graphs
             .graph_at(program_id.path())
             .and_then(|graph| self.graphs.graph(graph).find(program_id.node_id()))
-            .is_some_and(|node| !node.disabled && node.func_id().is_some_and(preview_sink::is_func))
+            .is_some_and(is_live_preview)
+    }
+
+    /// Whether any graph of the set holds a live preview node, placed or not: with none,
+    /// [`Self::runs_preview`] is false for every program node.
+    pub(crate) fn has_live_preview(&self) -> bool {
+        self.graphs
+            .graphs()
+            .any(|(_, graph)| graph.iter().any(|found| is_live_preview(&found)))
     }
 
     /// Make a decoded document consistent with itself and `library`, and report each change:
     /// [`GraphSet::reconcile`] the graphs, give each compound a side and drop each side of none,
-    /// repair each view, clear each stale `through`, make the main graph active in place of a
-    /// graph the set lacks, and close each tab the document no longer holds. None of it is an edit,
+    /// repair each view, and [`Self::prune_views`]. None of it is an edit,
     /// so each copy of a library compound that was untouched stays so. Afterwards
     /// [`Self::validate`] holds, and the graphs compile.
     ///
     /// `manifest` is what the document's file says each func declared at the save; a document
     /// made in memory has an empty one.
-    pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> LoadReport {
+    pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled {
         let untouched = self.untouched();
         let mut repairs: Vec<DocumentRepair> = self
             .graphs
@@ -582,7 +635,6 @@ impl Document {
             graphs,
             main_view,
             sides,
-            active,
             ..
         } = self;
         sides.retain(|&compound, _| {
@@ -607,10 +659,6 @@ impl Document {
         for (&compound, side) in sides.iter_mut() {
             repair(GraphId::Compound(compound), &mut side.view);
         }
-        if !holds_graph(graphs, *active) {
-            repairs.push(DocumentRepair::ActiveReset { graph: *active });
-            *active = GraphId::Main;
-        }
         self.prune_views(&mut |repair| repairs.push(repair));
         self.settle(&untouched);
         debug_assert!(
@@ -619,19 +667,18 @@ impl Document {
             self.validate()
         );
         let mut foreign_paths = Vec::new();
-        self.for_each_path(|node, path| {
+        self.for_each_path(|holder, path| {
             if PathForm::of(path) == PathForm::Foreign {
                 foreign_paths.push(ForeignPath {
-                    node,
+                    holder,
                     path: path.to_string(),
                 });
             }
         });
-        LoadReport {
+        Reconciled {
             repairs,
             foreign_paths,
             unknown_types: self.graphs.unknown_types(library),
-            refused_entries: Vec::new(),
         }
     }
 
@@ -640,19 +687,26 @@ impl Document {
     pub(crate) fn untouched(&self) -> UntouchedDigests {
         let mut untouched = UntouchedDigests::default();
         for (&id, side) in &self.sides {
-            let Some(synced) = side.synced else {
+            let Some(synced) = &side.synced else {
                 continue;
             };
             if self.graphs.compound(id).is_none() {
                 continue;
             }
-            let now = DefinitionDigest::of(&self.graphs, id);
-            if now.whole == synced.local.whole {
+            if self.graphs.digest(id) == synced.local.whole {
                 untouched.whole.push(id);
             }
-            if now.own == synced.local.own {
-                untouched.own.push(id);
-            }
+            let shared = synced.local.own.iter();
+            let own = shared.filter(|&(&definition, &digest)| {
+                self.graphs.compound(definition).is_some()
+                    && self.graphs.own_digest(definition) == digest
+            });
+            untouched
+                .own
+                .extend(own.map(|(&definition, _)| OwnUntouched {
+                    holder: id,
+                    definition,
+                }));
         }
         untouched
     }
@@ -663,9 +717,9 @@ impl Document {
             let whole = self.graphs.digest(id);
             self.last_local(id).whole = whole;
         }
-        for &id in &untouched.own {
-            let own = self.graphs.own_digest(id);
-            self.last_local(id).own = own;
+        for &OwnUntouched { holder, definition } in &untouched.own {
+            let own = self.graphs.own_digest(definition);
+            self.last_local(holder).own.insert(definition, own);
         }
     }
 
@@ -711,7 +765,7 @@ impl Document {
                 return Err(DocumentValidationError::StaleThrough { compound, path });
             }
         }
-        if !holds_graph(&self.graphs, self.active) {
+        if self.layout.find_tab(TabRef::Graph(self.active)).is_none() {
             return Err(DocumentValidationError::ActiveMissing { graph: self.active });
         }
         for tab in self.layout.all_tabs() {
@@ -727,10 +781,10 @@ impl Document {
         // A file holds relative paths; memory resolves each where it enters, so a relative one
         // here would be read against the working directory.
         let mut relative = None;
-        self.for_each_path(|node, path| {
+        self.for_each_path(|holder, path| {
             if relative.is_none() && PathForm::of(path) == PathForm::Relative {
                 relative = Some(DocumentValidationError::RelativePath {
-                    node,
+                    holder,
                     path: path.to_string(),
                 });
             }
@@ -747,36 +801,48 @@ impl Document {
         }
     }
 
-    /// Visits each path a constant holds in any graph, the ghost nodes' included, with the node
-    /// it binds.
-    pub(crate) fn for_each_path(&self, mut visit: impl FnMut(NodeAddr, &str)) {
+    /// Visits each path the document holds: a constant's in any graph, the ghost nodes' included,
+    /// and an interface input's default.
+    pub(crate) fn for_each_path(&self, mut visit: impl FnMut(PathHolder, &str)) {
+        let mut visit_each = |holder, value: &ConstValue| {
+            for path in value.as_fs_paths().into_iter().flatten() {
+                visit(holder, path);
+            }
+        };
         for (graph, held) in self.graphs.graphs() {
             for (port, value) in held.constants() {
-                for path in value.as_fs_paths().into_iter().flatten() {
-                    visit(NodeAddr::new(graph, port.node_id), path);
+                visit_each(PathHolder::Input(NodeAddr::new(graph, port.node_id)), value);
+            }
+        }
+        for (compound, held) in self.graphs.compounds() {
+            for input in held.decl.interface.inputs() {
+                if let Some(value) = &input.default_value {
+                    let port = input.id;
+                    visit_each(PathHolder::InterfaceDefault { compound, port }, value);
                 }
             }
         }
     }
 
-    /// Replace each path a constant holds, the ghost nodes' included, with `map`'s answer where
-    /// it gives one.
+    /// Replace each path [`Self::for_each_path`] visits with `map`'s answer where it gives one.
     pub(crate) fn map_paths(&mut self, mut map: impl FnMut(&str) -> Option<String>) {
+        let mut map_each = |value: &mut ConstValue| {
+            for path in value.as_fs_paths_mut().into_iter().flatten() {
+                if let Some(mapped) = map(path) {
+                    *path = mapped;
+                }
+            }
+        };
         let ids: Vec<GraphId> = self.graphs.graphs().map(|(graph, _)| graph).collect();
         for graph in ids {
             for value in self.graphs.graph_mut(graph).constants_mut() {
-                let paths: &mut [String] = match value {
-                    ConstValue::FsPath(path) => slice::from_mut(path),
-                    ConstValue::FsPaths(paths) => paths,
-                    _ => continue,
-                };
-                for path in paths {
-                    if let Some(mapped) = map(path) {
-                        *path = mapped;
-                    }
-                }
+                map_each(value);
             }
         }
+        self.graphs.retain_interface_defaults(|_, value| {
+            map_each(value);
+            true
+        });
     }
 }
 
@@ -819,7 +885,12 @@ fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {
     graph
         .find(node_id)
         .and_then(Node::func_id)
-        .is_some_and(preview_sink::is_func)
+        .is_some_and(preview_func::is_func)
+}
+
+/// A preview node that is not disabled.
+fn is_live_preview(node: &Node) -> bool {
+    !node.disabled && node.func_id().is_some_and(preview_func::is_func)
 }
 
 /// The sidebar the editor opens beside the graphs: 450 logical px, kept as the window grows.

@@ -173,6 +173,31 @@ fn a_line_across_a_tie_joins_it() {
     assert_eq!(*to, [ItemId::Tie(tie)].into_iter().collect());
 }
 
+/// A line joins the tie it crossed though the canvas panned it out of view before the release.
+#[test]
+fn a_line_joins_a_tie_that_scrolled_out_of_view() {
+    let Crossed { mut h, x, .. } = crossed(true);
+    let tie = *h.document().main_view.ties.keys().next().unwrap();
+    let center = Vec2::new(x, 250.0);
+    h.document_mut().main_view.ties.get_mut(&tie).unwrap().pos = center;
+    h.frame();
+    let at = h.screen(center);
+    h.ui.hold_modifiers(held(false, true));
+    h.ui.press(at - Vec2::new(150.0, 0.0), PointerButton::Right);
+    h.frame();
+    h.ui.drag_to(at + Vec2::new(150.0, 0.0));
+    h.frame();
+    h.document_mut().main_view.viewport.pan.x -= 700.0;
+    h.frame();
+    assert_eq!(h.ui.rect(wid::tie_body(GraphId::Main, tie)), None);
+    h.ui.release(PointerButton::Right);
+    let intents = h.frame();
+    assert!(
+        matches!(&*intents, [GraphIntent::JoinTie { tie: joined, .. }, _] if *joined == tie),
+        "{intents:?}"
+    );
+}
+
 /// A flick is one move in one frame: the line runs from the press, so it ties what it passed.
 #[test]
 fn a_flick_across_wires_ties_them() {
@@ -351,19 +376,16 @@ fn the_knob_of_a_selected_tie_pins_and_frees_its_angle() {
     let turns: Vec<_> = turned
         .iter()
         .filter_map(|intent| match intent {
-            GraphIntent::SetTieAngle {
-                tie: turned,
-                angle,
-                gesture,
-            } if *turned == tie => Some((*angle, gesture.is_some())),
+            GraphIntent::SetTieAngle { tie: turned, angle } if *turned == tie => Some(*angle),
             _ => None,
         })
         .collect();
     assert_eq!(
         turns,
-        [(TieAngle::Pinned(90.0), true)],
+        [TieAngle::Pinned(90.0)],
         "straight below the center is 90°: {turned:?}"
     );
+    assert_eq!(h.gestures.len(), 1, "it joins the drag's entry");
     h.ui.release(PointerButton::Left);
     h.frame();
 
@@ -375,11 +397,12 @@ fn the_knob_of_a_selected_tie_pins_and_frees_its_angle() {
     assert!(
         matches!(
             &*flicked,
-            [GraphIntent::SetTieAngle { angle, gesture: Some(_), .. }]
+            [GraphIntent::SetTieAngle { angle, .. }]
                 if *angle == TieAngle::Pinned(90.0)
         ),
         "{flicked:?}"
     );
+    assert_eq!(h.gestures.len(), 1);
     h.ui.release(PointerButton::Left);
     let released = h.frame();
     assert!(released.is_empty(), "{released:?}");
@@ -401,7 +424,6 @@ fn the_knob_of_a_selected_tie_pins_and_frees_its_angle() {
             intent,
             GraphIntent::SetTieAngle {
                 angle: TieAngle::Auto,
-                gesture: None,
                 ..
             }
         )),
@@ -510,7 +532,7 @@ fn the_tie_menu_releases_pins_and_removes() {
     assert!(
         matches!(
             &*pinned,
-            [GraphIntent::SetTieAngle { angle: TieAngle::Pinned(degrees), gesture: None, .. }]
+            [GraphIntent::SetTieAngle { angle: TieAngle::Pinned(degrees), .. }]
                 if *degrees == standing
         ),
         "a pin keeps the band where it stands, at {standing}°: {pinned:?}"
@@ -527,10 +549,83 @@ fn the_tie_menu_releases_pins_and_removes() {
             &*freed,
             [GraphIntent::SetTieAngle {
                 angle: TieAngle::Auto,
-                gesture: None,
                 ..
             }]
         ),
         "a pinned tie's menu frees its angle: {freed:?}"
     );
+}
+
+/// A tie's menu names a ghost wire by what its ends show: a ghost node has no declaration to read a
+/// port's name off, nor has a node whose port is gone, so a port no save names reads by its number.
+#[test]
+fn the_tie_menu_names_ghost_wires() {
+    use scenarium::{
+        Binding, EventPort, GhostBinding, GhostSubscription, InputState, Subscription,
+        SubscriptionState,
+    };
+
+    use crate::core::document::wire_key::DataWire;
+
+    let mut fixture = DocumentFixture::default();
+    let from = fixture.node_at(Vec2::new(40.0, 200.0));
+    let to = fixture.node_at(Vec2::new(700.0, 200.0));
+    let ghost = fixture.ghost_node_at(Vec2::new(700.0, 500.0));
+    let output = OutputPort::new(from, PortId::new(1));
+    let mut wires = vec![fixture.wire(output, InputPort::new(to, PortId::new(1)))];
+    let graph = fixture.document.graphs.main_mut();
+    for (node, port) in [(ghost, 1), (to, 9)] {
+        let input = InputPort::new(node, PortId::new(port));
+        let kept = GhostBinding::from(Binding::Wire(output));
+        graph.set_input_state(input, InputState::Ghost(kept));
+        wires.push(WireKey::Data(DataWire { output, input }));
+    }
+    let subscription = Subscription::new(EventPort::new(from, PortId::new(4)), to);
+    graph.set_subscription_state(
+        subscription,
+        SubscriptionState::Ghost(GhostSubscription::default()),
+    );
+    wires.push(WireKey::Event(subscription));
+    fixture.tie(Vec2::new(470.0, 250.0), wires);
+    fixture.document.validate().unwrap();
+    let mut h = CanvasHarness::sized(fixture, glam::UVec2::new(1200, 900));
+    h.prime(3);
+    h.ui.right_click(h.screen(Vec2::new(470.0, 250.0)));
+    h.prime(3);
+    for label in [
+        "Release plain.out \u{2192} plain.a",
+        "Release plain.out \u{2192} Unnamed.#1",
+        "Release plain.out \u{2192} plain.#9",
+        "Release plain.#4 \u{2192} plain",
+    ] {
+        assert_eq!(h.ui.widgets(Some(label)).len(), 1, "{label}");
+    }
+}
+
+/// Esc on a held knob takes the whole turn back: the angle is the one the drag found, and no entry
+/// is left to undo.
+#[test]
+fn esc_takes_a_knobs_turn_back() {
+    use palantir::Key;
+
+    use crate::core::document::tie::TieAngle;
+
+    let (mut h, tie) = one_tie(true);
+    let before = h.document().main_view.ties[&tie].angle;
+    h.ui.press(wid::tie_knob(GraphId::Main, tie), PointerButton::Left);
+    h.frame_applied();
+    for y in [310.0, 350.0] {
+        h.ui.drag_to(h.screen(Vec2::new(470.0, y)));
+        h.frame_applied();
+    }
+    let turned = h.document().main_view.ties[&tie].angle;
+    assert_eq!(turned, TieAngle::Pinned(90.0), "premise: it turned");
+    assert!(h.ctx.open.can_undo());
+    h.ui.key(Key::Escape);
+    h.frame_applied();
+    assert_eq!(h.document().main_view.ties[&tie].angle, before);
+    assert!(!h.ctx.open.can_undo());
+    h.ui.release(PointerButton::Left);
+    h.frame_applied();
+    assert_eq!(h.document().main_view.ties[&tie].angle, before);
 }

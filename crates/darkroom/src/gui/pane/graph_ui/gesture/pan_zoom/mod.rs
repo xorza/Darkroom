@@ -1,5 +1,5 @@
 //! Canvas viewport gesture: middle-drag and scroll pan, command-scroll and pinch zoom-about-cursor
-//! within the canvas's [`ZoomRange`], and the camera commands' framings. The gesture emits
+//! within the canvas's [`ZoomRange`], a drag on the zoom control, and the camera commands' framings. The gesture emits
 //! `GraphIntent::SetViewport`, the one way the document's camera moves.
 
 pub(crate) mod camera_gesture;
@@ -8,14 +8,13 @@ use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 use common::Libm;
 use glam::Vec2;
-use palantir::{Rect, Size, Ui};
+use palantir::{Rect, Size};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::framing::{Framing, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::widgets::zoom_range::ZoomRange;
 
@@ -52,20 +51,15 @@ const RUNG_SLACK: f32 = 1e-3;
 
 impl Framing {
     /// The `SetViewport` intent this framing implies, or `None` when there's nothing to frame: an
-    /// empty selection, nothing to fit, a step past the ladder's end, or a viewport not yet
-    /// measured. The pane size comes from the outer canvas's `layout_rect`; node extents from the
-    /// geometry's cross-frame size cache, position from `NodeCtx::pos`.
+    /// empty selection, nothing to fit, or a step past the ladder's end. `pane` is the size of the
+    /// canvas on screen; node extents come from the geometry's cross-frame size cache, positions
+    /// from `NodeCtx::pos`.
     pub(crate) fn intent(
         self,
-        ui: &Ui,
+        pane: Vec2,
         graph_ctx: GraphCtx<'_>,
         geometry: &CanvasGeometry,
     ) -> Option<GraphIntent> {
-        let vp = ui
-            .response_for(canvas::outer_wid(graph_ctx.graph()))
-            .layout_rect?
-            .size;
-        let pane = Vec2::new(vp.w, vp.h);
         let to = match self {
             Self::Actual => actual_target(geometry, graph_ctx, pane),
             Self::Fit => fit_target(item_bounds(geometry, graph_ctx, Bounded::All)?, pane),
@@ -113,7 +107,7 @@ fn step_target(from: Viewport, step: ZoomStep, pane: Vec2) -> Option<Viewport> {
 /// drag latched: right and up zoom in, left and down out, by `2^((x − y) / 200)` about the pane's
 /// center, held to the canvas's range. Measured from the latch, as a pan drag is, so a dropped
 /// frame cannot drift.
-pub(crate) fn scrub_target(anchor: Viewport, travel: Vec2, pane: Vec2) -> Viewport {
+fn scrub_target(anchor: Viewport, travel: Vec2, pane: Vec2) -> Viewport {
     let factor = ((travel.x - travel.y) / SCRUB_DOUBLING_PX).libm_exp2();
     let mut to = anchor;
     CANVAS_ZOOM.zoom_about(&mut to, pane * 0.5, factor);
@@ -144,7 +138,11 @@ fn item_bounds(
     let nodes = graph_ctx
         .nodes()
         .filter(|n| framed(ItemId::Node(n.node_id)))
-        .map(|n| geometry.node_world_rect(n).unwrap_or_else(|| point(n.pos)));
+        .map(|n| {
+            geometry
+                .node_world_rect(n.node_id, n.pos)
+                .unwrap_or_else(|| point(n.pos))
+        });
     let ties = graph_ctx
         .view()
         .ties

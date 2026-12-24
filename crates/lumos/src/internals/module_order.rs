@@ -7,6 +7,7 @@ use common::internals::module_order::ModuleOrder;
 #[test]
 fn no_module_imports_against_the_order() {
     ModuleOrder {
+        within: "",
         tiers: &[
             &[
                 "error",

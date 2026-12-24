@@ -13,8 +13,8 @@ use common::{ErrorChain, fs, process};
 use lens::MlModelPaths;
 use palantir::{
     Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, Panel,
-    Preference, RadioGroup, RadioLook, Rect, SizeSpec, Spacing, Text, TextEdit, TextWrap, Track,
-    Ui, VAlign, WidgetId,
+    Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit, TextWrap,
+    Track, Ui, VAlign, WidgetId,
 };
 
 use crate::core::io::preferences::Preferences;
@@ -42,81 +42,86 @@ pub(crate) struct PreferencesForm<'a> {
 impl PreferencesForm<'_> {
     pub(crate) fn show(mut self, ui: &mut Ui, preferences: &mut Preferences) {
         let theme = self.theme;
-        Panel::vstack()
-            .id_salt("preferences_view")
+        Scroll::vertical()
+            .id_salt("preferences_scroll")
             .size(SizeSpec::FILL)
-            .padding(theme.pane_padding())
-            .child_align(Align::TOP)
             .show(ui, |ui| {
-                // One grid for every section, so the label, control and button columns line up. A
-                // cell spans no column past the control column: palantir widens a hug column a span
-                // crosses, the fill one included.
-                Grid::new()
-                    .id_salt("preferences_form")
+                Panel::vstack()
+                    .id_salt("preferences_view")
                     .size(SizeSpec::FILL_W)
-                    .max_size((COL_WIDTH, f32::INFINITY))
-                    .cols([Track::HUG, Track::FILL, Track::HUG])
-                    .rows(&form_rows(theme))
-                    .gap(theme.space.sm)
-                    .line_gap(theme.space.xs)
+                    .padding(theme.pane_padding())
+                    .child_align(Align::TOP)
                     .show(ui, |ui| {
-                        self.caption(ui, "Appearance", APPEARANCE_ROW);
-                        self.scheme_row(ui, &mut preferences.color_scheme);
-                        self.interface_size_row(ui, &mut preferences.interface_size);
+                        // One grid for every section, so the label, control and button columns line up. A
+                        // cell spans no column past the control column: palantir widens a hug column a span
+                        // crosses, the fill one included.
+                        Grid::new()
+                            .id_salt("preferences_form")
+                            .size(SizeSpec::FILL_W)
+                            .max_size((COL_WIDTH, f32::INFINITY))
+                            .cols([Track::HUG, Track::FILL, Track::HUG])
+                            .rows(&form_rows(theme))
+                            .gap(theme.space.sm)
+                            .line_gap(theme.space.xs)
+                            .show(ui, |ui| {
+                                self.caption(ui, "Appearance", APPEARANCE_ROW);
+                                self.scheme_row(ui, &mut preferences.color_scheme);
+                                self.interface_size_row(ui, &mut preferences.interface_size);
 
-                        self.caption(ui, "Behavior", BEHAVIOR_ROW);
-                        let toggles = [
-                            (
-                                &mut preferences.load_last_document,
-                                "Load last document on startup",
-                            ),
-                            (
-                                &mut preferences.confirm_unsaved_changes,
-                                "Ask to save unsaved changes",
-                            ),
-                            (
-                                &mut preferences.relative_paths,
-                                "Save paths inside the project folder as relative",
-                            ),
-                        ];
-                        for (row, (value, label)) in (BEHAVIOR_ROW + 1..).zip(toggles) {
-                            Checkbox::new(value)
-                                .label(label)
-                                .grid_cell((row, 1))
-                                .show(ui);
-                        }
+                                self.caption(ui, "Behavior", BEHAVIOR_ROW);
+                                let toggles = [
+                                    (
+                                        &mut preferences.load_last_document,
+                                        "Load last document on startup",
+                                    ),
+                                    (
+                                        &mut preferences.confirm_unsaved_changes,
+                                        "Ask to save unsaved changes",
+                                    ),
+                                    (
+                                        &mut preferences.relative_paths,
+                                        "Save paths inside the project folder as relative",
+                                    ),
+                                ];
+                                for (row, (value, label)) in (BEHAVIOR_ROW + 1..).zip(toggles) {
+                                    Checkbox::new(value)
+                                        .label(label)
+                                        .grid_cell((row, 1))
+                                        .show(ui);
+                                }
 
-                        // ML models: caller-supplied ONNX files the ml_denoise / remove_stars nodes
-                        // load (lumos ships none).
-                        self.caption(ui, "ML Models", MODELS_ROW);
-                        self.model_row(
-                            ui,
-                            ModelRow {
-                                row: MODELS_ROW + 1,
-                                label: "Denoise (DeepSNR)",
-                                kind: MlModelKind::Denoise,
-                                download_label: "Download DeepSNR CLI \u{2197}",
-                                download_url: "https://starnetastro.com/cli-tools/deepsnr/",
-                            },
-                            &mut preferences.ml_models,
-                        );
-                        self.model_row(
-                            ui,
-                            ModelRow {
-                                row: MODELS_ROW + 3,
-                                label: "Star removal (StarNet)",
-                                kind: MlModelKind::StarRemoval,
-                                download_label: "Download StarNet CLI \u{2197}",
-                                download_url: "https://starnetastro.com/cli-tools/starnet/",
-                            },
-                            &mut preferences.ml_models,
-                        );
+                                // ML models: caller-supplied ONNX files the ml_denoise / remove_stars nodes
+                                // load (lumos ships none).
+                                self.caption(ui, "ML Models", MODELS_ROW);
+                                self.model_row(
+                                    ui,
+                                    ModelRow {
+                                        row: MODELS_ROW + 1,
+                                        label: "Denoise (DeepSNR)",
+                                        kind: MlModelKind::Denoise,
+                                        download_label: "Download DeepSNR CLI \u{2197}",
+                                        download_url: "https://starnetastro.com/cli-tools/deepsnr/",
+                                    },
+                                    &mut preferences.ml_models,
+                                );
+                                self.model_row(
+                                    ui,
+                                    ModelRow {
+                                        row: MODELS_ROW + 3,
+                                        label: "Star removal (StarNet)",
+                                        kind: MlModelKind::StarRemoval,
+                                        download_label: "Download StarNet CLI \u{2197}",
+                                        download_url: "https://starnetastro.com/cli-tools/starnet/",
+                                    },
+                                    &mut preferences.ml_models,
+                                );
 
-                        self.caption(ui, "Library", LIBRARY_ROW);
-                        self.library_row(ui, &mut preferences.library_folder);
+                                self.caption(ui, "Library", LIBRARY_ROW);
+                                self.library_row(ui, &mut preferences.library_folder);
 
-                        self.caption(ui, "Memory", MEMORY_ROW);
-                        self.headroom_row(ui, &mut preferences.memory_headroom);
+                                self.caption(ui, "Memory", MEMORY_ROW);
+                                self.headroom_row(ui, &mut preferences.memory_headroom);
+                            });
                     });
             });
     }
@@ -153,7 +158,8 @@ impl PreferencesForm<'_> {
                     .speed(0.1)
                     .suffix(" GiB")
                     .show(ui);
-                if edited.changed {
+                // Once a gesture, not each step of a scrub: the change is a write of the file.
+                if edited.committed {
                     let gib = u32::try_from(gib).expect("the field's range holds it in a u32");
                     *headroom = MemoryHeadroom::Gib(gib);
                 }
@@ -287,6 +293,8 @@ impl PreferencesForm<'_> {
                 .left
                 .clicked()
             {
+                // The dialog may give the same path back, its file there by now.
+                field.checked = None;
                 self.out.push_app(AppCommand::PickMlModel(kind));
             }
 
@@ -511,8 +519,8 @@ fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::UVec2;
-    use palantir::{Key, Modifiers};
+    use glam::{UVec2, Vec2};
+    use palantir::{Key, Modifiers, PointerButton};
 
     use common::{TempDir, TempFile, internals};
     use palantir::Harness;
@@ -574,20 +582,110 @@ mod tests {
         }
     }
 
+    /// A model's row alone, as its section shows it, on `paths`.
+    fn model_frame(h: &mut Harness, row: ModelRow, paths: &mut MlModelPaths) -> Requests {
+        let theme = Theme::new(ColorScheme::Dark);
+        let mut out = Requests::default();
+        h.frame(|ui| {
+            PreferencesForm {
+                theme: &theme,
+                out: &mut out,
+            }
+            .model_row(ui, row, paths);
+        });
+        out
+    }
+
+    const DENOISE: ModelRow = ModelRow {
+        row: 0,
+        label: "Denoise model",
+        kind: MlModelKind::Denoise,
+        download_label: "download",
+        download_url: "https://example.invalid",
+    };
+
+    fn problem(h: &Harness) -> Option<&'static str> {
+        h.ui()
+            .state::<PathField>(path_field_wid(DENOISE.label))?
+            .problem
+    }
+
+    /// A model whose file came back reads healthy once Browse picks the same path again, which
+    /// changes no preference.
+    #[test]
+    fn browse_checks_the_same_path_again() {
+        let file = TempFile::with_extension("darkroom-path-back", "onnx");
+        let mut paths = MlModelPaths {
+            denoise: Some(file.path().to_path_buf()),
+            star_removal: None,
+        };
+        let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
+        model_frame(&mut h, DENOISE, &mut paths);
+        model_frame(&mut h, DENOISE, &mut paths);
+        assert_eq!(problem(&h), Some("File not found"));
+        fs::write(file.path(), b"x").unwrap();
+        model_frame(&mut h, DENOISE, &mut paths);
+        assert_eq!(problem(&h), Some("File not found"), "no stat a frame");
+
+        h.click(h.widgets(Some("Browse"))[0].id);
+        let mut out = model_frame(&mut h, DENOISE, &mut paths);
+        assert!(matches!(
+            out.pop_app(),
+            Some(AppCommand::PickMlModel(MlModelKind::Denoise))
+        ));
+        model_frame(&mut h, DENOISE, &mut paths);
+        assert_eq!(problem(&h), None);
+    }
+
+    /// A drag on the memory field sets the preference once, as it ends: 20 px at 0.1 GiB a pixel
+    /// from 2 is 4. The form scrolls in a pane shorter than it, so its last field is reached.
+    #[test]
+    fn the_memory_field_is_reached_and_sets_once() {
+        let theme = Theme::new(ColorScheme::Dark);
+        let mut preferences = Preferences {
+            memory_headroom: MemoryHeadroom::Gib(2),
+            ..Preferences::default()
+        };
+        let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
+        let mut frame = |h: &mut Harness| {
+            let mut out = Requests::default();
+            h.frame(|ui| {
+                let theme = &theme;
+                PreferencesForm {
+                    theme,
+                    out: &mut out,
+                }
+                .show(ui, &mut preferences);
+            });
+            preferences.memory_headroom
+        };
+        let field = WidgetId::from_hash("darkroom.preferences.headroom");
+        frame(&mut h);
+        frame(&mut h);
+        let pane = Rect::new(0.0, 0.0, 800.0, 200.0);
+        let at = h.rect(field).expect("the form shows the field").center();
+        assert!(!pane.contains(at), "past the pane's end");
+        h.scroll_pixels(Vec2::new(400.0, 100.0), Vec2::new(0.0, 2000.0));
+        frame(&mut h);
+        frame(&mut h);
+        let at = h.rect(field).expect("the form shows the field").center();
+        assert!(pane.contains(at), "scrolled into view");
+
+        h.press(at, PointerButton::Left);
+        h.drag_to(at + Vec2::new(10.0, 0.0));
+        assert_eq!(frame(&mut h), MemoryHeadroom::Gib(2), "held at 3");
+        h.drag_to(at + Vec2::new(20.0, 0.0));
+        assert_eq!(frame(&mut h), MemoryHeadroom::Gib(2), "held at 4");
+        h.release(PointerButton::Left);
+        assert_eq!(frame(&mut h), MemoryHeadroom::Gib(4));
+    }
+
     /// Escape drops the draft: the path and field go back to the committed value and nothing is
     /// queued. Enter writes the typed path and queues one change, and the missing file it names
     /// shows its problem; a blank commit unsets the model, which has none.
     #[test]
     fn escape_restores_the_path_and_enter_commits_it() {
-        let theme = Theme::new(ColorScheme::Dark);
-        let row = ModelRow {
-            row: 0,
-            label: "Denoise model",
-            kind: MlModelKind::Denoise,
-            download_label: "download",
-            download_url: "https://example.invalid",
-        };
-        let wid = path_field_wid(row.label);
+        let wid = path_field_wid(DENOISE.label);
         let committed = Some(PathBuf::from("/a.onnx"));
         let mut paths = MlModelPaths {
             denoise: committed.clone(),
@@ -595,14 +693,7 @@ mod tests {
         };
         let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
         let mut frame = |h: &mut Harness, paths: &mut MlModelPaths| {
-            let mut out = Requests::default();
-            h.frame(|ui| {
-                PreferencesForm {
-                    theme: &theme,
-                    out: &mut out,
-                }
-                .model_row(ui, row, paths);
-            });
+            model_frame(h, DENOISE, paths);
         };
         let type_x = |h: &mut Harness,
                       frame: &mut dyn FnMut(&mut Harness, &mut MlModelPaths),
@@ -641,11 +732,6 @@ mod tests {
             paths.star_removal, None,
             "the row writes only the path its kind names"
         );
-        let problem = |h: &Harness| {
-            h.ui()
-                .state::<PathField>(wid)
-                .and_then(|field| field.problem)
-        };
         assert_eq!(problem(&h), Some("File not found"));
 
         // Spaces alone are blank: the commit unsets the model.

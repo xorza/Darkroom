@@ -16,10 +16,18 @@
 //! - **Each definition is read against what its own file saw**: the file's against its manifest,
 //!   the document's not at all, as this library already reconciled it. Refused: the file's
 //!   manifest for both, by which an input the author cleared takes its default again.
+//! - **A share is with the copy the library lists** ([`SharedLibrary::is_shared_through`]): a compound
+//!   another file lists keeps its last share when one around it is published into this file.
+//!   Refused: a share recorded of each one written, by which the author's own change to it reads as
+//!   an update, and taking the update undoes the change.
+//! - **A definition two files hold alike is not published over one of them**: the error names both.
+//!   Refused: writing the first, after which the two differ and no copy syncs with either; writing
+//!   both, which can fail between them.
 //! - **The file's instances of a definition go through an interface edit**, as an update takes a
 //!   document's.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use scenarium::{
@@ -30,25 +38,27 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
-use crate::core::document::load_report::LoadReport;
+use crate::core::document::reconciled::Reconciled;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Loaded, Replace, SaveReport};
+use crate::core::shared_library::{LibraryEntry, SharedLibrary};
 
-/// A publish of `document`'s compound `id` into the library file at `path`, over the definitions
-/// `scanned` holds, that file as the scan read it and the person was asked about.
+/// A publish of `document`'s compound of `entry`'s id into the library file that holds `entry`, over
+/// the definitions of that file as the scan `shared` read it, which the person was asked about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Publish<'a> {
-    pub(crate) path: &'a Path,
-    pub(crate) scanned: &'a Document,
+    pub(crate) shared: &'a SharedLibrary,
+    pub(crate) entry: &'a LibraryEntry,
     pub(crate) document: &'a Document,
-    pub(crate) id: CompoundId,
 }
 
 #[derive(Debug)]
 pub(crate) struct Published {
-    /// Each compound written, `id` and what it places, with the digest the next scan reads for it.
+    /// The digest the next scan reads for each compound written, the published one and what it
+    /// places, that the document's copy now shares with the file: one another file lists is synced
+    /// with that one, so writing it here is no share of it.
     pub(crate) digests: BTreeMap<CompoundId, DefinitionDigest>,
     pub(crate) report: SaveReport,
 }
@@ -63,12 +73,29 @@ pub(crate) enum PublishError {
         path = .path.display()
     )]
     Moved { path: PathBuf },
+    /// A definition the write changes is in several files, which would then differ, and the library
+    /// list none a copy can sync with.
+    #[error("{name:?} is in several library files, {}; keep it in one", Listed(.paths))]
+    HeldTwice { name: String, paths: Vec<PathBuf> },
     #[error("the library file cannot hold it")]
     Placement(#[from] PlacementRejection),
     #[error(transparent)]
     Load(#[from] DocumentLoadError),
     #[error(transparent)]
     Save(DocumentSaveError),
+}
+
+/// The paths with commas between.
+struct Listed<'a>(&'a [PathBuf]);
+
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (idx, path) in self.0.iter().enumerate() {
+            let comma = if idx > 0 { ", " } else { "" };
+            write!(f, "{comma}{}", path.display())?;
+        }
+        Ok(())
+    }
 }
 
 impl From<DocumentSaveError> for PublishError {
@@ -82,19 +109,20 @@ impl From<DocumentSaveError> for PublishError {
 
 /// The names in `scanned`, a library file as the scan read it, of the compounds whose changes there
 /// a publish of `document`'s compound `id` overwrites: `id` first, then those it places. One
-/// that moved there only by a compound it places is not named.
+/// that is there as the last share of `id` saw it, or moved only by a compound it places, is not
+/// named.
 pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Document) -> Vec<String> {
     let mut placed = document.graphs.placed_first(id);
     placed.reverse();
+    let shared = document.sides[&id].synced.as_ref();
     placed
         .into_iter()
         .filter_map(|placed| {
             let name = &scanned.graphs.compound(placed)?.decl.name;
-            let itself = document.sides[&placed]
-                .synced
-                .is_none_or(|synced| scanned.graphs.own_digest(placed) != synced.library.own);
+            let seen = shared.and_then(|synced| synced.library.own.get(&placed));
+            let unseen = seen != Some(&scanned.graphs.own_digest(placed));
             let changed = SyncState::of(document, placed, &scanned.graphs).changed_there();
-            (itself && changed).then(|| name.clone())
+            (unseen && changed).then(|| name.clone())
         })
         .collect()
 }
@@ -103,21 +131,17 @@ pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Documen
 /// file whole.
 pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Published, PublishError> {
     let Publish {
-        path,
-        scanned,
+        shared,
+        entry,
         document,
-        id,
     } = publish;
-    assert!(
-        scanned.graphs.compound(id).is_some(),
-        "a publish goes into the file the scan read the compound from"
-    );
+    let (id, path, scanned) = (entry.id, shared.path(entry), shared.document(entry));
     let loaded = document::load(path)?;
     let moved = document
         .graphs
         .placed_first(id)
         .into_iter()
-        .any(|placed| held(&loaded.document, placed) != held(scanned, placed));
+        .any(|placed| held(&loaded.document.document, placed) != held(scanned, placed));
     if moved {
         return Err(PublishError::Moved {
             path: path.to_path_buf(),
@@ -128,13 +152,23 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
 
     let mut next = file.clone();
     document::read_back(&mut next, path)?;
-    let digests: BTreeMap<CompoundId, DefinitionDigest> = document
+    let mut digests: BTreeMap<CompoundId, DefinitionDigest> = document
         .graphs
         .placed_first(id)
         .into_iter()
         .map(|placed| (placed, DefinitionDigest::of(&next.graphs, placed)))
         .collect();
-    for (&placed, &library) in &digests {
+    for (&placed, digest) in &digests {
+        if let Some(split) = shared.split_by(placed, path, digest.whole) {
+            return Err(PublishError::HeldTwice {
+                name: split.name.clone(),
+                paths: shared.paths(split).map(Path::to_path_buf).collect(),
+            });
+        }
+    }
+    digests.retain(|&placed, _| shared.is_shared_through(placed, path));
+    for (&placed, library) in &digests {
+        let library = library.clone();
         let local = DefinitionDigest::of(&file.graphs, placed);
         let side = file.sides.get_mut(&placed).expect("the merge gave it one");
         side.synced = Some(Synced { library, local });
@@ -153,11 +187,12 @@ fn merged(
     library: &Library,
 ) -> Result<Document, PlacementRejection> {
     let Loaded {
-        document: mut file,
+        document: file,
         manifest,
         ..
     } = file;
-    log_repairs(&file.reconcile(library, &manifest));
+    let (mut file, reconciled) = file.reconciled(library, &manifest);
+    log_repairs(&reconciled);
 
     let placed = document.graphs.placed_first(id);
     let definitions: BTreeMap<CompoundId, &Graph> = placed
@@ -208,8 +243,8 @@ fn definition(document: &Document, id: CompoundId) -> CompoundRef<'_> {
         .expect("a placed compound is held")
 }
 
-fn log_repairs(report: &LoadReport) {
-    for repair in &report.repairs {
+fn log_repairs(reconciled: &Reconciled) {
+    for repair in &reconciled.repairs {
         tracing::info!(target: "darkroom::library", "publishing: {repair}");
     }
 }

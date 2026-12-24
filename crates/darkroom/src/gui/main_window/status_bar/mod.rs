@@ -74,11 +74,14 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, status: Statu
                 gesture_hints(ui, theme);
             }
             support::hspacer(ui, "status_spacer");
-            let (document, active) = (ctx.document(), ctx.active());
-            let view = document.view(active);
+            let view = ctx.document().view(ctx.active());
             let counts = CountsClause {
-                node_count: document.graphs.graph(active).len(),
-                selected_count: view.selected.len(),
+                node_count: view.node_placements.len(),
+                selected_count: view
+                    .selected
+                    .iter()
+                    .filter(|item| matches!(item, ItemId::Node(_)))
+                    .count(),
             };
             Readout { counts, ram }.show(ui, theme);
         });
@@ -354,8 +357,8 @@ impl Display for RunLine {
     }
 }
 
-/// The graph's counts: how many nodes it holds and how many items are selected, as
-/// `19 nodes · 1 selected`.
+/// The graph's counts: how many nodes the canvas shows, ghost nodes among them, and how many of
+/// them are selected, as `19 nodes · 1 selected`.
 #[derive(Clone, Copy, Debug)]
 struct CountsClause {
     node_count: usize,

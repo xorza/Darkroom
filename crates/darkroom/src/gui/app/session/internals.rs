@@ -1,4 +1,4 @@
-//! Whole-editor test harness: drives [`Session::input`] and [`Session::record`] through palantir's
+//! Whole-editor test harness: drives [`Session::open_pass`] and [`Session::record`] through palantir's
 //! [`Harness`], so a test can feed a real pointer event and assert on what the editor did.
 //!
 //! [`SessionHarness::apply`] / [`SessionHarness::drain`] reach the edit path directly and record
@@ -10,7 +10,7 @@
 //! in order.
 
 use glam::UVec2;
-use palantir::{App, ColorScheme, Harness, RecordPass, Ui, WindowToken};
+use palantir::{App, ColorScheme, Harness, Ui, WindowToken};
 use scenarium::{GraphId, Library};
 
 use crate::core::document::internals::DocumentFixture;
@@ -34,8 +34,7 @@ use std::iter;
 /// Wide enough that the dock strip lays its chips out unwrapped.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
 
-/// One frame's run of the session, as `App::record` runs it: the input stage on a frame's first
-/// pass, settle on a later one, then record.
+/// One frame's run of the session, as `App::record` runs it.
 #[derive(Debug)]
 struct SessionFrame<'a> {
     session: &'a mut Session,
@@ -64,13 +63,9 @@ impl App for SessionFrame<'_> {
             ctx,
             out: &mut *self.requests,
         };
-        if ui.record_pass() == RecordPass::First {
-            self.session.input(ui, &mut stage);
-            self.commands
-                .extend(iter::from_fn(|| self.requests.pop_app()));
-        } else {
-            self.session.settle(ui, &mut stage);
-        }
+        self.session.open_pass(ui, &mut stage);
+        self.commands
+            .extend(iter::from_fn(|| self.requests.pop_app()));
         self.session.record(
             ui,
             &mut Stage {

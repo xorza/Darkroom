@@ -22,7 +22,6 @@
 //!   lost ports for each node, which each removal has to prune and each undo refill.
 
 use std::collections::BTreeMap;
-use std::mem;
 
 use ::serde::{Deserialize, Serialize};
 
@@ -257,17 +256,17 @@ impl GhostWiring {
 
     pub(crate) fn remove_touching(&mut self, nodes: &[NodeId]) -> Self {
         let touches = wiring::touches(nodes);
-        let (bindings, kept) = mem::take(&mut self.bindings)
-            .into_iter()
-            .partition(|(port, ghost)| ghost.touches(*port, touches));
-        self.bindings = kept;
-        let (subscriptions, kept) = mem::take(&mut self.subscriptions)
-            .into_iter()
-            .partition(|(subscription, _)| subscription_touches(*subscription, touches));
-        self.subscriptions = kept;
         Self {
-            bindings,
-            subscriptions,
+            bindings: self
+                .bindings
+                .extract_if(.., |port, ghost| ghost.touches(*port, touches))
+                .collect(),
+            subscriptions: self
+                .subscriptions
+                .extract_if(.., |subscription, _| {
+                    subscription_touches(*subscription, touches)
+                })
+                .collect(),
         }
     }
 

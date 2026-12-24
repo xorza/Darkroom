@@ -206,3 +206,27 @@ async fn sync_fires_after_exec() {
         "the run completed before the sync was acknowledged"
     );
 }
+
+/// A fence is answered once the run before it reported, by a worker with nothing to run, and for a
+/// run a cancel took back, on whichever side of the take it landed.
+#[tokio::test]
+async fn a_fence_is_answered_once_what_was_asked_before_it_is_over() {
+    let mut w = TestWorker::printing("once");
+    let until_fence = async |w: &mut TestWorker| {
+        let mut completed = 0;
+        loop {
+            match w.report().await {
+                WorkerReport::Completed(_) => completed += 1,
+                WorkerReport::Fence(fence) => return (completed, fence),
+                _ => {}
+            }
+        }
+    };
+    w.send_many([w.update(), TestWorker::sinks(), WorkerMessage::Fence(1)]);
+    assert_eq!(until_fence(&mut w).await, (1, 1));
+    w.send(WorkerMessage::Fence(2));
+    assert_eq!(until_fence(&mut w).await, (0, 2));
+    w.send_many([TestWorker::sinks(), WorkerMessage::Fence(3)]);
+    w.worker.cancel();
+    assert_eq!(until_fence(&mut w).await.1, 3);
+}

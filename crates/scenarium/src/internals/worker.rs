@@ -163,10 +163,13 @@ impl TestWorker {
         match report {
             WorkerReport::Installed { compiled, .. } => self.installed = Some(Arc::clone(compiled)),
             WorkerReport::Cleared => self.installed = None,
-            WorkerReport::Activity(_)
+            WorkerReport::Evicted { .. }
+            | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
             | WorkerReport::Completed(_)
-            | WorkerReport::Error(_) => {}
+            | WorkerReport::Fence(_)
+            | WorkerReport::Error(_)
+            | WorkerReport::Ended => {}
         }
     }
 
@@ -190,10 +193,13 @@ impl TestWorker {
                     return Ok(RunOutcome::published(&self.graph, summary));
                 }
                 WorkerReport::Error(WorkerError::Exec { error }) => return Err(error),
+                WorkerReport::Ended => panic!("the worker ended with no run finished"),
                 WorkerReport::Installed { .. }
                 | WorkerReport::Cleared
+                | WorkerReport::Evicted { .. }
                 | WorkerReport::Activity(_)
                 | WorkerReport::Progress { .. }
+                | WorkerReport::Fence(_)
                 | WorkerReport::Error(
                     WorkerError::CacheEviction { .. }
                     | WorkerError::CachePrune { .. }
@@ -215,15 +221,19 @@ impl TestWorker {
             .expect("nothing was installed before this point")
     }
 
-    /// Wait for the worker task to end, its callback dropped, reading every report it left.
-    pub(crate) async fn ended(&mut self) {
+    /// Wait for the worker task to end, its callback dropped, reading every report it left; the
+    /// last of them.
+    pub(crate) async fn ended(&mut self) -> Option<WorkerReport> {
         timeout(PATIENCE, async {
+            let mut last = None;
             while let Some(report) = self.reports.recv().await {
                 self.observe(&report);
+                last = Some(report);
             }
+            last
         })
         .await
-        .expect("the worker task did not end");
+        .expect("the worker task did not end")
     }
 
     /// Take every report already queued, so the next wait sees only what happens from here.

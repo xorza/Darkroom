@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::core::document::tab_ref::TabRef;
 use crate::driver::error::DriverError;
 use crate::driver::locator::{self, EditorTarget, Locator};
+use crate::driver::shot_files::ShotFiles;
 use crate::driver::state;
 use crate::gui::app::App;
 use crate::gui::main_window::MainWindow;
@@ -42,7 +43,7 @@ pub enum Region {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shot {
     pub png: Vec<u8>,
-    /// Where the driver writes the PNG, in the session directory.
+    /// Where the PNG is, in the session directory.
     pub path: PathBuf,
     pub size: UVec2,
     pub legend: Vec<LegendNode>,
@@ -51,6 +52,9 @@ pub struct Shot {
 /// Where one node shows in a [`Shot`], a ghost node with no ports.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LegendNode {
+    /// The graph whose pane shows it, `main` or the compound's name; a locator reaches the nodes of
+    /// the active one.
+    pub graph: String,
     pub name: String,
     /// The visible part of its body, `[x, y, w, h]` in the picture's pixels.
     pub rect: [f32; 4],
@@ -90,6 +94,12 @@ impl Region {
                 let max = point(world.max())?;
                 // Not `from_min_max`: a rect of negative size is a caller's empty region.
                 let size = max - min;
+                // A finite rect of the canvas can overflow under the camera.
+                if !min.is_finite() || !size.is_finite() {
+                    return Err(DriverError::EmptyRegion {
+                        region: format!("{self:?}"),
+                    });
+                }
                 Ok(Some(Rect::new(min.x, min.y, size.x, size.y)))
             }
         }
@@ -200,26 +210,24 @@ impl Capture {
         let legend = legend(screenshot, picture.size(), app, ui);
         Self { picture, legend }
     }
-}
 
-impl Shot {
-    pub(crate) fn new(capture: Capture, path: PathBuf) -> Self {
-        let size = capture.picture.size();
+    /// This capture of `region` as a PNG, kept in `files` too.
+    pub(crate) fn save(self, region: &Region, files: &mut ShotFiles) -> Result<Shot, DriverError> {
+        let Self { picture, legend } = self;
         let mut png = Vec::new();
-        capture
-            .picture
+        picture
             .write_png(&mut png)
             .expect("a PNG encodes into memory");
-        Self {
+        Ok(Shot {
+            path: files.write(region, &png)?,
             png,
-            path,
-            size,
-            legend: capture.legend,
-        }
+            size: picture.size(),
+            legend,
+        })
     }
 }
 
-/// The visible nodes of `app`, as `ui`'s frame lays them out, each placed in a picture of
+/// The nodes each graph's pane shows, as `ui`'s frame lays them out, each placed in a picture of
 /// `picture` texels that fits `screenshot`.
 fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<LegendNode> {
     let place = |rect: Option<Rect>| {
@@ -227,41 +235,43 @@ fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<Le
         Some([placed.min.x, placed.min.y, placed.size.w, placed.size.h])
     };
     let document = app.open_document().document();
-    let (graphs, active) = (&document.graphs, document.active);
-    let scope = graphs.scope(app.library(), active);
-    let graph = graphs.graph(active);
     let mut nodes = Vec::new();
-    for (node_id, title) in state::cards(graph, scope) {
-        let Some(rect) = place(ui.response_for(wid::body(active, node_id)).rect) else {
-            continue;
-        };
-        let port = |port: PortRef, name: &str| {
-            place(ui.response_for(wid::port_circle(active, port)).rect).map(|rect| LegendPort {
-                name: name.to_string(),
+    for id in document.layout.active_tabs().filter_map(TabRef::graph) {
+        let graph = document.graphs.graph(id);
+        let scope = document.graphs.scope(app.library(), id);
+        for (node_id, title) in state::cards(graph, scope) {
+            let Some(rect) = place(ui.response_for(wid::body(id, node_id)).rect) else {
+                continue;
+            };
+            let port = |port: PortRef, name: &str| {
+                place(ui.response_for(wid::port_circle(id, port)).rect).map(|rect| LegendPort {
+                    name: name.to_string(),
+                    rect,
+                })
+            };
+            let mut node = LegendNode {
+                graph: state::graph_name(document, id).to_owned(),
+                name: title.to_owned(),
                 rect,
-            })
-        };
-        let mut node = LegendNode {
-            name: title.to_owned(),
-            rect,
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-        };
-        // A ghost node's ports take no wire.
-        if let Some(live) = graph.find(node_id) {
-            let decl = scope.decl(live);
-            node.inputs.extend(
-                decl.inputs()
-                    .iter()
-                    .filter_map(|input| port(PortRef::input(node_id, input.id), &input.name)),
-            );
-            node.outputs.extend(
-                decl.outputs()
-                    .iter()
-                    .filter_map(|output| port(PortRef::output(node_id, output.id), &output.name)),
-            );
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+            };
+            // A ghost node's ports take no wire.
+            if let Some(live) = graph.find(node_id) {
+                let decl = scope.decl(live);
+                node.inputs.extend(
+                    decl.inputs()
+                        .iter()
+                        .filter_map(|input| port(PortRef::input(node_id, input.id), &input.name)),
+                );
+                node.outputs.extend(
+                    decl.outputs().iter().filter_map(|output| {
+                        port(PortRef::output(node_id, output.id), &output.name)
+                    }),
+                );
+            }
+            nodes.push(node);
         }
-        nodes.push(node);
     }
     nodes
 }

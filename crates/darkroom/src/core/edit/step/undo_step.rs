@@ -45,6 +45,14 @@ impl UndoStep {
         self.write(document, Direction::Forward);
     }
 
+    /// Apply this step to `document` and push it onto `steps`, unless it changes nothing.
+    pub(crate) fn land(self, document: &mut Document, steps: &mut Vec<Self>) {
+        if !self.is_noop() {
+            self.apply(document);
+            steps.push(self);
+        }
+    }
+
     /// Write the "from" half to `document`, restoring the state before [`Self::apply`].
     pub(crate) fn revert(&self, document: &mut Document) {
         self.write(document, Direction::Backward);
@@ -93,8 +101,11 @@ impl UndoStep {
             Self::Compound(step) => step.facts(),
             Self::Interface(step) => step.facts(),
             Self::CompoundName(step) => step.facts(),
-            // A side holds no node and no port.
-            Self::Side(_) => EditFacts::NONE,
+            // A side holds no node and no port, but the copy's last share.
+            Self::Side(_) => EditFacts {
+                definition: true,
+                ..EditFacts::NONE
+            },
             Self::Definition(step) => step.facts(),
         }
     }
@@ -133,5 +144,15 @@ impl UndoStep {
         };
         assert_eq!(graph, next_graph, "a gesture folds frames of one graph");
         step.absorb(next);
+    }
+}
+
+#[cfg(test)]
+impl UndoStep {
+    /// Revert `steps` from the last to the first, as an undo of the entry they make does.
+    pub(crate) fn revert_all(steps: &[Self], document: &mut Document) {
+        for step in steps.iter().rev() {
+            step.revert(document);
+        }
     }
 }

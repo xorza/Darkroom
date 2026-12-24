@@ -1,13 +1,7 @@
 use palantir::Size;
 
 use super::*;
-
-fn assert_close(actual: f32, expected: f32) {
-    assert!(
-        (actual - expected).abs() < 1e-6,
-        "expected ~{expected}, got {actual}"
-    );
-}
+use crate::gui::pane::graph_ui::internals::assert_close;
 
 /// A wire's chord is the straight distance between its ends, whatever its handles.
 #[test]

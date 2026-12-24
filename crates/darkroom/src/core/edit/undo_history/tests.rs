@@ -66,13 +66,11 @@ impl Harness {
         assert!(steps.is_empty(), "the history takes the whole batch");
     }
 
-    fn frame(&mut self, intent: GraphIntent) {
-        let gesture = intent.gesture();
-        assert!(gesture.is_some(), "a frame names its gesture");
+    fn frame(&mut self, gesture: GestureId, intent: GraphIntent) {
         let mut steps = Vec::new();
         self.apply(intent, &mut steps);
         assert_eq!(steps.len(), 1, "a frame commits one step");
-        self.history.push(&mut steps, gesture);
+        self.history.push(&mut steps, Some(gesture));
     }
 
     fn apply(&mut self, intent: GraphIntent, steps: &mut Vec<UndoStep>) {
@@ -97,11 +95,13 @@ impl Harness {
     }
 
     fn drag(&mut self, drag: &Drag, offset: Vec2) {
-        self.frame(GraphIntent::MoveSelection {
-            gesture: drag.gesture,
-            members: Rc::clone(&drag.members),
-            offset,
-        });
+        self.frame(
+            drag.gesture,
+            GraphIntent::MoveSelection {
+                members: Rc::clone(&drag.members),
+                offset,
+            },
+        );
     }
 
     fn gesture(&mut self) -> GestureId {
@@ -139,7 +139,7 @@ fn the_frames_of_one_drag_are_one_entry() {
         h.drag(&drag, offset);
     }
     assert_eq!((h.pos(a), h.pos(b)), (a0 + last, b0 + last));
-    assert!(h.history.bytes.is_empty(), "an open drag packs nothing");
+    assert!(h.history.entries.is_empty(), "an open drag packs nothing");
 
     assert!(h.undo());
     assert_eq!((h.pos(a), h.pos(b)), (a0, b0), "one undo reverts the drag");
@@ -274,12 +274,11 @@ fn new_edit_discards_the_redo_tail() {
     assert!(!h.redo(), "a new edit invalidates the redoable tail");
 }
 
-/// The history keeps the newest entries that fit the byte budget, evicts the oldest by advancing
-/// `head`, and reclaims the dead prefix only once it outgrows the budget.
+/// The history keeps the newest entries that fit the byte budget and drops the oldest, counting the
+/// bytes of those it holds.
 ///
 /// Every entry here is one selection toggle, `{} → {n}` or `{n} → {}`, so all have one size `e`
-/// and the history must keep exactly `floor(256 / e)` of them. The model below follows `head`
-/// and the physical length byte for byte.
+/// and the history must keep exactly `floor(256 / e)` of them.
 #[test]
 fn history_bounded_by_byte_budget() {
     const BUDGET: usize = 256;
@@ -298,26 +297,12 @@ fn history_bounded_by_byte_budget() {
     let kept = BUDGET / e;
     assert!(kept >= 2, "the budget holds several entries of {e} bytes");
 
-    let (mut live, mut head) = (1, 0);
     for i in 1..200 {
         h.select(toggle(i));
-        live += 1;
-        if live * e > BUDGET {
-            live -= 1;
-            head += e;
-            if head > BUDGET {
-                head = 0;
-            }
-        }
+        let live = kept.min(i + 1);
         assert_eq!(h.history.entries.len(), live, "entries after push {i}");
-        assert_eq!(h.history.head, head, "head after push {i}");
-        assert_eq!(
-            h.history.bytes.len(),
-            head + live * e,
-            "bytes after push {i}"
-        );
+        assert_eq!(h.history.packed_bytes, live * e, "bytes after push {i}");
     }
-    assert_eq!(live, kept);
 
     for _ in 0..kept {
         assert!(h.undo());
@@ -325,11 +310,10 @@ fn history_bounded_by_byte_budget() {
     assert!(!h.undo(), "exactly the newest {kept} entries were kept");
 }
 
-/// A full rewind then a fresh edit reclaims the whole buffer, dead prefix and all. A drag frame
-/// drops the redo tail as any edit does, and a drag back to its start is nothing to undo while
-/// still held.
+/// A full rewind then a fresh edit leaves that edit's bytes alone. A drag frame drops the redo tail
+/// as any edit does, and a drag back to its start is nothing to undo while still held.
 #[test]
-fn a_rewind_then_an_edit_starts_the_buffer_over() {
+fn a_rewind_then_an_edit_starts_the_history_over() {
     let mut h = Harness::sample();
     let (a, b) = (h.node(0), h.node(1));
     h.select([a]);
@@ -337,8 +321,7 @@ fn a_rewind_then_an_edit_starts_the_buffer_over() {
     assert!(h.undo() && h.undo());
     h.select([a]);
     assert_eq!(h.history.entries.len(), 1);
-    assert_eq!(h.history.head, 0);
-    assert_eq!(h.history.bytes.len(), h.history.entries[0].len());
+    assert_eq!(h.history.packed_bytes, h.history.entries[0].len());
 
     assert!(h.undo());
     let drag = h.latch(&[a]);
@@ -382,11 +365,11 @@ fn a_withdraw_takes_the_open_gesture_back() {
     let drag = h.latch(&[a]);
     h.drag(&drag, Vec2::new(7.0, 0.0));
     let other = h.gesture();
-    assert!(!h.history.withdraw(other, &mut h.document, &mut |_| {}));
-    assert!(
-        h.history
-            .withdraw(drag.gesture, &mut h.document, &mut |_| {})
-    );
+    let moved = h.document.clone();
+    h.history.withdraw(other, &mut h.document, &mut |_| {});
+    assert_eq!(h.document, moved);
+    h.history
+        .withdraw(drag.gesture, &mut h.document, &mut |_| {});
     assert_eq!(h.document, before);
     assert!(!h.history.can_undo(), "nothing is left");
 
@@ -394,9 +377,7 @@ fn a_withdraw_takes_the_open_gesture_back() {
     h.drag(&sealed, Vec2::new(7.0, 0.0));
     h.select([a]);
     let moved = h.document.clone();
-    assert!(
-        !h.history
-            .withdraw(sealed.gesture, &mut h.document, &mut |_| {})
-    );
+    h.history
+        .withdraw(sealed.gesture, &mut h.document, &mut |_| {});
     assert_eq!(h.document, moved);
 }

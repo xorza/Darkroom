@@ -4,6 +4,7 @@ use scenarium::{GraphId, InputPort, OutputPort, PortId};
 use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::internals::GraphCtxFixture;
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::internals::CanvasHarness;
 
 #[test]

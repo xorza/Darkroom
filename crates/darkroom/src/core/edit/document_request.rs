@@ -10,14 +10,13 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 
 /// A request the document applies itself: an edit of one of its graphs, or of the pane
-/// arrangement. A request against a graph makes it the active one.
+/// arrangement.
 ///
-///   - [`Graph`](Self::Graph): validated, applied, and recorded as an undo step; flips the
-///     unsaved flag.
-///   - [`InGesture`](Self::InGesture): a graph edit that joins the undo entry of a held gesture,
-///     as a preview spawn joins the drag that places it.
+///   - [`Graph`](Self::Graph): validated, applied, and recorded as an undo step, of the held
+///     gesture `gesture` names if any; flips the unsaved flag.
 ///   - [`Cancel`](Self::Cancel): Esc on a held gesture; its open entry is reverted and dropped,
-///     else `otherwise` applies.
+///     then `otherwise` applies as an edit of its own, a no-op unless an edit in between split
+///     the entry.
 ///   - [`View`](Self::View): applied in place, recording and dirtying nothing, so Ctrl+Z walks
 ///     past a tab switch to the last graph edit.
 ///   - [`Compound`](Self::Compound): an edit of the set of graphs, recorded in the same entry as
@@ -34,11 +33,8 @@ pub(crate) enum DocumentRequest {
     Graph {
         graph: GraphId,
         intent: GraphIntent,
-    },
-    InGesture {
-        gesture: GestureId,
-        graph: GraphId,
-        intent: GraphIntent,
+        /// The held gesture whose undo entry the edit joins.
+        gesture: Option<GestureId>,
     },
     Cancel {
         gesture: GestureId,
@@ -48,7 +44,7 @@ pub(crate) enum DocumentRequest {
     View(DockOperation<TabRef>),
     Compound(CompoundIntent),
     Plan {
-        /// The graph made the active one.
+        /// The graph whose pane raised it.
         graph: GraphId,
         plan: Plan,
     },
@@ -58,4 +54,29 @@ pub(crate) enum DocumentRequest {
     },
     Show(TabRef),
     ShowPreview(ProgramId),
+}
+
+impl DocumentRequest {
+    /// An edit of `graph` outside any gesture.
+    pub(crate) const fn edit(graph: GraphId, intent: GraphIntent) -> Self {
+        Self::Graph {
+            graph,
+            intent,
+            gesture: None,
+        }
+    }
+
+    /// The graph whose pane raised it, for an edit.
+    pub(crate) const fn graph(&self) -> Option<GraphId> {
+        match self {
+            Self::Graph { graph, .. } | Self::Cancel { graph, .. } | Self::Plan { graph, .. } => {
+                Some(*graph)
+            }
+            Self::View(_)
+            | Self::Compound(_)
+            | Self::Enter { .. }
+            | Self::Show(_)
+            | Self::ShowPreview(_) => None,
+        }
+    }
 }

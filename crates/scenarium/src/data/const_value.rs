@@ -112,6 +112,15 @@ impl ConstValue {
             _ => None,
         }
     }
+
+    /// [`Self::as_fs_paths`], to rewrite.
+    pub fn as_fs_paths_mut(&mut self) -> Option<&mut [String]> {
+        match self {
+            Self::FsPath(path) => Some(slice::from_mut(path)),
+            Self::FsPaths(paths) => Some(paths),
+            _ => None,
+        }
+    }
 }
 
 /// The literal's canonical text: unquoted and full-precision, the form an editor shows and parses

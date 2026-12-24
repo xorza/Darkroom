@@ -1,22 +1,17 @@
 //! [`Offscreen`]: the editor on the driver's own thread, in palantir's [`Harness`], a window with
 //! no desktop on a stepped clock.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use glam::UVec2;
-use palantir::PowerPreference;
 use palantir::{
-    AgentWindow, Gpu, Harness, HarnessDepth, HarnessSession, InspectedWidget, RequestedGpu, Ui,
+    AgentWindow, Gpu, Harness, HarnessDepth, HarnessSession, PlayError, PowerPreference,
+    RequestedGpu,
 };
 
-use crate::core::io::preferences::preferences_store::PreferencesStore;
-use crate::driver::action::Play;
 use crate::driver::error::DriverError;
-use crate::driver::run_watch::RunCounts;
 use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
-use crate::gui::app::{App, LaunchInputs, UnsavedEdits};
-use crate::gui::dialogs::{DialogFallback, Dialogs};
+use crate::gui::app::{App, LaunchInputs};
 
 /// The UI time one frame takes, as the harness's own settle steps it.
 const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -58,15 +53,7 @@ impl Offscreen {
                 .depth(depth)
                 .build(),
         );
-        let app = App::new(
-            harness.ui_mut(),
-            LaunchInputs {
-                preferences: PreferencesStore::Memory.open(),
-                document: None,
-                recovery: None,
-                dialogs: Dialogs::new(DialogFallback::Refuse),
-            },
-        );
+        let app = App::new(harness.ui_mut(), LaunchInputs::offscreen());
         Ok(Self {
             app,
             display: config.display,
@@ -74,8 +61,8 @@ impl Offscreen {
         })
     }
 
-    pub(crate) fn with_app<R>(&mut self, f: impl FnOnce(&mut App, &Ui) -> R) -> R {
-        f(&mut self.app, self.harness.ui())
+    pub(crate) const fn app(&self) -> &App {
+        &self.app
     }
 
     pub(crate) fn session(&mut self) -> HarnessSession<'_, App> {
@@ -97,71 +84,18 @@ impl Offscreen {
     }
 
     /// Lose the window's device, as a GPU hang does; the next painting session replaces it.
-    pub(crate) fn lose_device(&mut self) -> Result<(), DriverError> {
+    pub(crate) fn lose_device(&mut self) -> Result<(), PlayError> {
         #[cfg(feature = "internals")]
         assert!(
             !matches!(self.display, DisplayKind::TestGpu),
             "a test that loses the device takes DisplayKind::IsolatedTestGpu: the shared one is \
              every test's"
         );
-        self.session()
-            .lose_device()
-            .map_err(|error| DriverError::played("the device loss", error))
-    }
-
-    /// Play `action` as palantir's harness plays it, settling after each step, the previews
-    /// converting included ([`App::is_busy`](palantir::App::is_busy)). A step that quits the
-    /// editor ends with [`DriverError::Quit`].
-    pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
-        let played = self
-            .painting_session()?
-            .play(std::slice::from_ref(action))
-            .map_err(|failed| DriverError::played(&format!("{action:?}"), failed.source));
-        self.running()?;
-        played
-    }
-
-    pub(crate) fn widgets(&self, filter: Option<&str>) -> Vec<InspectedWidget> {
-        self.harness.widgets(filter)
-    }
-
-    /// Refuse to go on once the editor asked to quit, as File ▸ Quit and Ctrl+Q do: its window
-    /// closes then.
-    pub(crate) fn running(&self) -> Result<(), DriverError> {
-        if self.app.quit_flag().is_raised() {
-            Err(DriverError::Quit)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(crate) fn wake_pending(&self) -> bool {
-        self.harness.has_pending_wake()
+        self.session().lose_device()
     }
 
     pub(crate) fn wait_wake(&self, timeout: Duration) {
         self.harness.wait_for_wake(timeout);
-    }
-
-    /// Open the absolute `document`, or a new document for none, in place of the open one, as the
-    /// window's open does but discarding unsaved edits, which only the driver made.
-    pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<RunCounts, DriverError> {
-        self.running()?;
-        match document {
-            Some(document) => self.app.open_driven(&document, UnsavedEdits::Discard)?,
-            None => self.app.new_driven(UnsavedEdits::Discard)?,
-        }
-        Ok(RunCounts::of(&self.app))
-    }
-
-    /// palantir's settle: frames until one asks no repaint, no screenshot is on its way back, no
-    /// wake waits and no preview converts, bounded in frames and, for a conversion, in real time.
-    /// A frame that quits the editor ends the step with [`DriverError::Quit`]: every step ends
-    /// here, so no call goes on past a quit.
-    pub(crate) fn settle(&mut self, step: &str) -> Result<u32, DriverError> {
-        let settled = self.painting_session()?.settle();
-        self.running()?;
-        settled.map_err(|error| DriverError::played(step, error))
     }
 }
 
@@ -185,12 +119,15 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
 
 #[cfg(test)]
 pub(crate) mod internals {
+    use palantir::Ui;
+
     use crate::driver::offscreen::Offscreen;
     use crate::gui::app::App;
 
     impl Offscreen {
-        pub(crate) const fn app(&self) -> &App {
-            &self.app
+        /// `f` against the app and the frame it last ran, for a test that reads what no report says.
+        pub(crate) fn with_app<R>(&self, f: impl FnOnce(&App, &Ui) -> R) -> R {
+            f(&self.app, self.harness.ui())
         }
 
         pub(crate) fn is_device_lost(&self) -> bool {

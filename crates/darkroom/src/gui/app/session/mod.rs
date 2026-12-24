@@ -13,7 +13,7 @@
 
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::open_document::OpenDocument;
+use crate::core::open_document::{EditSource, OpenDocument};
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -22,10 +22,11 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use palantir::Ui;
+use palantir::{RecordPass, Ui};
 use scenarium::{GraphId, Library};
 
 use crate::gui::app::document_dialog::DocumentDialog;
+use crate::gui::app::opening::Opening;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::window_parts::WindowParts;
 
@@ -40,6 +41,9 @@ pub(crate) struct Session {
     main_window: MainWindow,
     /// What asks the person about the document, gone with it.
     pub(super) dialog: Option<DocumentDialog>,
+    /// The open that waits for its archive to unpack, `Some` while its job runs. A document that
+    /// takes this one's place cancels the job.
+    pub(super) opening: Option<Opening>,
 }
 
 impl Session {
@@ -48,6 +52,16 @@ impl Session {
             open,
             main_window: MainWindow::default(),
             dialog: None,
+            opening: None,
+        }
+    }
+
+    /// Open a pass, ahead of its [`Self::record`]: the frame's first reads its input, and any other
+    /// readies the panes alone.
+    pub(crate) fn open_pass(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+        match ui.record_pass() {
+            RecordPass::First => self.input(ui, stage),
+            RecordPass::Warmup | RecordPass::Second => self.settle(ui, stage),
         }
     }
 
@@ -66,7 +80,7 @@ impl Session {
     ///    input-derived graph mutations (drag, pan/zoom, wire commit). A canvas that just became
     ///    visible needs a relayout: it may never have recorded, and a dock op raises no geometry
     ///    signal of its own.
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+    fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
         debug_assert!(stage.out.is_empty(), "the last frame left requests behind");
         let library = stage.ctx.library();
         self.read_chords(ui, stage);
@@ -93,11 +107,7 @@ impl Session {
         library: &Library,
         requests: &mut Requests,
     ) {
-        self.apply_edits(
-            [DocumentRequest::Graph { graph, intent }],
-            library,
-            requests,
-        );
+        self.apply_edits([DocumentRequest::edit(graph, intent)], library, requests);
     }
 
     /// [`Self::apply_edit`] for several edits as one undo entry.
@@ -107,7 +117,7 @@ impl Session {
         library: &Library,
         requests: &mut Requests,
     ) {
-        requests.land(self.open.apply_edits(edits, library));
+        requests.land(self.open.commit(edits, library, EditSource::App));
     }
 
     /// Take back the last edit. The graph it changed comes to the front, and the status bar names
@@ -146,7 +156,7 @@ impl Session {
 
     /// Ready the panes for a pass with no input to read, ahead of its [`Self::record`]: the
     /// warmup, and a second pass, which reads the rects of the pass before it.
-    pub(crate) fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
+    fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
         let library = stage.ctx.library();
         self.main_window
             .settle(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));

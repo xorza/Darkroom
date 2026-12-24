@@ -76,6 +76,7 @@ pub(crate) enum Step {
 
 #[derive(Debug)]
 pub(crate) struct Response {
+    /// The request it answers; `None` for a line whose id did not read.
     pub(crate) id: Option<RequestId>,
     pub(crate) body: Body,
 }
@@ -195,7 +196,6 @@ impl Protocol {
                     "supportedVersions": supported(),
                     "capabilities": { "tools": {} },
                     "instructions": INSTRUCTIONS,
-                    "_meta": { "io.modelcontextprotocol/serverInfo": server_info() },
                 }),
                 CacheScope::Private,
             ),
@@ -279,6 +279,7 @@ impl Generation {
                 CacheScope::Public => "public",
                 CacheScope::Private => "private",
             });
+            fields["_meta"] = result_meta();
         }
         fields
     }
@@ -333,6 +334,12 @@ fn server_info() -> Value {
     json!({ "name": "darkroom", "version": env!("CARGO_PKG_VERSION") })
 }
 
+/// The `_meta` of each modern result, which names the server that made it
+/// ([`ResultMetaObject`](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/schema/2026-07-28/schema.ts)).
+fn result_meta() -> Value {
+    json!({ "io.modelcontextprotocol/serverInfo": server_info() })
+}
+
 fn supported() -> Vec<&'static str> {
     [MODERN].into_iter().chain(LEGACY).collect()
 }
@@ -383,14 +390,20 @@ impl Serialize for Response {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("jsonrpc", "2.0")?;
-        map.serialize_entry("id", &self.id)?;
+        // Both generations' schemas leave the id out of an error that answers no known request,
+        // where JSON-RPC itself writes a null.
+        if let Some(id) = &self.id {
+            map.serialize_entry("id", id)?;
+        }
         match &self.body {
             Body::Result(result) => map.serialize_entry("result", result)?,
             Body::Tool { generation, answer } => {
+                let modern = *generation == Generation::Modern;
                 map.serialize_entry(
                     "result",
                     &ToolResult {
-                        result_type: (*generation == Generation::Modern).then_some("complete"),
+                        result_type: modern.then_some("complete"),
+                        meta: modern.then(result_meta),
                         content: &answer.content,
                         is_error: answer.is_error,
                     },
@@ -407,6 +420,8 @@ impl Serialize for Response {
 struct ToolResult<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     result_type: Option<&'static str>,
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    meta: Option<Value>,
     content: &'a [Content],
     is_error: bool,
 }

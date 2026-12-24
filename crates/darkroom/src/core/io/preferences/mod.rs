@@ -204,9 +204,14 @@ impl Preferences {
     /// a file that cannot be read or parsed is an error, so the caller can report it and leave the
     /// file as the user has it.
     fn load_from(path: &Path) -> Result<Self, PreferencesLoadError> {
+        Self::read(path).map(Option::unwrap_or_default)
+    }
+
+    /// [`Self::load_from`], `None` for a missing file.
+    fn read(path: &Path) -> Result<Option<Self>, PreferencesLoadError> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(source) => {
                 return Err(PreferencesReadError {
                     path: path.to_path_buf(),
@@ -215,13 +220,14 @@ impl Preferences {
                 .into());
             }
         };
-        SerdeFormat::Ron.deserialize(&bytes).map_err(|source| {
-            PreferencesParseError {
+        match SerdeFormat::Ron.deserialize(&bytes) {
+            Ok(preferences) => Ok(Some(preferences)),
+            Err(source) => Err(PreferencesParseError {
                 path: path.to_path_buf(),
                 source: Box::new(source),
             }
-            .into()
-        })
+            .into()),
+        }
     }
 
     /// What the file can hold: everything but a path that is not Unicode, which text has no form
@@ -257,20 +263,73 @@ impl Preferences {
         kept
     }
 
+    /// What two editors make of one file: each choice `session` changed since `base`, what it last
+    /// knew of the file, and what `on_disk` holds of the rest, by the smallest choice a person makes.
+    /// The window is the session's, as its owner is on screen.
+    ///
+    /// Destructured, so a field added to [`Preferences`] does not compile until it says how it merges.
+    fn merged(on_disk: &Self, base: &Self, session: &Self) -> Self {
+        fn choice<T: Clone + PartialEq>(on_disk: &T, base: &T, session: &T) -> T {
+            let changed = session != base;
+            if changed { session } else { on_disk }.clone()
+        }
+        let Self {
+            document_path,
+            recent,
+            load_last_document,
+            confirm_unsaved_changes,
+            relative_paths,
+            interface_size,
+            color_scheme,
+            run_mode,
+            memory_headroom,
+            window,
+            viewer: ViewerPreferences { bg, mag_filter },
+            ml_models:
+                MlModelPaths {
+                    denoise,
+                    star_removal,
+                },
+            library_folder,
+        } = session;
+        let (disk, ml_disk, ml_base) = (on_disk, &on_disk.ml_models, &base.ml_models);
+        Self {
+            document_path: choice(&disk.document_path, &base.document_path, document_path),
+            recent: recent.merged(&disk.recent, &base.recent),
+            load_last_document: choice(
+                &disk.load_last_document,
+                &base.load_last_document,
+                load_last_document,
+            ),
+            confirm_unsaved_changes: choice(
+                &disk.confirm_unsaved_changes,
+                &base.confirm_unsaved_changes,
+                confirm_unsaved_changes,
+            ),
+            relative_paths: choice(&disk.relative_paths, &base.relative_paths, relative_paths),
+            interface_size: choice(&disk.interface_size, &base.interface_size, interface_size),
+            color_scheme: choice(&disk.color_scheme, &base.color_scheme, color_scheme),
+            run_mode: choice(&disk.run_mode, &base.run_mode, run_mode),
+            memory_headroom: choice(
+                &disk.memory_headroom,
+                &base.memory_headroom,
+                memory_headroom,
+            ),
+            window: *window,
+            viewer: ViewerPreferences {
+                bg: choice(&disk.viewer.bg, &base.viewer.bg, bg),
+                mag_filter: choice(&disk.viewer.mag_filter, &base.viewer.mag_filter, mag_filter),
+            },
+            ml_models: MlModelPaths {
+                denoise: choice(&ml_disk.denoise, &ml_base.denoise, denoise),
+                star_removal: choice(&ml_disk.star_removal, &ml_base.star_removal, star_removal),
+            },
+            library_folder: choice(&disk.library_folder, &base.library_folder, library_folder),
+        }
+    }
+
     fn save_to(&self, path: &Path) -> Result<(), PreferencesSaveError> {
         let bytes = SerdeFormat::Ron.serialize(&self.storable())?;
-        // A first run has no configuration directory, and publication needs it to place its
-        // temporary file beside the target. Skipped for the bare-name fallback, whose parent is
-        // empty.
-        if let Some(parent) = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            fs::create_dir_all(parent).map_err(|source| PreferencesSaveError::CreateDir {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
         fs::publish_bytes(path, &bytes, fs::PublicationMode::Durable).map_err(|source| {
             PreferencesSaveError::Write {
                 path: path.to_path_buf(),

@@ -1,7 +1,6 @@
 //! The runtime services behind the editor: the function library and the evaluation worker. `App`
 //! owns one and adds the frontend orchestration on top.
 
-use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +8,7 @@ use std::time::Duration;
 use common::{ErrorChain, SystemMemory};
 use lens::MlModelPaths;
 use scenarium::DiskStore;
-use scenarium::{CompiledGraph, Compiler, DynamicValue, WorkerExited, WorkerReport};
+use scenarium::{CompiledGraph, Compiler, WorkerExited};
 use scenarium::{GraphSet, InstancePath, NodeAddr, ProgramId};
 
 use crate::core::document::Document;
@@ -18,7 +17,8 @@ use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::wake::Wake;
-use crate::core::worker_bridge::WorkerBridge;
+use crate::core::worker_bridge::{RunAsk, WorkerBridge};
+use crate::core::worker_outbox::{Drained, WorkerOutbox};
 
 pub(crate) mod error;
 
@@ -34,7 +34,7 @@ pub(crate) struct RuntimeHost {
     /// The active disk-store root (`None` = memory-only), so a repeated
     /// [`set_document_cache`](Self::set_document_cache) can tell whether it changed.
     disk_root: Option<DiskRoot>,
-    /// Whether the last compiled program holds a disk-backed node.
+    /// Whether the last program sent to the worker holds a disk-backed node.
     disk_backed: bool,
     /// The memory the process could allocate at launch, which an automatic headroom is a share of.
     /// Read once, as the headroom measures the free memory a run leaves behind.
@@ -98,9 +98,10 @@ impl RuntimeHost {
     /// Assemble the func library, its ML nodes defaulting to `ml_models`, and spin up the
     /// evaluation worker, woken through `wake`, keeping `headroom` free.
     pub(crate) fn new(wake: Wake, ml_models: &MlModelPaths, headroom: MemoryHeadroom) -> Self {
-        let library = RuntimeLibrary::new(ml_models);
-        let worker = WorkerBridge::new(wake, QUIT_PATIENCE);
-        let host = Self {
+        let outbox = Arc::new(WorkerOutbox::default());
+        let library = RuntimeLibrary::new(ml_models, Arc::clone(&outbox));
+        let worker = WorkerBridge::new(wake, outbox, QUIT_PATIENCE);
+        let mut host = Self {
             library,
             worker,
             disk_root: None,
@@ -117,7 +118,7 @@ impl RuntimeHost {
 
     /// Keep `headroom` of memory free, past which the worker drops the least recently used node
     /// outputs.
-    pub(crate) fn set_memory_headroom(&self, headroom: MemoryHeadroom) {
+    pub(crate) fn set_memory_headroom(&mut self, headroom: MemoryHeadroom) {
         let bytes = headroom.bytes(self.allocatable_at_launch);
         self.dispatch(|worker| worker.set_ram_headroom(bytes));
     }
@@ -128,7 +129,7 @@ impl RuntimeHost {
     }
 
     /// Point the worker's [`DiskStore`] at the current root.
-    fn sync_worker_disk_store(&self) {
+    fn sync_worker_disk_store(&mut self) {
         let root = self.disk_root.as_ref().map(|root| root.path.clone());
         self.dispatch(|worker| worker.set_disk_store(DiskStore::new(root)));
     }
@@ -136,10 +137,14 @@ impl RuntimeHost {
     /// Compile `graphs` against the current library. The document keeps its graphs runnable by
     /// the library, so a compile cannot fail.
     fn compile(&mut self, graphs: &GraphSet) -> Arc<CompiledGraph> {
-        let compiled = self.compiler.compile(graphs, self.library.cur());
+        Arc::new(self.compiler.compile(graphs, self.library.cur()))
+    }
+
+    /// Note `compiled` as the program the worker holds next, and make the root ready for what it
+    /// writes there.
+    fn prepare_install(&mut self, compiled: &CompiledGraph) {
         self.disk_backed = compiled.persists_to_disk();
         self.prepare_root();
-        Arc::new(compiled)
     }
 
     /// Compile `document` for a run, with each preview node of the program that `shown` denies.
@@ -226,28 +231,28 @@ impl RuntimeHost {
     /// [`Self::drain`]. `shown` says which previews the editor shows a value for, here and in each
     /// run below.
     pub(crate) fn run_once(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
-        let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        self.ask_run(|worker| {
-            worker.install_for_run(compiled, unshown)?;
-            worker.run_sinks()
-        });
+        let program = self.compile_for_run(document, shown);
+        self.send_run(program, RunAsk::Sinks);
     }
 
     /// Compile `document` and evaluate the upstream cone of each preview it runs on change; the
-    /// previews alone are seeds, and [`Self::cancel_refresh`] takes the run back. Nothing reaches the worker when the document runs none.
+    /// previews alone are seeds, and [`Self::cancel_refresh`] takes the run back. Nothing reaches
+    /// the worker when the document runs none, and one that holds none is not compiled, as an edit
+    /// asks this in On Change.
     pub(crate) fn run_previews(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
-        let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        let seeds: Vec<ProgramId> = compiled
+        if !document.has_live_preview() {
+            return;
+        }
+        let program = self.compile_for_run(document, shown);
+        let seeds: Vec<ProgramId> = program
+            .compiled
             .program_ids_within(InstancePath::MAIN)
             .filter(|&program_id| document.runs_preview(program_id))
             .collect();
         if seeds.is_empty() {
             return;
         }
-        self.ask_run(|worker| {
-            worker.install_for_run(compiled, unshown)?;
-            worker.refresh_nodes(seeds)
-        });
+        self.send_run(program, RunAsk::Refresh(seeds));
     }
 
     /// Compile `document` and evaluate program node `program_id` ("run to this node"). The node
@@ -260,14 +265,11 @@ impl RuntimeHost {
         shown: impl Fn(ProgramId) -> bool,
         program_id: ProgramId,
     ) -> Result<(), NoCompiledWork> {
-        let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        if !compiled.contains(program_id) {
+        let program = self.compile_for_run(document, shown);
+        if !program.compiled.contains(program_id) {
             return Err(NoCompiledWork);
         }
-        self.ask_run(|worker| {
-            worker.install_for_run(compiled, unshown)?;
-            worker.run_nodes([program_id])
-        });
+        self.send_run(program, RunAsk::Nodes(vec![program_id]));
         Ok(())
     }
 
@@ -275,22 +277,20 @@ impl RuntimeHost {
     /// every program node of the authored node `addr` (one per instance) and their compiled
     /// downstream cone.
     ///
-    /// Answers with the nodes the eviction reaches, resolved against the artifact it installs, so
-    /// a caller drops exactly what the worker drops. A successful eviction is fire-and-forget
-    /// (the worker reports only failures). Nothing reaches the worker when the program holds no
-    /// work for `addr`, as for [`Self::run_node`].
+    /// The worker reports what it let go. Nothing reaches it when the program holds no work for
+    /// `addr`, as for [`Self::run_node`].
     pub(crate) fn evict_cache(
         &mut self,
         graphs: &GraphSet,
         addr: NodeAddr,
-    ) -> Result<Vec<ProgramId>, NoCompiledWork> {
+    ) -> Result<(), NoCompiledWork> {
         let NodeWork {
             compiled,
             program_ids,
         } = self.compiled_for_node(graphs, addr)?;
-        let evicted = compiled.consumer_cone(program_ids.iter().copied());
+        self.prepare_install(&compiled);
         self.dispatch(|worker| worker.install_and_evict_cache(compiled, program_ids));
-        Ok(evicted)
+        Ok(())
     }
 
     /// Compile the current graph and atomically install it with a request to persist the resident
@@ -308,6 +308,7 @@ impl RuntimeHost {
             compiled,
             program_ids,
         } = self.compiled_for_node(graphs, addr)?;
+        self.prepare_install(&compiled);
         self.dispatch(|worker| worker.install_and_flush_cache(compiled, program_ids));
         Ok(())
     }
@@ -360,49 +361,63 @@ impl RuntimeHost {
         document: &Document,
         shown: impl Fn(ProgramId) -> bool,
     ) {
-        let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
-        self.ask_run(|worker| {
-            worker.install_for_run(compiled, unshown)?;
-            worker.start_event_loop()
-        });
+        let program = self.compile_for_run(document, shown);
+        self.send_run(program, RunAsk::EventLoop);
     }
 
-    pub(crate) fn stop_event_loop(&self) {
+    pub(crate) fn stop_event_loop(&mut self) {
         self.dispatch(WorkerBridge::stop_event_loop);
     }
 
+    /// How many runs were asked for; [`WorkerReport::Fence`](scenarium::WorkerReport::Fence)
+    /// answers with this count once the last of them is over.
     pub(crate) const fn runs_asked(&self) -> u64 {
         self.runs_asked
     }
 
-    /// [`Self::dispatch`] of `commands` that ask for a run.
-    fn ask_run(&mut self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
+    /// Send `program` and the run `ask`, numbered by the count that answers it.
+    fn send_run(&mut self, program: RunProgram, ask: RunAsk) {
+        let RunProgram { compiled, unshown } = program;
+        self.prepare_install(&compiled);
         self.runs_asked += 1;
-        self.dispatch(commands);
+        let fence = self.runs_asked;
+        self.dispatch(|worker| worker.run(compiled, unshown, ask, fence));
     }
 
     /// Send a batch of worker commands. A send only fails once the worker task is gone, and the
     /// host owns that task for the session, so a failure means the worker panicked: it fails
-    /// loudly rather than leave the editor alive and inert.
-    fn dispatch(&self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
-        if let Err(error) = commands(&self.worker) {
-            let error = ErrorChain::new(&error);
-            tracing::error!(%error, "worker task is gone; no command can be delivered");
-            panic!("worker exited while the host was still running: {error}");
+    /// loudly, with that panic, rather than leave the editor alive and inert.
+    fn dispatch(&mut self, commands: impl FnOnce(&WorkerBridge) -> Result<(), WorkerExited>) {
+        if commands(&self.worker).is_err() {
+            self.worker.resume_end();
         }
     }
 
-    /// Take the values previews published into `published`, then every report posted before them
-    /// into the empty `reports`: a value's `Installed` is always among the reports taken with it or
-    /// before, so no value is read ahead of the program that made it. Returns the count of runs
-    /// that ended in a result a later one superseded ([`WorkerBridge::drain`]).
-    pub(crate) fn drain(
-        &self,
-        reports: &mut VecDeque<WorkerReport>,
-        published: &mut HashMap<ProgramId, DynamicValue>,
-    ) -> u64 {
-        self.library.previews.drain_into(published);
-        self.worker.drain(reports)
+    /// Take all the worker said since the last drain into the empty `into`; see
+    /// [`WorkerBridge::drain`].
+    pub(crate) fn drain(&mut self, into: &mut Drained) {
+        self.worker.drain(into);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use std::sync::Arc;
+
+    use scenarium::CompiledGraph;
+
+    use crate::core::runtime_host::{RunProgram, RuntimeHost};
+    use crate::core::worker_bridge::RunAsk;
+
+    impl RuntimeHost {
+        /// Run the sinks of `compiled`, a program of a test's own funcs, as a run asked for.
+        pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>) {
+            let program = RunProgram {
+                compiled,
+                unshown: Vec::new(),
+            };
+            self.send_run(program, RunAsk::Sinks);
+        }
     }
 }
 

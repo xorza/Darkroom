@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::str;
 
 use common::internals::non_unicode_name;
-use common::{SerdeFormat, TempDir, fs};
+use common::{FileLock, SerdeFormat, TempDir, fs};
 use glam::IVec2;
 use lens::MlModelPaths;
 use palantir::{ColorScheme, ImageFilter, Preference, Size};
@@ -15,7 +15,7 @@ use crate::core::io::preferences::error::{
 use crate::core::io::preferences::interface_size::InterfaceSize;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::io::preferences::preferences_store::{
-    BACKUP_COUNT_MAX, OpenFailure, PreferencesStore, backup_name,
+    BACKUP_COUNT_MAX, OpenFailure, PreferencesStore, Saved, backup_name, lock_name,
 };
 use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::core::io::preferences::run_mode::RunMode;
@@ -388,14 +388,16 @@ fn a_save_reads_back_and_a_failed_one_names_the_path() {
         load_last_document: false,
         ..Preferences::default()
     };
-    saved.save_to(&path).unwrap();
+    let base = Preferences::default();
+    let save = |path: &Path| PreferencesStore::File(path.to_path_buf()).save(&base, &saved);
+    assert_eq!(save(&path).unwrap(), Saved::File);
     assert_eq!(Preferences::load_from(&path).unwrap(), saved);
 
     let blocker = dir.join("not-a-dir");
     fs::write(&blocker, b"").unwrap();
     let under_file = blocker.join("darkroom.preferences.ron");
     assert!(matches!(
-        saved.save_to(&under_file),
+        save(&under_file),
         Err(PreferencesSaveError::CreateDir { path: failed, .. }) if failed == blocker
     ));
 
@@ -405,4 +407,139 @@ fn a_save_reads_back_and_a_failed_one_names_the_path() {
         saved.save_to(&occupied),
         Err(PreferencesSaveError::Write { path: failed, .. }) if failed == occupied
     ));
+}
+
+/// Two sessions on one file lose nothing of each other: a field one changed stands though the other
+/// saves after, and of a field both changed the later save stands. A session that changed nothing
+/// writes nothing.
+#[test]
+fn two_sessions_merge_what_each_changed() {
+    let dir = TempDir::new("darkroom-preferences-merge");
+    let file = dir.join("darkroom.preferences.ron");
+    let store = PreferencesStore::File(file.clone());
+    let window = |w| {
+        Some(WindowState {
+            size: Size::new(w, 480.0),
+            maximized: false,
+            desktop_pos: None,
+        })
+    };
+    let recent = |names: &[&str]| {
+        let mut recent = RecentDocuments::default();
+        for name in names.iter().rev() {
+            recent.note(Path::new(name));
+        }
+        recent
+    };
+    let base = Preferences {
+        recent: recent(&["old", "both"]),
+        ..Preferences::default()
+    };
+    base.save_to(&file).unwrap();
+
+    let b = Preferences {
+        recent: recent(&["b", "old", "both"]),
+        library_folder: Some(PathBuf::from("/library")),
+        run_mode: RunMode::Manual,
+        viewer: ViewerPreferences {
+            bg: ViewerBg::Black,
+            ..base.viewer
+        },
+        ml_models: MlModelPaths {
+            denoise: Some(PathBuf::from("/b.onnx")),
+            star_removal: None,
+        },
+        window: window(640.0),
+        ..base.clone()
+    };
+    store.save(&base, &b).unwrap();
+    // `a` forgot "old", opened a document, and set the other half of what `b` set.
+    let a = Preferences {
+        recent: recent(&["a", "both"]),
+        color_scheme: Preference::System,
+        viewer: ViewerPreferences {
+            mag_filter: ImageFilter::Linear,
+            ..base.viewer
+        },
+        ml_models: MlModelPaths {
+            denoise: None,
+            star_removal: Some(PathBuf::from("/a.onnx")),
+        },
+        window: window(800.0),
+        ..base.clone()
+    };
+    store.save(&base, &a).unwrap();
+    let merged = Preferences {
+        recent: recent(&["a", "both", "b"]),
+        library_folder: Some(PathBuf::from("/library")),
+        color_scheme: Preference::System,
+        viewer: ViewerPreferences {
+            bg: ViewerBg::Black,
+            mag_filter: ImageFilter::Linear,
+        },
+        ml_models: MlModelPaths {
+            denoise: Some(PathBuf::from("/b.onnx")),
+            star_removal: Some(PathBuf::from("/a.onnx")),
+        },
+        window: window(800.0),
+        run_mode: RunMode::Manual,
+        ..Preferences::default()
+    };
+    assert_eq!(Preferences::load_from(&file).unwrap(), merged);
+
+    // Both set the library's folder: the later save stands.
+    for folder in ["/one", "/two"] {
+        let session = Preferences {
+            library_folder: Some(PathBuf::from(folder)),
+            ..base.clone()
+        };
+        store.save(&base, &session).unwrap();
+        let folder = Some(PathBuf::from(folder));
+        assert_eq!(
+            Preferences::load_from(&file).unwrap().library_folder,
+            folder
+        );
+    }
+}
+
+/// A file that does not parse, as a person edits it, keeps its bytes, and so does one another
+/// editor holds the lock of; a session with nothing to add leaves a hand-trimmed file as it is.
+#[test]
+fn a_save_leaves_a_file_it_cannot_merge_with() {
+    let dir = TempDir::new("darkroom-preferences-leave");
+    let file = dir.join("darkroom.preferences.ron");
+    let store = PreferencesStore::File(file.clone());
+    let base = Preferences::default();
+    let session = Preferences {
+        load_last_document: false,
+        ..Preferences::default()
+    };
+    let half = b"(relative_paths: fal".as_slice();
+    fs::write(&file, half).unwrap();
+    assert!(matches!(
+        store.save(&base, &session),
+        Err(PreferencesSaveError::Reread(PreferencesLoadError::Parse(_)))
+    ));
+    assert_eq!(fs::read(&file).unwrap(), half);
+
+    let trimmed = b"(relative_paths: false)".as_slice();
+    fs::write(&file, trimmed).unwrap();
+    assert_eq!(store.save(&base, &base).unwrap(), Saved::File);
+    assert_eq!(fs::read(&file).unwrap(), trimmed, "nothing to add");
+
+    let held = FileLock::lock(lock_name(&file)).unwrap();
+    assert!(matches!(
+        store.save(&base, &session),
+        Err(PreferencesSaveError::Locked { path }) if path == file
+    ));
+    assert_eq!(fs::read(&file).unwrap(), trimmed);
+    drop(held);
+    store.save(&base, &session).unwrap();
+    assert_eq!(
+        Preferences::load_from(&file).unwrap(),
+        Preferences {
+            relative_paths: false,
+            ..session
+        }
+    );
 }

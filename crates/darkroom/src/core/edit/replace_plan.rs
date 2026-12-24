@@ -118,6 +118,7 @@ mod tests {
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
+    use crate::core::edit::step::undo_step::UndoStep;
 
     /// `src` into `blur`'s `x`, 0.5 on its `y`, its `out` into `sink`; `sharpen` registered
     /// beside them, with `x` 5, a `String` 1 and `out` 1.
@@ -195,7 +196,7 @@ mod tests {
         plan.intent()
             .commit(&mut document, GraphId::Main, &library, &mut steps)
             .unwrap();
-        assert_eq!(steps.len(), 2, "the removal and the insertion");
+        assert_eq!(steps.len(), 1);
         let graph = document.graphs.main();
         let p = PortId::new;
         assert_eq!(graph.find(b).unwrap().func_id(), Some(sharpen.id()));
@@ -221,9 +222,7 @@ mod tests {
                 .contains_key(&b)
         );
         document.validate().unwrap();
-        for step in steps.iter().rev() {
-            step.revert(&mut document);
-        }
+        UndoStep::revert_all(&steps, &mut document);
         assert_eq!(document, before);
     }
 

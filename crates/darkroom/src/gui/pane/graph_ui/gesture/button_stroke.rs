@@ -1,7 +1,7 @@
 //! [`ButtonStroke`]: a stroke across the bare canvas, held by the button that latched it.
 
 use glam::Vec2;
-use palantir::{PointerButton, Ui};
+use palantir::{Drag, PointerButton, Ui};
 
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
@@ -15,7 +15,8 @@ pub(crate) struct ButtonStroke {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StrokeStep {
-    /// Nothing this frame: no stroke, an Esc dropped it, or the pointer is off the surface.
+    /// Nothing this frame: no stroke, one an Esc or a cut-off drag dropped, or the pointer is off
+    /// the surface.
     Idle,
     /// The drag latched: the press went down on `from`, and the pointer is at `at`.
     Started {
@@ -38,7 +39,7 @@ impl ButtonStroke {
 
     /// Steps the stroke one frame off the outer canvas: latches when idle and `latch` names the
     /// button the canvas classified, follows the pointer while it drags, and ends on its release.
-    /// The context's Esc drops it.
+    /// The context's Esc and a drag cut off drop it.
     pub(crate) fn step(
         &mut self,
         ui: &Ui,
@@ -65,12 +66,20 @@ impl ButtonStroke {
         let Some(button) = self.latched else {
             return StrokeStep::Idle;
         };
-        if resp.button(button).drag.delta().is_some() {
-            return resp.pointer_local.map_or(StrokeStep::Idle, |local| {
-                StrokeStep::Moved(viewport.to_world(local))
-            });
+        match resp.button(button).drag {
+            Drag::Started { .. } | Drag::Active { .. } => {
+                resp.pointer_local.map_or(StrokeStep::Idle, |local| {
+                    StrokeStep::Moved(viewport.to_world(local))
+                })
+            }
+            Drag::Stopped => {
+                self.latched = None;
+                StrokeStep::Released
+            }
+            Drag::Cut | Drag::None => {
+                self.latched = None;
+                StrokeStep::Idle
+            }
         }
-        self.latched = None;
-        StrokeStep::Released
     }
 }

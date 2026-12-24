@@ -1,16 +1,13 @@
 //! Projects for a driver to open, made in code: what a test of the driver or of a client of it
 //! starts from.
 
-use std::path::{Path, PathBuf};
-
-use lens::MlModelPaths;
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, InputPort, Interface, Node, NodeId, PortId,
 };
+use std::path::{Path, PathBuf};
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{OpenDocument, Overwrite};
+use crate::core::io::document::internals::save;
 use crate::core::runtime_library::RuntimeLibrary;
 
 /// A project of one node of each func named, from the editor's own library, saved as
@@ -20,7 +17,7 @@ use crate::core::runtime_library::RuntimeLibrary;
 ///
 /// When the library has no func of a name, or the save fails.
 pub fn project(dir: &Path, funcs: &[&str]) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let mut fixture = DocumentFixture::default();
     for name in funcs {
         fixture.add(
@@ -30,7 +27,7 @@ pub fn project(dir: &Path, funcs: &[&str]) -> PathBuf {
                 .unwrap_or_else(|| panic!("the editor's library has no func {name}")),
         );
     }
-    save_to(fixture, dir)
+    save_to(&fixture, dir)
 }
 
 /// The value [`nested_preview`]'s preview shows.
@@ -45,7 +42,7 @@ pub const NESTED_PREVIEW_VALUE: i64 = 7;
 ///
 /// When the save fails.
 pub fn nested_preview(dir: &Path) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let preview = library
         .cur()
         .by_name("Preview")
@@ -71,7 +68,7 @@ pub fn nested_preview(dir: &Path) -> PathBuf {
     for _ in 0..2 {
         fixture.add_instance(outer_id);
     }
-    save_to(fixture, dir)
+    save_to(&fixture, dir)
 }
 
 /// The value [`previews_beside_a_save`]'s `Shown` preview shows.
@@ -85,7 +82,7 @@ pub const SHOWN_PREVIEW_VALUE: i64 = 5;
 ///
 /// When the save fails.
 pub fn previews_beside_a_save(dir: &Path) -> PathBuf {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let func = |name| {
         library
             .cur()
@@ -111,19 +108,12 @@ pub fn previews_beside_a_save(dir: &Path) -> PathBuf {
         node.disabled = disabled;
     }
     fixture.add(&save);
-    save_to(fixture, dir)
+    save_to(&fixture, dir)
 }
 
 /// Save `fixture`'s document as `dir/scene.darkroom`; its path.
-fn save_to(fixture: DocumentFixture, dir: &Path) -> PathBuf {
+fn save_to(fixture: &DocumentFixture, dir: &Path) -> PathBuf {
     let path = dir.join("scene.darkroom");
-    OpenDocument::over(fixture.document)
-        .save_to(
-            &fixture.library,
-            &path,
-            SavedPaths::Relative,
-            Overwrite::Always,
-        )
-        .expect("a fixture project saves");
+    save(&fixture.document, &fixture.library, &path);
     path
 }

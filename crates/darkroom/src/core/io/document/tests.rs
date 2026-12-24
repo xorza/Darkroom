@@ -4,11 +4,10 @@ use std::sync::Arc;
 use common::internals::with_unknown_field::{UNKNOWN_FIELD, WithUnknownField};
 use common::{DeserializeError, TempDir};
 use glam::Vec2;
-use lens::MlModelPaths;
 use palantir::{DockDrop, DockOperation, SplitSide, SplitSize};
 use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, EventPort, InputPort, Interface, Node, NodeId,
-    OutputPort, PortId, ProgramId,
+    Binding, Compound, CompoundId, ConstValue, DataType, EventPort, InputDecl, InputPort,
+    Interface, Node, NodeId, Numbered, OutputPort, PortId, Ports, ProgramId,
 };
 
 use zip::write::SimpleFileOptions;
@@ -21,8 +20,10 @@ use crate::core::document::route::Route;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::io::document;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
-use crate::core::preview_sink;
+use crate::core::io::document::internals::save;
+use crate::core::preview_func;
 use crate::core::runtime_library::RuntimeLibrary;
 
 /// A document round-trips in each format its extension names, and a load reads the form the
@@ -42,7 +43,7 @@ fn document_round_trips_in_either_format() {
     let event = fixture.subscribe(EventPort::new(a, PortId::new(1)), b);
     let first = fixture.tie(Vec2::new(80.0, 310.0), [data, event]);
     let second = fixture.tie(Vec2::new(140.0, 310.0), [data]);
-    let viewer = fixture.add(&preview_sink::func(Arc::default()));
+    let viewer = fixture.add(&preview_func::func(Arc::default()));
     let DocumentFixture {
         mut document,
         library,
@@ -74,23 +75,19 @@ fn document_round_trips_in_either_format() {
     let plain = dir.join("plain.darkroom");
     let zipped = dir.join("zipped.darkroomz");
     for path in [&plain, &zipped] {
-        save(
-            &document,
-            &library,
-            path,
-            SavedPaths::Relative,
-            Replace::Any,
-        )
-        .expect("save document");
-        assert_eq!(load(path).expect("load document").document, document);
+        save(&document, &library, path);
+        assert_eq!(
+            load(path).expect("load document").document.document,
+            document
+        );
     }
     let misnamed = dir.join("misnamed.darkroom");
     fs::copy(&zipped, &misnamed).unwrap();
-    assert_eq!(load(&misnamed).unwrap().document, document);
+    assert_eq!(load(&misnamed).unwrap().document.document, document);
 
     let text = fs::read_to_string(&plain).unwrap();
     let written: FileOwned = ron::from_str(&text).unwrap();
-    assert_eq!(written.document, document);
+    assert_eq!(written.document.document, document);
     assert_eq!(written.manifest, document.graphs.manifest(&library));
     let mut declared: Vec<&str> = written
         .manifest
@@ -127,7 +124,7 @@ fn document_extension_is_required_case_insensitively() {
     let dir = TempDir::new("darkroom-document-extension");
     let wrong = dir.join("wrong.json");
     assert!(matches!(
-        save(&document, &Library::default(), &wrong, SavedPaths::Relative, Replace::Any).unwrap_err(),
+        document::save(&document, &Library::default(), &wrong, SavedPaths::Relative, Replace::Any).unwrap_err(),
         DocumentSaveError::InvalidExtension { path } if path == wrong
     ));
     assert!(
@@ -139,24 +136,10 @@ fn document_extension_is_required_case_insensitively() {
     );
 
     let uppercase = dir.join("uppercase.DARKROOM");
-    save(
-        &document,
-        &Library::default(),
-        &uppercase,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .expect("uppercase extension is valid");
-    assert_eq!(load(&uppercase).unwrap().document, document);
+    save(&document, &Library::default(), &uppercase);
+    assert_eq!(load(&uppercase).unwrap().document.document, document);
     let uppercase_zipped = dir.join("uppercase.DARKROOMZ");
-    save(
-        &document,
-        &Library::default(),
-        &uppercase_zipped,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &Library::default(), &uppercase_zipped);
     assert!(
         fs::read(&uppercase_zipped).unwrap().starts_with(b"PK"),
         "the extension names the format without regard to case"
@@ -200,7 +183,28 @@ fn load_rejects_malformed_documents_and_archives() {
     write_test_archive(&other, "other.ron", b"()");
     assert!(matches!(
         load(&other).unwrap_err(),
-        DocumentLoadError::DocumentEntryCount { path, count: 0 } if path == other
+        DocumentLoadError::NoDocumentEntry { path } if path == other
+    ));
+
+    // The writer refuses a name twice, so one of another name is renamed in the bytes.
+    let twice = dir.join("twice.darkroomz");
+    let mut archive = ZipWriter::new(fs::create(&twice).unwrap());
+    for name in [DOCUMENT_ENTRY, "document.rom"] {
+        archive
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+    }
+    archive.finish().unwrap();
+    let mut bytes = fs::read(&twice).unwrap();
+    for at in 0..bytes.len() {
+        if bytes[at..].starts_with(b"document.rom") {
+            bytes[at..at + DOCUMENT_ENTRY.len()].copy_from_slice(DOCUMENT_ENTRY.as_bytes());
+        }
+    }
+    fs::write(&twice, bytes).unwrap();
+    assert!(matches!(
+        load(&twice).unwrap_err(),
+        DocumentLoadError::DuplicateEntries { path } if path == twice
     ));
 
     let zipped_malformed = dir.join("zipped-malformed.darkroomz");
@@ -274,7 +278,7 @@ fn paths_document(
     ghost: &str,
     inner: &str,
 ) -> (DocumentFixture, [NodeId; 4]) {
-    let library = RuntimeLibrary::new(&MlModelPaths::default());
+    let library = RuntimeLibrary::stock();
     let func = |name: &str| library.cur().by_name(name).unwrap().clone();
     let mut fixture = DocumentFixture::default();
     let load = fixture.add(&func("Load Image"));
@@ -352,7 +356,7 @@ fn paths_of(document: &Document, nodes: [NodeId; 4]) -> Vec<String> {
 /// The paths the file at `path` stores, as its RON text holds them.
 fn stored(path: &Path, nodes: [NodeId; 4]) -> Vec<String> {
     let file: FileOwned = ron::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    paths_of(&file.document, nodes)
+    paths_of(&file.document.document, nodes)
 }
 
 /// A save writes each path inside the document's folder relative to it, `/` between its parts,
@@ -392,14 +396,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let saved = first.join("scene.darkroom");
-    save(
-        &document,
-        &library,
-        &saved,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &library, &saved);
     assert_eq!(
         stored(&saved, nodes),
         [
@@ -415,7 +412,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
         ]
     );
     assert_eq!(
-        load(&saved).unwrap().document,
+        load(&saved).unwrap().document.document,
         document,
         "read back where it was written"
     );
@@ -423,7 +420,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     let copy = second.join("scene.darkroom");
     fs::copy(&saved, &copy).unwrap();
     assert_eq!(
-        paths_of(&load(&copy).unwrap().document, nodes),
+        paths_of(&load(&copy).unwrap().document.document, nodes),
         [
             inside(&second, "a.tiff"),
             inside(&second, "b.fit"),
@@ -438,7 +435,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let absolute = first.join("absolute.darkroom");
-    save(
+    document::save(
         &document,
         &library,
         &absolute,
@@ -449,18 +446,49 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     assert_eq!(stored(&absolute, nodes), paths_of(&document, nodes));
 
     let below = first.join("below").join("scene.darkroom");
-    save(
-        &document,
-        &library,
-        &below,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &library, &below);
     assert_eq!(
         stored(&below, nodes),
         paths_of(&document, nodes),
         "none inside `below`"
+    );
+}
+
+/// The default of an interface input is saved and moved as a constant is.
+#[test]
+fn an_interface_default_inside_the_folder_is_saved_relative_and_moves_with_it() {
+    let dir = TempDir::new("darkroom-document-default");
+    let folders = ["first", "second"].map(|name| dir.join(name));
+    for folder in &folders {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let compound = CompoundId::unique();
+    let dark = folders[0].join("dark.fit").display().to_string();
+    let input = InputDecl::optional("dark", DataType::Dir).default(ConstValue::FsPath(dark));
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(PortId::new(1), input)],
+        outputs: Vec::new(),
+    });
+    let mut document = Document::default();
+    insert_compound(&mut document, compound, Compound::new("inner", interface));
+    let default = |document: &Document| {
+        let held = document.graphs.compound(compound).unwrap();
+        held.decl.interface.inputs()[0].default_value.clone()
+    };
+
+    let [first, second] = folders.map(|folder| folder.join("scene.darkroom"));
+    save(&document, &Library::default(), &first);
+    let file: FileOwned = ron::from_str(&fs::read_to_string(&first).unwrap()).unwrap();
+    assert_eq!(
+        default(&file.document.document),
+        Some(ConstValue::FsPath("dark.fit".to_string()))
+    );
+    assert_eq!(load(&first).unwrap().document.document, document);
+    fs::copy(&first, &second).unwrap();
+    let moved = second.with_file_name("dark.fit").display().to_string();
+    assert_eq!(
+        default(&load(&second).unwrap().document.document),
+        Some(ConstValue::FsPath(moved))
     );
 }
 
@@ -486,28 +514,14 @@ fn paths_of_another_system_stay_as_they_are() {
     ];
 
     let first = dir.join("first.darkroom");
-    save(
-        &document,
-        &library,
-        &first,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&document, &library, &first);
     assert_eq!(stored(&first, nodes), want);
 
-    let loaded = load(&first).unwrap().document;
+    let loaded = load(&first).unwrap().document.document;
     assert_eq!(paths_of(&loaded, nodes), want);
 
     let second = dir.join("second.darkroom");
-    save(
-        &loaded,
-        &library,
-        &second,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap();
+    save(&loaded, &library, &second);
     assert_eq!(stored(&second, nodes), want);
 }
 

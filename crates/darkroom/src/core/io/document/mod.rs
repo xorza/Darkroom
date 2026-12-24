@@ -3,7 +3,7 @@
 //!
 //! - **The file holds the document and its manifest**, the saved declaration of each func its
 //!   graphs name ([`scenarium::Manifest`]). A save derives the manifest from the library and a
-//!   load hands it to [`Document::reconcile`]; memory keeps none, as the file holds paths
+//!   load hands it to [`ReadDocument::reconciled`]; memory keeps none, as the file holds paths
 //!   relative and memory absolute ([`SavedPaths`]).
 
 pub(crate) mod document_format;
@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
 use crate::core::document::Document;
+use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError, DocumentWriteError};
 use crate::core::io::document::file_job::JobProgress;
@@ -40,7 +41,7 @@ const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 /// archive it names that was not unpacked.
 #[derive(Debug)]
 pub(crate) struct Loaded {
-    pub(crate) document: Document,
+    pub(crate) document: ReadDocument,
     pub(crate) manifest: Manifest,
     pub(crate) refused: Vec<RefusedEntry>,
     /// The version of the file it was read from; `None` where the system states no time.
@@ -87,35 +88,55 @@ struct FileRef<'a> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileOwned {
-    document: Document,
+    document: ReadDocument,
     manifest: Manifest,
 }
 
-/// Decode the document at `path`, in either format, unpack the resources of an archive it names
-/// beside it, and make each path it holds absolute against its folder. What it holds is made
-/// consistent by [`Document::reconcile`], which the caller runs against its library.
+/// Read the document at `path` whole, the files an archive bundles unpacked beside it. What it holds
+/// is made consistent by [`ReadDocument::reconciled`], which the caller runs against its library.
 pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
-    let Decoded {
-        file: FileOwned {
-            mut document,
+    decode(path)?.into_loaded(path, &JobProgress::default())
+}
+
+impl Decoded {
+    /// Whether [`Self::into_loaded`] has a bundled file to write, which can take as long as the disk
+    /// does.
+    pub(crate) fn needs_unpack(&self, path: &Path) -> bool {
+        self.archive.as_ref().is_some_and(|archive| {
+            resources::needs_unpack(archive, path, &self.file.document.document)
+        })
+    }
+
+    /// The document of the file at `path`: the resources of an archive it names unpacked beside it,
+    /// as `progress` follows and can cancel, and each path it holds absolute against its folder.
+    pub(crate) fn into_loaded(
+        self,
+        path: &Path,
+        progress: &JobProgress,
+    ) -> Result<Loaded, DocumentLoadError> {
+        let Self {
+            file: FileOwned {
+                mut document,
+                manifest,
+            },
+            archive,
+            stamp,
+        } = self;
+        let ReadDocument { document: read, .. } = &mut document;
+        let untouched = read.untouched();
+        let refused = match archive {
+            Some(mut archive) => resources::unpack(&mut archive, path, read, progress)?,
+            None => Vec::new(),
+        };
+        saved_paths::resolve(read, path)?;
+        read.settle(&untouched);
+        Ok(Loaded {
+            document,
             manifest,
-        },
-        archive,
-        stamp,
-    } = decode(path)?;
-    let untouched = document.untouched();
-    let refused = match archive {
-        Some(mut archive) => resources::unpack(&mut archive, path, &mut document),
-        None => Vec::new(),
-    };
-    saved_paths::resolve(&mut document, path)?;
-    document.settle(&untouched);
-    Ok(Loaded {
-        document,
-        manifest,
-        refused,
-        stamp,
-    })
+            refused,
+            stamp,
+        })
+    }
 }
 
 /// Give `document` the paths a load of its save to `path` holds: relative in the file, and each
@@ -144,14 +165,15 @@ pub(crate) fn absolute_path(path: &Path) -> io::Result<PathBuf> {
 
 /// What a file holds, and the archive that held it, which a plain text file is not.
 #[derive(Debug)]
-struct Decoded {
+pub(crate) struct Decoded {
     file: FileOwned,
     archive: Option<ZipArchive<File>>,
     /// Read off the open file before its first byte.
     stamp: Option<FileStamp>,
 }
 
-fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
+/// Read the text of the file at `path`, in either format; the files an archive bundles stay in it.
+pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
     if DocumentFormat::of_path(path).is_none() {
         return Err(DocumentLoadError::InvalidExtension {
             path: path.to_path_buf(),
@@ -189,7 +211,7 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
 }
 
 /// The whole text of `file`, the one at `path`, within the document limit.
-pub(super) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
+pub(in crate::core) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
     // One byte past the limit tells a file over it from one at it, without trusting a size the
     // file system reported before the read.
     let mut bytes = Vec::new();
@@ -209,7 +231,7 @@ pub(super) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoad
 }
 
 /// What `text`, read from `path`, holds.
-pub(super) fn decode_text<T: DeserializeOwned>(
+pub(in crate::core) fn decode_text<T: DeserializeOwned>(
     text: &[u8],
     path: &Path,
 ) -> Result<T, DocumentLoadError> {
@@ -222,7 +244,7 @@ pub(super) fn decode_text<T: DeserializeOwned>(
 }
 
 /// `value` as the text a file at `path` holds, within the document limit.
-pub(super) fn encode_text(
+pub(in crate::core) fn encode_text(
     value: &impl Serialize,
     path: &Path,
 ) -> Result<Vec<u8>, DocumentSaveError> {
@@ -380,22 +402,37 @@ const fn fits(size: u64) -> bool {
 
 /// The relative paths the document at `path` holds that climb out of its folder.
 pub(crate) fn paths_leaving_folder(path: &Path) -> Result<Vec<String>, DocumentLoadError> {
-    Ok(saved_paths::leaving_folder(&decode(path)?.file.document))
+    Ok(saved_paths::leaving_folder(
+        &decode(path)?.file.document.document,
+    ))
 }
 
-#[cfg(test)]
+#[cfg(feature = "internals")]
 pub(crate) mod internals {
     use std::path::Path;
 
-    use common::{SerdeFormat, fs};
-    use scenarium::Manifest;
+    use scenarium::Library;
 
     use crate::core::document::Document;
-    use crate::core::io::document::FileRef;
+    use crate::core::io::document;
+    use crate::core::io::document::saved_paths::SavedPaths;
+    use crate::core::io::document::{Replace, SaveReport};
+
+    /// Save `document` to `path`, its paths relative and over whatever is there; what the save
+    /// reports.
+    pub(crate) fn save(document: &Document, library: &Library, path: &Path) -> SaveReport {
+        document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap()
+    }
 
     /// Write `document` to `path` as it is, unchecked, with an empty manifest: a file holding
     /// what no save writes, as a relative path that climbs out of its folder.
+    #[cfg(test)]
     pub(crate) fn write_unchecked(document: &Document, path: &Path) {
+        use common::{SerdeFormat, fs};
+        use scenarium::Manifest;
+
+        use crate::core::io::document::FileRef;
+
         let file = FileRef {
             document,
             manifest: &Manifest::default(),

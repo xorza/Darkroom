@@ -48,19 +48,3 @@ impl Direction {
         }
     }
 }
-
-/// Which way a step that moves a whole entry, a node or a compound, moves it when it applies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum EntryEdit {
-    Insertion,
-    Removal,
-}
-
-impl EntryEdit {
-    pub(super) const fn puts_in(self, dir: Direction) -> bool {
-        matches!(
-            (self, dir),
-            (Self::Insertion, Direction::Forward) | (Self::Removal, Direction::Backward)
-        )
-    }
-}

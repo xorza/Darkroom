@@ -118,6 +118,7 @@ pub(crate) mod internals {
     use std::fs::{self, Permissions};
     use std::os::unix::ffi::OsStringExt as _;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::UnixListener;
     use std::path::Path;
 
     pub(crate) const SCRATCH_KEEPS_NAME: bool = false;
@@ -136,6 +137,12 @@ pub(crate) mod internals {
     }
 
     pub(crate) const fn symlinks_allowed(_dir: &Path) -> bool {
+        true
+    }
+
+    pub(crate) fn make_socket(path: &Path) -> bool {
+        // The socket stays in the folder once its listener is closed.
+        UnixListener::bind(path).expect("bind a fixture's socket");
         true
     }
 

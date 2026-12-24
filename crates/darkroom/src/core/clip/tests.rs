@@ -1,16 +1,20 @@
 use std::collections::BTreeSet;
+use std::iter;
 
 use common::internals::with_unknown_field::WithUnknownField;
 use glam::Vec2;
 use scenarium::{
-    Binding, Compound, CompoundId, EventPort, GhostBinding, GhostSubscription, GraphId, InputPort,
-    InputState, Interface, Library, NodeId, PortId, Subscription, SubscriptionState,
+    Binding, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
+    GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, Library, Node, NodeId,
+    Numbered, OutputPort, PortId, Ports, Subscription, SubscriptionState,
 };
 
 use crate::core::clip::{Clip, HEADER};
 use crate::core::document::Document;
+use crate::core::document::graph_view::GraphView;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::tie::TieId;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::OpenDocument;
@@ -39,6 +43,18 @@ fn paste(open: &mut OpenDocument, library: &Library, text: &str) {
     let _ = open.drain_requests(&mut queue, library);
 }
 
+/// The clip of `node` alone.
+fn clip_of(fixture: &DocumentFixture, node: NodeId) -> Clip {
+    let selection = BTreeSet::from([ItemId::Node(node)]);
+    Clip::copy(
+        &fixture.document,
+        GraphId::Main,
+        &fixture.library,
+        &selection,
+    )
+    .expect("the selection holds a node")
+}
+
 fn placed(document: &Document) -> Vec<CompoundId> {
     let mut placed: Vec<CompoundId> = document
         .graphs
@@ -50,13 +66,19 @@ fn placed(document: &Document) -> Vec<CompoundId> {
     placed
 }
 
-/// Text with no header, a header over no clip, and text past the bound paste nothing.
+/// Text with no header, a header over no clip, and a clip padded one byte past the bound paste
+/// nothing; one that fills it is a clip.
 #[test]
 fn text_that_is_no_clip_pastes_nothing() {
     assert!(Clip::parse("Denoise").is_none());
     assert!(Clip::parse(&format!("{HEADER}\nnot ron")).is_none());
-    let long = format!("{HEADER}\n{}", " ".repeat(super::MAX_BYTES));
-    assert!(Clip::parse(&long).is_none());
+    let mut fixture = DocumentFixture::default();
+    let node = fixture.node_at(Vec2::ZERO);
+    let mut text = clip_of(&fixture, node).to_text();
+    text.extend(iter::repeat_n(' ', super::MAX_BYTES - text.len()));
+    assert!(Clip::parse(&text).is_some());
+    text.push(' ');
+    assert!(Clip::parse(&text).is_none());
 }
 
 /// A copied instance pastes into another document with its compound and view; a second paste
@@ -68,14 +90,7 @@ fn a_paste_brings_its_compounds_by_digest() {
     let id = CompoundId::from_u128(1);
     let mut source = DocumentFixture::default();
     let instance = holder(&mut source, id);
-    let text = Clip::copy(
-        &source.document,
-        GraphId::Main,
-        &source.library,
-        &BTreeSet::from([ItemId::Node(instance)]),
-    )
-    .expect("the selection holds a node")
-    .to_text();
+    let text = clip_of(&source, instance).to_text();
     assert!(text.starts_with(HEADER));
     let variants = WithUnknownField::each_struct(&text);
     assert_eq!(
@@ -159,7 +174,8 @@ fn a_paste_brings_its_compounds_by_digest() {
 fn a_clip_naming_a_func_this_library_lacks() {
     use scenarium::{DetachReason, Unresolved};
 
-    use crate::core::edit::error::{IntentError, MalformedIntent};
+    use crate::core::clip::error::PasteError;
+    use crate::core::edit::error::MalformedIntent;
 
     let mut source = DocumentFixture::default();
     let node = source.node_at(Vec2::ZERO);
@@ -191,8 +207,8 @@ fn a_clip_naming_a_func_this_library_lacks() {
         .unwrap_err();
     assert!(
         matches!(
-            refused.0,
-            IntentError::Malformed(MalformedIntent::UnresolvedNode { .. })
+            refused,
+            PasteError::Malformed(MalformedIntent::UnresolvedNode { .. })
         ),
         "{refused:?}"
     );
@@ -230,9 +246,11 @@ fn a_clip_naming_a_func_this_library_lacks() {
         .expect("the paste leaves a valid document");
 }
 
-/// Text whose compounds repeat an id, or whose one has none, is no clip.
+/// Text no copy makes is no clip: compounds that repeat an id, one that has none, a route through a
+/// tie the clip lacks, and a path that is relative, on a node, kept as a ghost, inside a compound or
+/// as an interface input's default.
 #[test]
-fn a_clip_names_each_compound_once() {
+fn a_clip_that_names_what_it_lacks_is_none() {
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
     insert_compound(
@@ -241,10 +259,70 @@ fn a_clip_names_each_compound_once() {
         Compound::new("inner", Interface::default()),
     );
     let instance = fixture.add_instance(id);
+    let nodes = [0.0, 200.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+    let first = PortId::new(1);
+    let wire = fixture.wire(
+        OutputPort::new(nodes[0], first),
+        InputPort::new(nodes[1], first),
+    );
+    let tie = fixture.tie(Vec2::ZERO, [wire]);
     let DocumentFixture { document, library } = fixture;
-    let selection = BTreeSet::from([ItemId::Node(instance)]);
+    let selection = [instance, nodes[0], nodes[1]].map(ItemId::Node).into();
     let clip = || Clip::copy(&document, GraphId::Main, &library, &selection).unwrap();
-    assert!(Clip::parse(&clip().to_text()).is_some());
+    let whole = clip().to_text();
+    assert!(Clip::parse(&whole).is_some());
+    // The route names the tie, once in the fragment's ties and once in the route.
+    let held = ron::to_string(&tie).unwrap();
+    assert_eq!(whole.matches(&held).count(), 2, "{whole}");
+    let lost = ron::to_string(&TieId::from_u128(7)).unwrap();
+    assert!(Clip::parse(&whole.replacen(&held, &lost, 1)).is_none());
+
+    for (path, parses) in [("/data/a.fits", true), ("", true), ("a.fits", false)] {
+        let value = || ConstValue::FsPath(path.to_owned());
+        let on = InputPort::new(nodes[0], PortId::new(2));
+        let mut live = document.clone();
+        live.graphs
+            .main_mut()
+            .set_input_binding(on, Binding::Const(value()));
+        let mut ghost = document.clone();
+        let kept = GhostBinding::from(Binding::Const(value()));
+        ghost
+            .graphs
+            .main_mut()
+            .set_input_state(on, InputState::Ghost(kept));
+        let mut inside = document.clone();
+        let mut inner = Compound::new("inner", Interface::default());
+        let node = inner
+            .graph
+            .add(document.graphs.main().find(nodes[0]).unwrap().clone());
+        inner
+            .graph
+            .set_input_binding(InputPort::new(node, first), Binding::Const(value()));
+        inside.graphs.put_compound(id, inner).unwrap();
+        let mut default = document.clone();
+        let input = InputDecl::optional("folder", DataType::Dir).default(value());
+        let interface = Interface::new(Ports {
+            inputs: vec![Numbered::new(first, input)],
+            outputs: vec![],
+        });
+        default
+            .graphs
+            .put_compound(id, Compound::new("inner", interface))
+            .unwrap();
+        for (what, document) in [
+            ("a constant", live),
+            ("a ghost", ghost),
+            ("inside", inside),
+            ("a default", default),
+        ] {
+            let mut document = document;
+            let view = GraphView::new(document.graphs.graph(GraphId::Compound(id)));
+            document.sides.get_mut(&id).unwrap().view = view;
+            let clip = Clip::copy(&document, GraphId::Main, &library, &selection).unwrap();
+            let parsed = Clip::parse(&clip.to_text());
+            assert_eq!(parsed.is_some(), parses, "{what} of {path:?}");
+        }
+    }
     let mut twice = clip();
     twice.compounds.extend(clip().compounds);
     assert!(Clip::parse(&twice.to_text()).is_none());
@@ -288,4 +366,36 @@ fn a_clip_carries_the_ghosts_of_its_nodes() {
         .collect();
     let expected = Subscription::new(EventPort::new(source, port), consumer);
     assert_eq!(subscriptions, [expected]);
+}
+
+/// A clip that lists a compound before the one it places pastes as the one a copy makes.
+#[test]
+fn a_nested_clip_pastes_in_any_order() {
+    let [outer, inner] = [1, 2].map(CompoundId::from_u128);
+    let mut source = DocumentFixture::default();
+    insert_compound(
+        &mut source.document,
+        inner,
+        Compound::new("inner", Interface::default()),
+    );
+    let mut enclosing = Compound::new("outer", Interface::default());
+    enclosing.graph.add(Node::instance(inner));
+    insert_compound(&mut source.document, outer, enclosing);
+    let instance = source.add_instance(outer);
+    let mut reversed = clip_of(&source, instance);
+    let order = |clip: &Clip| {
+        clip.compounds
+            .iter()
+            .map(|held| held.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order(&reversed), [inner, outer]);
+    reversed.compounds.reverse();
+    let mut open = OpenDocument::over(Document::default());
+    paste(&mut open, &source.library, &reversed.to_text());
+    let graphs = &open.document().graphs;
+    for id in [outer, inner] {
+        assert_eq!(graphs.compound(id), source.document.graphs.compound(id));
+    }
+    assert_eq!(placed(open.document()), [outer]);
 }

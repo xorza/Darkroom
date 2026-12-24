@@ -19,6 +19,7 @@ use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
@@ -56,13 +57,15 @@ pub(crate) struct NewNodeUi {
 }
 
 /// The palette's search text, its case-folded copy, and the rows it matched, together so the fold
-/// reuses one allocation. The rows are filtered again only when the fold changes.
+/// reuses one allocation. The rows are filtered again when the fold changes, and when the
+/// definitions they were read off do ([`Self::at`]): a row names a port its entry declares.
 #[derive(Default, Debug)]
 struct Search {
     text: String,
     folded: String,
     rows: PaletteRows,
     focused: usize,
+    at: ReadAt,
 }
 
 impl Search {

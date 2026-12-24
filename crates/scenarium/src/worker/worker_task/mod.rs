@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tokio::task;
 
 use crate::containers::unique;
+use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::cache::runtime_cache::cache_flush_report::CacheFlushReport;
 use crate::exec::engine::{ExecEngine, ExecuteRequest};
 use crate::exec::report::exec_outcome::ExecOutcome;
@@ -113,10 +114,11 @@ pub(crate) struct WorkerTask {
     epoch: RunEpoch,
 }
 
-/// A task that ends refuses every later post, however it ends.
+/// A task that ends refuses every later post and says so, however it ends.
 impl Drop for WorkerTask {
     fn drop(&mut self) {
         self.mailbox.close();
+        self.reports.publish(WorkerReport::Ended);
     }
 }
 
@@ -240,6 +242,9 @@ impl WorkerTask {
             self.report_idle();
         }
 
+        if let Some(fence) = self.intent.fence.take() {
+            self.reports.publish(WorkerReport::Fence(fence));
+        }
         #[cfg(test)]
         for reply in self.intent.syncs.drain(..) {
             reply.send(()).ok();
@@ -252,16 +257,19 @@ impl WorkerTask {
         }
 
         // `engine` and `intent` are disjoint fields, so the ids drain straight into the engine.
-        let failures = self
+        let CacheEviction { evicted, failures } = self
             .engine
             .evict_cache(self.intent.evict_cache.drain(..))
             .await;
-        if failures.is_empty() {
-            return;
+        let cache_ram_bytes = self.engine.resident_cache_ram();
+        self.reports.publish(WorkerReport::Evicted {
+            program_ids: evicted,
+            cache_ram_bytes,
+        });
+        if !failures.is_empty() {
+            self.reports
+                .publish(WorkerReport::Error(WorkerError::CacheEviction { failures }));
         }
-
-        self.reports
-            .publish(WorkerReport::Error(WorkerError::CacheEviction { failures }));
     }
 
     /// Persist resident disk-backed values: the nodes this batch named, then, if it also asked for

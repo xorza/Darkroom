@@ -92,6 +92,12 @@ pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     fs::canonicalize(path)
 }
 
+/// `path` with its links resolved, by which two paths of one file compare equal. One that does not
+/// resolve, as of a file that is gone, stands as it is.
+pub fn resolved(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// `false` when the metadata cannot be read, as `Path::exists`.
 pub fn exists(path: impl AsRef<Path>) -> bool {
     path.as_ref().exists()

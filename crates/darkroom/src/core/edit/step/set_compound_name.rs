@@ -37,6 +37,7 @@ impl SetCompoundName {
         EditFacts {
             renamed: true,
             touched: Touched::Graph(GraphId::Compound(self.id)),
+            definition: true,
             ..EditFacts::NONE
         }
     }

@@ -1,16 +1,15 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use palantir::{Configure, Panel, Scroll, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
+use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
-use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
+use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
-/// The most the port list shows before it scrolls, in logical px.
-const LIST_MAX_HEIGHT: f32 = 320.0;
+const NAME: &str = "replace";
 
 #[derive(Debug)]
 pub(super) struct ReplaceDialog {
@@ -47,18 +46,18 @@ impl ReplaceDialog {
              a ghost, to move by hand."
         };
         ConfirmDialog {
-            name: "replace",
+            name: NAME,
             title,
             note,
             dismissed: ReplaceChoice::Cancel,
             buttons: &[
                 DialogButton {
-                    wid: WidgetId::from_hash("darkroom.replace.cancel"),
+                    part: "cancel",
                     label: "Cancel",
                     answer: ReplaceChoice::Cancel,
                 },
                 DialogButton {
-                    wid: replace_wid(),
+                    part: "replace",
                     label: "Replace",
                     answer: ReplaceChoice::Replace,
                 },
@@ -68,15 +67,11 @@ impl ReplaceDialog {
             ui,
             theme,
             |ui| {
-                Scroll::vertical()
-                    .id(WidgetId::from_hash("darkroom.replace.ports"))
-                    .size(SizeSpec::HUG)
-                    .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
-                    .show(ui, |ui| {
-                        for (idx, port) in plan.ports.iter().enumerate() {
-                            port_row(ui, theme, idx, port);
-                        }
-                    });
+                scroll_list(ui, NAME, |ui| {
+                    for (idx, port) in plan.ports.iter().enumerate() {
+                        port_row(ui, theme, idx, port);
+                    }
+                });
             },
             |_| {},
         )
@@ -114,20 +109,15 @@ fn port_row(ui: &mut Ui, theme: &Theme, idx: usize, port: &PlannedPort) {
         });
 }
 
-fn replace_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.replace.replace")
-}
-
 #[cfg(test)]
 mod tests {
     use glam::UVec2;
     use palantir::ColorScheme;
     use palantir::Harness;
-    use palantir::Key;
     use scenarium::{CompoundId, GraphId, Node, NodeId, NodeRemap};
 
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
-    use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog, replace_wid};
+    use crate::gui::app::replace_dialog::ReplaceDialog;
     use crate::gui::theme::Theme;
 
     fn replacing(from_name: &str) -> ReplaceDialog {
@@ -158,39 +148,6 @@ mod tests {
             });
             let title = format!("Replace \u{201c}{shown}\u{201d} with Median");
             assert!(!h.widgets(Some(&title)).is_empty(), "{title}");
-        }
-    }
-
-    /// The dialog stays up until an answer: the Replace button and Return replace, Esc cancels.
-    #[test]
-    fn the_replace_button_and_return_confirm_the_plan() {
-        #[derive(Clone, Copy)]
-        enum Press {
-            Button,
-            Key(Key),
-        }
-
-        let dialog = replacing("Denoise");
-        let theme = Theme::new(ColorScheme::Dark);
-        for (press, expected) in [
-            (Press::Button, ReplaceChoice::Replace),
-            (Press::Key(Key::Enter), ReplaceChoice::Replace),
-            (Press::Key(Key::Escape), ReplaceChoice::Cancel),
-        ] {
-            let mut h = Harness::new(UVec2::new(900, 700));
-            for _ in 0..2 {
-                assert_eq!(h.frame_value(|ui| dialog.record(ui, &theme)), None);
-            }
-            match press {
-                Press::Button => {
-                    h.click(replace_wid());
-                }
-                Press::Key(key) => {
-                    h.key(key);
-                }
-            }
-            let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-            assert_eq!(choice, Some(expected));
         }
     }
 }

@@ -1,9 +1,12 @@
-//! The user-facing outcome log shared by every frontend: the last failure or warning as a sticky
-//! slot, shown in the status bar until a success of the same family clears it.
+//! The user-facing outcome log shared by every frontend: the last failure or warning of each
+//! family, which stands until a success of its family clears it. The status bar shows the latest.
+//! As each of VS Code's diagnostic collections is cleared alone
+//! ([API](https://code.visualstudio.com/api/references/vscode-api#DiagnosticCollection)). Refused:
+//! one slot, where an unrelated success erased a failed save.
 //!
 //! **`tracing` is the record.** Every entry is emitted through it, so nothing here keeps a
 //! history. A worker report's entry is emitted as the worker posts it and parked later through
-//! [`StatusLog::park_error`]. The history beside the slot is `cfg(test)` only, so a test can
+//! [`StatusLog::park_error`]. The history beside what stands is `cfg(test)` only, so a test can
 //! assert which failures a path reported, and how many.
 
 /// What a failure, or the success that clears it, is about. A success clears only its own
@@ -12,6 +15,8 @@
 pub(crate) enum StatusFamily {
     /// Compiling and running the graph.
     Run,
+    /// Clearing a node's cache, saving it to disk and pruning the store.
+    Cache,
     /// Loading and saving the document.
     Document,
     /// Reading and writing the preferences file.
@@ -20,8 +25,12 @@ pub(crate) enum StatusFamily {
     Edit,
     /// Copying or saving an image of the window.
     View,
-    /// Reading the library folder, and publishing to it.
-    Library,
+    /// Reading the library folder.
+    LibraryScan,
+    /// Updating the document's compounds that follow the library.
+    Follow,
+    /// Publishing a compound of the document to the library folder.
+    Publish,
     /// Packing resources and exporting a compound, off the frame.
     Job,
 }
@@ -30,8 +39,13 @@ impl StatusFamily {
     /// Whether what it says is of the open document. A job is not: an export outlives the swap.
     const fn of_document(self) -> bool {
         match self {
-            Self::Run | Self::Document | Self::Edit => true,
-            Self::Preferences | Self::View | Self::Library | Self::Job => false,
+            Self::Run
+            | Self::Cache
+            | Self::Document
+            | Self::Edit
+            | Self::Follow
+            | Self::Publish => true,
+            Self::Preferences | Self::View | Self::LibraryScan | Self::Job => false,
         }
     }
 }
@@ -51,7 +65,8 @@ pub(crate) struct StatusMessage<'a> {
 
 #[derive(Debug, Default)]
 pub(crate) struct StatusLog {
-    slot: Option<StatusEntry>,
+    /// The last of each family that no success cleared, one a family at most, the latest last.
+    standing: Vec<StatusEntry>,
     /// Every failure reported, oldest first, which only tests read; gated, as a field cannot move
     /// to the end of the file.
     #[cfg(test)]
@@ -66,7 +81,7 @@ struct StatusEntry {
 }
 
 impl StatusLog {
-    /// Record a failure: error-logged through `tracing` and parked in the sticky slot.
+    /// Record a failure: error-logged through `tracing` and parked.
     pub(crate) fn error(&mut self, family: StatusFamily, line: String) {
         log_error(&line);
         self.park_error(family, line);
@@ -87,31 +102,27 @@ impl StatusLog {
     fn park(&mut self, family: StatusFamily, severity: Severity, line: String) {
         #[cfg(test)]
         self.lines.push(line.clone());
-        self.slot = Some(StatusEntry {
+        self.succeeded(family);
+        self.standing.push(StatusEntry {
             family,
             severity,
             line,
         });
     }
 
-    /// Record a success: it clears the slot only when the line there is of the same family.
+    /// Record a success: it clears what stands of its family, and what stood before it shows again.
     pub(crate) fn succeeded(&mut self, family: StatusFamily) {
-        if self
-            .slot
-            .as_ref()
-            .is_some_and(|entry| entry.family == family)
-        {
-            self.slot = None;
-        }
+        self.standing.retain(|entry| entry.family != family);
     }
 
-    /// Drop a line about the document that was open: another took its place.
+    /// Drop each line about the document that was open: another took its place.
     pub(crate) fn document_replaced(&mut self) {
-        self.slot.take_if(|entry| entry.family.of_document());
+        self.standing.retain(|entry| !entry.family.of_document());
     }
 
+    /// The latest that stands.
     pub(crate) fn cur(&self) -> Option<StatusMessage<'_>> {
-        self.slot.as_ref().map(|entry| StatusMessage {
+        self.standing.last().map(|entry| StatusMessage {
             severity: entry.severity,
             line: &entry.line,
         })

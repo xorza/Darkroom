@@ -12,7 +12,6 @@ use scenarium::{
 use thiserror::Error;
 
 use crate::core::document::tie::TieId;
-use crate::core::document::wire_key::WireKey;
 
 /// Why an intent wrote nothing: its payload could never have applied, or the document refuses it.
 #[derive(Debug, Error, Clone, Copy, PartialEq)]
@@ -117,18 +116,6 @@ pub(crate) enum MalformedIntent {
     TieAlreadyExists { tie: TieId },
     #[error("new tie {tie:?} holds no wire")]
     EmptyTie { tie: TieId },
-    /// A tie line reads its wires from the live document, so a wire the graph lacks is malformed.
-    #[error("wire {wire:?} is not in the graph")]
-    WireAbsent { wire: WireKey },
-    #[error("piece {at} of wire {wire:?} is past its route of {len} tie(s)")]
-    RouteIdxOutOfRange {
-        wire: WireKey,
-        at: usize,
-        len: usize,
-    },
-    /// A tie a wire already runs through; a route names a tie once.
-    #[error("wire {wire:?} already runs through tie {tie:?}")]
-    TieAlreadyOnRoute { wire: WireKey, tie: TieId },
     #[error("pinned angle {degrees} of tie {tie:?} is not in [0, 360)")]
     InvalidTieAngle { tie: TieId, degrees: f32 },
 }

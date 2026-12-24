@@ -1,10 +1,9 @@
 //! The bridge between the editor's `RuntimeHost` and the background graph-evaluation `Worker`
-//! (`scenarium::worker`). It owns the worker's tokio runtime, the worker handle, and the
-//! [`ReportMailbox`] the worker's callback posts results into. The host loop
+//! (`scenarium::worker`). It owns the worker's tokio runtime and the worker handle, and shares the
+//! [`WorkerOutbox`] the worker's callback posts into. The host loop
 //! ([`App::record`](crate::gui::app::App)) drains it each frame and is woken from off-thread via
 //! the [`Wake`] callback.
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Formatter;
@@ -21,9 +20,7 @@ use scenarium::{ExitError, Worker, WorkerExited, WorkerMessage, WorkerReport};
 
 use crate::core::status_log;
 use crate::core::wake::Wake;
-use crate::core::worker_bridge::report_mailbox::ReportMailbox;
-
-pub(crate) mod report_mailbox;
+use crate::core::worker_outbox::{Drained, WorkerOutbox};
 
 /// A node's lambda may hold the worker it runs on while it computes, so a second thread keeps the
 /// event sources, the timers and the quit's patience going. A run waits for each blocking body
@@ -34,12 +31,24 @@ const WORKER_THREADS: BgThreads = BgThreads {
     blocking_max: 2,
 };
 
+/// What a run is asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RunAsk {
+    Sinks,
+    /// These program nodes, their outputs delivered.
+    Nodes(Vec<ProgramId>),
+    /// These nodes, to keep the previews current: a run the next edit takes back.
+    Refresh(Vec<ProgramId>),
+    /// The event loop, whose first run initializes its sources.
+    EventLoop,
+}
+
 /// Every command here answers whether the worker took it. A send only fails once the worker task
 /// is gone, and then no report will ever arrive, so a caller that assumed success would leave the
 /// UI waiting forever.
 pub(crate) struct WorkerBridge {
     worker: Worker,
-    reports: Arc<ReportMailbox>,
+    outbox: Arc<WorkerOutbox>,
     /// Taken by the drop alone.
     runtime: Option<BgRuntime>,
     /// How long the drop waits for the running node once it is cancelled.
@@ -55,11 +64,10 @@ impl Debug for WorkerBridge {
 impl WorkerBridge {
     /// Spin up the worker on a fresh multi-thread runtime, memory-only until the host installs the
     /// disk-backed output cache via [`Self::set_disk_store`]. The callback runs on a worker
-    /// thread: it posts the result into the mailbox and wakes the host.
-    pub(crate) fn new(wake: Wake, quit_patience: Duration) -> Self {
+    /// thread: it posts the result into `outbox` and wakes the host.
+    pub(crate) fn new(wake: Wake, outbox: Arc<WorkerOutbox>, quit_patience: Duration) -> Self {
         let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
-        let reports = Arc::new(ReportMailbox::default());
-        let posted = Arc::clone(&reports);
+        let posted = Arc::clone(&outbox);
         // `Worker`'s `tokio::spawn` needs an ambient runtime.
         let worker = runtime.enter(|| {
             Worker::new(move |report| {
@@ -72,32 +80,38 @@ impl WorkerBridge {
         });
         Self {
             worker,
-            reports,
+            outbox,
             runtime: Some(runtime),
             quit_patience,
         }
     }
 
-    /// Install a compiled program. The worker acknowledges it with `WorkerReport::Installed`
-    /// before processing reports from later commands.
-    pub(crate) fn install(&self, compiled: Arc<CompiledGraph>) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::Update { compiled })
-    }
-
-    /// Install a program for a run and drop what the cache holds of `unshown`, so the run computes
-    /// them again. It stops no event loop.
-    pub(crate) fn install_for_run(
+    /// Install `compiled`, drop what the cache holds of `unshown`, so the run computes them again,
+    /// and run `ask`, answered by `WorkerReport::Fence(fence)` once it is over. One worker commit: a
+    /// live event loop is rebuilt once, by the run asked for. Refused: a post for each, which the
+    /// worker can take apart, so it rebuilds the loop and ends a run at the install alone.
+    pub(crate) fn run(
         &self,
         compiled: Arc<CompiledGraph>,
         unshown: Vec<ProgramId>,
+        ask: RunAsk,
+        fence: u64,
     ) -> Result<(), WorkerExited> {
-        self.install(compiled)?;
-        if unshown.is_empty() {
-            return Ok(());
-        }
-        self.worker.send(WorkerMessage::EvictCache {
+        let evict = (!unshown.is_empty()).then_some(WorkerMessage::EvictCache {
             program_ids: unshown,
-        })
+        });
+        let ask = match ask {
+            RunAsk::Sinks => WorkerMessage::RunSinks,
+            RunAsk::Nodes(program_ids) => WorkerMessage::RunNodes { program_ids },
+            RunAsk::Refresh(program_ids) => WorkerMessage::RefreshNodes { program_ids },
+            RunAsk::EventLoop => WorkerMessage::StartEventLoop,
+        };
+        self.worker.send_many(
+            [WorkerMessage::Update { compiled }]
+                .into_iter()
+                .chain(evict)
+                .chain([ask, WorkerMessage::Fence(fence)]),
+        )
     }
 
     /// Drop the installed program and everything its cache holds, and stop its event loop, acknowledged with
@@ -135,26 +149,6 @@ impl WorkerBridge {
         ])
     }
 
-    pub(crate) fn run_sinks(&self) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::RunSinks)
-    }
-
-    /// Execute these exact program nodes in the installed program and deliver their outputs.
-    pub(crate) fn run_nodes(
-        &self,
-        program_ids: impl IntoIterator<Item = ProgramId>,
-    ) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::RunNodes {
-            program_ids: program_ids.into_iter().collect(),
-        })
-    }
-
-    /// Execute these nodes to keep the previews current: a run the next edit takes back.
-    pub(crate) fn refresh_nodes(&self, program_ids: Vec<ProgramId>) -> Result<(), WorkerExited> {
-        self.worker
-            .send(WorkerMessage::RefreshNodes { program_ids })
-    }
-
     /// Point the engine's output cache at another store root. Attaching writes nothing; see
     /// [`Self::flush_all_caches`].
     pub(crate) fn set_disk_store(&self, cache: DiskStore) -> Result<(), WorkerExited> {
@@ -185,19 +179,30 @@ impl WorkerBridge {
         self.worker.cancel_refresh();
     }
 
-    pub(crate) fn start_event_loop(&self) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::StartEventLoop)
-    }
-
     pub(crate) fn stop_event_loop(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::StopEventLoop)
     }
 
-    /// Swap everything the worker posted since the last frame into the empty `reports`, merged
-    /// ([`ReportMailbox`]); returns the count of runs that ended in a report a later one
-    /// superseded.
-    pub(crate) fn drain(&self, reports: &mut VecDeque<WorkerReport>) -> u64 {
-        self.reports.drain(reports)
+    /// Swap all the worker said since the last frame into the empty `into` ([`WorkerOutbox`]).
+    ///
+    /// # Panics
+    ///
+    /// With the worker's own panic, once it ended by one: no run in flight ends any more.
+    pub(crate) fn drain(&mut self, into: &mut Drained) {
+        self.outbox.drain(into);
+        let ended = |report: &WorkerReport| matches!(report, WorkerReport::Ended);
+        if into.reports.iter().any(ended) {
+            self.resume_end();
+        }
+    }
+
+    /// Panic with what ended the worker while the host still ran.
+    pub(crate) fn resume_end(&mut self) -> ! {
+        let runtime = self.runtime.as_ref().expect("the drop alone takes it");
+        match runtime.block_on(self.worker.exit(self.quit_patience)) {
+            Err(ExitError::Panicked(error)) => panic::resume_unwind(error.into_panic()),
+            ended => panic!("the worker ended while the host still ran: {ended:?}"),
+        }
     }
 }
 
@@ -248,9 +253,12 @@ impl Arrival {
             }),
             WorkerReport::Installed { .. }
             | WorkerReport::Cleared
+            | WorkerReport::Evicted { .. }
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
-            | WorkerReport::Completed(_) => None,
+            | WorkerReport::Completed(_)
+            | WorkerReport::Fence(_)
+            | WorkerReport::Ended => None,
         }
     }
 
@@ -260,6 +268,83 @@ impl Arrival {
             Self::Cancelled {
                 executed_node_count,
             } => tracing::info!("run cancelled after {executed_node_count} node(s)"),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use scenarium::internals::calls::Calls;
+    use scenarium::internals::test_graph::TestGraph;
+    use scenarium::{
+        CompiledGraph, Compiler, ConstValue, DataType, Invocation, InvokeError, async_lambda,
+    };
+    use tokio::sync::{Notify, mpsc};
+    use tokio::time;
+
+    /// A program whose run a test holds: `held` waits inside it until it is let go or cancelled,
+    /// and `after`, a sink, reads it.
+    pub(crate) struct HeldRun {
+        pub(crate) compiled: Arc<CompiledGraph>,
+        /// The runs of `after`.
+        pub(crate) after: Calls,
+        entered: mpsc::UnboundedReceiver<()>,
+        let_go: Arc<Notify>,
+    }
+
+    impl HeldRun {
+        pub(crate) fn new() -> Self {
+            let let_go = Arc::new(Notify::new());
+            let (enter, entered) = mpsc::unbounded_channel();
+            let after = Calls::default();
+            let mut graph = TestGraph::new();
+            graph.add("held", |node| {
+                let let_go = Arc::clone(&let_go);
+                node.output(DataType::Int).lambda(async_lambda!(
+                    move |Invocation { ctx, outputs, .. }| {
+                        enter = enter.clone(),
+                        let_go = Arc::clone(&let_go)
+                    } => {
+                        let cancel = ctx.cancel_flag();
+                        enter.send(()).unwrap();
+                        let let_go = let_go.notified();
+                        tokio::pin!(let_go);
+                        while time::timeout(Duration::from_millis(1), &mut let_go).await.is_err() {
+                            if cancel.is_cancelled() {
+                                return Err(InvokeError::Cancelled);
+                            }
+                        }
+                        outputs[0] = ConstValue::Int(1).into();
+                        Ok(())
+                    }
+                ))
+            });
+            graph.add("after", |node| {
+                let after = after.clone();
+                node.sink()
+                    .input(DataType::Int)
+                    .observes(move |_| after.bump())
+            });
+            graph.wire("held", "after");
+            Self {
+                compiled: Arc::new(Compiler::default().compile(&graph.graphs, &graph.library)),
+                after,
+                entered,
+                let_go,
+            }
+        }
+
+        /// Wait until the run is inside `held`.
+        pub(crate) fn wait_entered(&mut self) {
+            self.entered.blocking_recv().expect("the run starts");
+        }
+
+        /// Let `held` end by itself.
+        pub(crate) fn release(&self) {
+            self.let_go.notify_one();
         }
     }
 }

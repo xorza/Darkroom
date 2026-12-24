@@ -54,6 +54,8 @@ fn batch_intent_accumulates_simple_flags() {
         WorkerMessage::RefreshNodes {
             program_ids: vec![program_id, program_id],
         },
+        WorkerMessage::Fence(3),
+        WorkerMessage::Fence(4),
         WorkerMessage::Sync { reply: reply_ack },
     ]);
 
@@ -69,6 +71,7 @@ fn batch_intent_accumulates_simple_flags() {
     assert_eq!(intent.refresh, [program_id]);
     assert_eq!(intent.evict_cache, [program_id]);
     assert_eq!(intent.flush_cache, [program_id]);
+    assert_eq!(intent.fence, Some(4), "the last fence is answered");
     assert_eq!(intent.syncs.len(), 1);
     assert!(!intent.is_empty());
 
@@ -321,4 +324,16 @@ fn batch_intent_clear_stops_the_loop_started_before_it() {
         assert_eq!(matches!(request, Some(LoopCommand::Start)), starts);
         assert_eq!(matches!(request, Some(LoopCommand::Stop)), !starts);
     }
+}
+
+/// A cancel takes a run back and leaves its fence, which the worker still owes an answer.
+#[test]
+fn a_cancel_leaves_the_fence() {
+    let mut intent = batch_intent([WorkerMessage::RunSinks, WorkerMessage::Fence(1)]);
+    intent.void_runs();
+    assert!(intent.seeds.is_empty());
+    assert_eq!(intent.fence, Some(1));
+    assert!(!intent.is_empty());
+    intent.clear();
+    assert!(intent.is_empty());
 }

@@ -104,11 +104,7 @@ impl TieMenuUi {
             return;
         };
         let tie = pick.target;
-        let angle = |angle| GraphIntent::SetTieAngle {
-            tie,
-            angle,
-            gesture: None,
-        };
+        let angle = |angle| GraphIntent::SetTieAngle { tie, angle };
         let intent = match pick.choice {
             MenuChoice::Release(wire) => GraphIntent::ReleaseWire { tie, wire },
             MenuChoice::Pin => {
@@ -125,8 +121,8 @@ impl TieMenuUi {
 }
 
 /// A Release entry's label: `<producer>.<output> → <consumer>.<input>` for a data wire,
-/// `<emitter>.<event> → <subscriber>` for an event wire. The load holds a routed wire to both of
-/// its ends and their ports, so each lookup holds.
+/// `<emitter>.<event> → <subscriber>` for an event wire. The load holds a routed wire to its end
+/// nodes, live or ghosts; a port it names may be a ghost.
 fn release_label(ui: &mut Ui, graph_ctx: GraphCtx<'_>, wire: WireKey) -> InternedStr {
     let node = |node_id| {
         graph_ctx
@@ -140,13 +136,9 @@ fn release_label(ui: &mut Ui, graph_ctx: GraphCtx<'_>, wire: WireKey) -> Interne
                 ui,
                 "Release {}.{} → {}.{}",
                 from.name(),
-                from.output(output.port)
-                    .expect("a routed wire's output exists")
-                    .name(),
+                from.shown_output(output.port),
                 to.name(),
-                to.input(input.port)
-                    .expect("a routed wire's input exists")
-                    .name(),
+                to.shown_input(input.port),
             )
         }
         WireKey::Event(subscription) => {
@@ -158,9 +150,7 @@ fn release_label(ui: &mut Ui, graph_ctx: GraphCtx<'_>, wire: WireKey) -> Interne
                 ui,
                 "Release {}.{} → {}",
                 from.name(),
-                from.event(subscription.event.event)
-                    .expect("a routed subscription's event exists")
-                    .name,
+                from.shown_event(subscription.event.event),
                 to.name(),
             )
         }

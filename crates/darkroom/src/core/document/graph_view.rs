@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::error::GraphViewValidationError;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::load_report::ViewRepair;
+use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
@@ -31,12 +31,12 @@ pub(crate) struct NodePlacement {
 
 /// One entry of a [`GraphView::paint_order`] sweep, sorted by depth, then id.
 ///
-/// The id makes the order total, as several nodes share the seed `z` of 0. Carrying `z` keeps the
-/// sort from looking up [`GraphView::node_placements`] per comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// The id makes the order total, as several nodes share the seed `z` of 0. Carrying the placement
+/// keeps the sort, and the draw's cull of each node, from looking it up again.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StackedNode {
-    pub(crate) z: u32,
     pub(crate) node_id: NodeId,
+    pub(crate) placement: NodePlacement,
 }
 
 /// Editor-side view metadata for one graph of the document; the graph data lives in the core
@@ -80,12 +80,9 @@ impl GraphView {
         out.extend(
             self.node_placements
                 .iter()
-                .map(|(id, placement)| StackedNode {
-                    z: placement.z,
-                    node_id: *id,
-                }),
+                .map(|(&node_id, &placement)| StackedNode { node_id, placement }),
         );
-        out.sort_unstable();
+        out.sort_unstable_by_key(|node| (node.placement.z, node.node_id));
     }
 
     /// The depth that puts a node in front of every other: one past the maximum, so a raise never

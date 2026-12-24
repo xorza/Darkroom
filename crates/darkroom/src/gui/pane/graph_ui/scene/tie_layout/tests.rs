@@ -7,7 +7,7 @@ use crate::core::document::graph_view::GraphView;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout, strand_dir};
 
 /// A data wire of its own, from a fresh node to another.
 fn wire() -> WireKey {
@@ -46,9 +46,10 @@ fn slot(layout: &TieLayout, wire: WireKey) -> Vec2 {
 
 /// The playground's mini scene: outputs at x 200 and y 83, 105, 213, 303, inputs at x 460 and
 /// y 243, 83, 265, 105, and a tie at (330, 175). The chords `(260, 160)`, `(260, -22)`,
-/// `(260, 52)` and `(260, -198)` normalise and sum to about `(3.624, 0.030)`, so the strands
-/// run along `x` and the axis along `+y`. Every chord's midpoint lies on `x = 330`, so along the
-/// axis it is its `y` less 175: m1 `163 - 175 = -12`, m2 `94 - 175 = -81`, m3 `239 - 175 = 64`,
+/// `(260, 52)` and `(260, -198)` run at 31.6°, -4.8°, 11.3° and -37.3°. At twice the angle their unit
+/// vectors sum to about `(2.625, 0.144)`, at 3.1°, so the strands run at 1.6° and the axis nearly
+/// along `+y`. Every chord's midpoint lies on `x = 330`, so along the axis it is about its `y` less
+/// 175: m1 `163 - 175 = -12`, m2 `94 - 175 = -81`, m3 `239 - 175 = 64`,
 /// m4 `204 - 175 = 29`. That orders the band m2, m1, m4, m3, at `-13.5`, `-4.5`, `4.5` and
 /// `13.5` along the axis: `(rank - 1.5) · 9`.
 #[test]
@@ -67,8 +68,8 @@ fn the_barycenters_order_a_band() {
     let band = &layout.bands()[0];
     assert_eq!(band.strand_count(), 4);
     assert!(
-        band.dir.x > 0.9999 && band.axis.y > 0.9999,
-        "the strands run along x, the axis along +y: {band:?}"
+        band.dir.abs_diff_eq(Vec2::new(0.9996, 0.0276), 1e-4),
+        "{band:?}"
     );
     for (wire, along) in [(m2, -13.5), (m1, -4.5), (m4, 4.5), (m3, 13.5)] {
         assert_eq!(slot(&layout, wire), band.center + band.axis * along);
@@ -180,41 +181,89 @@ fn a_tied_event_wire_meets_its_trigger_as_a_data_wire_does() {
     assert!(p2.x < p3.x, "and comes from the left: {p2} to {p3}");
 }
 
-/// Two ties in a chain keep one strand order. Both strands leave `t1` from different heights and
-/// meet `t2`'s far side at one point, so on the first pass `t2` sees equal barycenters and breaks
-/// them by wire key. The later passes read `t1`'s slots instead of its center, so `t2` takes
-/// `t1`'s order, low over high, even with the keys the other way round.
+/// Two wires through a chain of ties keep one strand order in every band, so they never cross:
+/// level ones, two that fan out from one point and two that fan in to one, through two to five
+/// upright bands 100 apart, whichever wire's key sorts first and whichever way the ties' ids run
+/// along the chain. Each band puts the upper wire at −4.5 and the lower at +4.5.
 #[test]
 fn chained_ties_keep_one_strand_order() {
     let mut keys = [wire(), wire()];
     keys.sort_unstable();
-    // The key that sorts last takes the low start, so a tie broken by key alone would flip it.
-    let [high_start, low_start] = keys;
-    let [t1, t2] = [TieId::unique(), TieId::unique()];
-    let mut view = GraphView::default();
-    for (tie, x) in [(t1, 0.0), (t2, 100.0)] {
-        view.ties.insert(
-            tie,
-            Tie {
-                pos: Vec2::new(x, 0.0),
-                angle: TieAngle::Pinned(90.0),
-            },
-        );
+    let [first, second] = keys;
+    let runs = [
+        ("level", (-50.0, -50.0), (50.0, 50.0)),
+        ("fan out", (0.0, -50.0), (0.0, 50.0)),
+        ("fan in", (-50.0, 0.0), (50.0, 0.0)),
+    ];
+    for (name, upper_run, lower_run) in runs {
+        for count in 2..=5_usize {
+            for (upper, lower) in [(first, second), (second, first)] {
+                for backward in [false, true] {
+                    let mut ties: Vec<TieId> = (1..=count as u128).map(TieId::from_u128).collect();
+                    if backward {
+                        ties.reverse();
+                    }
+                    let mut view = GraphView::default();
+                    for (idx, &tie) in ties.iter().enumerate() {
+                        let placed = Tie {
+                            pos: Vec2::new(100.0 * idx as f32, 0.0),
+                            angle: TieAngle::Pinned(90.0),
+                        };
+                        view.ties.insert(tie, placed);
+                    }
+                    let end = 100.0 * count as f32;
+                    let spans = BTreeMap::from(
+                        [(upper, upper_run), (lower, lower_run)]
+                            .map(|(wire, (from, to))| (wire, span((-100.0, from), (end, to)))),
+                    );
+                    for &wire in spans.keys() {
+                        view.routes.insert(wire, Route::new(ties.iter().copied()));
+                    }
+                    let mut layout = TieLayout::default();
+                    layout.rebuild(&view, |wire| spans.get(&wire).copied());
+                    for step in 0..count {
+                        let y = |wire| layout.pieces(wire).unwrap()[step].p3.y;
+                        assert_eq!(
+                            [y(upper), y(lower)],
+                            [-4.5, 4.5],
+                            "{name}, tie {step} of {count}, ids backward: {backward}"
+                        );
+                    }
+                }
+            }
+        }
     }
-    let spans = BTreeMap::from([
-        (low_start, span((-200.0, -50.0), (300.0, 0.0))),
-        (high_start, span((-200.0, 50.0), (300.0, 0.0))),
-    ]);
-    for &wire in spans.keys() {
-        view.routes.insert(wire, Route::new([t1, t2]));
+}
+
+/// Strands that run opposite ways through a band agree on its axis: chords (200, 0) and (−200, 10)
+/// turn it as (200, 0) and (200, −10) do. It points as most of them run, and rightward where as
+/// many run each way; two at right angles have no mean axis, so the band stands as over level
+/// strands. The order of the runs changes no more than the last digits of their sum.
+#[test]
+fn the_strands_mean_axis_holds_whichever_way_they_run() {
+    let dir = |runs: &[(f32, f32)]| strand_dir(runs.iter().map(|&run| Vec2::from(run)));
+    let bisector = dir(&[(200.0, 0.0), (200.0, -10.0)]);
+    assert_eq!(dir(&[(200.0, 0.0), (-200.0, 10.0)]), bisector);
+    // Half the angle of (200, −10): its unit vector and (1, 0) summed, and normalized.
+    let half = (Vec2::new(200.0, -10.0).normalize() + Vec2::X).normalize();
+    assert!(bisector.abs_diff_eq(half, 1e-6), "{bisector} for {half}");
+
+    assert_eq!(dir(&[(-200.0, 10.0), (-200.0, -10.0)]), Vec2::NEG_X);
+    assert_eq!(dir(&[(0.0, -50.0)]), Vec2::NEG_Y);
+    assert_eq!(dir(&[(0.0, 80.0), (0.0, 50.0)]), Vec2::Y);
+    for none in [
+        &[][..],
+        &[(0.0, 0.0)],
+        &[(100.0, 0.0), (0.0, 50.0)],
+        &[(30.0, 10.0), (-10.0, 30.0)],
+    ] {
+        assert_eq!(dir(none), Vec2::X, "{none:?}");
     }
-    let mut layout = TieLayout::default();
-    layout.rebuild(&view, |wire| spans.get(&wire).copied());
-    let slot_at = |wire, tie_step: usize| layout.pieces(wire).unwrap()[tie_step].p3;
-    for step in [0, 1] {
-        assert!(
-            slot_at(low_start, step).y < slot_at(high_start, step).y,
-            "tie {step}: the low strand stays above the high one"
-        );
+
+    let [a, b, c] = [(200.0, 0.0), (-200.0, 10.0), (-100.0, -50.0)];
+    let want = dir(&[a, b, c]);
+    assert!(want.x < 0.0, "two of three run leftward");
+    for order in [[a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]] {
+        assert!(dir(&order).abs_diff_eq(want, 1e-6), "{order:?}");
     }
 }

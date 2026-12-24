@@ -10,7 +10,11 @@
 //! - **A scan reads the folder whole, off the frame**, once at start and when the folder changes,
 //!   and keeps it in memory, so a place or an update does no disk read. A file that does not load
 //!   is listed with its error; an id two files hold is one entry when their digests are equal and
-//!   one per file when not.
+//!   one per definition when not, which no copy syncs with ([`Listing`]).
+//! - **A library file open in the editor is not compared with itself**: the scan holds the version
+//!   on disk, so each unsaved edit would read as a change against the library, and a publish would
+//!   write the file under the document. Refused: the scan's copy replaced by the open document,
+//!   which offers other windows' followers what is not saved.
 //! - **A document keeps a copy of each library compound it uses**, and of those that one places,
 //!   under the same ids, so it opens anywhere. As Blender's Append, "the asset and all its
 //!   dependencies will be Appended (copied) into the current file" ([asset
@@ -53,6 +57,9 @@ pub(crate) struct SharedLibrary {
     /// Which scan read it: none for the empty library, then one more per scan that lands, so a
     /// cached value knows when it is stale.
     generation: u64,
+    /// This process wrote a file of the folder since, or found one changed: the scan that replaces
+    /// this is on its way, and nothing is compared with it until then.
+    outdated: bool,
     files: Vec<LibraryFile>,
     entries: Vec<LibraryEntry>,
     problems: Vec<ScanProblem>,
@@ -62,6 +69,8 @@ pub(crate) struct SharedLibrary {
 #[derive(Debug)]
 struct LibraryFile {
     path: PathBuf,
+    /// `path` with its links resolved, which the open document's file compares with.
+    canonical: PathBuf,
     document: Document,
     manifest: Manifest,
 }
@@ -71,7 +80,22 @@ pub(crate) struct LibraryEntry {
     pub(crate) id: CompoundId,
     pub(crate) name: String,
     pub(crate) digest: CompoundDigest,
-    file: usize,
+    /// Each file that holds it, in name order; never empty.
+    files: Vec<usize>,
+}
+
+/// What the library has under one id, as a document's copy meets it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Listing<'a> {
+    Absent,
+    /// The open document is the library file that lists it.
+    OpenFile,
+    /// The one definition a copy syncs with.
+    One(&'a LibraryEntry),
+    /// Definitions that differ, in several files.
+    Several,
+    /// A scan that replaces this one is on its way.
+    Outdated,
 }
 
 /// What a scan could not take in.
@@ -150,7 +174,7 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
                         path: path.clone(),
                         refused,
                     }));
-                library.add_file(path, loaded.document, loaded.manifest);
+                library.add_file(path, loaded.document.document, loaded.manifest);
             }
             Err(error) => library.problems.push(ScanProblem::File { path, error }),
         }
@@ -170,18 +194,20 @@ impl SharedLibrary {
             let digest = document.graphs.digest(id);
             let listed = self
                 .entries
-                .iter()
-                .any(|entry| entry.id == id && entry.digest == digest);
-            if !listed {
-                self.entries.push(LibraryEntry {
+                .iter_mut()
+                .find(|entry| entry.id == id && entry.digest == digest);
+            match listed {
+                Some(entry) => entry.files.push(file),
+                None => self.entries.push(LibraryEntry {
                     id,
                     name: compound.decl.name.clone(),
                     digest,
-                    file,
-                });
+                    files: vec![file],
+                }),
             }
         }
         self.files.push(LibraryFile {
+            canonical: fs::resolved(&path),
             path,
             document,
             manifest,
@@ -200,32 +226,83 @@ impl SharedLibrary {
         &self.problems
     }
 
-    /// The entry the library lists under `id`, when it lists exactly one, which a copy under that
-    /// id syncs with. `None` when it lists none, or two that differ.
-    pub(crate) fn entry(&self, id: CompoundId) -> Option<&LibraryEntry> {
-        let mut listed = self.entries.iter().filter(|entry| entry.id == id);
-        let entry = listed.next()?;
-        listed.next().is_none().then_some(entry)
+    /// What a copy under `id` meets, in the document whose file resolves to `open`.
+    pub(crate) fn listing(&self, id: CompoundId, open: Option<&Path>) -> Listing<'_> {
+        if self.outdated {
+            return Listing::Outdated;
+        }
+        let is_open = |entry: &LibraryEntry| {
+            let mut files = entry.files.iter().map(|&file| &self.files[file]);
+            files.any(|file| Some(&*file.canonical) == open)
+        };
+        let mut listing = Listing::Absent;
+        for entry in self.entries_of(id) {
+            if is_open(entry) {
+                return Listing::OpenFile;
+            }
+            listing = match listing {
+                Listing::Absent => Listing::One(entry),
+                _ => Listing::Several,
+            };
+        }
+        listing
+    }
+
+    fn entries_of(&self, id: CompoundId) -> impl Iterator<Item = &LibraryEntry> {
+        self.entries.iter().filter(move |entry| entry.id == id)
+    }
+
+    /// Whether a copy of compound `id` syncs with the file at `path` once that holds it: the file
+    /// lists it, or none does.
+    fn is_shared_through(&self, id: CompoundId, path: &Path) -> bool {
+        let mut entries = self.entries_of(id).peekable();
+        entries.peek().is_none() || entries.any(|entry| self.paths(entry).any(|held| held == path))
+    }
+
+    /// The entry of compound `id` that the file at `path` holds beside others, which writing the
+    /// definition of digest `written` there would part from them.
+    fn split_by(
+        &self,
+        id: CompoundId,
+        path: &Path,
+        written: CompoundDigest,
+    ) -> Option<&LibraryEntry> {
+        self.entries_of(id).find(|entry| {
+            entry.digest != written
+                && entry.files.len() > 1
+                && self.paths(entry).any(|held| held == path)
+        })
+    }
+
+    /// Each file that holds `entry`, in name order.
+    fn paths(&self, entry: &LibraryEntry) -> impl Iterator<Item = &Path> {
+        entry.files.iter().map(|&file| &*self.files[file].path)
+    }
+
+    /// The first file that holds `entry`, which its definition is read from.
+    fn file(&self, entry: &LibraryEntry) -> &LibraryFile {
+        &self.files[entry.files[0]]
     }
 
     pub(crate) fn path(&self, entry: &LibraryEntry) -> &Path {
-        &self.files[entry.file].path
+        &self.file(entry).path
     }
 
     pub(crate) fn document(&self, entry: &LibraryEntry) -> &Document {
-        &self.files[entry.file].document
+        &self.file(entry).document
     }
 
     /// The manifest of the file that holds `entry`, which a place and an update read its
     /// definitions against.
     pub(crate) fn manifest(&self, entry: &LibraryEntry) -> &Manifest {
-        &self.files[entry.file].manifest
+        &self.file(entry).manifest
     }
 
     /// The update of each compound of `document` that follows the library and whose library copy
     /// moved while it stayed as it last synced: what a scan brings a follower. Each comes after those
     /// it places, so it finds them updated and brings in no second copy.
-    pub(crate) fn follower_updates(&self, document: &Document) -> Vec<Update> {
+    /// `open` is where the document's file resolves to.
+    pub(crate) fn follower_updates(&self, document: &Document, open: Option<&Path>) -> Vec<Update> {
         let follows = |id: &CompoundId| document.sides[id].follows;
         let mut followers = Vec::new();
         for &id in document.sides.keys().filter(|&id| follows(id)) {
@@ -238,7 +315,9 @@ impl SharedLibrary {
         followers
             .into_iter()
             .filter_map(|id| {
-                let entry = self.entry(id)?;
+                let Listing::One(entry) = self.listing(id, open) else {
+                    return None;
+                };
                 let state = SyncState::of(document, id, &self.document(entry).graphs);
                 (state == SyncState::UpdateAvailable).then(|| self.update(entry))
             })
@@ -278,6 +357,23 @@ impl SharedLibrary {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use scenarium::CompoundId;
+
+    use crate::core::shared_library::{LibraryEntry, Listing, SharedLibrary};
+
+    impl SharedLibrary {
+        /// The one entry a copy in a document with no file syncs with.
+        pub(crate) fn entry(&self, id: CompoundId) -> Option<&LibraryEntry> {
+            match self.listing(id, None) {
+                Listing::One(entry) => Some(entry),
+                _ => None,
+            }
+        }
     }
 }
 

@@ -6,10 +6,10 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
-    GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, Library, Manifest,
-    Node, NodeId, NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection, PortId, Ports,
-    Subscription, SubscriptionState, TypeNames,
+    Binding, CacheMode, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
+    GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, Keep, Library,
+    Manifest, Node, NodeId, NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection,
+    PortId, Ports, Subscription, SubscriptionState, TypeNames,
 };
 
 use crate::core::clip::Clip;
@@ -60,6 +60,8 @@ struct Scene {
     a: NodeId,
     b: NodeId,
     leaf: NodeId,
+    /// A subscription of `dst`'s event the scene holds.
+    heard: Subscription,
 }
 
 fn data_ports() -> Interface {
@@ -113,6 +115,9 @@ impl Scene {
         }
         let tied = fixture.wire(OutputPort::new(src, FIRST), InputPort::new(dst, SECOND));
         let tie = fixture.tie(Vec2::new(300.0, 90.0), [tied]);
+        let idle = fixture.node_at(Vec2::new(900.0, 400.0));
+        let heard = Subscription::new(EventPort::new(dst, FIRST), idle);
+        fixture.subscribe(heard.event, idle);
         fixture.document.main_view.selected = BTreeSet::from([src, dst].map(ItemId::Node));
         let DocumentFixture { document, library } = fixture;
         document.validate().unwrap();
@@ -127,6 +132,7 @@ impl Scene {
             a,
             b,
             leaf,
+            heard,
         }
     }
 
@@ -239,7 +245,7 @@ fn without_navigation(document: &Document) -> Document {
         side.through = None;
     }
     document.layout = Document::default().layout;
-    document.active = GraphId::Main;
+    document.activate(GraphId::Main);
     document.active_preview = None;
     document
 }
@@ -296,6 +302,7 @@ fn graph_rows(scene: &Scene) -> Vec<GraphIntent> {
         instance,
         tie,
         tied,
+        heard,
         ..
     } = *scene;
     let document = scene.document();
@@ -317,7 +324,6 @@ fn graph_rows(scene: &Scene) -> Vec<GraphIntent> {
             remap: NodeRemap::default(),
         },
         GraphIntent::MoveSelection {
-            gesture: DocumentQueue::default().open_gesture(),
             members: Rc::from([DragStart {
                 item: ItemId::Node(src),
                 pos: Vec2::ZERO,
@@ -360,9 +366,26 @@ fn graph_rows(scene: &Scene) -> Vec<GraphIntent> {
         GraphIntent::SetTieAngle {
             tie,
             angle: TieAngle::Pinned(0.5),
-            gesture: None,
         },
         GraphIntent::ReleaseWire { tie, wire: tied },
+        GraphIntent::SetSubscription {
+            subscription: heard,
+            to: false,
+        },
+        GraphIntent::set_input(
+            InputPort::new(dst, PortId::new(3)),
+            Binding::wire(instance, FIRST),
+        ),
+        GraphIntent::SetSelection {
+            to: BTreeSet::from([ItemId::Node(instance)]),
+        },
+        GraphIntent::SetNodeProperty {
+            node_id: src,
+            to: NodeProperty::RuntimeCache(CacheMode {
+                ram: Keep::Never,
+                disk: true,
+            }),
+        },
     ]
 }
 
@@ -537,7 +560,7 @@ fn a_plan_of_a_read_only_graph_leaves_the_document_as_it_was() {
             let side = document.sides.get_mut(&HELD).unwrap();
             side.locked = why == ReadOnly::Locked;
             side.follows = why == ReadOnly::Follows;
-            document.active = graph;
+            document.activate(graph);
             let before = document.clone();
             let facts = scene.drain(|queue| queue.push_plan(graph, plan));
             assert_eq!(

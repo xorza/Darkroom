@@ -14,6 +14,7 @@
 //!   cache serves, of the file as it is at the load. Refused: keeping the probe's header, which
 //!   would meet a blob replaced since the probe as a hash failure and delete it.
 
+pub(crate) mod cache_eviction;
 pub(crate) mod cache_flush_report;
 pub(crate) mod error;
 
@@ -38,6 +39,7 @@ use crate::exec::cache::disk_store::error::{PruneError, StoreResult};
 use crate::exec::cache::disk_store::store_outcome::StoreOutcome;
 use crate::exec::cache::disk_store::{DiskStore, StorePolicy};
 use crate::exec::cache::path_identities::PathIdentities;
+use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::cache::runtime_cache::cache_flush_report::CacheFlushReport;
 use crate::exec::cache::runtime_cache::error::{CacheFlushUnsupported, CacheNodeFailure};
 use crate::exec::cache::runtime_slot::{OutputRead, RuntimeSlot, Stamp};
@@ -168,7 +170,7 @@ impl RuntimeCache {
         &mut self,
         program: &CompiledGraph,
         seeds: impl IntoIterator<Item = ProgramId>,
-    ) -> Vec<CacheNodeFailure> {
+    ) -> CacheEviction {
         let downstream = self.cone.of(
             program,
             seeds
@@ -184,18 +186,22 @@ impl RuntimeCache {
                     .collect(),
             )
             .await;
-        let mut failures = Vec::new();
+        let mut eviction = CacheEviction::default();
         for (node_idx, removal) in downstream.into_iter().zip(removals) {
+            let program_id = program.program_ids[node_idx];
             match removal {
                 // The removal just made the belief that a blob backed the value false.
-                Ok(()) => self.slots[node_idx].clear_output(),
-                Err(error) => failures.push(CacheNodeFailure {
-                    program_id: program.program_ids[node_idx],
+                Ok(()) => {
+                    self.slots[node_idx].clear_output();
+                    eviction.evicted.push(program_id);
+                }
+                Err(error) => eviction.failures.push(CacheNodeFailure {
+                    program_id,
                     cause: error.into(),
                 }),
             }
         }
-        failures
+        eviction
     }
 
     /// Remove the blobs no node of `program` names, and what writes left behind; see

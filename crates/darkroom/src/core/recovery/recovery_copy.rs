@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use common::{ErrorChain, FileLock, fs};
 
+use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document;
 use crate::core::io::document::error::DocumentLoadError;
 use crate::core::open_document::RecoveryFile;
@@ -30,7 +31,7 @@ impl RecoveryCopy {
         }))
     }
 
-    pub(super) fn load(&self) -> Result<RecoveryFile, DocumentLoadError> {
+    pub(super) fn load(&self) -> Result<RecoveryFile<ReadDocument>, DocumentLoadError> {
         let file = fs::open(&self.file).map_err(|source| DocumentLoadError::Open {
             path: self.file.clone(),
             source,

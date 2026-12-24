@@ -1,6 +1,7 @@
 //! [`TieLayout`]: each tie's band and each tied wire's pieces, for one frame.
 
 use common::Libm;
+use std::mem;
 use std::ops::Range;
 
 use glam::Vec2;
@@ -16,14 +17,46 @@ use crate::gui::port_ref::PortRef;
 /// World units between two strands of a band, and the band's length past its outer strands.
 pub(crate) const SLOT_SPACING: f32 = 9.0;
 
-/// Slot passes: the first orders each band from its neighbours' tie centers, the later ones from
-/// the slots the pass before gave them, so the bands of chained ties settle on one order.
-const SLOT_PASSES: usize = 3;
+/// The least a mean of unit vectors measures, as a share of their count, for its direction to be
+/// more than what their sum's rounding left.
+const MEAN_MIN: f32 = 1e-4;
 
 /// A tied piece's handles are this share of its chord, within [`MIN_HANDLE`, `MAX_HANDLE`].
 const HANDLE_SHARE: f32 = 0.4;
 const MIN_HANDLE: f32 = 24.0;
 const MAX_HANDLE: f32 = 140.0;
+
+/// The way strands that run along `runs` pass a band: the unit vector along their mean axis, each
+/// angle doubled so that opposite runs agree instead of canceling
+/// (`crates/darkroom/AGENTS.md`, "Wire ties"). It points as most of them run, and rightward where as
+/// many run each way, which no order of the runs changes. Rightward too where their axes cancel, as
+/// two at right angles do.
+pub(crate) fn strand_dir(runs: impl Iterator<Item = Vec2>) -> Vec2 {
+    let (mut doubled, mut way, mut count) = (Vec2::ZERO, Vec2::ZERO, 0.0);
+    for run in runs {
+        let run = run.normalize_or_zero();
+        doubled += Vec2::new(run.x * run.x - run.y * run.y, 2.0 * run.x * run.y);
+        way += run;
+        count += 1.0;
+    }
+    if doubled.length() <= MEAN_MIN * count {
+        return Vec2::X;
+    }
+    // The half angle's sine and cosine off the full one's, whichever is not near zero first.
+    let Vec2 { x: cos, y: sin } = doubled.normalize();
+    let axis = if cos >= 0.0 {
+        let half_cos = f32::midpoint(1.0, cos).sqrt();
+        Vec2::new(half_cos, sin / (2.0 * half_cos))
+    } else {
+        let half_sin = f32::midpoint(1.0, -cos).sqrt().copysign(sin);
+        Vec2::new(sin / (2.0 * half_sin), half_sin)
+    };
+    if way.dot(axis) < -MEAN_MIN * count {
+        -axis
+    } else {
+        axis
+    }
+}
 
 /// Where each tie's band stands this frame and where each tied wire runs through it, rebuilt
 /// each frame into buffers it keeps, so a settled frame allocates nothing.
@@ -42,9 +75,7 @@ pub(crate) struct TieLayout {
     /// `wires[w].steps.start + k`.
     step_strand: Vec<u32>,
     slots: Vec<Vec2>,
-    /// The slots the pass in progress writes, swapped with [`Self::slots`] after it.
-    next_slots: Vec<Vec2>,
-    /// One band's strands with the value that orders them, sorted in place each pass.
+    /// One band's strands with the value that orders them, sorted in place.
     order: Vec<Ordered>,
     pieces: Vec<Wire>,
 }
@@ -90,6 +121,15 @@ struct Ordered {
     along: f32,
     key: WireKey,
     strand: u32,
+}
+
+/// What of a neighbouring tie a strand reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    /// The tie's center, one point for every strand through it.
+    Center,
+    /// The strand's own slot in it.
+    Slot,
 }
 
 /// Where a wire's two ends sit: its output's port or its event's glyph, and its input's port or
@@ -196,7 +236,6 @@ impl TieLayout {
             strands,
             step_strand,
             slots,
-            next_slots,
             order,
             pieces,
         } = self;
@@ -205,7 +244,6 @@ impl TieLayout {
         strands.clear();
         step_strand.clear();
         slots.clear();
-        next_slots.clear();
         order.clear();
         pieces.clear();
     }
@@ -232,8 +270,8 @@ impl TieLayout {
         }
     }
 
-    /// Point each band's strands: a pinned angle, or the mean direction of its strands' chords
-    /// between their neighbouring tie centers or ends.
+    /// Point each band's strands: a pinned angle, or the mean of its strands' chords between their
+    /// neighbouring tie centers or ends.
     fn turn_bands(&mut self) {
         for band_idx in 0..self.bands.len() {
             let band = &self.bands[band_idx];
@@ -242,14 +280,11 @@ impl TieLayout {
                     let (sin, cos) = degrees.to_radians().libm_sin_cos();
                     Vec2::new(sin, -cos)
                 }
-                TieAngle::Auto => self.strands[range(&band.strands)]
-                    .iter()
-                    .map(|strand| {
-                        (self.after(*strand, None) - self.before(*strand, None)).normalize_or_zero()
-                    })
-                    .sum::<Vec2>()
-                    .try_normalize()
-                    .unwrap_or(Vec2::X),
+                TieAngle::Auto => {
+                    strand_dir(self.strands[range(&band.strands)].iter().map(|&strand| {
+                        self.after(strand, At::Center) - self.before(strand, At::Center)
+                    }))
+                }
             };
             let band = &mut self.bands[band_idx];
             band.dir = dir;
@@ -257,38 +292,49 @@ impl TieLayout {
         }
     }
 
-    /// Give each strand its slot: ordered in its band by the barycenter of its two neighbouring
-    /// points along the axis, equal ones by wire key, [`SLOT_SPACING`] apart and centered.
+    /// Give each strand its slot: ordered in its band first by the middle of its wire's two ends, an
+    /// order every band of a chain shares, then twice by its two neighbouring points, forward over
+    /// the bands and back, each read as it now stands. Refused: a first order by the neighbours'
+    /// tie centers, which are the same for two wires through three ties, and a sweep that reads the
+    /// slots of the sweep before, where the neighbours swap at once and never settle.
     fn place_slots(&mut self) {
-        let count = self.strands.len();
-        self.slots.resize(count, Vec2::ZERO);
-        self.next_slots.resize(count, Vec2::ZERO);
-        for pass in 0..SLOT_PASSES {
-            let use_slots = pass > 0;
-            for band_idx in 0..self.bands.len() {
-                let band = &self.bands[band_idx];
-                self.order.clear();
-                for strand_idx in range(&band.strands) {
-                    let strand = self.strands[strand_idx];
-                    let slots = use_slots.then_some(self.slots.as_slice());
-                    let mid = (self.before(strand, slots) + self.after(strand, slots)) * 0.5;
-                    self.order.push(Ordered {
-                        along: (mid - band.center).dot(band.axis),
-                        key: self.wires[strand.wire as usize].key,
-                        strand: strand_idx as u32,
-                    });
-                }
-                self.order.sort_unstable_by(|a, b| {
-                    a.along.total_cmp(&b.along).then_with(|| a.key.cmp(&b.key))
-                });
-                let middle = (self.order.len() as f32 - 1.0) * 0.5;
-                for (rank, ordered) in self.order.iter().enumerate() {
-                    self.next_slots[ordered.strand as usize] =
-                        band.center + band.axis * ((rank as f32 - middle) * SLOT_SPACING);
-                }
-            }
-            std::mem::swap(&mut self.slots, &mut self.next_slots);
+        self.slots.resize(self.strands.len(), Vec2::ZERO);
+        let count = self.bands.len();
+        for band_idx in 0..count {
+            self.order_band(band_idx, |layout, strand| {
+                let wire = &layout.wires[strand.wire as usize];
+                wire.start.midpoint(wire.end)
+            });
         }
+        for band_idx in (0..count).chain((0..count).rev()) {
+            self.order_band(band_idx, |layout, strand| {
+                let before = layout.before(strand, At::Slot);
+                before.midpoint(layout.after(strand, At::Slot))
+            });
+        }
+    }
+
+    /// Order one band's strands by where `mid` puts each along the axis, equal ones by wire key, and
+    /// give them slots [`SLOT_SPACING`] apart about the center.
+    fn order_band(&mut self, band_idx: usize, mid: impl Fn(&Self, Strand) -> Vec2) {
+        let mut order = mem::take(&mut self.order);
+        order.clear();
+        let band = &self.bands[band_idx];
+        order.extend(range(&band.strands).map(|strand_idx| {
+            let strand = self.strands[strand_idx];
+            Ordered {
+                along: (mid(self, strand) - band.center).dot(band.axis),
+                key: self.wires[strand.wire as usize].key,
+                strand: strand_idx as u32,
+            }
+        }));
+        order.sort_unstable_by(|a, b| a.along.total_cmp(&b.along).then_with(|| a.key.cmp(&b.key)));
+        let middle = (order.len() as f32 - 1.0) * 0.5;
+        for (rank, ordered) in order.iter().enumerate() {
+            self.slots[ordered.strand as usize] =
+                band.center + band.axis * ((rank as f32 - middle) * SLOT_SPACING);
+        }
+        self.order = order;
     }
 
     /// Each routed wire's cubics: port to tie, tie to tie, tie to port. At a tie the tangent runs
@@ -359,30 +405,28 @@ impl TieLayout {
         self.strands[self.step_strand[at as usize] as usize]
     }
 
-    /// The point before `strand` on its wire: the wire's start, or the previous tie's slot when
-    /// `slots` holds them, else its center.
-    fn before(&self, strand: Strand, slots: Option<&[Vec2]>) -> Vec2 {
+    /// The point before `strand` on its wire: the wire's start, or the previous tie's `at`.
+    fn before(&self, strand: Strand, at: At) -> Vec2 {
         let wire = &self.wires[strand.wire as usize];
         if strand.step == 0 {
             return wire.start;
         }
-        self.neighbour(strand.wire, strand.step - 1, slots)
+        self.neighbour(strand.wire, strand.step - 1, at)
     }
 
-    /// The point after `strand` on its wire: the wire's end, or the next tie's slot or center.
-    fn after(&self, strand: Strand, slots: Option<&[Vec2]>) -> Vec2 {
+    /// The point after `strand` on its wire: the wire's end, or the next tie's `at`.
+    fn after(&self, strand: Strand, at: At) -> Vec2 {
         let wire = &self.wires[strand.wire as usize];
         if strand.step + 1 == wire.steps.end - wire.steps.start {
             return wire.end;
         }
-        self.neighbour(strand.wire, strand.step + 1, slots)
+        self.neighbour(strand.wire, strand.step + 1, at)
     }
 
-    fn neighbour(&self, wire: u32, step: u32, slots: Option<&[Vec2]>) -> Vec2 {
-        let strand_idx = self.step_strand[(self.wires[wire as usize].steps.start + step) as usize];
-        match slots {
-            Some(slots) => slots[strand_idx as usize],
-            None => self.bands[self.strands[strand_idx as usize].band as usize].center,
+    fn neighbour(&self, wire: u32, step: u32, at: At) -> Vec2 {
+        match at {
+            At::Slot => self.point(wire as usize, step + 1),
+            At::Center => self.center_of_step(wire as usize, step),
         }
     }
 }

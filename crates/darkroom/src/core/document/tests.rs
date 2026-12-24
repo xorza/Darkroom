@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use scenarium::{EventPort, Interface, OutputPort, PortId};
+use scenarium::{DataType, EventPort, InputDecl, Interface, Numbered, OutputPort, PortId, Ports};
 
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::document::load_report::ViewRepair;
+use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
@@ -17,7 +17,7 @@ use crate::core::document::wire_key::{DataWire, WireKey};
 #[test]
 fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     let mut fixture = DocumentFixture::default();
-    let preview_func = preview_sink::func(Arc::default());
+    let preview_func = preview_func::func(Arc::default());
     fixture.library.add(preview_func.clone());
     let preview = fixture
         .document
@@ -74,7 +74,7 @@ fn node_liveness_is_one_rule_with_two_declared_narrowings() {
 #[test]
 fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     let mut fixture = DocumentFixture::sample();
-    let node_id = fixture.add(&preview_sink::func(Arc::default()));
+    let node_id = fixture.add(&preview_func::func(Arc::default()));
     let mut document = fixture.document;
     let tabs = [
         TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id))),
@@ -101,12 +101,38 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     document.validate().expect("no tab names the removed node");
 }
 
+/// A preview is viewed where a visible tab shows it: the following viewer while it is the active
+/// one, or a pinned one; a viewer behind another tab, or pinned on another preview, views nothing.
+#[test]
+fn a_preview_is_viewed_by_the_visible_viewers_alone() {
+    let mut fixture = DocumentFixture::default();
+    let func = preview_func::func(Arc::default());
+    let [a, b] = [(); 2].map(|()| ProgramId::from(fixture.add(&func)));
+    let viewed = |document: &Document| [a, b].map(|id| document.viewed(id));
+    assert_eq!(viewed(&fixture.document), [false, false]);
+    let [following, pinned] = [ViewTarget::Active, ViewTarget::Node(b)].map(TabRef::Viewer);
+
+    let mut document = fixture.with_tab(following).document;
+    assert_eq!(viewed(&document), [false, false], "no active preview");
+    document.active_preview = Some(a);
+    assert_eq!(viewed(&document), [true, false]);
+    let mut document = DocumentFixture {
+        document,
+        ..DocumentFixture::default()
+    }
+    .with_tab(pinned)
+    .document;
+    assert_eq!(viewed(&document), [false, true], "the pinned one covers it");
+    document.active_preview = Some(b);
+    assert_eq!(viewed(&document), [false, true]);
+}
+
 /// Removing the active preview's node clears it, and the viewer that follows it stays, asking for
 /// one; a reconcile clears an active preview that names no preview node and reports it.
 #[test]
 fn the_active_preview_goes_with_its_node() {
     let mut fixture = DocumentFixture::sample();
-    let preview = fixture.add(&preview_sink::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func(Arc::default()));
     let plain = fixture.ghost_node_at(Vec2::ZERO);
     let mut document = fixture.document;
     let following = TabRef::Viewer(ViewTarget::Active);
@@ -244,7 +270,7 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
     assert_eq!(group(&document, pinned), group(&document, inspector));
     assert_eq!(document.layout.groups().count(), 3);
 
-    // The defect `ISSUES.md` logged: a viewer behind Main in one strip, then an inspector.
+    // A viewer behind Main in one strip, then an inspector.
     let mut document = Document::default();
     let pinned = TabRef::Viewer(ViewTarget::Node(ProgramId::from(NodeId::from_u128(9))));
     document
@@ -260,8 +286,8 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
 
 /// The load repairs the view and the layout around the graph, in order, and reports each repair:
 /// a bad viewport resets, a placement for no node goes, a non-finite position and a missing
-/// placement go to the origin, an active graph the set lacks makes the main graph active, and a
-/// viewer on a node that is no preview node closes. A selected node that lacked a placement
+/// placement go to the origin, a viewer on a node that is no preview node closes, and an active
+/// graph the set lacks makes the main graph active. A selected node that lacked a placement
 /// stays selected, as it is placed first.
 #[test]
 fn reconcile_repairs_the_view_and_the_layout() {
@@ -305,8 +331,8 @@ fn reconcile_repairs_the_view_and_the_layout() {
         })
         .into_iter()
         .chain([
-            DocumentRepair::ActiveReset { graph: active },
             DocumentRepair::TabClosed { tab: viewer },
+            DocumentRepair::ActiveReset { graph: active },
         ])
         .collect::<Vec<_>>()
     );
@@ -465,13 +491,13 @@ fn validation_holds_paths_absolute() {
     let document = fixture.document;
     assert!(matches!(
         document.validate(),
-        Err(DocumentValidationError::RelativePath { node, path })
-            if node == NodeAddr::new(GraphId::Main, ghost) && path == "inputs/x.tiff"
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == PathHolder::Input(NodeAddr::new(GraphId::Main, ghost)) && path == "inputs/x.tiff"
     ));
 }
 
 /// The load gives each compound a side and drops a side for none: a compound with no side gets
-/// one placed in a row; a side whose `through` names no instance of its compound shows it through
+/// one placed at the origin; a side whose `through` names no instance of its compound shows it through
 /// none; a tab on a graph the set lacks closes, while the active compound and its tab stay.
 #[test]
 fn reconcile_keeps_one_side_per_compound() {
@@ -551,7 +577,7 @@ fn reconcile_keeps_one_side_per_compound() {
 fn removing_an_instance_clears_what_showed_through_it() {
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
-    let preview_func = preview_sink::func(Arc::default());
+    let preview_func = preview_func::func(Arc::default());
     fixture.library.add(preview_func.clone());
     let mut compound = Compound::new("inner", Interface::default());
     let preview = compound.graph.add(Node::from(&preview_func));
@@ -624,6 +650,20 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
         document.sides[&id].through, None,
         "entered from no instance"
     );
+
+    // Entered from the sidebar, as by a press in the inspector, a graph opens beside the main one.
+    let inspector = TabRef::Inspector(InspectTarget::Selection);
+    document.show_tab(inspector);
+    let group = |document: &Document, tab| document.layout.find_tab(tab).unwrap().group;
+    let sidebar = group(&document, inspector);
+    document.apply_view(DockOperation::FocusGroup { group: sidebar });
+    document.enter(other, None);
+    let entered = GraphId::Compound(other);
+    let graphs = group(&document, TabRef::Graph(GraphId::Main));
+    assert_ne!(graphs, sidebar);
+    assert_eq!(group(&document, TabRef::Graph(entered)), graphs);
+    assert_eq!(document.layout.focused(), graphs);
+    assert_eq!(document.active, entered);
     document.validate().unwrap();
 }
 
@@ -673,7 +713,9 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
     }
 }
 
-/// Picking a graph's tab makes that graph active; a tab that shows no graph leaves it as it was.
+/// Picking a graph's tab makes that graph active; a tab that shows no graph leaves it as it was,
+/// and one that comes to the front as the active graph's closes hands on to a graph on screen, else
+/// to the main one. A graph with no tab is never made active.
 #[test]
 fn the_active_graph_follows_the_focused_panes_tab() {
     let mut fixture = DocumentFixture::default();
@@ -699,6 +741,16 @@ fn the_active_graph_follows_the_focused_panes_tab() {
         tab: TabRef::Graph(GraphId::Main),
     });
     assert_eq!(document.active, GraphId::Main);
+
+    // Tabs in order: Main, the compound, Preferences, which takes the closed tab's place.
+    document.apply_view(DockOperation::ActivateTab { tab: pane });
+    assert_eq!(document.active, GraphId::Compound(id));
+    document.apply_view(DockOperation::CloseTab { tab: pane });
+    let shown: Vec<TabRef> = document.layout.active_tabs().collect();
+    assert_eq!(shown, [TabRef::Preferences]);
+    assert_eq!(document.active, GraphId::Main);
+    document.activate(GraphId::Compound(id));
+    assert_eq!(document.active, GraphId::Main, "no tab shows the compound");
 }
 
 /// The unused compounds are those no node places, then those only they place: `outer` places
@@ -742,12 +794,12 @@ fn a_compound_path_is_checked_and_mapped() {
     );
     insert_compound(&mut fixture.document, id, compound);
     let mut document = fixture.document;
-    let addr = NodeAddr::new(GraphId::Compound(id), inner);
+    let node_input = PathHolder::Input(NodeAddr::new(GraphId::Compound(id), inner));
 
     assert!(matches!(
         document.validate(),
-        Err(DocumentValidationError::RelativePath { node, path })
-            if node == addr && path == "inputs/x.tiff"
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == node_input && path == "inputs/x.tiff"
     ));
     document.map_paths(|path| Some(format!("/root/{path}")));
     assert_eq!(
@@ -760,8 +812,34 @@ fn a_compound_path_is_checked_and_mapped() {
         Binding::Const(ConstValue::FsPath("/root/inputs/x.tiff".to_string()))
     );
     let mut visited = Vec::new();
-    document.for_each_path(|node, path| visited.push((node, path.to_string())));
-    assert_eq!(visited, [(addr, "/root/inputs/x.tiff".to_string())]);
+    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
+    assert_eq!(visited, [(node_input, "/root/inputs/x.tiff".to_string())]);
+}
+
+/// The default of an interface input is a path the document holds as a constant is: visited,
+/// rewritten, and refused relative.
+#[test]
+fn the_paths_of_a_document_include_the_defaults_of_an_interface() {
+    let mut document = Document::default();
+    let (compound, port) = (CompoundId::from_u128(1), PortId::new(4));
+    let value = ConstValue::FsPath("dark.tiff".to_string());
+    let input = InputDecl::optional("dark", DataType::Dir).default(value);
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(port, input)],
+        outputs: Vec::new(),
+    });
+    insert_compound(&mut document, compound, Compound::new("inner", interface));
+    let default = PathHolder::InterfaceDefault { compound, port };
+
+    assert!(matches!(
+        document.validate(),
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == default && path == "dark.tiff"
+    ));
+    document.map_paths(|path| Some(format!("/root/{path}")));
+    let mut visited = Vec::new();
+    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
+    assert_eq!(visited, [(default, "/root/dark.tiff".to_string())]);
 }
 
 /// Run on Change seeds a preview the document holds that is not disabled: not a disabled one, not
@@ -777,8 +855,8 @@ fn run_on_change_runs_the_previews_that_are_not_disabled() {
         .next()
         .unwrap()
         .node_id;
-    let shown = fixture.add(&preview_sink::func(Arc::default()));
-    let off = fixture.add(&preview_sink::func(Arc::default()));
+    let shown = fixture.add(&preview_func::func(Arc::default()));
+    let off = fixture.add(&preview_func::func(Arc::default()));
     fixture
         .document
         .graphs

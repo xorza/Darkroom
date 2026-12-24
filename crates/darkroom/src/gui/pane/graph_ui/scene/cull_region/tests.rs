@@ -6,30 +6,30 @@ fn region_inverts_the_canvas_transform() {
     // outer = pan + zoom * world, so world = (outer - pan) / zoom.
     // Screen 800x600 at pan (100, 50), zoom 2: world min =
     // ((0,0) - (100,50)) / 2 = (-50,-25), size = (800,600)/2 =
-    // (400,300); the 16px margin then grows every side.
+    // (400,300).
     let vp = Viewport {
         pan: Vec2::new(100.0, 50.0),
         zoom: 2.0,
     };
-    let region = CullRegion::from_size(Some(Size::new(800.0, 600.0)), &vp);
+    let region = CullRegion::new(Some(Size::new(800.0, 600.0)), &vp, 0.0);
     let r = region.visible.unwrap();
-    assert_eq!(r.min, Vec2::new(-66.0, -41.0));
-    assert_eq!(r.size, Size::new(432.0, 332.0));
+    assert_eq!(r.min, Vec2::new(-50.0, -25.0));
+    assert_eq!(r.size, Size::new(400.0, 300.0));
 
-    // Different pan/zoom gives a different world rect: zoom 0.5 shows 4x the area; pan 0 pins world
-    // min at the margin only.
+    // Different pan/zoom gives a different world rect: zoom 0.5 shows 4x the area, from the
+    // world's origin.
     let vp = Viewport {
         pan: Vec2::ZERO,
         zoom: 0.5,
     };
-    let r2 = CullRegion::from_size(Some(Size::new(800.0, 600.0)), &vp)
+    let r2 = CullRegion::new(Some(Size::new(800.0, 600.0)), &vp, 0.0)
         .visible
         .unwrap();
-    assert_eq!(r2.min, Vec2::new(-16.0, -16.0));
-    assert_eq!(r2.size, Size::new(1632.0, 1232.0));
+    assert_eq!(r2.min, Vec2::ZERO);
+    assert_eq!(r2.size, Size::new(1600.0, 1200.0));
     assert_ne!(r.size, r2.size);
 
-    let unmeasured = CullRegion::from_size(None, &vp);
+    let unmeasured = CullRegion::new(None, &vp, 0.0);
     assert_eq!(unmeasured.visible, None);
 }
 
@@ -37,6 +37,7 @@ fn region_inverts_the_canvas_transform() {
 fn node_cull_cases() {
     let region = CullRegion {
         visible: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        node_margin: 33.0,
     };
     let body = |x: f32, y: f32| Some(Rect::new(x, y, 10.0, 10.0));
     // Inside, straddling the edge, fully outside.
@@ -47,13 +48,21 @@ fn node_cull_cases() {
     // Unmeasured node or unmeasured canvas: always record.
     assert!(region.keeps_node(None));
     assert!(!region.keeps_node(body(9999.0, 9999.0)));
-    assert!(CullRegion { visible: None }.keeps_node(body(9999.0, 9999.0)));
+    let unmeasured = CullRegion {
+        visible: None,
+        ..region
+    };
+    assert!(unmeasured.keeps_node(body(9999.0, 9999.0)));
+    // A body ending 33 above the view still paints into it, and one 34 above does not.
+    assert!(region.keeps_node(body(50.0, -43.0)));
+    assert!(!region.keeps_node(body(50.0, -44.0)));
 }
 
 #[test]
 fn wire_cull_uses_the_control_hull() {
     let region = CullRegion {
         visible: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        node_margin: 33.0,
     };
     // Level wire: zero-height hull box, handles between the ends.
     let level = |x0: f32, x1: f32, y: f32| Wire {
@@ -66,9 +75,9 @@ fn wire_cull_uses_the_control_hull() {
 
     // Both endpoints off-screen left/right, hull crosses the view.
     assert!(region.keeps_rect(flat(-50.0, 150.0).hull()));
-    // A hull of no height is kept on the region's edge, and dropped a pixel past it.
-    assert!(region.keeps_rect(level(-50.0, 150.0, 0.0).hull()));
-    assert!(!region.keeps_rect(level(-50.0, 150.0, -1.0).hull()));
+    // A hull of no height is kept a stroke's margin from the view, and dropped a pixel past it.
+    assert!(region.keeps_rect(level(-50.0, 150.0, -16.0).hull()));
+    assert!(!region.keeps_rect(level(-50.0, 150.0, -17.0).hull()));
     // Entirely right of the view.
     assert!(!region.keeps_rect(flat(200.0, 300.0).hull()));
     // Endpoints outside the view, but a handle drags the hull in: the curve can bow into the
@@ -81,5 +90,9 @@ fn wire_cull_uses_the_control_hull() {
     };
     assert!(region.keeps_rect(bowed.hull()));
     // No viewport → no culling.
-    assert!(CullRegion { visible: None }.keeps_rect(flat(200.0, 300.0).hull()));
+    let unmeasured = CullRegion {
+        visible: None,
+        ..region
+    };
+    assert!(unmeasured.keeps_rect(flat(200.0, 300.0).hull()));
 }

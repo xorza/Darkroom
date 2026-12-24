@@ -22,7 +22,7 @@ use scenarium::{
     ValueDomain,
 };
 
-use crate::core::edit::free_name::free_name;
+use crate::core::document::free_name::free_name;
 
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,7 +189,7 @@ impl PortEdit {
         // The events go with the data ports, so an edit of one list keeps the others.
         Interface::checked(ports)
             .and_then(|edited| edited.with_event_ports(events))
-            .unwrap_or_else(|_| interface.clone())
+            .expect("an edit of a valid interface, under a fresh id and an admitted default, holds")
     }
 }
 

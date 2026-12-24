@@ -1,5 +1,4 @@
 use super::*;
-use common::Libm;
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Key;
@@ -205,19 +204,28 @@ fn format_any_round_trips_non_string_kinds() {
     );
 }
 
+/// 1 % of the magnitude a pixel, 50 → 0.5 and 1000 → 10 whatever the sign. The floor is 1 % of a
+/// finite span, [0, 1] → 0.01 and [−2, 2] → 0.04, and with no ceiling a unit of the last decimal
+/// shown: 0.001 at three decimals, 0.0001 for 0.0004, which shows four.
 #[test]
-fn float_speed_scales_with_magnitude() {
-    // Below a unit, speed floors at 0.01/px (max(|v|, 1) * 0.01).
-    assert_eq!(float_speed(0.0), 0.01);
-    assert_eq!(float_speed(0.5), 0.01);
-    assert_eq!(float_speed(-0.5), 0.01);
-    // Above a unit it scales proportionally: 50 → 0.5/px, 1000 → 10/px.
-    assert_eq!(float_speed(50.0), 0.5);
-    assert_eq!(float_speed(1000.0), 10.0);
-    // Uses the magnitude, so sign doesn't matter.
-    assert_eq!(float_speed(-1000.0), 10.0);
-    // A big value really does scrub faster than a small one per pixel.
-    assert!(float_speed(1000.0) > float_speed(1.0));
+fn float_speed_scales_with_magnitude_over_its_floor() {
+    let unit = Some(FloatSpan::between(0.0, 1.0));
+    let wide = Some(FloatSpan::between(-2.0, 2.0));
+    let open = Some(FloatSpan::at_least(0.0));
+    for (value, span, speed) in [
+        (50.0, None, 0.5),
+        (1000.0, None, 10.0),
+        (-1000.0, None, 10.0),
+        (1000.0, unit, 10.0),
+        (0.5, unit, 0.01),
+        (0.0, wide, 0.04),
+        (0.0, None, 0.001),
+        (0.0, open, 0.001),
+        (0.000_4, None, 0.0001),
+        (-0.5, None, 0.005),
+    ] {
+        assert_eq!(float_speed(value, span), speed, "{value} in {span:?}");
+    }
 }
 
 #[test]

@@ -22,7 +22,6 @@ use crate::decl::func::FuncBehavior;
 use crate::decl::func::event_lambda::EventLambda;
 use crate::decl::func::func_lambda::FuncLambda;
 use crate::decl::func::func_signature::FuncRef;
-use crate::exec::compile::consumer_cone::ConsumerCone;
 use crate::exec::idx::{EventIdx, InputIdx, NodeIdx, OutputAddr, OutputIdx, SubscriberIdx};
 use crate::graph::node::special::SpecialNode;
 use crate::identity::instance_path::InstancePath;
@@ -185,21 +184,6 @@ impl CompiledGraph {
         self.e_nodes
             .iter()
             .any(|e_node| e_node.cache.persists_to_disk())
-    }
-
-    /// Every node that reads `seeds`' outputs, transitively, plus the seeds themselves, in id
-    /// order. Seeds this artifact holds no work for contribute nothing.
-    ///
-    /// Exactly the set a [`WorkerMessage::EvictCache`] clears. Allocates its scratch per call:
-    /// callers are user actions, not per-run work.
-    ///
-    /// [`WorkerMessage::EvictCache`]: crate::WorkerMessage::EvictCache
-    pub fn consumer_cone(&self, seeds: impl IntoIterator<Item = ProgramId>) -> Vec<ProgramId> {
-        let mut cone = ConsumerCone::default();
-        cone.of(self, seeds.into_iter().filter_map(|id| self.node(id)))
-            .iter()
-            .map(|node_idx| self.program_ids[node_idx])
-            .collect()
     }
 
     /// Move `col`, aligned to `prev`, onto this program's dense node space, pairing entries by

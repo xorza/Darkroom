@@ -25,7 +25,8 @@ impl Display for Percent {
     }
 }
 
-/// The decimals `percent` shows: none from 10, else two significant digits.
+/// The decimals `percent` shows: none from 10, else two significant digits, of what it prints: 9.96
+/// prints as 10.
 fn decimals(percent: f32) -> usize {
     debug_assert!(percent > 0.0, "a zoom is positive");
     if percent >= 10.0 {
@@ -34,5 +35,13 @@ fn decimals(percent: f32) -> usize {
     // The decimal exponent of the first significant digit: -1 for 0.4, -2 for 0.04.
     let magnitude = percent.libm_log10().floor() as i32;
     // At most six, as an f32 holds about seven significant digits.
-    usize::try_from((1 - magnitude).clamp(1, 6)).expect("clamped to 1..=6")
+    let decimals = (1 - magnitude).clamp(1, 6);
+    // Its digits with no point: 100 where the last rounds up through both.
+    let digits = (f64::from(percent) * 10_f64.libm_powi(decimals)).round();
+    let decimals = if digits < 100.0 {
+        decimals
+    } else {
+        decimals - 1
+    };
+    usize::try_from(decimals).expect("clamped to 0..=6")
 }

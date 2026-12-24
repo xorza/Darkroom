@@ -52,8 +52,12 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     // Evicting the source takes its whole consumer cone: a surviving consumer would reuse and
     // prune it again.
     let evicted = ["src_a", "sum", "mult", "print"];
-    assert!(
-        e.evict(["src_a"]).await.is_empty(),
+    let mut cone = Vec::from(evicted.map(|name| e.id(name)));
+    cone.sort_unstable();
+    let eviction = e.evict(["src_a"]).await;
+    assert!(eviction.failures.is_empty());
+    assert_eq!(
+        eviction.evicted, cone,
         "the selected source and its data consumers must all evict"
     );
     for name in evicted {
@@ -85,10 +89,12 @@ async fn explicit_cache_eviction_removes_the_downstream_ram_and_disk_cone() {
     fs::remove_file(&blocked).unwrap();
     fs::create_dir(&blocked).unwrap();
 
-    let failures = e.evict(["src_a"]).await;
-    let [failure] = failures.as_slice() else {
+    let eviction = e.evict(["src_a"]).await;
+    let [failure] = eviction.failures.as_slice() else {
         panic!("the undeletable src_a path must be the only eviction failure");
     };
+    cone.retain(|&program_id| program_id != e.id("src_a"));
+    assert_eq!(eviction.evicted, cone, "the blocked node is not among them");
     assert_eq!(failure.program_id, e.id("src_a"));
     let CacheNodeError::Removal(error) = &failure.cause else {
         panic!(

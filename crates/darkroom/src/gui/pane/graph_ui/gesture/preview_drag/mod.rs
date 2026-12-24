@@ -20,7 +20,7 @@ use scenarium::{Binding, Func, InputPort, NodeId, OutputPort, Wiring};
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
-use crate::core::preview_sink;
+use crate::core::preview_func;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::gesture::group_drag::{Grab, GrabStart};
 use crate::gui::pane::graph_ui::wid;
@@ -47,7 +47,7 @@ pub(crate) fn start(ui: &mut Ui, ctx: CanvasCtx<'_>) -> Option<GrabStart> {
     if !graph_ctx.contains(port.node_id) {
         return None;
     }
-    let func = preview_sink::registered(graph_ctx.library())?;
+    let func = preview_func::registered(graph_ctx.library())?;
     // A port that hasn't measured has no position to start from, so no node is created, rather
     // than stranding a card at the canvas origin.
     let center = geometry.ports.center(graph_ctx.view(), port)?;

@@ -20,27 +20,28 @@
 //! - **Add Node is Shift+A**, Blender's. Refused: Tab, Houdini's and Nuke's, which palantir
 //!   classes as focus travel.
 
+mod clip_commands;
 pub(crate) mod menu;
+pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
-use scenarium::{Boundary, CompoundId, GraphId, Node, NodeId, ProgramId};
+use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId};
 
 use crate::core::document::item_id::ItemId;
-use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::collapse;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
+use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
-use crate::core::io::document::file_job::JobKind;
 use crate::core::io::preferences::run_mode::RunMode;
+use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
-use crate::gui::frame::clip_commands;
 use crate::gui::frame::framing::{Framing, ZoomStep};
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
@@ -54,7 +55,7 @@ pub(crate) enum Command {
     SaveDocument,
     SaveDocumentAs,
     PackResources,
-    CancelPack,
+    CancelJob,
     Quit,
     Undo,
     Redo,
@@ -145,7 +146,7 @@ impl Command {
         Self::SaveDocument,
         Self::SaveDocumentAs,
         Self::PackResources,
-        Self::CancelPack,
+        Self::CancelJob,
         Self::Quit,
         Self::Undo,
         Self::Redo,
@@ -205,7 +206,7 @@ impl Command {
             Self::SaveDocument => ("Save", Some(ctrl('S')), Window),
             Self::SaveDocumentAs => ("Save As\u{2026}", Some(ctrl_shift('S')), Window),
             Self::PackResources => ("Pack Resources", None, Window),
-            Self::CancelPack => ("Cancel Pack", None, Window),
+            Self::CancelJob => ("Cancel Pack or Open", None, Window),
             // Through the unsaved-changes prompt, as File ▸ Quit: palantir drops winit's default
             // macOS menu, so ⌘Q reaches the editor instead of ending it.
             Self::Quit => ("Quit", Some(ctrl('Q')), Window),
@@ -301,7 +302,7 @@ impl Command {
             | Self::SaveDocument
             | Self::SaveDocumentAs
             | Self::PackResources
-            | Self::CancelPack
+            | Self::CancelJob
             | Self::Quit
             | Self::Undo
             | Self::Redo
@@ -366,8 +367,8 @@ impl Command {
             | Self::SaveViewImage
             | Self::AddNode => Availability::Available,
             Self::PackResources => Availability::when(ctx.job().is_none()),
-            Self::CancelPack => {
-                Availability::when(ctx.job().is_some_and(|job| job.kind == JobKind::Pack))
+            Self::CancelJob => {
+                Availability::when(ctx.job().is_some_and(|job| job.kind.takes_cancel()))
             }
             Self::Undo => Availability::when(ctx.open().can_undo()),
             Self::Redo => Availability::when(ctx.open().can_redo()),
@@ -416,7 +417,9 @@ impl Command {
                 }
                 None => Availability::Unavailable,
             },
-            Self::ExportCompound => Availability::when(exported(ctx).is_some()),
+            Self::ExportCompound => {
+                Availability::when(exported(ctx).is_some() && ctx.job().is_none())
+            }
             Self::SelectGhosts | Self::RemoveGhosts => {
                 let held = ctx.body();
                 Availability::when(
@@ -442,7 +445,7 @@ impl Command {
             Self::SaveDocument => out.push_app(AppCommand::File(FileCommand::Save)),
             Self::SaveDocumentAs => out.push_app(AppCommand::File(FileCommand::SaveAs)),
             Self::PackResources => out.push_app(AppCommand::File(FileCommand::PackResources)),
-            Self::CancelPack => out.push_app(AppCommand::File(FileCommand::CancelPack)),
+            Self::CancelJob => out.push_app(AppCommand::File(FileCommand::CancelJob)),
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
@@ -615,21 +618,11 @@ fn selects_copyable(ctx: GraphCtx<'_>) -> bool {
 }
 
 /// Whether a Delete would take anything: a tie, a ghost node, or a node that is not a boundary
-/// its compound keeps, its `Outputs` node and its last `Inputs` node.
+/// its compound keeps.
 fn selects_removable(ctx: GraphCtx<'_>) -> bool {
-    let body = ctx.body();
-    let inputs_count = || {
-        body.iter()
-            .filter(|node| node.boundary() == Some(Boundary::Inputs))
-            .count()
-    };
-    ctx.selected().iter().any(|item| match item.node() {
-        None => true,
-        Some(node_id) => match body.find(node_id).and_then(Node::boundary) {
-            None => true,
-            Some(Boundary::Outputs) => false,
-            Some(Boundary::Inputs) => inputs_count() > 1,
-        },
+    ctx.selected().iter().any(|item| {
+        item.node()
+            .is_none_or(|node_id| !keeps_boundary(ctx.body(), node_id))
     })
 }
 

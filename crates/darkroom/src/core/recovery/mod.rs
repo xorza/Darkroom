@@ -26,10 +26,12 @@ use common::fs::PublicationMode;
 use common::{ErrorChain, FileLock, Id, fs, thread};
 use scenarium::Library;
 
+use crate::core::document::Document;
+use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document;
 use crate::core::io::document::error::DocumentSaveError;
-use crate::core::io::recovery::recovery_copy::RecoveryCopy;
 use crate::core::open_document::{OpenDocument, RecoveryFile};
+use crate::core::recovery::recovery_copy::RecoveryCopy;
 
 /// The least time between two writes, and so the longest an edit waits.
 const INTERVAL: Duration = Duration::from_secs(30);
@@ -65,7 +67,7 @@ pub(crate) struct Recovery {
 pub(crate) struct LeftBehind {
     copy: RecoveryCopy,
     /// Boxed, as a dialog holds one beside dialogs of a few words.
-    contents: Box<RecoveryFile>,
+    contents: Box<RecoveryFile<ReadDocument>>,
 }
 
 /// What [`Recovery::open`] found and claimed.
@@ -162,7 +164,7 @@ impl Recovery {
 
     /// Take over the copy `left` came from: the session's own is written at the next tick, and then
     /// that one goes. What it held.
-    pub(crate) fn restore(&mut self, left: LeftBehind) -> RecoveryFile {
+    pub(crate) fn restore(&mut self, left: LeftBehind) -> RecoveryFile<ReadDocument> {
         let LeftBehind { copy, contents } = left;
         self.remove();
         self.restored = Some(copy);
@@ -226,7 +228,7 @@ impl LeftBehind {
     }
 }
 
-fn write(contents: &RecoveryFile, path: PathBuf) -> Result<(), DocumentSaveError> {
+fn write(contents: &RecoveryFile<Document>, path: PathBuf) -> Result<(), DocumentSaveError> {
     let text = document::encode_text(contents, &path)?;
     fs::publish_bytes(&path, &text, PublicationMode::Durable)
         .map_err(|source| DocumentSaveError::Publish { path, source })
@@ -292,8 +294,8 @@ pub(crate) mod internals {
     use common::internals;
     use scenarium::Library;
 
-    use crate::core::io::recovery::{OpenedRecovery, Recovery};
     use crate::core::open_document::OpenDocument;
+    use crate::core::recovery::{OpenedRecovery, Recovery};
 
     impl Recovery {
         pub(crate) const fn holds_restored(&self) -> bool {
@@ -304,10 +306,9 @@ pub(crate) mod internals {
             &self.copy.file
         }
 
-        pub(super) fn is_writing(&self) -> bool {
-            self.writing
-                .as_ref()
-                .is_some_and(|writing| !writing.is_finished())
+        /// Wait for the write in flight, as a frame that finds it ended takes it in.
+        pub(crate) fn finish_write(&mut self) {
+            self.land();
         }
     }
 

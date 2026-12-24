@@ -79,10 +79,57 @@ fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     assert!(h.frame().is_empty(), "and its release binds nothing");
 }
 
+/// A wire whose start port leaves its node drops as one whose node does, and so does one a switch to
+/// another application cut off: held over an input that takes it, neither binds.
+#[test]
+fn a_wire_that_nobody_released_binds_nothing() {
+    use palantir::{InputEvent, PointerButton};
+    use scenarium::{Compound, CompoundId, Interface, Numbered, OutputDecl, Ports};
+
+    use crate::core::document::internals::insert_compound;
+
+    let id = CompoundId::from_u128(1);
+    let giving = Interface::new(Ports {
+        inputs: vec![],
+        outputs: vec![Numbered::new(
+            PortId::new(1),
+            OutputDecl::new("out", DataType::Int),
+        )],
+    });
+    for what in ["its port went", "the window lost the focus"] {
+        let mut fixture = DocumentFixture::probes(1);
+        let compound = Compound::new("source", giving.clone());
+        insert_compound(&mut fixture.document, id, compound);
+        let consumer = fixture.node(0);
+        let producer = fixture.add_instance(id);
+        let mut h = CanvasHarness::new(fixture);
+        h.prime(2);
+        let source = wid::port_circle(GraphId::Main, PortRef::output(producer, PortId::new(1)));
+        let over = h.port_center(PortRef::input(consumer, PortId::new(1)));
+        h.ui.press(source, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(over);
+        h.frame();
+        assert!(h.graph_ui.gestures.wire_ui.in_flight(), "{what}");
+        match what {
+            "its port went" => h.redefine(id, Interface::default()),
+            _ => {
+                h.ui.on_input(InputEvent::SurfaceFocusLost);
+            }
+        }
+        let ended = h.frame();
+        assert!(ended.is_empty(), "{what}: {ended:?}");
+        assert!(!h.graph_ui.gestures.wire_ui.in_flight(), "{what}");
+        h.ui.release(PointerButton::Left);
+        let released = h.frame();
+        assert!(released.is_empty(), "{what}: {released:?}");
+    }
+}
+
 /// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
 /// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
 /// per-frame snap scan (a geometry hit test, as palantir hides `hovered` from every widget but the
-/// drag-capture owner), and the release edge, the layer's `dragging` flag going false.
+/// drag-capture owner), and the release edge, the layer's [`Drag::Stopped`](palantir::Drag::Stopped).
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;

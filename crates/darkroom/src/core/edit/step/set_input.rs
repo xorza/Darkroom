@@ -45,9 +45,13 @@ impl Reversible for SetInput {
             InputState::Ghost(ghost) => matches!(ghost.source, GhostSource::Const(_)),
             InputState::Unbound => false,
         };
+        // A ghost on a port its node does not declare is what shows the port.
+        let ghost = |state: &InputState| matches!(state, InputState::Ghost(_));
         EditFacts {
+            ports: ghost(&self.state.from) || ghost(&self.state.to),
             binding_kind: constant(&self.state.from) != constant(&self.state.to),
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

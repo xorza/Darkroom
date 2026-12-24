@@ -1,6 +1,6 @@
-//! [`SetNode`]: a node added to the document or removed from it.
+//! [`SetNode`]: a node added to the document, removed from it or replaced in it.
 
-use scenarium::{DetachedGhost, DetachedNode, GraphId, InputPort, NodeId, Wiring};
+use scenarium::{DetachedGhost, DetachedNode, GraphId, InputPort, NodeId};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
@@ -8,7 +8,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::edit_facts::EditFacts;
-use crate::core::edit::step::change::{Direction, EntryEdit};
+use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::SetTies;
 
@@ -60,39 +60,24 @@ impl NodeEntry {
         })
     }
 
-    /// The wires the graph holds on this node: none for a ghost node, whose wiring is ghosts.
+    /// Each wire that touches this node, live or a ghost: all of a ghost node's are ghosts.
     pub(crate) fn wires(&self) -> impl Iterator<Item = WireKey> + '_ {
-        let wiring = match &self.held {
-            Held::Node(record) => Some(record.wiring()),
-            Held::Ghost(_) => None,
+        let (live, ghosts) = match &self.held {
+            Held::Node(record) => (Some(record.wiring()), record.ghost_wiring()),
+            Held::Ghost(record) => (None, record.wiring()),
         };
-        let data = wiring
-            .into_iter()
-            .flat_map(Wiring::wires)
-            .map(|(input, output)| WireKey::Data(DataWire { output, input }));
-        data.chain(
-            wiring
-                .into_iter()
-                .flat_map(Wiring::subscriptions)
-                .map(WireKey::Event),
-        )
+        live.into_iter()
+            .flat_map(WireKey::of_wiring)
+            .chain(WireKey::of_ghosts(ghosts))
     }
 
-    /// The ghost wires that touch this node, a node's or a ghost node's, which go with it and
-    /// take their routes.
-    pub(crate) fn ghost_wires(&self) -> impl Iterator<Item = WireKey> + '_ {
-        let wiring = match &self.held {
-            Held::Node(record) => record.ghost_wiring(),
-            Held::Ghost(record) => record.wiring(),
-        };
-        let data = wiring
-            .wires()
-            .map(|(input, output)| WireKey::Data(DataWire { output, input }));
-        data.chain(
-            wiring
-                .subscriptions()
-                .map(|(subscription, _)| WireKey::Event(subscription)),
-        )
+    /// `record` where this node is: at its place and depth, selected as it is.
+    pub(crate) const fn replaced_by(&self, record: DetachedNode) -> Self {
+        Self {
+            held: Held::Node(record),
+            placement: self.placement,
+            selected: self.selected,
+        }
     }
 
     const fn node_id(&self) -> NodeId {
@@ -111,44 +96,50 @@ impl NodeEntry {
             slot.view.selected.insert(ItemId::Node(node_id));
         }
     }
+
+    /// Drop the node, leaving the views that show it, and check that what came out is what the step
+    /// will put back: a divergence means the document held wiring the history never captured, which
+    /// an undo would silently discard.
+    fn take_out(&self, document: &mut Document, graph: GraphId) {
+        let node_id = self.node_id();
+        let removed = match self.held {
+            Held::Node(_) => Held::Node(document.detach_node(graph, node_id)),
+            Held::Ghost(_) => Held::Ghost(document.detach_ghost_node(graph, node_id)),
+        };
+        debug_assert_eq!(
+            removed, self.held,
+            "removal diverged from the step that recorded it"
+        );
+    }
 }
 
-/// A node's whole entry coming into the document or leaving it. Adding and removing a node are
-/// the same edit in opposite directions, so both intents lower to this one step, as [`EntryEdit`]
-/// and the direction say.
+/// A node's whole entry coming into the document, leaving it, or giving its place to another, so
+/// each intent that does one of them lowers to this one step.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetNode {
-    entry: NodeEntry,
-    edit: EntryEdit,
-    /// The routes of the wires a removal ends, and each tie that only they held. Empty for an
-    /// insertion.
+    edit: NodeEdit,
+    /// The routes of the wires a removal ends or a replacement moves, and each tie that only they
+    /// held. Empty for an insertion.
     ties: SetTies,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum NodeEdit {
+    Insertion(NodeEntry),
+    Removal(NodeEntry),
+    /// Both under one id. Boxed: two entries.
+    Replacement(Box<Change<NodeEntry>>),
 }
 
 impl SetNode {
     /// Put a freshly authored node into the document, unselected.
     pub(crate) fn insertion(detached: DetachedNode, placement: NodePlacement) -> Self {
         Self {
-            entry: NodeEntry {
+            edit: NodeEdit::Insertion(NodeEntry {
                 held: Held::Node(detached),
                 placement,
                 selected: false,
-            },
-            edit: EntryEdit::Insertion,
-            ties: SetTies::default(),
-        }
-    }
-
-    /// Put `record` in where `entry`'s node was: its placement, depth and selection, as Replace
-    /// puts a node in place of the one it takes out.
-    pub(crate) fn insertion_in_place(entry: &NodeEntry, record: DetachedNode) -> Self {
-        Self {
-            entry: NodeEntry {
-                held: Held::Node(record),
-                placement: entry.placement,
-                selected: entry.selected,
-            },
-            edit: EntryEdit::Insertion,
+            }),
             ties: SetTies::default(),
         }
     }
@@ -156,56 +147,71 @@ impl SetNode {
     /// Take `entry`'s node out of the document, with `ties`, the routes of its wires.
     pub(crate) const fn removal(entry: NodeEntry, ties: SetTies) -> Self {
         Self {
-            entry,
-            edit: EntryEdit::Removal,
+            edit: NodeEdit::Removal(entry),
+            ties,
+        }
+    }
+
+    /// Put one node in place of another of the same id, with `ties`, the routes of their wires.
+    pub(crate) fn replacement(entry: Change<NodeEntry>, ties: SetTies) -> Self {
+        debug_assert_eq!(entry.from.node_id(), entry.to.node_id());
+        Self {
+            edit: NodeEdit::Replacement(Box::new(entry)),
             ties,
         }
     }
 
     /// The inputs a removal's node fed, by a wire or a ghost of one, which its removal leaves
-    /// unbound; none for an insertion.
+    /// unbound; none for another edit.
     pub(crate) fn fed_inputs(&self) -> impl Iterator<Item = InputPort> + '_ {
-        let node_id = self.entry.node_id();
-        self.entry
-            .wires()
-            .chain(self.entry.ghost_wires())
-            .filter(move |_| self.edit == EntryEdit::Removal)
-            .filter_map(move |wire| match wire {
+        let removed = match &self.edit {
+            NodeEdit::Removal(entry) => Some(entry),
+            NodeEdit::Insertion(_) | NodeEdit::Replacement(_) => None,
+        };
+        removed.into_iter().flat_map(|entry| {
+            let node_id = entry.node_id();
+            entry.wires().filter_map(move |wire| match wire {
                 WireKey::Data(DataWire { output, input }) if output.node_id == node_id => {
                     Some(input)
                 }
                 WireKey::Data(_) | WireKey::Event(_) => None,
             })
+        })
     }
 
-    /// Drop the node, and check that what came out is what the step will put back: a divergence
-    /// means the document held wiring the history never captured, which an undo would silently
-    /// discard.
-    fn take_out(&self, document: &mut Document, graph: GraphId) {
-        let node_id = self.entry.node_id();
-        let removed = match self.entry.held {
-            Held::Node(_) => Held::Node(document.remove_node(graph, node_id)),
-            Held::Ghost(_) => Held::Ghost(document.remove_ghost_node(graph, node_id)),
-        };
-        debug_assert_eq!(
-            removed, self.entry.held,
-            "removal diverged from the step that recorded it"
-        );
+    /// The entry the document holds once this is written `dir`, if any.
+    fn entry_after(&self, dir: Direction) -> Option<&NodeEntry> {
+        match (&self.edit, dir) {
+            (NodeEdit::Insertion(entry), Direction::Forward)
+            | (NodeEdit::Removal(entry), Direction::Backward) => Some(entry),
+            (NodeEdit::Insertion(_), Direction::Backward)
+            | (NodeEdit::Removal(_), Direction::Forward) => None,
+            (NodeEdit::Replacement(entry), dir) => Some(entry.half(dir)),
+        }
     }
 }
 
 impl Reversible for SetNode {
     fn write(&self, document: &mut Document, graph: GraphId, dir: Direction) {
-        if self.edit.puts_in(dir) {
-            self.entry.restore(document, graph);
-        } else {
-            self.take_out(document, graph);
+        let leaving = self.entry_after(dir.reversed());
+        if let Some(entry) = leaving {
+            entry.take_out(document, graph);
+        }
+        if let Some(entry) = self.entry_after(dir) {
+            entry.restore(document, graph);
+        }
+        // After both, so what shows a node replaced stays open on the one in its place.
+        if leaving.is_some() {
+            document.prune_views(&mut |_| {});
         }
         self.ties.write(document, graph, dir);
     }
 
     fn is_noop(&self) -> bool {
-        false
+        match &self.edit {
+            NodeEdit::Insertion(_) | NodeEdit::Removal(_) => false,
+            NodeEdit::Replacement(entry) => entry.unchanged() && self.ties.is_noop(),
+        }
     }
 
     fn dirties_document(&self) -> bool {
@@ -216,6 +222,7 @@ impl Reversible for SetNode {
         EditFacts {
             node_set: true,
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

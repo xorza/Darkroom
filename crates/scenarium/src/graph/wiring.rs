@@ -1,7 +1,6 @@
 //! [`Wiring`]: the bindings and subscriptions a graph holds.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 
 use ::serde::{Deserialize, Serialize};
 
@@ -134,20 +133,21 @@ impl Wiring {
         }
     }
 
-    /// Take out the wiring that touches any of `nodes`, as [`Self::touching`] reads it.
+    /// Take out the wiring that touches any of `nodes`, as [`Self::touching`] reads it. In place: a
+    /// delete of many nodes asks once a node, and a rebuild of what stays costs all of it each time.
     pub(crate) fn remove_touching(&mut self, nodes: &[NodeId]) -> Self {
         let touches = touches(nodes);
-        let (bindings, kept) = mem::take(&mut self.bindings)
-            .into_iter()
-            .partition(|(port, binding)| binding_touches(*port, binding, touches));
-        self.bindings = kept;
-        let (subscriptions, kept) = mem::take(&mut self.subscriptions)
-            .into_iter()
-            .partition(|subscription| subscription_touches(*subscription, touches));
-        self.subscriptions = kept;
         Self {
-            bindings,
-            subscriptions,
+            bindings: self
+                .bindings
+                .extract_if(.., |port, binding| binding_touches(*port, binding, touches))
+                .collect(),
+            subscriptions: self
+                .subscriptions
+                .extract_if(.., |subscription| {
+                    subscription_touches(*subscription, touches)
+                })
+                .collect(),
         }
     }
 

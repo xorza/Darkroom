@@ -4,8 +4,26 @@
 # symlink onto the build output, so no binary is installed. Re-runnable.
 #
 # All users:  sudo APP_DIR=/Applications crates/darkroom-app/packaging/macos/install.sh
+# DARKROOM_BIN names another binary, by a path or by its name on PATH.
 # Undo:       lsregister -u <bundle> && rm -rf <bundle>
 set -euo pipefail
+
+# The absolute path of the program $1 names, a path relative to the caller or a name on PATH.
+# (`readlink -f` is GNU, hence cd/pwd.)
+resolve() {
+  local bin dir
+  bin=$(command -v -- "$1") && dir=$(cd "$(dirname "$bin")" && pwd) &&
+    printf '%s/%s\n' "$dir" "$(basename "$bin")"
+}
+
+# Absolute, as a bundle names its executable by a file, and before the `cd`, which a relative path
+# would not survive.
+BIN=
+if [ -n "${DARKROOM_BIN:-}" ]; then
+  BIN=$(resolve "$DARKROOM_BIN") || { echo "error: DARKROOM_BIN is no program: $DARKROOM_BIN" >&2; exit 1; }
+else
+  BIN=$(resolve darkroom || true)
+fi
 cd "$(dirname "$0")"
 
 # APP_ID and UTIS must match Info.plist — nothing else ties the two together.
@@ -16,13 +34,10 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 
 [ -x "$LSREGISTER" ] || { echo "error: no lsregister — this is a macOS script" >&2; exit 1; }
 
-# Absolute: a bundle names its executable by a file, so there is no bare-name form. (`readlink -f`
-# is GNU, hence cd/pwd.)
-BIN="${DARKROOM_BIN:-$(command -v darkroom || true)}"
 if [ -z "$BIN" ]; then
   for candidate in ../../../../target/{release,debug}/darkroom; do
     if [ -x "$candidate" ]; then
-      BIN="$(cd "$(dirname "$candidate")" && pwd)/darkroom"
+      BIN=$(resolve "$candidate")
       break
     fi
   done
@@ -32,6 +47,10 @@ if [ -z "$BIN" ]; then
   echo "error: no darkroom binary on PATH or in target/; run cargo build --release" >&2
   exit 1
 fi
+# Its version, which Info.plist omits, also proves that it runs: a link to one that does not is no
+# result, and the bundle in place stays.
+VERSION=$("$BIN" --version | awk 'NR==1{print $NF}') || VERSION=
+[ -n "$VERSION" ] || { echo "error: $BIN does not run" >&2; exit 1; }
 
 # Re-runnable means rm -rf, so check the bundle is ours first.
 if [ -e "$APP" ]; then
@@ -46,16 +65,8 @@ cp Info.plist "$APP/Contents/Info.plist"
 cp ../../../darkroom/assets/icons/darkroom.icns "$APP/Contents/Resources/darkroom.icns"
 printf 'APPL????' >"$APP/Contents/PkgInfo" # type code + unset creator code
 ln -sfn "$BIN" "$APP/Contents/MacOS/darkroom"
-
-# Stamp the version Info.plist omits, from the binary, which also proves the symlink runs. One that
-# does not is a warning: the link follows the build output, which the next build replaces.
-VERSION=$("$APP/Contents/MacOS/darkroom" --version | awk 'NR==1{print $NF}') || VERSION=
-if [ -n "$VERSION" ]; then
-  plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
-  plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
-else
-  echo "warning: $BIN reported no version" >&2
-fi
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
 
 # `-lint` catches plist errors that would register a bundle whose claim does nothing. `duti`
 # matters only once something else claims the type; else `LSHandlerRank: Owner` settles it.

@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 
+use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -99,8 +100,8 @@ pub(super) fn open_archive(file: File, path: &Path) -> Result<ZipArchive<File>, 
 }
 
 /// The one [`DOCUMENT_ENTRY`] of `archive`, the file at `path`, refusing an archive a writer of
-/// this format would not make: overlapping entries, no document entry or several, or one that is
-/// no file.
+/// this format would not make: overlapping entries, two of one name, no document entry, or one
+/// that is no file.
 pub(super) fn unzip(
     archive: &mut ZipArchive<File>,
     path: &Path,
@@ -116,28 +117,19 @@ pub(super) fn unzip(
     if overlapping {
         return Err(DocumentLoadError::OverlappingEntries { path: path() });
     }
-    let count = archive
-        .file_names()
-        .try_fold(0, |count, name| {
-            name.map(|name| count + usize::from(name == DOCUMENT_ENTRY))
-        })
-        .map_err(|source| DocumentLoadError::InspectArchive {
-            path: path(),
-            source,
-        })?;
-    if count != 1 {
-        return Err(DocumentLoadError::DocumentEntryCount {
-            path: path(),
-            count,
-        });
+    // The crate keeps the last entry of a name, so an archive of two would open as either.
+    if archive.has_duplicate_names() {
+        return Err(DocumentLoadError::DuplicateEntries { path: path() });
     }
-    let mut entry =
-        archive
-            .by_name(DOCUMENT_ENTRY)
-            .map_err(|source| DocumentLoadError::OpenDocumentEntry {
+    let mut entry = archive
+        .by_name(DOCUMENT_ENTRY)
+        .map_err(|source| match source {
+            ZipError::FileNotFound => DocumentLoadError::NoDocumentEntry { path: path() },
+            source => DocumentLoadError::OpenDocumentEntry {
                 path: path(),
                 source,
-            })?;
+            },
+        })?;
     if !entry.is_file() {
         return Err(DocumentLoadError::NonFileDocumentEntry { path: path() });
     }

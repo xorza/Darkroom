@@ -5,7 +5,8 @@ use palantir::InspectedWidget;
 use palantir::{Rect, Sense, Ui};
 use scenarium::{
     Binding, GhostNode, GhostSource, Graph, GraphId, InputPort, Node, NodeDecl, NodeId,
-    NodeTriggers, OutputPort, ProgramId, SavedPort, Scope, TriggerPort,
+    NodeTriggers, OutputPort, PortId, ProgramId, SavedEvent, SavedPort, Scope, Subscription,
+    TriggerPort,
 };
 use serde::Serialize;
 
@@ -21,6 +22,9 @@ pub const TEXT_CUT: usize = 120;
 /// The nodes a [`State`] lists of each graph: a detailed report of this many is about 10,000
 /// tokens, well inside what an agent's client takes in one answer.
 pub const NODE_LIMIT: usize = 100;
+/// What a report and a locator call a node's own trigger, the arrow on its header row, which the
+/// canvas shows with no name.
+pub const OWN_TRIGGER: &str = "trigger";
 
 /// How much a [`State`] holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +32,8 @@ pub enum Detail {
     /// Each graph's nodes by name and where they are, its selection, the focus, the status and
     /// the undo.
     Concise,
-    /// Also each node's id, ports, bindings and run status, and each graph's wires and camera.
+    /// Also each node's id, ports, bindings and run status, whether it is disabled, and each
+    /// graph's wires, event wires and camera.
     Detailed,
 }
 
@@ -66,7 +71,8 @@ pub struct GraphSummary {
     pub ghost_nodes: Vec<GhostNodeSummary>,
     /// The wiring the graph keeps and cannot hold, each as
     /// `<node>.<output> -> <node>.<input>`, `const <value> -> <node>.<input>` or
-    /// `<node>.<event> => <node>`, a port no declaration gives by its saved name or number.
+    /// `<node>.<event> => <node>`, a port no declaration gives by its saved name or number. An
+    /// event wire into an `Outputs` node ends in `.<event>`, the interface event it passes on.
     pub ghosts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<GraphDetails>,
@@ -102,6 +108,11 @@ pub struct NodeDetails {
     pub id: String,
     pub inputs: Vec<PortSummary>,
     pub outputs: Vec<String>,
+    /// The events it fires.
+    pub events: Vec<String>,
+    /// Where an event wire lands: [`OWN_TRIGGER`] for its own, or an `Outputs` node's by name.
+    pub triggers: Vec<String>,
+    pub disabled: bool,
     pub run: NodeRun,
 }
 
@@ -144,6 +155,9 @@ pub struct PortSummary {
 pub struct GraphDetails {
     /// Every wire with a listed node's name at either end, `<node>.<output> -> <node>.<input>`.
     pub wires: Vec<String>,
+    /// Every event wire with a listed node's name at either end, `<node>.<event> => <node>`, or
+    /// `<node>.<event> => <node>.<event>` into an `Outputs` node.
+    pub event_wires: Vec<String>,
     pub pan: Vec2,
     pub zoom: f32,
 }
@@ -268,17 +282,8 @@ impl Report<'_> {
         matching
             .sort_unstable_by(|a, b| (scope.title(a), a.node_id).cmp(&(scope.title(b), b.node_id)));
         GraphSummary {
-            name: match id {
-                GraphId::Main => "main".to_string(),
-                GraphId::Compound(compound) => document
-                    .graphs
-                    .compound(compound)
-                    .expect("the set holds each graph it lists")
-                    .decl
-                    .name
-                    .clone(),
-            },
-            active: document.active == id,
+            name: graph_name(document, id).to_owned(),
+            active: document.active() == id,
             omitted: matching.len().saturating_sub(NODE_LIMIT),
             nodes: matching
                 .into_iter()
@@ -308,6 +313,16 @@ impl Report<'_> {
                                 .iter()
                                 .map(|output| output.name.clone())
                                 .collect(),
+                            events: decl
+                                .events()
+                                .iter()
+                                .map(|event| event.name.clone())
+                                .collect(),
+                            triggers: triggers(decl)
+                                .into_iter()
+                                .map(|(_, name)| name.to_owned())
+                                .collect(),
+                            disabled: node.disabled,
                             run: self.run(id, node.node_id, &node, decl),
                         }),
                     }
@@ -337,6 +352,7 @@ impl Report<'_> {
             ghosts: ghosts(graph, scope),
             details: detailed.then(|| GraphDetails {
                 wires: wires(graph, scope, listed),
+                event_wires: event_wires(graph, scope, listed),
                 pan: view.viewport.pan,
                 zoom: view.viewport.zoom,
             }),
@@ -362,6 +378,33 @@ impl Report<'_> {
             }
         });
         status.map_or(NodeRun::NotRun, |status| NodeRun::of(status, decl))
+    }
+}
+
+/// What a report calls the graph `id`: `main`, or the compound's name.
+pub(crate) fn graph_name(document: &Document, id: GraphId) -> &str {
+    match id {
+        GraphId::Main => "main",
+        GraphId::Compound(compound) => {
+            &document
+                .graphs
+                .compound(compound)
+                .expect("the set holds each graph it lists")
+                .decl
+                .name
+        }
+    }
+}
+
+/// The triggers a node of `decl` shows, by id and name.
+pub(crate) fn triggers(decl: NodeDecl<'_>) -> Vec<(PortId, &str)> {
+    match decl.triggers() {
+        NodeTriggers::None => Vec::new(),
+        NodeTriggers::Own => vec![(TriggerPort::NODE, OWN_TRIGGER)],
+        NodeTriggers::PerEvent(events) => events
+            .iter()
+            .map(|event| (event.id, event.name.as_str()))
+            .collect(),
     }
 }
 
@@ -451,17 +494,55 @@ fn ghost_end(graph: &Graph, scope: Scope<'_>, port: PortRef, saved: Option<&Save
 }
 
 /// Where a subscription lands, by name: a node's own trigger by the node's title, an `Outputs`
-/// node's trigger or another id as `<node>.#<id>`.
+/// node's as `<node>.<event>`, and one its node does not show as `<node>.#<id>`.
 fn trigger_name(graph: &Graph, scope: Scope<'_>, trigger: TriggerPort) -> String {
     let title = node_title(graph, scope, trigger.node_id);
-    let rows = graph
+    let shown = graph
         .find(trigger.node_id)
-        .is_some_and(|node| matches!(scope.decl(node).triggers(), NodeTriggers::PerEvent(_)));
-    if trigger.trigger == TriggerPort::NODE && !rows {
+        .map_or(NodeTriggers::None, |node| scope.decl(node).triggers());
+    if let NodeTriggers::PerEvent(events) = shown {
+        match events.iter().find(|event| event.id == trigger.trigger) {
+            Some(event) => format!("{title}.{}", event.name),
+            None => format!("{title}.#{}", trigger.trigger),
+        }
+    } else if trigger.trigger == TriggerPort::NODE {
         title.to_owned()
     } else {
         format!("{title}.#{}", trigger.trigger)
     }
+}
+
+/// `<node>.<event> => <trigger>`, the event's name as [`Graph::shown_event`] finds it, else its
+/// number.
+fn event_wire(
+    graph: &Graph,
+    scope: Scope<'_>,
+    subscription: Subscription,
+    saved: Option<&SavedEvent>,
+) -> String {
+    let Subscription { event, trigger } = subscription;
+    let emitter = node_title(graph, scope, event.node_id);
+    let to = trigger_name(graph, scope, trigger);
+    match graph.shown_event(scope, event, saved) {
+        Some(name) => format!("{emitter}.{name} => {to}"),
+        None => format!("{emitter}.#{} => {to}", event.event),
+    }
+}
+
+/// The event wires with a node whose name `listed` keeps at either end, sorted by their text.
+fn event_wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut wires: Vec<String> = graph
+        .wiring()
+        .subscriptions()
+        .filter(|Subscription { event, trigger }| {
+            [event.node_id, trigger.node_id]
+                .iter()
+                .any(|&end| listed(node_title(graph, scope, end)))
+        })
+        .map(|subscription| event_wire(graph, scope, subscription, None))
+        .collect();
+    wires.sort_unstable();
+    wires
 }
 
 /// Every ghost of `graph`, sorted: the ghost wires and constants, then the ghost subscriptions.
@@ -480,17 +561,11 @@ fn ghosts(graph: &Graph, scope: Scope<'_>) -> Vec<String> {
             }
         })
         .collect();
-    ghosts.extend(wiring.subscriptions().map(|(subscription, ghost)| {
-        let event = ghost.event.as_ref().map_or_else(
-            || format!("#{}", subscription.event.event),
-            |saved| saved.name.clone(),
-        );
-        format!(
-            "{}.{event} => {}",
-            node_title(graph, scope, subscription.event.node_id),
-            trigger_name(graph, scope, subscription.trigger)
-        )
-    }));
+    ghosts.extend(
+        wiring.subscriptions().map(|(subscription, ghost)| {
+            event_wire(graph, scope, subscription, ghost.event.as_ref())
+        }),
+    );
     ghosts.sort_unstable();
     ghosts
 }
@@ -526,7 +601,6 @@ fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use lens::MlModelPaths;
     use scenarium::{GraphId, NodeDecl};
 
     use crate::core::document::internals::DocumentFixture;
@@ -565,7 +639,7 @@ mod tests {
     /// Each status in the report's words, a missing input by the name the declaration gives it.
     #[test]
     fn a_run_reads_in_the_reports_own_words() {
-        let library = RuntimeLibrary::new(&MlModelPaths::default());
+        let library = RuntimeLibrary::stock();
         let func = library.cur().by_name("Brightness / Contrast").unwrap();
         for (status, reported) in [
             (ExecStatus::None, NodeRun::NotRun),
@@ -592,8 +666,9 @@ mod tests {
         }
     }
 
-    /// A subscription's end reads as its node's title on the node's own trigger, and with the id
-    /// on an `Outputs` node's, whose id 1 is an interface event's, and on an id the node lacks.
+    /// A subscription's end reads as its node's title on the node's own trigger, with the event's
+    /// name on an `Outputs` node's, whose id 1 is an interface event's, and with the number on an
+    /// id the node lacks.
     #[test]
     fn a_trigger_reads_as_its_node_or_with_its_id() {
         use scenarium::internals::stub_func;
@@ -625,9 +700,8 @@ mod tests {
         let name = |trigger| trigger_name(graph, scope, trigger);
         assert_eq!(name(TriggerPort::from(sink)), "probe");
         assert_eq!(name(TriggerPort::new(sink, PortId::new(7))), "probe.#7");
-        assert_eq!(
-            name(TriggerPort::new(outputs, PortId::new(1))),
-            "Outputs.#1"
-        );
+        let outer = |id| name(TriggerPort::new(outputs, PortId::new(id)));
+        assert_eq!(outer(1), "Outputs.done");
+        assert_eq!(outer(2), "Outputs.#2");
     }
 }

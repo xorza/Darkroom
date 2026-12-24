@@ -4,19 +4,6 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-# Regenerate the icons with crates/darkroom/scripts/generate-icons.sh.
-[package.metadata.bundle]
-category = "GraphicsDesign"
-icon = [
-    "../darkroom/assets/icons/darkroom.icns",
-    "../darkroom/assets/icons/darkroom-512.png",
-    "../darkroom/assets/icons/darkroom-256.png",
-    "../darkroom/assets/icons/darkroom-128.png",
-]
-identifier = "com.cssodessa.darkroom"
-name = "darkroom"
-short_description = "Node-graph image pipeline editor"
-
 # Its docs would collide with the library's, of the same name.
 [[bin]]
 doc = false

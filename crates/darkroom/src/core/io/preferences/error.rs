@@ -50,6 +50,19 @@ pub(crate) enum PreferencesSetAsideError {
 /// The preferences could not be written. The file on disk is left as it was.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PreferencesSaveError {
+    /// Another editor held the lock past the wait, as a stopped process does.
+    #[error("another editor is writing preferences '{path}'", path = .path.display())]
+    Locked { path: PathBuf },
+    #[error("could not lock preferences '{path}'", path = .path.display())]
+    Lock {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    /// The file as it now lies does not read, as while a person edits it, so there is nothing to
+    /// merge with.
+    #[error("the preferences are not saved")]
+    Reread(#[from] PreferencesLoadError),
     #[error("could not serialize preferences")]
     Serialize(#[from] SerializeError),
     #[error("could not create the configuration directory '{path}'", path = .path.display())]
