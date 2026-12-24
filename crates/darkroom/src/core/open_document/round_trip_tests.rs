@@ -18,6 +18,7 @@ use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
+use crate::core::document::sync_state::LibraryDigest;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
@@ -214,7 +215,7 @@ impl Scene {
             id,
             compound,
             view,
-            library: Some(self.document().graphs.digest(id)),
+            library: Some(LibraryDigest::of(&self.document().graphs, id)),
             locked: false,
         };
         CompoundIntent::Update(Box::new(Update {
@@ -374,7 +375,7 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
             id: CompoundId::from_u128(70),
             compound: new,
             side,
-            library: Some(document.graphs.digest(HELD)),
+            library: Some(LibraryDigest::of(&document.graphs, HELD)),
             type_names: TypeNames::default(),
         })),
         CompoundIntent::Remove { id: UNUSED },
@@ -393,7 +394,7 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
         scene.update(),
         CompoundIntent::Synced {
             id: HELD,
-            library: document.graphs.digest(HELD),
+            library: LibraryDigest::of(&document.graphs, HELD),
         },
         CompoundIntent::SetFollows {
             id: HELD,

@@ -1506,10 +1506,14 @@ fn a_digest_names_the_definition_and_not_its_ids() {
         one.digest(s(1)),
         "a placed compound's change reaches the one that places it"
     );
-    // Over the placed compound's earlier digest it digests as it did, unless it changed itself.
-    let before = |_| one.digest(s(2));
-    assert_eq!(deeper.digest_over(s(1), before), one.digest(s(1)));
-    assert_eq!(renamed.digest_over(s(1), before), renamed.digest(s(1)));
+    // Its own digest moves with its own changes, which compound it places among them, and not with
+    // a change inside that one. One that places none has the one digest.
+    let placing_other = build(s(1), s(3), false, "inner");
+    assert_eq!(placing_other.digest(s(1)), one.digest(s(1)));
+    assert_eq!(deeper.own_digest(s(1)), one.own_digest(s(1)));
+    assert_ne!(renamed.own_digest(s(1)), one.own_digest(s(1)));
+    assert_ne!(placing_other.own_digest(s(1)), one.own_digest(s(1)));
+    assert_eq!(one.own_digest(s(2)), one.digest(s(2)));
 
     // Its events and its trigger are its interface, as its ports are.
     let evented = |events: &[&str], trigger: Option<&str>| {

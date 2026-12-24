@@ -1046,7 +1046,7 @@ impl App {
             .filter(|&&id| {
                 let synced = sides.get(&id).and_then(|side| side.synced);
                 let entry = library.entry(id);
-                synced.map(|synced| synced.library) == entry.map(|entry| entry.digest)
+                synced.map(|synced| synced.library.whole) == entry.map(|entry| entry.digest)
             })
             .count();
         if count > 0 {

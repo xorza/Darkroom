@@ -14,13 +14,13 @@
 use std::collections::BTreeMap;
 
 use scenarium::{
-    Compound, CompoundDigest, CompoundId, Graph, GraphId, InputPort, InputState, Interface,
-    Library, Manifest, RefusedFate, TypeNames,
+    Compound, CompoundId, Graph, GraphId, InputPort, InputState, Interface, Library, Manifest,
+    RefusedFate, TypeNames,
 };
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::{CompoundSide, SideMarks};
-use crate::core::document::sync_state::Synced;
+use crate::core::document::sync_state::{LibraryDigest, Synced};
 use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::step::change::Change;
@@ -71,7 +71,7 @@ pub(crate) enum CompoundIntent {
     /// `library`, as a publish and a follow do.
     Synced {
         id: CompoundId,
-        library: CompoundDigest,
+        library: LibraryDigest,
     },
     SetFollows {
         id: CompoundId,
@@ -99,7 +99,7 @@ pub(crate) struct NewCompound {
     pub(crate) side: CompoundSide,
     /// The digest of the library definition it is a copy of, which its side records as synced once
     /// the document holds it.
-    pub(crate) library: Option<CompoundDigest>,
+    pub(crate) library: Option<LibraryDigest>,
     /// The names its file gave its types, which the set learns
     /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)); none for one made
     /// here.
@@ -318,7 +318,7 @@ fn land(step: UndoStep, document: &mut Document, steps: &mut Vec<UndoStep>) {
 /// The step that records compound `id` as it stands in `document`, which holds it, as a copy of the
 /// library's definition of digest `library`. The local half is read off the document, as an instance
 /// inside may place a compound the document holds in a form of its own.
-fn synced(document: &Document, id: CompoundId, library: CompoundDigest) -> UndoStep {
+fn synced(document: &Document, id: CompoundId, library: LibraryDigest) -> UndoStep {
     let local = document.graphs.digest(id);
     mark(document, id, |marks| {
         marks.synced = Some(Synced { library, local });

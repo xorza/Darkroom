@@ -39,7 +39,7 @@ use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
-use crate::core::document::sync_state::SyncState;
+use crate::core::document::sync_state::{LibraryDigest, SyncState};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -333,7 +333,7 @@ impl PaneHeader {
                         // read changed in both at the library's next change.
                         CompoundIntent::Synced {
                             id: compound,
-                            library: entry.digest,
+                            library: LibraryDigest::of(&shared.document(entry).graphs, compound),
                         }
                     });
                 }
@@ -635,7 +635,7 @@ mod tests {
 
     use crate::core::document::Document;
     use crate::core::document::internals::{DocumentFixture, insert_compound};
-    use crate::core::document::sync_state::Synced;
+    use crate::core::document::sync_state::{LibraryDigest, Synced};
     use crate::gui::pane::graph_ui::pane_header::{Crumb, CrumbTarget, for_each_crumb};
     use crate::gui::theme::Theme;
 
@@ -952,6 +952,7 @@ mod tests {
         // Level by equality alone, as a pasted copy is, it starts to follow from the library's
         // definition of now, so the library's next change is an update to it.
         let digest = document.graphs.digest(compound);
+        let library = LibraryDigest::of(&document.graphs, compound);
         let sides = &mut h.session.open.document_mut().sides;
         sides.get_mut(&compound).unwrap().synced = None;
         press(&mut h, "follow");
@@ -960,7 +961,7 @@ mod tests {
         assert_eq!(
             side.synced,
             Some(Synced {
-                library: digest,
+                library,
                 local: digest,
             })
         );

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use common::{TempDir, fs};
 use scenarium::{
-    Binding, Compound, CompoundDigest, CompoundId, ConstValue, DataType, FileKindId, FileMode,
-    Func, FuncId, GhostBinding, GhostSource, GraphId, InputDecl, InputPort, InputState, Interface,
+    Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, Func, FuncId,
+    GhostBinding, GhostSource, GraphId, GraphSet, InputDecl, InputPort, InputState, Interface,
     Library, Manifest, Node, NodeId, Numbered, PlacementRejection, PortId, Ports, SavedPort,
     internals,
 };
@@ -12,7 +12,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::document::sync_state::{SyncState, Synced};
+use crate::core::document::sync_state::{LibraryDigest, SyncState, Synced};
 use crate::core::edit::bring_in::{Carried, Entered};
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::document_queue::DocumentQueue;
@@ -104,16 +104,17 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     assert_eq!(carried.len(), 1);
     assert_eq!(
         carried[0].library,
-        Some(files[0].1.graphs.digest(id)),
+        Some(LibraryDigest::of(&files[0].1.graphs, id)),
         "a place remembers the digest it copied"
     );
 }
 
-/// A last share of two equal definitions.
-const fn level(digest: CompoundDigest) -> Synced {
+/// A last share of compound `id` as `graphs` holds it, both sides equal.
+fn level(graphs: &GraphSet, id: CompoundId) -> Synced {
+    let library = LibraryDigest::of(graphs, id);
     Synced {
-        library: digest,
-        local: digest,
+        library,
+        local: library.whole,
     }
 }
 
@@ -165,13 +166,13 @@ fn an_update_takes_the_librarys_definition() {
         .graphs
         .main_mut()
         .set_input_binding(port, Binding::Const(ConstValue::Int(5)));
-    let synced = fixture.document.graphs.digest(id);
-    fixture.document.sides.get_mut(&id).unwrap().synced = Some(level(synced));
+    let synced = level(&fixture.document.graphs, id);
+    fixture.document.sides.get_mut(&id).unwrap().synced = Some(synced);
     let DocumentFixture { document, library } = fixture;
     let before = document.clone();
     let mut open = OpenDocument::over(document);
     let local_state = SyncState::of(
-        Some(level(synced)),
+        Some(synced),
         open.document().graphs.digest(id),
         entry.digest,
     );
@@ -199,7 +200,10 @@ fn an_update_takes_the_librarys_definition() {
         }),
         "the update keeps what you set on the port it removed, under the port's name"
     );
-    assert_eq!(updated.sides[&id].synced, Some(level(entry.digest)));
+    assert_eq!(
+        updated.sides[&id].synced,
+        Some(level(&shared.document(&entry).graphs, id))
+    );
     updated.validate().unwrap();
     let _ = open.undo();
     assert_eq!(open.document(), &before, "one entry takes the update back");
@@ -331,9 +335,9 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     let mut fixture = DocumentFixture::default();
     for id in [followed, still, mine] {
         insert_compound(&mut fixture.document, id, original.clone());
-        let synced = fixture.document.graphs.digest(id);
+        let synced = level(&fixture.document.graphs, id);
         let side = fixture.document.sides.get_mut(&id).unwrap();
-        side.synced = Some(level(synced));
+        side.synced = Some(synced);
         side.follows = id != still;
     }
     // `mine` changed here since it last synced, so it is not the library's to update.
@@ -678,7 +682,7 @@ fn an_update_past_a_bound_is_refused_whole() {
     let _ = fixture.add_instance(ids[0]);
     let before = fixture.document.clone();
     let mut open = OpenDocument::over(fixture.document);
-    let digest = before.graphs.digest(ids[7]);
+    let digest = LibraryDigest::of(&before.graphs, ids[7]);
     let update = {
         let mut compound = Compound::new("level 8, moved", Interface::default());
         compound.graph.add(Node::instance(ids[8]));
@@ -707,7 +711,7 @@ fn an_update_past_a_bound_is_refused_whole() {
     );
 }
 
-fn carry(id: CompoundId, compound: Compound, library: CompoundDigest) -> Carried {
+fn carry(id: CompoundId, compound: Compound, library: LibraryDigest) -> Carried {
     Carried {
         id,
         view: GraphView::new(&compound.graph),
@@ -896,7 +900,8 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
 /// overwritten, and the publish writes the author's; one that did not is no answer, so nothing is
 /// written, nor where the file came to hold Inner at all. An Inner changed here alone overwrites
 /// nothing, and an Outer changed on both sides is named before it. Where the library's Outer places
-/// Inner too, its digest moves with Inner's, and it is named only once it changed itself.
+/// Inner too, its digest moves with Inner's, and it is named only once it changed itself, whether or
+/// not the author updated Inner alone since.
 #[test]
 fn a_publish_asks_about_each_nested_compound_it_overwrites() {
     let dir = TempDir::new("darkroom-library-publish-nested");
@@ -980,6 +985,15 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
     assert_eq!(overwritten(&document, &moved), ["Inner 2"]);
     let both = write(&renamed(&nesting, "Outer 2"), Some(&newer));
     assert_eq!(overwritten(&document, &both), ["Outer 2", "Inner 2"]);
+
+    let update = moved.update(moved.entry(inner).unwrap());
+    CompoundIntent::Update(Box::new(update))
+        .commit(&mut document, &library, &mut Vec::new())
+        .unwrap();
+    assert_eq!(standing(&document, inner, &moved), SyncState::InSync);
+    assert_eq!(standing(&document, outer, &moved), SyncState::ChangedInBoth);
+    assert!(overwritten(&document, &moved).is_empty());
+    assert_eq!(overwritten(&document, &both), ["Outer 2"]);
 }
 
 /// The digest a publish answers for each compound it wrote is the one the next scan reads, so the
@@ -1034,18 +1048,26 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         assert_eq!(
             digests,
             [outer, inner]
-                .map(|id| (id, written.graphs.digest(id)))
+                .map(|id| (id, LibraryDigest::of(&written.graphs, id)))
                 .into(),
             "{name}"
         );
         for (id, library) in digests {
-            assert_eq!(written.sides[&id].synced, Some(level(library)), "{name}");
+            assert_eq!(
+                written.sides[&id].synced,
+                Some(level(&written.graphs, id)),
+                "{name}"
+            );
             assert_eq!(written.sides[&id].shared, id == outer);
             let mut marked = document.clone();
             CompoundIntent::Synced { id, library }
                 .commit(&mut marked, &Library::default(), &mut Vec::new())
                 .unwrap();
-            let state = SyncState::of(marked.sides[&id].synced, marked.graphs.digest(id), library);
+            let state = SyncState::of(
+                marked.sides[&id].synced,
+                marked.graphs.digest(id),
+                library.whole,
+            );
             assert_eq!(state, SyncState::InSync);
         }
         fs::remove_file(&path).unwrap();

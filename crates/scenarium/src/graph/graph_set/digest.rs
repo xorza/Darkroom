@@ -11,6 +11,10 @@
 //! - **A digest leaves saved declarations out**: what a ghost node declared and the saved port
 //!   a ghost holds are a library's words, not the author's, so two copies of a definition saved
 //!   against two versions of a library stay equal.
+//! - **An own digest names each compound placed by its id** ([`GraphSet::own_digest`]), so it stays
+//!   as it is when one of those changes and moves when an instance comes to place another. It
+//!   compares versions of one definition in one file, where ids hold. Refused: leaving what an
+//!   instance places out, which hides that it places another compound.
 
 use hashbrown::HashMap;
 
@@ -50,22 +54,13 @@ impl GraphSet {
         known[&id]
     }
 
-    /// The digest compound `id`'s definition has over the digests `placed` gives the compounds it
-    /// places, so a digest taken before one of those changed tells whether the definition itself
-    /// did.
+    /// The digest of compound `id`'s definition apart from those of the compounds it places; see
+    /// the module.
     ///
     /// # Panics
     /// If this set holds no compound `id`.
-    pub fn digest_over(
-        &self,
-        id: CompoundId,
-        placed: impl Fn(CompoundId) -> CompoundDigest,
-    ) -> CompoundDigest {
-        let known = self
-            .placed_compounds(id)
-            .map(|inner| (inner, placed(inner)))
-            .collect();
-        self.digest_of(id, &known)
+    pub fn own_digest(&self, id: CompoundId) -> CompoundDigest {
+        self.digest_of(id, &HashMap::new())
     }
 
     fn digest_of(
@@ -111,7 +106,8 @@ impl GraphSet {
 }
 
 /// `node`'s encoding, an instance's compound by its digest where `known` holds it, else by its id:
-/// a compound the set lacks, or one on the walk's path, which only an unbroken loop holds.
+/// any for an own digest, and for a whole one a compound the set lacks, or one on the walk's path,
+/// which only an unbroken loop holds.
 fn encode_node(node: &Node, known: &HashMap<CompoundId, CompoundDigest>) -> Vec<u8> {
     match node.kind {
         NodeKind::Instance {

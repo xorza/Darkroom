@@ -31,7 +31,7 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::load_report::LoadReport;
-use crate::core::document::sync_state::{SyncState, Synced};
+use crate::core::document::sync_state::{LibraryDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Loaded, Replace, SaveReport};
@@ -49,7 +49,7 @@ pub(crate) struct Publish<'a> {
 #[derive(Debug)]
 pub(crate) struct Published {
     /// Each compound written, `id` and what it places, with the digest the next scan reads for it.
-    pub(crate) digests: BTreeMap<CompoundId, CompoundDigest>,
+    pub(crate) digests: BTreeMap<CompoundId, LibraryDigest>,
     pub(crate) report: SaveReport,
 }
 
@@ -81,8 +81,8 @@ impl From<DocumentSaveError> for PublishError {
 }
 
 /// The names in `scanned`, a library file as the scan read it, of the compounds whose changes there
-/// a publish of `document`'s compound `id` overwrites: `id` first, then those it places. One whose
-/// digest moved by a compound it places alone is not named, as that one is.
+/// a publish of `document`'s compound `id` overwrites: `id` first, then those it places. One
+/// that moved there only by a compound it places is not named.
 pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Document) -> Vec<String> {
     let mut placed = document.graphs.placed_first(id);
     placed.reverse();
@@ -96,25 +96,11 @@ pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Documen
                 SyncState::InSync | SyncState::ChangedHere => return None,
                 SyncState::UpdateAvailable | SyncState::ChangedInBoth => {}
             }
-            let itself = synced.is_none_or(|synced| {
-                let before = scanned
-                    .graphs
-                    .digest_over(placed, |inner| last_shared(document, inner, scanned));
-                before != synced.library
-            });
+            let itself =
+                synced.is_none_or(|synced| scanned.graphs.own_digest(placed) != synced.library.own);
             itself.then(|| name.clone())
         })
         .collect()
-}
-
-/// The library's digest of compound `id`, which `scanned` holds, at `document`'s last share of it,
-/// or its digest there now when `document` never shared it.
-fn last_shared(document: &Document, id: CompoundId, scanned: &Document) -> CompoundDigest {
-    document
-        .sides
-        .get(&id)
-        .and_then(|side| side.synced)
-        .map_or_else(|| scanned.graphs.digest(id), |synced| synced.library)
 }
 
 /// Reads the library file again, merges in the compound and each one it places, and writes the
@@ -146,11 +132,11 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
 
     let mut next = file.clone();
     document::read_back(&mut next, path)?;
-    let digests: BTreeMap<CompoundId, CompoundDigest> = document
+    let digests: BTreeMap<CompoundId, LibraryDigest> = document
         .graphs
         .placed_first(id)
         .into_iter()
-        .map(|placed| (placed, next.graphs.digest(placed)))
+        .map(|placed| (placed, LibraryDigest::of(&next.graphs, placed)))
         .collect();
     for (&placed, &library) in &digests {
         let local = file.graphs.digest(placed);

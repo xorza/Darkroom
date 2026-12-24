@@ -865,19 +865,30 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
 fn the_sample_project_opens_clean() {
     use lens::MlModelPaths;
 
+    use crate::core::document::sync_state::{LibraryDigest, Synced};
     use crate::core::runtime_library::RuntimeLibrary;
+    use crate::core::shared_library;
 
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
     let library = RuntimeLibrary::new(&MlModelPaths::default());
     let Loaded { open, report } = OpenDocument::load(sample.clone(), library.cur()).unwrap();
     assert!(report.is_empty(), "{report:?}");
-    // Each compound it last shared with a library it holds as it shared it: a change to what a
-    // digest reads is saved into the sample with it.
+    // Each compound it last shared with the library beside it both hold as they shared it: a change
+    // to what a digest reads is saved into the sample with it.
+    let shared = shared_library::scan(&sample.parent().unwrap().join("library"));
+    let mut shares = 0;
     for (&id, side) in &open.document.sides {
         if let Some(synced) = side.synced {
-            assert_eq!(open.document.graphs.digest(id), synced.local, "{id:?}");
+            let theirs = shared.document(shared.entry(id).unwrap());
+            let held = Synced {
+                library: LibraryDigest::of(&theirs.graphs, id),
+                local: open.document.graphs.digest(id),
+            };
+            assert_eq!(synced, held, "{id:?}");
+            shares += 1;
         }
     }
+    assert_eq!(shares, 1);
     let mut paths = Vec::new();
     open.document
         .for_each_path(|_, path| paths.push(PathBuf::from(path)));

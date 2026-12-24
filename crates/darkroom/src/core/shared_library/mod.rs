@@ -40,7 +40,7 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::SyncState;
+use crate::core::document::sync_state::{LibraryDigest, SyncState};
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
@@ -266,7 +266,7 @@ impl SharedLibrary {
                     id,
                     compound,
                     view,
-                    library: Some(document.graphs.digest(id)),
+                    library: Some(LibraryDigest::of(&document.graphs, id)),
                     locked: side.is_some_and(|side| side.locked),
                 }
             })

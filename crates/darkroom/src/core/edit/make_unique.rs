@@ -90,7 +90,7 @@ mod tests {
 
     use crate::core::document::compound_side::{ReadOnly, SideMarks};
     use crate::core::document::internals::{DocumentFixture, insert_compound};
-    use crate::core::document::sync_state::Synced;
+    use crate::core::document::sync_state::{LibraryDigest, Synced};
     use crate::core::edit::document_queue::DocumentQueue;
     use crate::core::edit::error::{EditRefusal, IntentError};
     use crate::core::edit::graph_intent::GraphIntent;
@@ -161,7 +161,7 @@ mod tests {
             let marks = SideMarks {
                 shared: true,
                 synced: Some(Synced {
-                    library: digest,
+                    library: LibraryDigest::of(&fixture.document.graphs, id),
                     local: digest,
                 }),
                 follows: true,

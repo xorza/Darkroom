@@ -900,7 +900,10 @@
                 through: None,
                 shared: false,
                 synced: Some((
-                    library: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                    library: (
+                        whole: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        own: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                    ),
                     local: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
                 )),
                 follows: true,

@@ -27,7 +27,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::SyncState;
+use crate::core::document::sync_state::{LibraryDigest, SyncState};
 use crate::core::edit::compound_intent::NewCompound;
 
 /// A definition from another file, under the id that file held it under, with its view.
@@ -37,7 +37,7 @@ pub(crate) struct Carried {
     pub(crate) compound: Compound,
     pub(crate) view: GraphView,
     /// The digest of the library definition it is; `None` for one from a clip.
-    pub(crate) library: Option<CompoundDigest>,
+    pub(crate) library: Option<LibraryDigest>,
     pub(crate) locked: bool,
 }
 
@@ -171,7 +171,7 @@ fn is_held(document: &Document, entering: &Carried, entered: CompoundDigest) -> 
     held == entered
         || entering.library.is_some_and(|library| {
             let synced = document.sides[&entering.id].synced;
-            SyncState::of(synced, held, library) == SyncState::InSync
+            SyncState::of(synced, held, library.whole) == SyncState::InSync
         })
 }
 
