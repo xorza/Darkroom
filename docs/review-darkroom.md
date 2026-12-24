@@ -417,16 +417,6 @@ the tests green. Batches run in order; "after" names a real dependency. An item 
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
 
-## Batch 8: the shared library
-
-Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_in.rs,compound_intent/}`,
-`app/mod.rs`, `graph_ui/pane_header/`, `sample/sample.darkroom`. After 1.8 and 7.1.
-
-- [ ] **8.10 [unsettled]** `resources/mod.rs` `unpack_entry`: on Windows a scan that stages a bad entry below
-  the watched folder may ask for the next scan, without end. First a test on the Windows lane: does a
-  `WatchDepth::Folder` watch hear a file made in a subfolder? If so, a scan does not stage again an entry
-  refused under the same file stamp. The test is `a_refused_entry_does_not_scan_the_folder_for_ever`.
-
 ## Batch 10: node cards, previews and the viewer
 
 Files: `gui/format/`, `graph_ui/node_ui/`, `gui/graph_ctx/`, `gui/pane/{inspector.rs,image_viewer/}`,
@@ -635,3 +625,6 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **9.6** `CompiledGraph::is_empty` stays inside `scenarium`: with `has_live_preview` first, nothing asks it.
 - **9.7** the drain, and a command to a dead worker, resume the worker's own panic, so the message is the
   node's.
+- **8.10** The Windows lane said yes: a file made in a subfolder is heard as a write of the subfolder.
+  The watch drops a folder's own write for every caller, where the target kept the refusals of a scan:
+  the scan's was one hearer of a difference between systems.

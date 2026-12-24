@@ -11,6 +11,9 @@
 //!   which misses a mount and may be large or not readable.
 //! - **Events that change content alone.** notify's default also hears each open, so a reader of
 //!   the folder would hear itself. Refused: a filter at each caller, which each must get right.
+//! - **A folder's own time is not content.** Windows reports a folder below the watched one as
+//!   written when an entry in it is made or removed, which a [`WatchDepth::Folder`] watch hears on
+//!   no other system, and a [`WatchDepth::Tree`] one hears as the entry's own event.
 
 use std::convert::Infallible;
 use std::fmt::{self, Debug, Formatter};
@@ -20,7 +23,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
-use notify::{Config, EventHandler, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use notify::{
+    Config, Event, EventHandler, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode,
+    Watcher,
+};
 
 use crate::error_chain::ErrorChain;
 use crate::fs::file_identity::FileId;
@@ -184,8 +191,12 @@ impl Keeper {
         let handler = {
             let (folder, broken) = (self.folder.clone(), Arc::clone(&broken));
             let on_change = Arc::clone(&self.on_change);
-            move |event: notify::Result<notify::Event>| match event {
-                Ok(_) => on_change(),
+            move |event: notify::Result<Event>| match event {
+                Ok(event) => {
+                    if !is_folder_time(&event) {
+                        on_change();
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(
                         folder = %folder.display(),
@@ -246,6 +257,14 @@ impl Keeper {
     }
 }
 
+/// Whether `event` says that a folder was written, as Windows does when an entry in it is made or
+/// removed: a write it does not tell from any other modification.
+fn is_folder_time(event: &Event) -> bool {
+    event.kind == EventKind::Modify(ModifyKind::Any)
+        && !event.paths.is_empty()
+        && event.paths.iter().all(|path| path.is_dir())
+}
+
 /// The system's watcher of `folder`, which hands `handler` the events [`CONTENT`] names.
 fn watcher(
     folder: &Path,
@@ -270,14 +289,14 @@ mod tests {
     use std::sync::mpsc::{self, Receiver};
     use std::time::Duration;
 
-    use notify::EventKind;
     use notify::event::{
         AccessKind, AccessMode, CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind,
         RenameMode,
     };
+    use notify::{Event, EventKind};
 
     use crate::TempDir;
-    use crate::fs::folder_watch::{CONTENT, FolderWatch, WatchDepth, watcher};
+    use crate::fs::folder_watch::{CONTENT, FolderWatch, WatchDepth, is_folder_time, watcher};
 
     /// The bound is for a hang alone.
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -306,6 +325,29 @@ mod tests {
             ),
         ] {
             assert_eq!(CONTENT.matches(&kind), heard, "{kind:?}");
+        }
+    }
+
+    /// A write of a folder is an entry of it made or removed; one of a file, and events the system
+    /// lost, are content, and so is a folder made.
+    #[test]
+    fn a_folder_written_is_its_time_alone() {
+        let dir = TempDir::new("common-folder-watch-time");
+        let (folder, file) = (dir.join("folder"), dir.join("file"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&file, b"x").unwrap();
+        let modified = EventKind::Modify(ModifyKind::Any);
+        for (kind, paths, time_alone) in [
+            (modified, vec![&folder], true),
+            (modified, vec![&file], false),
+            (modified, vec![&folder, &file], false),
+            (modified, vec![], false),
+            (EventKind::Create(CreateKind::Folder), vec![&folder], false),
+            (EventKind::Remove(RemoveKind::Folder), vec![&folder], false),
+        ] {
+            let mut event = Event::new(kind);
+            event.paths = paths.into_iter().cloned().collect();
+            assert_eq!(is_folder_time(&event), time_alone, "{event:?}");
         }
     }
 
