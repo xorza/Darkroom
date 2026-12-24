@@ -58,6 +58,7 @@ pub(crate) mod route;
 pub(crate) mod sync_state;
 pub(crate) mod tab_ref;
 pub(crate) mod tie;
+pub(crate) mod touched;
 pub(crate) mod view_target;
 pub(crate) mod viewport;
 pub(crate) mod wire_key;
@@ -84,8 +85,8 @@ use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::load_report::{DocumentRepair, ForeignPath, LoadReport};
 use crate::core::document::tab_ref::{TabHome, TabRef};
+use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::edit_facts::Touched;
 use crate::core::edit::free_name::free_name;
 use crate::core::preview_sink;
 

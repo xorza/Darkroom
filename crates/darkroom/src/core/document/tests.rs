@@ -631,7 +631,7 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
 /// no tab shows; an edit of no one graph brings nothing.
 #[test]
 fn an_undo_brings_its_graph_forward_or_names_it() {
-    use crate::core::edit::edit_facts::Touched;
+    use crate::core::document::touched::Touched;
 
     let mut fixture = DocumentFixture::default();
     let [shown, hidden] = [1, 2].map(CompoundId::from_u128);
