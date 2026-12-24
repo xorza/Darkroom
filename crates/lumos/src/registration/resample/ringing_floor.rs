@@ -4,9 +4,8 @@ use glam::USizeVec2;
 use simd::{F32_LANES, F32x8, Isa, Mask8};
 
 use crate::registration::resample::flagged_sources::Validity;
-use crate::registration::resample::source_image::SourcePlane;
 use crate::registration::resample::source_pos::SourceAt;
-use crate::registration::resample::tap_window::{Clip, RowLanes};
+use crate::registration::resample::tap_window::{Clip, RowLanes, SourcePlane};
 use crate::registration::resample::warp_kernel::WarpKernel;
 
 /// The source pixels whose least value holds a sample from below: the 4 × 4 around its position,

@@ -6,7 +6,7 @@
 //! its own solve.
 
 pub(crate) mod dlt;
-mod moments;
+pub(super) mod moments;
 
 use glam::DVec2;
 

@@ -1,9 +1,8 @@
-use common::Buffer2;
 use glam::DVec2;
 
 use crate::image::flags::pixel_flags::Reach;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosOrder};
-use crate::registration::resample::source_pos::{AxisPos, SourcePos};
+use crate::registration::resample::source_pos::AxisPos;
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 use crate::registration::resample::warp_kernel::{Filter, TapAxis, TapRange, WarpKernel};
@@ -242,30 +241,6 @@ fn bicubic_kernel_hand_values() {
     }
     let fall = bicubic_kernel(1.0 - 1e-4) - bicubic_kernel(1.0 + 1e-4);
     assert!((fall - 1e-4).abs() < 1e-6, "{fall}");
-}
-
-/// The nearest pixel, a half rounding up: on `[[10, 20], [30, 40]]`, (0.4, 0.4) is pixel (0, 0),
-/// (1.4, 0.4) is (1, 0), (0.4, 1.4) is (0, 1), and (0.5, 0) rounds up to (1, 0). In the rim past
-/// the last centre it holds to the edge pixel: (1.45, −0.45) is (1, 0).
-#[test]
-fn nearest_rounds_a_half_up() {
-    let input = Buffer2::new((2, 2), vec![10.0, 20.0, 30.0, 40.0]);
-    let size = USize2::new(2, 2);
-    for (x, y, expected) in [
-        (0.4, 0.4, 10.0),
-        (1.4, 0.4, 20.0),
-        (0.4, 1.4, 30.0),
-        (1.4, 1.4, 40.0),
-        (0.5, 0.0, 20.0),
-        (1.45, -0.45, 20.0),
-    ] {
-        let pos = SourcePos::within(DVec2::new(x, y), size).unwrap();
-        assert_eq!(
-            input.pixels()[pos.nearest_idx(size)],
-            expected,
-            "({x}, {y})"
-        );
-    }
 }
 
 #[derive(Debug)]

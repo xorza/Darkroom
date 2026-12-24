@@ -7,6 +7,7 @@ const STEP_50: Grid = Grid {
 };
 use crate::registration::estimate::Pairs;
 use crate::registration::transform::TransformType;
+use common::Rng;
 use common::USize2;
 use std::f64::consts::PI;
 
@@ -163,4 +164,67 @@ fn each_linear_part_and_its_correction_fit_together() {
         off > 1.0,
         "the affine map alone lands {off} px from the truth"
     );
+}
+
+/// On pairs no model fits, at uneven weights, a similarity and its correction are at the least of
+/// the weighted χ²: moving either of its two coefficients by 1e-4 and refitting the constant and
+/// the terms raises it, all four ways. So is a rotation's angle, moved by 1e-4 either way.
+#[test]
+fn a_noisy_conformal_fit_is_at_the_least_chi_squared() {
+    let field = RadialField {
+        transform: Transform::similarity(DVec2::new(-5.0, 9.0), -0.3, 1.02),
+        ..barrel()
+    };
+    let RadialPairs {
+        reference,
+        mut target,
+    } = field.pairs(STEP_50);
+    let mut rng = Rng::seeded(17);
+    for t in &mut target {
+        *t += DVec2::new(rng.standard_normal(), rng.standard_normal());
+    }
+    let weights: Vec<f64> = (0..reference.len()).map(|i| 1.0 + (i % 4) as f64).collect();
+    let pairs = SipPairs {
+        reference: &reference,
+        target: &target,
+        weights: &weights,
+    };
+    let system = SipSystem::new(
+        pairs,
+        SipModel {
+            order: SipOrder::Three,
+            origin: field.centre,
+        },
+    );
+    let chi2 = |fit: &SipFit| -> f64 {
+        reference
+            .iter()
+            .zip(&target)
+            .zip(&weights)
+            .map(|((&r, &t), &w)| w * fit.transform.apply(fit.sip.correct(r)).distance_squared(t))
+            .sum()
+    };
+    let held = |a: f64, b: f64| {
+        let linear = DMat2::from_cols_array(&[a, b, -b, a]);
+        chi2(&system.fit_fixed(LinearModel::Similarity, linear).unwrap())
+    };
+
+    let fit = system.fit_conformal(Scale::Fitted).unwrap();
+    let origin = fit.transform.apply(DVec2::ZERO);
+    let column = fit.transform.apply(DVec2::X) - origin;
+    let least = chi2(&fit);
+    assert!((held(column.x, column.y) / least - 1.0).abs() < 1e-9);
+    for (da, db) in [(1e-4, 0.0), (-1e-4, 0.0), (0.0, 1e-4), (0.0, -1e-4)] {
+        assert!(held(column.x + da, column.y + db) > least, "({da}, {db})");
+    }
+
+    let fit = system.fit_conformal(Scale::Unit).unwrap();
+    let origin = fit.transform.apply(DVec2::ZERO);
+    let column = fit.transform.apply(DVec2::X) - origin;
+    let angle = column.y.libm_atan2(column.x);
+    let least = chi2(&fit);
+    for step in [1e-4, -1e-4] {
+        let (sin, cos) = (angle + step).libm_sin_cos();
+        assert!(held(cos, sin) > least, "{step}");
+    }
 }

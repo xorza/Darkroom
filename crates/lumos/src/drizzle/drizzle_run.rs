@@ -51,7 +51,6 @@ use crate::ingest::parked_image::ParkedImage;
 use crate::io::decoder::Decoder;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 use crate::progress::stacking_progress::StackingStage;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::stack_product::StackProduct;
@@ -271,7 +270,7 @@ impl DrizzleRun<'_> {
                 transform: &frame.warp,
                 params: *warp,
             };
-            result.warp_into(&SourceImage::of(&image), job, &scratch);
+            result.warp_into(&image, job, &scratch);
             drop(image);
             let stored = tier.store(result, admitted, SetKind::Registered)?;
             registered.push(stored.frame);

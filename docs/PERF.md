@@ -94,6 +94,13 @@ Final, tip `94dbf4eee` against master, time ratio min / median / max per group:
   `crates/simd/AGENTS.md`. Spiked: Apple laptop in cache 0.816 of base, below master; full frame 0.953.
 - **lumos's kernels.** Profiled on x86 (convolution, median filter, threshold mask): inlined into
   their loops, no call left out of line, at parity with master on both hosts. No idea left.
+- **An early return of the ringing floor**, `value` as soon as one of its eight lanes lies below it, in
+  place of their scalar minimum: three ABBA rounds of `integration/warp/lanczos3` on the Apple laptop,
+  mono 1.037 of the time, RGB and flagged mono 1.017. **Rejected.**
+- **A similarity under SIP in closed form**, the constant and the terms partialled out once as for a
+  rotation, in place of one coupled solve twice as tall and twice as wide. **Kept.** Apple laptop,
+  two AB rounds: `registration/final_fit/similarity_sip` 7.08 → 3.89 ms, `integration/register/pair`
+  34.9 → 31.4 ms, both over the fixtures drawn anew that day.
 
 ## Baselines, 2026-12-24
 

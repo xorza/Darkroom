@@ -14,8 +14,8 @@ use crate::registration::resample::flagged_sources::{FlagScratch, FlaggedSources
 use crate::registration::resample::frame_sampler::{
     FilterSampling, FrameSampler, RowOutput, SampleMethod, SampleRow,
 };
-use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
+use crate::registration::resample::tap_window::SourcePlane;
 use crate::registration::resample::warp_config::{InterpolationMethod, Ringing, WarpConfig};
 use crate::registration::resample::warp_kernel::internals::bicubic_kernel;
 use crate::registration::resample::warp_kernel::{Filter, WarpKernel};
@@ -475,10 +475,9 @@ fn every_pixel_follows_the_rules() {
                     planes[0].pixels().to_vec(),
                 ],
             );
-            let source = SourceImage::of(&rgb);
             let mut scratch = FlagScratch::default();
             let sources = flagged.then(|| scratch.prepare(&flags, method.window_reach()));
-            let sampler = FrameSampler::new(method, &source, sources.as_ref());
+            let sampler = FrameSampler::new(method, &rgb, sources.as_ref());
             let oracle = Oracle {
                 planes: sampler.sources.iter().copied().collect(),
                 validity: sources.as_ref().and_then(FlaggedSources::validity),
@@ -552,10 +551,9 @@ fn every_tier_samples_to_portables_bits() {
     let poss = poss(size);
     for Case { method, .. } in methods() {
         for flagged in [false, true] {
-            let source = SourceImage::of(&rgb);
             let mut scratch = FlagScratch::default();
             let sources = flagged.then(|| scratch.prepare(&flags, method.window_reach()));
-            let sampler = FrameSampler::new(method, &source, sources.as_ref());
+            let sampler = FrameSampler::new(method, &rgb, sources.as_ref());
             let reference = sample(IsaTier::portable(), &sampler, &poss);
             for tier in IsaTier::supported() {
                 let sampled = sample(tier, &sampler, &poss);
@@ -589,12 +587,11 @@ fn lanczos3_sample(image: &LinearImage, pos: DVec2, ringing: Ringing) -> Sampled
         kernel: WarpKernel::new(Filter::Lanczos(LanczosOrder::Three), 1.0),
         ringing,
     });
-    let source = SourceImage::of(image);
     let mut scratch = FlagScratch::default();
     let sources = image
         .flags()
         .map(|flags| scratch.prepare(flags, method.window_reach()));
-    let sampler = FrameSampler::new(method, &source, sources.as_ref());
+    let sampler = FrameSampler::new(method, image, sources.as_ref());
     let poss = [SourcePos::within(pos, image.desc().size())];
     sample(IsaTier::portable(), &sampler, &poss)
 }
@@ -799,8 +796,7 @@ fn coverage_and_confidence_vanish_together() {
                 output: size,
             }),
         );
-        let source = SourceImage::of(&rgb);
-        let sampler = FrameSampler::new(sample_method, &source, None);
+        let sampler = FrameSampler::new(sample_method, &rgb, None);
         let sampled = sample(IsaTier::portable(), &sampler, &poss);
         for (&coverage, &confidence) in sampled.coverage.iter().zip(&sampled.confidence) {
             assert_eq!(
@@ -859,8 +855,7 @@ fn a_halved_nyquist_grating_does_not_alias() {
         kernel: WarpKernel::new(Filter::Lanczos(LanczosOrder::Three), 1.0),
         ringing: Ringing::default(),
     });
-    let source = SourceImage::of(&image);
-    let sampler = FrameSampler::new(unstretched, &source, None);
+    let sampler = FrameSampler::new(unstretched, &image, None);
     let poss = [SourcePos::within(DVec2::new(20.0, 20.0), size)];
     let aliased = sample(IsaTier::portable(), &sampler, &poss).channels[0][0];
     assert!((aliased - 2.0).abs() < 1e-5, "{aliased}");
@@ -897,8 +892,7 @@ fn filters_reproduce_their_polynomials() {
         })
     };
     let at = |method, image: &LinearImage, p: DVec2| {
-        let source = SourceImage::of(image);
-        let sampler = FrameSampler::new(method, &source, None);
+        let sampler = FrameSampler::new(method, image, None);
         sample(IsaTier::portable(), &sampler, &[SourcePos::within(p, size)]).channels[0][0]
     };
     let (plane_image, quadratic_image) = (image(&plane), image(&quadratic));
@@ -956,8 +950,7 @@ fn filters_reproduce_their_polynomials() {
                 output: size,
             }),
         );
-        let source = SourceImage::of(&constant);
-        let sampler = FrameSampler::new(sample_method, &source, None);
+        let sampler = FrameSampler::new(sample_method, &constant, None);
         let sampled = sample(IsaTier::portable(), &sampler, &poss(size));
         for (&value, &coverage) in sampled.channels[0].iter().zip(&sampled.coverage) {
             if coverage > 0.0 {

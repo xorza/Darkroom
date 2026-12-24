@@ -46,7 +46,7 @@ impl MaskScratch {
     /// `workers`, the mask with them.
     pub(crate) const fn heap_bytes(sizes: WarpSizes, channels: usize, workers: usize) -> usize {
         let frame = sizes.output;
-        BlotScratch::heap_bytes(sizes, workers)
+        BlotScratch::heap_bytes(sizes.source, workers)
             + workers * BlotRows::heap_bytes(BLOCK_ROWS + 2, frame.width, channels)
             + BIT_PLANES * BitBuffer2::heap_bytes(frame)
     }
@@ -89,7 +89,7 @@ impl OutlierMask {
                 let mut stack_rows = scratch.rows.acquire();
                 let start = block * BLOCK_ROWS;
                 let read = start.saturating_sub(1)..(start + rows.len() + 1).min(size.height);
-                sampler.read(read, stack.channel_count(), &mut stack_rows);
+                sampler.read(read, &mut stack_rows);
                 for (y, ((hits, suspects), bounds)) in (start..).zip(rows) {
                     for (x, verdict) in test.row(y, &stack_rows).enumerate() {
                         let bit = 1 << (x % u64::BITS as usize);

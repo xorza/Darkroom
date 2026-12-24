@@ -71,16 +71,6 @@ pub(crate) struct FinalFit {
     pub(crate) excess_variance: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FinalFitFailure {
-    /// Fewer pairs passed the gate than the transform needs.
-    TooFewPairs { found: usize, required: usize },
-    /// Fewer pairs passed the gate than the SIP correction needs.
-    TooFewSipPairs { found: usize, required: usize },
-    /// The pairs do not determine the model.
-    Degenerate,
-}
-
 #[cfg(feature = "internals")]
 pub(crate) mod bench;
 #[cfg(test)]

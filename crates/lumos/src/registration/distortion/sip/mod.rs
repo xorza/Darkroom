@@ -37,6 +37,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::math::lstsq::Lstsq;
 use crate::registration::distortion::sip::sip_order::SipOrder;
+use crate::registration::estimate::moments::Scale;
 use crate::registration::point_normalization::PointNormalization;
 use crate::registration::transform::Transform;
 use crate::registration::transform::linear_model::LinearModel;
@@ -133,9 +134,8 @@ impl SipPolynomial {
     /// `A·c`, so with `H = A·c` the warp `A·r + t₀ + H(u)` is linear in everything but a rotation's
     /// angle, and `c` is `A⁻¹·H`.
     ///
-    /// A translation holds `A = I`, a similarity `A = [a −b; b a]`, an affine map frees `A`. A
-    /// rotation's angle is in closed form ([`SipSystem::fit_rotation`]). A homography has no SIP
-    /// fit: see [`LinearModel`]. `None` when the pairs do not determine the fit, or its linear
+    /// A translation holds `A = I`, an affine map frees `A`, and a rotation and its scale are in
+    /// closed form ([`SipSystem::fit_conformal`]). A homography has no SIP fit: see [`LinearModel`]. `None` when the pairs do not determine the fit, or its linear
     /// part is singular.
     pub(crate) fn fit_with(
         model: LinearModel,
@@ -145,8 +145,8 @@ impl SipPolynomial {
         let system = SipSystem::new(pairs, sip);
         match model {
             LinearModel::Translation => system.fit_fixed(LinearModel::Translation, DMat2::IDENTITY),
-            LinearModel::Euclidean => system.fit_rotation(),
-            LinearModel::Similarity => system.fit_similarity(),
+            LinearModel::Euclidean => system.fit_conformal(Scale::Unit),
+            LinearModel::Similarity => system.fit_conformal(Scale::Fitted),
             LinearModel::Affine => system.fit_affine(),
         }
     }
@@ -330,16 +330,21 @@ impl<'a> SipSystem<'a> {
         })
     }
 
-    /// The rotation's joint fit, its angle in closed form. With the angle held, the constant and
-    /// the terms are a weighted linear solve shared by both axes, so the profiled χ² is
-    /// `Σw|P(R(θ)·r − t)|²`, `P` the weighted projector off the constant and the terms. `P`
-    /// commutes with the rotation, so with `r̃ = P·r` and `t̃ = P·t` the χ² is a constant less
-    /// `2·(C·cos θ + S·sin θ)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`, least at `θ = atan2(S, C)`:
-    /// the Procrustes rotation (Schönemann 1966). The solution for `t − R·r` is `t`'s less `R`
-    /// times `r`'s, so one solve serves the angle and the rest.
-    fn fit_rotation(&self) -> Option<SipFit> {
+    /// The joint fit of a rotation, and of its scale when that is `Fitted`, in closed form. With the
+    /// linear part `A = [a −b; b a]` held, the constant and the terms are a weighted linear solve
+    /// shared by both axes, so the profiled χ² is `Σw|P(A·r − t)|²`, `P` the weighted projector off
+    /// the constant and the terms. `P` commutes with `A`, so with `r̃ = P·r` and `t̃ = P·t` it is
+    /// `Σw|t̃ − A·r̃|²`, least over the angle at `atan2(S, C)`, `C = Σw·r̃·t̃` and `S = Σw·r̃ × t̃`:
+    /// the Procrustes rotation (Schönemann 1966); and over both at `a = C/R` and `b = S/R`,
+    /// `R = Σw|r̃|²`. The solution for `t − A·r` is `t`'s less `A` times `r`'s, so one solve serves
+    /// the linear part and the rest.
+    ///
+    /// Degenerate, as `Moments::procrustes` is, when `R` is at most `ε` times the spread about the
+    /// origin: rounding then sets the angle.
+    fn fit_conformal(&self, scale: Scale) -> Option<SipFit> {
         let n = self.pairs.reference.len();
         let mut rhs = DMatrix::zeros(n, 4);
+        let mut raw_spread = 0.0;
         for (row, ((&r, &t), &w)) in self
             .pairs
             .reference
@@ -352,20 +357,31 @@ impl<'a> SipSystem<'a> {
             for (col, value) in [r.x, r.y, t.x, t.y].into_iter().enumerate() {
                 rhs[(row, col)] = root * value;
             }
+            raw_spread += w * r.length_squared();
         }
         let design = self.constant_and_terms();
         let solution = Lstsq::new(design.clone()).solve(&rhs)?;
         let projected = &rhs - &design * &solution;
-        let (mut c, mut s) = (0.0, 0.0);
+        let (mut c, mut s, mut spread) = (0.0, 0.0, 0.0);
         for row in 0..n {
             let r = DVec2::new(projected[(row, 0)], projected[(row, 1)]);
             let t = DVec2::new(projected[(row, 2)], projected[(row, 3)]);
             c += r.dot(t);
             s += r.perp_dot(t);
+            spread += r.length_squared();
         }
-        let (sin, cos) = s.libm_atan2(c).libm_sin_cos();
-        let linear = DMat2::from_cols_array(&[cos, sin, -sin, cos]);
-        self.held(LinearModel::Euclidean, linear, |row| {
+        if spread <= f64::EPSILON * raw_spread {
+            return None;
+        }
+        let (model, a, b) = match scale {
+            Scale::Unit => {
+                let (sin, cos) = s.libm_atan2(c).libm_sin_cos();
+                (LinearModel::Euclidean, cos, sin)
+            }
+            Scale::Fitted => (LinearModel::Similarity, c / spread, s / spread),
+        };
+        let linear = DMat2::from_cols_array(&[a, b, -b, a]);
+        self.held(model, linear, |row| {
             let r = DVec2::new(solution[(row, 0)], solution[(row, 1)]);
             DVec2::new(solution[(row, 2)], solution[(row, 3)]) - linear * r
         })
@@ -385,57 +401,6 @@ impl<'a> SipSystem<'a> {
                 linear,
                 constant: solved(0),
                 h: (1..=self.order.term_count()).map(solved).collect(),
-            },
-        )
-    }
-
-    /// `A = [a −b; b a]`: the two shared coefficients couple the axes, so one solve takes both
-    /// rows.
-    fn fit_similarity(&self) -> Option<SipFit> {
-        let k = self.order.term_count();
-        let n = self.pairs.reference.len();
-        let mut design = DMatrix::zeros(2 * n, 4 + 2 * k);
-        let mut rhs = DMatrix::zeros(2 * n, 1);
-        let mut basis = [0.0; MAX_TERMS];
-        for (i, ((&r, &t), &w)) in self
-            .pairs
-            .reference
-            .iter()
-            .zip(self.pairs.target)
-            .zip(self.pairs.weights)
-            .enumerate()
-        {
-            let root = w.sqrt();
-            let u = self.norm.normalize(r);
-            evaluate_basis(u, self.order.terms(), &mut basis[..k]);
-            let (x, y) = (2 * i, 2 * i + 1);
-            design[(x, 0)] = root;
-            design[(y, 1)] = root;
-            design[(x, 2)] = root * u.x;
-            design[(x, 3)] = -root * u.y;
-            design[(y, 2)] = root * u.y;
-            design[(y, 3)] = root * u.x;
-            for (col, &value) in basis[..k].iter().enumerate() {
-                design[(x, 4 + col)] = root * value;
-                design[(y, 4 + k + col)] = root * value;
-            }
-            rhs[(x, 0)] = root * t.x;
-            rhs[(y, 0)] = root * t.y;
-        }
-        let solution = Lstsq::new(design).solve(&rhs)?;
-        let (a, b) = (solution[(2, 0)], solution[(3, 0)]);
-        let linear =
-            DMat2::from_cols(DVec2::new(a, b), DVec2::new(-b, a)) * (1.0 / self.norm.scale());
-        let constant = DVec2::new(solution[(0, 0)], solution[(1, 0)]) - linear * self.norm.center();
-        let h: Vec<DVec2> = (0..k)
-            .map(|i| DVec2::new(solution[(4 + i, 0)], solution[(4 + k + i, 0)]))
-            .collect();
-        self.assemble(
-            LinearModel::Similarity,
-            JointSolution {
-                linear,
-                constant,
-                h,
             },
         )
     }

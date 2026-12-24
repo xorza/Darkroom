@@ -21,7 +21,7 @@ pub(super) struct Moments {
 
 /// Whether a Procrustes fit holds the scale at 1 or fits it.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Scale {
+pub(crate) enum Scale {
     Unit,
     Fitted,
 }

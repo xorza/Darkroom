@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 4 batches, 47 items
+- [Part 2: Plan](#part-2-plan): 4 batches, 38 items
 
 # Part 1: Proposal
 
@@ -2051,27 +2051,18 @@ Each item whose shape differs from its target, and why.
   another field state their terms. The tests of the fit keep holding the correction, and the warp
   with it.
 
+## Declined
+
+Each item left as the code was, and why.
+
+- **LIM2.** The scan for an unrepaired photosite, run in parallel, gains 3.4 % of a flagged RCD, under
+  the 5 % set for it (`docs/PERF.md`, "Baselines, 2026-12-24").
+- **LRA-12.** The ringing floor's early return makes the Lanczos-3 warps 2 to 4 % slower
+  (`docs/PERF.md`, "Ideas").
+
 ## Batch 18: Registration and the warp
 
 Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.toml`, `bench`, `bit_buffer2`, `calibration`, `combine/rejection`, `combine/stack_config`, `drizzle`, `frame/capture_conditions`, `frame/frame_stats`, `frame_store`, `image/cfa`, `image_ops/ml`, `internals`, `io/fits`, `io/raw`, `lib.rs`, `math`, `pipeline`, `registration`, `scratch_pool`, `scripts/fetch-test-data.sh`, `stack_product/fits`, `star_detection/bg`, `star_detection/tests`, `tests/memory_budget`.
-
-- [ ] **LRA-5: `SourceImage` is a second form of `&LinearImage`, and the one bench that needs it measures a path no run takes.** *structure*
-  - **Where:** crates/lumos/src/registration/resample/source_image.rs (delete); crates/lumos/src/registration/resample/mod.rs (`warp_into`); crates/lumos/src/registration/resample/frame_sampler/mod.rs (`new`); crates/lumos/src/registration/resample/blot.rs:83; crates/lumos/src/registration/resample/warp_config.rs:82; crates/lumos/src/registration/resample/bench.rs:142; crates/lumos/src/pipeline/master_grid.rs:69; crates/lumos/src/drizzle/drizzle_run.rs:274; crates/lumos/src/pipeline/bench.rs:96-145
-  - **Defect:** every production caller passes `SourceImage::of(&LinearImage)`. A spilled light becomes a `LinearImage` before its warp: pipeline/held_reference/mod.rs:62-70, `planes.to_image(())`. The only literal over mapped planes is pipeline/bench.rs:109, which leaves out the copy a run pays.
-  - **Who meets it:** readers of the warp, and whoever reads the `park` bench
-  - **Target:** the shape below.
-    (Declared in the proposal.)
-    `SourcePlane` moves to `tap_window.rs`, its reader; `source_image.rs` goes. The bench reads as a run does, `let image: LinearImage = parked.to_image(()); buffers.warp_into(&image, job, &scratch)` inside the timed closure, under the ids `park/read_and_warp/{warm,cold}`. No new test: same bits, held by the existing warp tests.
-  - **Needs:** one change with LRA-6
-
-- [ ] **LRA-6: `FlagScratch` holds the warp's output plane too, so a drizzle is priced for a plane its blot never makes.** *structure, cost*
-  - **Where:** crates/lumos/src/registration/resample/flagged_sources.rs:44-60; crates/lumos/src/registration/resample/blot.rs:43-50; crates/lumos/src/registration/resample/mod.rs:75-79, 134-140 and `warp_into`; callers crates/lumos/src/drizzle/outlier_mask.rs:49, crates/lumos/src/drizzle/planned_drizzle.rs:63
-  - **Defect:** `keep`, `output` and `finish` are called by `warp_into` alone; `FlagScratch::heap_bytes` adds `output.pixel_count()` for the blot too (blot.rs:47-49).
-  - **Who meets it:** any drizzle with outlier rejection: the plan counts one byte per frame pixel too many (24 MB at 24 MP), so it spills slightly early
-  - **Target:** the shape below.
-    (Declared in the proposal.)
-    Test: `BlotScratch::heap_bytes(S, w) == S.pixel_count() + DilationScratch::heap_bytes(S, w)`, and the mask's price for two frame sizes differs only by its own rows and bit planes. `WarpScratch::heap_bytes` keeps its value. Exact byte counts in the drizzle's plan tests drop by the frame's pixel count.
-  - **Needs:** one change with LRA-5; before LTI3, whose `park` bench reads it
 
 - [ ] **LRA-3, LRB-6, LTI5: Ten tests take over 1 s, because each repeats a setup or a whole pipeline run that proves nothing new.** *test, cost*
   - **Where:** crates/lumos/src/registration/resample/frame_sampler/tests.rs:440, 592, 713; crates/lumos/src/registration/tests/image_registration.rs:167-179; crates/lumos/src/pipeline/tests/drizzled.rs:159, 218, 286; crates/lumos/src/pipeline/tests/mod.rs:919, 928, 938, 1128; crates/lumos/src/registration/tests/robustness.rs:703
@@ -2089,68 +2080,6 @@ Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.
     9. `ram_and_streaming_tiers_...`: two tests over one fixture, in place of five runs in one. Found reference: `ram`, `streaming` and `kept`. Named reference: `ram` for the reference it finds, then both one-pass runs.
     Accept each on `cargo gate-test <name>`: one still over 1 s is split again by the same axis, never by dropping a case.
   - **Needs:** LTI6 and LTI1 land first, as they redraw the fixtures
-
-- [ ] **LRB-2: The similarity under SIP solves a coupled system twice as tall and twice as wide, where the rotation's closed form gives its scale too.** *perf, cost*
-  - **Where:** crates/lumos/src/registration/distortion/sip/mod.rs:340-372 (`fit_rotation`), 392-440 (`fit_similarity`); crates/lumos/src/registration/estimate/moments.rs:24; crates/lumos/AGENTS.md:289
-  - **Defect:** re-derived: with the constant and the terms projected out, chi2 is `Sum w|t~ - A r~|^2` for `A = [a -b; b a]`, least at `a = C/R`, `b = S/R`, `R = Sum w|r~|^2`. A script agrees with the coupled solve to 8e-16.
-  - **Who meets it:** every light registered with the default model, which fits this candidate at orders 2, 3 and 4; the time saved is not measured
-  - **Target:** `fn fit_conformal(&self, scale: Scale) -> Option<SipFit>` in place of both, with `estimate::moments::Scale` made `pub(crate)`:
-    ```rust
-    let linear = match scale {
-        Scale::Unit => { let (sin, cos) = s.libm_atan2(c).libm_sin_cos(); DMat2::from_cols_array(&[cos, sin, -sin, cos]) }
-        Scale::Fitted => DMat2::from_cols_array(&[c / spread, s / spread, -s / spread, c / spread]),
-    };
-    ```
-    `None` where `spread <= f64::EPSILON * raw_spread`, as `Moments::procrustes` has it. `held` does the rest, with `LinearModel::Euclidean` or `Similarity`. The AGENTS.md bullet becomes "A SIP fit's rotation and scale are closed form".
-    Tests: `each_linear_part_and_its_correction_fit_together` holds it at 1e-9 px. Add a noisy case with uneven weights: moving `a` or `b` by +-1e-4 and refitting the terms raises the weighted chi2, all four times. Measure `'registration/final_fit/similarity_sip'` and `'integration/register/pair'`; with no gain it still stays, as one fit in place of two.
-  - **Needs:** LRB-3 where both touch the SIP tests
-
-- [ ] **LRB-4: One fit failure is spelled in three enums, two of them with the same messages.** *dup*
-  - **Where:** crates/lumos/src/registration/error.rs:78-113, 157-176; crates/lumos/src/registration/final_fit/mod.rs:74-82; crates/lumos/src/registration/final_fit/fit_catalogs.rs:12, 206, 218, 224, 242; crates/lumos/src/registration/model_search.rs:14, 230-246
-  - **Defect:** five variants, docs and `#[error]` strings are equal in `ModelFailure` and `RegistrationError`; the hand-written `From` only copies them. `FitCatalogs::fit` has `model`, so it can name `DegenerateFit`'s type itself. No crate outside lumos matches any of the five; in lumos only four test sites do.
-  - **Who meets it:** nobody at run time; whoever adds or rewords a fit failure. It is a duplicate enum, not a case of the `source` rule, so it stands apart from XDU-4
-  - **Target:** (Declared in the proposal.)
-    Deleted: the five variants, `impl From<ModelFailure> for RegistrationError`, `FinalFitFailure`, the `map_err` in `ModelSearch::refine`. `fit` returns `TooFewInliers`, `TooFewSipPoints` and `DegenerateFit { model: model.transform_type() }` with today's counts. `ModelFailure`'s doc drops "each also a `RegistrationError`".
-    Tests: `registration_error_messages_include_context` keeps its strings, its cases built as `RegistrationError::Model(ModelFailure::RansacFailed(..))` and `Model(TooFewSipPoints { found: 8, required: 9 })`; auto_model.rs:230 and robustness.rs:495, 726 match `Model(..)`. Nothing new: no behavior changes.
-
-- [ ] **LRB-7: `most_general` writes out the `LinearModel` to `TransformType` map again.** *dup*
-  - **Where:** crates/lumos/src/registration/transform_model.rs:47-56; crates/lumos/src/registration/transform/linear_model.rs:20-29
-  - **Defect:** two tables of one mapping; the second exists because a `const fn` cannot call `From`.
-  - **Who meets it:** whoever adds a linear model
-  - **Target:** `impl LinearModel { pub const fn transform_type(self) -> TransformType }` holds the match; `From` calls it; `most_general` has the one arm `Self::WithSip(ModelChoice::Fixed(linear), _) => linear.transform_type()`.
-
-- [ ] **LRA-7: `FloorI32` hides a call the language already has.** *dead*
-  - **Where:** crates/lumos/src/math/floor_i32/ (delete); crates/lumos/src/math/mod.rs:4; crates/lumos/src/registration/resample/source_pos/mod.rs:5, 69-70; crates/lumos/src/registration/resample/warp_kernel/mod.rs:7, 264-265
-  - **Defect:** its own test holds it equal to `x.floor() as i32` (math/floor_i32/tests.rs:18-20); those four are its only callers.
-  - **Who meets it:** readers of four call sites
-  - **Target:** `.floor() as i32` at the four sites; in warp_kernel `let first = (frac - reach).floor() as i32 + 1;` and `let last = -((-(frac + reach)).floor() as i32) - 1;`. Delete the folder and its `mod` line. Covered by the kernel and source position tests. Run `cargo bench-all -- 'integration/warp'` once: `floor` is one instruction on aarch64 and on x86-64-v3, so no change is expected.
-
-- [ ] **LRA-8: The nearest pixel takes a struct and two functions to clamp an index.** *structure*
-  - **Where:** crates/lumos/src/registration/resample/source_pos/mod.rs:79-136; crates/lumos/src/registration/resample/source_pos/tests.rs:55; crates/lumos/src/registration/resample/warp_kernel/tests.rs:251
-  - **Defect:** `clamped_to_centers` has one caller, `nearest_idx`. Rounding first and then clamping gives the same index: cell -1 has a fraction of at least 0.5 (it rounds to 0), cell `length - 1` has one of at most 0.5 (it rounds to `length` at most, clamped back).
-  - **Who meets it:** readers of `SourcePos`
-  - **Target:** the shape below.
-    ```rust
-    pub(super) fn nearest_idx(self, size: USize2) -> usize {
-        let nearest = |cell: i32, frac: f32, length: usize| {
-            (cell + i32::from(frac >= 0.5)).clamp(0, length as i32 - 1) as usize
-        };
-        nearest(self.cell_y, self.fy, size.height) * size.width + nearest(self.cell_x, self.fx, size.width)
-    }
-    ```
-    Delete `clamped_to_centers`, `ClampedAxis` and `clamping_holds_positions_to_pixel_centres`. Move `nearest_rounds_a_half_up` to source_pos/tests.rs with one more row: (-0.25, 1.0) reads 30.
-
-- [ ] **LRA-9, LRA-10: The blot copies `fit_column`, and asks its caller for a channel count it holds.** *dup*
-  - **Where:** crates/lumos/src/registration/resample/blot.rs:112 (`read`), 170-208 (`fit`, `fit_exact`), 224-230 (tests); crates/lumos/src/drizzle/outlier_mask.rs:79 and its `read` call; crates/lumos/src/scratch_pool/mod.rs:75
-  - **Defect:** `fit_exact` is the same `reserve_exact` and `resize` as `fit_column`, and every caller passes the type's default. `read`'s count is `stack.channel_count()` of the stack the `Blot` was built from.
-  - **Who meets it:** whoever calls the blot; a wrong count leaves a channel at 0 in release
-  - **Target:** `BlotRows::fit` calls `scratch_pool::fit_column`; `fit_exact` goes, and its reason (the plan counts exact bytes) stays on `fit_column`. `pub(crate) fn read(&self, rows: Range<usize>, out: &mut BlotRows)`, the count from a new `pub(super) const fn channel_count(&self) -> usize` on `FrameSampler`. Existing blot tests cover it.
-
-- [ ] **LRA-12: The ringing floor takes a scalar minimum of eight lanes where one compare usually settles it.** *perf, cost*
-  - **Where:** crates/lumos/src/registration/resample/ringing_floor.rs:67
-  - **Defect:** `lanes_lt` and `to_bitmask` exist in `simd`. A lane below `value` means the result is `value`; equal, infinite and NaN cases still reach the fold, so the bits are the same.
-  - **Who meets it:** every default (Lanczos-3, floored) warp, each channel of each pixel; the gain is not measured
-  - **Target:** before the fold, `if least.lanes_lt(isa.splat_f32(value)).to_bitmask() != 0 { return value; }`. Existing tests hold the bits per tier. Keep it only if `cargo bench-all -- 'integration/warp/lanczos3'`, A/B and repeated, gains more than the 6 to 10 % noise PERF.md records; otherwise drop it and note the result there.
 
 - [ ] **LTI3, LTI4: Benches rebuild their input for every criterion sample, or build it even when the filter skips them.** *io, cost*
   - **Where:** policy crates/lumos/src/bench/mod.rs:12-13. Files: crates/lumos/src/pipeline/bench.rs:181, crates/lumos/src/calibration/bench.rs:63, crates/lumos/src/combine/stack_config/bench.rs:24, crates/lumos/src/drizzle/bench.rs:86. Frames: crates/lumos/src/pipeline/bench.rs:67, 107; crates/lumos/src/drizzle/accumulator/bench.rs:104; crates/lumos/src/registration/resample/bench.rs:35, 46, 64; crates/lumos/src/star_detection/bg/bench.rs:17, labeling/bench.rs:16, star_detector/bench.rs:17; crates/lumos/src/calibration/bench.rs:43, cosmic_ray/bench.rs:26, prepared_flat/bench.rs:19; crates/lumos/src/io/fits/decode/bench.rs:24, 33, 42; crates/lumos/src/io/raw/bench.rs:39; crates/lumos/src/frame_store/bench.rs:30, 45; crates/lumos/src/frame/frame_stats/bench.rs:23-38; crates/lumos/src/image/cfa/demosaic/bench.rs:37. Eager: crates/lumos/src/bit_buffer2/bench.rs:23, crates/lumos/src/math/wavelet/bench.rs:34, crates/lumos/src/math/lstsq/bench.rs:21

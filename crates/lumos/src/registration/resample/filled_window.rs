@@ -5,8 +5,7 @@ use simd::{F32_LANES, F32x8, Isa, Mask8};
 
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::registration::resample::flagged_sources::{FlaggedSources, Validity};
-use crate::registration::resample::source_image::SourcePlane;
-use crate::registration::resample::tap_window::{TapWindow, WindowWeights};
+use crate::registration::resample::tap_window::{SourcePlane, TapWindow, WindowWeights};
 
 /// How far along an axis an excluded tap takes its value from.
 const FILL_REACH: usize = 2;

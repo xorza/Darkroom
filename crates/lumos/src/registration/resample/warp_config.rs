@@ -1,7 +1,6 @@
 //! [`WarpConfig`]: how a warp resamples a frame, and the kernel it resamples with.
 
 use crate::image::linear_image::LinearImage;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
 
@@ -79,7 +78,7 @@ impl WarpConfig {
             transform,
             params: self,
         };
-        result.warp_into(&SourceImage::of(image), warp, &WarpScratch::default());
+        result.warp_into(image, warp, &WarpScratch::default());
         result
     }
 }

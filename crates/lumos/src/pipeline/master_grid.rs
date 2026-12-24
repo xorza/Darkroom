@@ -5,7 +5,6 @@ use imaginarium::PlanarDesc;
 
 use crate::image::linear_image::LinearImage;
 use crate::pipeline::framing::OutputFrame;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
@@ -66,7 +65,7 @@ impl MasterGrid {
             transform: warp,
             params: self.params,
         };
-        result.warp_into(&SourceImage::of(image), job, &self.scratch);
+        result.warp_into(image, job, &self.scratch);
     }
 
     /// The FWHM on the master of stars of `fwhm` on a light that `registered` takes from the grid

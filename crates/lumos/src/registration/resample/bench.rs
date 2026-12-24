@@ -18,7 +18,6 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::registration::bench::Pair;
-use crate::registration::resample::source_image::SourceImage;
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 use crate::registration::warp_transform::WarpTransform;
@@ -139,8 +138,7 @@ fn warp(b: &mut Bencher<'_>, case: WarpCase<'_>) {
             ..WarpConfig::default()
         },
     };
-    let source = SourceImage::of(light);
     let mut buffers = WarpResult::new(light.desc());
     let scratch = WarpScratch::default();
-    b.iter(|| buffers.warp_into(&source, warp, &scratch));
+    b.iter(|| buffers.warp_into(light, warp, &scratch));
 }

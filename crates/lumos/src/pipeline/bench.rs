@@ -21,6 +21,7 @@ use crate::frame_store::stored_image::StoredImage;
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
+use crate::image::linear_image::LinearImage;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::io::load_ctx::LoadCtx;
 use crate::pipeline::align_stack_config::AlignStackConfig;
@@ -28,7 +29,6 @@ use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::bench::Pair;
-use crate::registration::resample::source_image::{SourceImage, SourcePlane};
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::registration::resample::{Warp, WarpResult, WarpScratch};
 
@@ -90,14 +90,14 @@ fn prepare(c: &mut Criterion) {
 }
 
 /// A calibrated light parked on the spill tier between its detection and its registration, then
-/// warped straight from its maps into the warp's buffers, as a run that spills parks every light
+/// read back and warped into the warp's buffers, as a run that spills parks every light
 /// while it chooses the reference: every page of the light in the page cache, and, where the system
 /// can drop a file's pages, every page on the disk, as when the parked lights outgrow the memory.
 fn park(c: &mut Criterion) {
     let field = Field::Typical;
     let mut group = Kind::Integration.group(c, "park", Scale::Millis);
     group.throughput(Throughput::Elements(FRAME.pixel_count() as u64));
-    for (variant, cold) in [("warp_from_map/warm", false), ("warp_from_map/cold", true)] {
+    for (variant, cold) in [("read_and_warp/warm", false), ("read_and_warp/cold", true)] {
         if cold && !MappedFile::EVICTS {
             continue;
         }
@@ -106,19 +106,6 @@ fn park(c: &mut Criterion) {
             let scratch = RunScratch::create_evictable(dir.path()).unwrap();
             let light = field.render(FRAME).image;
             let parked = StoredImage::write(&light, light.flags(), &scratch).unwrap();
-            let source = SourceImage {
-                desc: parked.desc,
-                metadata: &light.metadata,
-                planes: parked
-                    .planes()
-                    .map(|pixels| SourcePlane {
-                        pixels,
-                        width: FRAME.width,
-                    })
-                    .collect(),
-                flags: light.flags(),
-                flat_gain: None,
-            };
             let warp = Pair::typical().similarity_warp();
             let mut buffers = WarpResult::new(parked.desc);
             let scratch = WarpScratch::default();
@@ -127,7 +114,8 @@ fn park(c: &mut Criterion) {
                     transform: &warp,
                     params: WarpConfig::default(),
                 };
-                buffers.warp_into(&source, job, &scratch);
+                let image: LinearImage = parked.to_image(());
+                buffers.warp_into(&image, job, &scratch);
             };
             if cold {
                 b.iter_batched(

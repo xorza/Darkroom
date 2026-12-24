@@ -15,16 +15,21 @@ pub enum LinearModel {
 impl LinearModel {
     /// The models `Auto` chooses among under a SIP correction, fewest degrees of freedom first.
     pub(crate) const AUTO: [Self; 3] = [Self::Euclidean, Self::Similarity, Self::Affine];
+
+    /// The same model among all the transforms.
+    pub const fn transform_type(self) -> TransformType {
+        match self {
+            Self::Translation => TransformType::Translation,
+            Self::Euclidean => TransformType::Euclidean,
+            Self::Similarity => TransformType::Similarity,
+            Self::Affine => TransformType::Affine,
+        }
+    }
 }
 
 impl From<LinearModel> for TransformType {
     fn from(model: LinearModel) -> Self {
-        match model {
-            LinearModel::Translation => Self::Translation,
-            LinearModel::Euclidean => Self::Euclidean,
-            LinearModel::Similarity => Self::Similarity,
-            LinearModel::Affine => Self::Affine,
-        }
+        model.transform_type()
     }
 }
 

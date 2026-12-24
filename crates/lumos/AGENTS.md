@@ -302,8 +302,9 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   `√(2 ln 2)`, `median(dᵢ²/(2 ln 2) − σᵢ²)` in closed form, and weighs each pair by `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the
   residuals, as Astrometry.net and SCAMP add a systematic floor in quadrature to each centroid's
   error.
-- **A SIP fit's rotation is closed form**: with the terms partialled out, the weighted Procrustes
-  angle `atan2(Σ r̃ × t̃, Σ r̃ · t̃)` (Schönemann 1966), then one solve for the terms.
+- **A SIP fit's rotation and scale are closed form**: with the terms partialled out, the weighted
+  Procrustes angle `atan2(Σ r̃ × t̃, Σ r̃ · t̃)` (Schönemann 1966) and, for a similarity, the scale
+  that angle's cross-covariance has over `Σ |r̃|²`, then one solve for the terms.
 - **A `ReferenceCatalog` owns its stars**, checked and made once for every target; a reference no
   light can register to fails the run as its own error. A `Star` is `Copy`, and a borrow would tie
   the catalog to the frame they were moved out of.

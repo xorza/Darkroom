@@ -4,7 +4,6 @@
 use glam::DVec2;
 
 use crate::image::flags::pixel_flags::Reach;
-use crate::math::floor_i32::FloorI32;
 use crate::math::grid;
 use crate::math::lanczos::lanczos_lut::{LANCZOS_LUT_RESOLUTION, LanczosLut, LanczosOrder};
 use crate::registration::resample::source_pos::{AxisPos, SourcePos};
@@ -261,8 +260,8 @@ impl WarpKernel {
             (1 - radius, radius)
         } else {
             let within = |t: i32| (t as f32 - frac).abs() < reach;
-            let first = (frac - reach).floor_i32() + 1;
-            let last = -(-(frac + reach)).floor_i32() - 1;
+            let first = (frac - reach).floor() as i32 + 1;
+            let last = -((-(frac + reach)).floor() as i32) - 1;
             (
                 first + i32::from(!within(first)) - i32::from(within(first - 1)),
                 last + i32::from(within(last + 1)) - i32::from(!within(last)),

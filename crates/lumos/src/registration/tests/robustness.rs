@@ -495,7 +495,8 @@ fn a_mirrored_field_is_refused() {
     assert!(
         matches!(
             error,
-            RegistrationError::NoMatchingPatterns { .. } | RegistrationError::TooFewInliers { .. }
+            RegistrationError::NoMatchingPatterns { .. }
+                | RegistrationError::Model(ModelFailure::TooFewInliers { .. })
         ),
         "{error}"
     );
@@ -741,10 +742,10 @@ fn a_corrected_model_registers_from_its_own_sample() {
     assert!(
         matches!(
             refused,
-            RegistrationError::TooFewSipPoints {
+            RegistrationError::Model(ModelFailure::TooFewSipPoints {
                 found: 20,
                 required: 36
-            }
+            })
         ),
         "{refused:?}"
     );
@@ -777,7 +778,7 @@ fn unrelated_skies_do_not_register() {
                         .register(&sky(seed), &sky(1000 + seed))
                         .expect_err("two skies");
                     match error {
-                        RegistrationError::ByChance { .. } => true,
+                        RegistrationError::Model(ModelFailure::ByChance { .. }) => true,
                         RegistrationError::EveryModelFailed { failures } => failures
                             .iter()
                             .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
