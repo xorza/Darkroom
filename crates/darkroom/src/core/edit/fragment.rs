@@ -13,9 +13,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::Vec2;
 use scenarium::{
-    Binding, CompoundId, EventPort, GhostBinding, GhostSource, GhostSubscription, GraphId,
-    InputPort, InputState, Library, Node, NodeId, OutputPort, Subscription, SubscriptionState,
-    TriggerPort, Wiring,
+    Binding, CompoundId, ConstValue, EventPort, GhostBinding, GhostSource, GhostSubscription,
+    GraphId, InputPort, InputState, Library, Node, NodeId, OutputPort, Subscription,
+    SubscriptionState, TriggerPort, Wiring,
 };
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +34,7 @@ use crate::core::edit::unwired;
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Fragment {
+    /// Back to front, as each lands in front of those before it.
     nodes: Vec<FragmentNode>,
     /// Each wire from one node of the fragment into another.
     wires: Vec<DataWire>,
@@ -75,8 +76,16 @@ struct FragmentRoute {
     ties: Vec<TieId>,
 }
 
+/// What [`Fragment::remap`] makes of a fragment.
+#[derive(Debug)]
+pub(crate) struct Remapped {
+    pub(crate) fragment: Fragment,
+    /// The fresh id of each node, by the one it had.
+    pub(crate) nodes: HashMap<NodeId, NodeId>,
+}
+
 impl Fragment {
-    /// The nodes of `items` in `graph` of `document`, in `items`' order, with what joins them. A
+    /// The nodes of `items` in `graph` of `document`, back to front, with what joins them. A
     /// wire or a subscription that reaches a node from outside goes as `incoming` says: dropped,
     /// leaving a data input's declared default, or kept on the outside producer or emitter. A
     /// ghost node is left out, as a copy of a node that cannot run has little use. A boundary
@@ -107,7 +116,14 @@ impl Fragment {
             ties: Vec::new(),
             routes: Vec::new(),
         };
-        for &node_id in &inside {
+        let placement = |node_id: NodeId| {
+            view.node_placements
+                .get(&node_id)
+                .expect("the view places every node the graph holds")
+        };
+        let mut stacked: Vec<NodeId> = inside.iter().copied().collect();
+        stacked.sort_unstable_by_key(|&node_id| (placement(node_id).z, node_id));
+        for node_id in stacked {
             let node = held.find(node_id).expect("`inside` holds graph nodes");
             let mut bindings = Wiring::default();
             for (port, binding) in held.wiring().bindings_on(node_id) {
@@ -143,11 +159,7 @@ impl Fragment {
             fragment.nodes.push(FragmentNode {
                 node_id,
                 node: node.clone(),
-                pos: view
-                    .node_placements
-                    .get(&node_id)
-                    .expect("the view places every node the graph holds")
-                    .pos,
+                pos: placement(node_id).pos,
                 bindings,
             });
         }
@@ -209,7 +221,37 @@ impl Fragment {
         }
     }
 
-    /// The ids of its nodes, in the order [`Self::remap`] takes fresh ids in.
+    /// Whether each of its routes runs through ties it holds, as a capture's do and one from
+    /// outside may not.
+    pub(crate) fn is_whole(&self) -> bool {
+        let ties: BTreeSet<TieId> = self.ties.iter().map(|tie| tie.tie).collect();
+        self.routes
+            .iter()
+            .flat_map(|route| &route.ties)
+            .all(|tie| ties.contains(tie))
+    }
+
+    /// Each constant an input of its nodes holds, live or a ghost.
+    pub(crate) fn constants(&self) -> impl Iterator<Item = &ConstValue> {
+        let live = self
+            .nodes
+            .iter()
+            .flat_map(|node| node.bindings.bindings())
+            .filter_map(|(_, binding)| match binding {
+                Binding::Const(value) => Some(value),
+                Binding::Wire(_) => None,
+            });
+        live.chain(
+            self.ghost_bindings
+                .iter()
+                .filter_map(|(_, ghost)| match &ghost.source {
+                    GhostSource::Const(value) => Some(value),
+                    GhostSource::Wire { .. } => None,
+                }),
+        )
+    }
+
+    /// The ids of its nodes, back to front.
     pub(crate) fn node_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.iter().map(|node| node.node_id)
     }
@@ -229,7 +271,10 @@ impl Fragment {
 
     /// This fragment under fresh ids from `fresh`, one per node in order, then one per tie.
     /// References among its nodes and ties follow; one to an outside producer or emitter stays.
-    pub(crate) fn remap(self, mut fresh: impl FnMut() -> u128) -> Self {
+    ///
+    /// # Panics
+    /// If it is not whole ([`Self::is_whole`]).
+    pub(crate) fn remap(self, mut fresh: impl FnMut() -> u128) -> Remapped {
         let nodes: HashMap<NodeId, NodeId> = self
             .nodes
             .iter()
@@ -256,7 +301,7 @@ impl Fragment {
             output: output(wire.output),
             input: input(wire.input),
         };
-        Self {
+        let fragment = Self {
             nodes: self
                 .nodes
                 .into_iter()
@@ -315,7 +360,8 @@ impl Fragment {
                     ties: route.ties.iter().map(|tie| ties[tie]).collect(),
                 })
                 .collect(),
-        }
+        };
+        Remapped { fragment, nodes }
     }
 
     /// The edits that add this fragment `offset` from where it sits, and select it: each node
@@ -412,7 +458,7 @@ mod tests {
     use crate::core::edit::graph_intent::route_insert::RouteInsert;
 
     /// Two wired nodes and the tie on their wire, captured, remapped and landed `offset` away:
-    /// fresh ids go to the nodes in selection order, then the tie.
+    /// fresh ids go to the nodes back to front, then the tie.
     #[test]
     fn a_fragment_lands_its_wire_and_tie_between_the_new_ids() {
         let mut fixture = DocumentFixture::default();
@@ -436,14 +482,12 @@ mod tests {
         .remap(|| {
             next += 1;
             next
-        });
+        })
+        .fragment;
 
-        // Selection order is id order; the tie takes the id after both nodes'.
-        let new = |old: NodeId| {
-            let (first, _) = if a < b { (a, b) } else { (b, a) };
-            NodeId::from_u128(if old == first { 11 } else { 12 })
-        };
-        let (new_a, new_b, new_tie) = (new(a), new(b), TieId::from_u128(13));
+        // `b` lies in front of `a`; the tie takes the id after both nodes'.
+        let [new_a, new_b] = [11, 12].map(NodeId::from_u128);
+        let new_tie = TieId::from_u128(13);
         let offset = Vec2::new(32.0, 32.0);
         let cloned = DataWire {
             output: OutputPort::new(new_a, PortId::new(1)),
@@ -457,9 +501,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let mut expected = vec![(new_a, a_at + offset), (new_b, b_at + offset)];
-        expected.sort_unstable_by_key(|(node_id, _)| *node_id);
-        assert_eq!(added, expected);
+        assert_eq!(added, [(new_a, a_at + offset), (new_b, b_at + offset)]);
         assert!(matches!(
             &intents[2..],
             [

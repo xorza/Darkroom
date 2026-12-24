@@ -144,24 +144,6 @@ pub(crate) struct EditFacts {
     // the other fields stay
 }
 
-// edit/undo_history/mod.rs
-pub(crate) struct UndoHistory { entries: VecDeque<Vec<u8>>, packed_bytes: usize, cursor: usize, open: Option<OpenGesture> }
-pub(crate) fn withdraw(&mut self, gesture: GestureId, document: &mut Document, on_step: &mut dyn FnMut(&UndoStep));
-
-// edit/step/undo_step.rs
-pub(crate) fn land(self, document: &mut Document, steps: &mut Vec<UndoStep>);   // nothing for a no-op
-
-// edit/step/set_node.rs: `ties` is what a Replace's wires keep, the default for another insertion
-pub(crate) fn insertion_in_place(entry: &NodeEntry, record: DetachedNode, ties: SetTies) -> Self;
-
-// edit/fragment.rs
-pub(crate) struct Remapped { pub(crate) fragment: Fragment, pub(crate) nodes: HashMap<NodeId, NodeId> }
-pub(crate) fn remap(self, fresh: impl FnMut() -> u128) -> Remapped;
-pub(crate) fn is_whole(&self) -> bool;                          // each route's ties are among its ties
-
-// clip/mod.rs: `None` for a fragment that is not whole, a relative path, a repeated or nil id
-pub(crate) fn parse(text: &str) -> Option<Self>;
-
 // open_document/mod.rs
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditSource { Pane, App }
@@ -183,12 +165,10 @@ pub(crate) struct LoadReport { pub(crate) reconciled: Reconciled, pub(crate) ref
 - `MalformedIntent` keeps what no document could take: a nil id, a position that is not finite, a
   foreign seed, a self-subscription, an empty tie. `WireAbsent`, `RouteIdxOutOfRange` and
   `TieAlreadyOnRoute` go.
-- `Fragment::nodes` runs back to front, so its order is the stacking and the clip format stays.
 - `EditSource::Pane` makes the edited graph the active one; `App` (a landed job, a pick, a publish, a
   follower) leaves it. `drain_requests` passes the first; `Session::apply_edits`, through `commit`, the second.
 - `definition_revision` keys the pane header's standing and the palette's rows; `content_revision`
   keeps one reader, the recovery.
-- `UndoHistory`: `packed_bytes` is the sum of the entries, held to 16 MiB by `pop_front`.
 
 ### `core/shared_library/`, `core/status_log/`, `core/io/`
 
@@ -586,9 +566,6 @@ recovery
 Each goes into the document named once its batch lands: `crates/darkroom/AGENTS.md` where no other is
 named.
 
-- **A clip is checked where it is parsed**, and `Clip::parse` is the one way in: the order of its
-  compounds is derived, its references are held. Refused: relying on the trial commit, which runs
-  after the code that trusts them. Module doc of `core/clip`.
 - **A session ends by `quit` alone**, which takes the recovery out of the app. Refused: a flag beside
   a recovery that can still write.
 - **An answer about the open document dies with it; the question about a crash does not**, so it is a
@@ -652,10 +629,6 @@ named.
   never throws on a load, logs the reason and leaves the app its default layout
   ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
   Cost: the next save writes the default over it. Refused: failing the decode.
-- **Replace keeps the route of a wire it carries over**, under the new port's number where that
-  differs: the node keeps its id and its place, so the wire joins the same two ends. A wire is still
-  both of its ends, and one moved to another node or port by hand drops its route. Refused: dropping
-  each, by which every ribbon round a node is tied again after a Replace.
 - **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
   dropping the quit or the open, which the person then asks for twice.
 - **A large image uploads in bands, a bounded number of bytes a frame**, as Bevy bounds what a frame
@@ -709,60 +682,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 2: clips, fragments and steps
-
-Files: `core/clip/`, `core/edit/{fragment,bring_in,unwired,port_edit}.rs`, `core/edit/collapse/`,
-`core/edit/compound_intent/`, `core/edit/step/`, `core/edit/undo_history/`, `core/document/wire_key.rs`,
-`gui/command/mod.rs`.
-
-- [ ] **2.1 [ran]** `clip/mod.rs` `parse`, `fragment.rs:315`: a clip whose route names a tie it lacks panics
-  at the paste. `parse` refuses it through `Fragment::is_whole`.
-- [ ] **2.2 [ran]** `bring_in.rs:117`: a clip that lists a compound before one it places panics in the trial
-  commit. `Entered::parse` orders the definitions by `placed_first`, each once, and the callers owe no
-  order; an update takes its own definition by id. Test: a nested clip reversed pastes as the plain one.
-- [ ] **2.3** `clip/mod.rs`: a relative path in a clip enters memory, and a debug build panics. `parse`
-  refuses what `PathForm::of` calls relative.
-- [ ] **2.4** `clip/tests.rs:58`: the size bound is tested with text that fails anyway. Pad a valid clip: it
-  parses at `MAX_BYTES` and not one byte past.
-- [ ] **2.5** `fragment.rs:93`: copies of overlapping nodes stack in the order of their random ids. `capture`
-  sorts by `(z, node_id)` and states the order on `Fragment::nodes`.
-- [ ] **2.6** `collapse/mod.rs:327`, `fragment.rs:212`: `expand` rebuilds the id map `remap` threw away and
-  relies on its call order. `remap` returns `Remapped`; the `VecDeque` and the popped selection go.
-- [ ] **2.7** `collapse/mod.rs:136,176`: a collapse numbers its ports by random node id, so wires cross.
-  Inputs sort by the topmost consumer's `(y, x)` and then its port's place, outputs by the source's.
-- [ ] **2.8** `graph_intent/mod.rs:845` `replace`: each tie on the node is dropped, wires whose ends both
-  stay included. Each wire and ghost wire of `entry` is mapped through `remap`, its event ends
-  included. Where the new record holds the mapped wire, the insertion's ties give that wire the old
-  route; the removal still releases the old one, so undo is the two steps back. A mapped wire the
-  record holds as a ghost keeps its route too. Tests: a wire on the same port number, one on a
-  renumbered port and a subscription keep their route; a wire of a port with no match loses it; undo
-  and redo give each view back.
-- [ ] **2.9** `graph_intent/mod.rs:814`, `step/set_node.rs:184`: Replace closes a pinned inspector, as the
-  removal prunes the views while the node is absent. One step swaps the node and prunes after. Test: the
-  tab stands through the replace, its undo and its redo.
-- [ ] **2.10** `step/set_interface.rs:96`: an update counts as kept the ghosts of the compound's own graph,
-  which the next step replaces. Under `RefusedFate::Ghost` that graph is left out. Test: give the old
-  definition of `an_update_takes_the_librarys_definition` a wired input; the count stays 1.
-- [ ] **2.11** `step/{set_input,set_subscription}.rs`: clearing a ghost on an undeclared port takes a row
-  away and asks for no relayout. `ports` is true where a half is a ghost and the halves differ.
-- [ ] **2.12** `step/set_node.rs:64,83`, `step/set_interface.rs:50`, `collapse/mod.rs:113`: "each wire of this
-  wiring" is written four times. `WireKey::of_wiring` and `of_ghosts`.
-- [ ] **2.13** `compound_intent/mod.rs:170,311`, `graph_intent/mod.rs:780,786,853`: "apply unless a no-op,
-  then push" and "an unwired input takes its default" are written three and two times.
-  `UndoStep::land`; one function in `unwired.rs`.
-- [ ] **2.14** `graph_intent/mod.rs:380`, `gui/command/mod.rs:619`: which boundary nodes stay is written in
-  the gate and in the menu. One `keeps_boundary` in `core/edit`, read by both.
-- [ ] **2.15** `graph_intent/mod.rs:565`: `into_step` holds an `unreachable!` for `ReplaceNode`. The lowering
-  pushes its own steps, so it is an arm like the rest.
-- [ ] **2.16** `port_edit.rs:189`: `apply` answers the old interface when its result is invalid, which only
-  a bug of ours makes. It panics.
-- [ ] **2.17** `undo_history/mod.rs`: one flat buffer with a moving head saves no allocation, as each entry
-  is encoded apart, and holds 1 MiB: three picks of 2,000 files evict all before them.
-  `VecDeque<Vec<u8>>` under 16 MiB.
-- [ ] **2.18** `graph_intent/tests.rs:1251,1291,1360,1510`: three tests repeat
-  `every_edit_undoes_and_redoes_the_whole_document`. Move their four own values into `graph_rows`, keep the
-  no-op asserts, delete the rest; about 160 lines go.
 
 ## Batch 3: how a session and a document end
 
@@ -1176,3 +1095,7 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 
 - **1.13** palantir's tabs drop a carried tab on `Drag::Cut` too, not take it as `Stopped`: a tab's
   move waits for its release, as a wire's does, so a switch of application would have made it.
+- **2.9, 2.15** a Replace is one step of a kind of its own, `NodeEdit::Replacement`, not a removal and an
+  `insertion_in_place`: nothing between the two halves can prune a view, and the lowering is an arm like
+  the rest.
+- **2.17** `UndoHistory` keeps `max_bytes` as a field, so its tests can fill a small budget.

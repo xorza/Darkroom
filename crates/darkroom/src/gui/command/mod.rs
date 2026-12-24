@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
-use scenarium::{Boundary, CompoundId, GraphId, Node, NodeId, ProgramId};
+use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::pane_kind::PaneKind;
@@ -35,6 +35,7 @@ use crate::core::edit::collapse;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
+use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::io::document::file_job::JobKind;
@@ -615,21 +616,11 @@ fn selects_copyable(ctx: GraphCtx<'_>) -> bool {
 }
 
 /// Whether a Delete would take anything: a tie, a ghost node, or a node that is not a boundary
-/// its compound keeps, its `Outputs` node and its last `Inputs` node.
+/// its compound keeps.
 fn selects_removable(ctx: GraphCtx<'_>) -> bool {
-    let body = ctx.body();
-    let inputs_count = || {
-        body.iter()
-            .filter(|node| node.boundary() == Some(Boundary::Inputs))
-            .count()
-    };
-    ctx.selected().iter().any(|item| match item.node() {
-        None => true,
-        Some(node_id) => match body.find(node_id).and_then(Node::boundary) {
-            None => true,
-            Some(Boundary::Outputs) => false,
-            Some(Boundary::Inputs) => inputs_count() > 1,
-        },
+    ctx.selected().iter().any(|item| {
+        item.node()
+            .is_none_or(|node_id| !keeps_boundary(ctx.body(), node_id))
     })
 }
 

@@ -54,10 +54,10 @@ pub(crate) struct Entered {
 }
 
 impl Entered {
-    /// `carried`, each definition after those it places, read against `library` and `manifest`, the
-    /// one of their file. They reconcile together, as each resolves the instances it places against
-    /// the others.
-    pub(crate) fn parse(mut carried: Vec<Carried>, library: &Library, manifest: &Manifest) -> Self {
+    /// `carried`, in any order and each id once, read against `library` and `manifest`, the one of
+    /// their file. They reconcile together, as each resolves the instances it places against the
+    /// others.
+    pub(crate) fn parse(carried: Vec<Carried>, library: &Library, manifest: &Manifest) -> Self {
         let mut set = GraphSet::default();
         for definition in &carried {
             set.insert_compound(definition.id, definition.compound.clone());
@@ -68,9 +68,10 @@ impl Entered {
                 tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
             }
         }
+        let mut definitions = placed_first(&set, carried);
         for Carried {
             id, compound, view, ..
-        } in &mut carried
+        } in &mut definitions
         {
             let graph = set.graph_mut(GraphId::Compound(*id));
             strip_output_paths(graph, library);
@@ -84,21 +85,27 @@ impl Entered {
                 .into();
         }
         Self {
-            digests: carried
+            digests: definitions
                 .iter()
                 .map(|definition| (definition.id, set.digest(definition.id)))
                 .collect(),
-            definitions: carried,
+            definitions,
             theirs,
             type_names: manifest.types().clone(),
         }
     }
 
-    /// An update's own definition, the last one.
-    pub(crate) fn take_last(&mut self) -> Carried {
-        self.definitions
-            .pop()
-            .expect("an update carries its definition last")
+    /// Take out the definition carried under `id`, an update's own.
+    ///
+    /// # Panics
+    /// If none was.
+    pub(crate) fn take(&mut self, id: CompoundId) -> Carried {
+        let idx = self
+            .definitions
+            .iter()
+            .position(|definition| definition.id == id)
+            .expect("an update carries its own definition");
+        self.definitions.remove(idx)
     }
 
     /// What `document` takes in of these for a node that places `roots`: each definition they reach
@@ -167,6 +174,21 @@ impl Entered {
         }
         brought
     }
+}
+
+/// `carried`, whose definitions `set` holds, each after those it places. The set is reconciled, so
+/// no definition of it places itself.
+fn placed_first(set: &GraphSet, carried: Vec<Carried>) -> Vec<Carried> {
+    let ids: Vec<CompoundId> = carried.iter().map(|definition| definition.id).collect();
+    let mut left: HashMap<CompoundId, Carried> = carried
+        .into_iter()
+        .map(|definition| (definition.id, definition))
+        .collect();
+    assert_eq!(left.len(), ids.len(), "each definition is carried once");
+    ids.into_iter()
+        .flat_map(|id| set.placed_first(id))
+        .filter_map(|id| left.remove(&id))
+        .collect()
 }
 
 /// Whether the compound `document` holds under `entering`'s id is that definition, of digest
@@ -389,7 +411,7 @@ mod tests {
             locked: false,
         };
         let entered = || {
-            let both = vec![carried(inner, &theirs), carried(outer, &enclosing)];
+            let both = vec![carried(outer, &enclosing), carried(inner, &theirs)];
             Entered::parse(both, &Library::default(), &Manifest::default())
         };
         let mut document = Document::default();

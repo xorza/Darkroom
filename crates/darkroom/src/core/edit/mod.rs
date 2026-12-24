@@ -13,6 +13,7 @@ pub(crate) mod fragment;
 pub(crate) mod free_name;
 pub(crate) mod gesture_id;
 pub(crate) mod graph_intent;
+pub(crate) mod keeps_boundary;
 pub(crate) mod make_unique;
 pub(crate) mod plan;
 pub(crate) mod port_edit;

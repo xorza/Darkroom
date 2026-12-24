@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use glam::Vec2;
 use scenarium::{
     Binding, CacheMode, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
-    GraphId, InputDecl, InputPort, InputState, Interface, NodeId, Numbered, OutputPort, PortId,
-    Ports, RefusedFate, Subscription, SubscriptionState,
+    GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, NodeId, Numbered,
+    OutputPort, PortId, Ports, RefusedFate, Subscription, SubscriptionState,
 };
 
 use crate::core::document::compound_side::CompoundSide;
@@ -229,6 +229,7 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
+                    ports: true,
                     binding_kind: true,
                     program: true,
                     definition: true,
@@ -252,6 +253,7 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
+                    ports: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -307,6 +309,29 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
+                    program: true,
+                    definition: true,
+                    ..EditFacts::NONE
+                },
+            ),
+        ),
+        (
+            "a ghost subscription cleared takes the port it showed",
+            main(GraphStep::Subscription(SetSubscription {
+                subscription: Subscription::new(
+                    EventPort::new(node_id, PortId::new(1)),
+                    NodeId::unique(),
+                ),
+                state: Change {
+                    from: SubscriptionState::Ghost(GhostSubscription::default()),
+                    to: SubscriptionState::Absent,
+                },
+                ties: SetTies::default(),
+            })),
+            (
+                true,
+                EditFacts {
+                    ports: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE

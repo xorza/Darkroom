@@ -195,7 +195,7 @@ mod tests {
         plan.intent()
             .commit(&mut document, GraphId::Main, &library, &mut steps)
             .unwrap();
-        assert_eq!(steps.len(), 2, "the removal and the insertion");
+        assert_eq!(steps.len(), 1);
         let graph = document.graphs.main();
         let p = PortId::new;
         assert_eq!(graph.find(b).unwrap().func_id(), Some(sharpen.id()));

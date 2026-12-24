@@ -530,3 +530,67 @@ fn a_collapse_keeps_what_the_inputs_it_feeds_declare() {
     );
     graphs.validate_with(&library).unwrap();
 }
+
+/// The ports of a new compound read down the canvas, whatever the ids: an input by its topmost
+/// consumer, named after it, then by the port's place on it, and an output by its source.
+#[test]
+fn a_collapse_orders_its_ports_down_the_canvas() {
+    let p = PortId::new;
+    // Ids fall as the nodes go down, against the order they are read in.
+    let mut fixture = DocumentFixture::default();
+    let mut ids: Vec<NodeId> = (0..5).map(|_| fixture.node_at(Vec2::ZERO)).collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    let [top, bottom, a, b, sink] = *ids else {
+        unreachable!("five nodes");
+    };
+    for (node, at) in [
+        (top, 0.0),
+        (bottom, 300.0),
+        (a, 0.0),
+        (b, 300.0),
+        (sink, 0.0),
+    ] {
+        fixture = fixture.placed(node, Vec2::new(0.0, at));
+    }
+    let out = |node| OutputPort::new(node, FIRST);
+    for (from, to, port) in [(b, top, 2), (a, top, 3), (a, bottom, 1), (sink, bottom, 2)] {
+        fixture.wire(out(from), InputPort::new(to, p(port)));
+    }
+    let [left, right] = [100.0, 200.0].map(|x| fixture.node_at(Vec2::new(x, 900.0)));
+    fixture.wire(out(bottom), InputPort::new(left, FIRST));
+    fixture.wire(out(top), InputPort::new(right, FIRST));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    let selection = [top, bottom].map(ItemId::Node).into();
+    let plan = collapse(&document, GraphId::Main, &library, &selection)
+        .unwrap()
+        .unwrap();
+    plan.commit(&mut document, &library, &mut Vec::new())
+        .unwrap();
+    let main = document.graphs.main();
+    let instance = main.iter().find(|node| node.compound().is_some()).unwrap();
+    let interface = &document
+        .graphs
+        .compound(instance.compound().unwrap())
+        .unwrap()
+        .decl
+        .interface;
+    let names: Vec<&str> = interface
+        .inputs()
+        .iter()
+        .map(|input| input.name.as_str())
+        .collect();
+    assert_eq!(names, ["b", "c", "b"]);
+    let fed = |port| {
+        main.wiring()
+            .binding(InputPort::new(instance.node_id, p(port)))
+    };
+    let fed: Vec<_> = (1..=3).map(|port| fed(port).cloned()).collect();
+    assert_eq!(fed, [b, a, sink].map(|node| Some(Binding::Wire(out(node)))));
+    let reads = |node| main.wiring().binding(InputPort::new(node, FIRST)).cloned();
+    let instance_out = |port| Some(Binding::wire(instance.node_id, p(port)));
+    assert_eq!(reads(right), instance_out(1), "top gives the first output");
+    assert_eq!(reads(left), instance_out(2));
+}

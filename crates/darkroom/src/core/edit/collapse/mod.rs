@@ -20,7 +20,8 @@
 //! - **Collapse and Expand are inverses**, as Blender's Make Group and Ungroup and ComfyUI's
 //!   convert and unpack.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::Vec2;
 use scenarium::{
@@ -34,9 +35,9 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::item_id::ItemId;
-use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::document::wire_key::WireKey;
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
-use crate::core::edit::fragment::Fragment;
+use crate::core::edit::fragment::{Fragment, Remapped};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::plan::Plan;
@@ -64,7 +65,24 @@ pub(crate) enum CollapseRefusal {
 #[derive(Debug)]
 struct Crossing {
     source: OutputPort,
+    /// Top to bottom for a port that comes in.
     consumers: Vec<InputPort>,
+}
+
+/// Where a port is on the canvas: its node's place, and its own in the node's list.
+#[derive(Clone, Copy, Debug)]
+struct PortPlace {
+    node: Vec2,
+    idx: usize,
+}
+
+impl PortPlace {
+    /// Down the canvas, then across, then down the node.
+    fn reading_order(self, other: Self) -> Ordering {
+        let down = self.node.y.total_cmp(&other.node.y);
+        down.then(self.node.x.total_cmp(&other.node.x))
+            .then(self.idx.cmp(&other.idx))
+    }
 }
 
 /// Plan collapsing the graph nodes of `selection` in `graph` into a new compound and one instance
@@ -110,16 +128,8 @@ pub(crate) fn collapse(
             }));
         }
     }
-    let ghosts = held.ghost_wiring();
-    let ghost_wires = ghosts
-        .wires()
-        .map(|(input, output)| WireKey::Data(DataWire { output, input }));
-    let ghost_edges = ghost_wires.chain(
-        ghosts
-            .subscriptions()
-            .map(|(subscription, _)| WireKey::Event(subscription)),
-    );
-    let crossing = ghost_edges.filter_map(|edge| outside_end(edge.ends()));
+    let crossing =
+        WireKey::of_ghosts(held.ghost_wiring()).filter_map(|edge| outside_end(edge.ends()));
     if let Some(node) = crossing.min() {
         return Some(Err(CollapseRefusal::GhostCrosses {
             node,
@@ -135,10 +145,7 @@ pub(crate) fn collapse(
 
     let mut incoming: Vec<Crossing> = Vec::new();
     let mut outgoing: Vec<Crossing> = Vec::new();
-    for (input, binding) in held.wiring().bindings() {
-        let Binding::Wire(source) = *binding else {
-            continue;
-        };
+    for (input, source) in held.wiring().wires() {
         let crossing = match (
             inside.contains(&source.node_id),
             inside.contains(&input.node_id),
@@ -173,6 +180,37 @@ pub(crate) fn collapse(
             .input(port.port)
             .expect("a wire feeds a declared input")
     };
+    // Ports read down the canvas as the wires that made them do, so those do not cross.
+    let view = document.view(graph);
+    let place = |node_id: NodeId, port: Option<usize>| PortPlace {
+        node: view.node_placements[&node_id].pos,
+        idx: port.expect("a wire joins declared ports"),
+    };
+    let consumer_place = |port: InputPort| {
+        let node = held.find(port.node_id).expect("a wire feeds a graph node");
+        let inputs = &scope.decl(node).ports().inputs;
+        place(
+            port.node_id,
+            inputs.iter().position(|input| input.id == port.port),
+        )
+    };
+    let source_place = |port: OutputPort| {
+        let node = held.find(port.node_id).expect("a wire reads a graph node");
+        let outputs = &scope.decl(node).ports().outputs;
+        place(
+            port.node_id,
+            outputs.iter().position(|output| output.id == port.port),
+        )
+    };
+    for crossing in &mut incoming {
+        crossing
+            .consumers
+            .sort_by(|&a, &b| consumer_place(a).reading_order(consumer_place(b)));
+    }
+    incoming.sort_by(|a, b| {
+        consumer_place(a.consumers[0]).reading_order(consumer_place(b.consumers[0]))
+    });
+    outgoing.sort_by(|a, b| source_place(a.source).reading_order(source_place(b.source)));
     let port_id = |idx: usize| PortId::new(idx as u32 + 1);
     let interface = Interface::new(Ports {
         inputs: incoming
@@ -200,7 +238,6 @@ pub(crate) fn collapse(
             .collect(),
     });
 
-    let view = document.view(graph);
     let poss: Vec<Vec2> = inside
         .iter()
         .map(|node_id| view.node_placements[node_id].pos)
@@ -324,20 +361,10 @@ pub(crate) fn expand(
         .map(|node_id| placements[&node_id].pos)
         .collect();
     let offset = centroid(&poss).map_or(Vec2::ZERO, |centroid| at - centroid);
-    let fresh: BTreeMap<NodeId, NodeId> = fragment
-        .node_ids()
-        .map(|node_id| (node_id, NodeId::unique()))
-        .collect();
-    // The fragment asks for its nodes' ids in their order, then for its ties'.
-    let mut node_ids: VecDeque<NodeId> = fragment.node_ids().map(|id| fresh[&id]).collect();
-    let fragment = fragment.remap(|| {
-        node_ids
-            .pop_front()
-            .unwrap_or_else(NodeId::unique)
-            .as_u128()
-    });
-    let mut placed = fragment.into_intents(offset);
-    let selection = placed.pop();
+    let Remapped {
+        fragment,
+        nodes: fresh,
+    } = fragment.remap(|| NodeId::unique().as_u128());
     let expansion = Expansion {
         held,
         instance,
@@ -346,10 +373,9 @@ pub(crate) fn expand(
     };
     let mut plan = Plan::default();
     plan.graph(graph, [GraphIntent::RemoveNode { node_id: instance }]);
-    plan.graph(graph, placed);
+    plan.graph(graph, fragment.into_intents(offset));
     plan.graph(graph, expansion.joined_wires());
     plan.graph(graph, expansion.joined_subscriptions());
-    plan.graph(graph, selection);
     plan
 }
 
@@ -366,7 +392,7 @@ struct Expansion<'a> {
     held: &'a CoreGraph,
     instance: NodeId,
     inner: &'a CoreGraph,
-    fresh: BTreeMap<NodeId, NodeId>,
+    fresh: HashMap<NodeId, NodeId>,
 }
 
 /// One end of a subscription through the boundary: the port it names after the expand, whether the

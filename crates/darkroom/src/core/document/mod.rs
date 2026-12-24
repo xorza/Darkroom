@@ -17,9 +17,9 @@
 //!   puts each back. Only a load makes a ghost or makes one live again.
 //! - **View and layout state is repaired, not refused.** Refused: refusing the file, as a bad
 //!   viewport alone would keep the graph closed.
-//! - **A removal closes what stops resolving.** Every removal, edit, undo or redo, goes through
-//!   [`Document::remove_node`], which closes each tab and clears each `through` it broke; an
-//!   undo does not reopen the tab. Refused: scanning every tab each frame.
+//! - **A removal closes what stops resolving.** Every step that takes a node out, applied, undone
+//!   or redone, ends in [`Document::prune_views`], which closes each tab and clears each `through`
+//!   it broke; an undo does not reopen the tab. Refused: scanning every tab each frame.
 //! - **The editor keeps a side beside each compound**: its view and the instance its pane shows
 //!   it through. Refused: the view inside scenarium's `Compound`, which puts the editor's layout
 //!   in the framework; a `GraphSet` generic over what a host keeps beside a compound, which
@@ -437,14 +437,12 @@ impl Document {
         None
     }
 
-    /// Drop a node of `graph`, its placement and its selection membership, then each tab and
-    /// each `through` the removal stopped resolving.
-    pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedNode {
+    /// Drop a node of `graph`, its placement and its selection membership. What shows it stays for
+    /// [`Self::prune_views`], as another node may take its place first.
+    pub(crate) fn detach_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedNode {
         let slot = self.slot_mut(graph);
         unplace(slot.view, node_id);
-        let record = slot.graph.detach_node(node_id);
-        self.prune_views(&mut |_| {});
-        record
+        slot.graph.detach_node(node_id)
     }
 
     /// Point instance `node_id` of `graph` at `compound`, then clear each `through` and close each
@@ -462,8 +460,8 @@ impl Document {
         self.prune_views(&mut |_| {});
     }
 
-    /// [`Self::remove_node`] for a ghost node, which has no viewer and places nothing.
-    pub(crate) fn remove_ghost_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedGhost {
+    /// [`Self::detach_node`] for a ghost node.
+    pub(crate) fn detach_ghost_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedGhost {
         let slot = self.slot_mut(graph);
         unplace(slot.view, node_id);
         slot.graph.detach_ghost_node(node_id)
@@ -471,7 +469,7 @@ impl Document {
 
     /// Clear each stale `through` and active preview, then close each tab the document stopped
     /// holding, handing `pruned` each change.
-    fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
+    pub(crate) fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
         if let Some(program_id) = self.active_preview
             && !self.holds_preview_node(program_id)
         {

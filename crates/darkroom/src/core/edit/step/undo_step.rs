@@ -45,6 +45,14 @@ impl UndoStep {
         self.write(document, Direction::Forward);
     }
 
+    /// Apply this step to `document` and push it onto `steps`, unless it changes nothing.
+    pub(crate) fn land(self, document: &mut Document, steps: &mut Vec<Self>) {
+        if !self.is_noop() {
+            self.apply(document);
+            steps.push(self);
+        }
+    }
+
     /// Write the "from" half to `document`, restoring the state before [`Self::apply`].
     pub(crate) fn revert(&self, document: &mut Document) {
         self.write(document, Direction::Backward);

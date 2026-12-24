@@ -141,8 +141,15 @@ fn inputs(ids: &[u32]) -> Interface {
 fn an_update_takes_the_librarys_definition() {
     let dir = TempDir::new("darkroom-library-update");
     let id = CompoundId::from_u128(1);
-    let original = Compound::new("Denoise", inputs(&[1, 2]));
+    let mut original = Compound::new("Denoise", inputs(&[1, 2]));
     let mut theirs = original.clone();
+    let mut fixture = DocumentFixture::default();
+    // A wire off the input that goes, which the library's definition replaces with the graph.
+    let inside = original.graph.add(fixture.plain_node());
+    let within = Binding::wire(original.graph.inputs_node(), PortId::new(1));
+    original
+        .graph
+        .set_input_binding(InputPort::new(inside, PortId::new(1)), within);
     theirs.decl.name = "Denoise, theirs".to_string();
     theirs.decl.interface = inputs(&[2]);
     let file = library_file(id, theirs.clone(), true);
@@ -157,7 +164,6 @@ fn an_update_takes_the_librarys_definition() {
     let shared = scan(dir.path());
     let entry = shared.entry(id).unwrap().clone();
 
-    let mut fixture = DocumentFixture::default();
     insert_compound(&mut fixture.document, id, original);
     let instance = fixture.add_instance(id);
     let port = InputPort::new(instance, PortId::new(1));

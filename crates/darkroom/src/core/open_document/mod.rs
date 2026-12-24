@@ -37,8 +37,9 @@ use common::ErrorChain;
 use scenarium::{GraphId, Library, Manifest};
 use serde::{Deserialize, Serialize};
 
-/// Byte budget for the undo history's packed buffer (1 MiB); the oldest entries drop on overflow.
-const UNDO_HISTORY_BYTES: usize = 1 << 20;
+/// Byte budget for the undo history's packed entries; the oldest drop on overflow. It holds several
+/// picks of thousands of files.
+const UNDO_HISTORY_BYTES: usize = 16 << 20;
 
 /// What applying [`UndoStep`]s obliges the caller to do, folded off the steps' own predicates.
 /// Replay folds its steps from a callback while the history is mutably borrowed, so the commit

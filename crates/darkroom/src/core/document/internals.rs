@@ -93,6 +93,15 @@ pub(crate) struct DocumentFixture {
     pub(crate) library: Library,
 }
 
+impl Document {
+    /// Take a node out as its removal's step does.
+    #[cfg(test)]
+    pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) {
+        self.detach_node(graph, node_id);
+        self.prune_views(&mut |_| {});
+    }
+}
+
 impl DocumentFixture {
     /// A document over hand-built `graphs` and `library`, for cases [`TestGraph`] can't express,
     /// like a node naming a func the library was never given.

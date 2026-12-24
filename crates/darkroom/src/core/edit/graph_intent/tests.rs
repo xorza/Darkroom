@@ -6,18 +6,20 @@ use glam::Vec2;
 use scenarium::{
     Binding, BindingRejection, Boundary, CacheMode, Compound, CompoundId, ConstValue, DataType,
     DetachReason, EventDecl, EventPort, FuncId, GhostBinding, GhostNode, GhostSubscription,
-    GraphId, InputDecl, InputPort, InputState, Interface, Keep, Library, Node, NodeId, NodeRemap,
-    Numbered, OutputDecl, OutputPort, PlacementRejection, Ports, ProgramShape, Subscription,
-    SubscriptionRejection, SubscriptionState, Unresolved, Wiring, internals,
+    GraphId, InputDecl, InputPort, InputState, Interface, Library, Node, NodeAddr, NodeId,
+    NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection, PortMap, Ports, ProgramShape,
+    Subscription, SubscriptionRejection, SubscriptionState, Unresolved, Wiring, internals,
 };
 use scenarium::{PortId, internals::test_graph::TestGraph};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::graph_view::NodePlacement;
+use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::touched::Touched;
 use crate::core::document::viewport::Viewport;
@@ -1298,176 +1300,25 @@ fn a_rename_to_nothing_or_to_its_title_leaves_a_node_unnamed() {
     assert_eq!(name(&document), None, "a blank name is none");
 }
 
-/// Each one-step edit replays exactly: its revert gives back the whole document as before the
-/// commit, and its apply the whole document after it.
+/// An edit to what the document holds already makes no step.
 #[test]
-fn each_edit_reverts_and_redoes_the_whole_document() {
+fn an_edit_that_changes_nothing_makes_no_step() {
     let mut fixture = DocumentFixture::default();
     let a = fixture.node_at(Vec2::ZERO);
     let b = fixture.node_at(Vec2::new(100.0, 0.0));
+    fixture.subscribe(EventPort::new(a, PortId::new(1)), b);
     let mut document = fixture.document;
-    let edits = [
-        (
-            "rename",
-            GraphIntent::RenameNode {
-                node_id: a,
-                to: "renamed".to_string(),
-            },
-        ),
-        (
-            "disable",
-            GraphIntent::SetNodeProperty {
-                node_id: a,
-                to: NodeProperty::Disabled(true),
-            },
-        ),
-        (
-            "cache to disk",
-            GraphIntent::SetNodeProperty {
-                node_id: b,
-                to: NodeProperty::RuntimeCache(CacheMode {
-                    ram: Keep::Never,
-                    disk: true,
-                }),
-            },
-        ),
-        ("subscribe", subscribe(a, b, true)),
-        ("unsubscribe", subscribe(a, b, false)),
-        (
-            "select",
-            GraphIntent::SetSelection {
-                to: BTreeSet::from([ItemId::Node(a), ItemId::Node(b)]),
-            },
-        ),
-        (
-            "deselect one",
-            GraphIntent::SetSelection {
-                to: BTreeSet::from([ItemId::Node(b)]),
-            },
-        ),
-        ("raise", GraphIntent::Raise { node_id: a }),
-        (
-            "bind",
-            GraphIntent::set_input(
-                InputPort::new(b, PortId::new(1)),
-                Binding::wire(a, PortId::new(1)),
-            ),
-        ),
-    ];
-    for (what, intent) in edits {
-        let before = document.clone();
-        let step = intent
-            .commit_one(&mut document, &fixture.library)
-            .unwrap()
-            .unwrap_or_else(|| panic!("{what} commits a step"));
-        let after = document.clone();
-        assert_ne!(after, before, "{what} changed something");
-        step.revert(&mut document);
-        assert_eq!(document, before, "{what}: the revert");
-        step.apply(&mut document);
-        assert_eq!(document, after, "{what}: the redo");
+    let property = |to| GraphIntent::SetNodeProperty { node_id: a, to };
+    for intent in [
+        subscribe(a, b, true),
+        subscribe(b, a, false),
+        property(NodeProperty::RuntimeCache(CacheMode::AUTO)),
+        property(NodeProperty::Disabled(false)),
+    ] {
+        let what = format!("{intent:?}");
+        let step = intent.commit_one(&mut document, &fixture.library).unwrap();
+        assert!(step.is_none(), "{what}: {step:?}");
     }
-}
-
-#[test]
-fn subscribe_unsubscribe_commit_and_undo() {
-    let mut fixture = DocumentFixture::default();
-    let emitter = fixture.node_at(Vec2::ZERO);
-    let subscriber = fixture.node_at(Vec2::new(100.0, 0.0));
-    let mut document = fixture.document;
-
-    let step = subscribe(emitter, subscriber, true)
-        .commit_one(&mut document, &fixture.library)
-        .unwrap()
-        .expect("subscribe commits");
-    assert!(
-        document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-
-    // A second identical subscribe is a no-op (from == to == true).
-    assert!(
-        subscribe(emitter, subscriber, true)
-            .commit_one(&mut document, &fixture.library)
-            .unwrap()
-            .is_none(),
-        "re-subscribing the same edge is a no-op"
-    );
-
-    step.revert(&mut document);
-    assert!(
-        !document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-    step.apply(&mut document);
-    assert!(
-        document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-
-    let step = subscribe(emitter, subscriber, false)
-        .commit_one(&mut document, &fixture.library)
-        .unwrap()
-        .expect("unsubscribe commits");
-    assert!(
-        !document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-    step.revert(&mut document);
-    assert!(
-        document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-
-    // Redo the unsubscribe, then unsubscribing the now-absent edge is a no-op.
-    step.apply(&mut document);
-    assert!(
-        !document
-            .graphs
-            .main()
-            .wiring()
-            .is_subscribed(Subscription::new(
-                EventPort::new(emitter, PortId::new(1)),
-                subscriber
-            ))
-    );
-    assert!(
-        subscribe(emitter, subscriber, false)
-            .commit_one(&mut document, &fixture.library)
-            .unwrap()
-            .is_none(),
-        "unsubscribing a missing edge is a no-op"
-    );
 }
 
 /// An instance that would nest the main graph past [`ProgramShape::MAX_LEVELS`] is refused,
@@ -1517,76 +1368,6 @@ fn an_add_past_a_placement_bound_is_refused() {
             .is_some()
     );
     assert!(document.graphs.main().holds(added));
-}
-
-#[test]
-fn set_node_property_commits_and_reverts() {
-    let mut fixture = DocumentFixture::default();
-    let id = fixture.node_at(Vec2::ZERO);
-    let mut document = fixture.document;
-    // Fresh nodes default to keeping their output while memory allows, and enabled.
-    assert_eq!(
-        document.graphs.main().find(id).unwrap().cache(),
-        Some(CacheMode::AUTO)
-    );
-    assert!(!document.graphs.main().find(id).unwrap().disabled);
-
-    // A representative flip of each property, committed then reverted, so each iteration starts
-    // from the defaults.
-    let cases = [
-        NodeProperty::RuntimeCache(CacheMode {
-            ram: Keep::Always,
-            disk: true,
-        }),
-        NodeProperty::RuntimeCache(CacheMode::ALWAYS),
-        NodeProperty::RuntimeCache(CacheMode {
-            ram: Keep::Never,
-            disk: true,
-        }),
-        NodeProperty::Disabled(true),
-    ];
-    for to in cases {
-        let step = GraphIntent::SetNodeProperty { node_id: id, to }
-            .commit_one(&mut document, &fixture.library)
-            .unwrap()
-            .unwrap_or_else(|| panic!("{to:?} is a real change, not a no-op"));
-        let node = document.graphs.main().find(id).unwrap();
-        match to {
-            NodeProperty::RuntimeCache(m) => assert_eq!(node.cache(), Some(m)),
-            NodeProperty::Disabled(d) => assert_eq!(node.disabled, d),
-            NodeProperty::Compound(_) => unreachable!("no case re-points"),
-        }
-        assert_eq!(
-            step.facts(),
-            EditFacts {
-                program: true,
-                definition: true,
-                ..main_touched()
-            },
-            "a node-property toggle changes no shape, only what a run reads"
-        );
-        step.revert(&mut document);
-        let node = document.graphs.main().find(id).unwrap();
-        assert_eq!(
-            node.cache(),
-            Some(CacheMode::AUTO),
-            "revert restores the cache"
-        );
-        assert!(!node.disabled, "revert restores the disable flag");
-    }
-
-    for to in [
-        NodeProperty::RuntimeCache(CacheMode::AUTO),
-        NodeProperty::Disabled(false),
-    ] {
-        assert!(
-            GraphIntent::SetNodeProperty { node_id: id, to }
-                .commit_one(&mut document, &fixture.library)
-                .unwrap()
-                .is_none(),
-            "{to:?} equals the current value → writes nothing"
-        );
-    }
 }
 
 /// A node with no body, an instance or a boundary node, caches nothing, so a cache mode set on
@@ -2955,4 +2736,148 @@ fn a_read_only_compound_takes_edits_of_its_view_alone() {
         assert_eq!(commit(intent), expected, "{what}");
     }
     assert_eq!(document.graphs, graphs);
+}
+
+/// A replace is one step, and each wire the map moves keeps its route: one on the same port number,
+/// one on a renumbered port, one the new port refuses, now a ghost, and a subscription on a
+/// renumbered event. One of a port with no match loses it, and its tie goes. The node's pinned
+/// inspector stays open through the replace, its undo and its redo.
+#[test]
+fn a_replace_keeps_the_routes_it_moves_and_the_tabs_of_its_node() {
+    let p = PortId::new;
+    let input = |name: &str, data_type| InputDecl::optional(name, data_type);
+    let output = |name: &str| OutputDecl::new(name, DataType::Int);
+    let event = || (EventDecl::new("done"), internals::stub_event());
+    let old = internals::stub_func(FuncId::unique(), "old")
+        .input(1, input("x", DataType::Int))
+        .input(2, input("y", DataType::Int))
+        .output(1, output("out"))
+        .output(2, output("gone"))
+        .event(1, event().0, event().1)
+        .build();
+    let new = internals::stub_func(FuncId::unique(), "new")
+        .input(5, input("x", DataType::Int))
+        .input(6, input("y", DataType::String))
+        .output(1, output("out"))
+        .event(3, event().0, event().1)
+        .build();
+    let mut fixture = DocumentFixture::default();
+    let source = fixture.node_at(Vec2::ZERO);
+    let node = fixture.add(&old);
+    let sink = fixture.node_at(Vec2::new(900.0, 0.0));
+    fixture.library.add(new.clone());
+    let (out, sunk) = (
+        |n| OutputPort::new(node, p(n)),
+        |n| InputPort::new(sink, p(n)),
+    );
+    let data = |output, input| WireKey::Data(DataWire { output, input });
+    let done = |n| WireKey::Event(Subscription::new(EventPort::new(node, p(n)), sink));
+    let read = OutputPort::new(source, p(1));
+    let wires = [
+        fixture.wire(out(1), sunk(1)),
+        fixture.wire(read, InputPort::new(node, p(1))),
+        fixture.wire(read, InputPort::new(node, p(2))),
+        fixture.subscribe(EventPort::new(node, p(1)), sink),
+        fixture.wire(out(2), sunk(2)),
+    ];
+    let ties = wires.map(|wire| fixture.tie(Vec2::ZERO, [wire]));
+    let tab = TabRef::Inspector(InspectTarget::Node {
+        addr: NodeAddr::new(GraphId::Main, node),
+        through: None,
+    });
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture.with_tab(tab);
+    document.validate().unwrap();
+    let before = document.clone();
+
+    let intent = GraphIntent::ReplaceNode {
+        node_id: node,
+        with: Node::from(&new),
+        remap: NodeRemap {
+            inputs: PortMap::new([(p(1), p(5)), (p(2), p(6))]),
+            outputs: PortMap::new([(p(1), p(1))]),
+            events: PortMap::new([(p(1), p(3))]),
+        },
+    };
+    let step = intent.commit_one(&mut document, &library).unwrap().unwrap();
+    document.validate().unwrap();
+    let refused = InputPort::new(node, p(6));
+    assert!(
+        matches!(
+            document.graphs.main().input_state(refused),
+            InputState::Ghost(_)
+        ),
+        "premise: a String input holds no Int wire"
+    );
+    let moved = [
+        data(out(1), sunk(1)),
+        data(read, InputPort::new(node, p(5))),
+        data(read, refused),
+        done(3),
+    ];
+    let expected = moved.into_iter().zip(ties.map(|tie| Route::new([tie])));
+    assert_eq!(document.main_view.routes, expected.collect());
+    assert_eq!(
+        document
+            .main_view
+            .ties
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        ties[..4].iter().copied().collect()
+    );
+    let open = |document: &Document| document.layout.all_tabs().any(|open| open == tab);
+    assert!(open(&document));
+    let after = document.clone();
+    step.revert(&mut document);
+    assert_eq!(document, before);
+    step.apply(&mut document);
+    assert_eq!(document, after);
+}
+
+/// Copies of nodes that overlap stack as the ones they were copied from.
+#[test]
+fn a_duplicate_keeps_the_stacking() {
+    let mut fixture = DocumentFixture::default();
+    let ids = [0, 1, 2].map(|_| fixture.node_at(Vec2::ZERO));
+    // Against the order of their ids, which the selection holds them in.
+    let mut stacked = ids;
+    stacked.sort_unstable();
+    stacked.reverse();
+    let view = &mut fixture.document.main_view;
+    for (z, node_id) in (0..).zip(&stacked) {
+        view.node_placements.get_mut(node_id).unwrap().z = z;
+    }
+    for (idx, node_id) in stacked.iter().enumerate() {
+        let node = fixture.document.graphs.main_mut().find_mut(*node_id);
+        node.unwrap().name = Some(format!("n{idx}"));
+    }
+    let mut document = fixture.document;
+    document.main_view.selected = ids.map(ItemId::Node).into();
+    let copies = GraphIntent::duplicate(
+        &document,
+        GraphId::Main,
+        &fixture.library,
+        IncomingWires::Drop,
+        counter(),
+    );
+    commit_all(&mut document, &fixture.library, copies);
+    let mut made: Vec<_> = document
+        .main_view
+        .selected
+        .iter()
+        .filter_map(|item| item.node())
+        .map(|node_id| {
+            let name = document.graphs.main().find(node_id).unwrap().name.clone();
+            (
+                document.main_view.node_placements[&node_id].z,
+                name.unwrap(),
+            )
+        })
+        .collect();
+    made.sort_unstable();
+    let names: Vec<&str> = made.iter().map(|(_, name)| &name[..2]).collect();
+    assert_eq!(names, ["n0", "n1", "n2"]);
 }

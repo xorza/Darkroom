@@ -43,7 +43,10 @@ impl Reversible for SetSubscription {
     }
 
     fn facts(&self) -> EditFacts {
+        // As a ghost on an input: it shows a port its node does not declare.
+        let ghost = |state: &SubscriptionState| matches!(state, SubscriptionState::Ghost(_));
         EditFacts {
+            ports: ghost(&self.state.from) || ghost(&self.state.to),
             program: true,
             definition: true,
             ..EditFacts::NONE

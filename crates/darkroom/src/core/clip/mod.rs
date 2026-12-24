@@ -12,6 +12,9 @@
 //! - **A pasted compound comes in by [`Entered`]'s rules**: one equal to the definition the
 //!   document holds under its id is that definition, and one that differs comes in under a fresh
 //!   id. Cost: a clip holds a constant's path as the document does.
+//! - **A clip is checked where it is parsed**, and [`Clip::parse`] is the one way in: the order of
+//!   its compounds is derived, its references are held. Refused: relying on the trial commit, which
+//!   runs after the code that trusts them.
 
 pub(crate) mod error;
 
@@ -20,7 +23,9 @@ use std::str;
 
 use common::SerdeFormat;
 use glam::Vec2;
-use scenarium::{Compound, CompoundId, GraphId, GraphSet, Library, Manifest, NodeId};
+use scenarium::{
+    Compound, CompoundId, ConstValue, GraphId, GraphSet, Library, Manifest, NodeId, PathForm,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::core::clip::error::PasteError;
@@ -42,7 +47,7 @@ pub(crate) const PASTE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
 /// The most text a clip is read from.
 pub(crate) const MAX_BYTES: usize = 16 << 20;
 
-/// A fragment and each compound it places, those placed first, with the manifest of what each
+/// A fragment and each compound it places, however deep, with the manifest of what each
 /// func they name declared in the build that copied, so a paste into a build that lacks one keeps
 /// a ghost node that says what it was.
 #[derive(Debug, Serialize, Deserialize)]
@@ -120,19 +125,44 @@ impl Clip {
         text
     }
 
-    /// The clip `text` holds, or `None` for text that is no clip, as one that names two compounds
-    /// alike or gives one no id.
+    /// The clip `text` holds, or `None` for text that is no clip: one no copy makes, as
+    /// [`Self::is_whole`] says.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         if text.len() > MAX_BYTES {
             return None;
         }
         let body = text.strip_prefix(HEADER)?.strip_prefix('\n')?;
         let clip: Self = SerdeFormat::Ron.deserialize(body.as_bytes()).ok()?;
+        clip.is_whole().then_some(clip)
+    }
+
+    /// Whether the clip holds what the code after a parse trusts: each compound under an id of its
+    /// own, each route through ties of the fragment, and no path that needs a folder to read it
+    /// against, as a document in memory holds none.
+    fn is_whole(&self) -> bool {
         let mut ids = BTreeSet::new();
-        clip.compounds
+        let inside = self
+            .compounds
             .iter()
-            .all(|compound| !compound.id.is_nil() && ids.insert(compound.id))
-            .then_some(clip)
+            .flat_map(|clip| clip.compound.graph.constants().map(|(_, value)| value));
+        let defaults = self
+            .compounds
+            .iter()
+            .flat_map(|clip| clip.compound.decl.interface.inputs())
+            .filter_map(|input| input.default_value.as_ref());
+        let mut paths = self
+            .fragment
+            .constants()
+            .chain(inside)
+            .chain(defaults)
+            .filter_map(ConstValue::as_fs_paths)
+            .flatten();
+        self.fragment.is_whole()
+            && self
+                .compounds
+                .iter()
+                .all(|clip| !clip.id.is_nil() && ids.insert(clip.id))
+            && paths.all(|path| PathForm::of(path) != PathForm::Relative)
     }
 
     /// Plan pasting this clip into `graph`, its nodes `offset` from where they were copied, under
@@ -165,7 +195,7 @@ impl Clip {
         let brought =
             Entered::parse(carried, library, &manifest).bring_into(document, fragment.placed());
         fragment.repoint(|id| brought.id(id));
-        let fragment = fragment.remap(|| NodeId::unique().as_u128());
+        let fragment = fragment.remap(|| NodeId::unique().as_u128()).fragment;
         let mut plan = Plan::default();
         for compound in brought.compounds {
             plan.compound(CompoundIntent::Add(Box::new(compound)));

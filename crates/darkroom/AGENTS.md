@@ -111,6 +111,9 @@ run. Refused: a pass-through node, which changes the graph for layout.
   drag, the breaker's chord plus Shift, as Blender adds reroutes; it only ties, and Delete or the
   tie's menu removes one.
 - **A wire is both of its ends**, so a rewire drops its route in the same undo step.
+- **Replace keeps the route of a wire it carries over**, under the new port's number where that
+  differs: the node keeps its id and its place, so the wire joins the same two ends. Refused: dropping
+  each, by which every ribbon round a node is tied again after a Replace.
 - **A tie is an item** in the one selection, and a node set takes the ties inside it. Refused: a
   second selection set.
 - **One wire leaves through the tie's menu.** Refused: dragging a strand out of the band.

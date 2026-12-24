@@ -189,7 +189,7 @@ impl PortEdit {
         // The events go with the data ports, so an edit of one list keeps the others.
         Interface::checked(ports)
             .and_then(|edited| edited.with_event_ports(events))
-            .unwrap_or_else(|_| interface.clone())
+            .expect("an edit of a valid interface, under a fresh id and an admitted default, holds")
     }
 }
 

@@ -8,7 +8,7 @@ use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::touched::Touched;
 use crate::core::edit::edit_facts::EditFacts;
-use crate::core::edit::step::change::{Direction, EntryEdit};
+use crate::core::edit::step::change::Direction;
 
 /// A compound's whole entry, its definition and the side the editor keeps beside it, coming
 /// into the document or leaving it. A removal holds only while no node places the compound:
@@ -19,6 +19,22 @@ pub(crate) struct SetCompound {
     compound: Compound,
     side: CompoundSide,
     edit: EntryEdit,
+}
+
+/// Which way a [`SetCompound`] moves its compound when it applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum EntryEdit {
+    Insertion,
+    Removal,
+}
+
+impl EntryEdit {
+    const fn puts_in(self, dir: Direction) -> bool {
+        matches!(
+            (self, dir),
+            (Self::Insertion, Direction::Forward) | (Self::Removal, Direction::Backward)
+        )
+    }
 }
 
 impl SetCompound {
