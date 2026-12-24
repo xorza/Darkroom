@@ -55,7 +55,7 @@ pub enum DetachReason {
     Recursive,
     #[error("it nests compounds past {max} levels", max = ProgramId::MAX_LEN)]
     TooDeep,
-    #[error("it makes the program larger than {max} nodes", max = ProgramShape::MAX_NODES)]
+    #[error("it makes the program larger than {max} nodes and instances", max = ProgramShape::MAX_NODES)]
     TooLarge,
 }
 
@@ -167,7 +167,8 @@ pub struct GraphSetValidationError {
     pub error: GraphValidationError,
 }
 
-/// Why [`GraphSet::admit_nodes`](crate::GraphSet::admit_nodes) refuses to add nodes to a graph.
+/// Why a set refuses the nodes or the definitions an edit would put in: what
+/// [`GraphSet::admit_nodes`](crate::GraphSet::admit_nodes) answers.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum PlacementRejection {
     #[error("it places a compound inside itself")]
@@ -175,7 +176,7 @@ pub enum PlacementRejection {
     #[error("graph {graph:?} would nest {levels} levels, past {max}", max = ProgramShape::MAX_LEVELS)]
     TooDeep { graph: GraphId, levels: usize },
     #[error(
-        "graph {graph:?} would expand into {node_count} program nodes, past {max}",
+        "graph {graph:?} would expand into {node_count} nodes and instances, past {max}",
         max = ProgramShape::MAX_NODES
     )]
     TooLarge { graph: GraphId, node_count: usize },

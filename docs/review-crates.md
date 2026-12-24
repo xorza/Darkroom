@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 15 batches, 224 items
+- [Part 2: Plan](#part-2-plan): 15 batches, 222 items
 
 # Part 1: Proposal
 
@@ -2046,21 +2046,6 @@ Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/s
     `follow_library` counts the updates that landed, those whose `synced.library` is the entry's digest after the edits, and says "updated" only for a count above 0, so the refusal stays on the status bar.
     Tests. scenarium: compounds 2..=8 chained, 8 holding a `src`, the main graph placing 2 (8 levels); `admit_definitions` of 8 placing a new 9 that holds a `src` is `Err(TooDeep { graph: Main, levels: 9 })`; with the main graph placing 3, `Ok(())`. A definition that places the compound holding it is `Err(Recursive)`. darkroom: the same as an `Update`: document unchanged, no step, `facts.refused == Some(Update(TooDeep { graph: Main, levels: 9 }))`.
   - **Needs:** DED6 + DCO7 for `Entered` (or the same order over today's functions)
-
-- [ ] **DED13: Replace and Make Unique are refused past half the size bound, because the node they replace is counted too.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/edit/graph_intent/mod.rs:544-548, 811-815
-  - **Defect:** both call `admit_nodes(graph_id, [&with])` with the old node still in the graph. The recursion half is right either way.
-  - **Who meets it:** a person who replaces, or makes unique, an instance that expands into more than half of 2^16 nodes; rare
-  - **Target:** both call `graphs.admit_replacement(graph_id, node_id, &with)` (SCG-2 + DED9), an edit with `removed: Some(node_id)`. Test on the 2^16 fixture: the main graph at exactly `MAX_NODES` with instance `n(1)`; `admit_replacement(Main, n(1), &instance of an equal compound)` is `Ok(())`, while `admit_nodes(Main, [&the same])` is `Err(TooLarge { .. })`.
-  - **Needs:** SCG-2 + DED9
-
-- [ ] **SCG-7: The expansion bound counts func nodes only, so instances of func-less compounds expand without limit.** *bug, crash*
-  - **Where:** crates/scenarium/src/graph/graph_set/program_shape.rs:14-53; crates/scenarium/src/graph/graph_set/mod.rs:17-22 (decision text); crates/scenarium/src/graph/error.rs:58, 178
-  - **Defect:** an instance weighs `inner.node_count`, which is 0 for a compound with no func, while the compile and `GraphSet::instances` visit each instance. `reconcile` and `admit_nodes` accept 32 instances a level over 7 levels: 32^7 = 3.4e10 visits. A document file is another person's data, so the bound has to hold for it.
-  - **Who meets it:** a person who opens a crafted file, or one with empty compounds nested about 7 deep with many instances each; contrived by hand
-  - **Target:** `NodeKind::Instance` weighs `inner.node_count.saturating_add(1)`; `node_count` is documented as "the program nodes and the instances it expands into, all a compile visits". Boundary nodes stay 0, at most a small number a compound. Texts: "would expand into {node_count} nodes and instances, past {max}" and "it makes the program larger than {max} nodes and instances".
-    Tests, 32 instances a level: compounds 1..=4 weigh 0, 32, 32 x 33 = 1 056, 32 x 1 057 = 33 824; a fifth compound takes one instance of 4 (33 825) and refuses a second, `TooLarge { node_count: 67 650 }`.
-    Two fixtures move. `a_program_past_the_node_bound...`: 255 `src`s in 1, 255 instances of it in 2 (255 x 256 = 65 280), the main graph with `src`s n(1)..=n(256) and an instance n(1000) (65 281), 65 537 in all, and the instance goes. `an_add_inside_a_compound...`: 254 `src`s in place of 255 in compound 1 and in the main graph: 256 x 255 = 65 280 in 2, 65 280 + 1 + 254 = 65 535 in the main graph, so one more is admitted and two give 65 537; two more in 1 give 256 x 257 + 255 = 66 047, the number asserted today.
 
 - [ ] **DED7: A definition from a clip or a library file enters with a view nobody repaired.** *bug, crash*
   - **Where:** crates/darkroom/src/core/edit/bring_in.rs:59-80; crates/darkroom/src/core/document/mod.rs:595-612, 772-860 (`repair_view`, `repair_ties`); crates/darkroom/src/core/document/graph_view.rs

@@ -131,6 +131,12 @@ fn a_placement_that_closes_a_loop_is_refused() {
     );
     assert_eq!(admit(GraphId::Compound(s(1)), s(2)), Ok(()));
     assert_eq!(admit(GraphId::Main, s(1)), Ok(()));
+    let mut looped = set.graph(GraphId::Compound(s(2))).clone();
+    looped.insert(n(11), instance(s(1)));
+    assert_eq!(
+        set.admit_definitions(BTreeMap::from([(s(2), &looped)])),
+        Err(PlacementRejection::Recursive)
+    );
 
     // Compound 1 places nothing yet, so a walk in id order reaches it before 2; an instance of 2
     // added to it is measured all the same.
@@ -263,6 +269,38 @@ fn a_ninth_level_is_refused_and_detached() {
     let second = Node::instance(s(2));
     assert_eq!(set.admit_nodes(GraphId::Main, [&second]), Ok(()));
 
+    // The last link's definition grows one level: past the bound where the main graph places the
+    // first of the eight below it, within it where it places the next one down.
+    let mut grown = set.graph(GraphId::Compound(s(8))).clone();
+    grown.insert(n(2), Node::instance(s(9)));
+    let mut leaf = empty("leaf").graph;
+    leaf.insert(n(1), node(&library, SRC));
+    let update =
+        |set: &GraphSet| set.admit_definitions(BTreeMap::from([(s(8), &grown), (s(9), &leaf)]));
+    let mut placing = set.clone();
+    placing.main_mut().insert(n(2), Node::instance(s(2)));
+    placing
+        .graph_mut(GraphId::Compound(s(1)))
+        .detach_node(n(101));
+    assert_eq!(
+        update(&placing),
+        Err(PlacementRejection::TooDeep {
+            graph: GraphId::Main,
+            levels: 9
+        })
+    );
+    placing.main_mut().detach_node(n(2));
+    placing.main_mut().insert(n(2), Node::instance(s(3)));
+    assert_eq!(update(&placing), Ok(()));
+    assert_eq!(
+        update(&set),
+        Err(PlacementRejection::TooDeep {
+            graph: GraphId::Compound(s(1)),
+            levels: 9
+        }),
+        "the main graph fits, and the first compound past the bound is named"
+    );
+
     set.main_mut().insert(n(2), first);
     let error = set.validate_with(&library).unwrap_err();
     assert_eq!(error.graph, GraphId::Main);
@@ -284,23 +322,40 @@ fn a_ninth_level_is_refused_and_detached() {
     set.validate_with(&library).unwrap();
 }
 
-/// 256 `src`s in one compound and 256 instances of it in another make 2¹⁶ program nodes, which
-/// [`ProgramShape::MAX_NODES`] admits; a `src` beside an instance of the second in the main graph
-/// makes one more, which it does not. Nodes are taken in id order, so the `src`, 1, stays and the
-/// instance, 2, goes.
+/// 255 `src`s in one compound and 255 instances of it in another make 255 × (255 + 1) = 65 280
+/// nodes and instances. 256 `src`s and an instance of the second in the main graph are 256 +
+/// 65 281 = 65 537, one past [`ProgramShape::MAX_NODES`]. Nodes are taken in id order, so the
+/// `src`s, 1 to 256, stay and the instance, 1000, goes. A replacement counts without the node it
+/// takes the place of, so the main graph at the bound takes one instance for another of its size.
 #[test]
 fn a_program_past_the_node_bound_is_refused_and_detached() {
     let library = library();
     let mut set = GraphSet::default();
     set.insert_compound(s(1), empty("wide"));
     set.insert_compound(s(2), empty("wider"));
-    for id in 0..256 {
+    for id in 0..255 {
         set.graph_mut(GraphId::Compound(s(1)))
             .insert(n(1000 + id), node(&library, SRC));
         place(&mut set, GraphId::Compound(s(2)), n(1000 + id), s(1));
     }
-    set.main_mut().insert(n(1), node(&library, SRC));
-    place(&mut set, GraphId::Main, n(2), s(2));
+    for id in 1..=255 {
+        set.main_mut().insert(n(id), node(&library, SRC));
+    }
+    place(&mut set, GraphId::Main, n(1000), s(2));
+    set.validate_with(&library).unwrap();
+    let instance = Node::instance(s(2));
+    assert_eq!(
+        set.admit_replacement(GraphId::Main, n(1000), &instance),
+        Ok(())
+    );
+    assert_eq!(
+        set.admit_nodes(GraphId::Main, [&instance]),
+        Err(PlacementRejection::TooLarge {
+            graph: GraphId::Main,
+            node_count: ProgramShape::MAX_NODES + 65_281
+        })
+    );
+    set.main_mut().insert(n(256), node(&library, SRC));
 
     let error = set.validate_with(&library).unwrap_err();
     assert_eq!(error.graph, GraphId::Main);
@@ -315,15 +370,51 @@ fn a_program_past_the_node_bound_is_refused_and_detached() {
     let report = set.reconcile(&library, &Manifest::default());
     assert_eq!(
         ghosted(&report.of(GraphId::Main)),
-        [(n(2), DetachReason::TooLarge)]
+        [(n(1000), DetachReason::TooLarge)]
     );
-    assert!(set.main().find(n(1)).is_some());
+    assert_eq!(set.main().len(), 256);
     set.validate_with(&library).unwrap();
 }
 
-/// An add grows every graph that places the graph it lands in. Compound 1 holds 255 `src`s,
-/// compound 2 holds 256 instances of it, 255 × 256 = 65 280 program nodes, and the main graph an
-/// instance of 2 and 255 `src`s, 65 535. One `src` more inside 2 brings the main graph to
+/// 32 instances a level of a compound that holds no func: each instance is a visit, so compounds
+/// 1 to 4 weigh 0, 32, 32 × 33 = 1 056 and 32 × 1 057 = 33 824. A fifth takes one instance of the
+/// fourth, 33 825, and a second would make 67 650.
+#[test]
+fn instances_of_an_empty_compound_count_against_the_bound() {
+    let mut set = GraphSet::default();
+    for id in 1..=5 {
+        set.insert_compound(s(id), empty("level"));
+    }
+    for id in 2..=4 {
+        for instance in 0..32 {
+            place(
+                &mut set,
+                GraphId::Compound(s(id)),
+                n(100 + instance),
+                s(id - 1),
+            );
+        }
+    }
+    let shapes = set.shapes(&set.walk().post_order);
+    assert_eq!(
+        [1, 2, 3, 4].map(|id| shapes[&s(id)].node_count),
+        [0, 32, 1056, 33_824]
+    );
+    let fifth = GraphId::Compound(s(5));
+    let instance = Node::instance(s(4));
+    assert_eq!(set.admit_nodes(fifth, [&instance]), Ok(()));
+    assert_eq!(
+        set.admit_nodes(fifth, [&instance, &instance]),
+        Err(PlacementRejection::TooLarge {
+            graph: fifth,
+            node_count: 67_650
+        })
+    );
+}
+
+/// An add grows every graph that places the graph it lands in. Compound 1 holds 254 `src`s,
+/// compound 2 holds 256 instances of it, 255 × 256 = 65 280 nodes and instances, and the main
+/// graph an instance of 2 and 254 `src`s, 65 535. One `src` more inside 2 brings the main graph to
 /// 65 536, the bound, and is admitted; two bring it to 65 537 and are refused, naming the main
 /// graph and its count, though 2 itself stays within the bound.
 #[test]
@@ -332,7 +423,7 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
     let mut set = GraphSet::default();
     set.insert_compound(s(1), empty("leaves"));
     set.insert_compound(s(2), empty("rows"));
-    for id in 0..255 {
+    for id in 0..254 {
         set.graph_mut(GraphId::Compound(s(1)))
             .insert(n(1000 + id), node(&library, SRC));
         set.main_mut().insert(n(1000 + id), node(&library, SRC));
@@ -353,7 +444,7 @@ fn an_add_inside_a_compound_is_held_to_the_bound_of_each_graph_that_places_it() 
         })
     );
     // Two more in `leaves` pass the bound in both graphs that place it: `rows` expands into
-    // 256 × 257 = 65 792 nodes and the main graph into 255 more. The main graph, first in id
+    // 256 × 257 = 65 792 and the main graph into 255 more. The main graph, first in id
     // order, is named.
     assert_eq!(
         set.admit_nodes(GraphId::Compound(s(1)), [&src, &src]),

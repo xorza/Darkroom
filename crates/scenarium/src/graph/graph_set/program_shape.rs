@@ -3,23 +3,25 @@
 use hashbrown::HashMap;
 
 use crate::graph::Graph;
-use crate::graph::node::NodeKind;
+use crate::graph::node::{Node, NodeKind};
 use crate::identity::CompoundId;
 use crate::identity::program_id::ProgramId;
 
-/// What a graph expands into: how deep its program paths run and how many program nodes it makes.
+/// What a graph expands into: how deep its program paths run and how much a compile visits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProgramShape {
     /// The longest program path among its nodes: 1 for funcs alone, one more per enclosing
     /// instance.
     pub levels: usize,
+    /// The program nodes and the instances it expands into, all a compile visits: an instance
+    /// counts itself, or a compound that holds no func could be placed without end.
     pub node_count: usize,
 }
 
 impl ProgramShape {
     /// The deepest a graph nests, as a [`ProgramId`] holds this many ids.
     pub const MAX_LEVELS: usize = ProgramId::MAX_LEN;
-    /// The most program nodes a graph expands into: 2¹⁶, past any graph wired by hand yet small
+    /// The most program nodes and instances a graph expands into: 2¹⁶, past any graph wired by hand yet small
     /// enough that a blowup is a refused edit, not a compile that runs out of memory.
     pub const MAX_NODES: usize = 1 << 16;
 
@@ -35,7 +37,7 @@ impl ProgramShape {
                     .expect("a placed compound's shape is known before its instance's");
                 Self {
                     levels: inner.levels + 1,
-                    node_count: inner.node_count,
+                    node_count: inner.node_count.saturating_add(1),
                 }
             }
             NodeKind::Boundary(_) => Self::default(),
@@ -49,9 +51,16 @@ impl ProgramShape {
         }
     }
 
-    pub(super) fn of_graph(graph: &Graph, shapes: &HashMap<CompoundId, Self>) -> Self {
-        graph.iter().fold(Self::default(), |shape, node| {
+    pub(super) fn of_nodes<'a>(
+        nodes: impl IntoIterator<Item = &'a Node>,
+        shapes: &HashMap<CompoundId, Self>,
+    ) -> Self {
+        nodes.into_iter().fold(Self::default(), |shape, node| {
             shape.beside(Self::of_node(&node.kind, shapes))
         })
+    }
+
+    pub(super) fn of_graph(graph: &Graph, shapes: &HashMap<CompoundId, Self>) -> Self {
+        Self::of_nodes(graph.nodes.values(), shapes)
     }
 }

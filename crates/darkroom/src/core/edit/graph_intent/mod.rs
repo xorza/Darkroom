@@ -555,7 +555,7 @@ impl GraphIntent {
                         let mut placed = node.clone();
                         placed.set_compound(to);
                         graphs
-                            .admit_nodes(graph_id, [&placed])
+                            .admit_replacement(graph_id, node_id, &placed)
                             .map_err(EditRefusal::Placement)?;
                         PropertyChange::Compound(Change { from, to })
                     }
@@ -839,7 +839,7 @@ fn replace(
     }
     document
         .graphs
-        .admit_nodes(graph_id, [&with])
+        .admit_replacement(graph_id, node_id, &with)
         .map_err(EditRefusal::Placement)?;
     let record = graph.replaced(scope, node_id, with, &remap);
     let mut ties = TiesDraft::new(view);
