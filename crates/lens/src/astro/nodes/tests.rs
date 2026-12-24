@@ -1003,10 +1003,10 @@ async fn build_masters_takes_each_role_from_its_own_input() {
         })
         .collect();
     for (wired, want) in [
-        (&[0][..], "dark, defects; 1 defective pixels, 0.002%"),
-        (&[1, 2], "flat, bias, defects; 1 defective pixels, 0.002%"),
+        (&[0][..], "dark, defects; 1 defective pixel, 0.002%"),
+        (&[1, 2], "flat, bias, defects; 1 defective pixel, 0.002%"),
         (&[2], "bias"),
-        (&[1, 3], "flat, defects; 1 defective pixels, 0.002%"),
+        (&[1, 3], "flat, defects; 1 defective pixel, 0.002%"),
     ] {
         let mut inputs = default_inputs(build);
         for &idx in wired {

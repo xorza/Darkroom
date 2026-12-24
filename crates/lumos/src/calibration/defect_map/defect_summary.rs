@@ -54,9 +54,14 @@ fn percentage(part: usize, whole: usize) -> f32 {
 /// `(R 0.010%, G 0.002%, B 0.008%)`.
 impl Display for DefectSummary {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let noun = if self.defective_pixels == 1 {
+            "pixel"
+        } else {
+            "pixels"
+        };
         write!(
             formatter,
-            "{} defective pixels, {:.3}%",
+            "{} defective {noun}, {:.3}%",
             self.defective_pixels,
             self.percentage()
         )?;

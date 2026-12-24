@@ -776,9 +776,9 @@ fn correct_cfa_dimension_mismatch() {
 }
 
 /// A pixel both hot and dead is one defective pixel: 4 × 4 with hot {1, 2} and cold {2, 3} is
-/// three pixels, 18.75% of 16. On RGGB, 1 and 3 are greens of row 0 and 2 is a red: red has 1
-/// hot, 1 cold and 1 defective of its 4 photosites, 25%; green 1, 1 and 2 of its 8, 25%; blue
-/// none of 4. An index past the sensor is refused rather than stored.
+/// three pixels, 18.75% of 16, and one alone is 6.25%. On RGGB, 1 and 3 are greens of row 0 and 2
+/// is a red: red has 1 hot, 1 cold and 1 defective of its 4 photosites, 25%; green 1, 1 and 2 of
+/// its 8, 25%; blue none of 4. An index past the sensor is refused rather than stored.
 #[test]
 fn a_pixel_hot_and_dead_counts_once() {
     let size = USize2::new(4, 4);
@@ -815,6 +815,11 @@ fn a_pixel_hot_and_dead_counts_once() {
     assert_eq!(
         map.summary(&CfaType::Mono).to_string(),
         "3 defective pixels, 18.750%"
+    );
+    let one = DefectMap::from_lists(size, hot(vec![1]), vec![]).unwrap();
+    assert_eq!(
+        one.summary(&CfaType::Mono).to_string(),
+        "1 defective pixel, 6.250%"
     );
     assert!(DefectMap::from_lists(size, hot(vec![16]), vec![]).is_none());
     assert!(DefectMap::from_lists(size, hot(vec![]), vec![15]).is_some());
