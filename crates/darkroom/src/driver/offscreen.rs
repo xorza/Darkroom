@@ -187,6 +187,7 @@ fn launch(ui: &mut Ui) -> App {
         LaunchInputs {
             preferences: PreferencesStore::Memory.open(),
             document: None,
+            recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
         },
     )

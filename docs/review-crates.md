@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 16 batches, 229 items
+- [Part 2: Plan](#part-2-plan): 16 batches, 228 items
 
 # Part 1: Proposal
 
@@ -2005,27 +2005,16 @@ Each item whose shape differs from its target, and why.
 
 - **DCO12.** `copy_hashed` takes no `CancelToken`: a pack that is cancelled reads through a reader
   that fails once the token is, so a save and an unpack have no `Cancelled` case they never meet.
+- **DCO14.** The first unsaved edit is written at once and the next 30 s after it, not each 30 s
+  after it came, which costs the same writes and leaves less unwritten. `Recovery::open` claims the
+  copies left behind and its own under one folder lock, and a `LeftBehind` holds its loaded contents,
+  as the prompt names the file. The prompt outlives a document opened from the desktop.
 
 ## Batch 6: What a save keeps
 
 Files: `common`: `fs`; `darkroom`: `core/document`, `core/io`, `core/open_document`, `core/runtime_host`, `core/shared_library`, `driver`, `gui/app`, `gui/dialogs`.
 
 DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one rewrite.
-
-- [ ] **DCO14: A crash loses all work since the last save; nothing keeps a recovery copy.** *structure, data loss*
-  - **Where:** Cargo.toml:200; crates/darkroom/src/core/runtime_host/mod.rs:342; new crates/darkroom/src/core/io/recovery/mod.rs; crates/darkroom/src/gui/app/mod.rs
-  - **Defect:** `panic = "abort"` in release; no autosave, journal or recovery in the crate, docs/TODO.md or docs/ISSUES.md.
-  - **Who meets it:** any person whose release build aborts on a panic, faults in a native library or is killed for memory while edits are unsaved
-  - **Target:** (Declared in the proposal.)
-    - `App` holds `recovery: Option<Recovery>`, over `platform::config_dir()/recovery`. `None` in a driven session, which neither reads nor writes a person's files, and where the folder is not there and cannot be made, which is logged.
-    - A session owns `<id>.ron` and holds a lock on `<id>.lock` (std `File::try_lock`, behind `common::fs`) for its life, so a file whose lock is free is a crashed session's.
-    - One rule: while the document is dirty and `content_revision` differs from the one written, write at most every 30 s, the document cloned on the frame, encoded and published on a thread named `recovery-write`; `Ui::request_repaint_after` wakes an idle window for it. One file a session, one write in flight.
-    - A save, a discard, a document replaced and a clean quit remove it.
-    - At launch, `DocumentDialog::Recover(RecoverPrompt)` (DAS2) over what `LeftBehind::claim_all` took: "Darkroom closed with unsaved changes to “x”", with Later, Discard and Restore, the last the default. Discard removes that copy and asks about the next. Restore opens it dirty, with its path and stamp, and hands the copy to `Recovery::restored`, so it goes only when this session's own copy is on disk. Later, Esc and Restore keep the rest for the next launch.
-    - A copy that does not load is logged and left where it is.
-    - Tests: written at 30 s on the stepped clock and not at 29; no second write with no edit; gone after a save; a copy whose lock is held is not offered, nor one a second launch has claimed; restore gives an equal document, dirty, with its path, and the old copy stands until the new one is written; of 11 copies the oldest goes.
-  - **Saved format:** a new recovery file; documents unchanged
-  - **Needs:** DCO5 for the stamp, DAS2 and XDU-8 for the dialog
 
 - [ ] **DPW5: A save name with a dot loses what follows the dot.** *bug, wrong result*
   - **Where:** crates/darkroom/src/gui/dialogs/mod.rs:127-142

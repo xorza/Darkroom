@@ -19,6 +19,7 @@ use std::path::{self, Component, Path, PathBuf};
 
 use common::{SerdeFormat, fs};
 use scenarium::{Library, Manifest};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
@@ -160,38 +161,71 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
     // An archive is read where it lies, as its bundled files may exceed the document limit; plain
     // text is read whole.
     let (ron, archive) = match DocumentFormat::of(&signature) {
-        DocumentFormat::Ron => {
-            // One byte past the limit tells a file over it from one at it, without trusting a
-            // size the file system reported before the read.
-            let mut bytes = Vec::new();
-            file.take(MAX_DOCUMENT_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .map_err(read)?;
-            if !fits(bytes.len() as u64) {
-                return Err(DocumentLoadError::DocumentTooLarge {
-                    path: path.to_path_buf(),
-                    size: bytes.len() as u64,
-                });
-            }
-            (bytes, None)
-        }
+        DocumentFormat::Ron => (read_text(file, path)?, None),
         DocumentFormat::ZippedRon => {
             let mut archive = document_format::open_archive(file, path)?;
             (document_format::unzip(&mut archive, path)?, Some(archive))
         }
     };
-    let file =
-        SerdeFormat::Ron
-            .deserialize(&ron)
-            .map_err(|source| DocumentLoadError::Deserialize {
-                path: path.to_path_buf(),
-                source: Box::new(source),
-            })?;
     Ok(Decoded {
-        file,
+        file: decode_text(&ron, path)?,
         archive,
         stamp,
     })
+}
+
+/// The whole text of `file`, the one at `path`, within the document limit.
+pub(super) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
+    // One byte past the limit tells a file over it from one at it, without trusting a size the
+    // file system reported before the read.
+    let mut bytes = Vec::new();
+    file.take(MAX_DOCUMENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| DocumentLoadError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if !fits(bytes.len() as u64) {
+        return Err(DocumentLoadError::DocumentTooLarge {
+            path: path.to_path_buf(),
+            size: bytes.len() as u64,
+        });
+    }
+    Ok(bytes)
+}
+
+/// What `text`, read from `path`, holds.
+pub(super) fn decode_text<T: DeserializeOwned>(
+    text: &[u8],
+    path: &Path,
+) -> Result<T, DocumentLoadError> {
+    SerdeFormat::Ron
+        .deserialize(text)
+        .map_err(|source| DocumentLoadError::Deserialize {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })
+}
+
+/// `value` as the text a file at `path` holds, within the document limit.
+pub(super) fn encode_text(
+    value: &impl Serialize,
+    path: &Path,
+) -> Result<Vec<u8>, DocumentSaveError> {
+    let text =
+        SerdeFormat::Ron
+            .serialize(value)
+            .map_err(|source| DocumentSaveError::Serialize {
+                path: path.to_path_buf(),
+                source,
+            })?;
+    if !fits(text.len() as u64) {
+        return Err(DocumentSaveError::DocumentTooLarge {
+            path: path.to_path_buf(),
+            size: text.len() as u64,
+        });
+    }
+    Ok(text)
 }
 
 /// Write `document` to `path` in the format its extension names, with the manifest `library`
@@ -274,21 +308,13 @@ fn write(
             });
         }
     };
-    let encoded = SerdeFormat::Ron
-        .serialize(&FileRef {
+    let encoded = encode_text(
+        &FileRef {
             document: paths.of(&bundled, path).as_ref(),
             manifest,
-        })
-        .map_err(|source| DocumentSaveError::Serialize {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    if !fits(encoded.len() as u64) {
-        return Err(DocumentSaveError::DocumentTooLarge {
-            path: path.to_path_buf(),
-            size: encoded.len() as u64,
-        });
-    }
+        },
+        path,
+    )?;
 
     fs::publish(path, fs::PublicationMode::Durable, |file| {
         format.write(file, &encoded, files)?;

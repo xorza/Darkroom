@@ -33,7 +33,8 @@ use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport};
 use crate::core::status_log::{StatusFamily, StatusLog};
 use common::ErrorChain;
-use scenarium::{GraphId, Library};
+use scenarium::{GraphId, Library, Manifest};
+use serde::{Deserialize, Serialize};
 
 /// Byte budget for the undo history's packed buffer (1 MiB); the oldest entries drop on overflow.
 const UNDO_HISTORY_BYTES: usize = 1 << 20;
@@ -132,6 +133,10 @@ pub(crate) struct Launched {
 impl OpenDocument {
     pub(crate) const fn document(&self) -> &Document {
         &self.document
+    }
+
+    pub(crate) const fn on_disk(&self) -> Option<&OnDisk> {
+        self.on_disk.as_ref()
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
@@ -370,6 +375,24 @@ impl OpenDocument {
         Ok(Loaded { open, report })
     }
 
+    /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
+    /// dirty: its file, if it has one, holds an older version.
+    pub(crate) fn restored(recovered: RecoveryFile, library: &Library) -> Loaded {
+        let RecoveryFile {
+            on_disk,
+            manifest,
+            mut document,
+        } = recovered;
+        let report = document.reconcile(library, &manifest);
+        let open = Self {
+            document,
+            on_disk,
+            dirty: true,
+            ..Self::default()
+        };
+        Loaded { open, report }
+    }
+
     /// The document a launching frontend opens: its `argument` when the command line named a
     /// file, otherwise `remembered` when the preferences reopen it.
     ///
@@ -478,11 +501,24 @@ impl OpenDocument {
 }
 
 /// The file of an open document: where it is, and the version this session read or wrote last.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct OnDisk {
-    path: PathBuf,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OnDisk {
+    pub(crate) path: PathBuf,
     /// `None` where the system states no time, and a save then asks nothing.
-    stamp: Option<FileStamp>,
+    pub(crate) stamp: Option<FileStamp>,
+}
+
+/// What a recovery copy holds of an open document.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryFile {
+    /// So the first save after a restore still asks before it writes over another version; `None`
+    /// too for a path that is not Unicode, which the text cannot hold.
+    pub(crate) on_disk: Option<OnDisk>,
+    pub(crate) manifest: Manifest,
+    /// Its paths absolute, as memory holds them.
+    pub(crate) document: Document,
 }
 
 /// What a save does with a file that changed since this document last read or wrote it.
@@ -555,6 +591,12 @@ pub(crate) mod internals {
         #[cfg(test)]
         pub(crate) const fn set_dirty(&mut self, dirty: bool) {
             self.dirty = dirty;
+        }
+
+        /// Count an edit of the saved content.
+        #[cfg(test)]
+        pub(crate) const fn touch_content(&mut self) {
+            self.content_revision += 1;
         }
 
         #[cfg(test)]

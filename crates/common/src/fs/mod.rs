@@ -3,6 +3,7 @@
 //! publication, and the identity a cache keyed on a file compares.
 
 pub(crate) mod file_identity;
+pub(crate) mod file_lock;
 pub(crate) mod folder_watch;
 pub(crate) mod temp_dir;
 

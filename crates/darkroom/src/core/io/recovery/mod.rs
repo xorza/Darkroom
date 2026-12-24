@@ -1,0 +1,330 @@
+//! [`Recovery`]: a copy of the unsaved work, for the launch after a crash.
+//!
+//! - **One copy a session, beside the preferences, offered at the next start.** The project file
+//!   changes at a save alone. [Blender](https://docs.blender.org/manual/en/4.2/troubleshooting/recover.html)
+//!   and [Krita](https://docs.krita.org/en/user_manual/autosave.html) keep one too. Refused: saving
+//!   the project as it is edited, which takes the meaning from Save.
+//! - **A copy belongs to whoever holds its lock**, which the system frees however a process ends:
+//!   a copy whose lock is free is a crashed session's, and two launches at once never offer the
+//!   same one. Refused: a process id in the name, which another process takes later.
+//! - **A crash costs at most [`INTERVAL`] of editing**: an edit is written at once, or that long
+//!   after the last write, the document cloned on the frame, and encoded and written on a thread of
+//!   its own. Blender writes every two minutes; a graph is small. A hidden window draws no frame, so
+//!   what the last interval before it hid still waits is written once it shows.
+
+mod recovery_copy;
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::io;
+use std::mem;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use common::fs::PublicationMode;
+use common::{ErrorChain, FileLock, Id, fs, thread};
+use scenarium::Library;
+
+use crate::core::io::document;
+use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::recovery::recovery_copy::RecoveryCopy;
+use crate::core::open_document::{OpenDocument, RecoveryFile};
+
+/// The least time between two writes, and so the longest an edit waits.
+const INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long after a write starts the frame looks for its end.
+const WRITE_POLL: Duration = Duration::from_secs(1);
+
+/// The most crashed sessions whose copies are kept; past it the oldest go.
+const LEFT_COUNT_MAX: usize = 10;
+
+/// Held while a launch claims the copies in the folder and its own, so that none takes a file
+/// another is still making.
+const FOLDER_LOCK: &str = "folder.lock";
+
+/// This session's recovery copy.
+#[derive(Debug)]
+pub(crate) struct Recovery {
+    copy: RecoveryCopy,
+    /// Whether a write started since the copy was last removed, so its file may be there.
+    stands: bool,
+    /// The content revision of the last write; `None` when there is none, or it failed.
+    written: Option<u64>,
+    /// When the last write started, whatever became of it.
+    wrote_at: Option<Duration>,
+    /// At most one write in flight.
+    writing: Option<JoinHandle<Result<(), DocumentSaveError>>>,
+    /// The copy this session restored, removed once its own holds that work.
+    restored: Option<RecoveryCopy>,
+}
+
+/// A crashed session's unsaved work.
+#[derive(Debug)]
+pub(crate) struct LeftBehind {
+    copy: RecoveryCopy,
+    /// Boxed, as a dialog holds one beside dialogs of a few words.
+    contents: Box<RecoveryFile>,
+}
+
+/// What [`Recovery::open`] found and claimed.
+#[derive(Debug)]
+pub(crate) struct OpenedRecovery {
+    pub(crate) recovery: Recovery,
+    /// The newest first.
+    pub(crate) left: Vec<LeftBehind>,
+}
+
+impl Recovery {
+    /// Claim a new copy in `folder`, made when it is not there, and each a crashed session left. One
+    /// that does not load is logged and stays where it is.
+    pub(crate) fn open(folder: &Path) -> io::Result<OpenedRecovery> {
+        fs::create_dir_all(folder)?;
+        let _claiming = FileLock::lock(folder.join(FOLDER_LOCK))?;
+        let left = claim_left(folder)?
+            .into_iter()
+            .filter_map(|copy| match copy.load() {
+                Ok(contents) => Some(LeftBehind {
+                    copy,
+                    contents: Box::new(contents),
+                }),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "darkroom::recovery",
+                        error = %ErrorChain::new(&error),
+                        "a recovery copy did not load"
+                    );
+                    None
+                }
+            })
+            .collect();
+        let copy = RecoveryCopy::claim(folder, &Id::<Self>::unique().to_string())?
+            .expect("no one holds the lock of a new id");
+        Ok(OpenedRecovery {
+            recovery: Self {
+                copy,
+                stands: false,
+                written: None,
+                wrote_at: None,
+                writing: None,
+                restored: None,
+            },
+            left,
+        })
+    }
+
+    /// Write the copy of `open` when it holds unsaved work the last one lacks and that one is
+    /// [`INTERVAL`] old, and remove it once there is none. How long until this has more to do.
+    pub(crate) fn tick(
+        &mut self,
+        open: &OpenDocument,
+        library: &Library,
+        now: Duration,
+    ) -> Option<Duration> {
+        if !open.is_dirty() {
+            self.remove();
+            return None;
+        }
+        if self.writing.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.land();
+        }
+        if self.writing.is_some() {
+            return Some(WRITE_POLL);
+        }
+        let revision = open.content_revision();
+        if self.written == Some(revision) {
+            return None;
+        }
+        if let Some(wrote_at) = self.wrote_at
+            && now < wrote_at + INTERVAL
+        {
+            return Some(wrote_at + INTERVAL - now);
+        }
+        self.wrote_at = Some(now);
+        self.stands = true;
+        self.written = Some(revision);
+        let document = open.document();
+        let contents = RecoveryFile {
+            on_disk: open
+                .on_disk()
+                .filter(|on_disk| on_disk.path.to_str().is_some())
+                .cloned(),
+            manifest: document.graphs.manifest(library),
+            document: document.clone(),
+        };
+        let path = self.copy.file.clone();
+        self.writing = Some(thread::spawn("recovery-write", move || {
+            write(&contents, path)
+        }));
+        Some(WRITE_POLL)
+    }
+
+    /// Take over the copy `left` came from: the session's own is written at the next tick, and then
+    /// that one goes. What it held.
+    pub(crate) fn restore(&mut self, left: LeftBehind) -> RecoveryFile {
+        let LeftBehind { copy, contents } = left;
+        self.remove();
+        self.restored = Some(copy);
+        self.wrote_at = None;
+        *contents
+    }
+
+    /// Drop the copy: the document was saved, discarded or replaced.
+    pub(crate) fn remove(&mut self) {
+        self.land();
+        self.written = None;
+        if mem::take(&mut self.stands) {
+            self.copy.clear();
+        }
+        if let Some(restored) = self.restored.take() {
+            restored.remove();
+        }
+    }
+
+    /// Wait for the write in flight, and take its outcome.
+    fn land(&mut self) {
+        let Some(writing) = self.writing.take() else {
+            return;
+        };
+        match writing.join().expect("a recovery write does not panic") {
+            Ok(()) => {
+                if let Some(restored) = self.restored.take() {
+                    restored.remove();
+                }
+            }
+            Err(error) => {
+                self.written = None;
+                tracing::warn!(
+                    target: "darkroom::recovery",
+                    error = %ErrorChain::new(&error),
+                    "the recovery copy was not written"
+                );
+            }
+        }
+    }
+}
+
+impl Drop for Recovery {
+    /// Work that was neither saved nor discarded stays for the next launch.
+    fn drop(&mut self) {
+        self.land();
+        if !self.stands {
+            self.copy.remove();
+        }
+    }
+}
+
+impl LeftBehind {
+    /// The name of the file it was a document of; `None` for one never saved.
+    pub(crate) fn file_name(&self) -> Option<&str> {
+        self.contents.on_disk.as_ref()?.path.file_name()?.to_str()
+    }
+
+    pub(crate) fn remove(self) {
+        self.copy.remove();
+    }
+}
+
+fn write(contents: &RecoveryFile, path: PathBuf) -> Result<(), DocumentSaveError> {
+    let text = document::encode_text(contents, &path)?;
+    fs::publish_bytes(&path, &text, PublicationMode::Durable)
+        .map_err(|source| DocumentSaveError::Publish { path, source })
+}
+
+/// The copies in `folder` no session holds, the newest first and at most [`LEFT_COUNT_MAX`]; the
+/// rest are removed, and so is what a crash left with no copy.
+fn claim_left(folder: &Path) -> io::Result<Vec<RecoveryCopy>> {
+    let mut sessions: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for entry in fs::read_dir(folder)? {
+        let name = entry?.file_name();
+        if let Some(name) = name.to_str()
+            && let Some(id) = session_of(name)
+        {
+            sessions
+                .entry(id.to_owned())
+                .or_default()
+                .push(folder.join(name));
+        }
+    }
+    let mut left = Vec::new();
+    for (id, files) in sessions {
+        let Some(copy) = RecoveryCopy::claim(folder, &id)? else {
+            continue;
+        };
+        for temporary in files.iter().filter(|file| is_temporary(file)) {
+            recovery_copy::remove(temporary);
+        }
+        match fs::metadata(&copy.file) {
+            Ok(metadata) => left.push((metadata.modified()?, copy)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => copy.remove(),
+            Err(error) => return Err(error),
+        }
+    }
+    left.sort_by_key(|&(modified, _)| Reverse(modified));
+    for (_, copy) in left.drain(LEFT_COUNT_MAX.min(left.len())..) {
+        copy.remove();
+    }
+    Ok(left.into_iter().map(|(_, copy)| copy).collect())
+}
+
+/// The id of the session `name` is a file of: a UUID, then a dot.
+fn session_of(name: &str) -> Option<&str> {
+    let (id, _) = name.split_once('.')?;
+    let is_id = id.len() == 36
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+    is_id.then_some(id)
+}
+
+fn is_temporary(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| fs::temporary_destination(name).is_some())
+}
+
+#[cfg(test)]
+pub(crate) mod internals {
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    use common::fs;
+    use scenarium::Library;
+
+    use crate::core::io::recovery::{OpenedRecovery, Recovery};
+    use crate::core::open_document::OpenDocument;
+
+    impl Recovery {
+        pub(crate) const fn holds_restored(&self) -> bool {
+            self.restored.is_some()
+        }
+
+        pub(super) fn file(&self) -> &Path {
+            &self.copy.file
+        }
+
+        pub(super) fn is_writing(&self) -> bool {
+            self.writing
+                .as_ref()
+                .is_some_and(|writing| !writing.is_finished())
+        }
+    }
+
+    /// What a session that crashed with `open` unsaved leaves in `folder`, written `written` after
+    /// the epoch.
+    pub(crate) fn leave_behind(folder: &Path, open: &OpenDocument, written: Duration) {
+        let OpenedRecovery { mut recovery, left } = Recovery::open(folder).unwrap();
+        drop(left);
+        let library = Library::default();
+        recovery.tick(open, &library, Duration::ZERO);
+        recovery.land();
+        fs::open_write(recovery.file())
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + written)
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests;

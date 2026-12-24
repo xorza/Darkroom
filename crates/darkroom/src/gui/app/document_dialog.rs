@@ -3,6 +3,7 @@
 use crate::gui::app::conflict_dialog::ConflictPrompt;
 use crate::gui::app::discard_dialog::DiscardPrompt;
 use crate::gui::app::export_dialog::ExportDialog;
+use crate::gui::app::recover_dialog::RecoverPrompt;
 use crate::gui::app::replace_dialog::ReplaceDialog;
 
 /// The dialog over the open document: one at a time, held by its
@@ -16,6 +17,8 @@ pub(super) enum DocumentDialog {
     Discard(DiscardPrompt),
     /// The file changed on disk since it was opened.
     Conflict(ConflictPrompt),
+    /// A crashed session left unsaved work.
+    Recover(RecoverPrompt),
     Export(ExportDialog),
     Replace(ReplaceDialog),
 }

@@ -27,6 +27,7 @@ use crate::core::io::preferences::preferences_store::{
 };
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
+use crate::core::io::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library;
@@ -43,6 +44,7 @@ use crate::gui::app::error::DrivenOpenError;
 use crate::gui::app::error::NonUnicodePath;
 use crate::gui::app::export_dialog::{ExportChoice, ExportDialog};
 use crate::gui::app::quit_flag::QuitFlag;
+use crate::gui::app::recover_dialog::{RecoverChoice, RecoverPrompt};
 use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog};
 use crate::gui::app::session::Session;
 use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
@@ -66,6 +68,7 @@ mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
 pub(crate) mod quit_flag;
+mod recover_dialog;
 mod replace_dialog;
 pub(crate) mod screenshot_ask;
 pub(crate) mod session;
@@ -102,6 +105,9 @@ pub(crate) struct App {
     /// Where [`Self::preferences`] persist: [`PreferencesStore::Memory`] when the file existed
     /// but could not be read or set aside, so the file stays as it is.
     preferences_store: PreferencesStore,
+    /// The copy of the unsaved work; `None` in a driven session, and where its folder cannot be
+    /// used.
+    recovery: Option<Recovery>,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
     /// The image of the window a View command waits on; a second command replaces the first.
@@ -133,6 +139,9 @@ pub(crate) struct LaunchInputs {
     pub(crate) preferences: OpenedPreferences,
     /// The document the command line named, if it named one.
     pub(crate) document: Option<PathBuf>,
+    /// The folder of the recovery copies; `None` for a driven session, which neither reads nor
+    /// writes a person's.
+    pub(crate) recovery: Option<PathBuf>,
     /// Where path picks are answered.
     pub(crate) dialogs: Dialogs,
 }
@@ -153,6 +162,7 @@ impl App {
                     failure,
                 },
             document,
+            recovery,
             dialogs,
         } = launch;
         let waker = ui.waker();
@@ -199,6 +209,7 @@ impl App {
             forgot_remembered,
         } = OpenDocument::open_at_launch(document, remembered, &mut status, runtime.library.cur());
         runtime.set_document_cache(open.path());
+        let (recovery, left) = open_recovery(recovery.as_deref());
         let mut app = Self {
             session: Session::new(open),
             runtime,
@@ -210,11 +221,13 @@ impl App {
             saved_preferences: preferences.clone(),
             preferences,
             preferences_store,
+            recovery,
             dialogs,
             capture: None,
             memory_sampler: MemorySampler::default(),
             requests: Requests::default(),
         };
+        app.session.dialog = RecoverPrompt::new(left).map(DocumentDialog::Recover);
         // The document the launch opened owes a run, as one a later open adopts does.
         app.requests.owe_run();
         // Onto the Ui before frame 1, so palantir's own widgets paint right, in the scheme the
@@ -349,6 +362,7 @@ impl App {
     /// titlebar-X close saves in [`Self::handle_close_request`] instead.
     fn quit(&mut self) {
         self.save_preferences();
+        self.drop_recovery();
         self.quitting.raise();
     }
 
@@ -407,7 +421,28 @@ impl App {
         self.save_preferences();
         if self.needs_discard_confirmation() {
             self.prompt_discard(PendingTransition::Quit);
+        } else {
+            self.drop_recovery();
         }
+    }
+
+    /// The unsaved work is saved or given up, so no launch offers it.
+    fn drop_recovery(&mut self) {
+        if let Some(recovery) = &mut self.recovery {
+            recovery.remove();
+        }
+    }
+
+    /// Open what `left` holds in place of the open document, unsaved as it was.
+    fn restore(&mut self, left: LeftBehind) {
+        let recovery = self
+            .recovery
+            .as_mut()
+            .expect("a copy was found by this session's recovery");
+        let contents = recovery.restore(left);
+        let Loaded { open, report } = OpenDocument::restored(contents, self.runtime.library.cur());
+        self.replace_session(open);
+        report.report(&mut self.status);
     }
 
     /// Apply the prompt's answer: run the save it asked for, then let [`DiscardOutcome::resolve`]
@@ -459,6 +494,17 @@ impl App {
                     self.save_document(prompt.path(), Overwrite::Always);
                 }
                 Some(ConflictChoice::SaveAs) => self.save_document_as(),
+            },
+            DocumentDialog::Recover(mut prompt) => match prompt.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Recover(prompt));
+                    return;
+                }
+                Some(RecoverChoice::Later) => {}
+                Some(RecoverChoice::Discard) => {
+                    self.session.dialog = prompt.discard().map(DocumentDialog::Recover);
+                }
+                Some(RecoverChoice::Restore) => self.restore(prompt.into_asked()),
             },
             DocumentDialog::Export(mut export) => match export.record(ui, theme) {
                 None => {
@@ -587,7 +633,20 @@ impl App {
     /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
     /// replaced document is cleared, and the new document owes a run. Its followers update from
     /// the library last, as one undo entry of its own.
+    ///
+    /// A question about a crashed session's work stays up over the new document: a person who opens
+    /// their file from the desktop after a crash is still asked.
     fn adopt_document(&mut self, open: OpenDocument) {
+        self.drop_recovery();
+        let asked = self
+            .session
+            .dialog
+            .take_if(|dialog| matches!(dialog, DocumentDialog::Recover(_)));
+        self.replace_session(open);
+        self.session.dialog = asked;
+    }
+
+    fn replace_session(&mut self, open: OpenDocument) {
         self.run_state.clear();
         self.runtime.clear_program();
         // One assignment, so no window holds fresh panes over a stale graph's gesture state.
@@ -951,6 +1010,23 @@ impl App {
     }
 }
 
+/// This session's recovery copy in `folder`, and the ones crashed sessions left there. A folder that
+/// cannot be used leaves the session without one, which the log says.
+fn open_recovery(folder: Option<&Path>) -> (Option<Recovery>, Vec<LeftBehind>) {
+    match folder.map(Recovery::open).transpose() {
+        Ok(Some(OpenedRecovery { recovery, left })) => (Some(recovery), left),
+        Ok(None) => (None, Vec::new()),
+        Err(error) => {
+            tracing::warn!(
+                target: "darkroom::recovery",
+                error = %ErrorChain::new(&error),
+                "unsaved work has no recovery copy in this session"
+            );
+            (None, Vec::new())
+        }
+    }
+}
+
 fn fs_path(path: PathBuf) -> Result<ConstValue, NonUnicodePath> {
     unicode(path).map(ConstValue::FsPath)
 }
@@ -1072,6 +1148,11 @@ impl palantir::App for App {
         self.sync_preferences();
         if self.quitting.is_raised() {
             ui.close_window(MAIN_WINDOW);
+        } else if let Some(recovery) = &mut self.recovery
+            && let Some(due) =
+                recovery.tick(&self.session.open, self.runtime.library.cur(), ui.now())
+        {
+            ui.request_repaint_after(due);
         }
     }
 
@@ -1166,6 +1247,7 @@ pub(crate) mod internals {
                 LaunchInputs {
                     preferences: PreferencesStore::Memory.open(),
                     document: None,
+                    recovery: None,
                     dialogs: Dialogs::new(DialogFallback::Refuse),
                 },
             )

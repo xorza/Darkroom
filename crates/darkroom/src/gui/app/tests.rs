@@ -172,6 +172,7 @@ fn a_launch_owes_a_run_for_its_document() {
         LaunchInputs {
             preferences: PreferencesStore::Memory.open(),
             document: Some(path.clone()),
+            recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
         },
     );
@@ -339,6 +340,7 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
             LaunchInputs {
                 preferences: store.clone().open(),
                 document: None,
+                recovery: None,
                 dialogs,
             },
         );
@@ -608,6 +610,7 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
         LaunchInputs {
             preferences: store.clone().open(),
             document: None,
+            recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
         },
     );
@@ -930,6 +933,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
         LaunchInputs {
             preferences: PreferencesStore::Memory.open(),
             document: None,
+            recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
         },
     );
@@ -1308,4 +1312,118 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     app.open_driven(&dir.join("level.darkroom"), UnsavedEdits::Discard)
         .unwrap();
     assert!(!app.session.open.is_dirty(), "in sync already");
+}
+
+/// Unsaved work a crashed session left is asked about at the next launch, over whatever document
+/// opens meanwhile. Restore opens it unsaved under its own path, and the old copy goes once this
+/// session's own holds the work; a quit leaves nothing. Discard asks about the next copy, with
+/// Return on Restore again.
+#[test]
+fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
+    use std::time::Duration;
+
+    use common::{TempDir, fs};
+    use glam::UVec2;
+    use palantir::{Harness, Key};
+
+    use crate::core::io::recovery::Recovery;
+    use crate::core::io::recovery::internals::leave_behind;
+    use crate::gui::app::recover_dialog;
+    use crate::gui::dialogs::DialogFallback;
+
+    let dir = TempDir::new("darkroom-recover");
+    let folder = dir.join("recovery");
+    let copies = || {
+        fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "ron"))
+            .count()
+    };
+    let launch = |ui: &mut Harness| {
+        App::new(
+            ui.ui_mut(),
+            LaunchInputs {
+                preferences: PreferencesStore::Memory.open(),
+                document: None,
+                recovery: Some(folder.clone()),
+                dialogs: Dialogs::new(DialogFallback::Refuse),
+            },
+        )
+    };
+    let frame = |ui: &mut Harness, app: &mut App| {
+        ui.ui_mut().request_repaint();
+        ui.frame_app(app);
+    };
+    let path = dir.join("scene.darkroom");
+    let mut lost = OpenDocument::new_document();
+    lost.set_path(path.clone());
+    lost.set_dirty(true);
+    // The older of two, discarded below.
+    let mut other = OpenDocument::new_document();
+    other.set_dirty(true);
+    leave_behind(&folder, &other, Duration::from_secs(1000));
+    leave_behind(&folder, &lost, Duration::from_secs(2000));
+
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = launch(&mut ui);
+    let title = |ui: &Harness, named: &str| !ui.widgets(Some(named)).is_empty();
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(title(&ui, "scene.darkroom"), "the newest first");
+    let desktop = dir.join("desktop.darkroom");
+    OpenDocument::default()
+        .save_to(
+            &Library::default(),
+            &desktop,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
+        .unwrap();
+    app.open_document_at(desktop.clone());
+    assert_eq!(app.session.open.path(), Some(desktop.as_path()));
+    frame(&mut ui, &mut app);
+    ui.key(Key::Enter);
+    frame(&mut ui, &mut app);
+    assert!(app.session.dialog.is_none());
+    assert_eq!(app.session.open.path(), Some(path.as_path()));
+    assert_eq!(app.session.open.document(), lost.document());
+    assert!(app.session.open.is_dirty());
+    // The write that started ends, and only then does the old copy go.
+    for _ in 0..1000 {
+        if copies() == 2 && !app.recovery.as_ref().unwrap().holds_restored() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        frame(&mut ui, &mut app);
+    }
+    assert_eq!(copies(), 2, "this session's, and the one not answered");
+    app.quit();
+    assert_eq!(copies(), 1);
+    drop(app);
+
+    leave_behind(&folder, &lost, Duration::from_secs(500));
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = launch(&mut ui);
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(title(&ui, "a new document"));
+    ui.click(recover_dialog::button_wid("discard"));
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(title(&ui, "scene.darkroom"), "then the older");
+    assert_eq!(copies(), 1);
+    ui.key(Key::Enter);
+    frame(&mut ui, &mut app);
+    assert_eq!(app.session.open.path(), Some(path.as_path()));
+    assert!(app.session.open.is_dirty());
+    app.drop_recovery();
+    drop(app);
+    assert_eq!(copies(), 0);
+    drop(Recovery::open(&folder).unwrap());
+    let names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["folder.lock"]);
 }

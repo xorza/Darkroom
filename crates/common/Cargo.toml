@@ -14,7 +14,7 @@ log = { workspace = true }
 memmap2 = { workspace = true }
 notify = { workspace = true, features = ["macos_fsevent"] }
 rayon = { workspace = true }
-ron = { workspace = true }
+ron = { workspace = true, features = ["integer128"] }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
