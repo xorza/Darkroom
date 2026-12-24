@@ -3,8 +3,8 @@
 //! - **Make Unique is shallow.** The copy has a fresh id and the same nodes under the same ids,
 //!   and its inner instances name the definitions they named, as Blender's single-user copy
 //!   duplicates one data-block. A deep copy is Make Unique again, one level in.
-//! - **It lowers to ordinary requests**: the copy coming in, then each picked instance pointed at
-//!   it, in one batch, so one history entry.
+//! - **It is one [`Plan`]**: the copy coming in, then each picked instance pointed at it, so a
+//!   graph that takes no edit is left with no copy.
 //! - **Duplicate and paste make another instance; Make Unique gives the picked ones a definition
 //!   of their own.** As Blender, Grasshopper ("the two instances of the cluster will be entangled")
 //!   and ComfyUI, whose subgraphs are "linked rather than duplicated" ([release
@@ -15,16 +15,15 @@ use scenarium::{Compound, CompoundId, GraphId, NodeId, TypeNames};
 
 use crate::core::document::Document;
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
-use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
+use crate::core::edit::plan::Plan;
 
-/// A Make Unique: the copy, and the instances of `graph` it re-points.
+/// A Make Unique, and the id its copy takes.
 #[derive(Debug)]
 pub(crate) struct MakeUnique {
-    pub(crate) copy: NewCompound,
-    graph: GraphId,
-    instances: Vec<NodeId>,
+    pub(crate) copy: CompoundId,
+    pub(crate) plan: Plan,
 }
 
 impl MakeUnique {
@@ -34,53 +33,42 @@ impl MakeUnique {
         let id = Self::placed(document, graph, instances)?;
         let original = document.graphs.compound(id)?;
         let mut compound = Compound::from(original);
-        compound.decl.name = document.free_compound_name(&original.decl.name);
+        compound.decl.name = document.free_compound_name(&original.decl.name, None);
         let mut side = document.sides[&id].clone();
         side.through = None;
-        Some(Self {
-            copy: NewCompound {
-                id: CompoundId::unique(),
-                compound,
-                side,
-                type_names: TypeNames::default(),
-            },
+        let copy = CompoundId::unique();
+        let mut plan = Plan::default();
+        plan.compound(CompoundIntent::Add(Box::new(NewCompound {
+            id: copy,
+            compound,
+            side,
+            type_names: TypeNames::default(),
+        })));
+        plan.graph(
             graph,
-            instances: instances.to_vec(),
-        })
+            instances
+                .iter()
+                .map(|&node_id| GraphIntent::SetNodeProperty {
+                    node_id,
+                    to: NodeProperty::Compound(copy),
+                }),
+        );
+        Some(Self { copy, plan })
     }
 
     /// The one compound `instances` of `graph` all place, or `None` when they place none or more
-    /// than one, or `graph` takes no edit (the re-pointing would be refused, leaving the copy
-    /// behind). Whether a Make Unique is offered, without making the copy.
+    /// than one. Whether a Make Unique is offered, without making the copy.
     pub(crate) fn placed(
         document: &Document,
         graph: GraphId,
         instances: &[NodeId],
     ) -> Option<CompoundId> {
-        if document.read_only(graph).is_some() {
-            return None;
-        }
         let held = document.graphs.graph(graph);
         let mut placed = instances
             .iter()
             .map(|&node_id| held.find(node_id)?.compound());
         let id = placed.next()??;
         placed.all(|other| other == Some(id)).then_some(id)
-    }
-
-    /// Queue the copy and the re-pointing as one batch, so one entry.
-    pub(crate) fn queue(self, queue: &mut DocumentQueue) {
-        let to = self.copy.id;
-        queue.push_compound(CompoundIntent::Add(Box::new(self.copy)));
-        queue.extend_graph(
-            self.graph,
-            self.instances
-                .into_iter()
-                .map(|node_id| GraphIntent::SetNodeProperty {
-                    node_id,
-                    to: NodeProperty::Compound(to),
-                }),
-        );
     }
 }
 
@@ -113,10 +101,10 @@ mod tests {
         let DocumentFixture { document, library } = fixture;
         assert!(MakeUnique::plan(&document, GraphId::Main, &[picked, stranger]).is_none());
         let mut open = OpenDocument::over(document);
-        let plan = MakeUnique::plan(open.document(), GraphId::Main, &[picked]).unwrap();
-        let copy = plan.copy.id;
+        let MakeUnique { copy, plan } =
+            MakeUnique::plan(open.document(), GraphId::Main, &[picked]).unwrap();
         let mut queue = DocumentQueue::default();
-        plan.queue(&mut queue);
+        queue.push_plan(GraphId::Main, plan);
         let _ = open.drain_requests(&mut queue, &library);
 
         let document = open.document();

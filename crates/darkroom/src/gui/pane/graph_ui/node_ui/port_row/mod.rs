@@ -20,6 +20,7 @@ use scenarium::{GhostBinding, GhostSource, InputState};
 use scenarium::{GraphSet, Library};
 
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::core::preview_sink;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -496,15 +497,15 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .ports
                 .center(port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
-            record.stage.out.extend_graph(
-                record.node.graph_ctx.graph(),
-                PreviewSpawn {
-                    port: output.port(),
-                    pos,
-                    node_id: NodeId::unique(),
-                }
-                .intents(func),
-            );
+            let spawn = PreviewSpawn {
+                port: output.port(),
+                pos,
+                node_id: NodeId::unique(),
+            };
+            let graph = record.node.graph_ctx.graph();
+            let mut plan = Plan::default();
+            plan.graph(graph, spawn.intents(func));
+            record.stage.out.push_plan(graph, plan);
         }
     });
 }
@@ -761,13 +762,15 @@ impl GhostRow<'_> {
                     .left
                     .clicked()
                 {
-                    record.stage.out.extend_graph(
+                    let mut plan = Plan::default();
+                    plan.graph(
                         graph,
                         [
                             GraphIntent::set_input(target.port(), binding),
                             GraphIntent::set_input(input, None),
                         ],
                     );
+                    record.stage.out.push_plan(graph, plan);
                 }
             }
             if MenuItem::new("Clear").show(ui).left.clicked() {

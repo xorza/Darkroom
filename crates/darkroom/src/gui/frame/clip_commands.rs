@@ -13,18 +13,20 @@ use crate::core::document::item_id::ItemId;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::requests::Requests;
 
-/// Put the graph nodes of `selection` in `graph` on the clipboard as a clip; nothing for a
-/// selection of no graph node.
+/// Put the graph nodes of `selection` in `graph` on the clipboard as a clip, and hand back the
+/// nodes and ties it took, which a cut removes; nothing for a selection of no graph node.
 pub(crate) fn copy(
     ui: &Ui,
     document: &Document,
     graph: GraphId,
     library: &Library,
     selection: &BTreeSet<ItemId>,
-) {
-    if let Some(clip) = Clip::copy(document, graph, library, selection) {
-        ui.clipboard().set_text(&clip.to_text());
-    }
+) -> BTreeSet<ItemId> {
+    let Some(clip) = Clip::copy(document, graph, library, selection) else {
+        return BTreeSet::new();
+    };
+    ui.clipboard().set_text(&clip.to_text());
+    clip.items()
 }
 
 /// Queue a paste of the clipboard's clip into `graph`; nothing when the clipboard holds no clip
@@ -43,7 +45,7 @@ pub(crate) fn paste(
         return;
     };
     match clip.paste(document, graph, library, PASTE_OFFSET) {
-        Ok(paste) => paste.queue(graph, out.document()),
+        Ok(plan) => out.push_plan(graph, plan),
         Err(error) => out.push_app(AppCommand::Warn(ErrorChain::new(&error).to_string())),
     }
 }

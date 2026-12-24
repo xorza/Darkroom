@@ -45,6 +45,7 @@ use crate::data::data_type::{DataType, Strictness};
 use crate::decl::func::Func;
 use crate::decl::ports::error::BindingRejection;
 use crate::decl::ports::{InputDecl, OutputDecl};
+use crate::decl::value_domain::ValueDomain;
 use crate::identity::FuncId;
 use crate::library::func_redirect::FuncRedirect;
 
@@ -246,18 +247,24 @@ impl Library {
         }
     }
 
-    /// The constant `input` starts with: its declared default, else its type's.
+    /// The constant `input` starts with, one its domain admits: its declared default, else a
+    /// picker's first variant, a span's number nearest to 0, or its type's own.
     pub fn default_const(&self, input: &InputDecl) -> Option<ConstValue> {
         input
             .default_value
             .clone()
-            .or_else(|| self.type_default(input.data_type))
+            .or_else(|| input.domain.start(self.type_default(input.data_type)))
     }
 
     /// Whether `input` can hold a constant: [`Self::default_const`] is some, answered without
     /// building it.
     pub fn takes_const(&self, input: &InputDecl) -> bool {
-        input.default_value.is_some() || self.has_type_default(input.data_type)
+        input.default_value.is_some()
+            || match &input.domain {
+                ValueDomain::Any => self.has_type_default(input.data_type),
+                ValueDomain::Variants(variants) => !variants.is_empty(),
+                ValueDomain::Int(_) | ValueDomain::Float(_) => true,
+            }
     }
 
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of

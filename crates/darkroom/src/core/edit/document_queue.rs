@@ -8,6 +8,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 
 /// The requests raised against the open document, in the order raised.
 ///
@@ -32,6 +33,8 @@ impl DocumentQueue {
         self.requests.push(DocumentRequest::Graph { graph, intent });
     }
 
+    /// Queue every edit `iter` yields, each on its own: one the document refuses leaves the rest.
+    /// Edits that hold only together are a [`Self::push_plan`].
     pub(crate) fn extend_graph(
         &mut self,
         graph: GraphId,
@@ -79,6 +82,11 @@ impl DocumentQueue {
 
     pub(crate) fn push_compound(&mut self, intent: CompoundIntent) {
         self.requests.push(DocumentRequest::Compound(intent));
+    }
+
+    /// Queue `plan`, whole or not at all, with `graph` made the active graph.
+    pub(crate) fn push_plan(&mut self, graph: GraphId, plan: Plan) {
+        self.requests.push(DocumentRequest::Plan { graph, plan });
     }
 
     pub(crate) fn push_enter(&mut self, compound: CompoundId, through: Option<InstancePath>) {

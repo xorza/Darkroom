@@ -28,13 +28,12 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::bring_in::{Carried, bring_in};
-use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
-use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::fragment::Fragment;
-use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
+use crate::core::edit::plan::Plan;
 
-pub(crate) const HEADER: &str = "darkroom clip 2";
+pub(crate) const HEADER: &str = "darkroom clip 3";
 
 /// How far from where its nodes were copied a paste lands them, so a paste into the same graph
 /// does not hide the original.
@@ -60,12 +59,6 @@ struct ClipCompound {
     id: CompoundId,
     compound: Compound,
     view: GraphView,
-}
-
-#[derive(Debug)]
-pub(crate) struct Paste {
-    compounds: Vec<NewCompound>,
-    intents: Vec<GraphIntent>,
 }
 
 impl Clip {
@@ -111,6 +104,11 @@ impl Clip {
         })
     }
 
+    /// The nodes and ties of the document it was copied from that it holds.
+    pub(crate) fn items(&self) -> BTreeSet<ItemId> {
+        self.fragment.items()
+    }
+
     pub(crate) fn to_text(&self) -> String {
         let ron = SerdeFormat::Ron
             .serialize(self)
@@ -133,14 +131,16 @@ impl Clip {
 
     /// Plan pasting this clip into `graph`, its nodes `offset` from where they were copied, under
     /// fresh ids. Each compound it carries comes in by [`bring_in`]'s rules. A clip that does not
-    /// fit the document pastes nothing.
+    /// fit the document is refused here, on a copy of the document: an edit the gate takes as
+    /// malformed is the clip's fault, not a widget's bug, which panics. A copy per paste, a
+    /// click's cost.
     pub(crate) fn paste(
         self,
         document: &Document,
         graph: GraphId,
         library: &Library,
         offset: Vec2,
-    ) -> Result<Paste, PasteError> {
+    ) -> Result<Plan, PasteError> {
         let Self {
             mut fragment,
             compounds,
@@ -159,51 +159,21 @@ impl Clip {
         let brought = bring_in(document, library, carried, &manifest);
         fragment.repoint(|id| brought.id(id));
         let fragment = fragment.remap(|| NodeId::unique().as_u128());
-        let paste = Paste {
-            compounds: brought.compounds,
-            intents: fragment.into_intents(offset),
-        };
-        paste.check(document, graph, library)?;
-        Ok(paste)
-    }
-}
-
-impl Paste {
-    /// Land this paste on a copy of `document`: an edit the gate takes as malformed is the
-    /// clip's fault, which the paste refuses, not a widget's bug, which panics. A copy of the
-    /// document per paste, a click's cost.
-    fn check(
-        &self,
-        document: &Document,
-        graph: GraphId,
-        library: &Library,
-    ) -> Result<(), PasteError> {
+        let mut plan = Plan::default();
+        for compound in brought.compounds {
+            plan.compound(CompoundIntent::Add(Box::new(compound)));
+        }
+        plan.graph(graph, fragment.into_intents(offset));
         let mut trial = document.clone();
-        let mut steps = Vec::new();
-        for compound in &self.compounds {
-            CompoundIntent::Add(Box::new(compound.clone()))
-                .commit(&mut trial, library, &mut steps)
-                .map_err(PasteError)?;
-        }
-        for intent in &self.intents {
-            intent
-                .clone()
-                .commit(&mut trial, graph, library, &mut steps)
-                .map_err(PasteError)?;
-        }
+        plan.clone()
+            .commit(&mut trial, library, &mut Vec::new())
+            .map_err(PasteError)?;
         debug_assert!(
             trial.graphs.validate_with(library).is_ok(),
             "a paste of gate-checked edits and reconciled definitions holds the load contract: {:?}",
             trial.graphs.validate_with(library)
         );
-        Ok(())
-    }
-
-    pub(crate) fn queue(self, graph: GraphId, queue: &mut DocumentQueue) {
-        for compound in self.compounds {
-            queue.push_compound(CompoundIntent::Add(Box::new(compound)));
-        }
-        queue.extend_graph(graph, self.intents);
+        Ok(plan)
     }
 }
 

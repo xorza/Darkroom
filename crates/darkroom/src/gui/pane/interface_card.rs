@@ -12,7 +12,7 @@ use palantir::{
     Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, Ui, VAlign,
 };
 use scenarium::{
-    CompoundId, ConstValue, DataType, EventDecl, GraphSet, Library, Numbered, PortId, ValueDomain,
+    CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId, ValueDomain,
 };
 
 use crate::core::document::compound_side::ReadOnly;
@@ -105,7 +105,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                                     data: Some(RowData {
                                         data_type: input.data_type,
                                         type_name: graphs.type_name(library, input.data_type),
-                                        default: RowDefault::Input(input.default_value.as_ref()),
+                                        default: RowDefault::Input(input),
                                     }),
                                 })
                                 .collect::<Vec<_>>(),
@@ -153,7 +153,6 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                                         port: PortId::mint(|id| {
                                             list.iter().any(|event| event.id == id)
                                         }),
-                                        name: format!("event {}", list.len() + 1),
                                     });
                                 }
                             });
@@ -191,7 +190,7 @@ struct Edge {
 /// Whether a row's port takes a default: an input, which may hold one, or an output.
 #[derive(Clone, Copy, Debug)]
 enum RowDefault<'a> {
-    Input(Option<&'a ConstValue>),
+    Input(&'a InputDecl),
     Output,
 }
 
@@ -349,7 +348,7 @@ impl PortRow<'_> {
             });
         if let Some(RowData {
             data_type,
-            default: RowDefault::Input(default),
+            default: RowDefault::Input(input),
             ..
         }) = data
         {
@@ -361,7 +360,7 @@ impl PortRow<'_> {
                 .show(ui, |ui| {
                     let muted = support::muted_text(ui, theme, theme.font.caption);
                     Text::new("default").style(&muted).show(ui);
-                    match default {
+                    match &input.default_value {
                         Some(value) => {
                             let editor = ConstEditor {
                                 field: Field {
@@ -384,7 +383,7 @@ impl PortRow<'_> {
                             }
                         }
                         None => {
-                            if let Some(seed) = library.type_default(data_type)
+                            if let Some(seed) = library.default_const(input)
                                 && Link::new(wid("set_default"), "set").show(ui, theme)
                             {
                                 edit = Some(PortEdit::Default {

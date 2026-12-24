@@ -122,38 +122,26 @@ impl CanvasHarness {
         compound_edits.clear();
         shows.clear();
         shown_previews.clear();
-        let intents: Vec<GraphIntent> = out
-            .document()
-            .drain()
-            .filter_map(|request| match request {
+        let mut intents: Vec<GraphIntent> = Vec::new();
+        for request in out.document().drain() {
+            match request {
                 // A test reads what a gesture raised: a cancel by the move it falls back on.
                 DocumentRequest::Graph { intent, .. }
                 | DocumentRequest::InGesture { intent, .. }
                 | DocumentRequest::Cancel {
                     otherwise: intent, ..
-                } => Some(intent),
-                DocumentRequest::View(op) => {
-                    view_ops.push(op);
-                    None
+                } => intents.push(intent),
+                DocumentRequest::Plan { plan, .. } => {
+                    compound_edits.extend(plan.compound_edits().cloned());
+                    intents.extend(plan.graph_edits().map(|(_, intent)| intent.clone()));
                 }
-                DocumentRequest::Enter { compound, through } => {
-                    entries.push((compound, through));
-                    None
-                }
-                DocumentRequest::Compound(intent) => {
-                    compound_edits.push(intent);
-                    None
-                }
-                DocumentRequest::Show(tab) => {
-                    shows.push(tab);
-                    None
-                }
-                DocumentRequest::ShowPreview(program_id) => {
-                    shown_previews.push(program_id);
-                    None
-                }
-            })
-            .collect();
+                DocumentRequest::View(op) => view_ops.push(op),
+                DocumentRequest::Enter { compound, through } => entries.push((compound, through)),
+                DocumentRequest::Compound(intent) => compound_edits.push(intent),
+                DocumentRequest::Show(tab) => shows.push(tab),
+                DocumentRequest::ShowPreview(program_id) => shown_previews.push(program_id),
+            }
+        }
         commands.clear();
         commands.extend(iter::from_fn(|| out.pop_app()));
         intents

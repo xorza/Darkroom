@@ -76,7 +76,8 @@ mod tests {
 
     use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
     use scenarium::{
-        DataType, LibraryBuilder, math_library, system_library, worker_events_library,
+        Binding, DataType, GraphId, GraphSet, InputPort, LibraryBuilder, math_library,
+        system_library, worker_events_library,
     };
 
     use crate::core::runtime_library::compose;
@@ -150,6 +151,39 @@ mod tests {
         };
         let broken: Vec<&str> = names.into_iter().filter(|name| !title_case(name)).collect();
         assert_eq!(broken, Vec::<&str>::new());
+    }
+
+    /// Every constant an input starts with is one the input takes, its span and its picker
+    /// included, so setting it is no edit the document refuses: held to what a graph admits, for
+    /// each input of the library.
+    #[test]
+    fn every_input_takes_the_constant_it_starts_with() {
+        let library = compose(&MlModelPaths::default(), &Arc::default());
+        let mut started = 0;
+        for func in &library {
+            let mut graphs = GraphSet::default();
+            let node_id = graphs.main_mut().add_func_node(func);
+            let scope = graphs.scope(&library, GraphId::Main);
+            for input in func.inputs() {
+                let Some(start) = library.default_const(input) else {
+                    continue;
+                };
+                started += 1;
+                let port = InputPort::new(node_id, input.id);
+                let admitted =
+                    graphs
+                        .main()
+                        .admit_bind(scope, port, &Binding::Const(start.clone()));
+                assert_eq!(
+                    admitted,
+                    Ok(()),
+                    "{}.{}: {start:?}",
+                    func.name(),
+                    input.name
+                );
+            }
+        }
+        assert!(started > 100, "the library's inputs were walked: {started}");
     }
 
     /// No input of the library declares a model path default: a new ML node starts at the empty

@@ -7,6 +7,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 
 /// A request the document applies itself: an edit of one of its graphs, or of the pane
 /// arrangement. A request against a graph makes it the active one.
@@ -21,6 +22,8 @@ use crate::core::edit::graph_intent::GraphIntent;
 ///     past a tab switch to the last graph edit.
 ///   - [`Compound`](Self::Compound): an edit of the set of graphs, recorded in the same entry as
 ///     the graph edits around it.
+///   - [`Plan`](Self::Plan): edits that hold only together, recorded as the graph edits around
+///     them, or none of them where the document refuses one.
 ///   - [`Enter`](Self::Enter): navigation into a compound's pane through `through`.
 ///   - [`Show`](Self::Show): navigation; see
 ///     [`Document::show_tab`](crate::core::document::Document::show_tab).
@@ -44,6 +47,11 @@ pub(crate) enum DocumentRequest {
     },
     View(DockOperation<TabRef>),
     Compound(CompoundIntent),
+    Plan {
+        /// The graph made the active one.
+        graph: GraphId,
+        plan: Plan,
+    },
     Enter {
         compound: CompoundId,
         through: Option<InstancePath>,

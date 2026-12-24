@@ -415,13 +415,18 @@ fn a_type_the_library_lacks_is_kept_and_shown_as_unknown() {
     assert!(library.knows(DataType::Dir));
 }
 
-/// An input starts with its declared default, else its type's: an enum's first variant, an empty
-/// text for `Any`, a scalar's zero; none for a custom type or an enum the library lacks. Whether
-/// it takes a constant at all answers the same, without building one.
+/// An input starts with its declared default, else the start of its domain: the number of a span
+/// nearest to 0, a picker's first, and with neither its type's: an enum's first variant, an empty
+/// text for `Any`, a scalar's zero; none for a custom type or an enum the library lacks. Each is
+/// one the input admits. Whether it takes a constant at all answers the same, without building one.
 #[test]
-fn an_input_defaults_to_its_declared_value_else_its_types() {
+fn an_input_defaults_to_its_declared_value_else_its_domains_start() {
     use crate::data::data_type::custom_type::CustomTypeId;
     use crate::data::data_type::enum_type::{EnumId, EnumType};
+    use crate::decl::value_domain::ValueDomain;
+    use crate::decl::value_domain::float_span::FloatSpan;
+    use crate::decl::value_domain::int_span::IntSpan;
+    use crate::decl::value_domain::value_variant::ValueVariant;
 
     let mut library = Library::default();
     let mode = EnumId::from_u128(1);
@@ -431,8 +436,45 @@ fn an_input_defaults_to_its_declared_value_else_its_types() {
         default_value: Some(ConstValue::Int(5)),
         ..input(DataType::Int)
     };
+    let within = |data_type: DataType, domain: ValueDomain| InputDecl {
+        domain,
+        ..input(data_type)
+    };
+    let picker = |values: Vec<ConstValue>| {
+        ValueDomain::Variants(
+            values
+                .into_iter()
+                .map(|value| ValueVariant::new("a choice", value))
+                .collect(),
+        )
+    };
+    let floats = |min, max| {
+        within(
+            DataType::Float,
+            ValueDomain::Float(FloatSpan::between(min, max)),
+        )
+    };
+    let ints = |min, max| within(DataType::Int, ValueDomain::Int(IntSpan::between(min, max)));
     let cases = [
         (declared, Some(ConstValue::Int(5))),
+        (floats(1.0, 10.0), Some(ConstValue::Float(1.0))),
+        (floats(-1.0, 1.0), Some(ConstValue::Float(0.0))),
+        (ints(2, 5), Some(ConstValue::Int(2))),
+        (ints(-9, -3), Some(ConstValue::Int(-3))),
+        (
+            within(
+                DataType::Int,
+                picker(vec![ConstValue::Int(1), ConstValue::Int(2)]),
+            ),
+            Some(ConstValue::Int(1)),
+        ),
+        (
+            within(
+                DataType::Custom(CustomTypeId::from_u128(3)),
+                picker(vec![ConstValue::String("b".into())]),
+            ),
+            Some(ConstValue::String("b".into())),
+        ),
         (
             input(DataType::Enum(mode)),
             Some(ConstValue::Enum("Fast".into())),
@@ -459,5 +501,8 @@ fn an_input_defaults_to_its_declared_value_else_its_types() {
             "{:?} takes a constant exactly when it has a default",
             port.data_type
         );
+        if let Some(value) = &expected {
+            assert!(library.const_satisfies(&port, value), "{port:?}");
+        }
     }
 }

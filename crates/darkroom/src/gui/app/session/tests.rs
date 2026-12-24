@@ -15,6 +15,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
@@ -778,4 +779,40 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     assert!(!editing(&test));
     assert_eq!(name(&test), "Denoise", "Escape keeps the name");
+}
+
+/// Remove Unused takes a compound out, undo puts it back and redo takes it out again: no tab shows
+/// a compound that is gone, so neither step names one, and an undone Add leaves none either.
+#[test]
+fn a_redone_removal_names_no_compound() {
+    use scenarium::{Compound, CompoundId, Interface};
+
+    use crate::core::document::internals::insert_compound;
+
+    let mut fixture = DocumentFixture::default();
+    let id = CompoundId::from_u128(1);
+    insert_compound(
+        &mut fixture.document,
+        id,
+        Compound::new("inner", Interface::default()),
+    );
+    let mut test = SessionHarness::new(fixture);
+    let held = |test: &SessionHarness| test.session.open.document().graphs.compound(id).is_some();
+    test.requests.push_compound(CompoundIntent::Remove { id });
+    test.drain();
+    assert!(!held(&test));
+    let open = &mut test.session;
+    open.undo(&mut test.requests);
+    let warned = |test: &mut SessionHarness| -> Vec<AppCommand> {
+        iter::from_fn(|| test.requests.pop_app()).collect()
+    };
+    assert!(held(&test));
+    let named = warned(&mut test);
+    assert!(
+        matches!(named.as_slice(), [AppCommand::Warn(line)] if line.contains("\"inner\"")),
+        "the undo names the compound no tab shows: {named:?}"
+    );
+    test.session.redo(&mut test.requests);
+    assert!(!held(&test));
+    assert!(warned(&mut test).is_empty());
 }

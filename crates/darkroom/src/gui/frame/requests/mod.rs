@@ -13,6 +13,7 @@ use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 
 /// A frame's requests, in the order they were raised.
@@ -53,6 +54,7 @@ impl Requests {
         self.document.push_graph(graph, intent);
     }
 
+    /// Queue every edit `iter` yields, each on its own; see [`DocumentQueue::extend_graph`].
     pub(crate) fn extend_graph(
         &mut self,
         graph: GraphId,
@@ -90,6 +92,11 @@ impl Requests {
     /// Queue an edit of the set of graphs.
     pub(crate) fn push_compound(&mut self, intent: CompoundIntent) {
         self.document.push_compound(intent);
+    }
+
+    /// Queue `plan`, edits that hold only together; see [`DocumentQueue::push_plan`].
+    pub(crate) fn push_plan(&mut self, graph: GraphId, plan: Plan) {
+        self.document.push_plan(graph, plan);
     }
 
     /// Queue bringing `tab` into view, where it is open or in its home.

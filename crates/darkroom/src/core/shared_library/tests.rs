@@ -355,7 +355,6 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     use crate::core::document::compound_side::ReadOnly;
     use crate::core::document::item_id::ItemId;
     use crate::core::edit::bring_in::bring_in;
-    use crate::core::edit::collapse::{CollapseRefusal, collapse};
     use crate::core::edit::error::{EditRefusal, IntentError};
     use crate::core::edit::graph_intent::GraphIntent;
 
@@ -419,17 +418,6 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
             why: ReadOnly::Follows
         }))
     );
-    // Every planner that adds a compound beside graph edits refuses up front, so the gate never
-    // refuses edits that leave a copy behind.
-    let selection = [ItemId::Node(original.graph.inputs_node())]
-        .into_iter()
-        .collect();
-    assert!(matches!(
-        collapse(&document, inside, &library, &selection),
-        Some(Err(CollapseRefusal::ReadOnly {
-            why: ReadOnly::Follows
-        }))
-    ));
     let select = GraphIntent::SetSelection {
         to: [ItemId::Node(original.graph.inputs_node())]
             .into_iter()

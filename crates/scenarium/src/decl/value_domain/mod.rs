@@ -46,6 +46,17 @@ impl ValueDomain {
         }
     }
 
+    /// The constant an input of this domain starts with where its declaration states none: `zero`,
+    /// its type's own, for `Any`, a picker's first variant, and the number of a span nearest to 0.
+    pub(crate) fn start(&self, zero: Option<ConstValue>) -> Option<ConstValue> {
+        match self {
+            Self::Any => zero,
+            Self::Variants(variants) => variants.first().map(|variant| variant.value.clone()),
+            Self::Int(span) => Some(ConstValue::Int(span.clamp(0))),
+            Self::Float(span) => Some(ConstValue::Float(span.clamp(0.0))),
+        }
+    }
+
     /// Whether the domain admits `value`, as far as it speaks: a picker the values it offers, a
     /// span a number it holds, read as a func reads it. `None` where the domain leaves the answer
     /// to the type, as `Any` does and as a span does for a non-number.

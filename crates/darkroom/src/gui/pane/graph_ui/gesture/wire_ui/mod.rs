@@ -1,10 +1,10 @@
 use palantir::Ui;
-use scenarium::{Binding, Boundary, CompoundId, GraphId, InputPort, Interface, OutputPort, PortId};
+use scenarium::{Binding, Boundary, GraphId, InputPort, OutputPort, PortId};
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::{DataSide, PortEdit};
-use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -86,7 +86,7 @@ impl WireUi {
             return None;
         }
         if let Some(exposed) = exposed_on_boundary(ui, ctx, drag.from) {
-            exposed.raise(graph_ctx.graph(), out);
+            out.push_plan(graph_ctx.graph(), exposed);
             return None;
         }
         if let Some(set_const) = const_drop(ui, ctx, drag.from) {
@@ -184,31 +184,12 @@ fn accepts_wire(graph_ctx: GraphCtx<'_>, start: PortRef, port: PortRef) -> bool 
         .is_ok()
 }
 
-/// A wire dropped on a compound's boundary node of the side that takes it: a port the interface
-/// gains, read off the end the wire grew out of, and the wire to it, in one batch so one history
-/// entry.
-#[derive(Debug)]
-struct Exposed {
-    compound: CompoundId,
-    to: Interface,
-    wire: GraphIntent,
-}
-
-impl Exposed {
-    fn raise(self, graph: GraphId, out: &mut Requests) {
-        out.push_compound(CompoundIntent::SetInterface {
-            id: self.compound,
-            to: Box::new(self.to),
-        });
-        out.push_graph(graph, self.wire);
-    }
-}
-
 /// The port a held wire from `start` adds when released over a boundary node of a compound's pane:
 /// an output dropped on the `Outputs` node becomes an interface output of its type and name, wired
 /// from it; an input dropped on the `Inputs` node becomes an interface input of its declaration,
-/// wired to it. `None` off a boundary node, or on the side that does not take it.
-fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Exposed> {
+/// wired to it. The interface's edit and the wire are one plan. `None` off a boundary node, or on
+/// the side that does not take it.
+fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Plan> {
     let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
     let GraphId::Compound(compound) = graph_ctx.graph() else {
         return None;
@@ -272,11 +253,13 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
             )
         }
     };
-    Some(Exposed {
-        compound,
-        to: edit.apply(interface),
-        wire,
-    })
+    let mut plan = Plan::default();
+    plan.compound(CompoundIntent::SetInterface {
+        id: compound,
+        to: Box::new(edit.apply(interface)),
+    });
+    plan.graph(graph_ctx.graph(), [wire]);
+    Some(plan)
 }
 
 /// "Set const": an input-port drag released over its own node's body (and not onto a compatible

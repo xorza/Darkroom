@@ -10,8 +10,9 @@ use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::SetTies;
 
 /// What one input port holds, before and after: a wire to a producer, an inline constant, a
-/// ghost of either, or nothing. An edit never makes a ghost; one that binds or clears an input
-/// takes its ghost, and the undo puts it back.
+/// ghost of either, or nothing. Only a copy of nodes makes a ghost
+/// ([`KeepInput`](crate::core::edit::graph_intent::GraphIntent::KeepInput)); an edit that binds or
+/// clears an input takes its ghost, and the undo puts it back.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetInput {
     pub(crate) input: InputPort,

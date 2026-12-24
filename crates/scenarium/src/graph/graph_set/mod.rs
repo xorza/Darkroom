@@ -548,11 +548,12 @@ impl GraphSet {
         let ids: Vec<GraphId> = self.graphs().map(|(graph, _)| graph).collect();
         let mut reports: BTreeMap<GraphId, Vec<Repair>> = BTreeMap::new();
         let mut reattached: BTreeMap<GraphId, BTreeMap<NodeId, GhostNode>> = BTreeMap::new();
+        let mut redirected: BTreeMap<GraphId, HashMap<NodeId, SavedDecl>> = BTreeMap::new();
 
         for &graph in &ids {
             let mut load = self.load(library, graph, reports.entry(graph).or_default());
             load.repair_structure();
-            load.redirect(manifest);
+            redirected.insert(graph, load.redirect(manifest));
             reattached.insert(graph, load.reattach());
             load.add_missing_boundaries();
             load.detach_unresolved(manifest);
@@ -596,10 +597,14 @@ impl GraphSet {
         .detach(manifest, refused);
 
         for &graph in &ids {
-            let returned: HashMap<NodeId, SavedDecl> = reattached[&graph]
-                .iter()
-                .filter_map(|(node_id, ghost)| Some((*node_id, ghost.saved.clone()?)))
-                .collect();
+            let mut returned = redirected
+                .remove(&graph)
+                .expect("each graph's nodes were redirected above");
+            returned.extend(
+                reattached[&graph]
+                    .iter()
+                    .filter_map(|(node_id, ghost)| Some((*node_id, ghost.saved.clone()?))),
+            );
             let mut load = self.load(library, graph, reports.entry(graph).or_default());
             load.ghost_refused();
             load.drop_impossible_ghosts();

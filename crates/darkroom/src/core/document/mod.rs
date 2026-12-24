@@ -88,6 +88,7 @@ use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::edit_facts::Touched;
+use crate::core::edit::free_name::free_name;
 use crate::core::preview_sink;
 
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
@@ -364,8 +365,8 @@ impl Document {
     }
 
     /// Put `compound` and its `view` in place of the definition held under `id`, its interface
-    /// the same, then close each tab and clear each `through` that stopped resolving. Returns
-    /// what it replaced.
+    /// the same, then close each tab and clear each `through` that stopped resolving. The camera
+    /// stays where it is, as it is navigation and no undo state. Returns what it replaced.
     ///
     /// # Panics
     /// As [`GraphSet::replace_compound`].
@@ -377,27 +378,19 @@ impl Document {
     ) -> (Compound, GraphView) {
         let replaced = self.graphs.replace_compound(id, compound);
         let side = self.sides.get_mut(&id).expect("each compound has a side");
-        let view = mem::replace(&mut side.view, view);
+        let viewport = side.view.viewport;
+        let view = mem::replace(&mut side.view, GraphView { viewport, ..view });
         self.prune_views(&mut |_| {});
         (replaced, view)
     }
 
-    /// `base`, or `base N` with the least `N` from 2 that no compound is named.
-    pub(crate) fn free_compound_name(&self, base: &str) -> String {
-        let taken = |name: &str| {
+    /// [`free_name`] among the compounds' names but `except`'s, the one being renamed.
+    pub(crate) fn free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String {
+        free_name(wanted, self.graphs.compounds().len(), |name| {
             self.graphs
                 .compounds()
-                .any(|(_, compound)| compound.decl.name == name)
-        };
-        if !taken(base) {
-            return base.to_string();
-        }
-        // One name is free past the count of compounds.
-        let last = self.graphs.compounds().len() + 2;
-        (2..=last)
-            .map(|n| format!("{base} {n}"))
-            .find(|name| !taken(name))
-            .expect("a name past the count of compounds is free")
+                .any(|(id, compound)| Some(id) != except && compound.decl.name == name)
+        })
     }
 
     /// The compounds no node places, then those only they placed, in removal order. What Remove
@@ -426,12 +419,15 @@ impl Document {
     }
 
     /// Bring the graph an undo or a redo wrote to the front when it has a tab. Returns the graph
-    /// left with no tab, for the status bar to name; `None` when the edit wrote no one graph, or
-    /// one on screen now.
+    /// left with no tab, for the status bar to name; `None` when the edit wrote no one graph, one
+    /// on screen now, or one the document no longer holds, as a redo of its removal leaves it.
     pub(crate) fn bring_forward(&mut self, touched: Touched) -> Option<GraphId> {
         let Touched::Graph(graph) = touched else {
             return None;
         };
+        if !holds_graph(&self.graphs, graph) {
+            return None;
+        }
         let tab = TabRef::Graph(graph);
         if !self.layout.all_tabs().any(|open| open == tab) {
             return Some(graph);

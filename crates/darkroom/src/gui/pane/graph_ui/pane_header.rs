@@ -42,6 +42,7 @@ use crate::core::document::viewport::Viewport;
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::make_unique::MakeUnique;
+use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::shared_library::{LibraryEntry, SyncState};
 use crate::gui::command::Command;
@@ -274,9 +275,8 @@ impl PaneHeader {
             .show_icon(ui, theme, Icon::MakeUnique)
             && let Some(unique) = MakeUnique::plan(document, holder, &[instance])
         {
-            let copy = unique.copy.id;
-            unique.queue(stage.out.document());
-            stage.out.push_enter(copy, Some(through));
+            stage.out.push_plan(graph_ctx.graph(), unique.plan);
+            stage.out.push_enter(unique.copy, Some(through));
         }
         let side = &document.sides[&compound];
         let entry = shared.entry(compound);
@@ -288,13 +288,13 @@ impl PaneHeader {
                 )
                 .show_icon(ui, theme, Icon::Update)
                 {
-                    stage
-                        .out
-                        .push_compound(CompoundIntent::Update(Box::new(Update {
-                            id: compound,
-                            carried: shared.carried(entry),
-                            manifest: shared.manifest(entry).clone(),
-                        })));
+                    let mut plan = Plan::default();
+                    plan.compound(CompoundIntent::Update(Box::new(Update {
+                        id: compound,
+                        carried: shared.carried(entry),
+                        manifest: shared.manifest(entry).clone(),
+                    })));
+                    stage.out.push_plan(graph_ctx.graph(), plan);
                 }
                 if state == SyncState::UpdateAvailable {
                     self.publish_asked = false;

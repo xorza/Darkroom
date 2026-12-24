@@ -53,6 +53,23 @@ impl StepSignals {
         self.dirtied |= step.dirties_document();
         self.facts |= step.facts();
     }
+
+    /// Fold what one request came to: the steps it `landed` and a refusal.
+    ///
+    /// # Panics
+    /// On a malformed intent; see [`OpenDocument::commit`].
+    fn settle(&mut self, outcome: Result<(), IntentError>, landed: &[UndoStep]) {
+        match outcome {
+            Ok(()) => {}
+            Err(IntentError::Refused(refusal)) => self.facts.refused = Some(refusal),
+            Err(IntentError::Malformed(malformed)) => {
+                panic!("a widget built a malformed intent: {malformed}");
+            }
+        }
+        for step in landed {
+            self.fold(step);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -161,9 +178,10 @@ impl OpenDocument {
     /// Apply `queued`: a graph edit is built, applied and recorded; a view op goes straight to the
     /// layout.
     ///
-    /// No-op and stale intents are dropped per intent, and an empty batch records nothing. A run
-    /// of intents becomes one undo entry, and a batch whose every step joins a held gesture folds
-    /// into that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
+    /// No-op and stale intents are dropped per intent, a refused
+    /// [`Plan`](crate::core::edit::plan::Plan) whole, and an empty batch records nothing. A run of
+    /// intents becomes one undo entry, and a batch whose every step joins a held gesture folds into
+    /// that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
     /// gesture's open entry back whole.
     ///
     /// Returns the [`EditFacts`] the batch changed, for whoever holds the `Ui`; the dirtied flag
@@ -240,16 +258,18 @@ impl OpenDocument {
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {
                     let committed = self.batch.len();
-                    match intent.commit(&mut self.document, library, &mut self.batch) {
-                        Ok(()) => {}
-                        Err(IntentError::Refused(refusal)) => signals.facts.refused = Some(refusal),
-                        Err(IntentError::Malformed(malformed)) => {
-                            panic!("a widget built a malformed intent: {malformed}");
-                        }
+                    let landed = intent.commit(&mut self.document, library, &mut self.batch);
+                    signals.settle(landed, &self.batch[committed..]);
+                    if self.batch.len() > committed {
+                        gesture = gesture.and(None);
                     }
-                    for step in &self.batch[committed..] {
-                        signals.fold(step);
-                    }
+                    continue;
+                }
+                DocumentRequest::Plan { graph, plan } => {
+                    self.document.active = graph;
+                    let committed = self.batch.len();
+                    let landed = plan.commit(&mut self.document, library, &mut self.batch);
+                    signals.settle(landed, &self.batch[committed..]);
                     if self.batch.len() > committed {
                         gesture = gesture.and(None);
                     }
@@ -258,20 +278,11 @@ impl OpenDocument {
             };
             self.document.active = graph;
             let committed = self.batch.len();
-            match intent.commit(&mut self.document, graph, library, &mut self.batch) {
-                Ok(()) => {}
-                Err(IntentError::Refused(refusal)) => signals.facts.refused = Some(refusal),
-                Err(IntentError::Malformed(malformed)) => {
-                    panic!("a widget built a malformed intent: {malformed}");
-                }
+            let landed = intent.commit(&mut self.document, graph, library, &mut self.batch);
+            signals.settle(landed, &self.batch[committed..]);
+            if self.batch.len() > committed {
+                gesture = gesture.and(joins);
             }
-            if self.batch.len() == committed {
-                continue;
-            }
-            for step in &self.batch[committed..] {
-                signals.fold(step);
-            }
-            gesture = gesture.and(joins);
         }
         self.history.push(&mut self.batch, gesture.named());
         self.land(&signals)
@@ -516,5 +527,7 @@ pub(crate) mod internals {
     }
 }
 
+#[cfg(test)]
+mod round_trip_tests;
 #[cfg(test)]
 mod tests;

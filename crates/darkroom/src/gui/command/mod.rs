@@ -36,6 +36,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::make_unique::MakeUnique;
+use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
 use crate::gui::frame::clip_commands;
@@ -275,6 +276,55 @@ impl Command {
         pressed || backspace
     }
 
+    /// Whether the command edits the graph it acts on, which a locked or followed compound
+    /// refuses.
+    const fn writes_graph(self) -> bool {
+        match self {
+            Self::Cut
+            | Self::Paste
+            | Self::Duplicate
+            | Self::DuplicateWithWires
+            | Self::Delete
+            | Self::Rename
+            | Self::AddNode
+            | Self::ReplaceNode
+            | Self::CollapseToCompound
+            | Self::ExpandCompound
+            | Self::MakeUnique
+            | Self::RemoveGhosts => true,
+            Self::NewDocument
+            | Self::OpenDocument
+            | Self::SaveDocument
+            | Self::SaveDocumentAs
+            | Self::PackResources
+            | Self::Quit
+            | Self::Undo
+            | Self::Redo
+            | Self::Copy
+            | Self::SelectAll
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomToActual
+            | Self::ZoomToFit
+            | Self::ZoomToSelection
+            | Self::ShowPane(_)
+            | Self::CloseTab
+            | Self::CopyViewImage
+            | Self::SaveViewImage
+            | Self::Run
+            | Self::CancelRun
+            | Self::RunToSelection
+            | Self::ToggleEvents
+            | Self::ToggleRunOnChange
+            | Self::OpenCompound
+            | Self::MakeLocal
+            | Self::ToggleLock
+            | Self::ExportCompound
+            | Self::SelectGhosts
+            | Self::RemoveUnusedCompounds => false,
+        }
+    }
+
     /// Whether the command can be raised against `ctx`, the graph it acts on, and whether it
     /// shows checked. It reads the document and the frame's world alone, so a row drawn in the
     /// record and a chord read in the input stage answer alike.
@@ -285,6 +335,13 @@ impl Command {
             if !document.layout.active_tabs().any(|tab| tab == shown) {
                 return Availability::Unavailable;
             }
+        }
+        // A tie is view data, which a graph that takes no edit still gives up.
+        if self.writes_graph()
+            && document.read_only(ctx.graph()).is_some()
+            && !(self == Self::Delete && ctx.selected().iter().any(|item| item.node().is_none()))
+        {
+            return Availability::Unavailable;
         }
         let activity = ctx.run_state().activity();
         match self {
@@ -307,7 +364,7 @@ impl Command {
             Self::Undo => Availability::when(ctx.open().can_undo()),
             Self::Redo => Availability::when(ctx.open().can_redo()),
             Self::Cut | Self::Copy | Self::Duplicate | Self::DuplicateWithWires => {
-                Availability::when(selects_live_node(ctx))
+                Availability::when(selects_copyable(ctx))
             }
             Self::Delete => Availability::when(selects_removable(ctx)),
             Self::SelectAll => {
@@ -316,7 +373,7 @@ impl Command {
             }
             Self::Rename => Availability::when(only_live_node(ctx).is_some()),
             Self::ZoomToSelection => Availability::when(!ctx.selected().is_empty()),
-            Self::CollapseToCompound => Availability::when(selects_live_node(ctx)),
+            Self::CollapseToCompound => Availability::when(selects_copyable(ctx)),
             Self::ShowPane(kind) => {
                 let tab = kind.tab();
                 Availability::toggled(document.layout.all_tabs().any(|open| open == tab))
@@ -381,16 +438,18 @@ impl Command {
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
             Self::Cut => {
-                clip_commands::copy(ui, document, graph, library, ctx.selected());
-                out.extend_graph(graph, GraphIntent::remove_selection(ctx.view()));
+                let taken = clip_commands::copy(ui, document, graph, library, ctx.selected());
+                out.extend_graph(graph, GraphIntent::remove(&taken));
             }
-            Self::Copy => clip_commands::copy(ui, document, graph, library, ctx.selected()),
+            Self::Copy => {
+                clip_commands::copy(ui, document, graph, library, ctx.selected());
+            }
             Self::Paste => clip_commands::paste(ui, document, graph, library, out),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
             // One intent a member, batched into one undo entry by the drain.
-            Self::Delete => out.extend_graph(graph, GraphIntent::remove_selection(ctx.view())),
+            Self::Delete => out.extend_graph(graph, GraphIntent::remove(ctx.selected())),
             Self::SelectAll => {
                 let view = ctx.view();
                 let nodes = view.node_placements.keys().copied().map(ItemId::Node);
@@ -452,7 +511,7 @@ impl Command {
             }
             Self::CollapseToCompound => {
                 match collapse::collapse(document, graph, library, ctx.selected()) {
-                    Some(Ok(plan)) => plan.queue(graph, out.document()),
+                    Some(Ok(plan)) => out.push_plan(graph, plan),
                     Some(Err(refusal)) => {
                         out.push_app(AppCommand::Warn(ErrorChain::new(&refusal).to_string()));
                     }
@@ -461,16 +520,14 @@ impl Command {
             }
             Self::ExpandCompound => {
                 if let Some(instance) = only_instance(ctx) {
-                    out.extend_graph(
-                        graph,
-                        collapse::expand(document, graph, library, instance.node_id),
-                    );
+                    let plan = collapse::expand(document, graph, library, instance.node_id);
+                    out.push_plan(graph, plan);
                 }
             }
             // Planned on the raise alone, as a plan copies the whole definition.
             Self::MakeUnique => {
                 if let Some(unique) = MakeUnique::plan(document, graph, &selected_nodes(ctx)) {
-                    unique.queue(out.document());
+                    out.push_plan(graph, unique.plan);
                 }
             }
             Self::MakeLocal => {
@@ -538,13 +595,14 @@ fn only_instance(ctx: GraphCtx<'_>) -> Option<Instance> {
     Some(Instance { node_id, compound })
 }
 
-/// Whether the selection holds a node the graph holds live: what a copy or a duplicate takes, as
-/// each skips a ghost node.
-fn selects_live_node(ctx: GraphCtx<'_>) -> bool {
+/// Whether the selection holds a node a copy takes: one the graph holds as a node, as a copy skips
+/// a ghost node, and no boundary node, which stays with its compound.
+fn selects_copyable(ctx: GraphCtx<'_>) -> bool {
+    let body = ctx.body();
     ctx.selected()
         .iter()
-        .filter_map(|item| item.node())
-        .any(|node_id| ctx.body().find(node_id).is_some())
+        .filter_map(|item| body.find(item.node()?))
+        .any(|node| node.boundary().is_none())
 }
 
 /// Whether a Delete would take anything: a tie, a ghost node, or a node that is not a boundary
@@ -602,12 +660,13 @@ fn closable_tab(ctx: GraphCtx<'_>) -> Option<TabRef> {
 }
 
 fn duplicate(ctx: GraphCtx<'_>, incoming: IncomingWires, out: &mut Requests) {
-    out.extend_graph(
-        ctx.graph(),
-        GraphIntent::duplicate(ctx.document(), ctx.graph(), ctx.library(), incoming, || {
-            NodeId::unique().as_u128()
-        }),
-    );
+    let graph = ctx.graph();
+    let copies = GraphIntent::duplicate(ctx.document(), graph, ctx.library(), incoming, || {
+        NodeId::unique().as_u128()
+    });
+    let mut plan = Plan::default();
+    plan.graph(graph, copies);
+    out.push_plan(graph, plan);
 }
 
 #[cfg(test)]

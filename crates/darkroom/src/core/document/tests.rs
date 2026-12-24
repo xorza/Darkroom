@@ -660,8 +660,11 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
         Some(GraphId::Compound(hidden))
     );
     assert_eq!(document.active, GraphId::Compound(shown), "nothing moved");
-    for touched in [Touched::Nothing, Touched::Several] {
-        assert_eq!(document.bring_forward(touched), None);
+    let absent = Touched::Graph(GraphId::Compound(CompoundId::from_u128(3)));
+    let before = document.clone();
+    for touched in [Touched::Nothing, Touched::Several, absent] {
+        assert_eq!(document.bring_forward(touched), None, "{touched:?}");
+        assert_eq!(document, before, "{touched:?} moves nothing");
     }
 }
 

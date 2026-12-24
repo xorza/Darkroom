@@ -1,14 +1,19 @@
 //! Collapse and Expand: a selection turned into a new compound and one node of it, and one
 //! instance's nodes put back in its graph.
 //!
-//! - **Collapse and Expand are each a plan lowered to ordinary requests**, raised in one batch so
-//!   they land as one history entry. As Blender's Make Group and Ungroup. Refused: a step of
+//! - **Collapse and Expand are each a [`Plan`] of ordinary edits**, so each lands whole, as one
+//!   history entry, or not at all. As Blender's Make Group and Ungroup. Refused: a step of
 //!   their own, which would repeat what adding, removing and wiring nodes already record.
 //! - **One port per source a crossing wire reads, of the source's type**, and one per inside
 //!   output an outside consumer reads: inputs that share a source share its port.
 //! - **A collapse is refused when the selection would feed itself**: a wire leaves it and a later
 //!   one returns, through a node the refusal names. Refused: collapsing anyway, which leaves a
 //!   graph no compile accepts.
+//! - **A collapse is refused when a ghost crosses the selection**, as for a subscription, since no
+//!   port can carry it. Refused: leaving the ghost out, which loses wiring in silence.
+//! - **An expand joins what crosses the boundary**: a wire through it is live when both its legs
+//!   are, else a ghost, so a constant an inner input refuses stays as a ghost. Refused: dropping
+//!   it and counting the loss.
 //! - **A collapse keeps the nodes' ids** inside the new definition; an expand mints fresh ones,
 //!   as its nodes join a graph that may hold them already.
 //! - **Collapse and Expand are inverses**, as Blender's Make Group and Ungroup and ComfyUI's
@@ -18,21 +23,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use glam::Vec2;
 use scenarium::{
-    Binding, Boundary, Compound, CompoundId, GraphId, InputDecl, InputPort, Interface, Library,
-    Node, NodeId, Numbered, OutputDecl, OutputPort, PortId, Ports, TypeNames, Wiring,
+    Binding, Boundary, Compound, CompoundId, EventPort, GhostBinding, GhostSource,
+    GhostSubscription, Graph as CoreGraph, GraphId, InputDecl, InputPort, InputState, Interface,
+    Library, Node, NodeId, Numbered, OutputDecl, OutputPort, PortId, Ports, SavedEvent,
+    Subscription, SubscriptionState, TriggerPort, TypeNames, Wiring,
 };
 use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
-use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
-use crate::core::edit::document_queue::DocumentQueue;
-use crate::core::edit::error::EditRefusal;
 use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
+use crate::core::edit::plan::Plan;
 
 /// How far left of the selection the new `Inputs` node sits, and right its `Outputs`, in canvas
 /// units.
@@ -47,26 +53,9 @@ pub(crate) enum CollapseRefusal {
     /// ports alone.
     #[error("{name:?} is subscribed across the selection's edge")]
     SubscriptionCrosses { node: NodeId, name: String },
-    /// The graph follows the library or is locked.
-    #[error("{}", EditRefusal::ReadOnly { why: *why })]
-    ReadOnly { why: ReadOnly },
-}
-
-#[derive(Debug)]
-pub(crate) struct Collapse {
-    pub(crate) compound: NewCompound,
-    pub(crate) inside: Vec<GraphIntent>,
-    pub(crate) outside: Vec<GraphIntent>,
-}
-
-impl Collapse {
-    /// Queue this collapse of `graph` on `queue` as one batch, so one history entry.
-    pub(crate) fn queue(self, graph: GraphId, queue: &mut DocumentQueue) {
-        let inner = GraphId::Compound(self.compound.id);
-        queue.push_compound(CompoundIntent::Add(Box::new(self.compound)));
-        queue.extend_graph(inner, self.inside);
-        queue.extend_graph(graph, self.outside);
-    }
+    /// A ghost wire or a ghost subscription joins a node of the selection and one outside it.
+    #[error("{name:?} keeps a wire across the selection that its graph cannot hold")]
+    GhostCrosses { node: NodeId, name: String },
 }
 
 /// One port of the new interface.
@@ -78,16 +67,13 @@ struct Crossing {
 
 /// Plan collapsing the graph nodes of `selection` in `graph` into a new compound and one instance
 /// of it; `None` when the selection holds no graph node. A boundary node and a ghost node in the
-/// selection stay where they are.
+/// selection stay where they are. Whether the document takes it is the plan's commit to say.
 pub(crate) fn collapse(
     document: &Document,
     graph: GraphId,
     library: &Library,
     selection: &BTreeSet<ItemId>,
-) -> Option<Result<Collapse, CollapseRefusal>> {
-    if let Some(why) = document.read_only(graph) {
-        return Some(Err(CollapseRefusal::ReadOnly { why }));
-    }
+) -> Option<Result<Plan, CollapseRefusal>> {
     let held = document.graphs.graph(graph);
     let inside: BTreeSet<NodeId> = selection
         .iter()
@@ -101,24 +87,42 @@ pub(crate) fn collapse(
         return None;
     }
     let scope = document.graphs.scope(library, graph);
-    let name = |node_id: NodeId| {
-        scope
-            .title(held.find(node_id).expect("a crossing names a graph node"))
-            .to_owned()
+    let name = |node_id: NodeId| match held.ghost_node(node_id) {
+        Some(ghost) => ghost.title().to_owned(),
+        None => scope
+            .title(held.find(node_id).expect("a crossing names a held node"))
+            .to_owned(),
+    };
+    // The end outside of an edge with one end in the selection.
+    let outside_end = |[from, to]: [NodeId; 2]| match (inside.contains(&from), inside.contains(&to))
+    {
+        (true, false) => Some(to),
+        (false, true) => Some(from),
+        (true, true) | (false, false) => None,
     };
     for subscription in held.wiring().subscriptions() {
-        let (emitter, subscriber) = (subscription.event.node_id, subscription.trigger.node_id);
-        if inside.contains(&emitter) != inside.contains(&subscriber) {
-            let node = if inside.contains(&emitter) {
-                subscriber
-            } else {
-                emitter
-            };
+        if let Some(node) = outside_end(WireKey::Event(subscription).ends()) {
             return Some(Err(CollapseRefusal::SubscriptionCrosses {
                 node,
                 name: name(node),
             }));
         }
+    }
+    let ghosts = held.ghost_wiring();
+    let ghost_wires = ghosts
+        .wires()
+        .map(|(input, output)| WireKey::Data(DataWire { output, input }));
+    let ghost_edges = ghost_wires.chain(
+        ghosts
+            .subscriptions()
+            .map(|(subscription, _)| WireKey::Event(subscription)),
+    );
+    let crossing = ghost_edges.filter_map(|edge| outside_end(edge.ends()));
+    if let Some(node) = crossing.min() {
+        return Some(Err(CollapseRefusal::GhostCrosses {
+            node,
+            name: name(node),
+        }));
     }
     if let Some(node) = feeds_itself(document, graph, &inside) {
         return Some(Err(CollapseRefusal::FeedsItself {
@@ -153,7 +157,6 @@ pub(crate) fn collapse(
         }
     }
 
-    let scope = document.graphs.scope(library, graph);
     let output_decl = |port: OutputPort| -> &OutputDecl {
         scope
             .decl(held.find(port.node_id).expect("a wire reads a graph node"))
@@ -205,10 +208,10 @@ pub(crate) fn collapse(
         .collect();
     let min = poss.iter().copied().fold(Vec2::INFINITY, Vec2::min);
     let max = poss.iter().copied().fold(Vec2::NEG_INFINITY, Vec2::max);
-    let centroid = poss.iter().copied().sum::<Vec2>() / poss.len() as f32;
+    let centroid = centroid(&poss).expect("the selection holds a node");
 
     let id = CompoundId::unique();
-    let compound = Compound::new(document.free_compound_name("Compound"), interface);
+    let compound = Compound::new(document.free_compound_name("Compound", None), interface);
     let inputs_node = compound.graph.inputs_node();
     let outputs_node = compound.graph.outputs_node();
     let mut side = CompoundSide::new(&compound.graph);
@@ -274,22 +277,22 @@ pub(crate) fn collapse(
         to: BTreeSet::from([ItemId::Node(instance_id)]),
     });
 
-    Some(Ok(Collapse {
-        compound: NewCompound {
-            id,
-            compound,
-            side,
-            type_names: TypeNames::default(),
-        },
-        inside: inside_intents,
-        outside,
-    }))
+    let mut plan = Plan::default();
+    plan.compound(CompoundIntent::Add(Box::new(NewCompound {
+        id,
+        compound,
+        side,
+        type_names: TypeNames::default(),
+    })));
+    plan.graph(GraphId::Compound(id), inside_intents);
+    plan.graph(graph, outside);
+    Some(Ok(plan))
 }
 
-/// The edits of `graph` that put the nodes of `instance`'s compound back in its place, under
-/// fresh ids, wired as the instance was: each input the instance's binding fed takes that
-/// binding, and each consumer of an instance output reads what fed the `Outputs` node. The
-/// boundary nodes and the definition stay.
+/// Put the nodes of `instance`'s compound back in `graph` in its place, under fresh ids, each
+/// disabled where the instance is. A wire or a subscription through the compound's boundary joins
+/// its two legs, the outer one on the instance and the inner one on a boundary node
+/// ([`Expansion`]). The boundary nodes, the ghost nodes and the definition stay.
 ///
 /// # Panics
 /// If `graph` holds no instance `instance`.
@@ -298,92 +301,303 @@ pub(crate) fn expand(
     graph: GraphId,
     library: &Library,
     instance: NodeId,
-) -> Vec<GraphIntent> {
+) -> Plan {
     let held = document.graphs.graph(graph);
-    let compound_id = held
+    let node = held
         .find(instance)
-        .and_then(Node::compound)
-        .expect("an expand names an instance");
-    let inner = GraphId::Compound(compound_id);
-    let definition = document
-        .graphs
-        .compound(compound_id)
-        .expect("an instance's compound is in the set");
-    let outputs_node = definition.graph.outputs_node();
-    let items: BTreeSet<ItemId> = definition
-        .graph
+        .expect("an expand names a node of its graph");
+    let compound = node.compound().expect("an expand names an instance");
+    let inner_id = GraphId::Compound(compound);
+    let inner = document.graphs.graph(inner_id);
+    let items: BTreeSet<ItemId> = inner
         .iter()
-        .filter(|node| node.boundary().is_none())
         .map(|node| ItemId::Node(node.node_id))
         .collect();
-    if items.is_empty() {
-        return vec![GraphIntent::RemoveNode { node_id: instance }];
+    let mut fragment = Fragment::capture(document, inner_id, library, &items, IncomingWires::Drop);
+    if node.disabled {
+        fragment.disable();
     }
-    let mut fragment = Fragment::capture(document, inner, library, &items, IncomingWires::Keep);
-    for inputs_node in definition.graph.boundary_nodes(Boundary::Inputs) {
-        fragment.rebind_from(inputs_node, |port: PortId| {
-            held.wiring()
-                .binding(InputPort::new(instance, port))
-                .cloned()
-        });
-    }
-    let fresh: HashMap<NodeId, NodeId> = fragment
+    let at = document.view(graph).node_placements[&instance].pos;
+    let placements = &document.view(inner_id).node_placements;
+    let poss: Vec<Vec2> = fragment
+        .node_ids()
+        .map(|node_id| placements[&node_id].pos)
+        .collect();
+    let offset = centroid(&poss).map_or(Vec2::ZERO, |centroid| at - centroid);
+    let fresh: BTreeMap<NodeId, NodeId> = fragment
         .node_ids()
         .map(|node_id| (node_id, NodeId::unique()))
         .collect();
-    let order: VecDeque<u128> = fragment
-        .node_ids()
-        .map(|node_id| fresh[&node_id].as_u128())
-        .collect();
-    let mut order = order;
+    // The fragment asks for its nodes' ids in their order, then for its ties'.
+    let mut node_ids: VecDeque<NodeId> = fragment.node_ids().map(|id| fresh[&id]).collect();
     let fragment = fragment.remap(|| {
-        order
+        node_ids
             .pop_front()
-            .unwrap_or_else(|| NodeId::unique().as_u128())
+            .unwrap_or_else(NodeId::unique)
+            .as_u128()
     });
-    let inner_view = document.view(inner);
-    let poss: Vec<Vec2> = items
-        .iter()
-        .filter_map(|item| item.node())
-        .map(|node_id| inner_view.node_placements[&node_id].pos)
-        .collect();
-    let centroid = poss.iter().copied().sum::<Vec2>() / poss.len() as f32;
-    let at = document.view(graph).node_placements[&instance].pos;
-    let mut intents = fragment.into_intents(at - centroid);
-    let selection = intents.pop();
-    intents.insert(0, GraphIntent::RemoveNode { node_id: instance });
-    let fed: BTreeMap<PortId, Binding> = definition
-        .graph
-        .wiring()
-        .bindings_on(outputs_node)
-        .map(|(port, binding)| (port.port, remapped(binding, &fresh)))
-        .collect();
-    for (input, binding) in held.wiring().bindings() {
-        if let Binding::Wire(source) = binding
-            && source.node_id == instance
-            && let Some(to) = fed.get(&source.port)
-        {
-            intents.push(GraphIntent::SetInput {
-                input,
-                to: Some(to.clone()),
-            });
-        }
-    }
-    intents.extend(selection);
-    intents
+    let mut placed = fragment.into_intents(offset);
+    let selection = placed.pop();
+    let expansion = Expansion {
+        held,
+        instance,
+        inner,
+        fresh,
+    };
+    let mut plan = Plan::default();
+    plan.graph(graph, [GraphIntent::RemoveNode { node_id: instance }]);
+    plan.graph(graph, placed);
+    plan.graph(graph, expansion.joined_wires());
+    plan.graph(graph, expansion.joined_subscriptions());
+    plan.graph(graph, selection);
+    plan
 }
 
-fn remapped(binding: &Binding, fresh: &HashMap<NodeId, NodeId>) -> Binding {
-    match binding {
-        Binding::Wire(source) => Binding::Wire(OutputPort::new(
-            fresh
-                .get(&source.node_id)
-                .copied()
-                .unwrap_or(source.node_id),
-            source.port,
-        )),
-        Binding::Const(value) => Binding::Const(value.clone()),
+/// The mean of `poss`; `None` for none.
+fn centroid(poss: &[Vec2]) -> Option<Vec2> {
+    (!poss.is_empty()).then(|| poss.iter().copied().sum::<Vec2>() / poss.len() as f32)
+}
+
+/// What joins across the boundary of an instance being expanded: `held`, its graph; `inner`, its
+/// compound's; and the id each inner node takes in `held`. A join is live when each of its legs
+/// is, else a ghost, and it names no boundary node and not the instance.
+#[derive(Debug)]
+struct Expansion<'a> {
+    held: &'a CoreGraph,
+    instance: NodeId,
+    inner: &'a CoreGraph,
+    fresh: BTreeMap<NodeId, NodeId>,
+}
+
+/// One end of a subscription through the boundary: the port it names after the expand, whether the
+/// leg to it is live, and what a ghost of it saved.
+#[derive(Debug)]
+struct End<'a, P> {
+    port: P,
+    live: bool,
+    saved: Option<&'a SavedEvent>,
+}
+
+/// An input a value crosses the boundary through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Crossed {
+    /// The instance's input, which the `Inputs` node shows inside.
+    In(PortId),
+    /// The `Outputs` node's input, which the instance shows as an output.
+    Out(PortId),
+}
+
+impl Expansion<'_> {
+    fn is_inputs(&self, node_id: NodeId) -> bool {
+        self.inner
+            .find(node_id)
+            .is_some_and(|node| node.boundary() == Some(Boundary::Inputs))
     }
+
+    /// What the input `at` holds, followed through the boundary until it names a node `held` has
+    /// after the expand, a constant or nothing.
+    fn resolve(&self, mut at: Crossed) -> InputState {
+        let outputs = self.inner.outputs_node();
+        let mut legs_live = true;
+        let mut seen: BTreeSet<Crossed> = BTreeSet::new();
+        // Each port once: ghost wires may close a loop through the instance, which holds nothing.
+        while seen.insert(at) {
+            let state = match at {
+                Crossed::In(port) => self.held.input_state(InputPort::new(self.instance, port)),
+                Crossed::Out(port) => self.inner.input_state(InputPort::new(outputs, port)),
+            };
+            match (at, state.output()) {
+                (Crossed::In(_), Some(output)) if output.node_id == self.instance => {
+                    legs_live &= matches!(state, InputState::Live(_));
+                    at = Crossed::Out(output.port);
+                }
+                (Crossed::Out(_), Some(output)) if self.is_inputs(output.node_id) => {
+                    legs_live &= matches!(state, InputState::Live(_));
+                    at = Crossed::In(output.port);
+                }
+                // A ghost node inside is not placed.
+                (Crossed::Out(_), Some(output)) if !self.fresh.contains_key(&output.node_id) => {
+                    return InputState::Unbound;
+                }
+                (Crossed::Out(_), Some(_)) => return join(self.placed(state), legs_live),
+                (Crossed::In(_), _) | (_, None) => return join(state, legs_live),
+            }
+        }
+        InputState::Unbound
+    }
+
+    /// `state`, which reads a node inside, reading the node placed for it.
+    fn placed(&self, state: InputState) -> InputState {
+        let output = |output: OutputPort| OutputPort::new(self.fresh[&output.node_id], output.port);
+        match state {
+            InputState::Live(Binding::Wire(source)) => {
+                InputState::Live(Binding::Wire(output(source)))
+            }
+            InputState::Ghost(GhostBinding {
+                input,
+                source:
+                    GhostSource::Wire {
+                        output: source,
+                        saved,
+                    },
+            }) => InputState::Ghost(GhostBinding {
+                input,
+                source: GhostSource::Wire {
+                    output: output(source),
+                    saved,
+                },
+            }),
+            state => state,
+        }
+    }
+
+    /// Each input inside that reads the `Inputs` node, holding what the instance's input does,
+    /// and each input that reads the instance, holding what the `Outputs` node's does. One an
+    /// output feeds nothing into keeps the default the instance's removal left it on.
+    fn joined_wires(&self) -> Vec<GraphIntent> {
+        let entering = wires(self.inner)
+            .filter(|(_, output, _)| self.is_inputs(output.node_id))
+            .filter_map(|(input, output, leg)| {
+                let input = InputPort::new(*self.fresh.get(&input.node_id)?, input.port);
+                Some((input, self.resolve(Crossed::In(output.port)), leg))
+            });
+        let leaving = wires(self.held)
+            .filter(|(input, output, _)| {
+                output.node_id == self.instance && input.node_id != self.instance
+            })
+            .map(|(input, output, leg)| (input, self.resolve(Crossed::Out(output.port)), leg))
+            .filter(|(_, state, _)| *state != InputState::Unbound);
+        entering
+            .chain(leaving)
+            .map(|(input, state, leg)| {
+                let mut to = join(state, leg.is_none());
+                if let InputState::Ghost(ghost) = &mut to {
+                    ghost.input = leg.and_then(|leg| leg.input.clone());
+                }
+                GraphIntent::KeepInput { input, to }
+            })
+            .collect()
+    }
+
+    /// Each emitter outside of the instance's trigger with each trigger inside that hears it, and
+    /// each emitter inside of an interface event with each trigger outside that hears it.
+    fn joined_subscriptions(&self) -> Vec<GraphIntent> {
+        let outputs = self.inner.outputs_node();
+        let mut joined: BTreeMap<Subscription, SubscriptionState> = BTreeMap::new();
+        for (inside, leg) in subscriptions(self.inner) {
+            let Subscription { event, trigger } = inside;
+            let enters = self.is_inputs(event.node_id);
+            let leaves = trigger.node_id == outputs;
+            if !enters && !leaves {
+                // The fragment holds it.
+                continue;
+            }
+            let emitters: Vec<End<'_, EventPort>> = if enters {
+                subscriptions(self.held)
+                    .filter(|(outside, _)| outside.trigger.node_id == self.instance)
+                    .map(|(outside, ghost)| End {
+                        port: outside.event,
+                        live: ghost.is_none(),
+                        saved: ghost.and_then(|ghost| ghost.event.as_ref()),
+                    })
+                    .collect()
+            } else {
+                let placed = self.fresh.get(&event.node_id).map(|&node_id| End {
+                    port: EventPort { node_id, ..event },
+                    live: true,
+                    saved: leg.and_then(|ghost| ghost.event.as_ref()),
+                });
+                placed.into_iter().collect()
+            };
+            let subscribers: Vec<End<'_, TriggerPort>> = if leaves {
+                let fired = EventPort::new(self.instance, trigger.trigger);
+                subscriptions(self.held)
+                    .filter(|(outside, _)| outside.event == fired)
+                    .map(|(outside, ghost)| End {
+                        port: outside.trigger,
+                        live: ghost.is_none(),
+                        saved: ghost.and_then(|ghost| ghost.trigger.as_ref()),
+                    })
+                    .collect()
+            } else {
+                let placed = self.fresh.get(&trigger.node_id).map(|&node_id| End {
+                    port: TriggerPort { node_id, ..trigger },
+                    live: true,
+                    saved: leg.and_then(|ghost| ghost.trigger.as_ref()),
+                });
+                placed.into_iter().collect()
+            };
+            for emitter in &emitters {
+                for subscriber in &subscribers {
+                    let subscription = Subscription {
+                        event: emitter.port,
+                        trigger: subscriber.port,
+                    };
+                    let state = if emitter.live && leg.is_none() && subscriber.live {
+                        SubscriptionState::Live
+                    } else {
+                        SubscriptionState::Ghost(GhostSubscription {
+                            event: emitter.saved.cloned(),
+                            trigger: subscriber.saved.cloned(),
+                        })
+                    };
+                    let held = self.held.subscription_state(subscription);
+                    if state == SubscriptionState::Live {
+                        joined.insert(subscription, state);
+                    } else if held == SubscriptionState::Absent {
+                        joined.entry(subscription).or_insert(state);
+                    }
+                }
+            }
+        }
+        joined
+            .into_iter()
+            .map(|(subscription, to)| GraphIntent::KeepSubscription { subscription, to })
+            .collect()
+    }
+}
+
+/// `state` as the next input reads it through a leg that is `live` or a ghost. The saved port of
+/// the input it came off goes, as that port is left behind.
+fn join(state: InputState, live: bool) -> InputState {
+    match state {
+        InputState::Live(binding) if !live => InputState::Ghost(GhostBinding::from(binding)),
+        InputState::Ghost(ghost) => InputState::Ghost(GhostBinding {
+            input: None,
+            ..ghost
+        }),
+        state @ (InputState::Live(_) | InputState::Unbound) => state,
+    }
+}
+
+/// Every wire of `graph`, live or ghost, with the ghost where it is one.
+fn wires(
+    graph: &CoreGraph,
+) -> impl Iterator<Item = (InputPort, OutputPort, Option<&GhostBinding>)> {
+    let live = graph
+        .wiring()
+        .wires()
+        .map(|(input, output)| (input, output, None));
+    let ghosts = graph
+        .ghost_wiring()
+        .bindings()
+        .filter_map(|(input, ghost)| Some((input, ghost.output()?, Some(ghost))));
+    live.chain(ghosts)
+}
+
+/// Every subscription of `graph`, live or ghost, with the ghost where it is one.
+fn subscriptions(
+    graph: &CoreGraph,
+) -> impl Iterator<Item = (Subscription, Option<&GhostSubscription>)> {
+    let live = graph
+        .wiring()
+        .subscriptions()
+        .map(|subscription| (subscription, None));
+    let ghosts = graph
+        .ghost_wiring()
+        .subscriptions()
+        .map(|(subscription, ghost)| (subscription, Some(ghost)));
+    live.chain(ghosts)
 }
 
 /// A node outside `inside` that both reads a node of it and feeds one, through any path of

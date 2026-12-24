@@ -14,8 +14,8 @@
 use std::mem;
 
 use scenarium::{
-    Compound, CompoundDigest, CompoundId, GraphId, Interface, Library, Manifest, RefusedFate,
-    TypeNames,
+    Compound, CompoundDigest, CompoundId, GraphId, InputPort, InputState, Interface, Library,
+    Manifest, RefusedFate, TypeNames,
 };
 
 use crate::core::document::Document;
@@ -23,17 +23,22 @@ use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::edit::bring_in::{self, Carried, bring_in};
 use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::step::change::Change;
+use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::set_compound::SetCompound;
 use crate::core::edit::step::set_compound_name::SetCompoundName;
 use crate::core::edit::step::set_definition::SetDefinition;
+use crate::core::edit::step::set_input::SetInput;
 use crate::core::edit::step::set_interface::SetInterface;
 use crate::core::edit::step::set_side::SetSide;
+use crate::core::edit::step::set_ties::SetTies;
 use crate::core::edit::step::undo_step::UndoStep;
+use crate::core::edit::unwired;
 
 /// An edit of a compound's definition: one coming in or going out, its interface or its name.
 /// Travels as a
-/// [`DocumentRequest::Compound`](crate::core::edit::document_request::DocumentRequest::Compound).
-#[derive(Debug)]
+/// [`DocumentRequest::Compound`](crate::core::edit::document_request::DocumentRequest::Compound),
+/// or in a [`Plan`](crate::core::edit::plan::Plan) where it lands several steps, as an update does.
+#[derive(Clone, Debug)]
 pub(crate) enum CompoundIntent {
     /// Put a new definition in, with its side. Boxed: it dwarfs the rest.
     Add(Box<NewCompound>),
@@ -41,7 +46,7 @@ pub(crate) enum CompoundIntent {
         id: CompoundId,
     },
     /// Set a compound's interface, dropping each binding the new one does not hold, in every
-    /// graph. Boxed: it dwarfs the rest.
+    /// graph; an input that loses its wire so takes its default. Boxed: it dwarfs the rest.
     SetInterface {
         id: CompoundId,
         to: Box<Interface>,
@@ -78,7 +83,7 @@ pub(crate) enum CompoundIntent {
 
 /// What [`CompoundIntent::Update`] puts in: the library's definition under the copy's id, last,
 /// after each definition it places, and the manifest of their file.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Update {
     pub(crate) id: CompoundId,
     pub(crate) carried: Vec<Carried>,
@@ -149,13 +154,25 @@ impl CompoundIntent {
                 if document.graphs.compound(id).is_none() {
                     return Ok(());
                 }
-                UndoStep::Interface(Box::new(SetInterface::plan(
-                    document,
-                    id,
-                    *to,
-                    library,
-                    RefusedFate::Drop,
-                )))
+                let interface = SetInterface::plan(document, id, *to, library, RefusedFate::Drop);
+                let unwired: Vec<(GraphId, InputPort)> = interface.refused_inputs().collect();
+                land(UndoStep::Interface(Box::new(interface)), document);
+                // A step each and not an intent: the gate refuses an edit of a read-only holder,
+                // which the interface edit has written already.
+                for (graph, input) in unwired {
+                    let held = document.graphs.graph(graph);
+                    let scope = document.graphs.scope(library, graph);
+                    if let Some(default) = unwired::binding(held, scope, input) {
+                        let state = Change {
+                            from: InputState::Unbound,
+                            to: InputState::Live(default),
+                        };
+                        let ties = SetTies::default();
+                        let step = GraphStep::Input(Box::new(SetInput { input, state, ties }));
+                        land(UndoStep::Graph { graph, step }, document);
+                    }
+                }
+                return Ok(());
             }
             Self::Rename { id, to } => {
                 let Some(compound) = document.graphs.compound(id) else {
@@ -169,7 +186,7 @@ impl CompoundIntent {
                     id,
                     name: Change {
                         from: compound.decl.name.clone(),
-                        to: document.free_compound_name(wanted),
+                        to: document.free_compound_name(wanted, Some(id)),
                     },
                 })
             }
@@ -242,6 +259,16 @@ impl CompoundIntent {
                 );
                 let side = &document.sides[&id];
                 let synced = side.synced;
+                // Where the person looks and what they picked is theirs, not the library's.
+                let mut view = definition.view;
+                view.viewport = side.view.viewport;
+                view.selected = side
+                    .view
+                    .selected
+                    .iter()
+                    .copied()
+                    .filter(|&item| view.holds(item))
+                    .collect();
                 land(
                     UndoStep::Definition(Box::new(SetDefinition {
                         id,
@@ -251,7 +278,7 @@ impl CompoundIntent {
                         },
                         view: Change {
                             from: side.view.clone(),
-                            to: definition.view,
+                            to: view,
                         },
                     })),
                     document,

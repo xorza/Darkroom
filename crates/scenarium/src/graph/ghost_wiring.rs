@@ -69,7 +69,7 @@ impl GhostBinding {
         }
     }
 
-    fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
+    pub(super) fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
         touches(port.node_id) || self.output().is_some_and(|output| touches(output.node_id))
     }
 }
@@ -105,6 +105,17 @@ pub enum InputState {
     Unbound,
     Live(Binding),
     Ghost(GhostBinding),
+}
+
+impl InputState {
+    /// The output it reads, by a wire or a ghost of one.
+    pub const fn output(&self) -> Option<OutputPort> {
+        match self {
+            Self::Live(Binding::Wire(output)) => Some(*output),
+            Self::Ghost(ghost) => ghost.output(),
+            Self::Live(Binding::Const(_)) | Self::Unbound => None,
+        }
+    }
 }
 
 impl From<Option<Binding>> for InputState {

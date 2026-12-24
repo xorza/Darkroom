@@ -20,6 +20,8 @@ use scenarium::{
     ValueDomain,
 };
 
+use crate::core::edit::free_name::free_name;
+
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InterfaceSide {
@@ -41,6 +43,7 @@ pub(crate) enum Shift {
 /// with each binding the new one does not hold dropped.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PortEdit {
+    /// Name a port `name`, trimmed; a blank one keeps the port's own.
     Rename {
         side: InterfaceSide,
         port: PortId,
@@ -74,12 +77,13 @@ pub(crate) enum PortEdit {
         name: String,
         data_type: DataType,
     },
-    /// Add an event at the end of the list, under `port`, a fresh id.
+    /// Add an event at the end of the list, under `port`, a fresh id, named "event" with the next
+    /// free number.
     AddEvent {
         port: PortId,
-        name: String,
     },
-    /// Give the interface the trigger an instance hears on its pin, or take it away.
+    /// Give the interface the trigger an instance hears on its pin, or take it away. A blank name
+    /// keeps the trigger's own.
     SetTrigger(Option<EventDecl>),
 }
 
@@ -97,21 +101,22 @@ impl PortEdit {
         let mut ports = interface.ports().clone();
         let mut events = interface.event_ports().clone();
         match self {
+            Self::Rename { name, .. } if name.trim().is_empty() => {}
             Self::Rename { side, port, name } => match side {
                 InterfaceSide::Inputs => {
                     if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
-                        input.name = name;
+                        name.trim().clone_into(&mut input.name);
                     }
                 }
                 InterfaceSide::Outputs => {
                     if let Some(output) = ports.outputs.iter_mut().find(|output| output.id == port)
                     {
-                        output.name = name;
+                        name.trim().clone_into(&mut output.name);
                     }
                 }
                 InterfaceSide::Events => {
                     if let Some(event) = events.events.iter_mut().find(|event| event.id == port) {
-                        event.name = name;
+                        name.trim().clone_into(&mut event.name);
                     }
                 }
             },
@@ -173,12 +178,25 @@ impl PortEdit {
                     .outputs
                     .push(Numbered::new(port, OutputDecl::new(name, data_type))),
             },
-            Self::AddEvent { port, name } => {
+            Self::AddEvent { port } => {
+                let held = &events.events;
+                let name = free_name("event", held.len(), |name| {
+                    held.iter().any(|event| event.name == name)
+                });
                 events
                     .events
                     .push(Numbered::new(port, EventDecl::new(name)));
             }
-            Self::SetTrigger(trigger) => events.trigger = trigger,
+            Self::SetTrigger(trigger) => {
+                let held = events.trigger.take();
+                events.trigger = trigger.and_then(|trigger| {
+                    let name = match trigger.name.trim() {
+                        "" => held?.name,
+                        named => named.to_owned(),
+                    };
+                    Some(EventDecl { name, ..trigger })
+                });
+            }
         }
         // The events go with the data ports, so an edit of one list keeps the others.
         Interface::checked(ports)
@@ -358,17 +376,32 @@ mod tests {
                 .map(|event| event.name.clone())
                 .collect::<Vec<_>>()
         };
-        let add = |interface: &Interface, port, name: &str| {
-            PortEdit::AddEvent {
+        let add =
+            |interface: &Interface, port| PortEdit::AddEvent { port: id(port) }.apply(interface);
+        let name = |interface: &Interface, port, name: &str| {
+            PortEdit::Rename {
+                side: InterfaceSide::Events,
                 port: id(port),
                 name: name.to_string(),
             }
             .apply(interface)
         };
-        let with = add(&interface(), 20, "done");
-        let with = add(&with, 21, "failed");
-        let with = PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with);
         let strings = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let two = add(&add(&interface(), 20), 21);
+        assert_eq!(events(&two), strings(&["event", "event 2"]));
+        let second = PortEdit::Remove {
+            side: InterfaceSide::Events,
+            port: id(20),
+        }
+        .apply(&two);
+        assert_eq!(
+            events(&add(&second, 22)),
+            strings(&["event 2", "event"]),
+            "the free name, and not one more than the count"
+        );
+        let with = name(&add(&add(&interface(), 20), 21), 20, "done");
+        let with = name(&with, 21, " failed ");
+        let with = PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with);
         assert_eq!(events(&with), strings(&["done", "failed"]));
         assert_eq!(with.trigger(), Some(&EventDecl::new("go")));
         let moved = PortEdit::Move {
@@ -394,13 +427,27 @@ mod tests {
         let retriggered = PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with);
         assert_eq!(retriggered.trigger(), Some(&EventDecl::new("start")));
         assert_eq!(events(&retriggered), events(&with), "the events stay");
+        for blank in ["", "  "] {
+            for side in [InterfaceSide::Inputs, InterfaceSide::Events] {
+                let port = if side == InterfaceSide::Events { 20 } else { 1 };
+                let name = blank.to_owned();
+                let port = id(port);
+                let cleared = PortEdit::Rename { side, port, name }.apply(&with);
+                assert_eq!(cleared, with, "a blank name on {side:?} changes nothing");
+            }
+            assert_eq!(
+                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with),
+                with,
+                "a blank name keeps the trigger's own"
+            );
+        }
         let untriggered = PortEdit::SetTrigger(None).apply(&with);
         assert_eq!(untriggered.trigger(), None);
         assert_eq!(events(&untriggered), events(&with), "the events stay");
         let data = PortEdit::Rename {
             side: InterfaceSide::Inputs,
             port: id(1),
-            name: "first".to_string(),
+            name: " first ".to_string(),
         }
         .apply(&with);
         assert_eq!(

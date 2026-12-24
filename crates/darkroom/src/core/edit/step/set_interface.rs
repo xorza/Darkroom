@@ -1,7 +1,9 @@
 //! [`SetInterface`]: an edit of a compound's interface, with what it takes out of every view.
 
 use scenarium::Interface;
-use scenarium::{Binding, ChangeSide, CompoundId, GraphId, InterfaceChange, Library, RefusedFate};
+use scenarium::{
+    Binding, ChangeSide, CompoundId, GraphId, InputPort, InterfaceChange, Library, RefusedFate,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
@@ -63,6 +65,14 @@ impl SetInterface {
             }
         }
         Self { change, views }
+    }
+
+    /// Each input that holds a wire the new interface refuses, with its graph.
+    pub(crate) fn refused_inputs(&self) -> impl Iterator<Item = (GraphId, InputPort)> + '_ {
+        self.change.graphs().flat_map(|(graph, wiring)| {
+            let wires = wiring.refused().wires();
+            wires.map(move |(input, _)| (graph, input))
+        })
     }
 
     pub(crate) fn is_noop(&self) -> bool {

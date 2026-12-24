@@ -27,7 +27,8 @@ use crate::identity::{InputPort, NodeId};
 use crate::library::func_redirect::FuncRedirect;
 
 /// What each node of one graph declared before this load: a re-attached ghost node's saved
-/// declaration, else its func's in the file's manifest.
+/// declaration or a moved node's old one on its new ports, else its func's in the file's
+/// manifest.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Before<'a> {
     pub(crate) manifest: &'a Manifest,
@@ -218,8 +219,10 @@ impl GraphLoad<'_> {
 
     /// Moves each node and ghost node of a redirected func to the func its redirects end at, in
     /// node-id order, its wiring through their remap, and reports each. A ghost node's saved
-    /// declaration, else `manifest`, names the ports of the func it was.
-    pub(crate) fn redirect(&mut self, manifest: &Manifest) {
+    /// declaration, else `manifest`, names the ports of the func it was. Hands back what each node
+    /// so moved declared before, on its new ports, where one of them says; a
+    /// ghost node keeps its own as its saved declaration.
+    pub(crate) fn redirect(&mut self, manifest: &Manifest) -> HashMap<NodeId, SavedDecl> {
         let library = self.scope.library();
         let graph = &mut *self.graph;
         let repairs = &mut *self.repairs;
@@ -232,27 +235,35 @@ impl GraphLoad<'_> {
             .filter_map(|(node_id, func)| Some((node_id, library.redirect(func?)?)))
             .collect();
         redirected.sort_unstable_by_key(|(node_id, _)| *node_id);
+        let mut returned = HashMap::new();
         for (node_id, redirect) in redirected {
             // A ghost node's func was missing at its save, so the file lists none: it holds its
             // own declaration.
             let before = graph
                 .ghost_node(node_id)
                 .and_then(|ghost| ghost.saved.clone())
-                .or_else(|| manifest.func(redirect.from).cloned())
-                .unwrap_or_default();
+                .or_else(|| manifest.func(redirect.from).cloned());
             let after = NodeDecl::Func(
                 library
                     .by_id(redirect.to)
                     .expect("a redirect ends at a registered func"),
             )
             .saved();
-            graph.redirect(node_id, redirect.to, &redirect.remap, &before, &after);
+            let moved = graph.redirect(
+                node_id,
+                redirect.to,
+                &redirect.remap,
+                before.as_ref(),
+                &after,
+            );
+            returned.extend(moved.map(|moved| (node_id, moved)));
             repairs.push(Repair::Redirected {
                 node_id,
                 from: redirect.from,
                 to: redirect.to,
             });
         }
+        returned
     }
 
     /// Attaches each ghost node the scope resolves, in node-id order, the node alone, and reports
@@ -419,9 +430,9 @@ impl GraphLoad<'_> {
     pub(crate) fn restore(&mut self, which: Restore) {
         let scope = self.scope;
         let graph = &*self.graph;
-        let wanted_binding = |port: InputPort| match which {
+        let wanted_binding = |port: InputPort, ghost: &GhostBinding| match which {
             Restore::All => true,
-            Restore::Touching(node_id) => port.node_id == node_id,
+            Restore::Touching(node_id) => ghost.touches(port, |id| id == node_id),
         };
         let wanted_subscription = |subscription: Subscription| match which {
             Restore::All => true,
@@ -430,7 +441,7 @@ impl GraphLoad<'_> {
         let bindings: Vec<InputPort> = graph
             .ghost_wiring
             .bindings()
-            .filter(|(port, _)| wanted_binding(*port))
+            .filter(|(port, ghost)| wanted_binding(*port, ghost))
             .filter(|(port, ghost)| graph.admit_kept(scope, *port, &ghost.binding()).is_ok())
             .map(|(port, _)| port)
             .collect();

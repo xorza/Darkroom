@@ -5,6 +5,7 @@ mod landing;
 pub(crate) mod node_palette;
 pub(crate) mod palette_rows;
 
+use std::iter;
 use std::mem;
 
 use glam::Vec2;
@@ -14,6 +15,7 @@ use scenarium::NodeId;
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
@@ -198,15 +200,13 @@ impl NewNodeUi {
             });
             return;
         }
-        for compound in picked.compounds {
-            stage
-                .out
-                .push_compound(CompoundIntent::Add(Box::new(compound)));
-        }
-        // One batch, so the node and its wire are one history entry.
         let graph = stage.ctx.graph();
-        stage.out.push_graph(graph, picked.add);
-        stage.out.extend_graph(graph, picked.wire);
+        let mut plan = Plan::default();
+        for compound in picked.compounds {
+            plan.compound(CompoundIntent::Add(Box::new(compound)));
+        }
+        plan.graph(graph, iter::once(picked.add).chain(picked.wire));
+        stage.out.push_plan(graph, plan);
     }
 }
 

@@ -1,14 +1,23 @@
+use glam::Vec2;
 use palantir::DockOperation;
-use scenarium::NodeId;
+use scenarium::{
+    Binding, Boundary, Compound, CompoundId, ConstValue, GhostBinding, GraphId, InputPort,
+    InputState, Interface, Node, NodeId, PortId,
+};
 
-use crate::core::document::internals::DocumentFixture;
+use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::pane_kind::PaneKind;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::app::session::internals::SessionHarness;
-use crate::gui::command::{Command, Scope};
+use crate::gui::command::{Availability, Command, Scope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
+use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::graph_ctx::GraphCtx;
 
 /// A command's place in the enum, a pane's once a kind. Exhaustive, so a new command does not
 /// compile until it has a place, which the test below holds [`Command::ALL`] to.
@@ -107,6 +116,19 @@ fn select(h: &mut SessionHarness, node_id: NodeId) {
     });
 }
 
+fn availability(h: &mut SessionHarness, command: Command) -> Availability {
+    let display = h.ui.ui_mut().display();
+    let app = AppCtx::new(
+        &h.theme,
+        &h.library,
+        &h.run_state,
+        &h.shared,
+        h.preferences.run_mode,
+    );
+    let doc = DocCtx::new(app, &h.session.open);
+    command.availability(GraphCtx::of(doc, doc.active(), display))
+}
+
 /// A chord of the graph's scope waits for a pane that shows the active graph: with Preferences
 /// in front of it, Delete removes nothing, and a chord of the window's scope still fires.
 #[test]
@@ -134,7 +156,7 @@ fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
     );
 
     h.requests.push_view(DockOperation::ActivateTab {
-        tab: TabRef::Graph(scenarium::GraphId::Main),
+        tab: TabRef::Graph(GraphId::Main),
     });
     h.drain();
     h.prime(2);
@@ -174,24 +196,7 @@ fn select_all_cut_and_paste() {
 /// visible tab, the pinned main graph's excepted.
 #[test]
 fn a_pane_shows_checked_and_close_tab_closes_it() {
-    use crate::gui::command::Availability;
-    use crate::gui::frame::app_ctx::AppCtx;
-    use crate::gui::frame::doc_ctx::DocCtx;
-    use crate::gui::graph_ctx::GraphCtx;
-
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
-    let availability = |h: &mut SessionHarness, command: Command| {
-        let display = h.ui.ui_mut().display();
-        let app = AppCtx::new(
-            &h.theme,
-            &h.library,
-            &h.run_state,
-            &h.shared,
-            h.preferences.run_mode,
-        );
-        let doc = DocCtx::new(app, &h.session.open);
-        command.availability(GraphCtx::of(doc, doc.active(), display))
-    };
     let reference = Command::ShowPane(PaneKind::Reference);
     h.prime(2);
     assert_eq!(availability(&mut h, reference), Availability::Available);
@@ -214,5 +219,138 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
 
     h.ui.key(Command::CloseTab.chord_keys());
     h.frame();
-    assert_eq!(tabs(&h), [TabRef::Graph(scenarium::GraphId::Main)]);
+    assert_eq!(tabs(&h), [TabRef::Graph(GraphId::Main)]);
+}
+
+/// A locked or followed compound offers no command that writes its graph; Copy, and a Delete with
+/// a tie selected, which is view data, stay.
+#[test]
+fn a_read_only_compound_offers_no_command_that_writes_it() {
+    let [held, leaf] = [1, 2].map(CompoundId::from_u128);
+    let tie = TieId::from_u128(3);
+    let mut fixture = DocumentFixture::default();
+    insert_compound(
+        &mut fixture.document,
+        leaf,
+        Compound::new("Leaf", Interface::default()),
+    );
+    let mut compound = Compound::new("Held", Interface::default());
+    let picked = compound.graph.add(Node::instance(leaf));
+    compound.graph.add(Node::instance(leaf));
+    let plain = compound.graph.add(fixture.plain_node());
+    let ghost = GhostBinding::from(Binding::Const(ConstValue::Int(5)));
+    compound.graph.set_input_state(
+        InputPort::new(plain, PortId::new(2)),
+        InputState::Ghost(ghost),
+    );
+    insert_compound(&mut fixture.document, held, compound);
+    let graph = GraphId::Compound(held);
+    let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+    h.session.open.document_mut().active = graph;
+    // Not in a document a save takes, as no wire runs through it: what a command offers reads the
+    // selection alone.
+    let lone_tie = Tie {
+        pos: Vec2::ZERO,
+        angle: TieAngle::Auto,
+    };
+    let writes: Vec<Command> = Command::ALL
+        .into_iter()
+        .filter(|command| command.writes_graph())
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            Command::Cut,
+            Command::Paste,
+            Command::Duplicate,
+            Command::DuplicateWithWires,
+            Command::Delete,
+            Command::Rename,
+            Command::AddNode,
+            Command::ReplaceNode,
+            Command::CollapseToCompound,
+            Command::ExpandCompound,
+            Command::MakeUnique,
+            Command::RemoveGhosts,
+        ]
+    );
+    for why in [None, Some(ReadOnly::Locked), Some(ReadOnly::Follows)] {
+        let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
+        side.locked = why == Some(ReadOnly::Locked);
+        side.follows = why == Some(ReadOnly::Follows);
+        side.view.selected = [ItemId::Node(picked)].into();
+        let offered = if why.is_none() {
+            Availability::Available
+        } else {
+            Availability::Unavailable
+        };
+        for &command in &writes {
+            assert_eq!(
+                availability(&mut h, command),
+                offered,
+                "{command:?} {why:?}"
+            );
+        }
+        assert_eq!(availability(&mut h, Command::Copy), Availability::Available);
+        let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
+        side.view.ties.insert(tie, lone_tie);
+        side.view.selected = [ItemId::Node(picked), ItemId::Tie(tie)].into();
+        assert_eq!(
+            availability(&mut h, Command::Delete),
+            Availability::Available,
+            "a tie goes: {why:?}"
+        );
+        assert_eq!(availability(&mut h, Command::Cut), offered);
+    }
+}
+
+/// Cut removes what its clip took and no more: a selected ghost node, which a copy skips, stays.
+#[test]
+fn a_cut_leaves_the_ghost_node_it_did_not_copy() {
+    let mut fixture = DocumentFixture::default();
+    let live = fixture.node_at(Vec2::ZERO);
+    let ghost = fixture.ghost_node_at(Vec2::new(300.0, 0.0));
+    let mut h = SessionHarness::new(fixture);
+    h.apply(GraphIntent::SetSelection {
+        to: [live, ghost].map(ItemId::Node).into(),
+    });
+    h.prime(2);
+    h.ui.key(Command::Cut.chord_keys());
+    h.frame();
+    let main = h.session.open.document().graphs.main();
+    assert!(main.find(live).is_none());
+    assert!(main.ghost_node(ghost).is_some());
+}
+
+/// A copy skips the boundary nodes, so a selection of one offers no command that copies; Delete
+/// takes one of two `Inputs` nodes and not the last.
+#[test]
+fn a_boundary_node_alone_is_not_offered_to_copy() {
+    let held = CompoundId::from_u128(1);
+    for inputs_count in [1, 2] {
+        let mut fixture = DocumentFixture::default();
+        let mut compound = Compound::new("Held", Interface::default());
+        if inputs_count == 2 {
+            compound.graph.add(Node::from(Boundary::Inputs));
+        }
+        let inputs = compound.graph.inputs_node();
+        insert_compound(&mut fixture.document, held, compound);
+        let graph = GraphId::Compound(held);
+        let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+        let document = h.session.open.document_mut();
+        document.active = graph;
+        document.sides.get_mut(&held).unwrap().view.selected = [ItemId::Node(inputs)].into();
+        for command in [
+            Command::Cut,
+            Command::Copy,
+            Command::Duplicate,
+            Command::DuplicateWithWires,
+            Command::CollapseToCompound,
+        ] {
+            let offered = availability(&mut h, command);
+            assert_eq!(offered, Availability::Unavailable, "{command:?}");
+        }
+        let expected = Availability::when(inputs_count == 2);
+        assert_eq!(availability(&mut h, Command::Delete), expected);
+    }
 }

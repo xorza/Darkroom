@@ -1,7 +1,8 @@
 use glam::Vec2;
 use scenarium::{
-    Binding, Compound, CompoundId, DataType, GraphId, InputDecl, InputPort, Interface, Library,
-    Node, Numbered, OutputPort, PortId, Ports, TypeNames,
+    Binding, Compound, CompoundId, ConstValue, DataType, FuncId, GraphId, InputDecl, InputPort,
+    Interface, Library, Node, Numbered, OutputDecl, OutputPort, PortId, Ports, TypeNames,
+    internals,
 };
 
 use crate::core::document::Document;
@@ -244,4 +245,91 @@ fn a_rename_takes_a_free_name_and_undoes() {
     }
     assert_eq!(name(&document, denoise), "Clean 2");
     assert!(rename(&mut document, CompoundId::from_u128(9), "Gone").is_empty());
+}
+
+/// {Denoise, Denoise 2}: the second renamed to "Denoise" keeps its own free number, as the name it
+/// holds is not in its way, and a copy of it takes the next one and not a number on its number.
+#[test]
+fn a_free_name_leaves_the_renamed_one_out_and_counts_on() {
+    let DocumentFixture {
+        mut document,
+        library,
+    } = DocumentFixture::default();
+    let [first, second] = [1, 2].map(CompoundId::from_u128);
+    for (id, name) in [(first, "Denoise"), (second, "Denoise 2")] {
+        insert_compound(&mut document, id, Compound::new(name, Interface::default()));
+    }
+    let rename = CompoundIntent::Rename {
+        id: second,
+        to: "Denoise".to_owned(),
+    };
+    assert!(commit(&mut document, &library, rename).unwrap().is_empty());
+    assert_eq!(document.free_compound_name("Denoise 2", None), "Denoise 3");
+    assert_eq!(document.free_compound_name("Clean", None), "Clean");
+}
+
+/// An output that goes leaves each input it fed on its declared default, in the main graph and in
+/// a locked compound alike, a constant the interface refuses leaves its input unbound, and an undo
+/// gives the document back.
+#[test]
+fn an_input_an_interface_edit_unwires_takes_its_default() {
+    let consumer = internals::stub_func(FuncId::unique(), "consumer")
+        .sink()
+        .input(1, InputDecl::optional("knob", DataType::Int).default(7i64))
+        .input(2, InputDecl::optional("bare", DataType::Int))
+        .build();
+    let mut fixture = DocumentFixture::default();
+    let [source, holder] = [1, 2].map(CompoundId::from_u128);
+    let out = PortId::new(1);
+    let interface = Interface::new(Ports {
+        inputs: vec![input(1, "a")],
+        outputs: vec![Numbered::new(out, OutputDecl::new("out", DataType::Int))],
+    });
+    insert_compound(
+        &mut fixture.document,
+        source,
+        Compound::new("source", interface),
+    );
+    let mut held = Compound::new("holder", Interface::default());
+    let inner_instance = held.graph.add(Node::instance(source));
+    let inner = held.graph.add(Node::from(&consumer));
+    held.graph.set_input_binding(
+        InputPort::new(inner, out),
+        Binding::wire(inner_instance, out),
+    );
+    insert_compound(&mut fixture.document, holder, held);
+    fixture.document.sides.get_mut(&holder).unwrap().locked = true;
+    let instance = fixture.add_instance(source);
+    let outer = fixture.add(&consumer);
+    let [knob, bare] = [1, 2].map(|port| InputPort::new(outer, PortId::new(port)));
+    for port in [knob, bare] {
+        fixture.wire(OutputPort::new(instance, out), port);
+    }
+    let own_input = InputPort::new(instance, PortId::new(1));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    document
+        .graphs
+        .main_mut()
+        .set_input_binding(own_input, Binding::Const(ConstValue::Int(3)));
+    document.graphs.validate_with(&library).unwrap();
+    let before = document.clone();
+
+    let emptied = CompoundIntent::SetInterface {
+        id: source,
+        to: Box::default(),
+    };
+    let steps = commit(&mut document, &library, emptied).unwrap();
+    let main = document.graphs.main();
+    let seven = Some(Binding::Const(ConstValue::Int(7)));
+    assert_eq!(main.wiring().binding(knob).cloned(), seven);
+    assert_eq!(main.wiring().binding(bare), None, "no default declared");
+    assert_eq!(main.wiring().binding(own_input), None);
+    let inside = document.graphs.graph(GraphId::Compound(holder)).wiring();
+    assert_eq!(inside.binding(InputPort::new(inner, out)).cloned(), seven);
+    document.graphs.validate_with(&library).unwrap();
+    revert(&mut document, &steps);
+    assert_eq!(document, before);
 }

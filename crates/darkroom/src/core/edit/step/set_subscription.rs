@@ -12,9 +12,9 @@ use crate::core::edit::step::set_ties::SetTies;
 /// Whether one `subscriber ← emitter.event` edge is made, kept as a ghost, or neither, before
 /// and after.
 ///
-/// Subscribing and unsubscribing are exact inverses, so one step backs both. An edit never
-/// makes a ghost; one that subscribes or unsubscribes takes the ghost of the edge, and the undo
-/// puts it back.
+/// Subscribing and unsubscribing are exact inverses, so one step backs both. Only a copy of nodes
+/// makes a ghost ([`KeepSubscription`](crate::core::edit::graph_intent::GraphIntent::KeepSubscription));
+/// an edit that subscribes or unsubscribes takes the ghost of the edge, and the undo puts it back.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetSubscription {
     pub(crate) subscription: Subscription,

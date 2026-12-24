@@ -553,6 +553,7 @@ impl Graph {
             }
         }
     }
+
     /// Why no library can let this graph hold `subscription`, live or ghost, whatever its nodes
     /// declare: a node's to its own event, or one on a trigger no node of its subscriber's kind
     /// has. `None` for one a declaration may admit.
@@ -560,7 +561,7 @@ impl Graph {
     /// # Panics
     ///
     /// If the graph holds the subscriber as neither a node nor a ghost node.
-    fn impossible(&self, subscription: Subscription) -> Option<SubscriptionRejection> {
+    pub fn impossible(&self, subscription: Subscription) -> Option<SubscriptionRejection> {
         let Subscription { event, trigger } = subscription;
         if event.node_id == trigger.node_id {
             return Some(SubscriptionRejection::SelfSubscription);
@@ -616,6 +617,7 @@ impl Graph {
             Err(SubscriptionRejection::UndeclaredEvent)
         }
     }
+
     /// Whether binding an output of `producer` into an input on `consumer` would close a directed
     /// data cycle. A node wired to itself counts.
     ///

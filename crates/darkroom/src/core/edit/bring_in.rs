@@ -29,7 +29,7 @@ use crate::core::edit::compound_intent::NewCompound;
 
 /// A definition from another file, under the id that file held it under, with its view and the
 /// digest it last shared with the library there.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Carried {
     pub(crate) id: CompoundId,
     pub(crate) compound: Compound,
