@@ -270,12 +270,6 @@ the tests green. Batches run in order; "after" names a real dependency. An item 
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
 
-## Batch 15: scenarium
-
-- [ ] **15.1 [ran]** `crates/scenarium/src/graph/wiring.rs:138`, `ghost_wiring.rs:258`: each node deleted
-  rebuilds the whole wiring. Delete all at 1,000 nodes takes 119 ms and its redo 111; with
-  `BTreeMap::extract_if` in `wiring.rs` alone 14 and 6.5. Both functions, no change in behavior.
-
 ## Batch 16: fixtures
 
 - [ ] **16.1** About 40 sites spell out `document::save(.., SavedPaths::Relative, Replace::Any)`, a library file
