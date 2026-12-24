@@ -5,60 +5,46 @@ use common::{TempDir, fs};
 
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::gui::dialogs::{
-    DialogAnswer, DialogFallback, Dialogs, NativeDialogFlag, SavedFile, normalize_file_selection,
+    DialogAnswer, DialogFallback, Dialogs, FileType, NativeDialogFlag, SavedFile,
+    normalize_file_selection,
 };
 
-/// A save adds its kind's extension to a bare name and puts it in place of another, and keeps
-/// one that matches without regard to case. Only an extended name that exists and differs from
-/// the pick is owed a second confirmation, not a bare name over nothing or a pick that already
-/// carries the extension.
+/// A save keeps an extension of its kind, without regard to case, puts its own in place of another
+/// the app writes, and after any other name, whose dot is part of it. Only an extended name that
+/// exists and differs from the pick is owed a second confirmation, not a bare name over nothing or
+/// a pick that already carries the extension.
 #[test]
 fn only_an_existing_extended_name_needs_confirming_again() {
-    let extended = |kind: SavedFile<'_>, name: &str| kind.extended(PathBuf::from(name));
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::Ron), "scene"),
-        PathBuf::from("scene.darkroom")
-    );
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::Ron), "scene.json"),
-        PathBuf::from("scene.darkroom")
-    );
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::Ron), "scene.DARKROOM"),
-        PathBuf::from("scene.DARKROOM")
-    );
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::Ron), "scene.darkroomz"),
-        PathBuf::from("scene.darkroomz"),
-        "the compressed file type is the project's too"
-    );
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::Ron), "scene.DARKROOMZ"),
-        PathBuf::from("scene.DARKROOMZ")
-    );
-    assert_eq!(
-        extended(SavedFile::project(DocumentFormat::ZippedRon), "scene"),
-        PathBuf::from("scene.darkroomz"),
-        "a bare name takes the open project's format"
-    );
-    assert_eq!(
-        extended(
-            SavedFile::project(DocumentFormat::ZippedRon),
-            "scene.darkroom"
-        ),
-        PathBuf::from("scene.darkroom"),
-        "and the other type stays the person's pick"
-    );
-    assert_eq!(extended(SavedFile::PNG, "view"), PathBuf::from("view.png"));
-    assert_eq!(
-        extended(SavedFile::PNG, "view.darkroom"),
-        PathBuf::from("view.png"),
-        "another kind's extension is replaced"
-    );
-    assert_eq!(
-        extended(SavedFile::PNG, "view.PNG"),
-        PathBuf::from("view.PNG")
-    );
+    let plain = SavedFile::project(DocumentFormat::Ron);
+    let compressed = SavedFile::project(DocumentFormat::ZippedRon);
+    let fits = SavedFile {
+        types: &[FileType {
+            label: "Files",
+            extension: "fits",
+        }],
+    };
+    for (kind, typed, saved) in [
+        (plain, "scene", "scene.darkroom"),
+        (plain, "scene.json", "scene.json.darkroom"),
+        (plain, "scene.DARKROOM", "scene.DARKROOM"),
+        // The compressed file type is the project's too.
+        (plain, "scene.darkroomz", "scene.darkroomz"),
+        (plain, "scene.DARKROOMZ", "scene.DARKROOMZ"),
+        // A bare name takes the open project's format, and the other type stays the person's pick.
+        (compressed, "scene", "scene.darkroomz"),
+        (compressed, "scene.darkroom", "scene.darkroom"),
+        (SavedFile::PNG, "view", "view.png"),
+        (SavedFile::PNG, "view.darkroom", "view.png"),
+        (SavedFile::PNG, "view.PNG", "view.PNG"),
+        (SavedFile::PNG, "view.", "view.png"),
+        (SavedFile::PNG, "M31 2.5h", "M31 2.5h.png"),
+        (SavedFile::PNG, ".png", ".png.png"),
+        (fits, "stack.r", "stack.r.fits"),
+        (fits, "stack.g", "stack.g.fits"),
+        (fits, "a/stack.Fits", "a/stack.Fits"),
+    ] {
+        assert_eq!(kind.extended(PathBuf::from(typed)), PathBuf::from(saved));
+    }
 
     let project = SavedFile::project(DocumentFormat::Ron);
     let dir = TempDir::new("darkroom-save-target");

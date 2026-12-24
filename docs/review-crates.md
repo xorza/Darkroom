@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 16 batches, 228 items
+- [Part 2: Plan](#part-2-plan): 16 batches, 225 items
 
 # Part 1: Proposal
 
@@ -2016,18 +2016,6 @@ Files: `common`: `fs`; `darkroom`: `core/document`, `core/io`, `core/open_docume
 
 DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one rewrite.
 
-- [ ] **DPW5: A save name with a dot loses what follows the dot.** *bug, wrong result*
-  - **Where:** crates/darkroom/src/gui/dialogs/mod.rs:127-142
-  - **Defect:** `"M31 2.5h"` has extension `5h`, so `set_extension("png")` gives `M31 2.png`. `unconfirmed_target` asks only when that file exists. Blender replaces only a known image extension and appends otherwise, as "Removing *any* extension may remove part of the user defined name" (`do_ensure_image_extension`, https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/image_format.cc).
-  - **Who meets it:** any person who types "M31 2.5h" or "stack.r" in a save dialog that adds no extension (the Linux portal), and every queued answer of a driver on any system; three names can become one file
-  - **Target:** `SavedFile::extended`, by the tail of the file name:
-    1. one of this kind's extensions, without regard to case: kept;
-    2. an extension the app itself writes (`DocumentFormat::ALL` and `png`, one `const WRITTEN: [&str; 3]` beside `SavedFile`), or an empty one ("scene."): replaced by the default type's;
-    3. anything else: `.` and the default type's extension appended to the whole name.
-    Doc: "in place of another the app writes, and after any other name, whose dot is the person's".
-    Tests: PNG "M31 2.5h" -> "M31 2.5h.png"; a `fits` kind "stack.r" -> "stack.r.fits" and "stack.g" -> "stack.g.fits"; PNG "view.darkroom" -> "view.png" and "view.PNG" unchanged (both pinned today); PNG "view." -> "view.png"; project "scene.json" -> "scene.json.darkroom" (pinned today as "scene.darkroom"; the case changes).
-  - **Note:** The doc states the replacement with no reason, and it loses typed text
-
 - [ ] **DAS13: Pack Resources and a bundling Export copy whole files on the UI thread.** *io, cost*
   - **Where:** crates/darkroom/src/gui/app/mod.rs:424-453, :589-619, :1026; crates/darkroom/src/core/io/document/resources/pack/mod.rs:59; new crates/darkroom/src/core/io/document/file_job.rs
   - **Defect:** both run from the frame's command path and read, hash and write every byte, with a file sync each. `App::is_busy` counts previews alone. The size reads of `ExportDialog::new` are one stat a path: leave them. Measured: 100 files of 50 MiB hold the frame for 4.1 s, read from the page cache.
@@ -2037,19 +2025,6 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
     `Copies` is a `BTreeMap<String, String>` in a named struct. An export builds its document and manifest on the frame and hands them over owned. `App` holds `job: Option<FileJob>`, one at a time; a second command while it runs warns. The thread is `resource-job` and wakes the window through `Wake`; `is_busy` counts the job, so a driver settles on it. The status bar reads "Packing 12 of 100" or "Exporting 1 of 3"; the File row reads "Cancel Pack" while a pack runs. New and Open cancel a pack and leave an export. A quit cancels a pack and lets an export finish: `Drop` cancels or not by `kind`, then joins.
     Tests: `pack_resources_points_the_paths_at_the_copies_as_one_edit` frames until the app is idle, then holds its asserts. An input repointed while the job runs keeps its new path, and the others move as one undo entry. A cancelled token gives `PackError::Cancelled` and no temporary file.
   - **Needs:** DCO12, DCO15
-
-- [ ] **DCO16: One path that is not Unicode stops every preference from being saved.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/io/preferences/mod.rs (`save_to`)
-  - **Defect:** serde refuses such a `Path`, so `save_to` returns `Serialize` at each change. Four fields can hold one: `document_path`, `recent`, `library_folder` and `ml_models`. A guard on the first two is not enough.
-  - **Who meets it:** a person on Linux with a document, a library folder or a model under a name that is not UTF-8; rare
-  - **Target:** one place no setter can miss: `fn storable(&self) -> Cow<'_, Self>` in preferences/mod.rs, called by `save_to`, is `self` without each path whose `to_str()` is `None`, logged by name once left out. The session keeps them in memory, so File ▸ Recent still lists the document. `RecentDocuments` gains `fn retain(&mut self, keep: impl FnMut(&Path) -> bool)`. Refused: a lossy or byte form in a file a person edits.
-    Test: preferences with `platform::internals::non_unicode_name(0)` in all four fields, `"a.darkroom"` noted too, and `load_last_document: false` save, and load back with those paths gone, `recent` = `["a.darkroom"]` and `load_last_document` false.
-
-- [ ] **XTE5: `every_field_but_the_window_is_a_choice` leaves out four fields.** *test*
-  - **Where:** crates/darkroom/src/core/io/preferences/tests.rs:172-189
-  - **Defect:** `same_choices` compares 12 fields and the table edits 8; `recent`, `run_mode`, `memory_headroom` and `library_folder` are missing.
-  - **Who meets it:** a setting that silently stops being saved
-  - **Target:** an array of 12, with `|p| p.recent.note(Path::new("c.darkroom"))`, `|p| p.run_mode = RunMode::Manual`, `|p| p.memory_headroom = MemoryHeadroom::Gib(3)` and `|p| p.library_folder = Some(PathBuf::from("lib"))`.
 
 ## Batch 7: Compounds and the shared library
 
