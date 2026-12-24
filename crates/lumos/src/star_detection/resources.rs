@@ -65,9 +65,9 @@ pub(super) const PEAK_SURFACES: usize = 2;
 /// refined sky was measured around, and the pixels with no data of a frame that has any.
 pub(super) const PEAK_BITMASKS: usize = 4;
 
-/// The f32 planes the labeling's runs are charged: a run is 16 bytes in its strip, 12 in the label
-/// map, and its provisional label 4 in the union-find and 4 in the mapping to components, so the
-/// runs hold under one f32 plane while fewer than one pixel in nine starts a run — a mask of
+/// The f32 planes the labeling's runs are charged: a run is 16 bytes in its strip and 12 in the label
+/// map, and one that touches none above it starts a label, 4 in its strip's sets and 4 in the joined
+/// ones, so the runs hold under one f32 plane while fewer than one pixel in nine starts a run — a mask of
 /// sources a few σ above the sky starts far fewer.
 const LABEL_RUNS_PLANES: usize = 1;
 

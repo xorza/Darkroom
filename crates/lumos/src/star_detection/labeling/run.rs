@@ -14,7 +14,7 @@ use crate::star_detection::star_detection_config::extraction_config::Connectivit
 pub(super) struct Run {
     pub(super) start: u32,
     pub(super) end: u32,
-    /// The provisional label.
+    /// The provisional label, among its strip's.
     pub(super) label: u32,
 }
 
@@ -149,21 +149,29 @@ impl RowScan {
 }
 
 /// How runs of adjacent rows join: under `connectivity`, into the components of `union_find`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) struct RunJoin<'a> {
-    pub(super) union_find: &'a UnionFind,
+    pub(super) union_find: &'a mut UnionFind,
     pub(super) connectivity: Connectivity,
+}
+
+/// The runs of a strip's first or last row, their labels counted from `first_label`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StripEdge<'a> {
+    pub(super) runs: &'a [Run],
+    pub(super) first_label: u32,
 }
 
 impl RunJoin<'_> {
     /// Label each run of `cur_runs` by the runs of `prev_runs` it connects to, merging their
     /// labels; a run connecting to none gets a new one.
     #[inline]
-    pub(super) fn merge_with_prev(self, cur_runs: &mut [Run], prev_runs: &[Run]) {
+    pub(super) fn merge_with_prev(&mut self, cur_runs: &mut [Run], prev_runs: &[Run]) {
         let Self {
             union_find: uf,
             connectivity,
         } = self;
+        let connectivity = *connectivity;
         let mut prev_idx = 0;
         for run in cur_runs.iter_mut() {
             let window = run.search_window(connectivity);
@@ -191,11 +199,13 @@ impl RunJoin<'_> {
     }
 
     /// Merge labels across a strip boundary by sweeping the two sorted run lists.
-    pub(super) fn stitch(self, above_runs: &[Run], below_runs: &[Run]) {
+    pub(super) fn stitch(&mut self, above_edge: StripEdge<'_>, below_edge: StripEdge<'_>) {
         let Self {
             union_find,
             connectivity,
         } = self;
+        let connectivity = *connectivity;
+        let (above_runs, below_runs) = (above_edge.runs, below_edge.runs);
         let mut above_idx = 0;
         let mut below_idx = 0;
 
@@ -219,8 +229,11 @@ impl RunJoin<'_> {
                 .iter()
                 .take_while(|a| a.start < below_window.end)
             {
-                if a.connects(below, connectivity) && a.label != below.label {
-                    union_find.union(a.label, below.label);
+                if a.connects(below, connectivity) {
+                    union_find.union(
+                        above_edge.first_label + a.label,
+                        below_edge.first_label + below.label,
+                    );
                 }
             }
 

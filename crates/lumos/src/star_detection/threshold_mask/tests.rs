@@ -1,14 +1,11 @@
 use common::Buffer2;
 
+use crate::bg_mesh::mesh_surface::MeshSurface;
 use crate::bit_buffer2::BitBuffer2;
+use crate::star_detection::threshold_mask::simd::ProcessWords;
 use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 use common::USize2;
-
-fn threshold_mask(filtered: &Buffer2<f32>, noise: &Buffer2<f32>, sigma: f32) -> BitBuffer2 {
-    let mut mask = BitBuffer2::new_filled(filtered.size(), false);
-    ThresholdParams::test(sigma).fill_mask_plane(filtered, noise, &mut mask);
-    mask
-}
+use simd::Kernel;
 
 #[derive(Debug)]
 struct ThresholdMaskCase {
@@ -21,9 +18,25 @@ struct ThresholdMaskCase {
 }
 
 impl ThresholdMaskCase {
+    /// The kernel over each row, as the noise of a case is one no surface holds.
     fn mask(&self) -> BitBuffer2 {
-        let plane = |values: &[f32]| Buffer2::new(self.size, values.to_vec());
-        threshold_mask(&plane(self.pixels), &plane(self.noise), self.sigma)
+        let mut mask = BitBuffer2::new_filled(self.size, false);
+        let width = self.size.width;
+        for (y, (pixels, noise)) in self
+            .pixels
+            .chunks(width)
+            .zip(self.noise.chunks(width))
+            .enumerate()
+        {
+            ProcessWords {
+                pixels,
+                noise,
+                threshold: ThresholdParams::test(self.sigma),
+                words: mask.row_words_mut(y),
+            }
+            .dispatch();
+        }
+        mask
     }
 }
 
@@ -189,8 +202,12 @@ fn row_layout_over_sizes_and_patterns() {
                     .map(|&on| if on { 1.0 } else { -0.5 })
                     .collect(),
             );
-            let noise = Buffer2::new_filled(size, 0.1f32);
-            let mask = threshold_mask(&residual, &noise, 3.0);
+            let mut mask = BitBuffer2::new_filled(size, true);
+            ThresholdParams::test(3.0).fill_mask(
+                &residual,
+                &MeshSurface::uniform(0.1, size),
+                &mut mask,
+            );
             let actual: Vec<bool> = mask.iter().collect();
             assert_eq!(actual, expected, "{name} at {size:?}");
         }

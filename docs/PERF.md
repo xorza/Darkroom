@@ -131,7 +131,8 @@ a prototype timed and taken back out.
   defects and 24 clipped (`rcd/rggb_flagged`). The scan for an unrepaired photosite run in parallel,
   spiked: four ABBA pairs, 0.951 to 0.981 of the time, 3.4 % less over all, so not taken: 5 % was set
   for it.
-- **Labeling**, `detection/labeling/frame`: 0.512 ms typical, 1.67 ms dense.
+- **Labeling**, `detection/labeling/frame`: 0.311 ms typical, 0.965 ms dense, with plain disjoint sets
+  a strip in place of one shared atomic set, which took 0.517 and 1.72 ms beside it.
 - **Warp**, `integration/warp/lanczos3`: mono 87.5 ms, RGB 166.5 ms, mono flagged 123.9 ms, RGB with
   SIP 179.5 ms.
 - **The final fit of a similarity with SIP** over 3,000 stars: 4.67 ms.

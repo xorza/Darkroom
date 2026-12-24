@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 8 batches, 99 items
+- [Part 2: Plan](#part-2-plan): 7 batches, 96 items
 
 # Part 1: Proposal
 
@@ -2034,31 +2034,6 @@ Each item whose shape differs from its target, and why.
 - **XDU-10, SCG-10:** `Wiring::is_subscribed` stays public, as the canvas now asks it where a wire lies on another.
 - **LSA1**: `ClippedCentre::SIGMA` is 0.07 and holds from a FWHM of 3 px, not 0.05: demosaiced stars reach 0.068 there, 0.095 at 2.5 px and 0.13 at 2 px. A mono frame's stay within 0.05, as the kept test says.
 - **LKA-1**: `mean_holds_bound` and `median_holds_bound` are methods of `GatherScratch`, which holds the samples and their flags, not of `ChunkGather`, which they would not read.
-
-## Batch 14: Flags and star detection
-
-Files: `lumos`: `bg_mesh/mesh_workspace`, `bg_mesh/tile_stats`, `bit_buffer2`, `calibration/cosmic_ray`, `calibration/defect_map`, `combine/measured_set`, `combine/reducer`, `drizzle`, `image/cfa`, `image/flags`, `image/metadata`, `math/statistics`, `pipeline`, `registration/resample`, `star_detection`.
-
-LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
-
-- [ ] **LSB3: Labeling keeps a union-find made for concurrent unions, though its parallel strips never share a label.** *structure*
-  - **Where:** crates/lumos/src/star_detection/labeling/union_find.rs, crates/lumos/src/star_detection/labeling/labeler.rs, crates/lumos/src/bit_buffer2/mod.rs (`count_runs`), crates/lumos/src/star_detection/resources.rs:68-72
-  - **Defect:** each strip starts with no previous runs, so its unions stay among its own labels; joining the strips is serial.
-  - **Who meets it:** whoever changes the labeler
-  - **Target:** (Declared in the proposal.)
-    Each `Strip` owns a `UnionFind`; the labeler appends them in order, joins the runs that touch across strips by `first_label + run.label`, and numbers once. `BitBuffer2::count_runs` with its tests, the mapping vector and the hand-written `Debug` go; the memory comment and `LABEL_RUNS_PLANES` are restated (a run no longer pays the mapping's 4 bytes). Numbers do not change, as the least label is the component's first run in raster order. Tests: the existing labeling tests, and `number` on six labels with 4-1, 5-4 and 2-0 joined gives [1, 2, 1, 3, 2, 2] and 3. Gate: `cargo bench-all 'detection/labeling/frame'` no slower than 4 %.
-
-- [ ] **LSB5: `MeshWorkspace` splits one measurement into steps that a caller must order.** *structure*
-  - **Where:** crates/lumos/src/bg_mesh/mesh_workspace/mod.rs:49-99
-  - **Defect:** grid and median scratch are sized in one place and relied on in others.
-  - **Who meets it:** whoever changes the background mesh
-  - **Target:** one `measure` that drops the grid and the median scratch when the frame size or tile size differs, takes the grid by `get_or_insert_with(|| BgMesh::new_uninit(size, tile_size))`, fills its tile stats, applies the median filter through a scratch taken the same way only under `MedianFilter::Apply`, and returns the grid. No behavior change: the existing workspace tests hold it.
-
-- [ ] **LSB6: The threshold mask has a second path, over whole noise planes, that only tests use.** *structure*
-  - **Where:** crates/lumos/src/star_detection/threshold_mask/threshold_params.rs and its tests
-  - **Defect:** `NoiseRows`, `fill_mask_from`, `PlaneRows` and `fill_mask_plane` have one production implementation between them.
-  - **Who meets it:** whoever changes the threshold
-  - **Target:** the row loop moves into `fill_mask`, reading `noise.reader()`; those four go. A test helper runs the kernel on each row: `ProcessWords { pixels, noise: noise.row(y), threshold, words: mask.row_words_mut(y) }.dispatch()`. Existing assertions stay.
 
 ## Batch 15: Files of images
 
