@@ -42,12 +42,16 @@ fn a_pick_that_is_not_unicode_is_refused_whole() {
 /// gone meanwhile changes nothing.
 #[test]
 fn a_picked_folder_becomes_the_interface_default() {
+    use common::TempDir;
     use glam::UVec2;
     use palantir::Harness;
     use scenarium::{InputDecl, Numbered, PortId, Ports};
 
     use crate::gui::dialogs::DialogAnswer;
 
+    // Absolute on every system, as a dialog answers.
+    let dir = TempDir::new("darkroom-interface-default");
+    let picked = dir.join("in");
     let mut ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::offscreen(ui.ui_mut());
     let [held, gone] = [1, 2].map(CompoundId::from_u128);
@@ -63,8 +67,7 @@ fn a_picked_folder_becomes_the_interface_default() {
     insert_compound(&mut document, held, Compound::new("inner", interface));
     app.adopt_document(OpenDocument::over(document));
     for compound in [gone, held] {
-        app.dialogs
-            .queue(DialogAnswer::Path(PathBuf::from("/data/in")));
+        app.dialogs.queue(DialogAnswer::Path(picked.clone()));
         app.run_command(AppCommand::Edit(EditCommand::PickPath(PathPick {
             target: PathPickTarget::InterfaceDefault { compound, port },
             path_type: PathType::Dir,
@@ -73,7 +76,7 @@ fn a_picked_folder_becomes_the_interface_default() {
         let interface = &document.graphs.compound(held).unwrap().decl.interface;
         assert_eq!(
             interface.inputs()[0].default_value,
-            (compound == held).then(|| ConstValue::FsPath("/data/in".to_owned()))
+            (compound == held).then(|| ConstValue::FsPath(picked.to_str().unwrap().to_owned()))
         );
     }
 }
