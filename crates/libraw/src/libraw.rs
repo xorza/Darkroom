@@ -28,7 +28,8 @@ pub struct Libraw {
     /// The file LibRaw parses in place, read until the handle is closed.
     file: Vec<u8>,
     /// What LibRaw's callbacks read and write, on the heap: LibRaw holds its address.
-    hooks: Box<Hooks>,
+    /// A pointer rather than a `Box`, whose move would leave LibRaw's stale. Freed in `drop`.
+    hooks: NonNull<Hooks>,
 }
 
 /// The state LibRaw's callbacks reach through their user data. LibRaw calls them from its decoder's
@@ -67,13 +68,13 @@ impl Libraw {
     fn init(file: Vec<u8>, cancel: &CancelToken) -> Result<Self, LibrawError> {
         // SAFETY: `libraw_init` takes no pointer, and a null result is handled.
         let handle = NonNull::new(unsafe { sys::libraw_init(0) }).ok_or(LibrawError::Init)?;
-        let hooks = Box::new(Hooks {
+        let hooks = NonNull::from(Box::leak(Box::new(Hooks {
             cancel: cancel.clone(),
             corrupt: AtomicBool::new(false),
-        });
-        let user_data = (&raw const *hooks).cast_mut().cast::<c_void>();
-        // SAFETY: the handle is live, and `user_data` points at the boxed `Hooks`, whose address
-        // holds until the handle closes in `drop`.
+        })));
+        let user_data = hooks.as_ptr().cast::<c_void>();
+        // SAFETY: the handle is live, and `user_data` points at the `Hooks` that `drop` frees once
+        // it has closed the handle.
         unsafe {
             sys::libraw_set_dataerror_handler(handle.as_ptr(), Some(record_data_error), user_data);
             sys::libraw_set_progress_handler(handle.as_ptr(), Some(poll_cancel), user_data);
@@ -101,6 +102,12 @@ impl Libraw {
         // SAFETY: the handle is live, and LibRaw lets go of `file` before the buffer is freed.
         unsafe { sys::libraw_recycle_datastream(self.handle.as_ptr()) };
         self.file = Vec::new();
+    }
+
+    const fn hooks(&self) -> &Hooks {
+        // SAFETY: `hooks` is live until `drop` frees it, and is only read, here and in the
+        // callbacks.
+        unsafe { self.hooks.as_ref() }
     }
 
     const fn data(&self) -> &sys::libraw_data_t {
@@ -232,7 +239,7 @@ impl Libraw {
     /// # Errors
     ///
     /// [`LibrawError::Unpack`] when LibRaw fails, and [`LibrawError::CorruptData`] when it decoded
-    /// past values the format cannot hold.
+    /// past values the format cannot hold, or left tiles out.
     pub fn unpack(&mut self, threads: usize) -> Result<(), LibrawError> {
         let threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
         // SAFETY: the handle is live, and `&mut self` keeps any other call off it.
@@ -243,7 +250,9 @@ impl Libraw {
         if let Some(code) = LibrawCode::of(code) {
             return Err(LibrawError::Unpack(code));
         }
-        if self.hooks.corrupt.load(Ordering::Relaxed) {
+        // SAFETY: the handle is live and unpacked, and `&mut self` keeps any other call off it.
+        let readable = unsafe { shim::libraw_lumos_tiles_readable(self.handle.as_ptr()) } != 0;
+        if !readable || self.hooks().corrupt.load(Ordering::Relaxed) {
             return Err(LibrawError::CorruptData);
         }
         Ok(())
@@ -312,9 +321,12 @@ impl Libraw {
 
 impl Drop for Libraw {
     fn drop(&mut self) {
-        // SAFETY: the handle is live and closes once. This runs ahead of the fields, as LibRaw
-        // needs: it may still point into `file` and `hooks`.
-        unsafe { sys::libraw_close(self.handle.as_ptr()) };
+        // SAFETY: the handle is live and closes once, ahead of what LibRaw may still point into:
+        // `file`, a field, and `hooks`, freed here once and made by `Box::leak`.
+        unsafe {
+            sys::libraw_close(self.handle.as_ptr());
+            drop(Box::from_raw(self.hooks.as_ptr()));
+        }
     }
 }
 
@@ -322,7 +334,7 @@ impl fmt::Debug for Libraw {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Libraw")
             .field("file_bytes", &self.file.len())
-            .field("hooks", &self.hooks)
+            .field("hooks", self.hooks())
             .finish_non_exhaustive()
     }
 }
@@ -330,7 +342,7 @@ impl fmt::Debug for Libraw {
 /// LibRaw's data-error callback: records the error in the [`Hooks`] `user_data` points at, and
 /// writes nothing to stderr, unlike LibRaw's default.
 unsafe extern "C" fn record_data_error(user_data: *mut c_void, _file: *const c_char, _offset: i64) {
-    // SAFETY: LibRaw passes back the `user_data` `init` set, the boxed `Hooks`, live while the
+    // SAFETY: LibRaw passes back the `user_data` `init` set, the `Hooks` live while the
     // handle is open and only read here, through atomics.
     let hooks = unsafe { &*user_data.cast::<Hooks>() };
     hooks.corrupt.store(true, Ordering::Relaxed);
@@ -343,14 +355,14 @@ unsafe extern "C" fn poll_cancel(
     _iteration: c_int,
     _expected: c_int,
 ) -> c_int {
-    // SAFETY: LibRaw passes back the `user_data` `init` set, the boxed `Hooks`, live while the
+    // SAFETY: LibRaw passes back the `user_data` `init` set, the `Hooks` live while the
     // handle is open and only read here.
     let hooks = unsafe { &*user_data.cast::<Hooks>() };
     c_int::from(hooks.cancel.is_cancelled())
 }
 
 #[cfg(feature = "internals")]
-pub mod internals {
+pub(crate) mod internals {
     use common::{Buffer2, CancelToken};
 
     use crate::error::{LibrawCode, LibrawError};
@@ -431,9 +443,45 @@ mod tests {
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use common::{CancelToken, thread};
+    use common::{CancelToken, USize2, thread};
 
-    use crate::libraw::{Hooks, record_data_error};
+    use crate::error::LibrawError;
+    use crate::internals::synthetic_dng;
+    use crate::libraw::{Hooks, Libraw, record_data_error};
+
+    /// Two 32 × 32 tiles of 1000 and 50000, and one strip of 40000, decode to those values. With the
+    /// first two bytes of a stream zeroed, as a copy that stopped leaves them, LibRaw decodes up to
+    /// it and reports success; the file is refused.
+    #[test]
+    fn a_lossless_jpeg_tile_that_does_not_read_is_corrupt_data() {
+        for values in [&[1000u16, 50_000][..], &[40_000]] {
+            let file = synthetic_dng::lossless_jpeg(USize2::new(32, 32), values);
+            let unpacked = |file: Vec<u8>| {
+                let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
+                libraw.unpack(1).map(|()| libraw)
+            };
+            let libraw = unpacked(file.clone()).unwrap();
+            assert_eq!(libraw.codec_facts().name, b"lossless_dng_load_raw()");
+            let width = 32 * values.len();
+            assert_eq!(libraw.raw_pitch(), 2 * width);
+            for (idx, &sample) in libraw.raw_image().unwrap().iter().enumerate() {
+                assert_eq!(sample, values[idx % width / 32], "{idx}");
+            }
+
+            let starts: Vec<_> = file
+                .windows(4)
+                .enumerate()
+                .filter(|(_, window)| *window == [0xff, 0xd8, 0xff, 0xc4])
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(starts.len(), values.len());
+            for start in starts {
+                let mut damaged = file.clone();
+                damaged[start..start + 2].fill(0);
+                assert!(matches!(unpacked(damaged), Err(LibrawError::CorruptData)));
+            }
+        }
+    }
 
     /// LibRaw's compressed-Fuji decoder reports a data error from each of its OpenMP threads, so
     /// the callback runs on several threads at once against one `Hooks`.

@@ -33,6 +33,11 @@ unsafe extern "C" {
         capacity: usize,
     ) -> core::ffi::c_uint;
 
+    /// Whether the header of every tile a lossless-JPEG decoder (DNG, Sony, Canon) read is one: 0
+    /// when it stopped at a tile whose is not. 1 for a file of any other decoder. Valid after
+    /// `libraw_unpack`, while the file is open; it moves the file's read position.
+    pub(crate) fn libraw_lumos_tiles_readable(lr: *mut libraw_data_t) -> core::ffi::c_int;
+
     /// The coding of a Canon CR3's selected track: its CMP1 header's `encType` and
     /// `imageLevels`, written through the pointers. Returns 0, writing nothing, when no track of
     /// those the file holds is selected — any file but a CR3. Valid after `libraw_open_*`.

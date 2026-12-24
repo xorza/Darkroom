@@ -6,6 +6,8 @@ mod codec_facts;
 mod color_data;
 mod error;
 mod image_data;
+#[cfg(feature = "internals")]
+pub mod internals;
 mod libraw;
 mod process_params;
 mod processed_image;
@@ -22,9 +24,6 @@ mod shim;
     reason = "bindgen output, named after LibRaw's C headers"
 )]
 mod sys;
-
-#[cfg(feature = "internals")]
-pub use crate::libraw::internals;
 
 pub use crate::capture::Capture;
 pub use crate::codec_facts::{CodecFacts, CrxCoding};
