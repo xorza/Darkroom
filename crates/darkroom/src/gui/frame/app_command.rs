@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use lens::MlModelPaths;
-use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, ProgramId};
+use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
 
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::frame::pane_ask::PaneAsk;
@@ -133,21 +133,26 @@ impl MlModelKind {
     }
 }
 
-/// Node edits that need a blocking dialog first; the chosen paths land as an ordinary undoable
-/// `SetInput` edit.
+/// Edits that need a blocking dialog first; what it answers lands as an ordinary undoable edit.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum EditCommand {
-    /// Open a file dialog, filtered by the pick's path type, for a node's path const input.
-    /// Raised by the inline pick button in the port row's value cell.
-    PickInputPath(PathPick),
+    /// Open a file dialog, filtered by the pick's path type. Raised by the pick button of a path's
+    /// inline editor.
+    PickPath(PathPick),
 }
 
-/// A click on a path input's inline pick button: the port to set and the path type that chooses
-/// the dialog and its filter. The dialog can only run once the record pass is over.
+/// A click on a path editor's pick button: what to set and the path type that chooses the dialog
+/// and its filter. The dialog can only run once the record pass is over.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PathPick {
-    pub(crate) graph: GraphId,
-    pub(crate) port: InputPort,
+    pub(crate) target: PathPickTarget,
     /// Taken from the port's type — the value carries only the selected path strings.
     pub(crate) path_type: PathType,
+}
+
+/// Which constant a picked path becomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathPickTarget {
+    Input { graph: GraphId, port: InputPort },
+    InterfaceDefault { compound: CompoundId, port: PortId },
 }

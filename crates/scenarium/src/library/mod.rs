@@ -201,20 +201,12 @@ impl Library {
                 );
             }
             for input in func.inputs() {
-                let (DataType::Enum(enum_id), Some(ConstValue::Enum(name)), true) = (
-                    input.data_type,
-                    &input.default_value,
-                    input.domain.variants().is_empty(),
-                ) else {
-                    continue;
-                };
                 assert!(
-                    self.enum_type(enum_id)
-                        .is_some_and(|enum_type| enum_type.has_variant(name)),
-                    "function {:?} input {:?} defaults to {name:?}, which is not a variant of \
-                     its enum",
+                    self.admits_default(input),
+                    "function {:?} input {:?} defaults to {:?}, which is not a variant of its enum",
                     func.name(),
                     input.name,
+                    input.default_value,
                 );
             }
         }
@@ -267,14 +259,30 @@ impl Library {
             }
     }
 
+    /// Whether `input` may declare the default it holds: none, or one its type and domain take
+    /// exactly, an enum's a registered variant. An enum the library lacks keeps its default, as
+    /// every constant of it is kept.
+    pub fn admits_default(&self, input: &InputDecl) -> bool {
+        input.default_value.as_ref().is_none_or(|value| {
+            input.accepts_const(value, Strictness::Declared, |enum_id, name| {
+                self.has_variant(enum_id, name)
+            })
+        })
+    }
+
+    /// Whether `enum_id` has the variant `name`, as far as the library knows.
+    fn has_variant(&self, enum_id: EnumId, name: &str) -> bool {
+        self.enum_type(enum_id)
+            .is_none_or(|enum_type| enum_type.has_variant(name))
+    }
+
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of
     /// [`Graph::admit`](crate::Graph::admit), [`Self::admit_wire`] the `Wire` half. The registry
     /// contributes only the enum arm, a variant *name*; the rest is
     /// [`InputDecl::accepts_const`].
     pub(crate) fn const_satisfies(&self, input: &InputDecl, value: &ConstValue) -> bool {
         input.accepts_const(value, Strictness::Authored, |enum_id, name| {
-            self.enum_type(enum_id)
-                .is_none_or(|enum_type| enum_type.has_variant(name))
+            self.has_variant(enum_id, name)
         })
     }
 

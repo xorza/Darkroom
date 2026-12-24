@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::mem;
 
-use scenarium::{Compound, GraphId, Interface, Node, NodeId};
+use scenarium::{Compound, DataType, GraphId, Interface, Node, NodeId};
 
 use super::*;
 use crate::core::document::Document;
@@ -35,6 +35,46 @@ fn a_pick_that_is_not_unicode_is_refused_whole() {
         fs_paths(vec![good, bad.clone()]),
         Err(NonUnicodePath(path)) if path == bad
     ));
+}
+
+/// The path picked for an interface input's default becomes that default, and a pick for a compound
+/// gone meanwhile changes nothing.
+#[test]
+fn a_picked_folder_becomes_the_interface_default() {
+    use glam::UVec2;
+    use palantir::Harness;
+    use scenarium::{InputDecl, Numbered, PortId, Ports};
+
+    use crate::gui::dialogs::DialogAnswer;
+
+    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.ui_mut());
+    let [held, gone] = [1, 2].map(CompoundId::from_u128);
+    let port = PortId::new(1);
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(
+            port,
+            InputDecl::optional("folder", DataType::Dir),
+        )],
+        outputs: vec![],
+    });
+    let mut document = Document::default();
+    insert_compound(&mut document, held, Compound::new("inner", interface));
+    app.adopt_document(OpenDocument::over(document));
+    for compound in [gone, held] {
+        app.dialogs
+            .queue(DialogAnswer::Path(PathBuf::from("/data/in")));
+        app.run_command(AppCommand::Edit(EditCommand::PickPath(PathPick {
+            target: PathPickTarget::InterfaceDefault { compound, port },
+            path_type: PathType::Dir,
+        })));
+        let document = app.session.open.document();
+        let interface = &document.graphs.compound(held).unwrap().decl.interface;
+        assert_eq!(
+            interface.inputs()[0].default_value,
+            (compound == held).then(|| ConstValue::FsPath("/data/in".to_owned()))
+        );
+    }
 }
 
 /// A handed-in document waits on the prompt while the open one has unsaved edits, and the

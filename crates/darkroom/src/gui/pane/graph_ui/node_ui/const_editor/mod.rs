@@ -1,11 +1,10 @@
 //! Inline editor for `Binding::Const(ConstValue)` on an input port.
 //!
-//! Renders next to the port label and returns a new `ConstValue` when the user changes it; the host
-//! (`node_ui`) turns that into a `GraphIntent::SetInput`.
+//! Renders next to the port label and returns a [`ConstEdit`] when the user changes it, which the
+//! host turns into an edit of the constant it shows: a node's input or an interface's default.
 //!
 //! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the chosen path
-//! or paths; the port row's value cell polls the click, then `App` opens the OS file dialog after
-//! authoring). `Enum` renders as a dropdown over the declared variants. `Any` renders as a text
+//! or paths). `Enum` renders as a dropdown over the declared variants. `Any` renders as a text
 //! field that infers the literal's kind (see [`parse_any`]). `Int` and `Float` are an editable
 //! `DragValue`: drag to scrub, click to type.
 //!
@@ -41,6 +40,15 @@ pub(crate) struct ConstEditor<'a> {
     pub(crate) domain: &'a ValueDomain,
 }
 
+/// What an editor asks of its host, which knows whose constant it edits.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ConstEdit {
+    Set(ConstValue),
+    /// The path's pick button was pressed: the dialog blocks, so the shell runs it once the pass is
+    /// over.
+    PickPath(PathType),
+}
+
 /// Where one editor records: its stable id and the theme its visual axes come off.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Field<'a> {
@@ -66,8 +74,8 @@ impl<S> Clone for DropdownOptions<'_, S> {
 impl<S> Copy for DropdownOptions<'_, S> {}
 
 impl ConstEditor<'_> {
-    /// Renders the editor; returns the new value when an edit committed this frame.
-    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstValue> {
+    /// Renders the editor; returns what a commit or a click this frame asks for.
+    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstEdit> {
         let ConstEditor {
             field,
             library,
@@ -90,7 +98,7 @@ impl ConstEditor<'_> {
                     current,
                 },
             )?;
-            return Some(picked.value.clone());
+            return Some(ConstEdit::Set(picked.value.clone()));
         }
         // A type the library does not register (kept as written by a compound's interface) has no
         // editor; its constant shows as written.
@@ -101,7 +109,7 @@ impl ConstEditor<'_> {
         // The widget follows the declared port type, not the stored literal's kind: the next commit
         // stores the declared kind. An admitted literal is in the type's coercion class, or `Null`
         // on an unset optional input, which shows read-only.
-        match data_type {
+        let edited = match data_type {
             // An untyped port infers the literal's kind from the text (see `parse_any`), keyed on
             // the port type so typing "42" then "hello" flips `Int` → `String`.
             DataType::Any => field.any_smart(ui, value),
@@ -153,7 +161,6 @@ impl ConstEditor<'_> {
                     (PathPreview::Name(_), ConstValue::FsPath(path)) => Some(path.as_str()),
                     _ => None,
                 };
-                // The blocking dialog runs after authoring, so this button only records its click.
                 let button = Button::new()
                     .id(field.id)
                     .label(label)
@@ -164,7 +171,7 @@ impl ConstEditor<'_> {
                     .min_size((field.theme.width, 0.0))
                     .show(ui);
                 support::tooltip_after(ui, &button, tooltip);
-                None
+                return button.clicked().then_some(ConstEdit::PickPath(path_type));
             }
             DataType::Enum(enum_id) => {
                 // The variant list lives on the library's enum, not on the value or the id-only
@@ -191,8 +198,9 @@ impl ConstEditor<'_> {
                 Some(ConstValue::Enum(picked.clone()))
             }
             // No literal form (pick-or-wire ports carry variants, handled above).
-            DataType::Custom(_) => field.unset(ui, value),
-        }
+            DataType::Custom(_) => return field.unset(ui, value),
+        };
+        edited.map(ConstEdit::Set)
     }
 }
 
@@ -224,7 +232,7 @@ impl Field<'_> {
 
     /// An optional input left unset: `Null`, the one admitted literal outside its port's coercion
     /// class. See [`Self::empty`].
-    fn unset(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstValue> {
+    fn unset(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstEdit> {
         debug_assert_eq!(
             *value,
             ConstValue::Null,

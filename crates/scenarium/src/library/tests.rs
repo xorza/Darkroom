@@ -328,7 +328,7 @@ fn check_holds_every_declared_type_registered_and_every_enum_default_a_variant()
 
     let mut no_variant = whole();
     no_variant.add(modal_func(mode, "slothful", file));
-    assert!(message(no_variant).contains("defaults to \"slothful\", which is not a variant"));
+    assert!(message(no_variant).contains("(\"slothful\")), which is not a variant"));
 }
 
 /// The wire half of admission: a file feeds a file input of the same kind of value whose kind

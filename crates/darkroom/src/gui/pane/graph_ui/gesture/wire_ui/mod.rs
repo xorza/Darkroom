@@ -256,7 +256,7 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
     let mut plan = Plan::default();
     plan.compound(CompoundIntent::SetInterface {
         id: compound,
-        to: Box::new(edit.apply(interface)),
+        to: Box::new(edit.apply(interface, graph_ctx.library())),
     });
     plan.graph(graph_ctx.graph(), [wire]);
     Some(plan)

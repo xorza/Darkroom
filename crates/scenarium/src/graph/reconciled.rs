@@ -12,7 +12,7 @@ use crate::graph::error::{
 };
 use crate::graph::node::Boundary;
 use crate::graph::subscription::Subscription;
-use crate::identity::{FuncId, GraphId, InputPort, NodeId};
+use crate::identity::{FuncId, GraphId, InputPort, NodeId, PortId};
 
 /// Every change a load made to a set of graphs: what
 /// [`GraphSet::reconcile`](crate::GraphSet::reconcile) reports.
@@ -85,6 +85,9 @@ pub enum Repair {
         subscription: Subscription,
         rejection: SubscriptionRejection,
     },
+    /// An interface input's default the library refuses, as an enum's variant it does not
+    /// register: cleared, under the compound's graph.
+    InterfaceDefaultDropped { port: PortId, value: ConstValue },
     /// A compound's graph lacked the boundary node on one side, which this one now is.
     BoundaryAdded { boundary: Boundary, node_id: NodeId },
 }
@@ -160,6 +163,13 @@ impl Display for Repair {
                 write!(
                     f,
                     "removed {value:?} on {port:?}: it was the default of a port that changed"
+                )
+            }
+            Self::InterfaceDefaultDropped { port, value } => {
+                write!(
+                    f,
+                    "cleared the default {value:?} of interface input {port:?}: the library \
+                     refuses it"
                 )
             }
             Self::DefaultSeeded { port, binding } => {

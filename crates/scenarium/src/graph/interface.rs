@@ -18,11 +18,12 @@ use std::borrow::Cow;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::data::const_value::ConstValue;
 use crate::decl::ports::error::{PortList, PortsError};
-
 use crate::decl::ports::{EventDecl, InputDecl, Numbered, OutputDecl, Ports, check_ids};
 use crate::graph::node::Boundary;
 use crate::identity::PortId;
+use crate::library::Library;
 
 /// The ports a compound shows, each a declaration under its id. A port keeps the declaration of
 /// the port that made it, so a const-only input, a picker and an enum are exposed as they are and
@@ -124,6 +125,20 @@ impl Interface {
             outputs_node,
             inputs_node_events: None,
         })
+    }
+
+    /// Clears each input's default `library` refuses, and hands back what it cleared.
+    pub(super) fn clear_refused_defaults(
+        &mut self,
+        library: &Library,
+    ) -> Vec<(PortId, ConstValue)> {
+        // The boundary ports derived from an input hold no default.
+        self.ports
+            .inputs
+            .iter_mut()
+            .filter(|input| !library.admits_default(input))
+            .filter_map(|input| Some((input.id, input.default_value.take()?)))
+            .collect()
     }
 
     /// This interface with `event_ports`, refused for an event id twice.

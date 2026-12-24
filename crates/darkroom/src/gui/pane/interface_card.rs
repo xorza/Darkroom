@@ -11,15 +11,15 @@ use palantir::WidgetId;
 use palantir::{
     Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, Ui, VAlign,
 };
-use scenarium::{
-    CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId, ValueDomain,
-};
+use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
+use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, Field};
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
+use crate::gui::path_type::PathType;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
@@ -162,8 +162,20 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                                 first: idx == 0,
                                 last: idx == last,
                             };
-                            if let Some(made) = row.show(ui, theme, library, side, edge) {
-                                edit = Some(made);
+                            match row.show(ui, theme, library, side, edge) {
+                                None => {}
+                                Some(RowAsk::Edit(made)) => edit = Some(made),
+                                Some(RowAsk::PickDefault { port, path_type }) => {
+                                    out.push_app(AppCommand::Edit(EditCommand::PickPath(
+                                        PathPick {
+                                            target: PathPickTarget::InterfaceDefault {
+                                                compound,
+                                                port,
+                                            },
+                                            path_type,
+                                        },
+                                    )));
+                                }
                             }
                         }
                     }
@@ -175,9 +187,20 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
     if let Some(edit) = edit {
         out.push_compound(CompoundIntent::SetInterface {
             id: compound,
-            to: Box::new(edit.apply(interface)),
+            to: Box::new(edit.apply(interface, library)),
         });
     }
+}
+
+/// What a port's row asks for.
+#[derive(Debug)]
+enum RowAsk {
+    Edit(PortEdit),
+    /// A path for the port's default, from a dialog the shell runs.
+    PickDefault {
+        port: PortId,
+        path_type: PathType,
+    },
 }
 
 /// Whether a row is first or last in its list, where a move that way does nothing.
@@ -282,7 +305,7 @@ impl PortRow<'_> {
         library: &Library,
         side: InterfaceSide,
         edge: Edge,
-    ) -> Option<PortEdit> {
+    ) -> Option<RowAsk> {
         let Self { port, name, data } = self;
         let wid = |part: &'static str| port_wid(side, port, part);
         let field = &theme.const_editor.rest;
@@ -301,11 +324,11 @@ impl PortRow<'_> {
                     .committed_text
                     && renamed != name
                 {
-                    edit = Some(PortEdit::Rename {
+                    edit = Some(RowAsk::Edit(PortEdit::Rename {
                         side,
                         port,
                         name: renamed,
-                    });
+                    }));
                 }
                 if let Some(data) = &data {
                     // The choices a port's type picks among: the scalars, then the library's types
@@ -324,11 +347,11 @@ impl PortRow<'_> {
                         .show(ui)
                         .changed
                     {
-                        edit = Some(PortEdit::Retype {
+                        edit = Some(RowAsk::Edit(PortEdit::Retype {
                             side,
                             port,
                             data_type: picked.0,
-                        });
+                        }));
                     }
                 }
                 for (part, label, shift, at_edge) in [
@@ -336,14 +359,14 @@ impl PortRow<'_> {
                     ("later", "\u{2193}", Shift::Later, edge.last),
                 ] {
                     if !at_edge && Link::new(wid(part), label).show(ui, theme) {
-                        edit = Some(PortEdit::Move { side, port, shift });
+                        edit = Some(RowAsk::Edit(PortEdit::Move { side, port, shift }));
                     }
                 }
                 if Link::new(wid("remove"), "\u{d7}")
                     .tooltip("Remove this port, and every wire on it")
                     .show(ui, theme)
                 {
-                    edit = Some(PortEdit::Remove { side, port });
+                    edit = Some(RowAsk::Edit(PortEdit::Remove { side, port }));
                 }
             });
         if let Some(RowData {
@@ -370,26 +393,31 @@ impl PortRow<'_> {
                                 library,
                                 value,
                                 data_type,
-                                domain: &ValueDomain::Any,
+                                domain: &input.domain,
                             };
                             if let Some(to) = editor.show(ui) {
-                                edit = Some(PortEdit::Default {
-                                    port,
-                                    value: Some(to),
+                                edit = Some(match to {
+                                    ConstEdit::Set(to) => RowAsk::Edit(PortEdit::Default {
+                                        port,
+                                        value: Some(to),
+                                    }),
+                                    ConstEdit::PickPath(path_type) => {
+                                        RowAsk::PickDefault { port, path_type }
+                                    }
                                 });
                             }
                             if Link::new(wid("clear_default"), "clear").show(ui, theme) {
-                                edit = Some(PortEdit::Default { port, value: None });
+                                edit = Some(RowAsk::Edit(PortEdit::Default { port, value: None }));
                             }
                         }
                         None => {
                             if let Some(seed) = library.default_const(input)
                                 && Link::new(wid("set_default"), "set").show(ui, theme)
                             {
-                                edit = Some(PortEdit::Default {
+                                edit = Some(RowAsk::Edit(PortEdit::Default {
                                     port,
                                     value: Some(seed),
-                                });
+                                }));
                             }
                         }
                     }
@@ -423,7 +451,8 @@ fn trigger_wid(part: &'static str) -> WidgetId {
 #[cfg(test)]
 mod tests {
     use scenarium::{
-        Compound, CompoundId, DataType, EventDecl, InputDecl, Interface, Numbered, PortId, Ports,
+        Binding, Compound, CompoundId, ConstValue, DataType, EventDecl, GraphId, InputDecl,
+        InputPort, Interface, NodeAddr, Numbered, PortId, Ports,
     };
 
     use crate::core::document::inspect_target::InspectTarget;
@@ -433,7 +462,68 @@ mod tests {
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::port_edit::InterfaceSide;
     use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::frame::app_command::{AppCommand, EditCommand, PathPick, PathPickTarget};
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
+    use crate::gui::path_type::PathType;
+
+    /// The pick button of a path default asks for a dialog for that default, as the button of a
+    /// node's path input asks for one for the input.
+    #[test]
+    fn a_path_defaults_button_asks_for_its_dialog() {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let port = PortId::new(1);
+        let interface = Interface::new(Ports {
+            inputs: vec![Numbered::new(
+                port,
+                InputDecl::optional("folder", DataType::Dir)
+                    .default(ConstValue::FsPath("/data".to_owned())),
+            )],
+            outputs: vec![],
+        });
+        insert_compound(&mut fixture.document, id, Compound::new("inner", interface));
+        let instance = fixture.add_instance(id);
+        let input = InputPort::new(instance, port);
+        fixture.document.graphs.main_mut().set_input_binding(
+            input,
+            Some(Binding::Const(ConstValue::FsPath("/other".to_owned()))),
+        );
+        let mut h = SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Node {
+            addr: NodeAddr::new(GraphId::Main, instance),
+            through: None,
+        })));
+        h.prime(3);
+        let row =
+            h.ui.widgets(None)
+                .into_iter()
+                .find(|widget| widget.text.contains("other"))
+                .expect("the inspector's row shows the input's folder")
+                .id;
+        let mut picks = |wid| {
+            h.ui.click(wid);
+            let commands = h.frame();
+            match commands[..] {
+                [
+                    AppCommand::Edit(EditCommand::PickPath(PathPick {
+                        target,
+                        path_type: PathType::Dir,
+                    })),
+                ] => target,
+                _ => panic!("{commands:?}"),
+            }
+        };
+        assert_eq!(
+            picks(port_wid(InterfaceSide::Inputs, port, "default")),
+            PathPickTarget::InterfaceDefault { compound: id, port }
+        );
+        assert_eq!(
+            picks(row),
+            PathPickTarget::Input {
+                graph: GraphId::Main,
+                port: input
+            }
+        );
+    }
 
     /// An instance's inspector shows its compound's ports, and a click on a port's removal takes it
     /// out as one history entry. The trigger's add gives the interface its one trigger and goes;

@@ -190,7 +190,7 @@ impl Scene {
         let mut plan = Plan::default();
         plan.compound(CompoundIntent::SetInterface {
             id: HELD,
-            to: Box::new(edit.apply(interface)),
+            to: Box::new(edit.apply(interface, &self.library)),
         });
         let exposed = InputPort::new(held.graph.outputs_node(), SECOND);
         let wire = GraphIntent::set_input(exposed, Binding::wire(self.a, FIRST));

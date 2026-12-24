@@ -4,6 +4,7 @@ use std::panic::AssertUnwindSafe;
 
 use common::{ErrorChain, SerdeFormat};
 
+use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::data_type::custom_type::{CustomType, CustomTypeId};
 use crate::data::data_type::enum_type::{EnumId, EnumType};
@@ -44,6 +45,42 @@ use crate::library::Library;
 
 fn empty(name: &str) -> Compound {
     Compound::new(name, Interface::default())
+}
+
+/// An interface default that names no variant of its enum is cleared at a load, which says so and
+/// nothing else; a registered variant stays, and so does any default of an enum the library lacks.
+#[test]
+fn a_load_clears_an_interface_default_its_enum_lacks() {
+    let [known, unknown] = [0x33, 0x34].map(EnumId::from_u128);
+    let mut library = library();
+    library.add_enum(known, EnumType::new("Mode", ["New"]));
+    for (enum_id, variant, kept) in [
+        (known, "Old", false),
+        (known, "New", true),
+        (unknown, "Old", true),
+    ] {
+        let value = ConstValue::Enum(variant.to_owned());
+        let input = InputDecl::optional("mode", DataType::Enum(enum_id)).default(value.clone());
+        let interface = inputs(vec![Numbered::new(PortId::new(1), input)]);
+        let mut set = GraphSet::default();
+        set.insert_compound(s(1), Compound::new("modal", interface.clone()));
+        let report = set.reconcile(&library, &Manifest::default());
+        let dropped = Repair::InterfaceDefaultDropped {
+            port: PortId::new(1),
+            value,
+        };
+        let held = &set.compound(s(1)).unwrap().decl.interface;
+        if kept {
+            assert!(report.is_empty(), "{variant}: {report:?}");
+            assert_eq!(*held, interface);
+        } else {
+            assert_eq!(
+                report.repairs,
+                BTreeMap::from([(GraphId::Compound(s(1)), vec![dropped])])
+            );
+            assert_eq!(held.inputs()[0].default_value, None);
+        }
+    }
 }
 
 /// A node with no name of its own reads its declaration's, a ghost node its saved one's, so a

@@ -15,8 +15,10 @@
 //!   already. Refused: a blank last row on each boundary node as the drop target, a placeholder
 //!   that could be wired to another and name no type.
 
+use std::mem;
+
 use scenarium::{
-    ConstValue, DataType, EventDecl, InputDecl, Interface, Numbered, OutputDecl, PortId,
+    ConstValue, DataType, EventDecl, InputDecl, Interface, Library, Numbered, OutputDecl, PortId,
     ValueDomain,
 };
 
@@ -96,8 +98,8 @@ pub(crate) enum DataSide {
 
 impl PortEdit {
     /// The interface this edit leaves of `interface`: the same one for an edit of a stale port or
-    /// a default its port's type does not take.
-    pub(crate) fn apply(self, interface: &Interface) -> Interface {
+    /// a default its port's type does not take, an enum's by the variants `library` registers.
+    pub(crate) fn apply(self, interface: &Interface, library: &Library) -> Interface {
         let mut ports = interface.ports().clone();
         let mut events = interface.event_ports().clone();
         match self {
@@ -129,11 +131,9 @@ impl PortEdit {
                     if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
                         input.data_type = data_type;
                         input.domain = ValueDomain::Any;
-                    }
-                    if Interface::checked(ports.clone()).is_err()
-                        && let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port)
-                    {
-                        input.default_value = None;
+                        if !library.admits_default(input) {
+                            input.default_value = None;
+                        }
                     }
                 }
                 InterfaceSide::Outputs => {
@@ -162,7 +162,10 @@ impl PortEdit {
             },
             Self::Default { port, value } => {
                 if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
-                    input.default_value = value;
+                    let held = mem::replace(&mut input.default_value, value);
+                    if !library.admits_default(input) {
+                        input.default_value = held;
+                    }
                 }
             }
             Self::Add {
@@ -223,7 +226,8 @@ fn shift_port<T>(items: &mut [T], is: impl Fn(&T) -> bool, shift: Shift) {
 #[cfg(test)]
 mod tests {
     use scenarium::{
-        ConstValue, DataType, InputDecl, Interface, Numbered, OutputDecl, PortId, Ports,
+        ConstValue, DataType, EnumId, EnumType, InputDecl, Interface, Library, Numbered,
+        OutputDecl, PortId, Ports,
     };
 
     use crate::core::edit::port_edit::{DataSide, InterfaceSide, PortEdit, Shift};
@@ -270,7 +274,7 @@ mod tests {
                 port: id(port),
                 shift,
             }
-            .apply(&base)
+            .apply(&base, &Library::default())
         };
         assert_eq!(names(&moved(2, Shift::Earlier)), ["b", "a", "c"]);
         assert_eq!(names(&moved(2, Shift::Later)), ["a", "c", "b"]);
@@ -290,13 +294,13 @@ mod tests {
             port: id(2),
             name: "gain".to_string(),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(names(&renamed), ["a", "gain", "c"]);
         let removed = PortEdit::Remove {
             side: inputs,
             port: id(1),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(names(&removed), ["b", "c"]);
 
         let retyped = |data_type| {
@@ -305,7 +309,7 @@ mod tests {
                 port: id(1),
                 data_type,
             }
-            .apply(&base)
+            .apply(&base, &Library::default())
             .inputs()[0]
                 .port
                 .clone()
@@ -332,13 +336,13 @@ mod tests {
             port: id(3),
             value: None,
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(cleared.inputs()[2].default_value, None);
         let set = PortEdit::Default {
             port: id(3),
             value: Some(ConstValue::Int(7)),
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(set.inputs()[2].default_value, Some(ConstValue::Int(7)));
 
         let added = PortEdit::Add {
@@ -347,7 +351,7 @@ mod tests {
             name: "more".to_string(),
             data_type: DataType::Bool,
         }
-        .apply(&base);
+        .apply(&base, &Library::default());
         assert_eq!(
             added.outputs().iter().map(|o| o.id).collect::<Vec<_>>(),
             [id(9), id(10)]
@@ -357,9 +361,48 @@ mod tests {
                 side: inputs,
                 port: id(99)
             }
-            .apply(&base),
+            .apply(&base, &Library::default()),
             base
         );
+    }
+
+    /// A default is an enum's own variant: a retype keeps the one the new enum has too and clears
+    /// one it lacks, and a default no variant names is not taken.
+    #[test]
+    fn an_enum_default_is_held_to_the_variants_of_its_enum() {
+        let [a, b, both] = [1, 2, 3].map(EnumId::from_u128);
+        let mut library = Library::default();
+        library.add_enum(a, EnumType::new("A", ["x"]));
+        library.add_enum(b, EnumType::new("B", ["y"]));
+        library.add_enum(both, EnumType::new("Both", ["x", "y"]));
+        let port = PortId::new(1);
+        let variant = |name: &str| Some(ConstValue::Enum(name.to_owned()));
+        let base = Interface::new(Ports {
+            inputs: vec![Numbered::new(
+                port,
+                InputDecl::optional("mode", DataType::Enum(a)).default(variant("x").unwrap()),
+            )],
+            outputs: vec![],
+        });
+        let default = |edit: PortEdit| {
+            edit.apply(&base, &library).inputs()[0]
+                .default_value
+                .clone()
+        };
+        for (to, kept) in [(b, None), (both, variant("x"))] {
+            let data_type = DataType::Enum(to);
+            let side = InterfaceSide::Inputs;
+            assert_eq!(
+                default(PortEdit::Retype {
+                    side,
+                    port,
+                    data_type
+                }),
+                kept
+            );
+        }
+        let value = variant("y");
+        assert_eq!(default(PortEdit::Default { port, value }), variant("x"));
     }
 
     /// Events are added, renamed, moved and removed as data ports are; the trigger is set,
@@ -376,15 +419,16 @@ mod tests {
                 .map(|event| event.name.clone())
                 .collect::<Vec<_>>()
         };
-        let add =
-            |interface: &Interface, port| PortEdit::AddEvent { port: id(port) }.apply(interface);
+        let add = |interface: &Interface, port| {
+            PortEdit::AddEvent { port: id(port) }.apply(interface, &Library::default())
+        };
         let name = |interface: &Interface, port, name: &str| {
             PortEdit::Rename {
                 side: InterfaceSide::Events,
                 port: id(port),
                 name: name.to_string(),
             }
-            .apply(interface)
+            .apply(interface, &Library::default())
         };
         let strings = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
         let two = add(&add(&interface(), 20), 21);
@@ -393,7 +437,7 @@ mod tests {
             side: InterfaceSide::Events,
             port: id(20),
         }
-        .apply(&two);
+        .apply(&two, &Library::default());
         assert_eq!(
             events(&add(&second, 22)),
             strings(&["event 2", "event"]),
@@ -401,7 +445,8 @@ mod tests {
         );
         let with = name(&add(&add(&interface(), 20), 21), 20, "done");
         let with = name(&with, 21, " failed ");
-        let with = PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with);
+        let with =
+            PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with, &Library::default());
         assert_eq!(events(&with), strings(&["done", "failed"]));
         assert_eq!(with.trigger(), Some(&EventDecl::new("go")));
         let moved = PortEdit::Move {
@@ -409,22 +454,23 @@ mod tests {
             port: id(21),
             shift: Shift::Earlier,
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&moved), strings(&["failed", "done"]));
         let renamed = PortEdit::Rename {
             side: InterfaceSide::Events,
             port: id(20),
             name: "finished".to_string(),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&renamed), strings(&["finished", "failed"]));
         let removed = PortEdit::Remove {
             side: InterfaceSide::Events,
             port: id(20),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(events(&removed), strings(&["failed"]));
-        let retriggered = PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with);
+        let retriggered =
+            PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with, &Library::default());
         assert_eq!(retriggered.trigger(), Some(&EventDecl::new("start")));
         assert_eq!(events(&retriggered), events(&with), "the events stay");
         for blank in ["", "  "] {
@@ -432,16 +478,17 @@ mod tests {
                 let port = if side == InterfaceSide::Events { 20 } else { 1 };
                 let name = blank.to_owned();
                 let port = id(port);
-                let cleared = PortEdit::Rename { side, port, name }.apply(&with);
+                let cleared =
+                    PortEdit::Rename { side, port, name }.apply(&with, &Library::default());
                 assert_eq!(cleared, with, "a blank name on {side:?} changes nothing");
             }
             assert_eq!(
-                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with),
+                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with, &Library::default()),
                 with,
                 "a blank name keeps the trigger's own"
             );
         }
-        let untriggered = PortEdit::SetTrigger(None).apply(&with);
+        let untriggered = PortEdit::SetTrigger(None).apply(&with, &Library::default());
         assert_eq!(untriggered.trigger(), None);
         assert_eq!(events(&untriggered), events(&with), "the events stay");
         let data = PortEdit::Rename {
@@ -449,7 +496,7 @@ mod tests {
             port: id(1),
             name: " first ".to_string(),
         }
-        .apply(&with);
+        .apply(&with, &Library::default());
         assert_eq!(
             data.event_ports(),
             with.event_ports(),

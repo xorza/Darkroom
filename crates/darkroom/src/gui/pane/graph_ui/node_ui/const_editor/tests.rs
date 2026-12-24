@@ -296,19 +296,16 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.frame(&mut record);
         (committed, fill)
     };
+    let set = |value| ConstEdit::Set(ConstValue::Float(value));
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
-    assert_eq!(committed, [ConstValue::Float(1.0)]);
+    assert_eq!(committed, [set(1.0)]);
     assert_eq!(fill, Some(50.0));
     let (committed, _) = commit(&mut h, &span, 0.5, "-3");
-    assert_eq!(committed, [ConstValue::Float(0.0)]);
+    assert_eq!(committed, [set(0.0)]);
     let unbounded = ValueDomain::Float(FloatSpan::at_least(0.0));
     let (committed, fill) = commit(&mut h, &unbounded, 0.5, "7");
-    assert_eq!(
-        committed,
-        [ConstValue::Float(7.0)],
-        "no ceiling to hold it under"
-    );
+    assert_eq!(committed, [set(7.0)], "no ceiling to hold it under");
     assert_eq!(fill, None, "no far end to fill toward");
 
     // A scrub moves the fill while it is held, before the commit moves the document's value:

@@ -559,7 +559,8 @@ impl GraphSet {
         self.type_names.learn(names, library);
     }
 
-    /// Makes a decoded set one `library` can run, reporting each change graph by graph. In each
+    /// Makes a decoded set one `library` can run, reporting each change graph by graph. Clears each
+    /// interface default the library refuses, which a new instance would hold as a constant. In each
     /// graph: removes a node under the nil id, a ghost node under a node's id and wiring that
     /// names a missing node; moves nodes of redirected funcs to where the redirects end; attaches
     /// each ghost node that resolves again; keeps one boundary node a side in a compound's; makes
@@ -582,6 +583,15 @@ impl GraphSet {
         let mut reports: BTreeMap<GraphId, Vec<Repair>> = BTreeMap::new();
         let mut reattached: BTreeMap<GraphId, BTreeMap<NodeId, GhostNode>> = BTreeMap::new();
         let mut redirected: BTreeMap<GraphId, HashMap<NodeId, SavedDecl>> = BTreeMap::new();
+
+        for (id, decl) in &mut self.decls {
+            let cleared = decl.interface.clear_refused_defaults(library);
+            reports.entry(GraphId::Compound(*id)).or_default().extend(
+                cleared
+                    .into_iter()
+                    .map(|(port, value)| Repair::InterfaceDefaultDropped { port, value }),
+            );
+        }
 
         for &graph in &ids {
             let mut load = self.load(library, graph, reports.entry(graph).or_default());

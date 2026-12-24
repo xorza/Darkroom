@@ -15,6 +15,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
+use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentSaveError;
@@ -51,7 +52,8 @@ use crate::gui::app::session::Session;
 use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
 use crate::gui::dialogs::{Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, EditCommand, FileCommand, MlModelKind, PathPick, RunCommand, ViewCommand,
+    AppCommand, EditCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand,
+    ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
@@ -327,9 +329,7 @@ impl App {
                     self.preferences.library_folder = Some(folder);
                 }
             }
-            AppCommand::Edit(EditCommand::PickInputPath(pick)) => {
-                self.pick_input_path(pick);
-            }
+            AppCommand::Edit(EditCommand::PickPath(pick)) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
                 self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
             }
@@ -626,9 +626,9 @@ impl App {
         }
     }
 
-    /// Open a file dialog for a node's path const input and apply the chosen paths as a `SetInput`
-    /// edit through [`Session::apply_edit`], after authoring.
-    fn pick_input_path(&mut self, pick: PathPick) {
+    /// Open a file dialog for a path constant and apply what it answered as an edit, after
+    /// authoring.
+    fn pick_path(&mut self, pick: PathPick) {
         let extensions: Vec<&str> = pick
             .path_type
             .extensions(self.runtime.library.cur())
@@ -653,15 +653,32 @@ impl App {
             }
         };
         self.status.succeeded(StatusFamily::Edit);
-        self.session.apply_edit(
-            pick.graph,
-            GraphIntent::SetInput {
-                input: pick.port,
-                to: Some(Binding::Const(value)),
+        let library = self.runtime.library.cur();
+        let edit = match pick.target {
+            PathPickTarget::Input { graph, port } => DocumentRequest::Graph {
+                graph,
+                intent: GraphIntent::SetInput {
+                    input: port,
+                    to: Some(Binding::Const(value)),
+                },
             },
-            self.runtime.library.cur(),
-            &mut self.requests,
-        );
+            PathPickTarget::InterfaceDefault { compound, port } => {
+                let graphs = &self.session.open.document().graphs;
+                let Some(held) = graphs.compound(compound) else {
+                    return;
+                };
+                let edit = PortEdit::Default {
+                    port,
+                    value: Some(value),
+                };
+                DocumentRequest::Compound(CompoundIntent::SetInterface {
+                    id: compound,
+                    to: Box::new(edit.apply(&held.decl.interface, library)),
+                })
+            }
+        };
+        self.session
+            .apply_edits([edit], library, &mut self.requests);
     }
 
     /// Prompt for a project file and load it: the [`PendingTransition::OpenPicked`] body.

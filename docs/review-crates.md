@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 15 batches, 222 items
+- [Part 2: Plan](#part-2-plan): 15 batches, 220 items
 
 # Part 1: Proposal
 
@@ -2017,23 +2017,6 @@ Each item whose shape differs from its target, and why.
 ## Batch 7: Compounds and the shared library
 
 Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/shared_library`, `gui/app`, `gui/command`, `gui/frame`, `gui/pane`, `sample/sample.darkroom`; `scenarium`: `graph`, `library`.
-
-- [ ] **SCD-2: An interface's enum default outside its enum passes the retype and the load, then aborts the app when the port is drawn or the compound placed.** *bug, crash*
-  - **Where:** crates/darkroom/src/core/edit/port_edit.rs:118-131 (`Retype`), 91 (`apply`); crates/scenarium/src/library/mod.rs:248-271; crates/scenarium/src/graph/graph_set/mod.rs:541; crates/scenarium/src/graph/reconciled.rs; crates/darkroom/src/core/document/load_report.rs; callers crates/darkroom/src/gui/pane/interface_card.rs:179 and crates/darkroom/src/gui/pane/graph_ui/gesture/wire_ui/mod.rs:277
-  - **Defect:** the retype reaches the panic today, with no damaged file. In the card, type `Blend Mode`, default "set" gives its first variant. Retype to `Clamp`: `Interface::checked` accepts any enum literal (`|_, _| true` in `Ports::check`), so the default stays. The next draw reaches `const_editor/mod.rs:182`, `.expect("an admitted enum literal names a registered variant")`. Both enums are registered (crates/lens/src/image/nodes/mod.rs:26, 30), and `Library::data_types` offers every enum in the combo.
-  - **Who meets it:** any person who, in the inspector, gives an input of an enum type a default and retypes it to another enum; also a document whose enum lost a variant
-  - **Target:** (Declared in the proposal.)
-    `admits_default` is `accepts_const` at `Strictness::Declared` with the registry's variant check. `Retype` clears the default it refuses, in place of the trial `Interface::checked`; `Default` with a value it refuses changes nothing. `GraphSet::reconcile` starts with it: each interface input whose default it refuses loses the default, through `Interface::checked(ports)` and `with_event_ports`, so the derived boundary ports stay in step. The entry of a library definition and a publish go through `reconcile`, so both are covered.
-    Tests: scenarium, enum E of ["New"], an input with default `Enum("Old")`: after the reconcile no default, and the report of that compound is exactly that repair; default "New": no repair; E unregistered: the default stays. darkroom: enums A ["x"] and B ["y"], an input of A with default "x" retyped to B has no default; A ["x"] to B ["x", "y"] keeps it.
-
-- [ ] **DPW4: The path button of an interface input's default does nothing.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/gui/pane/graph_ui/node_ui/const_editor/mod.rs; crates/darkroom/src/gui/pane/graph_ui/node_ui/input_field/mod.rs:60-105; crates/darkroom/src/gui/pane/interface_card.rs:352-393; crates/darkroom/src/gui/frame/app_command.rs:136-151; crates/darkroom/src/gui/app/mod.rs:476-512
-  - **Defect:** the editor draws the button and returns `None` for its click; the node's own field polls the button's id from outside to raise the dialog, and the card has no such poll.
-  - **Who meets it:** any person who sets a default on a compound's directory or file input: "set" gives an empty path and the button is dead
-  - **Target:** the editor answers its own click, so no host can miss it.
-    (Declared in the proposal.)
-    `App::pick_input_path` answers `InterfaceDefault` with `CompoundIntent::SetInterface` built by `PortEdit::Default { port, value: Some(value) }.apply(interface)`; a compound gone meanwhile gets nothing. The poll in input_field goes.
-    Test: a compound with a Dir input, "set", press the button, answer "/data/in" → its default is `FsPath("/data/in")`; the same press on a node's Dir input still sends `PathPickTarget::Input`.
 
 - [ ] **SCG-2, DED9: An Update from the library is not held to the nesting and size bounds, and the next compile panics.** *bug, crash*
   - **Where:** crates/scenarium/src/graph/graph_set/mod.rs:343-412 (`admit_nodes`), 675-685 (`would_recurse`), 706-722 (`walk`, `shapes`); crates/darkroom/src/core/edit/compound_intent/mod.rs (`Update` arm); crates/darkroom/src/core/edit/error.rs:30; crates/darkroom/src/gui/app/mod.rs:837-860
