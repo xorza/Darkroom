@@ -92,3 +92,6 @@ impl<P: AsRef<Path>> MasterStack<'_, P> {
         Ok(combiner.combine(set)?.product.into_cfa_master())
     }
 }
+
+#[cfg(test)]
+mod tests;

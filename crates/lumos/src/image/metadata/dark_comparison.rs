@@ -78,6 +78,20 @@ impl fmt::Display for DarkComparison {
 }
 
 #[cfg(test)]
+pub(crate) mod internals {
+    use crate::image::metadata::dark_comparison::DarkComparison;
+
+    impl DarkComparison {
+        /// Both exposures stated, and no temperature reading in common.
+        pub(crate) const UNSHARED_TEMPERATURE: Self = Self {
+            exposure_compared: true,
+            temperature: None,
+            temperature_difference: None,
+        };
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use crate::image::metadata::dark_comparison::DarkComparison;
     use crate::image::metadata::temperature_difference::TemperatureDifference;
@@ -122,11 +136,7 @@ mod tests {
                 temperature: false,
             }
         );
-        let unshared = DarkComparison {
-            exposure_compared: true,
-            temperature: None,
-            temperature_difference: None,
-        };
+        let unshared = DarkComparison::UNSHARED_TEMPERATURE;
         assert_eq!(sensor.union(unshared).temperature, None);
         assert_eq!(
             sensor.union(unshared).temperature_difference,

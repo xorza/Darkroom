@@ -158,3 +158,6 @@ impl KeyedMaster {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

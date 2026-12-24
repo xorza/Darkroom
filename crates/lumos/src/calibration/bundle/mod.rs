@@ -378,3 +378,6 @@ fn read_defect_size(header: &Header) -> Result<Option<USize2>, BundleError> {
         .checked_mul(height)
         .map(|_| USize2::new(width, height)))
 }
+
+#[cfg(test)]
+mod tests;

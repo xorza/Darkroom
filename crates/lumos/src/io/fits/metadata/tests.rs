@@ -461,11 +461,7 @@ fn a_stack_record_round_trips() {
 /// part not set writes nothing.
 #[test]
 fn the_calibration_record_round_trips() {
-    let unshared = DarkComparison {
-        exposure_compared: true,
-        temperature: None,
-        temperature_difference: None,
-    };
+    let unshared = DarkComparison::UNSHARED_TEMPERATURE;
     let differing = DarkComparison {
         exposure_compared: false,
         temperature: Some(TemperatureSource::Camera),
