@@ -8,6 +8,7 @@ use zip::result::ZipError;
 
 use crate::core::io::document::MAX_DOCUMENT_BYTES;
 use crate::core::io::document::document_format::{DOCUMENT_ENTRY, RON_EXTENSION, ZIPPED_EXTENSION};
+use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DocumentLoadError {
@@ -110,6 +111,13 @@ pub(crate) enum DocumentSaveError {
         #[source]
         source: io::Error,
     },
+    #[error("{path} holds {size} bytes, over the {MAX_RESOURCE_BYTES} byte limit", path = .path.display())]
+    ResourceTooLarge { path: PathBuf, size: u64 },
+    #[error("{path} no longer holds the content it was bundled as", path = .path.display())]
+    ResourceChanged { path: PathBuf },
+    /// The file is not the one the document was read from or last saved to.
+    #[error("{path} changed on disk since it was opened", path = .path.display())]
+    ChangedOnDisk { path: PathBuf },
     /// Files to bundle with a document saved as plain text, which holds none.
     #[error("{path} is plain text and holds no bundled files; save it as .{ZIPPED_EXTENSION}", path = .path.display())]
     BundleInPlainText { path: PathBuf },
@@ -117,7 +125,7 @@ pub(crate) enum DocumentSaveError {
 
 /// Why writing a document's bytes into its file failed, before the save names the file.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum DocumentWriteError {
+pub(crate) enum DocumentWriteError {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -129,4 +137,8 @@ pub(super) enum DocumentWriteError {
         #[source]
         source: io::Error,
     },
+    #[error("{path} no longer holds the content it was bundled as", path = .path.display())]
+    ResourceChanged { path: PathBuf },
+    #[error("the file changed on disk since it was opened")]
+    ChangedOnDisk,
 }

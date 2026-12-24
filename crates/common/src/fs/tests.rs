@@ -100,6 +100,17 @@ fn two_phase_publication_commits_or_cleans_up() {
     drop(file);
     assert_eq!(fs::read(&path).unwrap(), b"complete");
     assert!(internals::publication_temp_files(&path).is_empty());
+
+    // Under another name, in another folder, and nothing at the one it was made for.
+    let named = dir.join("named");
+    fs::create_dir(&named).unwrap();
+    let first = dir.join("unnamed");
+    let mut file = AtomicFile::new(&first, PublicationMode::Durable).unwrap();
+    file.write_all(b"content").unwrap();
+    file.commit_as(named.join("content.bin")).unwrap();
+    assert_eq!(fs::read(named.join("content.bin")).unwrap(), b"content");
+    assert!(!first.exists());
+    assert!(internals::publication_temp_files(&first).is_empty());
 }
 
 /// A temporary's name gives its destination back; a name of any other shape gives none.

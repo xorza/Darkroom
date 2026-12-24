@@ -158,6 +158,7 @@ mod tests {
 
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::io::document;
+    use crate::core::io::document::Replace;
     use crate::core::io::document::saved_paths::SavedPaths;
     use crate::core::shared_library::scanner::LibraryScanner;
 
@@ -202,6 +203,7 @@ mod tests {
             &Library::default(),
             &written,
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
 
@@ -246,6 +248,6 @@ mod tests {
         let (mut scanner, wakes) = scanner();
         scanner.follow(Some(&dir.join("missing")));
         poll_until(&mut scanner, &wakes, |_| true);
-        assert_eq!(scanner.library().failures().len(), 1);
+        assert_eq!(scanner.library().problems().len(), 1);
     }
 }

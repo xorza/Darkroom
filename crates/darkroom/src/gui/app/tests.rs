@@ -42,7 +42,7 @@ fn a_pick_that_is_not_unicode_is_refused_whole() {
 /// the document open, as Cancel does. Each answer takes the prompt down.
 #[test]
 fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
-    use common::TempDir;
+    use common::{TempDir, fs};
     use glam::UVec2;
     use palantir::Harness;
 
@@ -51,7 +51,12 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
     let dir = TempDir::new("darkroom-discard-prompt");
     let handed = dir.join("handed.darkroom");
     OpenDocument::default()
-        .save_to(&Library::default(), &handed, SavedPaths::Relative)
+        .save_to(
+            &Library::default(),
+            &handed,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
         .unwrap();
     for (choice, opened) in [
         (DiscardChoice::Discard, true),
@@ -84,6 +89,67 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
             },
             "{choice:?}"
         );
+    }
+
+    // The save the prompt asked for fails, for a folder that is gone and for a file another
+    // program changed: the edits stay unsaved, the open they held back does not happen, and the
+    // failure or the question shows.
+    let changed = dir.join("changed.darkroom");
+    OpenDocument::default()
+        .save_to(
+            &Library::default(),
+            &changed,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
+        .unwrap();
+    for (path, conflict) in [
+        (dir.join("gone").join("scene.darkroom"), false),
+        (changed, true),
+    ] {
+        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.ui_mut());
+        if conflict {
+            app.open_document_at(path.clone());
+            fs::write(&path, b"theirs").unwrap();
+        } else {
+            app.session.open.set_path(path.clone());
+        }
+        app.session.open.set_dirty(true);
+        app.open_document_at(handed.clone());
+        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
+            panic!("the prompt holds the open");
+        };
+        app.apply_discard_outcome(
+            prompt.transition,
+            DiscardOutcome {
+                choice: DiscardChoice::Save,
+                dont_ask_again: false,
+            },
+        );
+        assert_eq!(app.session.open.path(), Some(path.as_path()));
+        assert!(app.session.open.is_dirty());
+        if conflict {
+            assert!(matches!(
+                app.session.dialog,
+                Some(DocumentDialog::Conflict(_))
+            ));
+            assert_eq!(fs::read(&path).unwrap(), b"theirs");
+            // Answered Overwrite.
+            app.save_document(&path, Overwrite::Always);
+            assert!(!app.session.open.is_dirty());
+            assert_ne!(fs::read(&path).unwrap(), b"theirs");
+        } else {
+            let failed = |app: &App| {
+                let line = &app.status.cur().expect("the failure shows").line;
+                assert!(line.starts_with("save failed: "), "{line}");
+                assert_eq!(app.session.open.path(), Some(path.as_path()));
+                assert!(app.session.open.is_dirty());
+            };
+            failed(&app);
+            app.save_document(&dir.join("gone2").join("b.darkroom"), Overwrite::Always);
+            failed(&app);
+        }
     }
 }
 
@@ -166,7 +232,12 @@ fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
     let dir = TempDir::new("darkroom-driven-open");
     let document = dir.join("scene.darkroom");
     OpenDocument::default()
-        .save_to(&Library::default(), &document, SavedPaths::Relative)
+        .save_to(
+            &Library::default(),
+            &document,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
         .unwrap();
     let mut ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::offscreen(ui.ui_mut());
@@ -227,7 +298,12 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
     let dir = TempDir::new("darkroom-scripted-open");
     let document = dir.join("scene.darkroom");
     OpenDocument::default()
-        .save_to(&Library::default(), &document, SavedPaths::Relative)
+        .save_to(
+            &Library::default(),
+            &document,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
         .unwrap();
     let preferences_file = dir.join("darkroom.preferences.ron");
 
@@ -885,7 +961,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
         .set_input_binding(port, Binding::Const(ConstValue::FsPath(path.clone())));
     let mut open = OpenDocument::over(scene);
     let document = dir.join("scene.darkroom");
-    open.save_to(library, &document, SavedPaths::Relative)
+    open.save_to(library, &document, SavedPaths::Relative, Overwrite::Always)
         .unwrap();
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
 
@@ -972,7 +1048,12 @@ fn a_dialog_goes_with_its_document() {
     let dir = TempDir::new("darkroom-dialog-document");
     let next = dir.join("next.darkroom");
     OpenDocument::default()
-        .save_to(&Library::default(), &next, SavedPaths::Relative)
+        .save_to(
+            &Library::default(),
+            &next,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
         .unwrap();
     let compound = CompoundId::from_u128(1);
     let mut ui = Harness::new(UVec2::new(1200, 800));
@@ -1156,7 +1237,12 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     file.sides.get_mut(&compound).unwrap().shared = true;
     let save = |document: Document, path: &Path| {
         OpenDocument::over(document)
-            .save_to(&Library::default(), path, SavedPaths::Relative)
+            .save_to(
+                &Library::default(),
+                path,
+                SavedPaths::Relative,
+                Overwrite::Always,
+            )
             .unwrap();
     };
     save(file, &folder.join("lib.darkroom"));

@@ -234,6 +234,13 @@ impl AtomicFile {
         let Self { file, publication } = self;
         publication.commit(file)
     }
+
+    /// Commit under `destination`, in the same file system, in place of the one the file was made
+    /// for: for a name known only once the bytes are.
+    pub fn commit_as(mut self, destination: impl AsRef<Path>) -> io::Result<()> {
+        self.publication.destination = link_target(destination.as_ref())?;
+        self.commit()
+    }
 }
 
 impl Write for AtomicFile {

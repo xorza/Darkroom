@@ -25,7 +25,8 @@ pub(crate) struct LoadReport {
     /// Each type an interface names that this build's library does not register, kept as
     /// written. Not a change, so it leaves the document clean.
     pub(crate) unknown_types: Vec<UnknownType>,
-    /// Each archive resource the document names that was not unpacked; its paths stay unresolved.
+    /// Each archive resource the document names that was not unpacked; its paths
+    /// name the place it would have.
     pub(crate) refused_entries: Vec<RefusedEntry>,
 }
 

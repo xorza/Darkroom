@@ -8,13 +8,14 @@
 
 pub(crate) mod document_format;
 pub(crate) mod error;
+pub(crate) mod file_stamp;
 pub(crate) mod resources;
 pub(crate) mod saved_paths;
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{Read as _, Seek as _};
-use std::path::Path;
+use std::io::{self, Read as _, Seek as _};
+use std::path::{self, Component, Path, PathBuf};
 
 use common::{SerdeFormat, fs};
 use scenarium::{Library, Manifest};
@@ -24,7 +25,10 @@ use zip::ZipArchive;
 use crate::core::document::Document;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError, DocumentWriteError};
-use crate::core::io::document::resources::{Bundle, RefusedEntry};
+use crate::core::io::document::file_stamp::FileStamp;
+use crate::core::io::document::resources::RefusedEntry;
+use crate::core::io::document::resources::bundle::{Bundle, BundledFiles, bundle};
+use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::saved_paths::SavedPaths;
 
 const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
@@ -36,6 +40,37 @@ pub(crate) struct Loaded {
     pub(crate) document: Document,
     pub(crate) manifest: Manifest,
     pub(crate) refused: Vec<RefusedEntry>,
+    /// The version of the file it was read from; `None` where the system states no time.
+    pub(crate) stamp: Option<FileStamp>,
+}
+
+/// What a save may put its file in place of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Replace {
+    /// Whatever is there, as the person or the caller chose the place.
+    Any,
+    /// This version alone, or nothing at all.
+    Unchanged(FileStamp),
+}
+
+/// What a save did not carry, and the version of the file it left.
+#[derive(Debug)]
+pub(crate) struct SaveReport {
+    /// Each bundled file the document names that no archive and no folder holds.
+    pub(crate) missing: Vec<ResourceName>,
+    /// `None` where the system states no time.
+    pub(crate) stamp: Option<FileStamp>,
+}
+
+impl SaveReport {
+    /// What the status line says of the files a save, `done`, could not carry; `None` with none.
+    pub(crate) fn missing_line(&self, done: &str) -> Option<String> {
+        let first = self.missing.first()?.file();
+        Some(match self.missing.len() {
+            1 => format!("{done}; 1 bundled file is missing: {first}"),
+            count => format!("{done}; {count} bundled files are missing, {first} the first"),
+        })
+    }
 }
 
 /// What a file holds, as a save writes it.
@@ -63,6 +98,7 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
             manifest,
         },
         archive,
+        stamp,
     } = decode(path)?;
     let refused = match archive {
         Some(mut archive) => resources::unpack(&mut archive, path, &mut document),
@@ -73,7 +109,22 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
         document,
         manifest,
         refused,
+        stamp,
     })
+}
+
+/// `path` as memory holds a document's: absolute, its folder resolved by the file system where it
+/// goes through `..`, or a file picked in that folder would lie outside it by name. A link with no
+/// `..` stays as the person typed it.
+pub(crate) fn absolute_path(path: &Path) -> io::Result<PathBuf> {
+    let absolute = path::absolute(path)?;
+    let climbs = absolute
+        .components()
+        .any(|part| part == Component::ParentDir);
+    match (absolute.parent(), absolute.file_name()) {
+        (Some(folder), Some(name)) if climbs => Ok(fs::canonicalize(folder)?.join(name)),
+        _ => Ok(absolute),
+    }
 }
 
 /// What a file holds, and the archive that held it, which a plain text file is not.
@@ -81,6 +132,8 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
 struct Decoded {
     file: FileOwned,
     archive: Option<ZipArchive<File>>,
+    /// Read off the open file before its first byte.
+    stamp: Option<FileStamp>,
 }
 
 fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
@@ -97,6 +150,7 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
         path: path.to_path_buf(),
         source,
     })?;
+    let stamp = FileStamp::of(&file.metadata().map_err(read)?);
     let mut signature = Vec::new();
     (&mut file)
         .take(2)
@@ -133,18 +187,23 @@ fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
                 path: path.to_path_buf(),
                 source: Box::new(source),
             })?;
-    Ok(Decoded { file, archive })
+    Ok(Decoded {
+        file,
+        archive,
+        stamp,
+    })
 }
 
 /// Write `document` to `path` in the format its extension names, with the manifest `library`
-/// gives its funcs and its paths as `paths` says. An archive bundles each file its resources
-/// folder holds that the document names.
+/// gives its funcs and its paths as `paths` says, in place of what `replace` allows. An archive
+/// bundles each unpacked file the document names.
 pub(crate) fn save(
     document: &Document,
     library: &Library,
     path: &Path,
     paths: SavedPaths,
-) -> Result<(), DocumentSaveError> {
+    replace: Replace,
+) -> Result<SaveReport, DocumentSaveError> {
     let manifest = document.graphs.manifest(library);
     write(
         FileRef {
@@ -154,6 +213,7 @@ pub(crate) fn save(
         path,
         paths,
         &BTreeSet::new(),
+        replace,
     )
 }
 
@@ -164,7 +224,7 @@ pub(crate) fn save_bundling(
     library: &Library,
     path: &Path,
     extra: &BTreeSet<String>,
-) -> Result<(), DocumentSaveError> {
+) -> Result<SaveReport, DocumentSaveError> {
     let manifest = document.graphs.manifest(library);
     write(
         FileRef {
@@ -174,6 +234,7 @@ pub(crate) fn save_bundling(
         path,
         SavedPaths::Relative,
         extra,
+        Replace::Any,
     )
 }
 
@@ -182,7 +243,8 @@ fn write(
     path: &Path,
     paths: SavedPaths,
     extra: &BTreeSet<String>,
-) -> Result<(), DocumentSaveError> {
+    replace: Replace,
+) -> Result<SaveReport, DocumentSaveError> {
     let FileRef { document, manifest } = file;
     let Some(format) = DocumentFormat::of_path(path) else {
         return Err(DocumentSaveError::InvalidExtension {
@@ -198,11 +260,13 @@ fn write(
     let Bundle {
         document: bundled,
         files,
+        missing,
     } = match format {
-        DocumentFormat::ZippedRon => resources::bundle(document, extra)?,
+        DocumentFormat::ZippedRon => bundle(document, path, extra)?,
         DocumentFormat::Ron if extra.is_empty() => Bundle {
             document: document.clone(),
-            files: Vec::new(),
+            files: BundledFiles::default(),
+            missing: Vec::new(),
         },
         DocumentFormat::Ron => {
             return Err(DocumentSaveError::BundleInPlainText {
@@ -227,7 +291,9 @@ fn write(
     }
 
     fs::publish(path, fs::PublicationMode::Durable, |file| {
-        format.write(file, &encoded, &files)
+        format.write(file, &encoded, files)?;
+        // Last, as an archive can take long to write.
+        check_replaced(path, replace)
     })
     .map_err(|error| {
         let path = path.to_path_buf();
@@ -237,8 +303,31 @@ fn write(
             DocumentWriteError::Resource { path, source } => {
                 DocumentSaveError::Resource { path, source }
             }
+            DocumentWriteError::ResourceChanged { path } => {
+                DocumentSaveError::ResourceChanged { path }
+            }
+            DocumentWriteError::ChangedOnDisk => DocumentSaveError::ChangedOnDisk { path },
         }
+    })?;
+    Ok(SaveReport {
+        missing,
+        // Off the published file, as a network mount can state another time once it is closed.
+        stamp: fs::metadata(path)
+            .ok()
+            .and_then(|metadata| FileStamp::of(&metadata)),
     })
+}
+
+fn check_replaced(path: &Path, replace: Replace) -> Result<(), DocumentWriteError> {
+    let Replace::Unchanged(stamp) = replace else {
+        return Ok(());
+    };
+    match fs::metadata(path) {
+        Ok(metadata) if FileStamp::of(&metadata) == Some(stamp) => Ok(()),
+        Ok(_) => Err(DocumentWriteError::ChangedOnDisk),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Whether a `size`-byte document is within the limit, the one predicate a load and a save both

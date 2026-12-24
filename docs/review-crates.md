@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 16 batches, 240 items
+- [Part 2: Plan](#part-2-plan): 16 batches, 229 items
 
 # Part 1: Proposal
 
@@ -1999,93 +1999,18 @@ it. Whoever addresses an item deletes it.
   sample document is written anew once, with DED6, SCG-3 and XDU-6.
 - **A line number is where the code stood at `8769c877c`**; a batch before may have moved it.
 
+## Changed
+
+Each item whose shape differs from its target, and why.
+
+- **DCO12.** `copy_hashed` takes no `CancelToken`: a pack that is cancelled reads through a reader
+  that fails once the token is, so a save and an unpack have no `Cancelled` case they never meet.
+
 ## Batch 6: What a save keeps
 
 Files: `common`: `fs`; `darkroom`: `core/document`, `core/io`, `core/open_document`, `core/runtime_host`, `core/shared_library`, `driver`, `gui/app`, `gui/dialogs`.
 
 DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one rewrite.
-
-- [ ] **DCO12: Two ways to put a file under its digest; one holds up to 4 GiB in RAM, the other can leave a partial copy on disk.** *dup, cost*
-  - **Where:** crates/darkroom/src/core/io/document/resources/mod.rs:204-232; crates/darkroom/src/core/io/document/resources/pack/mod.rs:152-206; crates/common/src/fs/mod.rs:225
-  - **Defect:** `read_to_end` into a `Vec` with no reserve, against a streamed copy into the fixed name `.{file_name}.packing`, which each error path leaves behind and two processes truncate for each other. The pack loop also fails on an interrupted read, which `io::copy` retries, and its rename skips the folder sync.
-  - **Who meets it:** any open of an archive with a large resource; two windows packing one project; a pack onto a full disk
-  - **Target:** `Staged` and `copy_hashed` of the proposal, split in two steps so each caller checks between them. Unpack: `Staged::read(&mut entry.take(size + 1), ..)`, then the length (`WrongLength`), then the digest (`DigestMismatch`), then `commit`; nothing is made under the digest before both hold. Pack: `Staged::read` over `take(MAX_RESOURCE_BYTES + 1)`, a file past the limit left where it is, then `commit` under `ResourceName::new(&copy.digest, file_name)`. `AtomicFile` removes the temporary on drop.
-    Tests: a source that fails after 3 bytes: the root holds no file. The lying entry of resources/tests.rs leaves no folder of its digest. In common/fs/tests.rs, `commit_as` puts the bytes at the second name alone.
-  - **Needs:** COM1 and COM2 touch the same `AtomicFile`; `commit_as` follows their shape
-
-- [ ] **DCO15: An export of a file over 4 GiB fails at its end, and a full disk is blamed on the file being read.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/io/document/document_format.rs:79-92; crates/darkroom/src/core/io/document/resources/mod.rs:275-296; crates/darkroom/src/core/io/document/error.rs
-  - **Defect:** zip 9.10 refuses past `ZIP64_BYTES_THR` with "Large file option has not been set" (write.rs:352-368); `packs` allows exactly 2^32 bytes; an `extra` is never measured. `io::copy(..).map_err(resource_error)` covers both sides of the copy.
-  - **Who meets it:** a person who exports or packs a file of 4 GiB or more, or saves an archive to a full disk
-  - **Target:** resource entries are written with `large_file(true)` always, 20 bytes an entry by zip's doc, in place of a size test. `bundle` refuses an `extra` over the limit before it hashes it: `DocumentSaveError::ResourceTooLarge { path, size }`, worded as `RefusedEntry::TooLarge`. `CopyError::Read` becomes `Resource`, `CopyError::Write` becomes `Io`, which `write` reports as `Publish`.
-    Tests: a sparse `extra` of 2^32 + 1 bytes (`File::set_len`): `ResourceTooLarge { size: 4294967297 }`, no destination file, nothing read. `copy_hashed` with a sink that fails after 3 bytes gives `CopyError::Write`, with a source that fails gives `CopyError::Read`.
-  - **Saved format:** resource entries carry the ZIP64 extra field; older archives still open
-  - **Needs:** DCO12
-
-- [ ] **DCO1: A save of an archive drops, for good, each bundled file the open could not unpack.** *bug, data loss*
-  - **Where:** crates/darkroom/src/core/io/document/resources/mod.rs:99 (`unpack`), :152 (`unpacked_entry`), :263 (`bundle`); crates/darkroom/src/core/io/document/document_format.rs:67; crates/darkroom/src/core/io/document/mod.rs:67, :142-242; crates/darkroom/src/core/document/load_report.rs:35; crates/darkroom/src/core/open_document/mod.rs:438
-  - **Defect:** traced: the refused value `resources/<d>/f` becomes `/p/resources/<d>/f` (saved_paths.rs `resolve`); the root `resources` fails `ends_with("-resources")`, so `bundle` lists nothing and the publish replaces the one archive that held the bytes. The status line only says "the archive holds 1 resource(s) that were not unpacked". No test saves after a refusal. zip 9.10 has `by_index_raw` and `raw_copy_file` (write.rs:1431), which sets ZIP64 from the sizes.
-  - **Who meets it:** any person who opens a `.darkroomz` while its folder is full, read-only or blocked, then saves in place
-  - **Target:** `unpack` maps every `ResourceName` of the document to `name.unpacked_in(&folder(archive))`, refused or not, so a refused path names the place a later open or a hand copy fills. `bundle` then finds it in the archive being replaced. Two rules:
-    - Save As is handed no earlier archive: `archive_of(path)` finds the source, a library file's included.
-    - A name no archive and no file holds does not fail the save. An archive that already lacks an entry could then never be saved, which today's code allows. The name is written as it is, `save` returns it in `SaveReport::missing`, and the app warns "saved; 1 bundled file is missing: <name>". This follows the decision to keep a foreign path rather than refuse the document. An unpacked file that exists and cannot be read stays `DocumentSaveError::Resource`; `NotFound` and `NotADirectory` are missing; an `extra` that is not there is an error, as the person picked it.
-
-    (Declared in the proposal.)
-    `write` takes `BundledFiles` by value, so the source archives are closed before the commit: Windows can refuse to replace an open file. Where the archive's folder is not Unicode, `unpack` leaves the values alone and `saved_paths::resolve` refuses the load with `NonUnicodeFolder`, as today.
-    Tests, on the `blocked` fixture of resources/tests.rs: `path_of` after the refusal is `folder(&blocked)/<digest of "good">/a.fits` (today's assert says `good`); `save` to the same path; remove the blocking file; `load`: `refused == []` and the bytes read `b"good"`. Save As to `other.darkroomz` while blocked: `other` alone loads `b"good"`. Delete the resources folder of an open archive, save, load: the bytes are back. A document naming an entry held nowhere: the save is Ok, `missing` holds that one name, and the saved file still names it.
-  - **Needs:** lands with DCO3, DCO4, DCO11, DCO12, DCO13, DCO15
-
-- [ ] **DCO4: Opening or scanning an archive deletes unpacked files that other documents name.** *bug, data loss*
-  - **Where:** crates/darkroom/src/core/io/document/resources/mod.rs:84-128, :234-249; crates/darkroom/src/core/io/document/resources/pack/mod.rs:59, :146; crates/darkroom/src/core/io/document/resources/tests.rs:97-148
-  - **Defect:** the module doc says a placed compound names "the unpacked file's place in the library folder", and shared_library/mod.rs says a document's copy "opens anywhere"; `remove_unnamed` breaks both. A Publish or an edit can take the entry out of the library archive, and then the bytes are nowhere. The deletion is no recorded decision: it stands in `unpack`'s doc and one test assert.
-  - **Who meets it:** a project that placed a library compound with a resource, once its author publishes a new version; a plain Save As from an archive
-  - **Target:** delete `remove_unnamed` and the digest set. A load writes and never deletes. The cost, stale bytes in `-resources`, is what Go's module cache accepts, cleared by an explicit command alone (https://go.dev/ref/mod#go-clean-modcache); a person may delete the folder, as each open unpacks again and a save finds the entries in the archive (DCO1). Add that as a bullet of the module doc. Pack Resources then protects a project: `fn packs(path: &Path, root: &Path) -> bool` refuses only a file unpacked in the document's own `root`, so one in another document's resources folder is copied.
-    Tests: `stale` still exists after the open. In pack/tests.rs a file at `other.darkroomz-resources/<digest of "aaaa">/a.png` packs to `doc.darkroom-resources/<same digest>/a.png`, and a second pack returns `[]`.
-  - **Needs:** DCO1
-
-- [ ] **DCO11: A bundled file changed after it was unpacked or hashed is archived under a digest it does not have, and the next open refuses it.** *bug, data loss*
-  - **Where:** crates/darkroom/src/core/io/document/document_format.rs:84-92; crates/darkroom/src/core/io/document/resources/mod.rs:174, :279-296; crates/darkroom/src/core/io/document/error.rs
-  - **Defect:** `unpacked_entry` takes the digest from the folder's name, an `extra`'s from an earlier read, and the copy compares neither. The author never sees it, as `is_file` skips the check on their side.
-  - **Who meets it:** a person who edits an unpacked file in place, or exports a file still being written
-  - **Target:** `write` copies a `ResourceSource::File` through `copy_hashed` and compares the digest with the name; a mismatch is `DocumentWriteError::ResourceChanged { path }`, carried as `DocumentSaveError::ResourceChanged { path }`, "{path} no longer holds the content it was bundled as", and the publish is dropped. An entry an archive holds is copied from there, so an edited unpacked copy cannot displace the original.
-    Tests: unpack; make the file writable; change a byte; save in place: Ok, and the archive still holds `b"pixels"`. Then Save As with the source archive removed: `ResourceChanged`, and no file at the destination.
-  - **Needs:** DCO1, DCO12
-
-- [ ] **DCO3: Two unpacks of one archive at once: the loser reports a failure, and a library scan drops every refusal.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/io/document/resources/mod.rs:174, :228-231; crates/darkroom/src/core/shared_library/mod.rs:74-78, :102-107; crates/darkroom/src/gui/app/mod.rs:812
-  - **Defect:** `prepare_destination` (crates/common/src/fs/mod.rs:289) opens an existing destination for writing, and the winner's is read-only, so the loser gets `RefusedEntry::Write`. `scan` reads `loaded.document` and `loaded.manifest` and never `loaded.refused`.
-  - **Who meets it:** two windows following one library folder, or an Open of a library file during a scan; any read-only library folder for the silent half
-  - **Target:** `Staged::commit` holds "already there is success" once, for unpack and pack. The scan keeps refusals:
-    (Declared in the proposal.)
-    `report_library_scan` logs each and counts files that did not load apart from resources not unpacked. Tests: two `Staged` of `b"good"` read before either commits, then both committed: both return the same path, the file is read-only and no `.tmp` is left in the root. A library archive with a lying entry: `scan` lists its compound and one `ScanProblem::Resource` with `DigestMismatch`.
-  - **Needs:** DCO12
-
-- [ ] **DCO13: A project with an ordinary `resources` folder beside it warns of refused entries at each open.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/io/document/resources/mod.rs:104-110, :166-170
-  - **Defect:** the prefix test alone decides; `digest_of` then refuses `resources/logo.png`, while `resolve` makes the path right. The warning is false, and with DCO1 a false refusal would also be mapped to a wrong place.
-  - **Who meets it:** any person whose archive names a file in a `resources` folder beside it
-  - **Target:** only a value `ResourceName::parse` takes names an entry; any other is a relative path as in a plain document. `RefusedEntry::Unnamed` stays for `enclosed_name` alone.
-    Test: `resources/../escape`, the upper-case digest and `resources/logo.png` give `refused == []` and leave the value as it was.
-  - **Needs:** lands with DCO1
-
-- [ ] **DCO10: Each save of an archive reads and deflates every bundled file again, on the UI thread.** *perf, cost*
-  - **Where:** crates/darkroom/src/core/io/document/document_format.rs:84-92
-  - **Defect:** the loop deflates every bundled file at each save with no reuse; `save_document` runs in the frame. Measured: a save of 1 GiB of FITS files holds the frame for 10.9 s, and one after it with nothing changed for 10.7 s.
-  - **Who meets it:** any person who saves a `.darkroomz` that bundles large frames
-  - **Target:** DCO1's raw copy. An entry in the archive being replaced, or in the one the file came from, is copied compressed; only a file new to both is deflated. The save itself stays on the frame: a save off the frame needs a dirty flag against a moving document and a quit that waits, on the path that must never lose work. Refused: `ZipWriter::new_append` into the live file, which is no atomic replace.
-    Test: a resource stored uncompressed in the replaced archive is still `CompressionMethod::Stored` after a save, which a deflate from disk would change. Time the second save again for `docs/PERF.md`.
-  - **Needs:** DCO1
-
-- [ ] **DCO5: A save overwrites what someone else wrote to the file since it was opened, without a word.** *bug, data loss*
-  - **Where:** crates/darkroom/src/core/open_document/mod.rs:59-62 (`path`), :342, :438; crates/darkroom/src/core/io/document/mod.rs:59, :180; crates/darkroom/src/core/io/document/error.rs:76; crates/darkroom/src/gui/app/mod.rs:568-639
-  - **Defect:** darkroom has no use of `FileIdentity`, no compare before a publish, and no document that records the choice.
-  - **Who meets it:** any person with one project or library file open in two windows, beside an agent's session, or in a synced or git folder
-  - **Target:** compare length and modification time alone, not `FileIdentity`. Its change time moves on a metadata change (a Finder tag, a chmod, a sync client's attribute), and some network mounts give new file ids, so each would ask for nothing. VS Code compares the same two (`etag`, https://github.com/microsoft/vscode/blob/main/src/vs/platform/files/common/files.ts). Cost, stated in the doc comment: a replacement of equal length and time goes unseen.
-    (Declared in the proposal.)
-    The compare runs at the end of the `fs::publish` closure, after a long archive write and just before the rename; a missing file is no conflict. Cmd+S passes `IfUnchanged`. Save As passes `Always`, as its dialog asked about the replace. On `ChangedOnDisk` the app raises `DocumentDialog::Conflict(ConflictPrompt)` (DAS2), in `gui/app/conflict_dialog.rs`: "“a.darkroom” changed on disk since it was opened", with Cancel, Overwrite and Save As…, the last the default: Return must not destroy the other version. A Save answered in the discard prompt that meets the conflict leaves the document dirty, so the quit or open stops and this modal shows.
-    Tests: load, write other bytes of another length, save with `IfUnchanged`: `ChangedOnDisk`, the other bytes still there, `is_dirty()` true; `Always` writes ours; two saves in a row meet no conflict; a deleted file saves.
-  - **Note:** Vim (https://vimhelp.org/editing.txt.html), VS Code and gedit all ask
-  - **Needs:** DAS2 and XDU-8 (the dialog)
 
 - [ ] **DCO14: A crash loses all work since the last save; nothing keeps a recovery copy.** *structure, data loss*
   - **Where:** Cargo.toml:200; crates/darkroom/src/core/runtime_host/mod.rs:342; new crates/darkroom/src/core/io/recovery/mod.rs; crates/darkroom/src/gui/app/mod.rs
@@ -2124,28 +2049,12 @@ DCO12 and DCO15 first, then DCO1 with DCO3, DCO4, DCO10, DCO11 and DCO13 as one 
     Tests: `pack_resources_points_the_paths_at_the_copies_as_one_edit` frames until the app is idle, then holds its asserts. An input repointed while the job runs keeps its new path, and the others move as one undo entry. A cancelled token gives `PackError::Cancelled` and no temporary file.
   - **Needs:** DCO12, DCO15
 
-- [ ] **DCO9: A project opened by `darkroom ../p/a.darkroom` saves the files picked in its own folder as absolute paths.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/open_document/mod.rs:377; crates/darkroom/src/driver/mod.rs:147; crates/darkroom/src/gui/dialogs/mod.rs:265
-  - **Defect:** POSIX `std::path::absolute` keeps `..`; `relative_to` (saved_paths.rs:87) strips the folder by its parts, so `/p/m31.fits` against `/w/../p` stays absolute. Folding `..` as text is refused in that fn's doc, rightly, so the file system must resolve it once, at entry.
-  - **Who meets it:** any person on Linux or macOS who launches with a path through `..`, and an agent's open with one
-  - **Target:** one fn beside `load`, used at all three sites in place of `path::absolute`:
-    (Declared in the proposal.)
-    It is `path::absolute`, then, when a component is `ParentDir` and there is a file name, `fs::canonicalize(parent)?.join(file_name)`. Windows folds `..` in `absolute`, so it never meets a `\\?\` path. dialogs keeps its fallback to the path as given.
-    Test: launch with `<dir>/sub/../a.darkroom`, `sub` made: `open.path()` is `<canonical dir>/a.darkroom`, and `<canonical dir>/x.fits` on an input is saved as `x.fits`. With `sub` missing, the launch reports `load failed`.
-
 - [ ] **DCO16: One path that is not Unicode stops every preference from being saved.** *bug, wrong behavior*
   - **Where:** crates/darkroom/src/core/io/preferences/mod.rs (`save_to`)
   - **Defect:** serde refuses such a `Path`, so `save_to` returns `Serialize` at each change. Four fields can hold one: `document_path`, `recent`, `library_folder` and `ml_models`. A guard on the first two is not enough.
   - **Who meets it:** a person on Linux with a document, a library folder or a model under a name that is not UTF-8; rare
   - **Target:** one place no setter can miss: `fn storable(&self) -> Cow<'_, Self>` in preferences/mod.rs, called by `save_to`, is `self` without each path whose `to_str()` is `None`, logged by name once left out. The session keeps them in memory, so File ▸ Recent still lists the document. `RecentDocuments` gains `fn retain(&mut self, keep: impl FnMut(&Path) -> bool)`. Refused: a lossy or byte form in a file a person edits.
     Test: preferences with `platform::internals::non_unicode_name(0)` in all four fields, `"a.darkroom"` noted too, and `load_last_document: false` save, and load back with those paths gone, `recent` = `["a.darkroom"]` and `load_last_document` false.
-
-- [ ] **XTE2: No test fails a document save, so nothing holds "the edits stay unsaved, and a quit stops".** *test*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:1161; crates/darkroom/src/core/open_document/tests.rs
-  - **Defect:** "save failed" occurs in tests only as sample text of the status log and the status bar. `save_to` sets `path` and `dirty` after the `?`, so the code is right today.
-  - **Who meets it:** a regression here would lose a person's work at a quit on a full disk
-  - **Target:** one more case in `a_handed_in_document_waits_on_the_prompt_and_its_answer`: the open document's path is `dir/gone/scene.darkroom`, a folder that does not exist, and it is dirty; the prompt holds the open of `handed`; the answer is Save. Expect the path still `dir/gone/scene.darkroom`, `is_dirty()` true, `handed` not opened, and a status line starting `save failed: `. Then `save_document(&dir.join("gone2/b.darkroom"))` keeps the old path. With DCO5, one more: the file changed on disk, the answer Save: still dirty, not replaced, the conflict modal up.
-  - **Needs:** DCO5 for the last case
 
 - [ ] **XTE5: `every_field_but_the_window_is_a_choice` leaves out four fields.** *test*
   - **Where:** crates/darkroom/src/core/io/preferences/tests.rs:172-189

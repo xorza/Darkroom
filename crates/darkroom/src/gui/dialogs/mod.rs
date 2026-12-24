@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::fs;
 
+use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
 
 /// Where `App`'s path picks are answered: the answers a driver queued, one per ask in order, then
@@ -260,10 +261,9 @@ fn queued_path(ask: &str, answer: DialogAnswer) -> Option<PathBuf> {
     }
 }
 
-/// `path` as a native dialog answers it: absolute, a relative one taken against the working
-/// directory, so a queued pick holds what a document keeps in memory.
+/// `path` as a native dialog answers it: as a document keeps one in memory.
 fn absolute(path: PathBuf) -> PathBuf {
-    std::path::absolute(&path).unwrap_or(path)
+    document::absolute_path(&path).unwrap_or(path)
 }
 
 /// An ask with no answer of its shape: a cancel, and an error for the driver to report.

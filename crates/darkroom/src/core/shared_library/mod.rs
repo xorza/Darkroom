@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use common::fs;
 use scenarium::{Compound, CompoundDigest, CompoundId, Library, Manifest};
+use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
@@ -44,6 +45,7 @@ use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::document::resources::RefusedEntry;
 
 #[derive(Debug, Default)]
 pub(crate) struct SharedLibrary {
@@ -52,7 +54,7 @@ pub(crate) struct SharedLibrary {
     generation: u64,
     files: Vec<LibraryFile>,
     entries: Vec<LibraryEntry>,
-    failures: Vec<ScanFailure>,
+    problems: Vec<ScanProblem>,
 }
 
 /// One file of the folder that loaded: its path, its document and its manifest.
@@ -71,10 +73,48 @@ pub(crate) struct LibraryEntry {
     file: usize,
 }
 
-#[derive(Debug)]
-pub(crate) struct ScanFailure {
-    pub(crate) path: PathBuf,
-    pub(crate) error: DocumentLoadError,
+/// What a scan could not take in.
+#[derive(Debug, Error)]
+pub(crate) enum ScanProblem {
+    /// The library file at `path` did not load.
+    #[error("the library file {path} did not load", path = .path.display())]
+    File {
+        path: PathBuf,
+        #[source]
+        error: DocumentLoadError,
+    },
+    /// The library file at `path` loaded, without a file it bundles.
+    #[error("the library file {path} bundles a file that was not unpacked", path = .path.display())]
+    Resource {
+        path: PathBuf,
+        #[source]
+        refused: RefusedEntry,
+    },
+}
+
+/// What the status line says of `problems`, files that did not load apart from resources that were
+/// not unpacked; `None` with none.
+pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
+    let files: Vec<&PathBuf> = problems
+        .iter()
+        .filter_map(|problem| match problem {
+            ScanProblem::File { path, .. } => Some(path),
+            ScanProblem::Resource { .. } => None,
+        })
+        .collect();
+    let resources = problems.len() - files.len();
+    let mut parts = Vec::new();
+    match files.as_slice() {
+        [] => {}
+        [only] => parts.push(format!("the library file {} did not load", only.display())),
+        many => parts.push(format!("{} library files did not load", many.len())),
+    }
+    if resources > 0 {
+        parts.push(format!(
+            "{resources} bundled file(s) of the library were not unpacked"
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the compounds
@@ -88,7 +128,7 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
             .filter(|path| DocumentFormat::of_path(path).is_some())
             .collect(),
         Err(source) => {
-            library.failures.push(ScanFailure {
+            library.problems.push(ScanProblem::File {
                 path: folder.to_path_buf(),
                 error: DocumentLoadError::Open {
                     path: folder.to_path_buf(),
@@ -101,8 +141,17 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
     paths.sort_unstable();
     for path in paths {
         match document::load(&path) {
-            Ok(loaded) => library.add_file(path, loaded.document, loaded.manifest),
-            Err(error) => library.failures.push(ScanFailure { path, error }),
+            Ok(loaded) => {
+                let refused = loaded.refused.into_iter();
+                library
+                    .problems
+                    .extend(refused.map(|refused| ScanProblem::Resource {
+                        path: path.clone(),
+                        refused,
+                    }));
+                library.add_file(path, loaded.document, loaded.manifest);
+            }
+            Err(error) => library.problems.push(ScanProblem::File { path, error }),
         }
     }
     library
@@ -146,8 +195,8 @@ impl SharedLibrary {
         &self.entries
     }
 
-    pub(crate) fn failures(&self) -> &[ScanFailure] {
-        &self.failures
+    pub(crate) fn problems(&self) -> &[ScanProblem] {
+        &self.problems
     }
 
     /// The entry the library lists under `id`, when it lists exactly one, which a copy under that

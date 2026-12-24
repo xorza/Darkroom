@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::io::Write as _;
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::Path;
 
 use common::{TempDir, fs};
@@ -8,13 +8,17 @@ use scenarium::{
     internals,
 };
 use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
+use crate::core::io::document::document_format::DOCUMENT_ENTRY;
+use crate::core::io::document::error::DocumentSaveError;
+use crate::core::io::document::internals::write_unchecked;
+use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::{RefusedEntry, folder, unpack};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{load, save, save_bundling};
+use crate::core::io::document::{Replace, decode, load, save, save_bundling};
 
 /// A document whose one node holds `path` on an input that reads a file; that input.
 fn reading(path: &str) -> (DocumentFixture, InputPort) {
@@ -78,7 +82,14 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert!(fs::metadata(&unpacked).unwrap().permissions().readonly());
 
     let again = dir.join("elsewhere.darkroomz");
-    save(&loaded.document, &library, &again, SavedPaths::Relative).unwrap();
+    save(
+        &loaded.document,
+        &library,
+        &again,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     fs::remove_file(&source).unwrap();
     fs::remove_dir_all(folder(&archive)).unwrap();
     let reloaded = load(&again).unwrap();
@@ -94,10 +105,20 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
     assert!(save_bundling(&document, &library, &plain, &bundle).is_err());
 }
 
-/// An entry an archive holds is unpacked only when it is a whole, regular file under
-/// `resources/` whose bytes match the digest its name gives: a mismatch, a missing entry and a
-/// name past the form are each refused and leave the path as it was. An open removes a digest
-/// folder the document no longer names and leaves any other folder there.
+/// An archive at `path` holding `entries`, whatever each name says of its bytes.
+fn archive_of_entries(path: &Path, entries: &[(&str, &[u8])]) {
+    let mut zip = ZipWriter::new(fs::create(path).unwrap());
+    for (name, bytes) in entries {
+        zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// An entry an archive holds is unpacked only when it is a whole, regular file whose bytes match
+/// the digest its name gives: a mismatch and a missing entry are refused, and their paths name the
+/// place each would unpack to. A path not of the digest form names no entry, so it stays and is
+/// no refusal. An open deletes nothing in the folder.
 #[test]
 fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let dir = TempDir::new("darkroom-resources-refused");
@@ -105,60 +126,199 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let good = format!("resources/{}/a.fits", digest(b"good"));
     let lying = format!("resources/{}/b.fits", digest(b"other"));
     let missing = format!("resources/{}/c.fits", digest(b"absent"));
-    let mut zip = ZipWriter::new(fs::create(&archive).unwrap());
-    for (name, bytes) in [(&good, &b"good"[..]), (&lying, &b"actual"[..])] {
-        zip.start_file(name.as_str(), SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(bytes).unwrap();
-    }
-    zip.finish().unwrap();
+    archive_of_entries(&archive, &[(&good, b"good"), (&lying, b"actual")]);
     let stale = folder(&archive).join(digest(b"stale"));
-    let kept = folder(&archive).join("notes");
     fs::create_dir_all(&stale).unwrap();
-    fs::create_dir_all(&kept).unwrap();
 
-    let cases = [
-        (good.clone(), true),
-        (lying.clone(), false),
-        (missing.clone(), false),
-        ("resources/../escape".to_string(), false),
-        (
-            format!("resources/{}/a.fits", digest(b"good").to_uppercase()),
-            false,
-        ),
-    ];
-    for (name, unpacks) in cases {
-        let (DocumentFixture { mut document, .. }, port) = reading(&name);
+    let unpacked = |name: &str| {
+        let (DocumentFixture { mut document, .. }, port) = reading(name);
         let mut opened = ZipArchive::new(fs::open(&archive).unwrap()).unwrap();
         let refused = unpack(&mut opened, &archive, &mut document);
-        assert_eq!(refused.len(), usize::from(!unpacks), "{name}: {refused:?}");
-        assert_eq!(path_of(&document, port) != name, unpacks, "{name}");
-        if let Some(refusal) = refused.first() {
-            let expected = if name == lying {
-                matches!(refusal, RefusedEntry::DigestMismatch { .. })
-            } else if name == missing {
-                matches!(refusal, RefusedEntry::Missing { .. })
-            } else {
-                matches!(refusal, RefusedEntry::Unnamed { .. })
-            };
-            assert!(expected, "{name}: {refusal:?}");
-        }
+        (path_of(&document, port), refused)
+    };
+    let place = |bytes: &[u8], file: &str| {
+        let place = folder(&archive).join(digest(bytes)).join(file);
+        place.to_str().unwrap().to_owned()
+    };
+    let (path, refused) = unpacked(&good);
+    assert_eq!(path, place(b"good", "a.fits"));
+    assert!(refused.is_empty(), "{refused:?}");
+    let (path, refused) = unpacked(&lying);
+    assert_eq!(path, place(b"other", "b.fits"));
+    assert!(matches!(
+        refused.as_slice(),
+        [RefusedEntry::DigestMismatch { name }] if *name == lying
+    ));
+    assert!(!fs::exists(folder(&archive).join(digest(b"other"))));
+    let (path, refused) = unpacked(&missing);
+    assert_eq!(path, place(b"absent", "c.fits"));
+    assert!(matches!(
+        refused.as_slice(),
+        [RefusedEntry::Missing { name }] if *name == missing
+    ));
+    for ordinary in [
+        "resources/../escape".to_owned(),
+        "resources/logo.png".to_owned(),
+        format!("resources/{}/a.fits", digest(b"good").to_uppercase()),
+    ] {
+        let (path, refused) = unpacked(&ordinary);
+        assert_eq!(path, ordinary);
+        assert!(refused.is_empty(), "{ordinary}: {refused:?}");
     }
-    assert!(!fs::exists(&stale), "a folder no entry names goes");
-    assert!(fs::exists(&kept), "a folder of another name stays");
+    assert!(fs::exists(&stale), "another document may name it");
+}
 
-    // A file where the resources folder would go: the folder cannot be made, and the load
-    // report names where.
+/// A file where the resources folder would go: nothing unpacks, yet a save keeps the bytes, in
+/// place and as another archive, and the next open that can unpacks them.
+#[test]
+fn a_save_keeps_what_the_open_could_not_unpack() {
+    let dir = TempDir::new("darkroom-resources-blocked");
+    let source = dir.join("a.fits");
+    fs::write(&source, b"good").unwrap();
+    let source = source.to_str().unwrap();
+    let (DocumentFixture { document, library }, port) = reading(source);
     let blocked = dir.join("blocked.darkroomz");
-    fs::copy(&archive, &blocked).unwrap();
+    let extra = BTreeSet::from([source.to_owned()]);
+    save_bundling(&document, &library, &blocked, &extra).unwrap();
     fs::write(folder(&blocked), b"in the way").unwrap();
-    let (DocumentFixture { mut document, .. }, port) = reading(&good);
-    let mut opened = ZipArchive::new(fs::open(&blocked).unwrap()).unwrap();
-    let refused = unpack(&mut opened, &blocked, &mut document);
+
+    let place = folder(&blocked).join(digest(b"good")).join("a.fits");
+    let loaded = load(&blocked).unwrap();
     assert!(
-        matches!(refused.as_slice(), [RefusedEntry::Write { path, .. }]
-            if *path == folder(&blocked).join(digest(b"good")).join("a.fits")),
-        "{refused:?}"
+        matches!(loaded.refused.as_slice(), [RefusedEntry::Write { path, .. }] if *path == place),
+        "{:?}",
+        loaded.refused
     );
-    assert_eq!(path_of(&document, port), good);
+    assert_eq!(Path::new(&path_of(&loaded.document, port)), place);
+
+    let other = dir.join("other.darkroomz");
+    for path in [&blocked, &other] {
+        let report = save(
+            &loaded.document,
+            &library,
+            path,
+            SavedPaths::Relative,
+            Replace::Any,
+        )
+        .unwrap();
+        assert_eq!(report.missing, []);
+    }
+    fs::remove_file(folder(&blocked)).unwrap();
+    for path in [&blocked, &other] {
+        let again = load(path).unwrap();
+        assert!(again.refused.is_empty(), "{:?}", again.refused);
+        assert_eq!(fs::read(path_of(&again.document, port)).unwrap(), b"good");
+        // The person deletes the folder while the project is open.
+        fs::remove_dir_all(folder(path)).unwrap();
+        let mode = (SavedPaths::Relative, Replace::Any);
+        save(&again.document, &library, path, mode.0, mode.1).unwrap();
+        let again = load(path).unwrap();
+        assert_eq!(fs::read(path_of(&again.document, port)).unwrap(), b"good");
+    }
+}
+
+/// A bundled file no archive and no folder holds is reported, and its name is written as it was.
+#[test]
+fn a_file_held_nowhere_is_missing_and_keeps_its_name() {
+    let dir = TempDir::new("darkroom-resources-missing");
+    let path = dir.join("scene.darkroomz");
+    let name = format!("resources/{}/c.fits", digest(b"absent"));
+    let gone = folder(&path).join(digest(b"absent")).join("c.fits");
+    let (DocumentFixture { document, library }, port) = reading(gone.to_str().unwrap());
+    let report = save(
+        &document,
+        &library,
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
+    assert_eq!(report.missing, [ResourceName::parse(&name).unwrap()]);
+    assert_eq!(
+        report.missing_line("saved").as_deref(),
+        Some("saved; 1 bundled file is missing: c.fits")
+    );
+    let decoded = decode(&path).unwrap();
+    assert_eq!(path_of(&decoded.file.document, port), name);
+}
+
+/// An entry of the archive being replaced is copied as it lies: stored stays stored, which a
+/// deflate from the disk would change, and an unpacked copy a person edited does not displace it.
+/// With no archive left, the edited file is refused rather than bundled under a digest it lost.
+#[test]
+fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
+    let dir = TempDir::new("darkroom-resources-raw");
+    let path = dir.join("scene.darkroomz");
+    let name = format!("resources/{}/a.fits", digest(b"pixels"));
+    let (DocumentFixture { document, library }, port) = reading(&name);
+    let plain = dir.join("plain.darkroom");
+    let saved = (SavedPaths::Relative, Replace::Any);
+    write_unchecked(&document, &plain);
+    let mut zip = ZipWriter::new(fs::create(&path).unwrap());
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (name, bytes) in [
+        (DOCUMENT_ENTRY, fs::read(&plain).unwrap()),
+        (&name, b"pixels".to_vec()),
+    ] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let loaded = load(&path).unwrap().document;
+    let unpacked = path_of(&loaded, port);
+    let mut permissions = fs::metadata(&unpacked).unwrap().permissions();
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "a test's own file, in a folder of its own"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(&unpacked, permissions).unwrap();
+    fs::write(&unpacked, b"edited").unwrap();
+
+    save(&loaded, &library, &path, saved.0, saved.1).unwrap();
+    let mut archive = ZipArchive::new(fs::open(&path).unwrap()).unwrap();
+    let mut entry = archive.by_name(&name).unwrap();
+    assert_eq!(entry.compression(), CompressionMethod::Stored);
+    let mut bytes = Vec::new();
+    entry.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"pixels");
+    drop(entry);
+
+    fs::remove_file(&path).unwrap();
+    let other = dir.join("other.darkroomz");
+    let error = save(&loaded, &library, &other, saved.0, saved.1).unwrap_err();
+    assert!(
+        matches!(&error, DocumentSaveError::ResourceChanged { path } if *path == Path::new(&unpacked)),
+        "{error:?}"
+    );
+    assert!(!fs::exists(&other));
+}
+
+/// A picked file one byte over 4 GiB is refused before it is read, and one that is not there is
+/// an error, as the person picked it.
+#[test]
+fn a_picked_file_that_cannot_be_bundled_is_an_error() {
+    let dir = TempDir::new("darkroom-resources-large");
+    let large = dir.join("large.fits");
+    // Sparse where the file system has it.
+    fs::create(&large).unwrap().set_len((1 << 32) + 1).unwrap();
+    let export = dir.join("export.darkroomz");
+    let bundling = |path: &Path| {
+        let path = path.to_str().unwrap();
+        let (DocumentFixture { document, library }, _) = reading(path);
+        let extra = BTreeSet::from([path.to_owned()]);
+        save_bundling(&document, &library, &export, &extra).unwrap_err()
+    };
+    assert!(matches!(
+        bundling(&large),
+        DocumentSaveError::ResourceTooLarge { path, size: 4_294_967_297 } if path == large
+    ));
+    let absent = dir.join("absent.fits");
+    assert!(matches!(
+        bundling(&absent),
+        DocumentSaveError::Resource { path, source }
+            if path == absent && source.kind() == ErrorKind::NotFound
+    ));
+    assert!(!fs::exists(&export));
 }

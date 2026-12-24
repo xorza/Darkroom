@@ -13,7 +13,7 @@ pub mod state;
 mod window_backend;
 pub mod window_link;
 
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{LogRing, TempDir, env, fs};
@@ -144,7 +144,8 @@ impl Driver {
     /// the editor as it was, as a person's Open does.
     pub fn open(&mut self, document: &Path, mode: OpenMode) -> Result<(), DriverError> {
         // Absolute, as a native dialog answers: memory holds every path absolute.
-        let document = path::absolute(document).map_err(|source| io_error(document, source))?;
+        let document =
+            io_document::absolute_path(document).map_err(|source| io_error(document, source))?;
         let opened = match mode {
             OpenMode::InPlace => document,
             OpenMode::Copy => self.copy_project(&document)?,

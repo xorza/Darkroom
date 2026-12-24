@@ -15,7 +15,6 @@
 //!   the editor, as new UI to design and build.
 
 use std::collections::HashMap;
-use std::path;
 use std::path::{Path, PathBuf};
 
 use crate::core::document::Document;
@@ -28,9 +27,10 @@ use crate::core::edit::error::IntentError;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
 use crate::core::edit::undo_history::UndoHistory;
-use crate::core::io::document;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::{self, Replace, SaveReport};
 use crate::core::status_log::{StatusFamily, StatusLog};
 use common::ErrorChain;
 use scenarium::{GraphId, Library};
@@ -76,8 +76,9 @@ impl StepSignals {
 #[derive(Debug)]
 pub(crate) struct OpenDocument {
     document: Document,
-    path: Option<PathBuf>,
-    /// Whether `document` differs from what is at `path`. Set by any content-changing edit
+    /// Its file, once it has one.
+    on_disk: Option<OnDisk>,
+    /// Whether `document` differs from its file. Set by any content-changing edit
     /// (including undo/redo replay), cleared by [`Self::save_to`]; navigation leaves it alone, see
     /// [`UndoStep::dirties_document`](crate::core::edit::step::undo_step::UndoStep::dirties_document).
     /// It can read dirty after an undo returns to the saved state, the safe direction.
@@ -110,7 +111,7 @@ impl Default for OpenDocument {
     fn default() -> Self {
         Self {
             document: Document::default(),
-            path: None,
+            on_disk: None,
             dirty: false,
             revisions: HashMap::new(),
             content_revision: 0,
@@ -134,7 +135,7 @@ impl OpenDocument {
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+        self.on_disk.as_ref().map(|on_disk| on_disk.path.as_path())
     }
 
     pub(crate) const fn is_dirty(&self) -> bool {
@@ -356,12 +357,13 @@ impl OpenDocument {
             mut document,
             manifest,
             refused,
+            stamp,
         } = document::load(&path)?;
         let mut report = document.reconcile(library, &manifest);
         report.refused_entries = refused;
         let open = Self {
             document,
-            path: Some(path),
+            on_disk: Some(OnDisk { path, stamp }),
             dirty: !report.repairs.is_empty(),
             ..Self::default()
         };
@@ -386,7 +388,7 @@ impl OpenDocument {
             // Made absolute up front: a relative argument is against the shell's working
             // directory, which the file dialogs' anchor and the worker's disk cache outlive. One
             // that cannot be made absolute does not load, as memory holds every path absolute.
-            (Some(argument), _) => match path::absolute(&argument) {
+            (Some(argument), _) => match document::absolute_path(&argument) {
                 Ok(path) => (path, false),
                 Err(error) => {
                     status.error(
@@ -446,18 +448,50 @@ impl OpenDocument {
     }
 
     /// Write the document to `path` in the format its extension names, with `library`'s
-    /// manifest, and adopt it. Clears [`dirty`](Self::dirty) only on success.
+    /// manifest, and adopt it. Clears [`dirty`](Self::dirty) only on success; a file that changed
+    /// since this document last read or wrote it is written over as `overwrite` says.
     pub(crate) fn save_to(
         &mut self,
         library: &Library,
         path: &Path,
         paths: SavedPaths,
-    ) -> Result<(), DocumentSaveError> {
-        document::save(&self.document, library, path, paths)?;
-        self.path = Some(path.to_path_buf());
+        overwrite: Overwrite,
+    ) -> Result<SaveReport, DocumentSaveError> {
+        let replace = match (overwrite, &self.on_disk) {
+            (
+                Overwrite::IfUnchanged,
+                Some(OnDisk {
+                    path: opened,
+                    stamp: Some(stamp),
+                }),
+            ) if opened == path => Replace::Unchanged(*stamp),
+            _ => Replace::Any,
+        };
+        let report = document::save(&self.document, library, path, paths, replace)?;
+        self.on_disk = Some(OnDisk {
+            path: path.to_path_buf(),
+            stamp: report.stamp,
+        });
         self.dirty = false;
-        Ok(())
+        Ok(report)
     }
+}
+
+/// The file of an open document: where it is, and the version this session read or wrote last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OnDisk {
+    path: PathBuf,
+    /// `None` where the system states no time, and a save then asks nothing.
+    stamp: Option<FileStamp>,
+}
+
+/// What a save does with a file that changed since this document last read or wrote it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Overwrite {
+    /// Refuse with [`DocumentSaveError::ChangedOnDisk`].
+    IfUnchanged,
+    /// Write over it: the person was asked.
+    Always,
 }
 
 /// A document a load opened, and what the load changed. The caller reports the changes after any
@@ -501,6 +535,8 @@ pub(crate) mod internals {
     use std::path::PathBuf;
 
     use crate::core::document::Document;
+    #[cfg(test)]
+    use crate::core::open_document::OnDisk;
     use crate::core::open_document::OpenDocument;
 
     impl OpenDocument {
@@ -523,7 +559,7 @@ pub(crate) mod internals {
 
         #[cfg(test)]
         pub(crate) fn set_path(&mut self, path: PathBuf) {
-            self.path = Some(path);
+            self.on_disk = Some(OnDisk { path, stamp: None });
         }
     }
 }

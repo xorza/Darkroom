@@ -13,7 +13,7 @@
 //!   followed or locked compound reads, which takes no edit.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::slice;
 
@@ -24,9 +24,10 @@ use scenarium::{
 use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::io::document::resources::{
-    MAX_RESOURCE_BYTES, RESOURCES, is_file_name, unpacked_entry,
-};
+use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
+use crate::core::io::document::resources::hashed_copy::CopyError;
+use crate::core::io::document::resources::resource_name::ResourceName;
+use crate::core::io::document::resources::staged::Staged;
 
 /// One input whose constant Pack Resources points at the copies, and what it holds then.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,8 +55,8 @@ pub(crate) enum PackError {
 }
 
 /// Copy each file `document`'s inputs read into `root`, its resources folder, under
-/// `<digest>/<file name>`, and the inputs whose constants then name the copies. A file already in
-/// a resources folder, or one that is not there to read, is left as it is.
+/// `<digest>/<file name>`, and the inputs whose constants then name the copies. A file already there,
+/// or one that is not there to read, is left as it is.
 pub(crate) fn pack(
     document: &Document,
     library: &Library,
@@ -65,11 +66,12 @@ pub(crate) fn pack(
     let mut copies: BTreeMap<String, String> = BTreeMap::new();
     for (_, _, value) in &reading {
         for path in value.as_fs_paths().into_iter().flatten() {
-            if copies.contains_key(path) || !packs(Path::new(path)) {
+            if copies.contains_key(path) || !packs(Path::new(path), root) {
                 continue;
             }
-            let copy = copy_in(Path::new(path), root)?;
-            copies.insert(path.clone(), copy);
+            if let Some(copy) = copy_in(Path::new(path), root)? {
+                copies.insert(path.clone(), copy);
+            }
         }
     }
     let mut packed = Vec::new();
@@ -141,67 +143,49 @@ fn reads_files(scope: Scope<'_>, graph: &Graph, port: InputPort) -> bool {
     )
 }
 
-/// Whether the file at `path` is one a pack copies: a regular file not in a resources folder
-/// already, within the size an unpack takes.
-fn packs(path: &Path) -> bool {
-    unpacked_entry(path).is_none()
+/// Whether the file at `path` is one a pack copies into `root`: a regular file not there already,
+/// within the size an unpack takes. One in another document's resources folder is copied, as that
+/// document's folder is a person's to delete.
+fn packs(path: &Path, root: &Path) -> bool {
+    let packed = ResourceName::of_unpacked(path).is_some_and(|name| name.unpacked_in(root) == path);
+    !packed
         && fs::metadata(path)
             .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_RESOURCE_BYTES)
 }
 
-/// Copy the file at `source` into `root` under `<digest>/<file name>`, read once: streamed into a
-/// temporary file while hashed, then renamed to the name its digest gives, or dropped where that
-/// copy is there. The copy is read-only, as an unpacked file is. Its path.
-fn copy_in(source: &Path, root: &Path) -> Result<String, PackError> {
+/// Copy the file at `source` into `root` under `<digest>/<file name>`; the copy's path, or `None`
+/// for one that grew past [`MAX_RESOURCE_BYTES`] since it was measured, left where it is.
+fn copy_in(source: &Path, root: &Path) -> Result<Option<String>, PackError> {
     let read = |error| PackError::Read {
         path: source.to_path_buf(),
         source: error,
     };
-    let write = |path: &Path| {
-        let path = path.to_path_buf();
-        move |error| PackError::Write {
-            path,
-            source: error,
-        }
+    let write = |error| PackError::Write {
+        path: root.to_path_buf(),
+        source: error,
     };
-    let file_name = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| is_file_name(name))
-        .unwrap_or(RESOURCES);
-    fs::create_dir_all(root).map_err(write(root))?;
-    let staging = root.join(format!(".{file_name}.packing"));
-    let mut input = fs::open(source).map_err(read)?;
-    let mut output = fs::create(&staging).map_err(write(&staging))?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0u8; 1 << 16];
-    loop {
-        let len = input.read(&mut buffer).map_err(read)?;
-        if len == 0 {
-            break;
-        }
-        hasher.update(&buffer[..len]);
-        output.write_all(&buffer[..len]).map_err(write(&staging))?;
+    let input = fs::open(source).map_err(read)?;
+    let staged =
+        Staged::read(&mut input.take(MAX_RESOURCE_BYTES + 1), root).map_err(
+            |error| match error {
+                CopyError::Read(source) => read(source),
+                CopyError::Write(source) => write(source),
+            },
+        )?;
+    if staged.copy.len > MAX_RESOURCE_BYTES {
+        return Ok(None);
     }
-    output.sync_all().map_err(write(&staging))?;
-    drop(output);
-    let folder = root.join(hasher.finalize().to_hex().as_str());
-    let target = folder.join(file_name);
-    if fs::is_file(&target) {
-        fs::remove_file(&staging).map_err(write(&staging))?;
-    } else {
-        fs::create_dir_all(&folder).map_err(write(&folder))?;
-        fs::rename(&staging, &target).map_err(write(&target))?;
-        let mut permissions = fs::metadata(&target).map_err(write(&target))?.permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&target, permissions).map_err(write(&target))?;
-    }
+    let name = ResourceName::new(&staged.copy.digest, source);
+    let target = staged.commit(root, &name).map_err(write)?;
     target
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| PackError::Write {
-            path: target.clone(),
-            source: io::Error::new(io::ErrorKind::InvalidData, "the path is not UTF-8"),
+        .into_os_string()
+        .into_string()
+        .map(Some)
+        .map_err(|_| {
+            write(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the path is not UTF-8",
+            ))
         })
 }
 

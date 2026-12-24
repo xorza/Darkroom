@@ -74,7 +74,14 @@ fn document_round_trips_in_either_format() {
     let plain = dir.join("plain.darkroom");
     let zipped = dir.join("zipped.darkroomz");
     for path in [&plain, &zipped] {
-        save(&document, &library, path, SavedPaths::Relative).expect("save document");
+        save(
+            &document,
+            &library,
+            path,
+            SavedPaths::Relative,
+            Replace::Any,
+        )
+        .expect("save document");
         assert_eq!(load(path).expect("load document").document, document);
     }
     let misnamed = dir.join("misnamed.darkroom");
@@ -120,7 +127,7 @@ fn document_extension_is_required_case_insensitively() {
     let dir = TempDir::new("darkroom-document-extension");
     let wrong = dir.join("wrong.json");
     assert!(matches!(
-        save(&document, &Library::default(), &wrong, SavedPaths::Relative).unwrap_err(),
+        save(&document, &Library::default(), &wrong, SavedPaths::Relative, Replace::Any).unwrap_err(),
         DocumentSaveError::InvalidExtension { path } if path == wrong
     ));
     assert!(
@@ -137,6 +144,7 @@ fn document_extension_is_required_case_insensitively() {
         &Library::default(),
         &uppercase,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .expect("uppercase extension is valid");
     assert_eq!(load(&uppercase).unwrap().document, document);
@@ -146,6 +154,7 @@ fn document_extension_is_required_case_insensitively() {
         &Library::default(),
         &uppercase_zipped,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     assert!(
@@ -383,7 +392,14 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let saved = first.join("scene.darkroom");
-    save(&document, &library, &saved, SavedPaths::Relative).unwrap();
+    save(
+        &document,
+        &library,
+        &saved,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     assert_eq!(
         stored(&saved, nodes),
         [
@@ -422,11 +438,25 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let absolute = first.join("absolute.darkroom");
-    save(&document, &library, &absolute, SavedPaths::Absolute).unwrap();
+    save(
+        &document,
+        &library,
+        &absolute,
+        SavedPaths::Absolute,
+        Replace::Any,
+    )
+    .unwrap();
     assert_eq!(stored(&absolute, nodes), paths_of(&document, nodes));
 
     let below = first.join("below").join("scene.darkroom");
-    save(&document, &library, &below, SavedPaths::Relative).unwrap();
+    save(
+        &document,
+        &library,
+        &below,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     assert_eq!(
         stored(&below, nodes),
         paths_of(&document, nodes),
@@ -456,14 +486,28 @@ fn paths_of_another_system_stay_as_they_are() {
     ];
 
     let first = dir.join("first.darkroom");
-    save(&document, &library, &first, SavedPaths::Relative).unwrap();
+    save(
+        &document,
+        &library,
+        &first,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     assert_eq!(stored(&first, nodes), want);
 
     let loaded = load(&first).unwrap().document;
     assert_eq!(paths_of(&loaded, nodes), want);
 
     let second = dir.join("second.darkroom");
-    save(&loaded, &library, &second, SavedPaths::Relative).unwrap();
+    save(
+        &loaded,
+        &library,
+        &second,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     assert_eq!(stored(&second, nodes), want);
 }
 

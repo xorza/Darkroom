@@ -16,23 +16,25 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::core::edit::replace_plan::ReplacePlan;
-use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
+use crate::core::io::document::error::DocumentSaveError;
 use crate::core::io::document::resources;
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::{self, Replace};
 use crate::core::io::export;
 use crate::core::io::preferences::preferences_store::{
     OpenFailure, OpenedPreferences, PreferencesStore, Saved,
 };
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
-use crate::core::open_document::{Launched, Loaded, OpenDocument};
+use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library;
 use crate::core::shared_library::scanner::LibraryScanner;
 use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
+use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};
 use crate::gui::app::discard_dialog::{
     DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
 };
@@ -58,6 +60,7 @@ use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::themes::Themes;
 
 mod confirm_dialog;
+mod conflict_dialog;
 mod discard_dialog;
 mod document_dialog;
 pub(crate) mod error;
@@ -439,17 +442,37 @@ impl App {
                     .and_then(|p| p.file_name())
                     .and_then(|s| s.to_str());
                 match prompt.record(ui, theme, file_name) {
-                    None => self.session.dialog = Some(DocumentDialog::Discard(prompt)),
+                    None => {
+                        self.session.dialog = Some(DocumentDialog::Discard(prompt));
+                        return;
+                    }
                     Some(outcome) => self.apply_discard_outcome(prompt.transition, outcome),
                 }
             }
+            DocumentDialog::Conflict(prompt) => match prompt.record(ui, theme) {
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Conflict(prompt));
+                    return;
+                }
+                Some(ConflictChoice::Cancel) => {}
+                Some(ConflictChoice::Overwrite) => {
+                    self.save_document(prompt.path(), Overwrite::Always);
+                }
+                Some(ConflictChoice::SaveAs) => self.save_document_as(),
+            },
             DocumentDialog::Export(mut export) => match export.record(ui, theme) {
-                None => self.session.dialog = Some(DocumentDialog::Export(export)),
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Export(export));
+                    return;
+                }
                 Some(ExportChoice::Cancel) => {}
                 Some(ExportChoice::Export) => self.export(&export),
             },
             DocumentDialog::Replace(replace) => match replace.record(ui, theme) {
-                None => self.session.dialog = Some(DocumentDialog::Replace(replace)),
+                None => {
+                    self.session.dialog = Some(DocumentDialog::Replace(replace));
+                    return;
+                }
                 Some(ReplaceChoice::Cancel) => {}
                 Some(ReplaceChoice::Replace) => {
                     let plan = replace.into_plan();
@@ -461,6 +484,10 @@ impl App {
                     );
                 }
             },
+        }
+        // The answer raised another, as a save that found the file changed: it shows next frame.
+        if self.session.dialog.is_some() {
+            ui.request_repaint();
         }
     }
 
@@ -484,7 +511,12 @@ impl App {
             &bundled,
         );
         match document::save_bundling(&document, library, &path, &bundled) {
-            Ok(()) => self.status.succeeded(StatusFamily::Document),
+            Ok(report) => {
+                self.status.succeeded(StatusFamily::Document);
+                if let Some(line) = report.missing_line("exported") {
+                    self.status.warn(StatusFamily::Document, line);
+                }
+            }
             Err(error) => self
                 .status
                 .error(StatusFamily::Document, ErrorChain::new(&error).to_string()),
@@ -584,10 +616,11 @@ impl App {
         true
     }
 
-    /// Cmd+S: overwrite the current file in the format its extension names, else Save As.
+    /// Cmd+S: overwrite the current file in the format its extension names, else Save As. One that
+    /// changed since it was opened is asked about first.
     fn save_cur(&mut self) {
         match self.session.open.path().map(Path::to_path_buf) {
-            Some(path) => self.save_document(&path),
+            Some(path) => self.save_document(&path, Overwrite::IfUnchanged),
             None => self.save_document_as(),
         }
     }
@@ -600,7 +633,7 @@ impl App {
             .and_then(DocumentFormat::of_path)
             .unwrap_or(DocumentFormat::Ron);
         if let Some(path) = self.dialogs.save_path(SavedFile::project(format), cur) {
-            self.save_document(&path);
+            self.save_document(&path, Overwrite::Always);
         }
     }
 
@@ -640,16 +673,23 @@ impl App {
 
     /// Write the document to `path` and adopt it as the save target. Save As moves the document, so
     /// the worker's disk cache repoints to the new location's store; the old one stays.
-    fn save_document(&mut self, path: &Path) {
+    fn save_document(&mut self, path: &Path, overwrite: Overwrite) {
         match self.session.open.save_to(
             self.runtime.library.cur(),
             path,
             self.preferences.saved_paths(),
+            overwrite,
         ) {
-            Ok(()) => {
+            Ok(report) => {
                 self.runtime.set_document_cache(self.session.open.path());
                 self.remember_document_path();
                 self.status.succeeded(StatusFamily::Document);
+                if let Some(line) = report.missing_line("saved") {
+                    self.status.warn(StatusFamily::Document, line);
+                }
+            }
+            Err(DocumentSaveError::ChangedOnDisk { path }) => {
+                self.session.dialog = Some(DocumentDialog::Conflict(ConflictPrompt::new(path)));
             }
             Err(err) => self.status.error(
                 StatusFamily::Document,
@@ -725,9 +765,12 @@ impl App {
             compound,
             funcs,
         );
-        match document::save(&file, funcs, &path, SavedPaths::Relative) {
-            Ok(()) => {
+        match document::save(&file, funcs, &path, SavedPaths::Relative, Replace::Any) {
+            Ok(report) => {
                 self.status.succeeded(StatusFamily::Library);
+                if let Some(line) = report.missing_line("published") {
+                    self.status.warn(StatusFamily::Library, line);
+                }
                 self.requests.push_compound(CompoundIntent::Synced {
                     id: compound,
                     digest,
@@ -829,28 +872,16 @@ impl App {
         }
     }
 
-    /// Name each library file the last scan could not load: logged, and counted on the status
-    /// bar, which a scan that loads them all clears.
+    /// Name each library file the last scan could not load, and each bundled file it could not
+    /// unpack: logged, and counted on the status bar, which a scan with none clears.
     fn report_library_scan(&mut self) {
-        let failures = self.library_scan.library().failures();
-        for failure in failures {
-            tracing::warn!(
-                target: "darkroom::library",
-                path = %failure.path.display(),
-                error = %ErrorChain::new(&failure.error),
-                "a library file did not load"
-            );
+        let problems = self.library_scan.library().problems();
+        for problem in problems {
+            tracing::warn!(target: "darkroom::library", "{}", ErrorChain::new(problem));
         }
-        match failures {
-            [] => self.status.succeeded(StatusFamily::Library),
-            [only] => self.status.warn(
-                StatusFamily::Library,
-                format!("the library file {} did not load", only.path.display()),
-            ),
-            many => self.status.warn(
-                StatusFamily::Library,
-                format!("{} library files did not load", many.len()),
-            ),
+        match shared_library::problems_line(problems) {
+            None => self.status.succeeded(StatusFamily::Library),
+            Some(line) => self.status.warn(StatusFamily::Library, line),
         }
     }
 

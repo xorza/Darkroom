@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use common::TempDir;
+use common::{TempDir, fs};
 use glam::Vec2;
 use lens::MlModelPaths;
 
@@ -21,9 +21,10 @@ use crate::core::edit::edit_facts::{EditFacts, Touched};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::io::document;
-use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::document::Replace;
+use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{Launched, Loaded, OpenDocument};
+use crate::core::open_document::{Launched, Loaded, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
 use scenarium::{
@@ -51,7 +52,7 @@ fn load_returns_the_document_error() {
 #[test]
 fn a_new_document_opens_on_the_workspace() {
     let open = OpenDocument::default();
-    assert!(open.path.is_none());
+    assert!(open.path().is_none());
     assert_eq!(open.document.layout.all_tabs().count(), 1);
 
     let open = OpenDocument::new_document();
@@ -81,6 +82,7 @@ fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
         &Library::default(),
         &path,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     let mut status = StatusLog::default();
@@ -89,7 +91,7 @@ fn preferred_document_reopens_and_a_failed_load_forgets_the_path() {
             open,
             forgot_remembered,
         } = OpenDocument::open_at_launch(None, remembered, status, &Library::default());
-        (open.path, forgot_remembered)
+        (open.path().map(Path::to_path_buf), forgot_remembered)
     };
 
     assert_eq!(
@@ -120,6 +122,7 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
         &Library::default(),
         &named,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     // An unloadable remembered file: a named document wins over it untried.
@@ -143,10 +146,7 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
         &mut status,
         &Library::default(),
     );
-    assert_eq!(
-        open.path.as_deref().map(Path::as_os_str),
-        Some(named.as_os_str())
-    );
+    assert_eq!(open.path().map(Path::as_os_str), Some(named.as_os_str()));
     assert!(!forgot_remembered);
     assert_eq!(status.lines().count(), 0);
 
@@ -160,7 +160,7 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
         &mut status,
         &Library::default(),
     );
-    assert!(open.path.is_none());
+    assert!(open.path().is_none());
     assert!(!forgot_remembered, "the remembered one is not what failed");
     // The tail is the OS's own wording for a missing file, so only the part we compose is pinned.
     let lines = status.lines().collect::<Vec<_>>();
@@ -179,7 +179,7 @@ fn a_command_line_document_outranks_the_remembered_one_and_leaves_it_alone() {
         &mut status,
         &Library::default(),
     );
-    assert!(open.path.is_none() && !forgot_remembered);
+    assert!(open.path().is_none() && !forgot_remembered);
     let lines = status.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
@@ -211,6 +211,7 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
         &chain.library(),
         &path,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
 
@@ -303,6 +304,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
         &chain.library(),
         &first,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
 
@@ -359,7 +361,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
         .set_input_binding(into_dst, Binding::wire(src_id, PortId::new(1)));
     loaded
         .open
-        .save_to(&lacking, &ghosted, SavedPaths::Relative)
+        .save_to(&lacking, &ghosted, SavedPaths::Relative, Overwrite::Always)
         .unwrap();
     let again = OpenDocument::load(ghosted.clone(), &lacking).unwrap();
     assert!(
@@ -723,6 +725,7 @@ fn wiring_the_library_refuses_is_removed_at_load() {
             &library,
             &path,
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
         OpenDocument::load(path.clone(), &library).unwrap()
@@ -832,6 +835,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
             &library,
             &path,
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
         OpenDocument::load(path.clone(), &library).unwrap()
@@ -904,7 +908,14 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
             Binding::Const(ConstValue::FsPath(value.to_string())),
         );
     }
-    document::save(&document, library.cur(), &path, SavedPaths::Relative).unwrap();
+    document::save(
+        &document,
+        library.cur(),
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
 
     let loaded = OpenDocument::load(path, library.cur()).unwrap();
 
@@ -960,6 +971,7 @@ fn a_loop_between_two_compounds_opens_with_one_recursive_ghost_node_every_time()
         &Library::default(),
         &path,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
 
@@ -1018,7 +1030,14 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         InputPort::new(instance, choice),
         Binding::Const(ConstValue::Enum("Bicubic".to_string())),
     );
-    document::save(&document, &Library::default(), &path, SavedPaths::Relative).unwrap();
+    document::save(
+        &document,
+        &Library::default(),
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
 
     let loaded = OpenDocument::load(path.clone(), &Library::default()).unwrap();
     let named = |data_type, port| UnknownType {
@@ -1046,7 +1065,14 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         .insert(ghost, NodePlacement::default());
     let mut holding = Library::default();
     holding.add(gone);
-    document::save(&document, &holding, &path, SavedPaths::Relative).unwrap();
+    document::save(
+        &document,
+        &holding,
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
     let loaded = OpenDocument::load(path, &Library::default()).unwrap();
     assert_eq!(
         loaded.report.repairs,
@@ -1066,4 +1092,103 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
         )
     );
     assert!(loaded.open.dirty);
+}
+
+/// A save over the file as this document left it meets no conflict, twice in a row and once it is
+/// deleted; one over another program's version writes nothing unless told to.
+#[test]
+fn a_save_asks_before_it_writes_over_another_version() {
+    let dir = TempDir::new("darkroom-save-conflict");
+    let path = dir.join("a.darkroom");
+    let library = Library::default();
+    OpenDocument::new_document()
+        .save_to(&library, &path, SavedPaths::Relative, Overwrite::Always)
+        .unwrap();
+    let mut open = OpenDocument::load(path.clone(), &library).unwrap().open;
+    let save = |open: &mut OpenDocument, overwrite| {
+        open.set_dirty(true);
+        open.save_to(&library, &path, SavedPaths::Relative, overwrite)
+    };
+    save(&mut open, Overwrite::IfUnchanged).unwrap();
+    save(&mut open, Overwrite::IfUnchanged).unwrap();
+    let ours = fs::read(&path).unwrap();
+
+    fs::write(&path, b"theirs").unwrap();
+    let error = save(&mut open, Overwrite::IfUnchanged).unwrap_err();
+    assert!(
+        matches!(&error, DocumentSaveError::ChangedOnDisk { path: named } if *named == path),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"theirs");
+    assert!(open.is_dirty());
+
+    save(&mut open, Overwrite::Always).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), ours);
+    assert!(!open.is_dirty());
+
+    fs::remove_file(&path).unwrap();
+    save(&mut open, Overwrite::IfUnchanged).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), ours);
+}
+
+/// A launch through `..` opens the file under its folder's own name, so a file picked in that
+/// folder is saved relative to it; through a folder that is not there it opens nothing.
+#[test]
+fn a_launch_through_a_parent_folder_names_the_folder_itself() {
+    let dir = TempDir::new("darkroom-launch-parent");
+    let path = dir.join("a.darkroom");
+    let library = Library::default();
+    OpenDocument::new_document()
+        .save_to(&library, &path, SavedPaths::Relative, Overwrite::Always)
+        .unwrap();
+    let argument = dir.join("sub").join("..").join("a.darkroom");
+    let launch = || {
+        let mut status = StatusLog::default();
+        let launched =
+            OpenDocument::open_at_launch(Some(argument.clone()), None, &mut status, &library);
+        let failed = status
+            .cur()
+            .is_some_and(|message| message.line.starts_with("load failed: "));
+        assert_eq!(failed, launched.open.path().is_none());
+        launched.open.path().map(Path::to_path_buf)
+    };
+    let climbs = |path: &Path| path.components().any(|part| part == Component::ParentDir);
+    // Windows folds `..` as text, and then the folder that is not there is no matter.
+    assert!(!launch().is_some_and(|path| climbs(&path)));
+
+    fs::create_dir(dir.join("sub")).unwrap();
+    let opened = launch().expect("the document opened");
+    assert!(!climbs(&opened), "{}", opened.display());
+    let base = opened.parent().unwrap();
+    assert_eq!(
+        fs::canonicalize(base).unwrap(),
+        fs::canonicalize(dir.path()).unwrap()
+    );
+
+    let picked = base.join("x.fits").to_str().unwrap().to_owned();
+    let mut fixture = DocumentFixture::sample();
+    let input = fixture
+        .document
+        .graphs
+        .main()
+        .wiring()
+        .bindings()
+        .next()
+        .unwrap()
+        .0;
+    fixture
+        .document
+        .graphs
+        .main_mut()
+        .set_input_binding(input, Binding::Const(ConstValue::FsPath(picked)));
+    OpenDocument::over(fixture.document)
+        .save_to(
+            &fixture.library,
+            &opened,
+            SavedPaths::Relative,
+            Overwrite::Always,
+        )
+        .unwrap();
+    let text = fs::read_to_string(&opened).unwrap();
+    assert!(text.contains("\"x.fits\""), "{text}");
 }

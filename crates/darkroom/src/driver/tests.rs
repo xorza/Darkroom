@@ -15,6 +15,7 @@ use lens::{DisplayStretch, MlModelPaths};
 
 use crate::core::document::pane_kind::PaneKind;
 use crate::core::io::document as io_document;
+use crate::core::io::document::Replace;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
@@ -915,6 +916,7 @@ fn a_save_writes_the_format_its_extension_names() {
         RuntimeLibrary::new(&MlModelPaths::default()).cur(),
         &path,
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     driver.open(&path, OpenMode::InPlace).unwrap();

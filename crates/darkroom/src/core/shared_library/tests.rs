@@ -1,7 +1,8 @@
 use common::{TempDir, fs};
 use scenarium::{
-    Binding, Compound, CompoundDigest, CompoundId, ConstValue, DataType, GhostBinding, GhostSource,
-    GraphSet, InputDecl, InputPort, Interface, Library, Node, Numbered, PortId, Ports, SavedPort,
+    Binding, Compound, CompoundDigest, CompoundId, ConstValue, DataType, FileKindId, FileMode,
+    FuncId, GhostBinding, GhostSource, GraphSet, InputDecl, InputPort, Interface, Library, Node,
+    Numbered, PortId, Ports, SavedPort, internals,
 };
 
 use crate::core::document::Document;
@@ -10,9 +11,11 @@ use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::io::document;
+use crate::core::io::document::Replace;
+use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::OpenDocument;
-use crate::core::shared_library::{SyncState, published, scan};
+use crate::core::shared_library::{ScanProblem, SyncState, problems_line, published, scan};
 
 /// A document sharing `compound` under `id`, or holding it unshared.
 fn library_file(id: CompoundId, compound: Compound, shared: bool) -> Document {
@@ -47,6 +50,7 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
             &Library::default(),
             &dir.join(name),
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
     }
@@ -79,20 +83,14 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
         library.entry(id).is_none(),
         "two digests under one id name no one entry"
     );
-    let failures: Vec<_> = library
-        .failures()
-        .iter()
-        .map(|failure| {
-            failure
-                .path
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    assert_eq!(failures, ["broken.darkroom"]);
+    assert!(
+        matches!(
+            library.problems(),
+            [ScanProblem::File { path, .. }] if *path == dir.join("broken.darkroom")
+        ),
+        "{:?}",
+        library.problems()
+    );
     let carried = library.carried(&library.entries()[0]);
     assert_eq!(carried.len(), 1);
     assert_eq!(
@@ -165,6 +163,7 @@ fn an_update_takes_the_librarys_definition_and_a_publish_gives_ours() {
         &Library::default(),
         &dir.join("lib.darkroom"),
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     let shared = scan(dir.path());
@@ -275,6 +274,7 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
         &their_library,
         &dir.join("lib.darkroom"),
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     let shared = scan(dir.path());
@@ -374,6 +374,7 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
         &Library::default(),
         &dir.join("lib.darkroom"),
         SavedPaths::Relative,
+        Replace::Any,
     )
     .unwrap();
     let shared = scan(dir.path());
@@ -460,5 +461,75 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     assert!(
         placed.compounds.iter().all(|new| new.side.locked),
         "the author's lock travels with the copy"
+    );
+}
+
+/// A library archive that lacks a file it names still lists its compound, and the scan keeps the
+/// refusal, which the status line counts apart from the files that did not load.
+#[test]
+fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
+    let dir = TempDir::new("darkroom-library-refusal");
+    let id = CompoundId::from_u128(1);
+    let mut compound = Compound::new("Denoise", Interface::default());
+    let reader = internals::stub_func(FuncId::unique(), "reader")
+        .input(
+            1,
+            InputDecl::optional(
+                "file",
+                DataType::File {
+                    kind: FileKindId::from_u128(1),
+                    mode: FileMode::Open,
+                },
+            ),
+        )
+        .build();
+    let node = compound.graph.add(Node::from(&reader));
+    let path = dir.join("a.darkroomz");
+    let gone = dir
+        .join("a.darkroomz-resources")
+        .join("0".repeat(64))
+        .join("a.fits");
+    compound.graph.set_input_binding(
+        InputPort::new(node, PortId::new(1)),
+        Binding::Const(ConstValue::FsPath(gone.to_str().unwrap().to_owned())),
+    );
+    let mut library = Library::default();
+    library.add(reader);
+    document::save(
+        &library_file(id, compound, true),
+        &library,
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
+
+    let scanned = scan(dir.path());
+    assert_eq!(scanned.entries().len(), 1);
+    let [
+        ScanProblem::Resource {
+            path: named,
+            refused,
+        },
+    ] = scanned.problems()
+    else {
+        panic!("{:?}", scanned.problems());
+    };
+    assert_eq!(*named, path);
+    assert!(matches!(refused, RefusedEntry::Missing { .. }));
+    assert_eq!(
+        problems_line(scanned.problems()).as_deref(),
+        Some("1 bundled file(s) of the library were not unpacked")
+    );
+    assert_eq!(problems_line(&[]), None);
+
+    fs::write(dir.join("broken.darkroom"), b"no document").unwrap();
+    let broken = dir.join("broken.darkroom");
+    assert_eq!(
+        problems_line(scan(dir.path()).problems()),
+        Some(format!(
+            "the library file {} did not load; 1 bundled file(s) of the library were not unpacked",
+            broken.display()
+        ))
     );
 }

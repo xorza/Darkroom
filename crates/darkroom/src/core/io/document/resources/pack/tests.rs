@@ -102,4 +102,23 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
         [],
         "a packed document packs nothing more"
     );
+
+    // Another document's resources folder is that document's to lose, so its file is copied.
+    let other = dir.path().join("other.darkroomz-resources");
+    fs::rename(&root, &other).unwrap();
+    let there = |copy: &str| copy.replace("doc.darkroom-resources", "other.darkroomz-resources");
+    moved
+        .graphs
+        .main_mut()
+        .set_input_binding(port(1), Binding::Const(ConstValue::FsPath(there(&a_copy))));
+    moved.graphs.main_mut().set_input_binding(port(2), None);
+    assert_eq!(
+        pack(&moved, &fixture.library, &root).unwrap(),
+        [PackedInput {
+            graph: GraphId::Main,
+            port: port(1),
+            value: ConstValue::FsPath(a_copy.clone()),
+        }]
+    );
+    assert_eq!(fs::read(&a_copy).unwrap(), b"aaaa");
 }

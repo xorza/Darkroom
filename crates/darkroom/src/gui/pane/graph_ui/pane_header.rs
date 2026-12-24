@@ -850,6 +850,7 @@ mod tests {
         use scenarium::Library;
 
         use crate::core::io::document;
+        use crate::core::io::document::Replace;
         use crate::core::io::document::saved_paths::SavedPaths;
         use crate::core::shared_library::scan;
         use crate::gui::app::session::internals::SessionHarness;
@@ -874,6 +875,7 @@ mod tests {
             &Library::default(),
             &dir.join("library.darkroom"),
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
 
@@ -940,6 +942,7 @@ mod tests {
             &Library::default(),
             &dir.join("library.darkroom"),
             SavedPaths::Relative,
+            Replace::Any,
         )
         .unwrap();
         // A header of its own, as a scan made here is no newer than the first.

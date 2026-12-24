@@ -110,7 +110,9 @@ a prototype timed and taken back out.
 - **Pack Resources over 100 files of 50 MiB**: 4.1 s, and 3.9 s with every copy there already, all in
   one frame. The files were in the page cache, so a cold disk takes longer.
 - **A save of a `.darkroomz` that bundles 20 FITS files of 50 MiB**, 16-bit noise that deflates to
-  59 %: 10.9 s, and 10.8 and 10.7 s for the two saves after it with nothing changed.
+  59 %: 10.9 s, and 10.8 and 10.7 s for the two saves after it with nothing changed. With the
+  entries of the replaced archive copied as they lie, and noise that deflates to 70 %: 0.41 s for
+  each of the three saves after the first.
 - **Detection and registration of the dataset's first and last X-Trans lights**
   (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,090 and 2,362
   stars, 1,447 matched pairs, and a final fit of 0.3551 px rms, 0.3454 px with the SIP correction.
