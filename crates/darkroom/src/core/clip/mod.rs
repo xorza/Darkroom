@@ -202,9 +202,7 @@ impl Clip {
         }
         plan.graph(graph, fragment.into_intents(offset));
         let mut trial = document.clone();
-        plan.clone()
-            .commit(&mut trial, library, &mut Vec::new())
-            .map_err(PasteError)?;
+        plan.clone().commit(&mut trial, library, &mut Vec::new())?;
         debug_assert!(
             trial.graphs.validate_with(library).is_ok(),
             "a paste of gate-checked edits and reconciled definitions holds the load contract: {:?}",

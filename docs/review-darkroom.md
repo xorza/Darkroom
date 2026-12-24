@@ -112,7 +112,7 @@ struct OpenFile {
 - `definition_revision` keys the pane header's standing and the palette's rows; `content_revision`
   keeps one reader, the recovery.
 
-### `core/shared_library/`, `core/status_log/`, `core/io/`
+### `core/shared_library/`, `core/io/`
 
 ```rust
 // shared_library/mod.rs
@@ -129,10 +129,6 @@ pub(crate) fn is_shared_through(&self, id: CompoundId, path: &Path) -> bool;
 PublishError::HeldTwice { paths: Vec<PathBuf> }
 // shared_library/scanner.rs
 pub(crate) fn is_scanning(&self) -> bool;
-
-// status_log/mod.rs
-pub(crate) enum StatusFamily { Run, Cache, Document, Preferences, Edit, View, LibraryScan, Publish, Job }
-pub(crate) struct StatusLog { standing: Vec<StatusEntry> }      // one a family at most, the latest last
 
 // io/document/file_job.rs
 pub(crate) enum JobKind { Pack, Export, Open }                  // Open: batch 14
@@ -159,7 +155,6 @@ PreferencesSaveError::{ Locked { path: PathBuf }, Reread(#[from] PreferencesLoad
 
 - `Listing` splits what `entry`'s `None` stood for. Update, Publish and Follow are offered for `One`
   alone; `OpenFile` reads "this is the library's file", `Several` "in several versions in the library".
-- `StatusLog`: a success clears its own family alone, and what stood before shows again.
 
 ### `core/worker_outbox/`, `core/worker_bridge/`, `crates/scenarium`
 
@@ -546,21 +541,6 @@ the tests green. Batches run in order; "after" names a real dependency. An item 
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
 
-## Batch 7: the status bar
-
-Files: `core/status_log/`, `app/mod.rs`, `gui/state/run_state/`, `gui/main_window/status_bar/`.
-
-- [ ] **7.1** `status_log/mod.rs`, `app/mod.rs:870,1004`: the rescan after a refused publish clears its
-  message, so the publish seems to do nothing. `LibraryScan` and `Publish`.
-- [ ] **7.2** `status_log/mod.rs` `slot`: a failed run and its repair erase "save failed". `standing`, one a
-  family. Test: `error(Document)`, `error(Run)`, `succeeded(Run)`: the save line is back.
-- [ ] **7.3** `run_state/mod.rs:342`: a cache failure goes with the next good run. `StatusFamily::Cache`,
-  cleared by the next Clear cache or Save to disk and by a new document.
-- [ ] **7.4** `status_bar/mod.rs:78`: "2 nodes · 3 selected", as one count leaves out ghosts and the other
-  takes ties. Both count placed nodes, ghosts among them.
-- [ ] **7.5** Tests: an export, plain and bundled; a publish over a changed file; a paste whose func is
-  missing, each to its status line.
-
 ## Batch 8: the shared library
 
 Files: `core/document/sync_state.rs`, `core/shared_library/`, `core/edit/{bring_in.rs,compound_intent/}`,
@@ -845,3 +825,5 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **9.4** landed ahead of its batch, with the fix of a CI run on a slow machine: a run is over by a fence the
   worker answers, not by a count of ended runs, which a cancelled one moved too. So a wait for a run of an
   empty document ends at once; it answers that the run is over, as one was asked for, and not `NoRun`.
+- **7.1** a third family, `Follow`, holds the line of the followers a scan updated, which else took the place
+  of the scan's own problems.

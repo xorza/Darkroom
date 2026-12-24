@@ -879,7 +879,7 @@ impl App {
         let library = self.library_scan.library();
         let Some(entry) = library.entry(compound) else {
             self.status.warn(
-                StatusFamily::Library,
+                StatusFamily::Publish,
                 "the library lists no one definition under this compound".to_string(),
             );
             return;
@@ -895,9 +895,9 @@ impl App {
         );
         match outcome {
             Ok(Published { digests, report }) => {
-                self.status.succeeded(StatusFamily::Library);
+                self.status.succeeded(StatusFamily::Publish);
                 if let Some(line) = report.missing_line("published") {
-                    self.status.warn(StatusFamily::Library, line);
+                    self.status.warn(StatusFamily::Publish, line);
                 }
                 let synced = digests.into_iter().map(|(id, library)| {
                     DocumentRequest::Compound(CompoundIntent::Synced { id, library })
@@ -908,7 +908,7 @@ impl App {
             }
             Err(error) => {
                 self.status
-                    .error(StatusFamily::Library, ErrorChain::new(&error).to_string());
+                    .error(StatusFamily::Publish, ErrorChain::new(&error).to_string());
                 // The file is not the one the scan read.
                 if matches!(error, PublishError::Moved { .. } | PublishError::Load(_)) {
                     self.library_scan.rescan();
@@ -917,13 +917,22 @@ impl App {
         }
     }
 
-    /// Hand `command` to the runtime and report its outcome. A command that compiles supersedes the
-    /// last run's failure; the ids were read frames ago, so a node may be gone, which the runtime
+    /// Hand `command` to the runtime and report its outcome. A run supersedes the last one's failure,
+    /// and a cache command the last cache command's; the ids were read frames ago, so a node may be gone, which the runtime
     /// answers as nothing to run.
     fn run(&mut self, command: RunCommand) {
         let document = self.session.open.document();
         let graphs = &document.graphs;
         let shown = |program_id| self.run_state.previews().holds(program_id);
+        let family = match command {
+            RunCommand::EvictCache(_) | RunCommand::FlushCache(_) => StatusFamily::Cache,
+            RunCommand::Once
+            | RunCommand::Previews
+            | RunCommand::Node(_)
+            | RunCommand::StartEvents
+            | RunCommand::Cancel
+            | RunCommand::StopEvents => StatusFamily::Run,
+        };
         let outcome = match command {
             RunCommand::Once => {
                 self.runtime.run_once(document, shown);
@@ -955,10 +964,10 @@ impl App {
             }
         };
         match outcome {
-            Ok(()) => self.status.succeeded(StatusFamily::Run),
+            Ok(()) => self.status.succeeded(family),
             Err(error) => self
                 .status
-                .error(StatusFamily::Run, ErrorChain::new(&error).to_string()),
+                .error(family, ErrorChain::new(&error).to_string()),
         }
     }
 
@@ -1017,8 +1026,8 @@ impl App {
             tracing::warn!(target: "darkroom::library", "{}", ErrorChain::new(problem));
         }
         match shared_library::problems_line(problems) {
-            None => self.status.succeeded(StatusFamily::Library),
-            Some(line) => self.status.warn(StatusFamily::Library, line),
+            None => self.status.succeeded(StatusFamily::LibraryScan),
+            Some(line) => self.status.warn(StatusFamily::LibraryScan, line),
         }
     }
 
@@ -1034,6 +1043,7 @@ impl App {
             .into_iter()
             .map(|update| DocumentRequest::Compound(CompoundIntent::Update(Box::new(update))))
             .collect();
+        self.status.succeeded(StatusFamily::Follow);
         if updates.is_empty() {
             return;
         }
@@ -1054,7 +1064,7 @@ impl App {
             .count();
         if count > 0 {
             self.status.warn(
-                StatusFamily::Library,
+                StatusFamily::Follow,
                 format!("updated {count} followed compound(s) from the library"),
             );
         }

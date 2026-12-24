@@ -174,7 +174,8 @@ fn a_paste_brings_its_compounds_by_digest() {
 fn a_clip_naming_a_func_this_library_lacks() {
     use scenarium::{DetachReason, Unresolved};
 
-    use crate::core::edit::error::{IntentError, MalformedIntent};
+    use crate::core::clip::error::PasteError;
+    use crate::core::edit::error::MalformedIntent;
 
     let mut source = DocumentFixture::default();
     let node = source.node_at(Vec2::ZERO);
@@ -206,8 +207,8 @@ fn a_clip_naming_a_func_this_library_lacks() {
         .unwrap_err();
     assert!(
         matches!(
-            refused.0,
-            IntentError::Malformed(MalformedIntent::UnresolvedNode { .. })
+            refused,
+            PasteError::Malformed(MalformedIntent::UnresolvedNode { .. })
         ),
         "{refused:?}"
     );

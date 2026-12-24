@@ -1,12 +1,11 @@
 use super::*;
 
 #[test]
-fn error_slot_tracks_the_last_failure_and_history_keeps_both() {
+fn the_last_failure_shows_and_history_keeps_both() {
     let mut log = StatusLog::default();
 
     assert_eq!(log.cur(), None);
 
-    // A failure lands in both the slot and the history; a later failure replaces the slot.
     log.error(StatusFamily::Document, "save failed: a".into());
     log.error(StatusFamily::Run, "compile failed: b".into());
     assert_eq!(log.cur(), Some(error("compile failed: b")));
@@ -14,6 +13,17 @@ fn error_slot_tracks_the_last_failure_and_history_keeps_both() {
         log.lines().collect::<Vec<_>>(),
         ["save failed: a", "compile failed: b"]
     );
+
+    // What the later one hid still stands, and a family's next line takes the place of its last.
+    log.succeeded(StatusFamily::Run);
+    assert_eq!(log.cur(), Some(error("save failed: a")));
+    log.error(StatusFamily::Run, "compile failed: c".into());
+    log.error(StatusFamily::Document, "save failed: d".into());
+    assert_eq!(log.cur(), Some(error("save failed: d")));
+    log.succeeded(StatusFamily::Document);
+    assert_eq!(log.cur(), Some(error("compile failed: c")));
+    log.succeeded(StatusFamily::Run);
+    assert_eq!(log.cur(), None);
 }
 
 /// A success clears its own family's failure and nothing else: a finished run leaves a failed
@@ -38,7 +48,7 @@ fn a_success_clears_only_its_own_familys_failure() {
     log.succeeded(StatusFamily::Run);
     assert_eq!(log.cur(), None);
 
-    // A warning parks in the same slot, painted as a warning, and its family's success clears it.
+    // A warning parks as a failure does, painted as a warning, and its family's success clears it.
     log.warn(StatusFamily::Document, "the load made 2 repair(s)".into());
     assert_eq!(
         log.cur(),
@@ -61,7 +71,10 @@ fn a_replaced_document_takes_its_line_with_it() {
         (StatusFamily::Edit, false),
         (StatusFamily::Preferences, true),
         (StatusFamily::View, true),
-        (StatusFamily::Library, true),
+        (StatusFamily::LibraryScan, true),
+        (StatusFamily::Follow, false),
+        (StatusFamily::Publish, false),
+        (StatusFamily::Cache, false),
         (StatusFamily::Job, true),
     ] {
         let mut log = StatusLog::default();

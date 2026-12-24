@@ -448,7 +448,8 @@ fn completed_snapshot_replaces_the_previous_run() {
 }
 
 /// A failed run leaves no results to show, so an execution error clears the last run's statuses. A
-/// flush that wrote nothing fails no run, so the last completed run's statuses stand.
+/// flush that wrote nothing fails no run, so the last completed run's statuses stand, and what it
+/// says stands past the next run.
 #[test]
 fn only_a_failed_run_clears_the_last_run_statuses() {
     let node = node_id(1);
@@ -458,6 +459,10 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
 
     rs.apply_report(flush_wrote_nothing(node), &mut log);
     assert_eq!(rs.status(node), ExecStatus::Executed(1.0));
+    rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
+    assert!(log.cur().is_some(), "a good run says nothing of the cache");
+    log.succeeded(StatusFamily::Cache);
+    assert_eq!(log.cur(), None);
 
     rs.apply_report(
         WorkerReport::Error(WorkerError::Exec {

@@ -5,10 +5,11 @@ use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
 use palantir::{Harness, Key, WindowCommand};
 use scenarium::{
-    Compound, DataType, Func, GraphId, InputPort, Interface, Node, NodeId, OutputPort,
+    Compound, DataType, Func, GraphId, InputPort, Interface, Node, NodeId, OutputPort, PortId,
 };
 
 use super::*;
+use crate::core::clip::Clip;
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::graph_view::NodePlacement;
@@ -18,6 +19,8 @@ use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::recovery::internals::leave_behind;
 use crate::gui::app::confirm_dialog::part_wid;
+use crate::gui::app::export_dialog::bundle_wid;
+use crate::gui::command::Command;
 use crate::gui::dialogs::{DialogAnswer, DialogFallback};
 
 /// Write an empty document to `path`.
@@ -1405,7 +1408,8 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
 /// A compound that follows the library takes the library's definition as the scan lands, the
 /// constant its new interface has no port for kept as a ghost, which the frame ends saying; and
 /// as a document opens after the scan, as one undo entry. A follower in sync leaves its document
-/// clean. A publish then puts this document's definition in the library.
+/// clean. A publish then puts this document's definition in the library, and is refused over a file
+/// that changed since the scan.
 #[test]
 fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     use std::thread;
@@ -1534,6 +1538,29 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
             local: DefinitionDigest::of(&document.graphs, compound),
         })
     );
+    assert_eq!(line(&app), None);
+
+    // The file moved since the scan: the publish says so and has the folder read again, and what
+    // it said stands past the scan.
+    let ours = listed(&app);
+    let mut file = Document::default();
+    insert_compound(&mut file, compound, theirs);
+    file.sides.get_mut(&compound).unwrap().shared = true;
+    let shared = app.preferences.library_folder.clone().unwrap();
+    save(file, &shared.join("lib.darkroom"));
+    app.run_command(AppCommand::Publish { compound });
+    let moved = PublishError::Moved {
+        path: shared.join("lib.darkroom"),
+    };
+    assert_eq!(line(&app), Some(moved.to_string()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while listed(&app) == ours {
+        assert!(Instant::now() < deadline, "the scan lands");
+        thread::yield_now();
+        ui.ui_mut().request_repaint();
+        ui.frame_app(&mut app);
+    }
+    assert_eq!(line(&app), Some(moved.to_string()));
 }
 
 /// Unsaved work a crashed session left is asked about at the next launch, over whatever document
@@ -1673,4 +1700,98 @@ fn a_session_runs_with_no_recovery_folder() {
     frame(&mut ui, &mut app);
     app.quit();
     assert!(app.quit_flag().is_raised());
+}
+
+/// An export writes a document of the compound: plain with its path stripped, or an archive with
+/// the ticked path's file inside. One that cannot be written says why on the status line, and one
+/// that is leaves it empty.
+#[test]
+fn an_export_writes_its_file_and_says_what_stopped_it() {
+    let dir = TempDir::new("darkroom-app-export");
+    let picture = dir.join("pic.tiff");
+    fs::write(&picture, b"tiff bytes").unwrap();
+    let compound = CompoundId::from_u128(1);
+    for (ticked, name, written) in [
+        (false, "plain.darkroom", true),
+        (true, "bundled.darkroomz", true),
+        (false, "absent/plain.darkroom", false),
+    ] {
+        let mut ui = Harness::new(UVec2::new(1200, 800));
+        let mut app = App::offscreen(ui.ui_mut());
+        let library = app.runtime.library.cur();
+        let load = library.by_name("Load Image").unwrap();
+        let mut inner = Compound::new("Inner", Interface::default());
+        let node_id = inner.graph.add_func_node(load);
+        let port = InputPort::new(node_id, PortId::new(1));
+        let path = picture.to_str().unwrap().to_owned();
+        inner
+            .graph
+            .set_input_binding(port, Binding::Const(ConstValue::FsPath(path)));
+        let mut document = Document::default();
+        insert_compound(&mut document, compound, inner);
+        app.adopt_document(OpenDocument::over(document));
+
+        raise(&mut app, "export", compound);
+        for _ in 0..2 {
+            frame(&mut ui, &mut app);
+        }
+        if ticked {
+            ui.click(bundle_wid(0));
+            frame(&mut ui, &mut app);
+        }
+        let to = dir.join(name);
+        app.dialogs.queue(DialogAnswer::Path(to.clone()));
+        press(&mut ui, &mut app, "export", "export");
+        while app.jobs.status().is_some() {
+            assert!(ui.wait_for_wake(Duration::from_secs(10)));
+            frame(&mut ui, &mut app);
+        }
+        assert_eq!(app.status.cur().is_none(), written, "{name}");
+        assert_eq!(fs::is_file(&to), written, "{name}");
+        if !written {
+            continue;
+        }
+        let loaded = OpenDocument::load(to, app.runtime.library.cur()).unwrap();
+        let held = loaded
+            .open
+            .document()
+            .graphs
+            .graph(GraphId::Compound(compound));
+        let bound = held.wiring().binding(port).map(|binding| match binding {
+            Binding::Const(ConstValue::FsPath(path)) => fs::read(Path::new(path)).unwrap(),
+            other => panic!("a path was bound: {other:?}"),
+        });
+        assert_eq!(bound, ticked.then(|| b"tiff bytes".to_vec()), "{name}");
+    }
+}
+
+/// A paste of a node whose func this build lacks lands nothing and names the func.
+#[test]
+fn a_paste_of_an_unknown_func_says_so() {
+    let mut source = DocumentFixture::default();
+    let node = source.node_at(Vec2::ZERO);
+    let text = Clip::copy(
+        &source.document,
+        GraphId::Main,
+        &source.library,
+        &BTreeSet::from([ItemId::Node(node)]),
+    )
+    .expect("the selection holds a node")
+    .to_text();
+
+    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.ui_mut());
+    frame(&mut ui, &mut app);
+    ui.ui_mut().clipboard().set_text(&text);
+    ui.key(Command::Paste.chord_keys());
+    frame(&mut ui, &mut app);
+    assert!(app.session.open.document().graphs.main().is_empty());
+    let line = app.status.cur().map(|message| message.line.to_owned());
+    assert_eq!(
+        line.as_deref(),
+        Some(
+            "the clip does not fit this graph: new node does not resolve: the library holds no func \
+             under its id"
+        )
+    );
 }

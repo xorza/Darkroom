@@ -145,7 +145,7 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &
         });
 }
 
-fn bundle_wid(idx: usize) -> WidgetId {
+pub(super) fn bundle_wid(idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.export.bundle", idx))
 }
 

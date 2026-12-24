@@ -330,10 +330,16 @@ impl RunState {
                 self.clear();
             }
             WorkerReport::Error(error) => {
-                if matches!(&error, WorkerError::Exec { .. }) {
-                    self.clear();
-                }
-                status.park_error(StatusFamily::Run, ErrorChain::new(&error).to_string());
+                let family = match &error {
+                    WorkerError::Exec { .. } => {
+                        self.clear();
+                        StatusFamily::Run
+                    }
+                    WorkerError::CacheEviction { .. }
+                    | WorkerError::CachePrune { .. }
+                    | WorkerError::CacheFlush { .. } => StatusFamily::Cache,
+                };
+                status.park_error(family, ErrorChain::new(&error).to_string());
             }
             WorkerReport::Activity(activity) => self.activity = activity,
             WorkerReport::Fence(runs_over) => self.runs_over = runs_over,
