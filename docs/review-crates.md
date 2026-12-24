@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 4 batches, 38 items
+- [Part 2: Plan](#part-2-plan): 4 batches, 37 items
 
 # Part 1: Proposal
 
@@ -2050,6 +2050,7 @@ Each item whose shape differs from its target, and why.
 - **LRB-3.** `RadialField::correction` gives the cubic field's own polynomial, and the fixtures of
   another field state their terms. The tests of the fit keep holding the correction, and the warp
   with it.
+- **LRA-3, LRB-6, LTI5:** as planned, with the mosaic and the linear tests each split by the reference the run takes. The bound holds for each test on its own, 0.57 s at the most; in the whole suite some still read over 1 s, as their parallel loops queue for the one rayon pool every test shares.
 
 ## Declined
 
@@ -2063,23 +2064,6 @@ Each item left as the code was, and why.
 ## Batch 18: Registration and the warp
 
 Files: `common`: `rng.rs`; `imaginarium`: `bench`; `lumos`: `AGENTS.md`, `Cargo.toml`, `bench`, `bit_buffer2`, `calibration`, `combine/rejection`, `combine/stack_config`, `drizzle`, `frame/capture_conditions`, `frame/frame_stats`, `frame_store`, `image/cfa`, `image_ops/ml`, `internals`, `io/fits`, `io/raw`, `lib.rs`, `math`, `pipeline`, `registration`, `scratch_pool`, `scripts/fetch-test-data.sh`, `stack_product/fits`, `star_detection/bg`, `star_detection/tests`, `tests/memory_budget`.
-
-- [ ] **LRA-3, LRB-6, LTI5: Ten tests take over 1 s, because each repeats a setup or a whole pipeline run that proves nothing new.** *test, cost*
-  - **Where:** crates/lumos/src/registration/resample/frame_sampler/tests.rs:440, 592, 713; crates/lumos/src/registration/tests/image_registration.rs:167-179; crates/lumos/src/pipeline/tests/drizzled.rs:159, 218, 286; crates/lumos/src/pipeline/tests/mod.rs:919, 928, 938, 1128; crates/lumos/src/registration/tests/robustness.rs:703
-  - **Defect:** measured, seconds: `linear_lights_drizzle` 3.119, `mosaic_lights_drizzle` 2.784, `stars_of_one_color` 2.013, `calibrated_lights ... found` 1.970, `a_flagged_pixel` 1.900, `rendered_frames` 1.519, `every_pixel_follows` 1.455, `calibrated_lights ... named` 1.083; the next is 0.901. Two later runs, in `docs/PERF.md`, put two more over 1 s: `unrelated_skies_do_not_register` (1.23 and 1.29) and `ram_and_streaming_tiers_produce_identical_stacks` (1.11 and 1.14). A pipeline run costs about 0.25 to 0.4 s in the harness, so a test holds three or four. All times after the change are estimates.
-  - **Who meets it:** every `cargo gate-test`
-  - **Target:** one plan, each step keeping what its test proves:
-    1. `a_flagged_pixel_...`: `fn lanczos3_sample(image: &LinearImage, poss: &[DVec2], ringing: Ringing) -> Sampled`; the unflagged field is sampled once per field, before the loops. About 1226 phase tables become about 208, same assertions.
-    2. `every_pixel_follows_the_rules`: build the oracle's window once per position, filter and stretch, and read both the `Floored` and the `Kept` expectation from it; they differ in the last step alone. About half.
-    3. `rendered_frames_register_...`: delete the "large image" case. Two other cases cover a translation, nothing in registration depends on the frame's size, and it is 16 of the test's 21 frame areas. (A 512 x 512 frame would only make it cheaper.)
-    4. `linear_lights_drizzle_...`: two tests in place of 12 runs in one, which together reach every pair of reference, tier and source. Found (`Auto`): files on `ram`, files on `spill`, held on `kept`. Named (`Idx(1)`): held on `ram`, held on `spill`, files on `kept`. Three runs and one `drizzle_images` each.
-    5. `mosaic_lights_drizzle_...`: two tests. `Auto`: the run without a drizzle, `spill`, `kept`. `Idx(3)`: the run without a drizzle, `ram`, `spill`. Three runs and one `drizzle_cfa_images` each.
-    6. `assert_tiers_stack_as_held` takes its tiers as a table and no longer runs the spilled held case, which does not depend on `reference` and runs in both tests today. Three tests: found over `ram` and `spill`; found over `kept`, with the spilled held run and its `(parked, spilled) == (0, registered)` and `calibration == None` assertions; named over all three.
-    7. `stars_of_one_color_keep_their_flux`: keep the 30 dithers, which give the phase coverage the 1 % bound rests on; the photon noise is common to both sides and cancels. Render the starless sky 5 times and reuse the five in turn, and take a frame of 112 x 112 with 20 stars.
-    8. `unrelated_skies_do_not_register`: one test for each registrar, every seed kept. Each meets refusals by chance on its own, 27 and 30 of the 40 pairs, so each keeps the assertion that some do.
-    9. `ram_and_streaming_tiers_...`: two tests over one fixture, in place of five runs in one. Found reference: `ram`, `streaming` and `kept`. Named reference: `ram` for the reference it finds, then both one-pass runs.
-    Accept each on `cargo gate-test <name>`: one still over 1 s is split again by the same axis, never by dropping a case.
-  - **Needs:** LTI6 and LTI1 land first, as they redraw the fixtures
 
 - [ ] **LTI3, LTI4: Benches rebuild their input for every criterion sample, or build it even when the filter skips them.** *io, cost*
   - **Where:** policy crates/lumos/src/bench/mod.rs:12-13. Files: crates/lumos/src/pipeline/bench.rs:181, crates/lumos/src/calibration/bench.rs:63, crates/lumos/src/combine/stack_config/bench.rs:24, crates/lumos/src/drizzle/bench.rs:86. Frames: crates/lumos/src/pipeline/bench.rs:67, 107; crates/lumos/src/drizzle/accumulator/bench.rs:104; crates/lumos/src/registration/resample/bench.rs:35, 46, 64; crates/lumos/src/star_detection/bg/bench.rs:17, labeling/bench.rs:16, star_detector/bench.rs:17; crates/lumos/src/calibration/bench.rs:43, cosmic_ray/bench.rs:26, prepared_flat/bench.rs:19; crates/lumos/src/io/fits/decode/bench.rs:24, 33, 42; crates/lumos/src/io/raw/bench.rs:39; crates/lumos/src/frame_store/bench.rs:30, 45; crates/lumos/src/frame/frame_stats/bench.rs:23-38; crates/lumos/src/image/cfa/demosaic/bench.rs:37. Eager: crates/lumos/src/bit_buffer2/bench.rs:23, crates/lumos/src/math/wavelet/bench.rs:34, crates/lumos/src/math/lstsq/bench.rs:21

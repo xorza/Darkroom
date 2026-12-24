@@ -756,6 +756,16 @@ fn a_corrected_model_registers_from_its_own_sample() {
 /// were held against chance 13 such skies of 200 did register.
 #[test]
 fn unrelated_skies_do_not_register() {
+    assert_unrelated_skies_are_refused(RegistrationConfig::default());
+}
+
+#[test]
+fn unrelated_skies_do_not_register_in_a_wide_field() {
+    assert_unrelated_skies_are_refused(RegistrationConfig::wide_field());
+}
+
+/// `config` refuses 40 pairs of unrelated skies, some of them by chance alone.
+fn assert_unrelated_skies_are_refused(config: RegistrationConfig) {
     let sky = |seed| {
         StarScatter {
             count: 2000,
@@ -764,30 +774,21 @@ fn unrelated_skies_do_not_register() {
         }
         .stars(FWHM_NORMAL)
     };
-    let registrars = [
-        RegistrationConfig::default(),
-        RegistrationConfig::wide_field(),
-    ]
-    .map(Registrar::new);
-    let refused_by_chance: usize = par::into_iter(0..40_u64)
-        .map(|seed| {
-            registrars
-                .iter()
-                .filter(|registrar| {
-                    let error = registrar
-                        .register(&sky(seed), &sky(1000 + seed))
-                        .expect_err("two skies");
-                    match error {
-                        RegistrationError::Model(ModelFailure::ByChance { .. }) => true,
-                        RegistrationError::EveryModelFailed { failures } => failures
-                            .iter()
-                            .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
-                        _ => false,
-                    }
-                })
-                .count()
+    let registrar = Registrar::new(config);
+    let refused_by_chance = par::into_iter(0..40_u64)
+        .filter(|&seed| {
+            let error = registrar
+                .register(&sky(seed), &sky(1000 + seed))
+                .expect_err("two skies");
+            match error {
+                RegistrationError::Model(ModelFailure::ByChance { .. }) => true,
+                RegistrationError::EveryModelFailed { failures } => failures
+                    .iter()
+                    .any(|failed| matches!(failed.failure, ModelFailure::ByChance { .. })),
+                _ => false,
+            }
         })
-        .sum();
+        .count();
     assert!(refused_by_chance > 0, "no pair of skies reached the test");
 }
 
