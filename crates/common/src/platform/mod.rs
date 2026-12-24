@@ -311,6 +311,18 @@ pub(crate) mod internals {
         files::internals::take_permissions(path)
     }
 
+    /// Whether a socket was made at `path`: never on Windows.
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "const where the system has no fixture, not on Unix"
+        )
+    )]
+    pub(crate) fn make_socket(path: &Path) -> bool {
+        files::internals::make_socket(path)
+    }
+
     pub(crate) fn non_unicode_name(idx: u8) -> OsString {
         debug_assert!(idx < 128, "{idx} past the 128 names");
         files::internals::non_unicode_name(idx)

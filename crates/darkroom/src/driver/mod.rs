@@ -9,6 +9,7 @@ pub mod error;
 pub mod locator;
 mod offscreen;
 pub mod shot;
+pub mod shot_files;
 pub mod state;
 mod window_backend;
 pub mod window_link;
@@ -28,6 +29,7 @@ use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{Region, Shot};
+use crate::driver::shot_files::ShotFiles;
 use crate::driver::state::{Detail, State, UiList};
 use crate::driver::window_backend::WindowBackend;
 use crate::driver::window_link::WindowLink;
@@ -111,8 +113,7 @@ pub struct Driver {
     copies: u32,
     /// The folders of copies the editor may still read; one, unless an open got no answer.
     copied: Vec<PathBuf>,
-    /// Shots taken, which numbers the next one's file.
-    shots: u32,
+    shots: ShotFiles,
 }
 
 /// What an action changed.
@@ -152,6 +153,7 @@ impl Driver {
         let temp = env::temp_dir();
         let session =
             TempDir::create_in(&temp, "driver").map_err(|source| io_error(&temp, source))?;
+        let shots = ShotFiles::new(session.join("shots"));
         let mut driver = Self {
             backend,
             session,
@@ -160,7 +162,7 @@ impl Driver {
             runs_waited: 0,
             copies: 0,
             copied: Vec::new(),
-            shots: 0,
+            shots,
         };
         match driver.backend.settle("the launch") {
             Ok(_) | Err(DriverError::WindowHidden) => Ok(driver),
@@ -236,16 +238,24 @@ impl Driver {
         Ok(())
     }
 
-    /// Play `actions` in order, settling after each; the first that fails stops the rest. A run
-    /// any of them starts is one [`Self::wait_run`] waits for, and a dialog answer no dialog took
-    /// goes as they end.
-    pub fn act(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
+    /// Play `actions` in order, settling after each; the first that fails stops the rest, and so
+    /// does `given_up` answering, before one, that the caller no longer waits. A run any of them
+    /// starts is one [`Self::wait_run`] waits for, and a dialog answer no dialog took goes as they
+    /// end.
+    pub fn act(
+        &mut self,
+        actions: &[Action],
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<ActReport, ActFailure> {
         let failed = |ran| move |error| ActFailure { ran, error };
         self.backend.running().map_err(failed(0))?;
         let played = actions
             .iter()
             .enumerate()
             .try_fold(0, |frames, (ran, action)| {
+                if given_up() {
+                    return Err(failed(ran)(DriverError::GivenUp));
+                }
                 self.play(action)
                     .map(|played| frames + played)
                     .map_err(failed(ran))
@@ -254,13 +264,13 @@ impl Driver {
             .iter()
             .any(|action| matches!(action, Action::Answer(_)))
         {
-            self.backend
-                .with_app(|app, _| app.dialogs_mut().drop_unanswered())
+            self.backend.drop_unanswered()
         } else {
             Ok(0)
         };
         // After a failed action the drop's own failure says nothing more: a native dialog opens
-        // only once no answer is queued, and a closed window has no dialogs.
+        // only once no answer is queued, a closed window has no dialogs, and one that hangs drops
+        // them as it goes on.
         let frames = played?;
         let unused_answers = unused.map_err(failed(actions.len()))?;
         // Not `Self::state`, which takes the log lines a later `state` call is owed.
@@ -294,19 +304,13 @@ impl Driver {
     }
 
     /// A picture of `region` as a later frame paints it, scaled so that its longer side is at
-    /// most `max_side` pixels, and written to `shots/<n>-<region>.png` in the session directory.
+    /// most `max_side` pixels, and written to `shots/<n>-<region>.png` in the session directory,
+    /// which keeps the last [`SHOTS_KEPT`](shot_files::SHOTS_KEPT).
     pub fn shot(&mut self, region: &Region, max_side: NonZeroU32) -> Result<Shot, DriverError> {
-        self.backend.running()?;
-        self.shots += 1;
-        let dir = self.session.join("shots");
-        let path = dir.join(format!("{:03}-{}.png", self.shots, region.slug()));
         let capture = self.backend.shot(region, max_side);
         // Settles even when the shot fails, so the next call starts from a settled frame.
         self.backend.settle(&format!("the shot of {region:?}"))?;
-        let shot = Shot::new(capture?, path);
-        fs::create_dir_all(&dir).map_err(|source| io_error(&dir, source))?;
-        fs::write(&shot.path, &shot.png).map_err(|source| io_error(&shot.path, source))?;
-        Ok(shot)
+        capture?.save(region, &mut self.shots)
     }
 
     /// Wait until each run asked for since the last open is over and the editor settles, its previews
@@ -414,8 +418,8 @@ impl Driver {
 }
 
 /// What a project folder holds, by path relative to it: the folders to make and the files to
-/// copy with their bytes. A link to a file copies as the file it names, and a link to nothing does
-/// not: the document cannot read through it either.
+/// copy with their bytes. A link to a file copies as the file it names. A link to nothing does not
+/// copy, nor what is neither a file nor a folder, as a socket or a pipe: no document reads one.
 #[derive(Debug, Default)]
 struct ProjectFiles {
     folders: Vec<PathBuf>,
@@ -451,7 +455,7 @@ impl ProjectFiles {
                 if metadata.is_dir() {
                     found.folders.push(inner.clone());
                     pending.push(inner);
-                } else {
+                } else if metadata.is_file() {
                     found.bytes += metadata.len();
                     found.files.push(inner);
                 }
@@ -510,12 +514,19 @@ fn io_error(path: &Path, source: io::Error) -> DriverError {
 
 #[cfg(test)]
 pub(crate) mod internals {
-    use crate::driver::Driver;
+    use crate::driver::action::Action;
     use crate::driver::backend::Backend;
+    use crate::driver::error::ActFailure;
     use crate::driver::offscreen::Offscreen;
+    use crate::driver::{ActReport, Driver};
     use crate::gui::app::App;
 
     impl Driver {
+        /// [`Driver::act`] for a caller that waits to the end.
+        pub(crate) fn play_all(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
+            self.act(actions, &|| false)
+        }
+
         /// The offscreen editor, for a test that reads what no report says.
         pub(crate) fn offscreen(&mut self) -> &mut Offscreen {
             match &mut self.backend {

@@ -48,7 +48,7 @@ pub enum DriverError {
     RunTimeout { seconds: f32 },
     #[error("no run was started since the last wait; start one in a darkroom_act, as with ctrl+r")]
     NoRun,
-    #[error("the caller no longer waits for the run")]
+    #[error("the caller no longer waits for the answer")]
     GivenUp,
     #[error(
         "{found:?} is a control character no key types; type a newline or a tab, or press the key"
@@ -152,16 +152,6 @@ impl From<DrivenOpenError> for DriverError {
 }
 
 impl DriverError {
-    /// Whether a settle with a limit settled: one still busy at the limit did not, and any other
-    /// failure is [`Self::played`]'s.
-    pub(crate) fn settled(step: &str, settled: Result<u32, PlayError>) -> Result<bool, Self> {
-        match settled {
-            Ok(_) => Ok(true),
-            Err(PlayError::StillBusy { .. }) => Ok(false),
-            Err(error) => Err(Self::played(step, error)),
-        }
-    }
-
     /// What `error` of palantir's player means to the editor's driver, each case kept with the
     /// driver's own hint, and a failed settle named after `step`, what the driver played.
     pub(crate) fn played(step: &str, error: PlayError) -> Self {

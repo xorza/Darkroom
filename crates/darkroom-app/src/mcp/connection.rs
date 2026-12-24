@@ -6,14 +6,19 @@
 //! on a thread of its own that cannot be cancelled and can hang the runtime's shutdown
 //! ([`Stdin`](https://docs.rs/tokio/latest/tokio/io/struct.Stdin.html)).
 //!
-//! The one bound is [`UNANSWERED_MAX`]. The reader waits past it, so the client's pipe holds the
-//! rest and no send waits for a client that stops reading. Refused: an error past the bound, which
-//! loses a request a moment's wait would serve.
+//! What it holds is bounded by [`UNANSWERED_MAX`]. The reader waits past it, so the client's pipe
+//! holds the rest and no send waits for a client that stops reading. Refused: an error past the
+//! bound, which loses a request a moment's wait would serve.
+//!
+//! Its end is bounded by [`LAST_ANSWERS_WAIT`]: the answers made by then are written, and a client
+//! that stopped reading does not hold the process.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::io::{self, BufRead, BufReader, BufWriter, Read as _, Stdin, Stdout, Write};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use common::{CondvarExt as _, MutexExt as _, thread as threads};
 
@@ -21,7 +26,7 @@ use crate::mcp::protocol::{
     Body, Message, Protocol, ProtocolError, Refused, Request, RequestId, Response, Step,
 };
 use crate::mcp::server_end::{LeftOnDrop, ServeUntil, ServerEnd, ServerEnds};
-use crate::mcp::session_thread::{SessionThread, Tasks};
+use crate::mcp::session_thread::Tasks;
 
 /// The requests the server holds without an answer; a client waits for most answers before it
 /// asks again.
@@ -31,10 +36,16 @@ pub(crate) const UNANSWERED_MAX: usize = 16;
 /// line after it reads whole.
 const LINE_BYTES_MAX: usize = 1 << 20;
 
+/// How long the server's end waits for its last answers to be written, far over what a client that
+/// reads takes.
+pub(crate) const LAST_ANSWERS_WAIT: Duration = Duration::from_secs(1);
+
 #[derive(Debug)]
 pub(crate) struct Connection<I, O> {
     pub(crate) input: I,
     pub(crate) output: O,
+    /// [`LAST_ANSWERS_WAIT`], shorter in tests.
+    pub(crate) last_answers_wait: Duration,
 }
 
 impl Connection<BufReader<Stdin>, BufWriter<Stdout>> {
@@ -46,31 +57,34 @@ impl Connection<BufReader<Stdin>, BufWriter<Stdout>> {
         Self {
             input: BufReader::new(io::stdin()),
             output: BufWriter::new(io::stdout()),
+            last_answers_wait: LAST_ANSWERS_WAIT,
         }
     }
 }
 
 impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
-    /// Serve `session`, whose end `ends` is told of, for as long as `until` says, and say what
-    /// ended it. A call that runs as the client leaves finishes and the ones that wait are dropped;
-    /// when the session ends they get the error that says why.
+    /// Serve the session `tasks` reaches, whose end `ends` is told of, for as long as `until` says,
+    /// and say what ended it. A call that runs as the client leaves is told to stop and the ones
+    /// that wait are dropped; when the session ends they get the error that says why.
     ///
-    /// The thread that reads is left to the process: nothing interrupts a read of stdin.
-    pub(crate) fn serve(
-        self,
-        session: &SessionThread,
-        ends: ServerEnds,
-        until: ServeUntil,
-    ) -> ServerEnd {
-        let Self { input, output } = self;
+    /// The thread that reads is left to the process, as nothing interrupts a read of stdin, and so
+    /// is the one that writes past [`LAST_ANSWERS_WAIT`].
+    pub(crate) fn serve(self, tasks: &Tasks, ends: ServerEnds, until: ServeUntil) -> ServerEnd {
+        let Self {
+            input,
+            output,
+            last_answers_wait,
+        } = self;
         let ServerEnds { sender, receiver } = ends;
         // One past the answers, for the end.
         let (queue, answers) = mpsc::sync_channel(UNANSWERED_MAX + 1);
         let unanswered = Arc::new(Unanswered::new(queue));
+        // Nothing is sent: the writer's end disconnects it.
+        let (writing, written) = mpsc::sync_channel::<Infallible>(0);
         let writer = threads::spawn("mcp-writer", {
             let left = LeftOnDrop(sender.clone());
             move || {
-                let _left = left;
+                let _held = (left, writing);
                 if let Err(error) = write(&answers, output) {
                     tracing::debug!("darkroom: the MCP client stopped reading: {error}");
                 }
@@ -78,7 +92,7 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
         });
         threads::spawn("mcp-reader", {
             let unanswered = Arc::clone(&unanswered);
-            let tasks = session.tasks().clone();
+            let tasks = tasks.clone();
             let left = LeftOnDrop(sender);
             move || {
                 let _left = left;
@@ -89,17 +103,22 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Connection<I, O> {
         });
         let end = receiver
             .iter()
-            .find(|end| {
-                until == ServeUntil::SessionOrClient || matches!(end, ServerEnd::ClientLeft)
-            })
+            .find(|end| until.ends_at(end))
             .expect("the reader tells that the client left");
-        if let ServerEnd::Session(_) = end {
-            session.settle();
+        if !matches!(end, ServerEnd::ClientLeft) {
+            // The calls that wait answer why it ended; a thread that is gone holds none.
+            tasks.settle().ok();
         }
         unanswered.close();
-        writer
-            .join()
-            .expect("the writer returns its failure, and panics on none");
+        match written.recv_timeout(last_answers_wait) {
+            Ok(never) => match never {},
+            Err(RecvTimeoutError::Disconnected) => writer
+                .join()
+                .expect("the writer returns its failure, and panics on none"),
+            Err(RecvTimeoutError::Timeout) => {
+                tracing::warn!("darkroom: the MCP client reads no answer; the last ones are lost");
+            }
+        }
         end
     }
 }

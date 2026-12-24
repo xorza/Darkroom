@@ -1,4 +1,5 @@
-use palantir::ColorScheme;
+use std::cell::Cell;
+use std::num::NonZeroU32;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -6,21 +7,26 @@ use std::time::Duration;
 use std::{fmt, slice};
 
 use common::internals::alone::alone;
+use common::internals::make_socket;
 use common::{LogRing, MutexExt, TempDir, fs};
 use glam::{UVec2, Vec2};
 use palantir::Action as PalantirAction;
 use palantir::{
-    Image, LocateError, PlayError, PointerButton, Rect, ShortcutMods, SystemScale, WheelDelta,
+    ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
+    ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta,
 };
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
-    Binding, Compiler, ConstValue, CustomTypeId, CustomValue, DynamicValue, GraphId, InputPort,
-    InstancePath, NodeId, PortId, ProgramId, async_lambda,
+    Binding, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, CustomValue, DataType,
+    DynamicValue, GraphId, InputDecl, InputPort, InstancePath, Interface, NodeId, Numbered, PortId,
+    Ports, ProgramId, async_lambda,
 };
 use tracing::subscriber;
 
 use lens::DisplayStretch;
 
+use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::tab_ref::TabRef;
 use crate::core::io::document as io_document;
 use crate::core::io::document::Replace;
 use crate::core::io::document::saved_paths::SavedPaths;
@@ -31,7 +37,7 @@ use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
 use crate::driver::offscreen;
 use crate::driver::shot::{NODE_MARGIN, Region, Shot};
-use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, State};
+use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
@@ -43,7 +49,6 @@ use crate::gui::state::preview_store::{PreviewMessage, StoredContent};
 use crate::gui::state::run_state::{ExecStatus, InstanceRunState};
 use crate::gui::theme::Theme;
 use crate::internals::fixture;
-use std::num::NonZeroU32;
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 const CONVERT: &str = "Convert";
@@ -59,7 +64,7 @@ fn driver() -> Driver {
 /// starts in On Change.
 fn run_manually(driver: &mut Driver) {
     driver
-        .act(&[
+        .play_all(&[
             click(Locator::text("Graph")),
             click(Locator::text("Run on Change")),
         ])
@@ -114,6 +119,14 @@ fn click(at: Locator) -> Action {
     })
 }
 
+/// `driver` on a copy of a project of one node of each of `funcs`.
+fn opened(mut driver: Driver, funcs: &[&str]) -> Driver {
+    let dir = TempDir::new("darkroom-driver");
+    let path = fixture::project(dir.path(), funcs);
+    driver.open(&path, OpenMode::Copy).unwrap();
+    driver
+}
+
 fn drag(from: Locator, to: Locator) -> Action {
     Action::Play(Play::Drag {
         from,
@@ -130,6 +143,18 @@ fn key(chord: &str) -> Action {
 
 fn node(name: &str) -> Locator {
     Locator::app(EditorTarget::Node(name.to_string()))
+}
+
+fn header(name: &str) -> Locator {
+    Locator::app(EditorTarget::NodeHeader(name.to_string()))
+}
+
+fn port(node: &str, side: Side, port: &str) -> Locator {
+    Locator::app(EditorTarget::Port {
+        node: node.to_string(),
+        side,
+        port: port.to_string(),
+    })
 }
 
 /// Where the node named `name` sits on the canvas.
@@ -170,18 +195,15 @@ fn node_id(driver: &Driver, name: &str) -> NodeId {
 /// filtered state keeps the nodes it names and the wire, and Ctrl+Z takes the wire back.
 #[test]
 fn clicks_drags_and_keys_edit_the_document() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-edit");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS, CONVERT]);
-    driver.open(&path, OpenMode::Copy).unwrap();
+    let mut driver = opened(driver(), &[BRIGHTNESS, CONVERT]);
 
-    let report = driver.act(&[click(node(BRIGHTNESS))]).unwrap();
+    let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
     assert_eq!(report.selection, [BRIGHTNESS]);
 
     let before = placed(&driver, BRIGHTNESS);
-    let header = Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string()));
+    let header = header(BRIGHTNESS);
     driver
-        .act(&[drag(header.clone(), header.offset(Vec2::new(120.0, 300.0)))])
+        .play_all(&[drag(header.clone(), header.offset(Vec2::new(120.0, 300.0)))])
         .unwrap();
     assert_eq!(
         placed(&driver, BRIGHTNESS),
@@ -189,18 +211,10 @@ fn clicks_drags_and_keys_edit_the_document() {
     );
 
     let wire = drag(
-        Locator::app(EditorTarget::Port {
-            node: BRIGHTNESS.to_string(),
-            side: Side::Out,
-            port: "Image".to_string(),
-        }),
-        Locator::app(EditorTarget::Port {
-            node: CONVERT.to_string(),
-            side: Side::In,
-            port: "0".to_string(),
-        }),
+        port(BRIGHTNESS, Side::Out, "Image"),
+        port(CONVERT, Side::In, "0"),
     );
-    driver.act(&[wire]).unwrap();
+    driver.play_all(&[wire]).unwrap();
     let wired = [format!("{BRIGHTNESS}.Image -> {CONVERT}.Image")];
     let detail = active(driver.state(Detail::Detailed, None).unwrap())
         .details
@@ -229,7 +243,7 @@ fn clicks_drags_and_keys_edit_the_document() {
     assert_eq!(names(&none), Vec::<String>::new());
     assert_eq!(active(none).details.unwrap().wires, Vec::<String>::new());
 
-    driver.act(&[key("ctrl+z")]).unwrap();
+    driver.play_all(&[key("ctrl+z")]).unwrap();
     let detail = active(driver.state(Detail::Detailed, None).unwrap())
         .details
         .unwrap();
@@ -240,13 +254,10 @@ fn clicks_drags_and_keys_edit_the_document() {
 /// the theme's line height, with the zoom left alone.
 #[test]
 fn a_wheel_pans_the_canvas() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-wheel");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
     let before = driver.app().open_document().document().main_view.viewport;
     driver
-        .act(&[Action::Play(Play::Scroll {
+        .play_all(&[Action::Play(Play::Scroll {
             at: Locator::point(Vec2::new(800.0, 500.0)),
             delta: WheelDelta::notches(Vec2::new(0.0, -2.0)),
         })])
@@ -264,12 +275,9 @@ fn a_wheel_pans_the_canvas() {
 /// scroll of (−10.3, −20.3) pans by (10.3, 20.3), which the canvas draws landed at (10, 20) at 1×.
 #[test]
 fn a_world_point_lands_on_the_canvas_where_nodes_are_placed() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-world");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
     driver
-        .act(&[Action::Play(Play::Scroll {
+        .play_all(&[Action::Play(Play::Scroll {
             at: Locator::point(Vec2::new(800.0, 500.0)),
             delta: WheelDelta::pixels(Vec2::new(-10.3, -20.3)),
         })])
@@ -303,10 +311,7 @@ fn the_new_node_palette_adds_the_match_enter_lands_on() {
         ("Convert", &["enter"][..], CONVERT),
         ("con", &["down", "down", "up", "enter"], "Concat"),
     ] {
-        let mut driver = driver();
-        let dir = TempDir::new("darkroom-driver-palette");
-        let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-        driver.open(&path, OpenMode::Copy).unwrap();
+        let mut driver = opened(driver(), &[BRIGHTNESS]);
         let mut actions = vec![
             Action::Play(Play::Click {
                 at: Locator::point(Vec2::new(1200.0, 800.0)),
@@ -316,7 +321,7 @@ fn the_new_node_palette_adds_the_match_enter_lands_on() {
             Action::Play(Play::Type(text.to_string())),
         ];
         actions.extend(keys.iter().copied().map(key));
-        driver.act(&actions).unwrap();
+        driver.play_all(&actions).unwrap();
         let names: Vec<String> = active(driver.state(Detail::Concise, None).unwrap())
             .nodes
             .into_iter()
@@ -331,11 +336,8 @@ fn the_new_node_palette_adds_the_match_enter_lands_on() {
 /// them; an index past them is refused with the count there is.
 #[test]
 fn a_node_locator_names_exactly_one_node() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-names");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS, BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
-    match driver.act(&[click(node("missing"))]) {
+    let mut driver = opened(driver(), &[BRIGHTNESS, BRIGHTNESS]);
+    match driver.play_all(&[click(node("missing"))]) {
         Err(ActFailure {
             ran: 0,
             error: DriverError::Locate(LocateError::NotFound { nearest, .. }),
@@ -344,12 +346,8 @@ fn a_node_locator_names_exactly_one_node() {
         }
         other => panic!("{other:?}"),
     }
-    let port = Locator::app(EditorTarget::Port {
-        node: BRIGHTNESS.to_string(),
-        side: Side::Out,
-        port: "imag".to_string(),
-    });
-    match driver.act(&[click(port.nth(1))]) {
+    let port = port(BRIGHTNESS, Side::Out, "imag");
+    match driver.play_all(&[click(port.nth(1))]) {
         Err(ActFailure {
             ran: 0,
             error: DriverError::Locate(LocateError::NotFound { locator, nearest }),
@@ -362,7 +360,7 @@ fn a_node_locator_names_exactly_one_node() {
         }
         other => panic!("{other:?}"),
     }
-    match driver.act(&[click(node(BRIGHTNESS))]) {
+    match driver.play_all(&[click(node(BRIGHTNESS))]) {
         Err(ActFailure {
             ran: 0,
             error: DriverError::Locate(LocateError::Ambiguous { matches, .. }),
@@ -370,18 +368,262 @@ fn a_node_locator_names_exactly_one_node() {
         other => panic!("{other:?}"),
     }
     let nth = |locator: Locator, n: usize| click(locator.nth(n));
-    let second = driver.act(&[nth(node(BRIGHTNESS), 1)]).unwrap();
+    let second = driver.play_all(&[nth(node(BRIGHTNESS), 1)]).unwrap();
     assert_eq!(second.selection, [BRIGHTNESS], "the second of the two");
-    match driver.act(&[nth(node(BRIGHTNESS), 2)]) {
+    match driver.play_all(&[nth(node(BRIGHTNESS), 2)]) {
         Err(ActFailure {
             ran: 0,
             error: DriverError::Locate(LocateError::NoNth { count, .. }),
         }) => assert_eq!(count, 2),
         other => panic!("{other:?}"),
     }
-    let header = Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string()));
-    let first = driver.act(&[nth(header, 0)]).unwrap();
+    let header = header(BRIGHTNESS);
+    let first = driver.play_all(&[nth(header, 0)]).unwrap();
     assert_eq!(first.selection, [BRIGHTNESS], "the first title of the two");
+}
+
+/// A project of these nodes: a Brightness / Contrast, a Frame Event and a ghost node, all three named
+/// `Same`, an instance of `Twins`, whose two inputs are both named `in`, and a disabled Preview.
+fn project_of_doubles(dir: &Path) -> PathBuf {
+    let library = RuntimeLibrary::stock();
+    let mut fixture = DocumentFixture::default();
+    for name in [BRIGHTNESS, "Frame Event"] {
+        let id = fixture.add(library.cur().by_name(name).unwrap());
+        let graph = fixture.document.graphs.main_mut();
+        graph.find_mut(id).unwrap().name = Some("Same".to_owned());
+    }
+    let mut ghost = DocumentFixture::missing_node();
+    ghost.name = Some("Same".to_owned());
+    fixture.add_ghost_node(ghost);
+    let input = |id| {
+        let decl = InputDecl::optional("in", DataType::Float);
+        Numbered::new(PortId::new(id), decl)
+    };
+    let interface = Interface::new(Ports {
+        inputs: vec![input(1), input(2)],
+        outputs: Vec::new(),
+    });
+    let twins = CompoundId::unique();
+    insert_compound(
+        &mut fixture.document,
+        twins,
+        Compound::new("Twins", interface),
+    );
+    fixture.add_instance(twins);
+    let preview = fixture.add(library.cur().by_name("Preview").unwrap());
+    let graph = fixture.document.graphs.main_mut();
+    graph.find_mut(preview).unwrap().disabled = true;
+    // Apart, as a covered port takes no press.
+    let mut at = Vec2::splat(40.0);
+    for id in [0, 1, 2, 3, 4].map(|idx| fixture.node(idx)) {
+        fixture = fixture.placed(id, at);
+        at.x += 300.0;
+    }
+    let path = dir.join("doubles.darkroom");
+    io_document::save(
+        &fixture.document,
+        library.cur(),
+        &path,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
+    path
+}
+
+/// Of the nodes of one name a port is looked up on each: one that has none of the name, or is a
+/// ghost, whose ports take no wire, does not hide the one that has it, and only when none does is the
+/// first one's miss the answer. Two ports of one name are two places, which `nth` picks among, and
+/// an index names one alone.
+#[test]
+fn a_port_is_found_on_whichever_node_has_it() {
+    let dir = TempDir::new("darkroom-driver-doubles");
+    let mut driver = driver();
+    driver
+        .open(&project_of_doubles(dir.path()), OpenMode::InPlace)
+        .unwrap();
+    let mut find = |locator: Locator| {
+        driver
+            .offscreen()
+            .with_app(|app, ui| locator.find(app, ui).map(|found| found.point))
+    };
+    for (side, name) in [
+        (Side::In, "Contrast"),
+        (Side::Out, "Image"),
+        (Side::Event, "FPS"),
+    ] {
+        find(port("Same", side, name)).unwrap();
+    }
+    match find(port("Same", Side::In, "missing")) {
+        Err(LocateError::NotFound { .. }) => {}
+        other => panic!("the ghost comes last: {other:?}"),
+    }
+
+    let twin = |name| port("Twins", Side::In, name);
+    match find(twin("in")) {
+        Err(LocateError::Ambiguous { matches, .. }) => assert_eq!(matches.len(), 2),
+        other => panic!("{other:?}"),
+    }
+    let [first, second] = ["0", "1"].map(|idx| find(twin(idx)).unwrap());
+    assert!(second.y > first.y, "{first} {second}");
+    assert_eq!(find(twin("in").nth(0)).unwrap(), first);
+    assert_eq!(find(twin("in").nth(1)).unwrap(), second);
+}
+
+/// An event wire goes from a port of side event to one of side trigger by the names the report gives
+/// them, a node's own trigger being `trigger`, and the report then lists it; a filter keeps it for
+/// a node at either end. A node says that it is disabled.
+#[test]
+fn an_event_wire_is_drawn_and_reported_by_name() {
+    let dir = TempDir::new("darkroom-driver-event-wire");
+    let mut driver = driver();
+    driver
+        .open(&project_of_doubles(dir.path()), OpenMode::InPlace)
+        .unwrap();
+    let details = |driver: &mut Driver, name: &str| {
+        let nodes = active(driver.state(Detail::Detailed, None).unwrap()).nodes;
+        let node = nodes.into_iter().find(|node| node.func == name).unwrap();
+        node.details.unwrap()
+    };
+    let event = details(&mut driver, "Frame Event");
+    let preview = details(&mut driver, "Preview");
+    assert_eq!(
+        (event.events, event.triggers),
+        (vec!["Always".to_owned(), "FPS".to_owned()], vec![])
+    );
+    assert_eq!(
+        (preview.events, preview.triggers),
+        (vec![], vec![OWN_TRIGGER.to_owned()])
+    );
+    assert_eq!((event.disabled, preview.disabled), (false, true));
+
+    driver
+        .play_all(&[drag(
+            port("Same", Side::Event, "FPS"),
+            port("Preview", Side::Trigger, OWN_TRIGGER),
+        )])
+        .unwrap();
+    for (filter, wires) in [
+        (None, &["Same.FPS => Preview"][..]),
+        (Some("Same"), &["Same.FPS => Preview"]),
+        (Some("Preview"), &["Same.FPS => Preview"]),
+        (Some("Twins"), &[]),
+    ] {
+        let state = driver.state(Detail::Detailed, filter).unwrap();
+        assert_eq!(
+            active(state).details.unwrap().event_wires,
+            wires,
+            "{filter:?}"
+        );
+    }
+}
+
+/// A shot lists the nodes of each graph with a pane on screen, each under its graph's name: here two
+/// instances of `Outer` in the main graph, and the one node inside it, an instance of `Inner`, beside.
+#[test]
+fn a_legend_lists_each_graph_on_screen() {
+    let mut driver = sized(DisplayKind::TestGpu, UVec2::new(1600, 600));
+    let dir = TempDir::new("darkroom-driver-legend");
+    driver
+        .open(&fixture::nested_preview(dir.path()), OpenMode::InPlace)
+        .unwrap();
+    driver
+        .backend
+        .with_app(|app, _| {
+            let document = app.document_mut();
+            let outer = document
+                .graphs
+                .graphs()
+                .find_map(|(id, graph)| match id {
+                    GraphId::Compound(_) if graph.iter().any(|node| node.compound().is_some()) => {
+                        Some(id)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let tab = TabRef::Graph(outer);
+            let group = document.layout.primary().id();
+            for operation in [
+                DockOperation::OpenTab { tab },
+                DockOperation::MoveTab {
+                    tab,
+                    to: DockDrop::Split {
+                        group,
+                        side: SplitSide::Right,
+                        size: SplitSize::HALF,
+                    },
+                },
+            ] {
+                document.layout.apply(operation);
+            }
+        })
+        .unwrap();
+    driver.backend.settle("the second pane").unwrap();
+    let shot = driver
+        .shot(&Region::Window, NonZeroU32::new(1600).unwrap())
+        .unwrap();
+    let mut listed: Vec<(&str, &str)> = shot
+        .legend
+        .iter()
+        .map(|node| (node.graph.as_str(), node.name.as_str()))
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(
+        listed,
+        [
+            ("Outer", "Inner"),
+            ("Outer", "Inputs"),
+            ("Outer", "Outputs"),
+            ("main", "Outer"),
+            ("main", "Outer"),
+        ]
+    );
+}
+
+/// An act stops before the action its caller no longer waits for: the ones before it played, and an
+/// answer it queued is gone.
+#[test]
+fn an_act_stops_where_its_caller_gave_up() {
+    let mut driver = opened(driver(), &[BRIGHTNESS, CONVERT]);
+    let asked = Cell::new(0);
+    let given_up = || {
+        asked.set(asked.get() + 1);
+        asked.get() == 3
+    };
+    let answer = Action::Answer(DialogAnswer::Cancel);
+    let actions = [answer, click(node(BRIGHTNESS)), click(node(CONVERT))];
+    assert!(matches!(
+        driver.act(&actions, &given_up),
+        Err(ActFailure {
+            ran: 2,
+            error: DriverError::GivenUp
+        })
+    ));
+    let report = driver.play_all(&[]).unwrap();
+    assert_eq!(report.selection, [BRIGHTNESS]);
+    let left = driver
+        .backend
+        .with_app(|app, _| app.dialogs_mut().drop_unanswered());
+    assert_eq!(left.unwrap(), 0);
+}
+
+/// What changes the app between two frames shows once the editor settles: the next frame records,
+/// though nothing asked for one.
+#[test]
+fn a_change_of_the_app_shows_after_a_settle() {
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
+    let screen = |driver: &mut Driver| {
+        active(driver.state(Detail::Concise, None).unwrap()).nodes[0]
+            .screen
+            .unwrap()
+    };
+    let [x, y, w, h] = screen(&mut driver);
+    driver
+        .backend
+        .with_app(|app, _| app.document_mut().main_view.viewport.pan += Vec2::new(30.0, 40.0))
+        .unwrap();
+    driver.backend.settle("the pan").unwrap();
+    assert_eq!(screen(&mut driver), [x + 30.0, y + 40.0, w, h]);
 }
 
 /// A press aims where its target takes it: a node under another is refused, its title and its port
@@ -389,23 +631,15 @@ fn a_node_locator_names_exactly_one_node() {
 /// reached again. A point of the canvas panned out of view is off screen.
 #[test]
 fn a_press_is_refused_where_its_target_is_covered() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-covered");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS, CONVERT]);
-    driver.open(&path, OpenMode::Copy).unwrap();
-    let header = |name: &str| Locator::app(EditorTarget::NodeHeader(name.to_string()));
+    let mut driver = opened(driver(), &[BRIGHTNESS, CONVERT]);
     let apart = placed(&driver, CONVERT) - placed(&driver, BRIGHTNESS);
     let onto = |by: Vec2| drag(header(BRIGHTNESS), header(BRIGHTNESS).offset(by));
-    let report = driver.act(&[onto(apart)]).unwrap();
+    let report = driver.play_all(&[onto(apart)]).unwrap();
     assert_eq!(placed(&driver, BRIGHTNESS), placed(&driver, CONVERT));
     assert_eq!(report.selection, [BRIGHTNESS]);
-    let port = Locator::app(EditorTarget::Port {
-        node: CONVERT.to_string(),
-        side: Side::In,
-        port: "0".to_string(),
-    });
+    let port = port(CONVERT, Side::In, "0");
     for covered in [node(CONVERT), header(CONVERT), port] {
-        match driver.act(&[click(covered)]) {
+        match driver.play_all(&[click(covered)]) {
             Err(ActFailure {
                 ran: 0,
                 error: DriverError::Locate(LocateError::Refused { reason, .. }),
@@ -415,14 +649,16 @@ fn a_press_is_refused_where_its_target_is_covered() {
     }
     let state = active(driver.state(Detail::Concise, None).unwrap());
     assert_eq!(state.selection, [BRIGHTNESS]);
-    driver.act(&[click(node(BRIGHTNESS))]).unwrap();
-    let report = driver.act(&[onto(-apart), click(node(CONVERT))]).unwrap();
+    driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
+    let report = driver
+        .play_all(&[onto(-apart), click(node(CONVERT))])
+        .unwrap();
     assert_eq!(report.selection, [CONVERT]);
 
     for away in [1e4, f32::MAX, f32::MIN] {
         let away = Locator::app(EditorTarget::World(Vec2::splat(away)));
         assert!(matches!(
-            driver.act(&[click(away)]),
+            driver.play_all(&[click(away)]),
             Err(ActFailure {
                 error: DriverError::Locate(LocateError::OffScreen { .. }),
                 ..
@@ -436,18 +672,15 @@ fn a_press_is_refused_where_its_target_is_covered() {
 /// the caret blinks there, and the session still settles with the field focused.
 #[test]
 fn a_focused_text_field_still_settles() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-focus");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
-    let header = || Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string()));
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
+    let header = || header(BRIGHTNESS);
     driver
-        .act(&[click(header()), key("escape"), click(header())])
+        .play_all(&[click(header()), key("escape"), click(header())])
         .unwrap();
     // The click focuses the title, which reads as the node's name too; text typed into it would
     // reach a rename field and replace the selected name, and reaches nothing on the title.
     let typed = driver
-        .act(&[Action::Play(Play::InsertText("Q".to_string()))])
+        .play_all(&[Action::Play(Play::InsertText("Q".to_string()))])
         .unwrap();
     assert_eq!(
         typed.focus.as_deref(),
@@ -459,20 +692,20 @@ fn a_focused_text_field_still_settles() {
     // field closes and the chord reaches the document again.
     let before = placed(&driver, BRIGHTNESS);
     driver
-        .act(&[drag(header(), header().offset(Vec2::new(120.0, 60.0)))])
+        .play_all(&[drag(header(), header().offset(Vec2::new(120.0, 60.0)))])
         .unwrap();
     let moved = placed(&driver, BRIGHTNESS);
     assert_eq!(moved, before + Vec2::new(120.0, 60.0));
 
     let report = driver
-        .act(&[Action::Play(Play::DoubleClick(header()))])
+        .play_all(&[Action::Play(Play::DoubleClick(header()))])
         .unwrap();
     assert_eq!(
         report.focus.as_deref(),
         Some(BRIGHTNESS),
         "the rename field holds the focus"
     );
-    driver.act(&[key("ctrl+z")]).unwrap();
+    driver.play_all(&[key("ctrl+z")]).unwrap();
     assert_eq!(
         placed(&driver, BRIGHTNESS),
         moved,
@@ -481,7 +714,7 @@ fn a_focused_text_field_still_settles() {
     // The field opens with its text selected: the first Escape drops the selection, the second
     // the edit.
     driver
-        .act(&[key("escape"), key("escape"), key("ctrl+z")])
+        .play_all(&[key("escape"), key("escape"), key("ctrl+z")])
         .unwrap();
     assert_eq!(
         placed(&driver, BRIGHTNESS),
@@ -503,11 +736,8 @@ fn a_copied_session_leaves_the_source_alone() {
     let original = fs::read(&path).unwrap();
     driver.open(&path, OpenMode::Copy).unwrap();
     driver
-        .act(&[
-            drag(
-                Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string())),
-                Locator::point(Vec2::new(900.0, 700.0)),
-            ),
+        .play_all(&[
+            drag(header(BRIGHTNESS), Locator::point(Vec2::new(900.0, 700.0))),
             key("ctrl+s"),
         ])
         .unwrap();
@@ -578,15 +808,16 @@ fn a_copied_session_leaves_the_source_alone() {
 }
 
 /// The walk of a project's folder stops past either limit, three empty files and a folder being
-/// four entries, and steps over a link to nothing, which the copy then lacks.
+/// four entries, and steps over a link to nothing and a socket, which the copy then lacks.
 #[test]
-fn a_copy_stops_at_the_limit_and_steps_over_a_dead_link() {
+fn a_copy_stops_at_the_limit_and_steps_over_what_no_document_reads() {
     let dir = TempDir::new("darkroom-driver-walk");
     fs::create_dir(dir.join("sub")).unwrap();
     for name in ["a", "b", "sub/c"] {
         fs::write(dir.join(name), "").unwrap();
     }
     fs::symlink(dir.join("nothing"), dir.join("dead")).unwrap();
+    make_socket(&dir.join("sock"));
     let of = |bytes, entries| ProjectFiles::of(dir.path(), CopyLimit { bytes, entries });
     assert!(matches!(
         of(0, 3),
@@ -615,6 +846,7 @@ fn a_copy_stops_at_the_limit_and_steps_over_a_dead_link() {
     assert_eq!(fs::read(copy.join("b")).unwrap(), b"xy");
     assert!(fs::exists(copy.join("sub/c")));
     assert!(!fs::exists(copy.join("dead")));
+    assert!(!fs::exists(copy.join("sock")));
 }
 
 /// A drag whose target is not found fails before any input goes in, so the next click finds no
@@ -634,21 +866,21 @@ fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
         let path = fixture::project(dir.path(), &[BRIGHTNESS]);
         driver.open(&path, OpenMode::Copy).unwrap();
         assert!(matches!(
-            driver.act(&[drag(node(BRIGHTNESS), node("missing"))]),
+            driver.play_all(&[drag(node(BRIGHTNESS), node("missing"))]),
             Err(ActFailure {
                 ran: 0,
                 error: DriverError::Locate(LocateError::NotFound { .. })
             })
         ));
-        let report = driver.act(&[click(node(BRIGHTNESS))]).unwrap();
+        let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
         assert_eq!(report.selection, [BRIGHTNESS]);
 
         let answer = || Action::Answer(DialogAnswer::Path(dir.join("other.darkroom")));
         assert!(matches!(
-            driver.act(&[answer(), click(Locator::text("missing"))]),
+            driver.play_all(&[answer(), click(Locator::text("missing"))]),
             Err(ActFailure { ran: 1, .. })
         ));
-        driver.act(&[key("ctrl+o")]).unwrap();
+        driver.play_all(&[key("ctrl+o")]).unwrap();
         let log = driver.state(Detail::Concise, None).unwrap().log;
         assert_eq!(
             log,
@@ -656,7 +888,13 @@ fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
                 "ERROR darkroom::gui::dialogs: a dialog asked to open a project, and no queued answer was left"
             ]
         );
-        assert_eq!(driver.act(&[answer(), answer()]).unwrap().unused_answers, 2);
+        assert_eq!(
+            driver
+                .play_all(&[answer(), answer()])
+                .unwrap()
+                .unused_answers,
+            2
+        );
     });
 }
 
@@ -817,9 +1055,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         ));
     }
     // The title: a short window's status bar covers the footer a node's locator presses.
-    let settled = driver.act(&[click(Locator::app(EditorTarget::NodeHeader(
-        BRIGHTNESS.to_string(),
-    )))]);
+    let settled = driver.play_all(&[click(header(BRIGHTNESS))]);
     assert!(settled.is_ok(), "settled after the failure: {settled:?}");
 
     let rect = driver
@@ -859,7 +1095,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         Err(DriverError::NoGpu)
     ));
     assert!(matches!(
-        cpu.act(&[Action::LoseDevice]),
+        cpu.play_all(&[Action::LoseDevice]),
         Err(ActFailure {
             ran: 0,
             error: DriverError::NoGpu
@@ -872,16 +1108,14 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
 /// window as a shot of it shows it.
 #[test]
 fn the_view_menu_copies_and_saves_the_window() {
-    let mut driver = small(DisplayKind::TestGpu);
     let dir = TempDir::new("darkroom-driver-view");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
+    let mut driver = opened(small(DisplayKind::TestGpu), &[BRIGHTNESS]);
     let view = || click(Locator::text("View".to_string()));
 
     let clipboard = driver.offscreen().with_app(|_, ui| ui.clipboard());
     clipboard.set_text("text");
     driver
-        .act(&[
+        .play_all(&[
             view(),
             click(Locator::text("Copy View as Image".to_string())),
         ])
@@ -889,7 +1123,7 @@ fn the_view_menu_copies_and_saves_the_window() {
     assert_eq!(clipboard.text().unwrap(), None);
 
     driver
-        .act(&[
+        .play_all(&[
             Action::Answer(DialogAnswer::Path(dir.join("view"))),
             view(),
             click(Locator::text("Save View as PNG…".to_string())),
@@ -910,10 +1144,7 @@ fn the_view_menu_copies_and_saves_the_window() {
 /// new one.
 #[test]
 fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
-    let mut driver = small(DisplayKind::IsolatedTestGpu);
-    let dir = TempDir::new("darkroom-driver-lose");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
+    let mut driver = opened(small(DisplayKind::IsolatedTestGpu), &[BRIGHTNESS]);
     let before = decode(
         &driver
             .shot(&Region::Window, NonZeroU32::new(400).unwrap())
@@ -932,7 +1163,7 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
     assert!(!driver.offscreen().is_device_lost());
     assert_eq!(after, before);
 
-    driver.act(&[Action::LoseDevice]).unwrap();
+    driver.play_all(&[Action::LoseDevice]).unwrap();
     assert!(!driver.offscreen().is_device_lost());
     let again = decode(
         &driver
@@ -953,7 +1184,7 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
     run_manually(&mut driver);
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
     driver.open(&sample, OpenMode::Copy).unwrap();
-    driver.act(&[key("ctrl+r")]).unwrap();
+    driver.play_all(&[key("ctrl+r")]).unwrap();
     wait_run(&mut driver).unwrap();
     let nodes = ["Preview Adjusted", "Preview Astro", "Preview Blend"]
         .map(|name| ProgramId::from(node_id(&driver, name)));
@@ -985,16 +1216,17 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
     ];
 
     driver
-        .offscreen()
-        .with_app(|app, _| app.document_mut().show_preview(adjusted));
-    driver.offscreen().settle("the viewer").unwrap();
+        .backend
+        .with_app(move |app, _| app.document_mut().show_preview(adjusted))
+        .unwrap();
+    driver.backend.settle("the viewer").unwrap();
     assert_eq!(shown(&driver), expected);
 
     let publishes = |driver: &Driver| driver.app().run_state().previews().publishes();
     let before = publishes(&driver);
     // Every preview of the sample, those inside its compounds' instances included.
     let images = u64::try_from(driver.app().run_state().previews().image_count()).unwrap();
-    driver.act(&[Action::LoseDevice]).unwrap();
+    driver.play_all(&[Action::LoseDevice]).unwrap();
     assert!(!driver.offscreen().is_device_lost());
     assert_eq!(
         publishes(&driver) - before,
@@ -1027,11 +1259,8 @@ fn a_save_writes_the_format_its_extension_names() {
     assert!(zipped(&path), "premise: the project is zipped");
 
     driver
-        .act(&[
-            drag(
-                Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string())),
-                Locator::point(Vec2::new(900.0, 700.0)),
-            ),
+        .play_all(&[
+            drag(header(BRIGHTNESS), Locator::point(Vec2::new(900.0, 700.0))),
             key("ctrl+s"),
         ])
         .unwrap();
@@ -1039,7 +1268,7 @@ fn a_save_writes_the_format_its_extension_names() {
 
     let save_as = |driver: &mut Driver, name: &str| {
         let report = driver
-            .act(&[
+            .play_all(&[
                 Action::Answer(DialogAnswer::Path(dir.join(name))),
                 key("ctrl+shift+s"),
             ])
@@ -1056,7 +1285,7 @@ fn a_save_writes_the_format_its_extension_names() {
     assert!(!zipped(&plain), "the plain file type writes plain RON");
 
     driver
-        .act(&[
+        .play_all(&[
             Action::Answer(DialogAnswer::Path(dir.join("again"))),
             click(Locator::text("File".to_string())),
             // The row shows the platform's own chord: Ctrl+Shift+S here, ⌘⇧S on macOS.
@@ -1090,7 +1319,7 @@ fn a_preview_inside_nested_compounds_publishes_under_its_path() {
     let dir = TempDir::new("darkroom-driver-nested");
     let path = fixture::nested_preview(dir.path());
     driver.open(&path, OpenMode::InPlace).unwrap();
-    driver.act(&[key("ctrl+r")]).unwrap();
+    driver.play_all(&[key("ctrl+r")]).unwrap();
     wait_run(&mut driver).unwrap();
 
     let app = driver.app();
@@ -1199,7 +1428,7 @@ fn the_sample_project_runs_to_its_previews() {
     driver.open(&sample, OpenMode::Copy).unwrap();
     // A run that ends while a later action of the batch plays is still the batch's run.
     driver
-        .act(&[
+        .play_all(&[
             key("ctrl+r"),
             Action::Play(Play::Hover(Locator::point(Vec2::ZERO))),
         ])
@@ -1302,15 +1531,11 @@ fn the_sample_project_runs_to_its_previews() {
         ]
     );
 
-    let report = driver.act(&[click(node("Denoise"))]).unwrap();
+    let report = driver.play_all(&[click(node("Denoise"))]).unwrap();
     assert_eq!(report.selection, ["Denoise"], "a ghost node is selected");
-    let port = Locator::app(EditorTarget::Port {
-        node: "Denoise".to_string(),
-        side: Side::In,
-        port: "Image".to_string(),
-    });
+    let port = port("Denoise", Side::In, "Image");
     assert!(matches!(
-        driver.act(&[click(port)]),
+        driver.play_all(&[click(port)]),
         Err(ActFailure {
             error: DriverError::Locate(LocateError::Refused { .. }),
             ..
@@ -1361,7 +1586,9 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
         "the open ran the previews"
     );
 
-    driver.act(&[click(node("Spare")), key("delete")]).unwrap();
+    driver
+        .play_all(&[click(node("Spare")), key("delete")])
+        .unwrap();
     wait_run(&mut driver).unwrap();
     assert_eq!(
         runs(&mut driver),
@@ -1383,7 +1610,7 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     );
 
     run_manually(&mut driver);
-    driver.act(&[key("ctrl+z")]).unwrap();
+    driver.play_all(&[key("ctrl+z")]).unwrap();
     assert_eq!(
         driver
             .state(Detail::Concise, None)
@@ -1396,7 +1623,7 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     );
     assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     driver
-        .act(&[
+        .play_all(&[
             click(Locator::text("Graph")),
             click(Locator::text("Run on Change")),
         ])
@@ -1421,7 +1648,7 @@ fn a_wait_is_for_the_last_run_asked_for() {
     let mut driver = driver();
     assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     // A run of a document with nothing to run is over as soon as it is asked for.
-    driver.act(&[key("ctrl+r")]).unwrap();
+    driver.play_all(&[key("ctrl+r")]).unwrap();
     wait_run(&mut driver).unwrap();
     assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     let dir = TempDir::new("darkroom-driver-wait");
@@ -1429,12 +1656,12 @@ fn a_wait_is_for_the_last_run_asked_for() {
     driver.open(&path, OpenMode::InPlace).unwrap();
     let hover = Action::Play(Play::Hover(Locator::point(Vec2::ZERO)));
     for asks in [None, Some(key("ctrl+r"))] {
-        driver.act(asks.as_slice()).unwrap();
+        driver.play_all(asks.as_slice()).unwrap();
         assert!(matches!(
             driver.wait_run(Duration::from_secs(30), &|| true),
             Err(DriverError::GivenUp)
         ));
-        driver.act(slice::from_ref(&hover)).unwrap();
+        driver.play_all(slice::from_ref(&hover)).unwrap();
         wait_run(&mut driver).unwrap();
         assert!(matches!(wait_run(&mut driver), Err(DriverError::NoRun)));
     }
@@ -1545,12 +1772,12 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
     assert_eq!(card(&driver), five);
     run_manually(&mut driver);
     driver
-        .act(&[click(node("Shown")), key("delete"), key("ctrl+z")])
+        .play_all(&[click(node("Shown")), key("delete"), key("ctrl+z")])
         .unwrap();
     assert_eq!(card(&driver), None, "the delete let it go");
     for expected in [EXECUTED, NodeRun::Cached] {
         driver
-            .act(&[
+            .play_all(&[
                 click(node("Shown")),
                 click(Locator::text("Graph")),
                 click(Locator::text("Run to Selected Node")),
@@ -1562,7 +1789,7 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
     }
 
     driver
-        .act(&[
+        .play_all(&[
             click(Locator::text("Graph")),
             click(Locator::text("Run on Change")),
             click(node("Spare")),
@@ -1570,15 +1797,17 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
         ])
         .unwrap();
     wait_run(&mut driver).unwrap();
-    driver.act(&[click(node("Shown")), key("delete")]).unwrap();
-    driver.act(&[key("ctrl+z")]).unwrap();
+    driver
+        .play_all(&[click(node("Shown")), key("delete")])
+        .unwrap();
+    driver.play_all(&[key("ctrl+z")]).unwrap();
     wait_run(&mut driver).unwrap();
     assert_eq!(card(&driver), five, "On Change");
 }
 
 /// A quit ends the session as it closes a window. With unsaved edits Ctrl+Q only asks, and
-/// Cancel keeps the session; Don't Save then quits, and every later call that runs a frame is
-/// refused, an open too, the action after it unplayed. With no person to own them, an open
+/// Cancel keeps the session; Don't Save then quits, and every later call is refused, a read and
+/// an open too, the action after it unplayed. With no person to own them, an open
 /// discards unsaved edits.
 #[test]
 fn a_quit_ends_the_session() {
@@ -1588,11 +1817,8 @@ fn a_quit_ends_the_session() {
     driver.open(&path, OpenMode::Copy).unwrap();
     let quit = || key("ctrl+q");
     driver
-        .act(&[
-            drag(
-                Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string())),
-                Locator::point(Vec2::new(900.0, 700.0)),
-            ),
+        .play_all(&[
+            drag(header(BRIGHTNESS), Locator::point(Vec2::new(900.0, 700.0))),
             quit(),
             click(Locator::text("Cancel".to_string())),
         ])
@@ -1602,7 +1828,7 @@ fn a_quit_ends_the_session() {
         "still open, still dirty"
     );
 
-    match driver.act(&[
+    match driver.play_all(&[
         quit(),
         click(Locator::text("Don't Save".to_string())),
         click(node(BRIGHTNESS)),
@@ -1614,7 +1840,7 @@ fn a_quit_ends_the_session() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        driver.act(&[]),
+        driver.play_all(&[]),
         Err(ActFailure {
             ran: 0,
             error: DriverError::Quit
@@ -1622,18 +1848,27 @@ fn a_quit_ends_the_session() {
     ));
     assert!(matches!(wait_run(&mut driver), Err(DriverError::Quit)));
     assert!(matches!(
+        driver.state(Detail::Concise, None),
+        Err(DriverError::Quit)
+    ));
+    assert!(matches!(driver.ui(None, 1), Err(DriverError::Quit)));
+    assert!(matches!(
+        driver.shot(&Region::Window, NonZeroU32::MIN),
+        Err(DriverError::Quit)
+    ));
+    assert!(matches!(
         driver.open(&path, OpenMode::Copy),
         Err(DriverError::Quit)
     ));
 
     let mut driver = self::driver();
     driver.open(&path, OpenMode::Copy).unwrap();
-    let report = driver.act(&[click(node(BRIGHTNESS))]).unwrap();
+    let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
     assert_eq!(report.selection, [BRIGHTNESS]);
 
     let report = driver
-        .act(&[drag(
-            Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string())),
+        .play_all(&[drag(
+            header(BRIGHTNESS),
             Locator::point(Vec2::new(900.0, 700.0)),
         )])
         .unwrap();
@@ -1651,21 +1886,14 @@ fn a_quit_ends_the_session() {
 /// node and lands the wire on the port its row names, one undo step for both.
 #[test]
 fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-drop");
-    let path = fixture::project(dir.path(), &[BRIGHTNESS]);
-    driver.open(&path, OpenMode::Copy).unwrap();
-    let output = Locator::app(EditorTarget::Port {
-        node: BRIGHTNESS.to_string(),
-        side: Side::Out,
-        port: "Image".to_string(),
-    });
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
+    let output = port(BRIGHTNESS, Side::Out, "Image");
     driver
-        .act(&[drag(output, Locator::point(Vec2::new(1100.0, 700.0)))])
+        .play_all(&[drag(output, Locator::point(Vec2::new(1100.0, 700.0)))])
         .unwrap();
     // Picked by the keys: the library may scroll Convert out of view.
     driver
-        .act(&[Action::Play(Play::Type(CONVERT.to_string())), key("enter")])
+        .play_all(&[Action::Play(Play::Type(CONVERT.to_string())), key("enter")])
         .unwrap();
     let state = |driver: &mut Driver| active(driver.state(Detail::Detailed, None).unwrap());
     let picked = state(&mut driver);
@@ -1677,7 +1905,7 @@ fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
         "and wired the port its row named"
     );
 
-    driver.act(&[key("ctrl+z")]).unwrap();
+    driver.play_all(&[key("ctrl+z")]).unwrap();
     let undone = state(&mut driver);
     assert_eq!(undone.nodes.len(), 1, "one undo takes the node");
     assert_eq!(
@@ -1695,7 +1923,7 @@ fn an_interface_size_pick_scales_the_ui() {
     let scale = |driver: &mut Driver| driver.offscreen().with_app(|_, ui| ui.user_scale().get());
     assert_eq!(scale(&mut driver), 1.0, "premise: the default size");
     driver
-        .act(&[
+        .play_all(&[
             click(Locator::text("File".to_string())),
             click(Locator::text(format!(
                 "Preferences {}",
@@ -1725,7 +1953,7 @@ fn a_theme_pick_turns_the_scheme() {
         "premise: a fresh launch is dark"
     );
     driver
-        .act(&[
+        .play_all(&[
             click(Locator::text("File".to_string())),
             click(Locator::text(format!(
                 "Preferences {}",

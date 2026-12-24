@@ -4,7 +4,18 @@
 # binary of its own. Re-runnable.
 #
 # System-wide:  sudo PREFIX=/usr/local crates/darkroom-app/packaging/linux/install.sh
+# DARKROOM_BIN names another binary, by a path or by its name on PATH.
 set -euo pipefail
+
+# Absolute, and before the `cd`, which a relative path would not survive.
+BIN=
+if [ -n "${DARKROOM_BIN:-}" ]; then
+  if ! { BIN=$(command -v -- "$DARKROOM_BIN") && DIR=$(cd "$(dirname "$BIN")" && pwd) &&
+    BIN="$DIR/$(basename "$BIN")" && "$BIN" --version >/dev/null; }; then
+    echo "error: DARKROOM_BIN is no program that runs: $DARKROOM_BIN" >&2
+    exit 1
+  fi
+fi
 cd "$(dirname "$0")"
 
 # The entry's basename, the icon name, and the window's Wayland app_id / X11 WM_CLASS (in
@@ -17,7 +28,6 @@ DATA="${DATA:-$HOME/.local/share}"
 # GIO silently discards an entry whose Exec binary it cannot resolve, and file managers fall back
 # to the parent `text/plain` or `application/zip` handler. Prefer PATH; else bake in the build
 # output, which `cargo clean` removes.
-BIN="${DARKROOM_BIN:-}"
 if [ -z "$BIN" ] && command -v darkroom >/dev/null; then
   BIN=darkroom # bare, so the entry survives the binary being moved
 fi

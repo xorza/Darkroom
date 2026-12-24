@@ -11,6 +11,8 @@
 #   CODESIGN_ID  signing identity; `-` is ad-hoc (default), empty skips signing
 #   SKIP_BUILD   non-empty reuses the existing binary instead of invoking cargo
 #
+# The icon is made by crates/darkroom/scripts/generate-icons.sh.
+#
 # The thin-LTO, one-codegen-unit release link is long and memory-hungry.
 #
 # The debug info goes to darkroom.dSYM beside the binary and stays out of the bundle: keep it to

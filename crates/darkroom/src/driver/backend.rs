@@ -1,25 +1,26 @@
-//! [`Backend`]: what a driver runs the editor through. `crates/darkroom/AGENTS.md`, "The editor
-//! harness", "One driver, two backends".
+//! [`Backend`]: what a driver runs the editor through, each verb written once over palantir's
+//! [`AgentWindow`]. `crates/darkroom/AGENTS.md`, "The editor harness", "One driver, two backends".
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::thread;
 use std::time::Duration;
+use std::{slice, thread};
 
-use palantir::{AgentWindow, InspectedWidget, Ui};
+use palantir::{AgentWindow, InspectedWidget, PlayError, Ui};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
 use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{Capture, Region};
 use crate::driver::window_backend::WindowBackend;
-use crate::gui::app::App;
-use std::num::NonZeroU32;
+use crate::gui::app::{App, UnsavedEdits};
 
 /// How long a wait on the window's background work sleeps between two looks at the app.
 const WINDOW_POLL: Duration = Duration::from_millis(5);
 
 /// The two places the editor runs: offscreen on the driver's thread, or in the desktop window on
-/// the main thread.
+/// the main thread. Each verb refuses once the editor is gone, by [`Self::running`], before it and
+/// after: a quit it met says so in place of what the window then failed with.
 #[derive(Debug)]
 pub(crate) enum Backend {
     /// Boxed: it holds a whole app and its window, kilobytes the enum need not carry inline.
@@ -28,36 +29,82 @@ pub(crate) enum Backend {
 }
 
 impl Backend {
+    /// Refuse to go on once the editor quit, as File ▸ Quit and Ctrl+Q do, or its window closed
+    /// otherwise: the session ends with it.
+    pub(crate) fn running(&self) -> Result<(), DriverError> {
+        let (quit, open) = match self {
+            Self::Offscreen(offscreen) => (offscreen.app().quit_flag(), true),
+            Self::Window(window) => (window.quit_flag(), window.is_open()),
+        };
+        if quit.is_raised() {
+            Err(DriverError::Quit)
+        } else if open {
+            Ok(())
+        } else {
+            Err(DriverError::WindowClosed)
+        }
+    }
+
+    /// What the window `answered` to `step`, unless the editor ended meanwhile.
+    fn answer<R>(&self, step: &str, answered: Result<R, PlayError>) -> Result<R, DriverError> {
+        self.running()?;
+        answered.map_err(|error| DriverError::played(step, error))
+    }
+
     /// `f`, which reads the app, against the app and the frame it last ran. It asks no frame, so a
     /// hidden window answers and its next settle ends as it would have.
     pub(crate) fn read<R: Send + 'static>(
         &mut self,
         f: impl FnOnce(&App, &Ui) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
-        match self {
+        self.running()?;
+        let answered = match self {
             Self::Offscreen(offscreen) => offscreen.session().read(f),
             Self::Window(window) => window.remote().read(f),
-        }
-        .map_err(|error| DriverError::played("the read", error))
+        };
+        self.answer("the read", answered)
     }
 
-    /// `f`, which changes the app, against the app and the frame it last ran.
+    /// `f`, which changes the app, against the app and the frame it last ran, between two frames.
+    /// The next frame records, so the next settle shows what `f` changed. A panic in `f` on the
+    /// window's thread ends the process, as any panic there does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
         f: impl FnOnce(&mut App, &Ui) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => Ok(offscreen.with_app(f)),
-            Self::Window(window) => window.with_app(f),
-        }
+        self.running()?;
+        let answered = match self {
+            Self::Offscreen(offscreen) => offscreen.session().query(|app, ui| f(app, ui)),
+            Self::Window(window) => window.remote().query(|app, ui| f(app, ui)),
+        };
+        self.answer("the query", answered)
     }
 
-    /// Play `action` and settle; the frames it recorded.
-    pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.play(action),
-            Self::Window(window) => window.play(action),
+    /// Drop the dialog answers no dialog took; how many there were. A window that does not answer
+    /// in time drops them once its thread goes on, as one left would answer the person's own dialog.
+    pub(crate) fn drop_unanswered(&mut self) -> Result<usize, DriverError> {
+        let dropped = self.with_app(|app, _| app.dialogs_mut().drop_unanswered());
+        if dropped.is_err()
+            && let Self::Window(window) = self
+        {
+            window.drop_unanswered_later();
         }
+        dropped
+    }
+
+    /// Play `action` as palantir plays it, settling after each step, the previews converting
+    /// included ([`App::is_busy`](palantir::App::is_busy)); the frames it recorded.
+    pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
+        self.running()?;
+        let action = slice::from_ref(action);
+        let played = match self {
+            Self::Offscreen(offscreen) => offscreen.painting_session()?.play(action),
+            Self::Window(window) => window.remote().play(action),
+        };
+        self.answer(
+            &format!("{:?}", action[0]),
+            played.map_err(|failed| failed.source),
+        )
     }
 
     /// The visible interactive widgets of the last frame whose text contains `filter`, ignoring
@@ -66,17 +113,12 @@ impl Backend {
         &mut self,
         filter: Option<&str>,
     ) -> Result<Vec<InspectedWidget>, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => Ok(offscreen.widgets(filter)),
-            Self::Window(window) => window.widgets(filter),
-        }
-    }
-
-    pub(crate) fn running(&self) -> Result<(), DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.running(),
-            Self::Window(window) => window.running(),
-        }
+        self.running()?;
+        let answered = match self {
+            Self::Offscreen(offscreen) => offscreen.session().widgets(filter),
+            Self::Window(window) => window.remote().widgets(filter),
+        };
+        self.answer("the widget list", answered)
     }
 
     /// Sleep until background work may have posted a result, or `timeout` passes: offscreen,
@@ -88,20 +130,27 @@ impl Backend {
         }
     }
 
-    /// Lose the device the editor paints with; the next frame paints on a new one. In the window
-    /// every window of the app loses it.
+    /// Lose the device the editor paints with, as a GPU hang does; the next frame paints on a new
+    /// one. In the window every window of the app loses it.
     pub(crate) fn lose_device(&mut self) -> Result<(), DriverError> {
-        match self {
+        self.running()?;
+        let lost = match self {
             Self::Offscreen(offscreen) => offscreen.lose_device(),
-            Self::Window(window) => window.lose_device(),
-        }
+            Self::Window(window) => window.remote().lose_device(),
+        };
+        self.answer("the device loss", lost)
     }
 
+    /// palantir's settle: frames until one that saw every sent event asks no repaint, no screenshot
+    /// is on its way back, no wake waits and no preview converts, bounded in frames or in real time.
+    /// Every step ends here, so no call goes on past a quit.
     pub(crate) fn settle(&mut self, step: &str) -> Result<u32, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.settle(step),
-            Self::Window(window) => window.settle(step),
-        }
+        self.running()?;
+        let settled = match self {
+            Self::Offscreen(offscreen) => offscreen.painting_session()?.settle(),
+            Self::Window(window) => window.remote().settle(),
+        };
+        self.answer(step, settled)
     }
 
     /// [`Self::settle`] for at most `limit` of real time; whether the editor settled in it.
@@ -110,19 +159,36 @@ impl Backend {
         step: &str,
         limit: Duration,
     ) -> Result<bool, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.settle_within(step, limit),
-            Self::Window(window) => window.settle_within(step, limit),
-        }
+        self.running()?;
+        let settled = match self {
+            Self::Offscreen(offscreen) => offscreen.painting_session()?.settle_within(limit),
+            Self::Window(window) => window.remote().settle_within(limit),
+        };
+        let settled = match settled {
+            Ok(_) => Ok(true),
+            Err(PlayError::StillBusy { .. }) => Ok(false),
+            Err(error) => Err(error),
+        };
+        self.answer(step, settled)
     }
 
-    /// Open `document`, or a new document for none, in place of the open one; the runs asked
-    /// for before it, as a later frame asks for its own.
+    /// Open `document`, an absolute path, or a new document for none, in place of the open one, as
+    /// File ▸ Open and File ▸ New do; the runs asked for before it, read where it opens, as a later
+    /// frame asks for its own. Unsaved edits are refused in the window, which a person may have
+    /// made, and discarded offscreen, where only the driver did.
     pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<u64, DriverError> {
-        match self {
-            Self::Offscreen(offscreen) => offscreen.open(document),
-            Self::Window(window) => window.open(document),
-        }
+        let unsaved = match self {
+            Self::Offscreen(_) => UnsavedEdits::Discard,
+            Self::Window(_) => UnsavedEdits::Refuse,
+        };
+        let opened = self.with_app(move |app, _| {
+            match &document {
+                Some(document) => app.open_driven(document, unsaved),
+                None => app.new_driven(unsaved),
+            }
+            .map(|()| app.runs_asked())
+        })?;
+        Ok(opened?)
     }
 
     /// A capture of `region`, as a later frame paints it.
@@ -131,11 +197,14 @@ impl Backend {
         region: &Region,
         max_side: NonZeroU32,
     ) -> Result<Capture, DriverError> {
-        match self {
+        self.running()?;
+        let captured = match self {
             Self::Offscreen(offscreen) => {
                 Capture::take(&mut offscreen.painting_session()?, region, max_side)
             }
             Self::Window(window) => Capture::take(window.remote(), region, max_side),
-        }
+        };
+        self.running()?;
+        captured
     }
 }

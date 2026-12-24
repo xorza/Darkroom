@@ -3,7 +3,7 @@
 
 use glam::Vec2;
 use palantir::{Found, InspectedWidget, Locate, LocateMiss, Rect, Sense, Ui, WidgetId};
-use scenarium::{GraphId, NodeId, PortId};
+use scenarium::{EventPort, GraphId, NodeId, TriggerPort};
 
 use crate::driver::state;
 use crate::gui::app::App;
@@ -26,7 +26,7 @@ pub enum EditorTarget {
     NodeFrame(String),
     /// A node's title, which drags the node and double-clicks to rename it.
     NodeHeader(String),
-    /// A port circle: the node by name or id, the side, and the port by name or index.
+    /// A port's glyph: the node by name or id, the side, and the port by name or index.
     Port {
         node: String,
         side: Side,
@@ -36,16 +36,21 @@ pub enum EditorTarget {
     World(Vec2),
 }
 
-/// Which column of a node a port sits in.
+/// Which of a node's ports a name is looked up among.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     In,
     Out,
+    /// The events the node fires, which an event wire leaves.
+    Event,
+    /// Where an event wire lands: the node's own trigger, named
+    /// [`OWN_TRIGGER`](state::OWN_TRIGGER), or an `Outputs` node's, one per interface event.
+    Trigger,
 }
 
 /// Every place a target names in the frame `ui` ran of `app`, in the active graph's pane: each
-/// node of that name, in the document's order and the ghosts last, that a press reaches, so
-/// `Locator::nth` picks among them.
+/// node of that name, in the document's order and the ghosts last, that a press reaches, and of a
+/// port each of that name on it, so `Locator::nth` picks among them.
 impl Locate<App> for EditorTarget {
     fn find_all(&self, app: &App, ui: &Ui, out: &mut Vec<Found>) -> Result<(), LocateMiss> {
         let document = app.open_document().document();
@@ -81,36 +86,45 @@ impl Locate<App> for EditorTarget {
         ui.inspect(&mut widgets);
         let shown = |wid: WidgetId| visible(ui.response_for(wid).rect);
         let mut covered = false;
+        let mut no_port = None;
         for id in ids {
             let (body, rename) = (wid::body(graph, id), wid::rename(graph, id));
-            // Where it shows, the points to press it at, and the widgets that take the press.
-            let (rect, points, own) = match self {
+            let places = match self {
                 // Past the footer, the body's middle can land on a port row's field.
-                Self::Node(_) => (
-                    shown(body),
-                    [wid::footer(graph, id), body].map(shown),
-                    [body, rename],
-                ),
+                Self::Node(_) => vec![Place {
+                    rect: shown(body),
+                    points: [wid::footer(graph, id), body].map(shown),
+                    own: [body, rename],
+                }],
                 Self::NodeFrame(_) => {
                     out.extend(shown(body).map(Found::center_of));
                     continue;
                 }
-                Self::NodeHeader(_) => (shown(rename), [shown(rename), None], [rename; 2]),
-                Self::Port { side, port, .. } => {
-                    let circle = wid::port_circle(graph, find_port(app, graph, id, *side, port)?);
-                    (shown(circle), [shown(circle), None], [circle; 2])
-                }
+                Self::NodeHeader(_) => vec![Place::of(rename, shown(rename))],
+                Self::Port { side, port, .. } => match find_ports(app, graph, id, *side, port) {
+                    Ok(glyphs) => glyphs
+                        .into_iter()
+                        .map(|glyph| Place::of(glyph, shown(glyph)))
+                        .collect(),
+                    // Another node of the name may have it.
+                    Err(miss) => {
+                        no_port.get_or_insert(miss);
+                        continue;
+                    }
+                },
                 Self::World(_) => unreachable!("answered above"),
             };
-            let Some(rect) = rect else { continue };
-            let point = points
-                .into_iter()
-                .flatten()
-                .map(Rect::center)
-                .find(|&at| reaches(&widgets, at, &own));
-            match point {
-                Some(point) => out.push(Found { rect, point }),
-                None => covered = true,
+            for Place { rect, points, own } in places {
+                let Some(rect) = rect else { continue };
+                let point = points
+                    .into_iter()
+                    .flatten()
+                    .map(Rect::center)
+                    .find(|&at| reaches(&widgets, at, &own));
+                match point {
+                    Some(point) => out.push(Found { rect, point }),
+                    None => covered = true,
+                }
             }
         }
         if !out.is_empty() {
@@ -121,7 +135,29 @@ impl Locate<App> for EditorTarget {
                     .to_owned(),
             })
         } else {
-            Err(LocateMiss::OffScreen)
+            Err(no_port.unwrap_or(LocateMiss::OffScreen))
+        }
+    }
+}
+
+/// One place of a node, as the frame laid it out.
+#[derive(Debug)]
+struct Place {
+    /// Where it shows, or `None` out of view.
+    rect: Option<Rect>,
+    /// The rects whose middle a press may land on, the first that reaches it taken.
+    points: [Option<Rect>; 2],
+    /// The widgets that take the press.
+    own: [WidgetId; 2],
+}
+
+impl Place {
+    /// The place of one widget, which shows at `rect` and takes the press itself.
+    const fn of(wid: WidgetId, rect: Option<Rect>) -> Self {
+        Self {
+            rect,
+            points: [rect, None],
+            own: [wid; 2],
         }
     }
 }
@@ -166,14 +202,15 @@ fn reaches(widgets: &[InspectedWidget], at: Vec2, own: &[WidgetId]) -> bool {
         .is_some_and(|top| own.contains(&top.id))
 }
 
-/// The port of `node_id` of `graph` on `side` named `port`, or at that index.
-fn find_port(
+/// The glyph of each port of `node_id` of `graph` on `side` named `port`, or of the one at that
+/// index where none has the name.
+fn find_ports(
     app: &App,
     graph: GraphId,
     node_id: NodeId,
     side: Side,
     port: &str,
-) -> Result<PortRef, LocateMiss> {
+) -> Result<Vec<WidgetId>, LocateMiss> {
     let graphs = &app.open_document().document().graphs;
     let Some(node) = graphs.graph(graph).find(node_id) else {
         return Err(LocateMiss::Refused {
@@ -181,26 +218,45 @@ fn find_port(
         });
     };
     let decl = graphs.scope(app.library(), graph).decl(node);
-    let ports: Vec<(PortId, &str)> = match side {
+    let circle = |port| wid::port_circle(graph, port);
+    let ports: Vec<(&str, WidgetId)> = match side {
         Side::In => decl
             .inputs()
             .iter()
-            .map(|input| (input.id, input.name.as_str()))
+            .map(|input| (&*input.name, circle(PortRef::input(node_id, input.id))))
             .collect(),
         Side::Out => decl
             .outputs()
             .iter()
-            .map(|output| (output.id, output.name.as_str()))
+            .map(|output| (&*output.name, circle(PortRef::output(node_id, output.id))))
+            .collect(),
+        Side::Event => decl
+            .events()
+            .iter()
+            .map(|event| {
+                let port = EventPort::new(node_id, event.id);
+                (&*event.name, wid::event_glyph(graph, port))
+            })
+            .collect(),
+        Side::Trigger => state::triggers(decl)
+            .into_iter()
+            .map(|(id, name)| {
+                let trigger = TriggerPort::new(node_id, id);
+                (name, wid::trigger_glyph(graph, trigger))
+            })
             .collect(),
     };
-    let idx = ports
+    let named: Vec<WidgetId> = ports
         .iter()
-        .position(|&(_, name)| name == port)
-        .or_else(|| port.parse().ok().filter(|idx| *idx < ports.len()))
-        .ok_or_else(|| LocateMiss::not_found(port, ports.iter().map(|&(_, name)| name)))?;
-    let (id, _) = ports[idx];
-    Ok(match side {
-        Side::In => PortRef::input(node_id, id),
-        Side::Out => PortRef::output(node_id, id),
-    })
+        .filter(|&&(name, _)| name == port)
+        .map(|&(_, glyph)| glyph)
+        .collect();
+    if !named.is_empty() {
+        return Ok(named);
+    }
+    port.parse()
+        .ok()
+        .and_then(|idx: usize| ports.get(idx))
+        .map(|&(_, glyph)| vec![glyph])
+        .ok_or_else(|| LocateMiss::not_found(port, ports.iter().map(|&(name, _)| name)))
 }

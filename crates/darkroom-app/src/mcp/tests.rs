@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::connection::{Connection, UNANSWERED_MAX};
 use crate::mcp::content::{Content, ToolAnswer};
-use crate::mcp::protocol::Generation;
+use crate::mcp::protocol::{Generation, Protocol, Step};
 use crate::mcp::server_end::{ServeUntil, ServerEnd, ServerEnds};
 use crate::mcp::session_thread::{self, Ended, Job, Session, SessionThread, ToolError};
 
@@ -26,7 +26,8 @@ const BRIGHTNESS: &str = "Brightness / Contrast";
 
 struct Connected {
     client: Client,
-    session: Arc<SessionThread>,
+    /// Held for as long as the server is asked: its drop ends the editor's thread.
+    session: SessionThread,
     server: JoinHandle<ServerEnd>,
 }
 
@@ -48,10 +49,7 @@ impl Client {
     fn ask(&mut self, method: &str, mut params: Value) -> i64 {
         self.id += 1;
         if self.generation == Generation::Modern {
-            params["_meta"] = json!({
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {},
-            });
+            params["_meta"] = modern_meta();
         }
         let request =
             json!({ "jsonrpc": "2.0", "id": self.id, "method": method, "params": params });
@@ -111,19 +109,42 @@ fn parsed(block: &Value) -> Value {
     serde_json::from_str(text(block)).unwrap()
 }
 
-/// A client of a headless server of a session on `document`, or on a new one.
-fn connect(generation: Generation, display: DisplayKind, document: Option<PathBuf>) -> Connected {
+/// The `_meta` of each request of 2026-07-28.
+fn modern_meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    })
+}
+
+/// The `_meta` of each result of 2026-07-28.
+fn server_meta() -> Value {
+    json!({ "io.modelcontextprotocol/serverInfo": {
+        "name": "darkroom", "version": env!("CARGO_PKG_VERSION"),
+    } })
+}
+
+/// A session on `document`, or on a new one, whose end `ends` is told.
+fn start(
+    display: DisplayKind,
+    document: Option<PathBuf>,
+    ends: &ServerEnds,
+) -> Result<SessionThread, DriverError> {
     let config = SessionConfig {
         display,
         size: UVec2::new(800, 600),
         scale: SystemScale::ONE,
     };
-    let ends = ServerEnds::new();
-    let session = SessionThread::start(
+    SessionThread::start(
         move || session_thread::launch(config, LogRing::default(), document.as_deref()),
         ends.sender.clone(),
     )
-    .unwrap();
+}
+
+/// A client of a headless server of a session on `document`, or on a new one.
+fn connect(generation: Generation, display: DisplayKind, document: Option<PathBuf>) -> Connected {
+    let ends = ServerEnds::new();
+    let session = start(display, document, &ends).unwrap();
     serve(generation, session, ends, ServeUntil::SessionOrClient)
 }
 
@@ -133,14 +154,18 @@ fn serve(
     ends: ServerEnds,
     until: ServeUntil,
 ) -> Connected {
-    let session = Arc::new(session);
     let (input, to) = io::pipe().unwrap();
     let (from, output) = io::pipe().unwrap();
     let server = threads::spawn("test-mcp-server", {
-        let session = Arc::clone(&session);
+        let tasks = session.tasks().clone();
         move || {
-            let input = BufReader::new(input);
-            Connection { input, output }.serve(&session, ends, until)
+            let connection = Connection {
+                input: BufReader::new(input),
+                output,
+                // A test that stops reading waits it out.
+                last_answers_wait: Duration::from_millis(50),
+            };
+            connection.serve(&tasks, ends, until)
         }
     });
     let mut client = Client {
@@ -213,7 +238,7 @@ fn ended(session: &SessionThread) -> String {
     error_text(&answer.recv().unwrap()).to_owned()
 }
 
-/// Both generations list the six tools, each with an example and the schema of its input: an
+/// Both generations list the six tools, each with an example it reads and the schema of its input: an
 /// object whose properties are the fields an agent writes, where every type a schema refers to is
 /// defined. The modern list carries the fields that came with it, and the legacy one none.
 #[test]
@@ -233,7 +258,11 @@ fn the_server_lists_its_six_tools_with_their_schemas() {
     }
 
     let [legacy, modern] = [Generation::Legacy, Generation::Modern].map(|generation| {
-        let Connected { mut client, .. } = connect(generation, DisplayKind::Cpu, None);
+        let Connected {
+            mut client,
+            session: _session,
+            ..
+        } = connect(generation, DisplayKind::Cpu, None);
         client.request("tools/list", json!({}))
     });
     let tools = &legacy["tools"];
@@ -245,6 +274,7 @@ fn the_server_lists_its_six_tools_with_their_schemas() {
             "resultType": "complete",
             "ttlMs": 0,
             "cacheScope": "public",
+            "_meta": server_meta(),
         })
     );
     let properties = [
@@ -259,7 +289,13 @@ fn the_server_lists_its_six_tools_with_their_schemas() {
     assert_eq!(tools.len(), properties.len());
     for (tool, (name, properties)) in tools.iter().zip(properties) {
         assert_eq!(tool["name"], name);
-        assert!(tool["description"].as_str().unwrap().contains("Example:"));
+        let description = tool["description"].as_str().unwrap();
+        let (_, example) = description.split_once("Example: ").unwrap();
+        let arguments: Value = serde_json::from_str(example).unwrap();
+        let params = json!({ "name": name, "arguments": arguments, "_meta": modern_meta() });
+        let params = params.as_object().unwrap().clone();
+        let step = Protocol::default().step("tools/call", params);
+        assert!(matches!(step, Step::Call { .. }), "{name}: {example}");
         let schema = &tool["inputSchema"];
         assert_eq!(schema["type"], "object");
         let mut keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
@@ -285,7 +321,11 @@ fn the_server_lists_its_six_tools_with_their_schemas() {
 /// not open leaves the open document as it was.
 #[test]
 fn an_opened_project_is_driven_through_the_tools() {
-    let Connected { mut client, .. } = connect(Generation::Modern, DisplayKind::Cpu, None);
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = connect(Generation::Modern, DisplayKind::Cpu, None);
     // More calls at once than the server holds: the ones past them wait in the pipe.
     let asked: Vec<i64> = (0..=UNANSWERED_MAX * 2)
         .map(|_| client.ask_tool("darkroom_state", &json!({})))
@@ -327,7 +367,9 @@ fn an_opened_project_is_driven_through_the_tools() {
     let main = &state["graphs"][0];
     assert_eq!(
         keys(&main["nodes"][0]["details"]),
-        ["id", "inputs", "outputs", "run"]
+        [
+            "disabled", "events", "id", "inputs", "outputs", "run", "triggers"
+        ]
     );
     assert_eq!(main["name"], "main");
     let names: Vec<&str> = main["nodes"]
@@ -373,6 +415,12 @@ fn an_opened_project_is_driven_through_the_tools() {
         (
             json!({ "pinch": { "at": { "screen": [1.0, 1.0] }, "factor": 0.0 } }),
             "a pinch factor of 0 zooms nowhere",
+        ),
+        (
+            json!({ "drag": {
+                "from": { "node": BRIGHTNESS }, "to": { "node": BRIGHTNESS }, "steps": 601,
+            } }),
+            "a drag of 601 steps is over the 600 one may take",
         ),
         (
             json!({ "leap": {} }),
@@ -504,7 +552,7 @@ fn a_quit_ends_the_session_and_answers_the_calls_that_wait() {
         ServerEnd::Session(Ended::Quit)
     ));
 
-    session.close();
+    session.tasks().close().unwrap();
     assert_eq!(ended(&session), why);
     let late = run(&session, |_| panic!("late")).recv().unwrap();
     assert!(error_text(&late).starts_with("the editor panicked: late at "));
@@ -547,29 +595,23 @@ fn a_panic_ends_the_session() {
     ));
 }
 
-/// Beside a window the server stays until its client leaves: past a panic each call says how the
-/// session ended, and a session that never started lists the tools and says why at each call.
+/// Beside a window the server stays until its client leaves or the window closes: past a panic each
+/// call says how the session ended, a session that never started lists the tools and says why at each
+/// call, and as the window closes every call taken in is answered.
 #[test]
 fn beside_a_window_the_server_outlives_the_session() {
-    let started = |ends: &ServerEnds| {
-        let config = SessionConfig {
-            display: DisplayKind::Cpu,
-            size: UVec2::new(800, 600),
-            scale: SystemScale::ONE,
-        };
-        SessionThread::start(
-            move || session_thread::launch(config, LogRing::default(), None),
-            ends.sender.clone(),
-        )
-        .unwrap()
-    };
     let ends = ServerEnds::new();
-    let session = started(&ends);
+    let session = start(DisplayKind::Cpu, None, &ends).unwrap();
     let Connected {
         mut client,
         session,
         server,
-    } = serve(Generation::Modern, session, ends, ServeUntil::Client);
+    } = serve(
+        Generation::Modern,
+        session,
+        ends,
+        ServeUntil::ClientOrWindow,
+    );
     run(&session, |_| panic!("boom")).recv().unwrap();
     for _ in 0..2 {
         let message = client.call_error("darkroom_state", &json!({}));
@@ -581,12 +623,44 @@ fn beside_a_window_the_server_outlives_the_session() {
     client.to = None;
     assert!(matches!(server.join().unwrap(), ServerEnd::ClientLeft));
 
+    let ends = ServerEnds::new();
+    let window = ends.sender.clone();
+    let session = start(DisplayKind::Cpu, None, &ends).unwrap();
+    let Connected {
+        mut client,
+        session,
+        server,
+    } = serve(
+        Generation::Modern,
+        session,
+        ends,
+        ServeUntil::ClientOrWindow,
+    );
+    // The calls on their way as the window closes: each is answered before the server ends.
+    let held = hold(&session);
+    let asked: Vec<i64> = (0..3)
+        .map(|_| client.ask_tool("darkroom_state", &json!({})))
+        .collect();
+    let unknown = client.ask("nope", json!({}));
+    assert_eq!(client.answer().unwrap()["id"], unknown, "the calls wait");
+    window.send(ServerEnd::WindowClosed).unwrap();
+    drop(held);
+    for id in asked {
+        assert_eq!(client.answer().unwrap()["id"], id);
+    }
+    assert_eq!(client.answer(), None);
+    assert!(matches!(server.join().unwrap(), ServerEnd::WindowClosed));
+
     let session = SessionThread::not_started(&DriverError::NativeDialog);
-    let Connected { mut client, .. } = serve(
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = serve(
         Generation::Legacy,
         session,
         ServerEnds::new(),
-        ServeUntil::Client,
+        ServeUntil::ClientOrWindow,
     );
     let tools = client.request("tools/list", json!({}));
     assert_eq!(tools["tools"].as_array().unwrap().len(), 6);
@@ -602,7 +676,11 @@ fn beside_a_window_the_server_outlives_the_session() {
 fn a_wait_for_a_run_answers_the_state() {
     let dir = TempDir::new("darkroom-mcp-wait");
     let project = fixture::previews_beside_a_save(dir.path());
-    let Connected { mut client, .. } = connect(Generation::Legacy, DisplayKind::Cpu, None);
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = connect(Generation::Legacy, DisplayKind::Cpu, None);
     client.call("darkroom_open", &json!({ "project": project }));
     let state = client.call_json("darkroom_wait_run", &json!({ "timeout_s": 30 }));
     assert_eq!(state["document"], project.to_str().unwrap());
@@ -614,7 +692,8 @@ fn a_wait_for_a_run_answers_the_state() {
 }
 
 /// A close, which the window's end asks, ends the session and removes its directory before it
-/// returns, though the client stopped reading with its output full.
+/// returns, though the client stopped reading with its output full, and the server ends without
+/// waiting for that client to read on. What the writer still holds, a client that reads on gets.
 #[test]
 fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
     let Connected {
@@ -636,22 +715,22 @@ fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
     }
     // The server is at them by now.
     assert_eq!(client.answer().unwrap()["id"], first);
-    session.close();
+    session.tasks().close().unwrap();
     assert!(
         !fs::exists(session_dir),
         "the close waits for the driver's drop"
     );
     assert_eq!(ended(&session), "the session ended when its window closed");
+    assert!(matches!(
+        server.join().unwrap(),
+        ServerEnd::Session(Ended::Closed)
+    ));
     let mut answered = 1;
     while let Some(answer) = client.answer() {
         assert_eq!(answer["id"], first + answered);
         assert_eq!(answer["result"]["tools"].as_array().unwrap().len(), 6);
         answered += 1;
     }
-    assert!(matches!(
-        server.join().unwrap(),
-        ServerEnd::Session(Ended::Closed)
-    ));
 }
 
 /// A cancelled call that waits neither runs nor answers: the open it asked for does not happen. A
@@ -692,12 +771,16 @@ fn a_cancelled_call_does_not_run() {
 /// each is served. The long line is a byte over the 1 MiB the server reads.
 #[test]
 fn a_bad_line_does_not_end_the_server() {
-    let Connected { mut client, .. } = connect(Generation::Legacy, DisplayKind::Cpu, None);
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = connect(Generation::Legacy, DisplayKind::Cpu, None);
     let refused = |client: &mut Client, code: i32| {
         let answer = client.answer().unwrap();
         assert_eq!(
-            (&answer["id"], &answer["error"]["code"]),
-            (&Value::Null, &json!(code)),
+            (answer.get("id"), &answer["error"]["code"]),
+            (None, &json!(code)),
             "{answer}"
         );
         assert_eq!(client.request("ping", json!({})), json!({}));
@@ -759,7 +842,11 @@ fn the_server_ends_with_its_client() {
 fn a_shot_is_an_image_and_its_legend() {
     let dir = TempDir::new("darkroom-mcp-shot");
     let project = fixture::project(dir.path(), &[BRIGHTNESS]);
-    let Connected { mut client, .. } = connect(
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = connect(
         Generation::Modern,
         DisplayKind::IsolatedTestGpu,
         Some(project),
@@ -792,18 +879,9 @@ fn a_shot_is_an_image_and_its_legend() {
 /// A document that does not open keeps the session from starting.
 #[test]
 fn a_document_that_does_not_open_is_refused() {
-    let config = SessionConfig {
-        display: DisplayKind::Cpu,
-        size: UVec2::new(800, 600),
-        scale: SystemScale::ONE,
-    };
     let dir = TempDir::new("darkroom-mcp-start");
     let missing = dir.join("missing.darkroom");
-    let refused = SessionThread::start(
-        move || session_thread::launch(config, LogRing::default(), Some(&missing)),
-        ServerEnds::new().sender,
-    )
-    .unwrap_err();
+    let refused = start(DisplayKind::Cpu, Some(missing), &ServerEnds::new()).unwrap_err();
     assert!(
         refused.to_string().starts_with("the editor did not open "),
         "{refused}"
@@ -822,7 +900,7 @@ fn a_served_editor_runs_on_the_threads_it_states() {
             session,
             ..
         } = connect(Generation::Legacy, DisplayKind::Cpu, None);
-        session.settle();
+        session.tasks().settle().unwrap();
 
         let mut expected: BTreeMap<String, usize> = (0..par::threads())
             .map(|idx| (format!("par-{idx}"), 1))

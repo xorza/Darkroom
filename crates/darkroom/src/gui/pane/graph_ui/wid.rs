@@ -111,13 +111,13 @@ pub(super) fn input_cell(graph: GraphId, port: PortRef) -> WidgetId {
 
 /// An event port glyph. A separate id space from [`port_circle`], as events are indexed
 /// independently of outputs.
-pub(super) fn event_glyph(graph: GraphId, event: EventPort) -> WidgetId {
+pub(crate) fn event_glyph(graph: GraphId, event: EventPort) -> WidgetId {
     of_event("event_glyph", graph, event)
 }
 
 /// A trigger's glyph, where a subscription lands: a node's own on its header, or an `Outputs`
 /// node's row, so `CanvasGeometry` and `SubscriptionUi` poll its geometry as a wire drop target.
-pub(super) fn trigger_glyph(graph: GraphId, trigger: TriggerPort) -> WidgetId {
+pub(crate) fn trigger_glyph(graph: GraphId, trigger: TriggerPort) -> WidgetId {
     of_trigger("trigger_glyph", graph, trigger)
 }
 

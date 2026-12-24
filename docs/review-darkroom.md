@@ -132,28 +132,6 @@ Drag::Cut                                                       // one-frame edg
 pub fn request_close(&mut self) -> &mut Self;                   // the next frame reads `close_requested`
 ```
 
-### `driver/` and `crates/darkroom-app/src/mcp/`
-
-```rust
-// driver/mod.rs
-pub fn act(&mut self, actions: &[Action], given_up: &dyn Fn() -> bool) -> Result<ActReport, ActFailure>;
-// driver/locator.rs
-pub enum Side { In, Out, Event, Trigger }
-fn find_ports(..) -> Result<Vec<PortRef>, LocateMiss>;
-// driver/state.rs, driver/shot.rs
-pub struct GraphDetails { pub event_wires: Vec<String>, .. }
-pub struct NodeDetails { pub events: Vec<String>, pub disabled: bool, .. }
-pub struct LegendNode { pub graph: String, .. }
-
-// mcp/params.rs
-const DRAG_STEPS_MAX: u32 = 600;
-ParamError::TooManySteps { steps: NonZeroU32 }
-// mcp/session_thread.rs, on the `Clone` handle
-pub(super) fn close(&self) -> Result<(), SessionGone>;              // Tasks, with run_and_wait
-// mcp/server_end.rs
-enum ServerEnd { WindowClosed, .. }
-```
-
 ## Target: ownership
 
 What changes is marked. `shared` lines are judged below.
@@ -163,9 +141,9 @@ main                                                       ownership
 ├─ darkroom::run ─ WinitHost ─ App                         [main thread]
 ├─ mcp::serve_window
 │  ├─ run_driven ─ WinitHost ─ App                         [main thread]
-│  ├─ owns Tasks (a clone), by channel (bound 1)           was Arc<SessionThread>
-│  ├─ owns Sender<ServerEnd>, Receiver<()> `served`        new
-│  └─ thread mcp-server ─ owns SessionThread, ServerEnds, Connection
+│  ├─ owns SessionThread, by channel (bound 1)
+│  ├─ owns Sender<ServerEnd>, Receiver `served`
+│  └─ thread mcp-server ─ owns Tasks (a clone), ServerEnds, Connection
 └─ mcp::serve_headless ─ owns SessionThread, ServerEnds, Connection
 
 SessionThread
@@ -174,13 +152,13 @@ SessionThread
 Connection::serve
 ├─ channel ServerEnd (bound 4) ← reader, writer, session, window
 ├─ shared Arc<Unanswered>
-├─ thread mcp-writer ─ waited for, at most 1 s             was joined with no bound
+├─ thread mcp-writer ─ waited for, at most 1 s
 └─ thread mcp-reader (detached) ─ owns Tasks (a clone)
 
 Driver
 ├─ owns Backend ─ Offscreen { App, Harness } | Window { WindowLink, Remote<App> }
 ├─ owns TempDir, LogRing, RunWatch
-└─ owns VecDeque<PathBuf> of the last 64 shots             was unbounded
+└─ owns ShotFiles ─ VecDeque<PathBuf> of the last 64
 
 App
 ├─ owns Session
@@ -230,7 +208,6 @@ AppCtx, DocCtx, GraphCtx, NodeCtx, DrawCtx: borrows of the above for one stage o
 | `DynamicValue`'s `Arc`, in the previews | cache, store, converter | kept: hundreds of MB, immutable |
 | palantir's `ImageHandle` | store, viewer, paint list | kept: palantir's design, the paint outlives the call |
 | `macos/open_files.rs` thread-local `RefCell` | the Objective-C method | kept: a callback with no user data |
-| `mcp/mod.rs` `Arc<SessionThread>` | main, server thread | replaced: a `Tasks` clone |
 | `mcp/connection.rs` `Arc<Unanswered>`, two `Mutex`, `Condvar` | serve, reader, each permit | kept: a permit travels with its answer over three threads |
 | `mcp/session_thread.rs` thread-local `Cell`, `Once` | the panic hook | kept: the hook is the process's |
 
@@ -300,12 +277,6 @@ named.
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
   Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
   two steps for nothing.
-- **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
-  cancellation stop processing
-  ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
-  Refused: cutting an action in half, which can leave a button held.
-- **A driven session keeps its last 64 shots.** Its answer carries the picture itself, so the file is a
-  copy an agent may read again soon. Refused: all of them, in a folder that is RAM on some systems.
 
 ## Looked at and kept
 
@@ -328,44 +299,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 13: the driver and the MCP server
-
-Files: `driver/`, `crates/darkroom-app/src/mcp/`, `crates/darkroom-app/Cargo.toml`, `packaging/`. After 4 and 9.
-
-- [ ] **13.1** `mcp/tool.rs:154`, `driver/mod.rs` `act`: a cancelled act plays on, clicking and saving in the
-  person's file, and holds the process after the client left. `given_up` before each action;
-  `DRAG_STEPS_MAX`, as one drag may ask for 4 billion frames.
-- [ ] **13.2** `mcp/mod.rs:65,87`, `connection.rs:99`, `session_thread.rs`: beside a window the last answer
-  races the exit; headless the writer's join has no bound; `Arc<SessionThread>` is shared to post one task.
-  `ServerEnd::WindowClosed`, `served`, a wait of at most 1 s; `close` on `Tasks`.
-- [ ] **13.3** `driver/locator.rs` `find_all`: a port cannot be named while a ghost of that title exists. Keep
-  the first miss and answer it only when nothing matched.
-- [ ] **13.4** `driver/locator.rs` `find_port`: of two ports of one name the first is taken in silence.
-  `find_ports`: `Ambiguous`, and `nth` picks.
-- [ ] **13.5** `driver/shot.rs` `legend`: a shot of two graphs lists one. Each graph with a pane, and
-  `LegendNode::graph`.
-- [ ] **13.6** `driver/state.rs`, `locator.rs`: an event wire is invisible and its ends have no name.
-  `event_wires`, `events`, `disabled`, `Side::{Event, Trigger}`.
-- [ ] **13.7** `driver/{offscreen,window_backend,backend}.rs`: six verbs are written twice and have drifted: an
-  offscreen open can settle on a frame that never showed the document, and a call after a quit answers
-  differently. One body a verb over `AgentWindow`, `query` for both.
-- [ ] **13.8** `driver/mod.rs` `ProjectFiles::of`: a project copy fails on a socket, as git's fsmonitor makes,
-  and hangs on a pipe. Files, folders; the rest is stepped over.
-- [ ] **13.9** `driver/mod.rs` `act`: an answer queued for a window that hangs can answer the person's own
-  dialog later. When the drop's query fails, `run_on_main` drops it.
-- [ ] **13.10** `driver/mod.rs` `shot`: shots pile up in RAM on some systems. The last 64 stay, and the
-  tool's text says so.
-- [ ] **13.11** `mcp/protocol.rs:386,273`: a refusal with no id writes `"id": null`, which both schemas leave
-  out; the newer asks for `serverInfo` in each result's `_meta`.
-- [ ] **13.12** `mcp/params.rs:22`, `tool.rs:116`: the defaults are written twice, once for the agent alone.
-  Format them.
-- [ ] **13.13** `Cargo.toml:7`: `[package.metadata.bundle]` feeds a tool nothing runs and disagrees with
-  `Info.plist`. Delete it; its note on the icons goes to `packaging/macos/bundle.sh`.
-- [ ] **13.14** `packaging/{macos,linux}/install.sh`: a relative `DARKROOM_BIN` installs a dead link. Resolve it
-  before the `cd`; refuse one that does not run.
-- [ ] **13.15** `driver/tests.rs`: one opening 18 times: `opened`, `header`, `port`. The `SessionConfig` of
-  `mcp/tests.rs` once.
 
 ## Batch 14: opening an archive off the frame
 
@@ -456,3 +389,14 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
   turns the axis the way most strands run, so a band's head keeps its side as its wires turn past
   vertical.
 - **12.4** `Held` is `Pan(Vec2)` or `Zoom(Viewport)`, each what Esc puts back; the last one pressed holds.
+- **13.1, 13.12** the schema's field texts state no default and no bound: the tool's own text holds them,
+  formatted from the constants, as the derive reads a plain doc comment alone.
+- **13.2** the main thread owns the `SessionThread` and the server a `Tasks` clone, not the other way: the
+  window can show a copy the session's directory holds, so the session outlives the client.
+  `ServeUntil::Client` is `ClientOrWindow`.
+- **13.4** `find_ports` returns the ports' glyphs, not `PortRef`s, which name no event and no trigger.
+- **13.6** `NodeDetails::triggers` too, so both ends of an event wire have a name to drag by; a node's own
+  trigger, which the canvas shows with no name, is `trigger`.
+- **13.10** the files are a type of their own, `ShotFiles`, which a test fills with no GPU.
+- **13.14** a build that does not run is refused on macOS too, not only a `DARKROOM_BIN`: the check is
+  the version the bundle is stamped with, read before the bundle in place goes.

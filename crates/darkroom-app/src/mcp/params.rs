@@ -25,6 +25,8 @@ pub(crate) const UI_LIMIT: usize = 50;
 pub(crate) const RUN_TIMEOUT_S: f32 = 60.0;
 /// An hour, past any run an agent waits for in one call.
 pub(crate) const RUN_TIMEOUT_S_MAX: f32 = 3600.0;
+/// Ten seconds of frames, as each step waits for one: past any drag that shows a move on its way.
+pub(crate) const DRAG_STEPS_MAX: u32 = 600;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -62,8 +64,8 @@ pub(crate) struct ActParams {
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateParams {
     /// `concise` (the default): each graph's nodes and selection, the focus, the status and the
-    /// undo. `detailed` adds each node's id, ports, bindings and run status, and each graph's
-    /// wires and camera.
+    /// undo. `detailed` adds each node's id, ports, bindings, events and run status, and each
+    /// graph's wires, event wires and camera.
     #[serde(default)]
     pub(crate) detail: DetailParam,
     /// Only the nodes whose name contains this, and the wires with one at either end.
@@ -75,7 +77,7 @@ pub(crate) struct StateParams {
 pub(crate) struct UiParams {
     /// Only the widgets whose text contains this, ignoring case.
     pub(crate) filter: Option<String>,
-    /// The most widgets to list, 50 by default; the reply says how many it left out.
+    /// The most widgets to list; the reply says how many it left out.
     pub(crate) limit: Option<usize>,
 }
 
@@ -85,14 +87,14 @@ pub(crate) struct ShotParams {
     /// What to picture; the whole window by default.
     #[serde(default)]
     pub(crate) region: RegionParam,
-    /// The picture's longer side at most, in pixels; 1280 by default.
+    /// The picture's longer side at most, in pixels.
     pub(crate) max_side: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WaitRunParams {
-    /// Seconds to wait for the run, from 0 to 3600, 60 by default.
+    /// Seconds to wait for the run.
     pub(crate) timeout_s: Option<f32>,
 }
 
@@ -129,7 +131,7 @@ pub(crate) enum ActionParam {
         button: ButtonParam,
         #[serde(default)]
         mods: Vec<ModParam>,
-        /// Pointer moves on the way, at least 1; 8 by default.
+        /// Pointer moves on the way, at least 1.
         steps: Option<NonZeroU32>,
     },
     /// Scroll there by `delta` logical pixels; a positive `y` scrolls content down.
@@ -162,7 +164,7 @@ pub(crate) enum LocatorParam {
     Node(String),
     /// A node's title bar, by its name or id: drag it to move the node, double-click to rename.
     Header(String),
-    /// A port circle: the node by name or id, `in` or `out`, the port by name or index.
+    /// A port's glyph: the node by name or id, the side, the port by name or index.
     Port {
         node: String,
         side: SideParam,
@@ -177,8 +179,8 @@ pub(crate) enum LocatorParam {
     Screen([Finite; 2]),
     /// Another locator's point, moved by `[dx, dy]` logical pixels.
     Offset { of: Box<Self>, by: [Finite; 2] },
-    /// The match at `index`, from 0, of a `node` or `text` locator that matches several, in the
-    /// order an ambiguity error lists them.
+    /// The match at `index`, from 0, of a locator that matches several, in the order an ambiguity
+    /// error lists them.
     Nth { of: Box<Self>, index: usize },
 }
 
@@ -187,6 +189,11 @@ pub(crate) enum LocatorParam {
 pub(crate) enum SideParam {
     In,
     Out,
+    /// The events the node fires, which an event wire leaves.
+    Event,
+    /// Where an event wire lands: the node's own, named `trigger`, or an `Outputs` node's, each
+    /// named as its event.
+    Trigger,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
@@ -262,6 +269,7 @@ impl JsonSchema for Finite {
 pub(crate) enum ParamError {
     BadChord { chord: String },
     BadPinch { factor: f32 },
+    TooManySteps { steps: NonZeroU32 },
 }
 
 impl fmt::Display for ParamError {
@@ -276,6 +284,10 @@ impl fmt::Display for ParamError {
                 f,
                 "a pinch factor of {factor} zooms nowhere; give a positive one, above 1 to zoom in"
             ),
+            Self::TooManySteps { steps } => write!(
+                f,
+                "a drag of {steps} steps is over the {DRAG_STEPS_MAX} one may take; each is a frame"
+            ),
         }
     }
 }
@@ -289,7 +301,7 @@ impl From<DetailParam> for Detail {
     }
 }
 
-/// A key is parsed here, so a batch with a bad one is refused before any of it plays.
+/// What no input can be is refused here, before any of its batch plays.
 impl TryFrom<ActionParam> for Action {
     type Error = ParamError;
 
@@ -309,13 +321,19 @@ impl TryFrom<ActionParam> for Action {
                 button,
                 mods,
                 steps,
-            } => play(Play::Drag {
-                from: from.into(),
-                to: to.into(),
-                button: button.into(),
-                mods: modifiers(&mods),
-                steps: steps.unwrap_or(PalantirAction::DRAG_STEPS),
-            }),
+            } => {
+                let steps = steps.unwrap_or(PalantirAction::DRAG_STEPS);
+                if steps.get() > DRAG_STEPS_MAX {
+                    return Err(ParamError::TooManySteps { steps });
+                }
+                play(Play::Drag {
+                    from: from.into(),
+                    to: to.into(),
+                    button: button.into(),
+                    mods: modifiers(&mods),
+                    steps,
+                })
+            }
             ActionParam::Scroll { at, delta } => play(Play::Scroll {
                 at: at.into(),
                 delta: WheelDelta::pixels(vec2(delta)),
@@ -347,6 +365,8 @@ impl From<LocatorParam> for Locator {
                 side: match side {
                     SideParam::In => Side::In,
                     SideParam::Out => Side::Out,
+                    SideParam::Event => Side::Event,
+                    SideParam::Trigger => Side::Trigger,
                 },
                 port,
             }),
@@ -507,14 +527,14 @@ mod tests {
             (
                 json!({ "drag": {
                     "from": { "screen": [1.0, 2.0] }, "to": { "screen": [3.0, 4.0] },
-                    "button": "right", "mods": ["shift", "meta"], "steps": 3,
+                    "button": "right", "mods": ["shift", "meta"], "steps": 600,
                 } }),
                 Action::Play(Play::Drag {
                     from: at(1.0, 2.0),
                     to: at(3.0, 4.0),
                     button: PointerButton::Right,
                     mods: ShortcutMods::SHIFT | ShortcutMods::META,
-                    steps: 3.try_into().unwrap(),
+                    steps: 600.try_into().unwrap(),
                 }),
             ),
             (

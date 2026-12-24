@@ -111,6 +111,31 @@ impl Tasks {
             .send(Posted::Task(Box::new(task)))
             .map_err(|_| SessionGone)
     }
+
+    /// End the session because its window closed, and wait until its driver and session directory
+    /// are gone: the process ends with the window and would leave the directory behind.
+    pub(crate) fn close(&self) -> Result<(), SessionGone> {
+        self.run_and_wait(|session| {
+            session.end(Ended::Closed);
+        })
+    }
+
+    /// Wait until the tasks posted so far are done.
+    pub(crate) fn settle(&self) -> Result<(), SessionGone> {
+        self.run_and_wait(|_| {})
+    }
+
+    fn run_and_wait(
+        &self,
+        task: impl FnOnce(&mut Session) + Send + 'static,
+    ) -> Result<(), SessionGone> {
+        let (done, wait) = mpsc::sync_channel(1);
+        self.post(move |session| {
+            task(session);
+            done.send(()).ok();
+        })?;
+        wait.recv().map_err(|_| SessionGone)
+    }
 }
 
 impl SessionThread {
@@ -160,29 +185,6 @@ impl SessionThread {
 
     pub(crate) const fn tasks(&self) -> &Tasks {
         &self.tasks
-    }
-
-    /// End the session because its window closed, and wait until its driver and session directory
-    /// are gone: the process ends with the window and would leave the directory behind.
-    pub(crate) fn close(&self) {
-        self.run_and_wait(|session| {
-            session.end(Ended::Closed);
-        });
-    }
-
-    pub(crate) fn settle(&self) {
-        self.run_and_wait(|_| {});
-    }
-
-    fn run_and_wait(&self, task: impl FnOnce(&mut Session) + Send + 'static) {
-        let (done, wait) = mpsc::sync_channel(1);
-        let posted = self.tasks.post(move |session| {
-            task(session);
-            done.send(()).ok();
-        });
-        if posted.is_ok() {
-            wait.recv().ok();
-        }
     }
 }
 

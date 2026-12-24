@@ -506,6 +506,10 @@ pub(crate) mod internals {
         None
     }
 
+    pub(crate) const fn make_socket(_path: &Path) -> bool {
+        false
+    }
+
     /// Whether a link made in `dir` succeeds: Windows refuses one outside Developer Mode or an
     /// elevated process. A link to a missing file, removed at once, tells.
     pub(crate) fn symlinks_allowed(dir: &Path) -> bool {

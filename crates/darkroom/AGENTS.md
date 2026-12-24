@@ -65,6 +65,12 @@ desktop for an agent or a test.
   person's own; an answer that waits for a later act, which the person's own dialog would take.
 - **A screenshot is product API**, the request View ▸ Copy View as Image makes. Refused: a
   test-only readback.
+- **An act stops where its caller did**, between two actions, as MCP asks that a receiver of a
+  cancellation stop processing
+  ([cancellation](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)).
+  Refused: cutting an action in half, which can leave a button held.
+- **A driven session keeps its last 64 shots.** Its answer carries the picture itself, so the file is a
+  copy an agent may read again soon. Refused: all of them, in a folder that is RAM on some systems.
 - **A lost device is replaced offscreen too**, through the call the start made, so an agent sees
   the editor recover. Refused: a session that ends with its device.
 - **No CPU display in the product**: headless needs a GPU adapter, a software one included.
