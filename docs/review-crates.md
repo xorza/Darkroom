@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 14 batches, 199 items
+- [Part 2: Plan](#part-2-plan): 14 batches, 197 items
 
 # Part 1: Proposal
 
@@ -2028,13 +2028,6 @@ Files: `darkroom`: `core/runtime_host`, `core/status_log`, `core/worker_bridge`,
 
 SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker and land as one change.
 
-- [ ] **SCE-3: A disabled instance still passes events and values through itself, and the test that denies it cannot fail.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/exec/compile/mod.rs (`collect_triggered` and `lower`, the `NodeKind::Instance` arms); crates/scenarium/src/exec/compile/tests/flatten.rs:440-510 and :297-350
-  - **Defect:** neither walk reads `node.disabled`; graph/node/mod.rs:59-62 says a binding from a disabled node acts as unbound. In `an_event_crosses_boundaries_on_the_interface` the enabled instance 2 reaches the same sink 3 as the disabled 4, and `dedup` hides the second route.
-  - **Who meets it:** latent in the editor: its toggle shows on sinks alone, and `NodeCtx::sink` is false for an instance; a document that holds `disabled: true` on an instance, or the library API, meets it
-  - **Target:** `collect_triggered`: an arm `NodeKind::Instance { .. } if node.disabled => {}` ahead of the present one. `lower`: a local `disabled_in: Option<InstancePath>`, set to the inside path of the first disabled instance the walk enters. When set, a constant lowers to `None`, and a body node lowers to `Wire` only if its program id starts with that path (the test `join_instance_caches` already makes), else `None`. So a node inside stays wired, the planner reads its own flag, and a node seed still overrides it; a passthrough and a constant are unbound. A walk that starts inside a disabled instance and goes out is unchanged.
-    Tests: the event test gets `sink` 5 on `EventPort(4, OUT)` alone; the ticker's subscribers are `["sink"]`, without 5 (today it lists both). `adder_doc` with instance 2 disabled: `pass sink` lowers to `none`, `sum sink` to `wire add in 2#0`; with the compound's `SUM` output bound to a constant, `sum sink` lowers to `none`.
-
 - [ ] **SCA1: A disk blob outlives a change of its func's algorithm, as nothing in the key says the algorithm moved and the two written rules on func ids contradict each other.** *bug, wrong result*
   - **Where:** crates/scenarium/src/exec/cache/digest/mod.rs:16-21 and :50 (`DOMAIN`); crates/scenarium/src/exec/cache/runtime_cache/mod.rs:414-419; crates/scenarium/src/decl/func/func_signature/mod.rs (`FuncRef`); crates/scenarium/src/decl/func/func_decl.rs; crates/scenarium/src/decl/func/func_builder.rs; crates/scenarium/src/decl/func/mod.rs:134; crates/scenarium/src/library/func_redirect.rs:12-13; AGENTS.md ("New ids come from"); test callers of `FuncRef::new`: crates/scenarium/src/internals/mod.rs:54, crates/scenarium/src/internals/program/node_builder.rs:173, crates/scenarium/src/exec/cache/digest/tests.rs:112
   - **Defect:** `node_digest` folds `DOMAIN`, id and port signature only. `git show --stat 0eafa04a2` changes scnr.rs, ml_denoise.rs and the ML backend and no lens file; both nodes are `.pure()` under unchanged ids. f765a24f4, 40 minutes later, raised the image codec version, which masked that one case. `FuncRedirect` has no use outside scenarium. AGENTS.md says "A shipped id never changes"; digest/mod.rs says "Give a changed implementation a new id".
@@ -2046,12 +2039,6 @@ SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker a
     Guard against forgetting: one lens test over every pure func `lens` registers, on a small fixed fixture through `FuncInvoker`, compares `(func id, revision, blake3 of the output bytes)` with a committed `crates/lens/snapshots/func_outputs.ron`; a moved hash under an unmoved revision fails with "raise the revision". lumos's characterization already demands the same bits on every system, so a hash is a sound comparison. The two ONNX funcs need a model file: they are named in the test as unguarded, with that reason, and a func in neither list fails the test. Do not reuse lumos's snapshots for this, as they cover neither SCNR nor the ML ops.
     Tests: digest/tests.rs: same id and signature, revisions 0 and 1, digests differ, and so does the consumer's. Engine: disk-backed node, revision 0: calls 1; reopen over the same folder: calls 1; reopen at revision 1: calls 2.
   - **Saved format:** documents none. Every existing cache blob misses once (`DOMAIN` v9) and is rewritten.
-
-- [ ] **SCD-5: The FPS event runs slow, as each fire starts its period at the late wake-up.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/builtin/worker_events_library/mod.rs:46-101
-  - **Defect:** walked at 400 Hz: due 2.5 ms, woken at 3, the next due 5.5, woken at 6. The real rate depends on the timer.
-  - **Who meets it:** any person who drives a graph from Frame Event: 400 Hz on a 1 ms timer fires every 3 ms, 333 a second
-  - **Target:** in the event, `let due = last_fps_emit + period; let now = Instant::now(); if now < due { continue } last_fps_emit = if now - due < period { due } else { now };`; in the body, `delta = now.duration_since(prev.last_exec).as_secs_f64()`. A late fire keeps the schedule and a missed period is skipped, not caught up in a burst, near tokio's `MissedTickBehavior::Skip` (https://docs.rs/tokio/latest/tokio/time/enum.MissedTickBehavior.html). Test on paused time: 400 fires at 400 Hz take 1000 ms (today 1200); existing numbers stay.
 
 ## Batch 9: The canvas and its gestures
 

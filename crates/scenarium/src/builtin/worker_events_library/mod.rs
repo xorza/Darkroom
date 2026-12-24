@@ -21,6 +21,7 @@ pub const FRAME_EVENT_FUNC_ID: FuncId = FuncId::literal("714dbc9a-ac0a-428b-90ee
 struct FpsEventState {
     period: Option<Duration>,
     last_exec: Instant,
+    /// When the last FPS event was due, or when it fired, where a period or more was missed.
     last_fps_emit: Instant,
     frame_no: i64,
 }
@@ -44,24 +45,27 @@ fn fps_period(frequency: f64) -> InvokeResult<Option<Duration>> {
     Ok(Some(period))
 }
 
+/// Fires a period after the last event was due, not after it was handled, so a timer that wakes late
+/// does not slow the rate. A period missed whole is skipped, not caught up in a burst, near tokio's
+/// [`MissedTickBehavior::Skip`](tokio::time::MissedTickBehavior::Skip).
 async fn wait_for_fps_event(state: SharedAnyState) {
     loop {
-        let delay = {
+        let due = {
             let state = state.lock();
             let fps_state = state
                 .get::<FpsEventState>()
                 .expect("node must execute before registering its events");
             fps_state
                 .period
-                .map(|period| period.saturating_sub(fps_state.last_fps_emit.elapsed()))
+                .map(|period| fps_state.last_fps_emit + period)
         };
 
-        let Some(delay) = delay else {
+        let Some(due) = due else {
             future::pending::<()>().await;
             return;
         };
-        if !delay.is_zero() {
-            time::sleep(delay).await;
+        if Instant::now() < due {
+            time::sleep_until(due).await;
         }
 
         let mut state = state.lock();
@@ -71,11 +75,13 @@ async fn wait_for_fps_event(state: SharedAnyState) {
         let Some(period) = fps_state.period else {
             continue;
         };
-        if fps_state.last_fps_emit.elapsed() < period {
+        let due = fps_state.last_fps_emit + period;
+        let now = Instant::now();
+        if now < due {
             continue;
         }
 
-        fps_state.last_fps_emit = Instant::now();
+        fps_state.last_fps_emit = if now - due < period { due } else { now };
         return;
     }
 }
@@ -103,7 +109,7 @@ pub fn worker_events_library() -> LibraryBuilder {
                 {
                     let mut event_state = event_state.lock();
                     if let Some(prev) = event_state.get_mut::<FpsEventState>() {
-                        delta = prev.last_exec.elapsed().as_secs_f64();
+                        delta = now.duration_since(prev.last_exec).as_secs_f64();
                         frame_no = prev.frame_no;
                         prev.period = period;
                         prev.last_exec = now;

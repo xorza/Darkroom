@@ -387,6 +387,30 @@ fn each_instance_expands_apart_and_a_disabled_one_disables_its_nodes() {
     assert!(program["src"][0].contains("disabled=false"));
 }
 
+/// A disabled instance hands on nothing of its own or from outside: a value passing through it and
+/// a constant on its output are unbound past it, while a node inside stays wired, as the plan reads
+/// that it is disabled.
+#[test]
+fn a_disabled_instance_hands_on_no_value() {
+    let mut doc = adder_doc();
+    doc.main().find_mut(n(2)).unwrap().disabled = true;
+    let labels = HashMap::from([
+        (path(&[1]), "src"),
+        (path(&[2, 13]), "add in 2"),
+        (path(&[3]), "sum sink"),
+        (path(&[4]), "pass sink"),
+    ]);
+    let program = labelled(&doc.compile(), &labels);
+    assert_eq!(program["sum sink"][1..], ["wire add in 2#0".to_owned()]);
+    assert_eq!(program["pass sink"][1..], ["none".to_owned()]);
+
+    let adder = doc.graphs.graph_mut(GraphId::Compound(ADDER));
+    let outputs = adder.outputs_node();
+    adder.set_input_binding(InputPort::new(outputs, SUM), Binding::Const(5i64.into()));
+    let program = labelled(&doc.compile(), &labels);
+    assert_eq!(program["sum sink"][1..], ["none".to_owned()]);
+}
+
 /// Whether a program writes to disk is a question about its program nodes: an `add` inside an
 /// instance saved to disk makes it so.
 #[test]
@@ -441,8 +465,9 @@ fn a_subscription_inside_a_compound_stays_inside_each_instance() {
 /// when its trigger `in` is triggered, by its `Inputs` node firing it into its `Outputs` node;
 /// `outer` places a `relay` 61 inside, so an event goes two levels in and two out. In the main
 /// graph `ticker` 1 fires into instance 2's trigger, instance 2's event lands on `sink` 3, and a
-/// disabled instance 4 passes nothing: the ticker's subscribers are the sink alone, and a ticker
-/// inside `relay` that fires its `Outputs` node reaches the main graph's sink too.
+/// disabled instance 4 passes nothing on to `sink` 5: the ticker's subscribers are the first sink
+/// alone, and a ticker inside `relay` that fires its `Outputs` node reaches the main graph's sink
+/// too.
 #[test]
 fn an_event_crosses_boundaries_on_the_interface() {
     use crate::decl::ports::EventDecl;
@@ -485,23 +510,27 @@ fn an_event_crosses_boundaries_on_the_interface() {
     };
     doc.graphs.insert_compound(relay_id, relay);
     doc.graphs.insert_compound(outer_id, outer);
-    let (ticker, sink) = (node(&doc.library, TICKER), node(&doc.library, SINK));
+    let ticker = node(&doc.library, TICKER);
     doc.main().insert(n(1), ticker);
     doc.place(n(2), outer_id);
-    doc.main().insert(n(3), sink);
+    for id in [n(3), n(5)] {
+        let sink = node(&doc.library, SINK);
+        doc.main().insert(id, sink);
+    }
     doc.place(n(4), outer_id);
     doc.main().find_mut(n(4)).unwrap().disabled = true;
     let main = doc.main();
     main.subscribe(EventPort::new(n(1), FIRST), n(2));
     main.subscribe(EventPort::new(n(1), FIRST), n(4));
     main.subscribe(EventPort::new(n(2), OUT), n(3));
-    main.subscribe(EventPort::new(n(4), OUT), n(3));
+    main.subscribe(EventPort::new(n(4), OUT), n(5));
     doc.graphs.validate_with(&doc.library).unwrap();
 
     let compiled = doc.compile();
     let labels = HashMap::from([
         (path(&[1]), "ticker"),
         (path(&[3]), "sink"),
+        (path(&[5]), "sink of the disabled"),
         (path(&[2, 61, 53]), "inner ticker"),
         (path(&[4, 61, 53]), "disabled inner ticker"),
     ]);
