@@ -90,6 +90,15 @@ desktop for an agent or a test.
 - **The camera is outside the undo history**, as Photoshop keeps pan and zoom out of History.
 - **A held gesture is one entry, and Esc takes it back whole.** Refused: Blender's Shift+D, where
   Esc leaves the copy.
+- **Esc puts a drag back where it began, whatever landed in between.** The open entry is withdrawn,
+  then the start is applied as a plain edit, a no-op when the entry was whole. Refused: holding a
+  landed job or library update until the drag ends, which leaves a driver that holds a button waiting
+  on work that cannot land. An edit from elsewhere still splits the undo entry, as it came between.
+- **A gesture that was cut off commits nothing it had only drawn**: palantir tells a release from a
+  press that lost its window, as the web tells `pointerup` from `pointercancel`
+  ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event)). A value field
+  and a moved node keep where they got to, as each frame showed it. Refused: one edge for both, by
+  which a half-drawn cut deleted what lay under it.
 
 ### Wire ties
 

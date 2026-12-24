@@ -301,6 +301,7 @@ impl Editor {
         // One held drag for the whole run, so its frames fold into one undo entry.
         let gesture = GestureId::default().next();
         self.run_state.previews_mut().land(ui);
+        let mut held = None;
         let intent = match scenario {
             Scenario::Cached | Scenario::Click | Scenario::Typing => return,
             // Its publishes would replace the image the viewer is waiting for.
@@ -327,16 +328,19 @@ impl Editor {
             }
             Scenario::Drag => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
+                held = Some(gesture);
                 GraphIntent::MoveSelection {
-                    gesture,
                     members: Rc::clone(&pipeline.dragged),
                     offset: Vec2::new(if n.is_multiple_of(2) { 1.0 } else { 0.0 }, 0.0),
                 }
             }
         };
-        self.session.apply_edit(
-            GraphId::Main,
-            intent,
+        self.session.apply_edits(
+            [DocumentRequest::Graph {
+                graph: GraphId::Main,
+                intent,
+                gesture: held,
+            }],
             self.library.cur(),
             &mut self.requests,
         );

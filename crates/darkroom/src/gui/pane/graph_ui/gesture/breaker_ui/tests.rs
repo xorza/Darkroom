@@ -93,7 +93,7 @@ fn the_breaker_cuts_a_node_it_crossed_after_a_pan_moves_it_out_of_view() {
 /// latched, so it cuts the wire it passed.
 #[test]
 fn a_flick_across_a_wire_cuts_it() {
-    use palantir::PointerButton;
+    use palantir::{InputEvent, PointerButton};
     use scenarium::{InputPort, OutputPort, PortId};
 
     let mut fixture = DocumentFixture::default();
@@ -107,9 +107,20 @@ fn a_flick_across_a_wire_cuts_it() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
     let middle = (h.port_center(output.into()) + h.port_center(input.into())) * 0.5;
-    h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
-    h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
-    h.frame();
+    let scribble = |h: &mut CanvasHarness| {
+        h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
+        h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
+        h.frame();
+        assert!(h.graph_ui.gestures.breaker_ui.in_flight());
+    };
+    // Another application took the focus: nobody finished the line, so it cuts nothing.
+    scribble(&mut h);
+    h.ui.on_input(InputEvent::SurfaceFocusLost);
+    let cut_off = h.frame();
+    assert!(cut_off.is_empty(), "{cut_off:?}");
+    assert!(!h.graph_ui.gestures.breaker_ui.in_flight());
+
+    scribble(&mut h);
     h.ui.release(PointerButton::Right);
     let released = h.frame();
     assert!(

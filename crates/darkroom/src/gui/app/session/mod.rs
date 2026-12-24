@@ -93,11 +93,7 @@ impl Session {
         library: &Library,
         requests: &mut Requests,
     ) {
-        self.apply_edits(
-            [DocumentRequest::Graph { graph, intent }],
-            library,
-            requests,
-        );
+        self.apply_edits([DocumentRequest::edit(graph, intent)], library, requests);
     }
 
     /// [`Self::apply_edit`] for several edits as one undo entry.

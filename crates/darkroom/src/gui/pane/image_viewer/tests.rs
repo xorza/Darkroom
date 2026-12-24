@@ -574,7 +574,7 @@ fn the_stretch_toggle_sets_the_previews_display() {
         (DisplayStretch::Auto, DisplayStretch::Linear),
     ] {
         let requests = toggle(&mut h, from);
-        let [DocumentRequest::Graph { graph, intent }] = requests.as_slice() else {
+        let [DocumentRequest::Graph { graph, intent, .. }] = requests.as_slice() else {
             panic!("{from:?}: one graph edit, not {requests:?}");
         };
         assert_eq!(*graph, GraphId::Main);

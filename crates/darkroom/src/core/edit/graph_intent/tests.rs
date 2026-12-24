@@ -5,14 +5,15 @@ use common::ErrorChain;
 use glam::Vec2;
 use scenarium::{
     Binding, BindingRejection, Boundary, CacheMode, Compound, CompoundId, ConstValue, DataType,
-    DetachReason, EventDecl, EventPort, FuncId, GhostBinding, GhostNode, GraphId, InputDecl,
-    InputPort, InputState, Interface, Keep, Library, Node, NodeId, OutputDecl, OutputPort,
-    PlacementRejection, ProgramShape, Subscription, SubscriptionRejection, Unresolved, Wiring,
-    internals,
+    DetachReason, EventDecl, EventPort, FuncId, GhostBinding, GhostNode, GhostSubscription,
+    GraphId, InputDecl, InputPort, InputState, Interface, Keep, Library, Node, NodeId, NodeRemap,
+    Numbered, OutputDecl, OutputPort, PlacementRejection, Ports, ProgramShape, Subscription,
+    SubscriptionRejection, SubscriptionState, Unresolved, Wiring, internals,
 };
 use scenarium::{PortId, internals::test_graph::TestGraph};
 
 use crate::core::document::Document;
+use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
@@ -23,7 +24,6 @@ use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
-use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
@@ -58,7 +58,6 @@ fn member(node: NodeId, pos: Vec2) -> DragStart {
 
 fn drag(members: &[DragStart], offset: Vec2) -> GraphIntent {
     GraphIntent::MoveSelection {
-        gesture: GestureId::default().next(),
         members: members.into(),
         offset,
     }
@@ -85,6 +84,14 @@ fn commit_all(
 fn undo_all(document: &mut Document, steps: &[UndoStep]) {
     for step in steps.iter().rev() {
         step.revert(document);
+    }
+}
+
+fn replace(node_id: NodeId, with: Node) -> GraphIntent {
+    GraphIntent::ReplaceNode {
+        node_id,
+        with,
+        remap: NodeRemap::default(),
     }
 }
 
@@ -665,7 +672,8 @@ fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
     let mut compound = Compound::new("inner", Interface::default());
-    let inside = compound.graph.add(fixture.plain_node());
+    let plain = fixture.plain_node();
+    let inside = compound.graph.add(plain.clone());
     let inputs = compound.graph.inputs_node();
     let outputs = compound.graph.outputs_node();
     insert_compound(&mut fixture.document, id, compound);
@@ -685,6 +693,11 @@ fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
         let before = document.clone();
         assert_eq!(
             commit(&mut document, GraphIntent::RemoveNode { node_id }).unwrap_err(),
+            IntentError::Refused(EditRefusal::BoundaryNode)
+        );
+        let with = replace(node_id, plain.clone());
+        assert_eq!(
+            commit(&mut document, with).unwrap_err(),
             IntentError::Refused(EditRefusal::BoundaryNode)
         );
         assert_eq!(document, before, "{node_id:?} stays");
@@ -1547,6 +1560,7 @@ fn set_node_property_commits_and_reverts() {
             step.facts(),
             EditFacts {
                 program: true,
+                definition: true,
                 ..main_touched()
             },
             "a node-property toggle changes no shape, only what a run reads"
@@ -1750,6 +1764,18 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
         .build();
     let mut fixture = DocumentFixture::default();
     let live = fixture.add(&probe);
+    let [plain, one_input] = [1, 2].map(CompoundId::from_u128);
+    let taking = Interface::new(Ports {
+        inputs: vec![Numbered::new(
+            PortId::new(1),
+            InputDecl::optional("a", DataType::Int),
+        )],
+        outputs: vec![],
+    });
+    for (id, interface) in [(plain, Interface::default()), (one_input, taking)] {
+        insert_compound(&mut fixture.document, id, Compound::new("c", interface));
+    }
+    let instance = fixture.add_instance(plain);
     let mut document = fixture.document;
     let ghost = NodeId::unique();
     // Infinite rather than NaN, which no error equals.
@@ -1828,6 +1854,29 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
             },
         ),
         (
+            "ReplaceNode of a nil node",
+            replace(NodeId::nil(), Node::from(&probe)),
+            MalformedIntent::NilNodeId {
+                role: Role::RemoveNode,
+            },
+        ),
+        (
+            "a node that is no instance pointed at a compound",
+            GraphIntent::SetNodeProperty {
+                node_id: live,
+                to: NodeProperty::Compound(one_input),
+            },
+            MalformedIntent::NotRepointable { node_id: live },
+        ),
+        (
+            "an instance pointed at a compound of another interface",
+            GraphIntent::SetNodeProperty {
+                node_id: instance,
+                to: NodeProperty::Compound(one_input),
+            },
+            MalformedIntent::NotRepointable { node_id: instance },
+        ),
+        (
             "SetSubscription from a nil emitter",
             subscribe(NodeId::nil(), live, true),
             MalformedIntent::NilNodeId {
@@ -1860,8 +1909,10 @@ fn stale_references_still_refuse_quietly() {
     // reporting them would spam the status bar.
     let mut fixture = DocumentFixture::default();
     let live = fixture.node_at(Vec2::ZERO);
+    let plain = fixture.plain_node();
     let mut document = fixture.document;
     let gone = NodeId::unique();
+    let lost = Node::instance(CompoundId::from_u128(1));
 
     let cases = [
         ("RemoveNode", GraphIntent::RemoveNode { node_id: gone }),
@@ -1905,18 +1956,74 @@ fn stale_references_still_refuse_quietly() {
             "MoveSelection of an item whose node vanished",
             drag(&[member(gone, Vec2::ZERO)], Vec2::ZERO),
         ),
+        ("ReplaceNode of a vanished node", replace(gone, plain)),
+        (
+            // A Replace dialog or a palette held across a library update.
+            "ReplaceNode by an instance of a vanished compound",
+            replace(live, lost.clone()),
+        ),
+        (
+            "AddNode of an instance of a vanished compound",
+            GraphIntent::add_node(Vec2::ZERO, NodeId::unique(), lost),
+        ),
     ];
+    let before = document.clone();
     for (what, intent) in cases {
         match intent.commit_one(&mut document, &fixture.library) {
             Ok(None) => {}
             other => panic!("{what}: expected no step, got {other:?}"),
         }
     }
-    assert!(
-        document.graphs.main().wiring().bindings().len() == 0,
-        "nothing was written"
+    assert_eq!(document, before, "nothing was written");
+}
+
+/// A live wire or subscription a copy lands with is kept as a ghost where the graph refuses it, and
+/// live where it does not.
+#[test]
+fn a_kept_wire_the_graph_refuses_lands_as_a_ghost() {
+    let mut g = TestGraph::new();
+    let src = g.add("src", |n| {
+        n.output(DataType::String)
+            .output(DataType::Int)
+            .event("tick", internals::stub_event())
+    });
+    let dst = g.add("dst", |n| n.sink().input(DataType::Int));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = DocumentFixture::from(g);
+    let input = InputPort::new(dst, PortId::new(1));
+    let (refused, fits) = (
+        Binding::wire(src, PortId::new(1)),
+        Binding::wire(src, PortId::new(2)),
     );
-    document.validate().expect("document stays valid");
+    for (binding, expected) in [
+        (
+            refused.clone(),
+            InputState::Ghost(GhostBinding::from(refused)),
+        ),
+        (fits.clone(), InputState::Live(fits)),
+    ] {
+        let to = InputState::Live(binding);
+        GraphIntent::KeepInput { input, to }
+            .commit_one(&mut document, &library)
+            .unwrap()
+            .expect("the binding lands");
+        assert_eq!(document.graphs.main().input_state(input), expected);
+    }
+    for (event, expected) in [
+        (2, SubscriptionState::Ghost(GhostSubscription::default())),
+        (1, SubscriptionState::Live),
+    ] {
+        let subscription = Subscription::new(EventPort::new(src, PortId::new(event)), dst);
+        let to = SubscriptionState::Live;
+        GraphIntent::KeepSubscription { subscription, to }
+            .commit_one(&mut document, &library)
+            .unwrap()
+            .expect("the subscription lands");
+        let state = document.graphs.main().subscription_state(subscription);
+        assert_eq!(state, expected, "event {event}");
+    }
 }
 
 #[test]
@@ -2042,12 +2149,11 @@ fn a_wire_onto_a_const_only_input_is_refused() {
     assert!(matches!(constant, Ok(Some(_))), "{constant:?}");
 }
 
-/// Every port an intent writes is held to the node's declaration: the probe, a sink, declares
-/// input, output and event 1, so port 1 of each commits and port 2 is refused, on an existing
-/// node and on an insertion's seed alike; a func that is no sink has no trigger to subscribe.
-/// Clearing an undeclared input is not a write.
+/// A port a gesture held across frames can lose its declaration to an undo or a library update, so
+/// a binding or a subscription that names one makes no step and changes nothing. A seed is written
+/// with its node, so one on an undeclared port is malformed.
 #[test]
-fn ports_the_declaration_lacks_are_refused() {
+fn a_port_the_declaration_lost_is_stale() {
     let probe = internals::stub_func(FuncId::unique(), "probe")
         .sink()
         .input(1, InputDecl::optional("a", DataType::Int))
@@ -2072,80 +2178,61 @@ fn ports_the_declaration_lacks_are_refused() {
         node: Node::from(&probe),
         bindings: Wiring::from([(InputPort::new(fresh, PortId::new(number)), binding)]),
     };
-    let listen = |number: u32| GraphIntent::SetSubscription {
-        subscription: Subscription::new(EventPort::new(producer, PortId::new(number)), consumer),
+    let listen = |number: u32, subscriber: NodeId| GraphIntent::SetSubscription {
+        subscription: Subscription::new(EventPort::new(producer, PortId::new(number)), subscriber),
         to: true,
     };
 
-    let rejected = |port, rejection| MalformedIntent::Rejected { port, rejection };
-    let refusals = [
-        (
-            "a constant on input 2",
-            set(2, constant()),
-            rejected(
-                InputPort::new(consumer, PortId::new(2)),
-                BindingRejection::UndeclaredInput,
-            ),
-        ),
+    let before = document.clone();
+    for (what, intent) in [
+        ("a constant on input 2", set(2, constant())),
         (
             "a wire from output 2",
             set(1, Some(Binding::wire(producer, PortId::new(2)))),
-            rejected(
-                InputPort::new(consumer, PortId::new(1)),
-                BindingRejection::UndeclaredOutput,
-            ),
         ),
+        ("an undeclared input cleared", set(2, None)),
+        ("a subscription to event 2", listen(2, consumer)),
+        ("a subscription on a func that is no sink", listen(1, deaf)),
+    ] {
+        let committed = intent.commit_one(&mut document, library);
+        assert!(matches!(committed, Ok(None)), "{what}: {committed:?}");
+        assert_eq!(document, before, "{what}");
+    }
+
+    for (what, port, binding, rejection) in [
         (
             "a seed constant on input 2",
-            seeded(2, Binding::Const(ConstValue::from(1i64))),
-            rejected(
-                InputPort::new(fresh, PortId::new(2)),
-                BindingRejection::UndeclaredInput,
-            ),
+            2,
+            Binding::Const(ConstValue::from(1i64)),
+            BindingRejection::UndeclaredInput,
         ),
         (
             "a seed wire from output 2",
-            seeded(1, Binding::wire(producer, PortId::new(2))),
-            rejected(
-                InputPort::new(fresh, PortId::new(1)),
-                BindingRejection::UndeclaredOutput,
-            ),
+            1,
+            Binding::wire(producer, PortId::new(2)),
+            BindingRejection::UndeclaredOutput,
         ),
-        (
-            "a subscription to event 2",
-            listen(2),
-            MalformedIntent::RejectedSubscription {
-                subscription: Subscription::new(EventPort::new(producer, PortId::new(2)), consumer),
-                rejection: SubscriptionRejection::UndeclaredEvent,
-            },
-        ),
-        (
-            "a subscription on a func that is no sink",
-            GraphIntent::SetSubscription {
-                subscription: Subscription::new(EventPort::new(producer, PortId::new(1)), deaf),
-                to: true,
-            },
-            MalformedIntent::RejectedSubscription {
-                subscription: Subscription::new(EventPort::new(producer, PortId::new(1)), deaf),
-                rejection: SubscriptionRejection::UndeclaredTrigger,
-            },
-        ),
-    ];
-    for (what, intent, expected) in refusals {
-        assert_refused(&mut document, library, intent, expected, what);
+    ] {
+        let expected = MalformedIntent::Rejected {
+            port: InputPort::new(fresh, PortId::new(port)),
+            rejection,
+        };
+        assert_refused(
+            &mut document,
+            library,
+            seeded(port, binding),
+            expected,
+            what,
+        );
     }
 
-    assert!(
-        matches!(set(2, None).commit_one(&mut document, library), Ok(None)),
-        "clearing an undeclared input writes nothing and refuses nothing"
-    );
     for (what, intent) in [
         ("a constant on input 1", set(1, constant())),
         (
             "a wire from output 1",
             set(1, Some(Binding::wire(producer, PortId::new(1)))),
         ),
-        ("a subscription to event 1", listen(1)),
+        ("a subscription to event 1", listen(1, consumer)),
         (
             "a seed wire from output 1",
             seeded(1, Binding::wire(producer, PortId::new(1))),
@@ -2284,7 +2371,6 @@ fn tie_edits_apply_and_revert() {
             GraphIntent::SetTieAngle {
                 tie: held,
                 angle: TieAngle::Pinned(45.0),
-                gesture: None,
             },
             &|document| {
                 assert_eq!(document.main_view.ties[&held].angle, TieAngle::Pinned(45.0));
@@ -2295,7 +2381,6 @@ fn tie_edits_apply_and_revert() {
             GraphIntent::SetTieAngle {
                 tie: shared,
                 angle: TieAngle::Auto,
-                gesture: None,
             },
             &|document| {
                 assert_eq!(document.main_view.ties[&shared].angle, TieAngle::Auto);
@@ -2505,8 +2590,9 @@ fn delete_removes_the_selected_ties_after_the_nodes() {
     document.validate().unwrap();
 }
 
-/// A tie edit that could never apply is refused with its case, and one whose tie went since the
-/// gesture started gives no step.
+/// A tie edit that could never apply is refused with its case, and one whose tie or every wire went
+/// since the gesture started gives no step. Of a line's wires, the ones left are tied, each once and
+/// no further than its route's end.
 #[test]
 fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
     let Tied {
@@ -2536,56 +2622,10 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
             MalformedIntent::EmptyTie { tie: fresh },
         ),
         (
-            "a wire the graph does not hold",
-            tie_wires(
-                fresh,
-                vec![RouteInsert {
-                    wire: unheld,
-                    at: 0,
-                }],
-            ),
-            MalformedIntent::WireAbsent { wire: unheld },
-        ),
-        (
-            "a piece past the route's end",
-            tie_wires(fresh, vec![RouteInsert { wire: ab, at: 2 }]),
-            MalformedIntent::RouteIdxOutOfRange {
-                wire: ab,
-                at: 2,
-                len: 1,
-            },
-        ),
-        (
-            "one wire crossed twice",
-            tie_wires(
-                fresh,
-                vec![
-                    RouteInsert { wire: ab, at: 0 },
-                    RouteInsert { wire: ab, at: 0 },
-                ],
-            ),
-            MalformedIntent::TieAlreadyOnRoute {
-                wire: ab,
-                tie: fresh,
-            },
-        ),
-        (
-            "a join of a wire the tie holds",
-            GraphIntent::JoinTie {
-                tie: held,
-                wires: vec![RouteInsert { wire: ab, at: 1 }],
-            },
-            MalformedIntent::TieAlreadyOnRoute {
-                wire: ab,
-                tie: held,
-            },
-        ),
-        (
             "an angle of 360",
             GraphIntent::SetTieAngle {
                 tie: held,
                 angle: TieAngle::Pinned(360.0),
-                gesture: None,
             },
             MalformedIntent::InvalidTieAngle {
                 tie: held,
@@ -2636,7 +2676,6 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
             GraphIntent::SetTieAngle {
                 tie: TieId::nil(),
                 angle: TieAngle::Auto,
-                gesture: None,
             },
             MalformedIntent::NilTieId {
                 role: Role::SetTieAngle,
@@ -2667,6 +2706,17 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
 
     let gone = TieId::unique();
     let stale = [
+        tie_wires(
+            fresh,
+            vec![RouteInsert {
+                wire: unheld,
+                at: 0,
+            }],
+        ),
+        GraphIntent::JoinTie {
+            tie: held,
+            wires: vec![RouteInsert { wire: ab, at: 1 }],
+        },
         GraphIntent::JoinTie {
             tie: gone,
             wires: vec![RouteInsert { wire: ab, at: 0 }],
@@ -2675,7 +2725,6 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
         GraphIntent::SetTieAngle {
             tie: gone,
             angle: TieAngle::Auto,
-            gesture: None,
         },
         GraphIntent::ReleaseWire {
             tie: gone,
@@ -2697,6 +2746,32 @@ fn tie_intents_refuse_malformed_payloads_and_drop_stale_ones() {
         );
     }
     assert_eq!(document, before);
+
+    tie_wires(
+        fresh,
+        vec![
+            RouteInsert {
+                wire: unheld,
+                at: 0,
+            },
+            RouteInsert { wire: ab, at: 2 },
+            RouteInsert { wire: ab, at: 0 },
+        ],
+    )
+    .commit_one(&mut document, &library)
+    .unwrap()
+    .expect("the wire the graph holds is tied");
+    let mut expected = before;
+    let view = &mut expected.main_view;
+    view.ties.insert(
+        fresh,
+        Tie {
+            pos: Vec2::ZERO,
+            angle: TieAngle::Auto,
+        },
+    );
+    view.routes.insert(ab, Route::new([held, fresh]));
+    assert_eq!(document, expected);
 }
 
 /// A duplicate of `a` and `b` takes the ties inside them, at the offset and with their angles,
@@ -2808,11 +2883,9 @@ fn a_knob_drags_frames_fold_into_one_step() {
         ..
     } = tied();
     let before = document.clone();
-    let gesture = Some(GestureId::default().next());
     let turn = |degrees| GraphIntent::SetTieAngle {
         tie: held,
         angle: TieAngle::Pinned(degrees),
-        gesture,
     };
     let mut open = turn(10.0)
         .commit_one(&mut document, &library)
@@ -2828,4 +2901,58 @@ fn a_knob_drags_frames_fold_into_one_step() {
     assert_eq!(document, before);
     open.apply(&mut document);
     assert_eq!(document.main_view.ties[&held].angle, TieAngle::Pinned(20.0));
+}
+
+/// A read-only compound refuses an edit of its graph and takes one of its view: a move, a tie and a
+/// selection.
+#[test]
+fn a_read_only_compound_takes_edits_of_its_view_alone() {
+    let mut fixture = DocumentFixture::default();
+    let id = CompoundId::from_u128(1);
+    let mut compound = Compound::new("inner", Interface::default());
+    let [from, to] = [0, 1].map(|_| compound.graph.add(fixture.plain_node()));
+    let (output, input) = (
+        OutputPort::new(from, PortId::new(1)),
+        InputPort::new(to, PortId::new(1)),
+    );
+    compound
+        .graph
+        .set_input_binding(input, Binding::Wire(output));
+    insert_compound(&mut fixture.document, id, compound);
+    fixture.document.sides.get_mut(&id).unwrap().locked = true;
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    let graph = GraphId::Compound(id);
+    let graphs = document.graphs.clone();
+    let mut commit = |intent: GraphIntent| {
+        let mut steps = Vec::new();
+        intent
+            .commit(&mut document, graph, &library, &mut steps)
+            .map(|()| steps.len())
+    };
+    let refused = Err(IntentError::Refused(EditRefusal::ReadOnly {
+        why: ReadOnly::Locked,
+    }));
+    let wire = WireKey::Data(DataWire { output, input });
+    let selection = [ItemId::Node(from)].into_iter().collect();
+    for (intent, expected) in [
+        (GraphIntent::RemoveNode { node_id: to }, refused),
+        (GraphIntent::set_input(input, None), refused),
+        (drag(&[member(from, Vec2::ZERO)], Vec2::ONE), Ok(1)),
+        (
+            GraphIntent::TieWires {
+                tie: TieId::from_u128(1),
+                pos: Vec2::ZERO,
+                wires: vec![RouteInsert { wire, at: 0 }],
+            },
+            Ok(1),
+        ),
+        (GraphIntent::SetSelection { to: selection }, Ok(1)),
+    ] {
+        let what = format!("{intent:?}");
+        assert_eq!(commit(intent), expected, "{what}");
+    }
+    assert_eq!(document.graphs, graphs);
 }

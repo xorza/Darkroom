@@ -586,18 +586,6 @@ recovery
 Each goes into the document named once its batch lands: `crates/darkroom/AGENTS.md` where no other is
 named.
 
-- **What the document lost is stale, not malformed.** An intent that names a node, port, event, wire
-  or tie that is gone makes no step; malformed is what no document could take. A handle to what was
-  released answers with an error the caller handles, as gpui's `WeakEntity::update`
-  ([docs](https://docs.rs/gpui/latest/gpui/struct.WeakEntity.html)), and ProseMirror states that a
-  position "may become invalid" as the document changes
-  ([guide](https://prosemirror.net/docs/guide/)). Refused: each gesture filtering what it kept, which
-  the next gesture forgets; a stale type taken for stale too, as a drag asks the gate each frame.
-  Module doc of `edit/validate.rs`.
-- **Esc puts a drag back where it began, whatever landed in between.** The open entry is withdrawn,
-  then the start is applied as a plain edit, a no-op when the entry was whole. Refused: holding a
-  landed job or library update until the drag ends, which leaves a driver that holds a button waiting
-  on work that cannot land. An edit from elsewhere still splits the undo entry, as it came between.
 - **A clip is checked where it is parsed**, and `Clip::parse` is the one way in: the order of its
   compounds is derived, its references are held. Refused: relying on the trial commit, which runs
   after the code that trusts them. Module doc of `core/clip`.
@@ -655,11 +643,6 @@ named.
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
   Refused: one frame as long as the disk takes; a job for each open, which makes a plain file's open
   two steps for nothing.
-- **A gesture that was cut off commits nothing it had only drawn**: palantir tells a release from a
-  press that lost its window, as the web tells `pointerup` from `pointercancel`
-  ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event)). A value field
-  and a moved node keep where they got to, as each frame showed it. Refused: one edge for both, by
-  which a half-drawn cut deleted what lay under it. palantir's `AGENTS.md` holds its half.
 - **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and
   those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
   worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
@@ -726,62 +709,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 1: what went away is stale
-
-Files: `core/edit/{validate,error,edit_facts,document_request}.rs`, `core/edit/graph_intent/`,
-`core/edit/undo_history/`, `core/edit/step/`, `core/open_document/mod.rs`, `gui/graph_ctx/node_ctx.rs`,
-`graph_ui/gesture/`, `graph_ui/pane_header.rs`.
-
-- [ ] **1.1 [ran]** `graph_intent/mod.rs` `SetSubscription`, `SetInput`: an event wire released after an undo
-  or a library update took its port panics (`UndeclaredEvent` is malformed). The four `Undeclared*`
-  rejections give `Ok(None)`; a self-subscription and a seed of `AddNode` stay malformed. So does an
-  `AddNode` or a `ReplaceNode` of a compound the set lost (`Unresolved::MissingCompound`), which a
-  Replace dialog can hold through a library update; a missing func stays malformed. Four rows of
-  `ports_the_declaration_lacks_are_refused` change; add the drag of `subscription_ui.rs` over a
-  compound whose interface loses the event.
-- [ ] **1.2 [ran]** `graph_intent/mod.rs` `insert_routes`: a tie line released in the frame its wire goes
-  panics (`WireAbsent`, `RouteIdxOutOfRange`). Skip a wire the graph lost or one already on the tie,
-  clamp `at` to its route, make no step when none is left; the two variants and `TieAlreadyOnRoute`
-  go, an empty list stays `EmptyTie`. Test: one held and one
-  gone wire tie the held one.
-- [ ] **1.3 [ran]** `gesture/tie_ui/tie_menu_ui.rs` `release_label`: a right-click on a tie that holds a
-  ghost wire panics, as on any project whose func is missing. `NodeCtx::shown_input`, `shown_output`,
-  `shown_event` answer the declared port, else the ghost port's saved name, else its number. Test: the
-  menu over a wire into a ghost node, and over one whose port is gone.
-- [ ] **1.4** `gesture/new_node_ui/{mod,node_palette,landing}.rs`: a palette opened by a dropped wire keeps
-  its landing port while a followed compound updates; a removed port panics at the next frame, a retyped
-  one at the pick. `Search::at` holds the `definition_revision` and the scan it was filtered from, and
-  refilters as either moves, keeping the focused row by identity. After 1.8.
-- [ ] **1.5** `gesture/wire_ui/mod.rs`, `gesture/subscription_ui.rs:104`: a drag whose start port is gone
-  reads as a release. End it, as when its node goes.
-- [ ] **1.6** `open_document/mod.rs:227`, `undo_history/mod.rs:119`: Esc after an edit landed mid-drag leaves
-  the nodes part-way. The `Cancel` arm always applies `otherwise`, with no gesture; `withdraw` returns
-  nothing. Test: extend `a_cancel_takes_the_gesture_back_whole` by a second move before the cancel.
-- [ ] **1.7** `gesture/gestures.rs`: two buttons hold two gestures at once, against `held_item`'s doc.
-  `pointer_held()` (drag, wires, band, breaker, tie line, knob; not the camera) keeps a second from
-  latching; a pan still starts.
-- [ ] **1.8** `open_document/mod.rs:333`, `edit_facts.rs`, `pane_header.rs:165`: each frame of any drag
-  digests the open library compound: 0.8 ms a frame for eight nested ones of 100 nodes **[ran]**.
-  `EditFacts::definition` is true for every step but `SetPoss`, `SetTies`, `SetDepth` and
-  `SetSelection`; `land` moves `definition_revision` by it, and the header keys on it.
-- [ ] **1.9** `document_request.rs:34`, `graph_intent/mod.rs:719`: the gesture is named by the request and
-  by two intents, held equal in debug alone. `Graph` carries `Option<GestureId>`; `InGesture`, the two
-  fields and `GraphIntent::gesture` go, and one helper commits, settles and folds in `commit`.
-- [ ] **1.10** `gesture/tie_ui/tie_widget.rs:85`: Esc on the knob writes the old angle into the open entry.
-  It takes `push_cancel`, as the group drag does.
-- [ ] **1.11** `new_node_ui/palette_rows/mod.rs:48,155`: `uses` scans the graph set once a row a frame and
-  twice a comparison. `Listed::rank` and `PaletteRow::Compound::used` are worked out once a refilter.
-- [ ] **1.12** Gate cases with no test: `KeepInput` and `KeepSubscription` of a live wire the graph refuses;
-  `ReplaceNode` of a boundary node, an unknown id and a nil one, which reports `Role::RemoveNode`;
-  `NotRepointable`; `SetInterface`, a tie and a move in a read-only compound; `ports` in
-  `each_shape_fact_strands_the_geometry`. Rows in the tables there.
-- [ ] **1.13** `gesture/button_stroke.rs:68`: switching application in mid-stroke makes the cut, with every wire
-  and node under the unfinished line. palantir's `Drag::Cut`, the edge `cut_gesture` and a vanished
-  widget leave in place of `Stopped`; the stroke answers `Idle` on it, and the wire, the band and the
-  tie line drop theirs as on Esc. A node drag keeps where it got to, and palantir's `Slider`,
-  `DragValue`, `Splitter` and tabs take it as `Stopped`. Test: hold the cutter over a wire, send
-  `SurfaceFocusLost`: no intent.
 
 ## Batch 2: clips, fragments and steps
 
@@ -1244,3 +1171,8 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - [ ] **16.2** `app/tests.rs:1342,1385`: two loops record full frames until the scan lands. A settle, after 8.7.
 - [ ] **16.3** `assert_close` in two wire test files; `revert` and `undo_all` in two edit test files; six empty
   documents and five `LaunchInputs` in `app/tests.rs`. One of each.
+
+## Changed
+
+- **1.13** palantir's tabs drop a carried tab on `Drag::Cut` too, not take it as `Stopped`: a tab's
+  move waits for its release, as a wire's does, so a switch of application would have made it.

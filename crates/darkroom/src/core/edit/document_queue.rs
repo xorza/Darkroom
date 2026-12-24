@@ -30,7 +30,7 @@ impl DocumentQueue {
     }
 
     pub(crate) fn push_graph(&mut self, graph: GraphId, intent: GraphIntent) {
-        self.requests.push(DocumentRequest::Graph { graph, intent });
+        self.extend_graph(graph, [intent]);
     }
 
     /// Queue every edit `iter` yields, each on its own: one the document refuses leaves the rest.
@@ -42,7 +42,7 @@ impl DocumentQueue {
     ) {
         self.requests.extend(
             iter.into_iter()
-                .map(|intent| DocumentRequest::Graph { graph, intent }),
+                .map(|intent| DocumentRequest::edit(graph, intent)),
         );
     }
 
@@ -54,15 +54,15 @@ impl DocumentQueue {
         iter: impl IntoIterator<Item = GraphIntent>,
     ) {
         self.requests
-            .extend(iter.into_iter().map(|intent| DocumentRequest::InGesture {
-                gesture,
+            .extend(iter.into_iter().map(|intent| DocumentRequest::Graph {
                 graph,
                 intent,
+                gesture: Some(gesture),
             }));
     }
 
     /// Queue the cancel of the held `gesture` on `graph`: its open undo entry is reverted and
-    /// dropped, else `otherwise` applies.
+    /// dropped, then `otherwise` applies.
     pub(crate) fn push_cancel(
         &mut self,
         gesture: GestureId,

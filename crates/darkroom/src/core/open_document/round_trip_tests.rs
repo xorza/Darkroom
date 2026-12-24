@@ -317,7 +317,6 @@ fn graph_rows(scene: &Scene) -> Vec<GraphIntent> {
             remap: NodeRemap::default(),
         },
         GraphIntent::MoveSelection {
-            gesture: DocumentQueue::default().open_gesture(),
             members: Rc::from([DragStart {
                 item: ItemId::Node(src),
                 pos: Vec2::ZERO,
@@ -360,7 +359,6 @@ fn graph_rows(scene: &Scene) -> Vec<GraphIntent> {
         GraphIntent::SetTieAngle {
             tie,
             angle: TieAngle::Pinned(0.5),
-            gesture: None,
         },
         GraphIntent::ReleaseWire { tie, wire: tied },
     ]

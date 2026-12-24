@@ -250,10 +250,10 @@ mod tests {
         assert!(cached(&window, leaves), "no revision move, no sweep");
 
         let _facts = h.ctx.open.apply_edits(
-            [DocumentRequest::Graph {
-                graph: GraphId::Main,
-                intent: GraphIntent::RemoveNode { node_id: stays },
-            }],
+            [DocumentRequest::edit(
+                GraphId::Main,
+                GraphIntent::RemoveNode { node_id: stays },
+            )],
             &h.ctx.library,
         );
         window.reconcile(&h.ctx.open);

@@ -141,7 +141,7 @@ impl<'a> PaletteEntry<'a> {
         match self {
             PaletteEntry::Func(f) => PaletteRow::Func(f.id()),
             PaletteEntry::Special(s) => PaletteRow::Special(s),
-            PaletteEntry::Compound { id, .. } => PaletteRow::Compound(id),
+            PaletteEntry::Compound { id, used, .. } => PaletteRow::Compound { id, used },
             PaletteEntry::Library { entry, .. } => PaletteRow::Library {
                 id: entry.id,
                 digest: entry.digest,
@@ -214,7 +214,11 @@ impl<'a> NodePalette<'a> {
                 sources
                     .graphs
                     .compounds()
-                    .filter_map(move |(id, _)| PaletteRow::Compound(id).entry(sources)),
+                    .map(move |(id, compound)| PaletteEntry::Compound {
+                        id,
+                        compound: compound.decl,
+                        used: sources.graphs.uses(id).next().is_some(),
+                    }),
             )
             .chain(
                 sources
@@ -263,12 +267,20 @@ impl NodePalette<'_> {
                 if opened {
                     ui.set_focus(search_id);
                 }
-                if search.fold() || opened {
+                let asked = search.fold() || opened;
+                let at = self.graph_ctx.read_at();
+                if asked || search.at != at {
+                    let focused = search.rows.get(search.focused).filter(|_| !asked);
                     search
                         .rows
                         .refilter(sources, self.entries(), &search.folded, self.dropped);
-                    search.focused = 0;
-                    reveal = true;
+                    search.at = at;
+                    // What moved the rows under a standing query leaves the focus on its row, or
+                    // on the first where that row went.
+                    search.focused = focused
+                        .and_then(|listed| search.rows.position(listed))
+                        .unwrap_or(0);
+                    reveal |= asked;
                 }
                 let hint = if search.rows.len() == 0 {
                     "esc close"

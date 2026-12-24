@@ -45,6 +45,7 @@ impl Reversible for SetSubscription {
     fn facts(&self) -> EditFacts {
         EditFacts {
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

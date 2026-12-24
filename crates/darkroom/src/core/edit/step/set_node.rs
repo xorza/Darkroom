@@ -216,6 +216,7 @@ impl Reversible for SetNode {
         EditFacts {
             node_set: true,
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

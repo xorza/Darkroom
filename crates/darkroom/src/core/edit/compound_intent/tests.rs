@@ -6,7 +6,7 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::route::Route;
@@ -333,4 +333,32 @@ fn an_input_an_interface_edit_unwires_takes_its_default() {
     document.graphs.validate_with(&library).unwrap();
     revert(&mut document, &steps);
     assert_eq!(document, before);
+}
+
+/// The interface of a compound that takes no edit is refused, whatever keeps it.
+#[test]
+fn a_read_only_compound_keeps_its_interface() {
+    let id = CompoundId::from_u128(1);
+    for why in [ReadOnly::Locked, ReadOnly::Follows] {
+        let mut fixture = DocumentFixture::default();
+        let compound = Compound::new("inner", Interface::default());
+        insert_compound(&mut fixture.document, id, compound);
+        let side = fixture.document.sides.get_mut(&id).unwrap();
+        side.locked = why == ReadOnly::Locked;
+        side.follows = why == ReadOnly::Follows;
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        let before = document.clone();
+        let intent = CompoundIntent::SetInterface {
+            id,
+            to: Box::new(inputs(vec![input(1, "a")])),
+        };
+        assert_eq!(
+            intent.commit(&mut document, &library, &mut Vec::new()),
+            Err(IntentError::Refused(EditRefusal::ReadOnly { why }))
+        );
+        assert_eq!(document, before, "{why:?}");
+    }
 }

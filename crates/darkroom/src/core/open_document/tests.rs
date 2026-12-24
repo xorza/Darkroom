@@ -19,6 +19,7 @@ use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::edit_facts::EditFacts;
+use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::io::document;
@@ -468,6 +469,8 @@ impl Chain {
 /// a camera move between two frames records nothing and seals nothing.
 #[test]
 fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
+    type Edit = (Option<GestureId>, GraphIntent);
+
     let fixture = DocumentFixture::sample();
     let (node, other) = (fixture.node(0), fixture.node(1));
     let DocumentFixture { document, library } = fixture;
@@ -479,10 +482,13 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         item: ItemId::Node(node),
         pos: start,
     }]);
-    let frame = |x: f32| GraphIntent::MoveSelection {
-        gesture,
-        members: Rc::clone(&members),
-        offset: Vec2::new(x, 0.0),
+    let frame = |x: f32| {
+        let offset = Vec2::new(x, 0.0);
+        let members = Rc::clone(&members);
+        (
+            Some(gesture),
+            GraphIntent::MoveSelection { members, offset },
+        )
     };
     // Moving and selecting remeasure nothing; each step touches the main graph, and a camera
     // move, which records no step, touches none.
@@ -491,8 +497,14 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         touched: Touched::Graph(GraphId::Main),
         ..EditFacts::NONE
     };
-    let mut drain = |open: &mut OpenDocument, intents: Vec<GraphIntent>, facts: EditFacts| {
-        queue.extend_graph(GraphId::Main, intents);
+
+    let mut drain = |open: &mut OpenDocument, edits: Vec<Edit>, facts: EditFacts| {
+        for (gesture, intent) in edits {
+            match gesture {
+                Some(gesture) => queue.extend_graph_in(gesture, GraphId::Main, [intent]),
+                None => queue.push_graph(GraphId::Main, intent),
+            }
+        }
         assert_eq!(open.drain_requests(&mut queue, &library), facts);
     };
 
@@ -503,7 +515,7 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     };
     drain(
         &mut open,
-        vec![GraphIntent::SetViewport { to: zoomed }],
+        vec![(None, GraphIntent::SetViewport { to: zoomed })],
         EditFacts::NONE,
     );
     drain(&mut open, vec![frame(9.0)], main);
@@ -511,9 +523,12 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
         &mut open,
         vec![
             frame(12.0),
-            GraphIntent::SetSelection {
-                to: BTreeSet::from([ItemId::Node(other)]),
-            },
+            (
+                None,
+                GraphIntent::SetSelection {
+                    to: BTreeSet::from([ItemId::Node(other)]),
+                },
+            ),
         ],
         main,
     );
@@ -551,9 +566,10 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
 }
 
 /// A graph's revision moves on a change of its node set alone, not on a move, a selection, or an
-/// edit of another graph; an edit, its undo and its redo each leave the document dirty.
+/// edit of another graph; the definition revision on what a digest reads, a name among it, and not
+/// on a move; an edit, its undo and its redo each leave the document dirty.
 #[test]
-fn the_revision_follows_the_node_set_and_every_edit_dirties() {
+fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
     let fixture = DocumentFixture::sample();
     let node = fixture.node(0);
     let DocumentFixture {
@@ -574,12 +590,10 @@ fn the_revision_follows_the_node_set_and_every_edit_dirties() {
     };
     let start = open.graph_revision(GraphId::Main);
 
-    let gesture = DocumentQueue::default().open_gesture();
     let placed = open.document.main_view.node_placements[&node].pos;
     drain(
         &mut open,
         GraphIntent::MoveSelection {
-            gesture,
             members: Rc::from([DragStart {
                 item: ItemId::Node(node),
                 pos: placed,
@@ -598,7 +612,20 @@ fn the_revision_follows_the_node_set_and_every_edit_dirties() {
         start,
         "a move and a selection keep it"
     );
+    assert_eq!(open.definition_revision(), 0, "and leave each definition");
     assert!(open.dirty, "a move is an edit");
+    drain(
+        &mut open,
+        GraphIntent::RenameNode {
+            node_id: node,
+            to: "Renamed".to_owned(),
+        },
+    );
+    assert_eq!(open.graph_revision(GraphId::Main), start);
+    assert_eq!(open.definition_revision(), 1);
+    let _ = open.undo();
+    let _ = open.undo();
+    assert_eq!(open.definition_revision(), 2, "the rename's undo alone");
 
     drain(&mut open, GraphIntent::RemoveNode { node_id: node });
     let removed = open.graph_revision(GraphId::Main);
@@ -647,7 +674,6 @@ fn a_cancel_takes_the_gesture_back_whole() {
         pos: Vec2::new(40.0, 40.0),
     }]);
     let frame = |x: f32| GraphIntent::MoveSelection {
-        gesture,
         members: Rc::clone(&placed),
         offset: Vec2::new(x, 0.0),
     };
@@ -657,7 +683,7 @@ fn a_cancel_takes_the_gesture_back_whole() {
 
     queue.extend_graph_in(gesture, GraphId::Main, [spawn]);
     drain(&mut open, &mut queue);
-    queue.push_graph(GraphId::Main, frame(10.0));
+    queue.extend_graph_in(gesture, GraphId::Main, [frame(10.0)]);
     drain(&mut open, &mut queue);
     assert!(open.document.graphs.main().find(spawned).is_some());
     queue.push_cancel(gesture, GraphId::Main, frame(0.0));
@@ -668,8 +694,9 @@ fn a_cancel_takes_the_gesture_back_whole() {
     );
     assert!(!open.can_undo(), "and no entry is left");
 
-    // Sealed by an edit in between, the gesture is a packed entry the cancel
-    // leaves alone: the fallback move puts the member back as its own entry.
+    // Split by an edit in between, the gesture is a packed entry and the open one of the frames
+    // after it: the cancel takes the open one back, and a move of its own puts the member where the
+    // drag began.
     let start = open.document.main_view.node_placements[&node].pos;
     let gesture = queue.open_gesture();
     let members: Rc<[DragStart]> = Rc::from([DragStart {
@@ -677,11 +704,10 @@ fn a_cancel_takes_the_gesture_back_whole() {
         pos: start,
     }]);
     let moved = |x: f32| GraphIntent::MoveSelection {
-        gesture,
         members: Rc::clone(&members),
         offset: Vec2::new(x, 0.0),
     };
-    queue.push_graph(GraphId::Main, moved(10.0));
+    queue.extend_graph_in(gesture, GraphId::Main, [moved(10.0)]);
     drain(&mut open, &mut queue);
     queue.push_graph(
         GraphId::Main,
@@ -690,9 +716,17 @@ fn a_cancel_takes_the_gesture_back_whole() {
         },
     );
     drain(&mut open, &mut queue);
+    queue.extend_graph_in(gesture, GraphId::Main, [moved(25.0)]);
+    drain(&mut open, &mut queue);
     queue.push_cancel(gesture, GraphId::Main, moved(0.0));
     drain(&mut open, &mut queue);
     assert_eq!(open.document.main_view.node_placements[&node].pos, start);
+    let _ = open.undo();
+    assert_eq!(
+        open.document.main_view.node_placements[&node].pos,
+        start + Vec2::new(10.0, 0.0),
+        "the cancel is one entry, over the frames before the selection"
+    );
     assert!(
         open.can_undo(),
         "the drag and the selection stay in the history"

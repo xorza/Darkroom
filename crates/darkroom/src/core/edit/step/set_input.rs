@@ -48,6 +48,7 @@ impl Reversible for SetInput {
         EditFacts {
             binding_kind: constant(&self.state.from) != constant(&self.state.to),
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

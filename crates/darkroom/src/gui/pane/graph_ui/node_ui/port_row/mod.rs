@@ -624,12 +624,12 @@ impl GhostRow<'_> {
         let geometry = draw_ctx.geometry();
         let words = draw_ctx.words();
         let ink = color::wash(theme.port.label, GHOST_INK, theme.card.fill);
-        let (side, wid, hovered, name, number, data_type, held) = match ghost {
+        let (side, wid, hovered, port_label, number, data_type, held) = match ghost {
             GhostRowPort::Data(port) => (
                 port.port.kind,
                 wid::ghost_port(graph, port.port),
                 geometry.ghost_ports.is_hovered(port.port),
-                port.name,
+                port.label,
                 port.port.port.get(),
                 port.data_type,
                 port.held,
@@ -638,7 +638,7 @@ impl GhostRow<'_> {
                 PortKind::Output,
                 wid::ghost_event(graph, event.event),
                 geometry.ghost_events.is_hovered(event.event),
-                event.name,
+                event.label,
                 event.event.event.get(),
                 None,
                 None,
@@ -647,7 +647,7 @@ impl GhostRow<'_> {
                 PortKind::Input,
                 wid::ghost_trigger_glyph(graph, trigger.trigger),
                 geometry.ghost_triggers.is_hovered(trigger.trigger),
-                trigger.name,
+                trigger.label,
                 trigger.trigger.trigger.get(),
                 None,
                 None,
@@ -677,11 +677,10 @@ impl GhostRow<'_> {
                 color: ink,
                 ..ui.theme().text
             };
-            let text = match name {
-                Some(name) => Text::new(name),
-                None => Text::new(fmt!(ui, "#{number}")),
-            };
-            text.style(&style).visibility(words).show(ui);
+            Text::new(fmt!(ui, "{port_label}"))
+                .style(&style)
+                .visibility(words)
+                .show(ui);
         };
         let margin = theme.port_margin(side, theme.port.radius());
         let glyph = |ui: &mut Ui| {

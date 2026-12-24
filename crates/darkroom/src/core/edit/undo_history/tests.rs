@@ -66,13 +66,11 @@ impl Harness {
         assert!(steps.is_empty(), "the history takes the whole batch");
     }
 
-    fn frame(&mut self, intent: GraphIntent) {
-        let gesture = intent.gesture();
-        assert!(gesture.is_some(), "a frame names its gesture");
+    fn frame(&mut self, gesture: GestureId, intent: GraphIntent) {
         let mut steps = Vec::new();
         self.apply(intent, &mut steps);
         assert_eq!(steps.len(), 1, "a frame commits one step");
-        self.history.push(&mut steps, gesture);
+        self.history.push(&mut steps, Some(gesture));
     }
 
     fn apply(&mut self, intent: GraphIntent, steps: &mut Vec<UndoStep>) {
@@ -97,11 +95,13 @@ impl Harness {
     }
 
     fn drag(&mut self, drag: &Drag, offset: Vec2) {
-        self.frame(GraphIntent::MoveSelection {
-            gesture: drag.gesture,
-            members: Rc::clone(&drag.members),
-            offset,
-        });
+        self.frame(
+            drag.gesture,
+            GraphIntent::MoveSelection {
+                members: Rc::clone(&drag.members),
+                offset,
+            },
+        );
     }
 
     fn gesture(&mut self) -> GestureId {
@@ -382,11 +382,11 @@ fn a_withdraw_takes_the_open_gesture_back() {
     let drag = h.latch(&[a]);
     h.drag(&drag, Vec2::new(7.0, 0.0));
     let other = h.gesture();
-    assert!(!h.history.withdraw(other, &mut h.document, &mut |_| {}));
-    assert!(
-        h.history
-            .withdraw(drag.gesture, &mut h.document, &mut |_| {})
-    );
+    let moved = h.document.clone();
+    h.history.withdraw(other, &mut h.document, &mut |_| {});
+    assert_eq!(h.document, moved);
+    h.history
+        .withdraw(drag.gesture, &mut h.document, &mut |_| {});
     assert_eq!(h.document, before);
     assert!(!h.history.can_undo(), "nothing is left");
 
@@ -394,9 +394,7 @@ fn a_withdraw_takes_the_open_gesture_back() {
     h.drag(&sealed, Vec2::new(7.0, 0.0));
     h.select([a]);
     let moved = h.document.clone();
-    assert!(
-        !h.history
-            .withdraw(sealed.gesture, &mut h.document, &mut |_| {})
-    );
+    h.history
+        .withdraw(sealed.gesture, &mut h.document, &mut |_| {});
     assert_eq!(h.document, moved);
 }

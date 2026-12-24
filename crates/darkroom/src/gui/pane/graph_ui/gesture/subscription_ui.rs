@@ -8,7 +8,7 @@ use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
+use crate::gui::pane::graph_ui::gesture::glyph_drag::{GlyphDrag, GlyphStep};
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
@@ -77,61 +77,52 @@ impl SubscriptionUi {
         self.state.map(InFlight::node)
     }
 
-    /// Drives the in-flight event wire: latches a fresh drag from an event or a trigger glyph,
-    /// tracks the snapped opposite end, and commits `SetSubscription { to: true }` on release over
-    /// a valid target. The context's Esc drops the wire.
+    /// Starts an event wire off the event or the trigger glyph a drag started on this frame.
+    /// Distinct widget-id spaces and one press mean at most one of the two did.
+    pub(crate) fn latch(&mut self, geometry: &CanvasGeometry) {
+        self.state = GlyphDrag::latch(&geometry.events, |_| true)
+            .map(InFlight::Event)
+            .or_else(|| GlyphDrag::latch(&geometry.triggers, |_| true).map(InFlight::Trigger));
+    }
+
+    /// Drives the in-flight event wire: tracks the snapped opposite end, and commits
+    /// `SetSubscription { to: true }` on release over a valid target. The context's Esc drops the
+    /// wire.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
-        let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
-        // Latch only when idle. Distinct widget-id spaces and one press mean at most one glyph
-        // starts a drag this frame, so the scan order is arbitrary.
-        if self.state.is_none() {
-            let latched = GlyphDrag::latch(&geometry.events, |_| true)
-                .map(InFlight::Event)
-                .or_else(|| GlyphDrag::latch(&geometry.triggers, |_| true).map(InFlight::Trigger));
-            if let Some(latched) = latched
-                && graph_ctx.contains(latched.node())
-            {
-                self.state = Some(latched);
-            }
-        }
-        if ctx.cancelled() {
-            self.state = None;
-        }
-        let Some(mut state) = self.state.take() else {
+        let geometry = ctx.geometry();
+        let Some(mut state) = self.state.take().filter(|_| !ctx.cancelled()) else {
             return;
         };
-        if !graph_ctx.contains(state.node()) {
-            return;
-        }
-        // Refresh the snapped opposite end, then read the source glyph's drag state off its own
-        // layer: its transition out of `dragging` is the release edge.
-        let released = match &mut state {
+        let step = match &mut state {
             InFlight::Event(drag) => {
                 drag.snap = scan_trigger_target(ui, ctx, drag.from);
-                !drag.held(&geometry.events)
+                drag.step(&geometry.events)
             }
             InFlight::Trigger(drag) => {
                 drag.snap = scan_event_target(ui, ctx, drag.from.node_id);
-                !drag.held(&geometry.triggers)
+                drag.step(&geometry.triggers)
             }
         };
-        self.state = Some(state);
-        if !released {
-            return;
+        match step {
+            GlyphStep::Held => {
+                self.state = Some(state);
+                return;
+            }
+            GlyphStep::Dropped => return,
+            GlyphStep::Released => {}
         }
         // Released over a valid target: either direction resolves to one subscription and commits
         // the same idempotent intent.
         if let Some(subscription) = state.subscription() {
             stage.out.push_graph(
-                stage.ctx.graph_ctx().graph(),
+                ctx.graph_ctx().graph(),
                 GraphIntent::SetSubscription {
                     subscription,
                     to: true,
                 },
             );
         }
-        self.state = None;
     }
 
     /// Forces the hover flag on the glyph the wire is snapped to, so it paints as the drop target:
@@ -266,5 +257,17 @@ mod tests {
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(committed(&released), "{released:?}");
+
+        // The interface loses the trigger the wire is held from: the wire drops.
+        h.advance_past_double_click();
+        h.ui.press(trigger, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(event_at);
+        h.frame();
+        assert!(h.graph_ui.gestures.subscription_ui.in_flight());
+        h.redefine(id, Interface::default());
+        let dropped = h.frame();
+        assert!(dropped.is_empty(), "{dropped:?}");
+        assert!(!h.graph_ui.gestures.subscription_ui.in_flight());
     }
 }

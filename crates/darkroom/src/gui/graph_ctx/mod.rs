@@ -12,6 +12,7 @@ pub(crate) mod ghost_port;
 pub(crate) mod input_ctx;
 pub(crate) mod node_ctx;
 pub(crate) mod output_ctx;
+pub(crate) mod read_at;
 
 use std::collections::BTreeSet;
 
@@ -31,6 +32,7 @@ use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::port_ref::{PortKind, PortRef};
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
@@ -162,6 +164,14 @@ impl<'a> GraphCtx<'a> {
 
     pub(crate) const fn shared(self) -> &'a SharedLibrary {
         self.doc.shared()
+    }
+
+    /// What a value read off the definitions now keys on.
+    pub(crate) const fn read_at(self) -> ReadAt {
+        ReadAt {
+            definitions: self.open().definition_revision(),
+            scan: self.shared().generation(),
+        }
     }
 
     /// The color a port of `data_type` and its wires paint: its type's hue

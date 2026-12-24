@@ -7,13 +7,14 @@
 use glam::{UVec2, Vec2};
 use palantir::{App, Harness, RecordPass, SizeSpec, WindowToken};
 use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, Ui, WidgetId};
-use scenarium::{CompoundId, GraphId, InstancePath, NodeId, ProgramId};
+use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
 use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
+use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::requests::Requests;
@@ -52,6 +53,8 @@ pub(crate) struct CanvasHarness {
     /// The document the canvas draws and the context it resolves through, which a test can edit
     /// between frames, as an undo edits it under a running gesture.
     pub(crate) ctx: GraphCtxFixture,
+    /// The held gesture of each edit the last [`Self::frame`] raised as part of one.
+    pub(crate) gestures: Vec<GestureId>,
     /// The app commands the last [`Self::frame`] raised, apart from the intents it returns.
     pub(crate) commands: Vec<AppCommand>,
     /// The view ops the last [`Self::frame`] raised: a viewer tab for a clicked preview card.
@@ -92,6 +95,7 @@ impl CanvasHarness {
             ui,
             graph_ui: GraphUi::default(),
             ctx: GraphCtxFixture::over(fixture),
+            gestures: Vec::new(),
             commands: Vec::new(),
             view_ops: Vec::new(),
             entries: Vec::new(),
@@ -108,6 +112,7 @@ impl CanvasHarness {
             ui,
             graph_ui,
             ctx,
+            gestures,
             commands,
             view_ops,
             entries,
@@ -118,6 +123,7 @@ impl CanvasHarness {
         let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
         ui.frame_app(&mut frame);
         let mut out = frame.finish(ui);
+        gestures.clear();
         view_ops.clear();
         entries.clear();
         compound_edits.clear();
@@ -127,11 +133,13 @@ impl CanvasHarness {
         for request in out.document().drain() {
             match request {
                 // A test reads what a gesture raised: a cancel by the move it falls back on.
-                DocumentRequest::Graph { intent, .. }
-                | DocumentRequest::InGesture { intent, .. }
-                | DocumentRequest::Cancel {
-                    otherwise: intent, ..
-                } => intents.push(intent),
+                DocumentRequest::Graph {
+                    intent, gesture, ..
+                } => {
+                    gestures.extend(gesture);
+                    intents.push(intent);
+                }
+                DocumentRequest::Cancel { otherwise, .. } => intents.push(otherwise),
                 DocumentRequest::Plan { plan, .. } => {
                     compound_edits.extend(plan.compound_edits().cloned());
                     intents.extend(plan.graph_edits().map(|(_, intent)| intent.clone()));
@@ -196,6 +204,14 @@ impl CanvasHarness {
 
     pub(crate) fn node(&self, i: usize) -> NodeId {
         self.ctx.node(i)
+    }
+
+    /// Gives compound `id` the interface `to` under whatever is in flight, as an undo or a library
+    /// update does.
+    pub(crate) fn redefine(&mut self, id: CompoundId, to: Interface) {
+        let to = Box::new(to);
+        let edit = DocumentRequest::Compound(CompoundIntent::SetInterface { id, to });
+        let _facts = self.ctx.open.apply_edits([edit], &self.ctx.library);
     }
 
     /// The clickable rows of the canvas menu open at `anchor`, top to bottom.

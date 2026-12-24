@@ -93,8 +93,11 @@ impl UndoStep {
             Self::Compound(step) => step.facts(),
             Self::Interface(step) => step.facts(),
             Self::CompoundName(step) => step.facts(),
-            // A side holds no node and no port.
-            Self::Side(_) => EditFacts::NONE,
+            // A side holds no node and no port, but the copy's last share.
+            Self::Side(_) => EditFacts {
+                definition: true,
+                ..EditFacts::NONE
+            },
             Self::Definition(step) => step.facts(),
         }
     }

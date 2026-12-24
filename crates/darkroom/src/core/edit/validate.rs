@@ -5,16 +5,25 @@
 //! the graph may hold a binding or a subscription is scenarium's rule, [`Graph::admit`] and
 //! [`Graph::admit_subscription`].
 //!
-//! A reference that went stale is not a failure: a gesture spanning frames produces one
-//! normally, so [`live_node`] answers `Ok(None)` and the caller yields no step. Only a payload
-//! that could never have applied is an `Err`; see [`MalformedIntent`].
+//! # Decisions
+//!
+//! - **What the document lost is stale, not malformed.** An intent that names a node, port, event,
+//!   wire, tie or compound that is gone makes no step: a gesture spanning frames produces one
+//!   normally, so [`live_node`] answers `Ok(None)`. Malformed is what no document could take; see
+//!   [`MalformedIntent`]. A handle to what was released answers with an error the caller handles,
+//!   as gpui's `WeakEntity::update`
+//!   ([docs](https://docs.rs/gpui/latest/gpui/struct.WeakEntity.html)), and ProseMirror states that
+//!   a position "may become invalid" as the document changes
+//!   ([guide](https://prosemirror.net/docs/guide/)). Refused: each gesture filtering what it kept,
+//!   which the next gesture forgets; a stale type taken for stale too, as a drag asks the gate each
+//!   frame.
 //!
 //! Some checks guard panics (`Graph::insert` on a duplicate id, `Graph::attach_node` on a node
 //! already present); the rest guard corruption: state that applies cleanly and leaves a
 //! document the load contract does not hold.
 
 use glam::Vec2;
-use scenarium::{Binding, Graph, Node, NodeDecl, NodeId, Scope, Wiring};
+use scenarium::{Binding, Graph, Node, NodeDecl, NodeId, Scope, Unresolved, Wiring};
 
 use crate::core::document::tie::TieId;
 use crate::core::edit::error::{MalformedIntent, Role};
@@ -60,13 +69,19 @@ pub(super) fn fresh_node_id(graph: &Graph, node_id: NodeId) -> Result<(), Malfor
 }
 
 /// A newly inserted node has to resolve: the graph holds only nodes the library can run.
+/// `Ok(None)` for an instance of a compound the document lost, as a dialog held across an update
+/// can name one.
 pub(super) fn resolving_node<'a>(
     scope: Scope<'a>,
     node: &Node,
-) -> Result<NodeDecl<'a>, MalformedIntent> {
-    scope
-        .resolve(node)
-        .map_err(|reason| MalformedIntent::UnresolvedNode { reason })
+) -> Result<Option<NodeDecl<'a>>, MalformedIntent> {
+    match scope.resolve(node) {
+        Ok(decl) => Ok(Some(decl)),
+        Err(Unresolved::MissingCompound) => Ok(None),
+        Err(reason @ (Unresolved::MissingFunc | Unresolved::NoInterface)) => {
+            Err(MalformedIntent::UnresolvedNode { reason })
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

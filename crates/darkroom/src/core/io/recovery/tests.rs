@@ -50,10 +50,10 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     assert_eq!(recovery.tick(&open, &library, at(100)), None);
     assert!(!fs::exists(&file), "no edit since");
 
-    open.touch_content();
+    open.touch_definition();
     assert_eq!(recovery.tick(&open, &library, at(100)), Some(WRITE_POLL));
     wait(&recovery);
-    open.touch_content();
+    open.touch_definition();
     assert_eq!(recovery.tick(&open, &library, at(101)), Some(at(29)));
     assert_eq!(recovery.tick(&open, &library, at(129)), Some(at(1)));
     fs::remove_file(&file).unwrap();

@@ -10,7 +10,7 @@ use scenarium::{
 use crate::core::preview_sink;
 use crate::gui::format;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
+use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::port_ref::{PortKind, PortRef};
@@ -188,7 +188,7 @@ impl<'a> NodeCtx<'a> {
             .iter()
             .map(move |input| GhostPort {
                 port: PortRef::input(node_id, input.id),
-                name: Some(input.name.as_str()),
+                label: PortLabel::Named(&input.name),
                 data_type: Some(input.data_type),
                 held: wiring.binding(InputPort::new(node_id, input.id)),
             });
@@ -197,7 +197,7 @@ impl<'a> NodeCtx<'a> {
             .filter(move |(port, _)| !known(port.port))
             .map(|(port, ghost)| GhostPort {
                 port: PortRef::from(port),
-                name: ghost.input.as_ref().map(|saved| saved.name.as_str()),
+                label: PortLabel::saved(ghost.input.as_ref().map(|saved| &saved.name), port.port),
                 data_type: ghost.input.as_ref().map(|saved| saved.data_type),
                 held: Some(ghost),
             });
@@ -218,7 +218,7 @@ impl<'a> NodeCtx<'a> {
             .iter()
             .map(move |output| GhostPort {
                 port: PortRef::output(node_id, output.id),
-                name: Some(output.name.as_str()),
+                label: PortLabel::Named(&output.name),
                 data_type: Some(output.data_type),
                 held: None,
             });
@@ -242,7 +242,10 @@ impl<'a> NodeCtx<'a> {
                     .any(|(_, earlier)| earlier.output() == Some(*output));
                 (!shown).then(|| GhostPort {
                     port: PortRef::from(*output),
-                    name: saved_port.as_ref().map(|saved| saved.name.as_str()),
+                    label: PortLabel::saved(
+                        saved_port.as_ref().map(|saved| &saved.name),
+                        output.port,
+                    ),
                     data_type: saved_port.as_ref().map(|saved| saved.data_type),
                     held: None,
                 })
@@ -264,7 +267,7 @@ impl<'a> NodeCtx<'a> {
             .iter()
             .map(move |event| GhostEvent {
                 event: EventPort::new(node_id, event.id),
-                name: Some(event.name.as_str()),
+                label: PortLabel::Named(&event.name),
             });
         let unknown = wiring
             .subscriptions_from(node_id)
@@ -278,7 +281,10 @@ impl<'a> NodeCtx<'a> {
             })
             .map(|(subscription, ghost)| GhostEvent {
                 event: subscription.event,
-                name: ghost.event.as_ref().map(|saved| saved.name.as_str()),
+                label: PortLabel::saved(
+                    ghost.event.as_ref().map(|saved| &saved.name),
+                    subscription.event.event,
+                ),
             });
         from_saved.chain(unknown)
     }
@@ -306,7 +312,10 @@ impl<'a> NodeCtx<'a> {
             })
             .map(|(_, (subscription, ghost))| GhostTrigger {
                 trigger: subscription.trigger,
-                name: ghost.trigger.as_ref().map(|saved| saved.name.as_str()),
+                label: PortLabel::saved(
+                    ghost.trigger.as_ref().map(|saved| &saved.name),
+                    subscription.trigger.trigger,
+                ),
             })
     }
 
@@ -515,6 +524,33 @@ impl<'a> NodeCtx<'a> {
 
     pub(crate) fn event(self, event: PortId) -> Option<&'a Numbered<EventDecl>> {
         self.declaration.ok()?.event(event)
+    }
+
+    /// What input `port` reads by, declared or a ghost port, as its row shows it.
+    pub(crate) fn shown_input(self, port: PortId) -> PortLabel<'a> {
+        let ghost = || self.ghost_inputs().find(|ghost| ghost.port.port == port);
+        self.input(port)
+            .map(|input| PortLabel::Named(input.name()))
+            .or_else(|| ghost().map(|ghost| ghost.label))
+            .unwrap_or(PortLabel::Numbered(port))
+    }
+
+    /// [`Self::shown_input`] for an output.
+    pub(crate) fn shown_output(self, port: PortId) -> PortLabel<'a> {
+        let ghost = || self.ghost_outputs().find(|ghost| ghost.port.port == port);
+        self.output(port)
+            .map(|output| PortLabel::Named(output.name()))
+            .or_else(|| ghost().map(|ghost| ghost.label))
+            .unwrap_or(PortLabel::Numbered(port))
+    }
+
+    /// [`Self::shown_input`] for an event.
+    pub(crate) fn shown_event(self, event: PortId) -> PortLabel<'a> {
+        let ghost = || self.ghost_events().find(|ghost| ghost.event.event == event);
+        self.event(event)
+            .map(|event| PortLabel::Named(&event.name))
+            .or_else(|| ghost().map(|ghost| ghost.label))
+            .unwrap_or(PortLabel::Numbered(event))
     }
 
     /// The triggers the node lists as rows: the `Outputs` node's, one per interface event.

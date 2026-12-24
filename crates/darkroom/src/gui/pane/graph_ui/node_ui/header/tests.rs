@@ -396,10 +396,10 @@ fn a_node_and_its_pin_show_once_measured() {
     assert_eq!(listed(&h), [true, true], "a measured node shows");
 
     let _removed = h.ctx.open.apply_edits(
-        [DocumentRequest::Graph {
-            graph: GraphId::Main,
-            intent: GraphIntent::RemoveNode { node_id: sink },
-        }],
+        [DocumentRequest::edit(
+            GraphId::Main,
+            GraphIntent::RemoveNode { node_id: sink },
+        )],
         &h.ctx.library,
     );
     h.frame();

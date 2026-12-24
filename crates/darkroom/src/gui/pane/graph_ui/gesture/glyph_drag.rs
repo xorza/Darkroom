@@ -1,6 +1,7 @@
 //! [`GlyphDrag`]: one in-flight wire drag between two glyph layers.
 
 use glam::Vec2;
+use palantir::Drag;
 use scenarium::NodeId;
 
 use crate::core::document::graph_view::GraphView;
@@ -22,6 +23,13 @@ pub(crate) struct GlyphDrag<A, B> {
     pub(crate) snap: Option<B>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GlyphStep {
+    Held,
+    Released,
+    Dropped,
+}
+
 impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
     pub(crate) const fn new(from: A) -> Self {
         Self { from, snap: None }
@@ -35,16 +43,19 @@ impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
             .map(Self::new)
     }
 
-    /// The node the fixed end hangs off, whose disappearance (undo, a breaker swipe) ends the
-    /// gesture.
+    /// The node the fixed end hangs off.
     pub(crate) fn node(self) -> NodeId {
         self.from.node()
     }
 
-    /// Whether the press that latched this drag is still held; `PortLayer::dragging` going false
-    /// is the release edge.
-    pub(crate) fn held(self, layer: &PortLayer<A>) -> bool {
-        layer.dragging(self.from)
+    /// How the press that latched this drag stands: only a release commits it. One cut off, or
+    /// whose glyph an edit took under it, a node or a port alone, ends with nothing.
+    pub(crate) fn step(self, layer: &PortLayer<A>) -> GlyphStep {
+        match layer.drag(self.from) {
+            Drag::Started { .. } | Drag::Active { .. } => GlyphStep::Held,
+            Drag::Stopped => GlyphStep::Released,
+            Drag::Cut | Drag::None => GlyphStep::Dropped,
+        }
     }
 
     /// The moving end of the preview curve: the snapped glyph's center once there is a target,

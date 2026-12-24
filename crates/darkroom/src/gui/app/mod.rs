@@ -602,12 +602,9 @@ impl App {
                 let library = self.runtime.library.cur();
                 let edits = pack::repointed(self.session.open.document(), library, &copies)
                     .into_iter()
-                    .map(|input| DocumentRequest::Graph {
-                        graph: input.graph,
-                        intent: GraphIntent::SetInput {
-                            input: input.port,
-                            to: Some(Binding::Const(input.value)),
-                        },
+                    .map(|input| {
+                        let to = Binding::Const(input.value);
+                        DocumentRequest::edit(input.graph, GraphIntent::set_input(input.port, to))
                     });
                 self.session.apply_edits(edits, library, &mut self.requests);
             }
@@ -654,13 +651,9 @@ impl App {
         self.status.succeeded(StatusFamily::Edit);
         let library = self.runtime.library.cur();
         let edit = match pick.target {
-            PathPickTarget::Input { graph, port } => DocumentRequest::Graph {
-                graph,
-                intent: GraphIntent::SetInput {
-                    input: port,
-                    to: Some(Binding::Const(value)),
-                },
-            },
+            PathPickTarget::Input { graph, port } => {
+                DocumentRequest::edit(graph, GraphIntent::set_input(port, Binding::Const(value)))
+            }
             PathPickTarget::InterfaceDefault { compound, port } => {
                 let graphs = &self.session.open.document().graphs;
                 let Some(held) = graphs.compound(compound) else {

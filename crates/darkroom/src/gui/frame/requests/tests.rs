@@ -35,7 +35,6 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
         .drain()
         .map(|item| match item {
             DocumentRequest::Graph { .. }
-            | DocumentRequest::InGesture { .. }
             | DocumentRequest::Cancel { .. }
             | DocumentRequest::Compound(_)
             | DocumentRequest::Plan { .. } => "graph",
@@ -94,6 +93,7 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
     out.owe_relayout();
     out.owe_after(EditFacts {
         renamed: true,
+        definition: true,
         ..EditFacts::NONE
     });
     assert!(out.owes_relayout());
@@ -105,6 +105,7 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
 
     let program = EditFacts {
         program: true,
+        definition: true,
         ..EditFacts::NONE
     };
     out.owe_after(program);

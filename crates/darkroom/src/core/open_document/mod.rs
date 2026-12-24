@@ -86,9 +86,12 @@ pub(crate) struct OpenDocument {
     /// The state of each graph's node set, moved by every edit, undo or redo that adds or removes
     /// one of its nodes; an unchanged graph is at the default revision.
     revisions: HashMap<GraphId, GraphRevision>,
-    /// Moved by every edit, undo or redo that changes saved content; caches of a value read off
-    /// the whole document, as a compound's digest, key on it.
+    /// Moved by every edit, undo or redo that changes saved content, which the recovery copies.
     content_revision: u64,
+    /// Moved by every edit, undo or redo that changes what a compound's digest or its last share
+    /// reads ([`EditFacts::definition`]); caches of a value read off the definitions key on it. A
+    /// drag leaves it.
+    definition_revision: u64,
     /// This document's undo history; opening another file replaces the pair.
     history: UndoHistory,
     /// The steps of the batch [`Self::commit`] is recording, kept so edits allocate no list once
@@ -115,6 +118,7 @@ impl Default for OpenDocument {
             dirty: false,
             revisions: HashMap::new(),
             content_revision: 0,
+            definition_revision: 0,
             history: UndoHistory::new(UNDO_HISTORY_BYTES),
             batch: Vec::new(),
         }
@@ -188,7 +192,7 @@ impl OpenDocument {
     /// [`Plan`](crate::core::edit::plan::Plan) whole, and an empty batch records nothing. A run of
     /// intents becomes one undo entry, and a batch whose every step joins a held gesture folds into
     /// that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
-    /// gesture's open entry back whole.
+    /// gesture's open entry back whole, then applies where it began as an edit of its own.
     ///
     /// Returns the [`EditFacts`] the batch changed, for whoever holds the `Ui`; the dirtied flag
     /// is landed here.
@@ -204,94 +208,82 @@ impl OpenDocument {
         library: &Library,
     ) -> EditFacts {
         debug_assert!(self.batch.is_empty(), "the last commit left steps behind");
-        let mut signals = StepSignals::default();
-        // The gesture every step so far is part of; it names the batch only if no step is outside.
-        let mut gesture = BatchGesture::Empty;
+        let mut run = BatchRun::default();
         for item in queued {
-            let (graph, intent, joins) = match item {
-                DocumentRequest::Graph { graph, intent } => {
-                    let joins = intent.gesture();
-                    (graph, intent, joins)
-                }
-                DocumentRequest::InGesture {
-                    gesture,
+            match item {
+                DocumentRequest::Graph {
                     graph,
                     intent,
+                    gesture,
                 } => {
-                    debug_assert!(
-                        intent.gesture().is_none_or(|own| own == gesture),
-                        "an edit joins one gesture"
-                    );
-                    (graph, intent, Some(gesture))
+                    self.document.active = graph;
+                    self.record(&mut run, gesture, |document, steps| {
+                        intent.commit(document, graph, library, steps)
+                    });
                 }
                 DocumentRequest::Cancel {
-                    gesture: cancelled,
+                    gesture,
                     graph,
                     otherwise,
                 } => {
                     // The batch so far is its own entry, so the withdraw finds the gesture's entry
                     // as the frames before left it.
-                    self.history.push(&mut self.batch, gesture.named());
-                    gesture = BatchGesture::Empty;
-                    let withdrawn =
-                        self.history
-                            .withdraw(cancelled, &mut self.document, &mut |step| {
-                                signals.fold(step);
-                            });
-                    if withdrawn {
-                        self.document.active = graph;
-                        continue;
-                    }
-                    (graph, otherwise, Some(cancelled))
+                    self.history.push(&mut self.batch, run.gesture.named());
+                    run.gesture = BatchGesture::Empty;
+                    self.history
+                        .withdraw(gesture, &mut self.document, &mut |step| {
+                            run.signals.fold(step);
+                        });
+                    self.document.active = graph;
+                    self.record(&mut run, None, |document, steps| {
+                        otherwise.commit(document, graph, library, steps)
+                    });
                 }
                 // Pane arrangement is navigation: it records no step and breaks no run of edits.
-                DocumentRequest::View(op) => {
-                    self.document.apply_view(op);
-                    continue;
-                }
+                DocumentRequest::View(op) => self.document.apply_view(op),
                 DocumentRequest::Enter { compound, through } => {
                     self.document.enter(compound, through);
-                    continue;
                 }
-                DocumentRequest::Show(tab) => {
-                    self.document.show_tab(tab);
-                    continue;
-                }
+                DocumentRequest::Show(tab) => self.document.show_tab(tab),
                 DocumentRequest::ShowPreview(program_id) => {
                     self.document.show_preview(program_id);
-                    continue;
                 }
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {
-                    let committed = self.batch.len();
-                    let landed = intent.commit(&mut self.document, library, &mut self.batch);
-                    signals.settle(landed, &self.batch[committed..]);
-                    if self.batch.len() > committed {
-                        gesture = gesture.and(None);
-                    }
-                    continue;
+                    self.record(&mut run, None, |document, steps| {
+                        intent.commit(document, library, steps)
+                    });
                 }
                 DocumentRequest::Plan { graph, plan } => {
                     self.document.active = graph;
-                    let committed = self.batch.len();
-                    let landed = plan.commit(&mut self.document, library, &mut self.batch);
-                    signals.settle(landed, &self.batch[committed..]);
-                    if self.batch.len() > committed {
-                        gesture = gesture.and(None);
-                    }
-                    continue;
+                    self.record(&mut run, None, |document, steps| {
+                        plan.commit(document, library, steps)
+                    });
                 }
-            };
-            self.document.active = graph;
-            let committed = self.batch.len();
-            let landed = intent.commit(&mut self.document, graph, library, &mut self.batch);
-            signals.settle(landed, &self.batch[committed..]);
-            if self.batch.len() > committed {
-                gesture = gesture.and(joins);
             }
         }
-        self.history.push(&mut self.batch, gesture.named());
-        self.land(&signals)
+        self.history.push(&mut self.batch, run.gesture.named());
+        self.land(&run.signals)
+    }
+
+    /// Land one edit of a batch: `edit` applies its steps and pushes them onto the batch, and what
+    /// they came to folds into `run`, as part of the held `gesture` or of none.
+    ///
+    /// # Panics
+    ///
+    /// On a malformed intent; see [`Self::commit`].
+    fn record(
+        &mut self,
+        run: &mut BatchRun,
+        gesture: Option<GestureId>,
+        edit: impl FnOnce(&mut Document, &mut Vec<UndoStep>) -> Result<(), IntentError>,
+    ) {
+        let committed = self.batch.len();
+        let outcome = edit(&mut self.document, &mut self.batch);
+        run.signals.settle(outcome, &self.batch[committed..]);
+        if self.batch.len() > committed {
+            run.gesture = run.gesture.and(gesture);
+        }
     }
 
     /// Replay the last entry backwards and report what it changed; a no-op with nothing to undo.
@@ -333,6 +325,9 @@ impl OpenDocument {
         if signals.dirtied {
             self.content_revision += 1;
         }
+        if signals.facts.definition {
+            self.definition_revision += 1;
+        }
         if signals.facts.node_set {
             let touched = signals.facts.touched;
             for (graph, _) in self.document.graphs.graphs() {
@@ -348,6 +343,11 @@ impl OpenDocument {
     /// The content revision; see the field.
     pub(crate) const fn content_revision(&self) -> u64 {
         self.content_revision
+    }
+
+    /// The definition revision; see the field.
+    pub(crate) const fn definition_revision(&self) -> u64 {
+        self.definition_revision
     }
 
     pub(crate) fn graph_revision(&self, graph: GraphId) -> GraphRevision {
@@ -537,9 +537,18 @@ pub(crate) struct Loaded {
     pub(crate) report: LoadReport,
 }
 
+/// What the edits of one batch came to so far.
+#[derive(Debug, Default)]
+struct BatchRun {
+    signals: StepSignals,
+    /// It names the batch only if no step is outside.
+    gesture: BatchGesture,
+}
+
 /// Which held gesture a batch's steps so far all belong to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 enum BatchGesture {
+    #[default]
     Empty,
     /// Every step so far joins this gesture.
     One(GestureId),
@@ -592,10 +601,11 @@ pub(crate) mod internals {
             self.dirty = dirty;
         }
 
-        /// Count an edit of the saved content.
+        /// Count an edit of a definition, which is one of the saved content.
         #[cfg(test)]
-        pub(crate) const fn touch_content(&mut self) {
+        pub(crate) const fn touch_definition(&mut self) {
             self.content_revision += 1;
+            self.definition_revision += 1;
         }
 
         #[cfg(test)]

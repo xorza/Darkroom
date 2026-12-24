@@ -74,6 +74,7 @@ impl SetCompound {
             node_set: true,
             touched: Touched::Graph(GraphId::Compound(self.id)),
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

@@ -54,6 +54,7 @@ use crate::gui::format::percent::Percent;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
 use crate::gui::pane::graph_ui::node_ui::header::read_only_icon;
@@ -132,13 +133,12 @@ pub(crate) struct PaneHeader {
     zoom_scrub: Option<Viewport>,
 }
 
-/// A compound's standing against the library, as of a document content revision and a library
-/// scan: a digest walks the whole definition, so it is not worked out each frame.
+/// A compound's standing against the library: a digest walks the whole definition, so it is not
+/// worked out each frame.
 #[derive(Debug)]
 struct SyncCache {
     compound: CompoundId,
-    content: u64,
-    scan: u64,
+    at: ReadAt,
     state: Option<SyncState>,
     /// The compounds whose changes in the library a publish overwrites
     /// ([`publish::overwritten`]), while one waits on its confirmation.
@@ -163,12 +163,9 @@ impl PaneHeader {
     /// Where `compound` of the pane's document stands against the library, reusing the last
     /// answer while neither changed; `None` when the library lists no one entry under its id.
     fn sync(&mut self, graph_ctx: GraphCtx<'_>, compound: CompoundId) -> Option<SyncState> {
-        let (content, scan) = (
-            graph_ctx.open().content_revision(),
-            graph_ctx.shared().generation(),
-        );
+        let at = graph_ctx.read_at();
         if let Some(cache) = &self.sync
-            && (cache.compound, cache.content, cache.scan) == (compound, content, scan)
+            && (cache.compound, cache.at) == (compound, at)
         {
             return cache.state;
         }
@@ -179,8 +176,7 @@ impl PaneHeader {
             .map(|entry| SyncState::of(document, compound, &shared.document(entry).graphs));
         self.sync = Some(SyncCache {
             compound,
-            content,
-            scan,
+            at,
             state,
             publish_asked: None,
         });
@@ -928,11 +924,11 @@ mod tests {
         assert_eq!(published(&press(&mut h, "publish_no")), 0);
         assert!(chip(&h, "publish_yes").is_none(), "disarmed");
         press(&mut h, "publish");
-        h.session.open.touch_content();
+        h.session.open.touch_definition();
         h.prime(2);
         assert!(
             chip(&h, "publish_yes").is_none(),
-            "asked of another content"
+            "asked of another definition"
         );
         press(&mut h, "publish");
         assert_eq!(published(&press(&mut h, "publish_yes")), 1);

@@ -386,7 +386,6 @@ impl Fragment {
                 intents.push(GraphIntent::SetTieAngle {
                     tie,
                     angle: placed.angle,
-                    gesture: None,
                 });
             }
             made.insert(tie);

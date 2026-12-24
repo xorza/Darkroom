@@ -608,7 +608,8 @@ mod tests {
             requests[..],
             [DocumentRequest::Graph {
                 graph: GraphId::Main,
-                intent: GraphIntent::SetViewport { .. }
+                intent: GraphIntent::SetViewport { .. },
+                gesture: None,
             }],
         ));
         let mut again = settle(&mut h);

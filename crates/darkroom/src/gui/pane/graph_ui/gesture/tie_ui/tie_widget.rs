@@ -75,7 +75,7 @@ impl TieWidgets {
     }
 
     /// Pre-record: turns a held knob's band to the pointer. The frames of one knob drag fold into
-    /// one undo entry; Esc puts the angle back.
+    /// one undo entry, which Esc takes back whole.
     pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
         let graph_ctx = stage.ctx.graph_ctx();
         let graph = graph_ctx.graph();
@@ -83,7 +83,9 @@ impl TieWidgets {
             return;
         };
         if stage.ctx.cancelled() {
-            stage.out.push_graph(graph, knob.set(knob.from));
+            stage
+                .out
+                .push_cancel(knob.gesture, graph, knob.set(knob.from));
             self.knob = None;
             return;
         }
@@ -93,7 +95,7 @@ impl TieWidgets {
             return;
         }
         if let Some(turned) = knob.turn(ui, graph_ctx) {
-            stage.out.push_graph(graph, turned);
+            stage.out.extend_graph_in(knob.gesture, graph, [turned]);
         }
     }
 
@@ -114,7 +116,6 @@ impl TieWidgets {
                     GraphIntent::SetTieAngle {
                         tie,
                         angle: TieAngle::Auto,
-                        gesture: None,
                     },
                 );
             }
@@ -128,7 +129,9 @@ impl TieWidgets {
                 // Turned at once, as a drag is past its threshold when it latches, and a flick
                 // may let go before the next frame.
                 if let Some(turned) = knob.turn(ui, graph_ctx) {
-                    stage.out.push_graph(graph_ctx.graph(), turned);
+                    stage
+                        .out
+                        .extend_graph_in(knob.gesture, graph_ctx.graph(), [turned]);
                 }
                 self.knob = Some(knob);
             }
@@ -142,7 +145,6 @@ impl KnobDrag {
         GraphIntent::SetTieAngle {
             tie: self.tie,
             angle,
-            gesture: Some(self.gesture),
         }
     }
 

@@ -62,6 +62,24 @@ fn escape_cancels_a_rubber_band_and_leaves_no_residue() {
     );
 }
 
+/// A band the window's lost focus cut off selects nothing, as on Esc.
+#[test]
+fn a_band_cut_off_selects_nothing() {
+    use palantir::InputEvent;
+
+    let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+    h.prime(2);
+    h.ui.press(Vec2::new(20.0, 400.0), PointerButton::Left);
+    h.frame();
+    h.ui.drag_to(Vec2::new(700.0, 60.0));
+    h.frame();
+    assert_eq!(h.graph_ui.gestures.selection_ui.preview().unwrap().len(), 1);
+    h.ui.on_input(InputEvent::SurfaceFocusLost);
+    let cut = h.frame();
+    assert!(cut.is_empty(), "{cut:?}");
+    assert!(!h.graph_ui.gestures.selection_ui.in_flight());
+}
+
 /// A Shift-band commits the union of what it swept and what was already selected, counting a node
 /// in both once. `base` arrives sorted, but the sweep appends in paint order and can add a node
 /// twice; `Selection::swept` binary-searches the result, and an unsorted or duplicated sweep

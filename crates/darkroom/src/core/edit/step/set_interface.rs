@@ -117,6 +117,7 @@ impl SetInterface {
             ghosted,
             touched: Touched::Several,
             program: true,
+            definition: true,
             ..EditFacts::NONE
         }
     }

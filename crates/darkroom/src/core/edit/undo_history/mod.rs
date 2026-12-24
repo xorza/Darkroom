@@ -113,24 +113,22 @@ impl UndoHistory {
         steps.clear();
     }
 
-    /// Take back the held `gesture`'s entry whole and forget it, as Esc does: each step replays
-    /// backwards, newest first, leaving not even an entry. `false`, touching nothing, when the
-    /// open entry is not `gesture`'s, as an edit in between sealed it.
+    /// Take back the held `gesture`'s open entry and forget it, as Esc does: each step replays
+    /// backwards, newest first, leaving not even an entry. Nothing where the open entry is not
+    /// `gesture`'s, as an edit in between sealed it.
     pub(crate) fn withdraw(
         &mut self,
         gesture: GestureId,
         document: &mut Document,
         on_step: &mut dyn FnMut(&UndoStep),
-    ) -> bool {
-        if self.open.as_ref().is_none_or(|open| open.id != gesture) {
-            return false;
-        }
-        let open = self.open.take().expect("checked above");
+    ) {
+        let Some(open) = self.open.take_if(|open| open.id == gesture) else {
+            return;
+        };
         for step in open.steps.iter().rev() {
             step.revert(document);
             on_step(step);
         }
-        true
     }
 
     pub(crate) fn undo(
