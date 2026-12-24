@@ -153,7 +153,7 @@ impl<F: Fn(isize, isize) -> f64> Cutout<F> {
         }
         let numerator = data_psf - data * psf / weights;
         let denominator = psf_sq - psf * psf / weights;
-        (numerator > 0.0 && denominator > 0.0).then(|| numerator / denominator)
+        (numerator > 0.0 && denominator > 0.0).then_some(numerator / denominator)
     }
 }
 

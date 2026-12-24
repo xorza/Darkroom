@@ -188,10 +188,10 @@ pub(crate) enum RefusedWiring {
 }
 
 impl Graph {
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.nodes.len()
     }
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
     /// Iterates in node-id order.

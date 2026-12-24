@@ -193,7 +193,7 @@ impl Requests {
     }
 
     /// Whether no tier holds a request: so between two record passes, as each drains its own.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.document.is_empty() && self.app.is_empty()
     }
 }

@@ -47,11 +47,11 @@ impl Manifest {
         self.funcs.get(&id)
     }
 
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.funcs.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.funcs.is_empty()
     }
 

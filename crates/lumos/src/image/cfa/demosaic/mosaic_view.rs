@@ -231,7 +231,7 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
                     }
                 }
             }
-            (count > 0).then(|| sum / count as f32)
+            (count > 0).then_some(sum / count as f32)
         })
     }
 }

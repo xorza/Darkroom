@@ -55,7 +55,7 @@ pub(crate) struct UndoHistory {
 
 impl UndoHistory {
     /// Whether [`UndoHistory::redo`] would replay an entry; an open gesture leaves none.
-    pub(crate) fn can_redo(&self) -> bool {
+    pub(crate) const fn can_redo(&self) -> bool {
         self.cursor < self.entries.len()
     }
 

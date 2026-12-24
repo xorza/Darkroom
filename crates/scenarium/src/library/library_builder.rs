@@ -214,12 +214,12 @@ pub(crate) mod internals {
     /// What a test counts of a fragment, which may not build alone: a fragment can name a type
     /// another registers.
     impl LibraryBuilder {
-        pub fn func_count(&self) -> usize {
+        pub const fn func_count(&self) -> usize {
             self.funcs.len()
         }
 
         /// How many types the fragment registers, of every kind.
-        pub fn type_count(&self) -> usize {
+        pub const fn type_count(&self) -> usize {
             self.enums.len() + self.custom_types.len() + self.file_kinds.len()
         }
     }

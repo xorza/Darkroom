@@ -262,7 +262,7 @@ fn lever_gain(
     work.clear();
     work.extend(frame.iter().zip(reference).filter_map(|(&x, &y)| {
         let (x, y) = (x - ours.median, y - theirs.median);
-        (x > our_floor && y > their_floor).then(|| y / x)
+        (x > our_floor && y > their_floor).then_some(y / x)
     }));
     if work.len() < MIN_LEVER_PAIRS {
         return Ok(MeasuredGain {

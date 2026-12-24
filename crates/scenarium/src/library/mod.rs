@@ -402,7 +402,7 @@ pub(crate) mod internals {
         }
 
         /// How many types the library registers, of every kind.
-        pub fn type_count(&self) -> usize {
+        pub const fn type_count(&self) -> usize {
             self.enums.len() + self.custom_types.len() + self.file_kinds.len()
         }
 

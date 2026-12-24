@@ -48,7 +48,7 @@ impl Wiring {
         wiring
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.bindings.is_empty() && self.subscriptions.is_empty()
     }
 

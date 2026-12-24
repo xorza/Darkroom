@@ -38,6 +38,10 @@ pub(crate) struct Connection<I, O> {
 }
 
 impl Connection<BufReader<Stdin>, BufWriter<Stdout>> {
+    #[expect(
+        clippy::bufreader_stdin,
+        reason = "the lock it asks for is not `Send`, and the reader's thread takes the input"
+    )]
     pub(crate) fn stdio() -> Self {
         Self {
             input: BufReader::new(io::stdin()),

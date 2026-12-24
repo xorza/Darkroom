@@ -150,7 +150,7 @@ impl OpenDocument {
         self.history.can_undo()
     }
 
-    pub(crate) fn can_redo(&self) -> bool {
+    pub(crate) const fn can_redo(&self) -> bool {
         self.history.can_redo()
     }
 

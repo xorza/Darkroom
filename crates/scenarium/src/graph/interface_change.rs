@@ -94,11 +94,11 @@ impl WiringChange {
         &self.refused
     }
 
-    pub fn moves_defaults(&self) -> bool {
+    pub const fn moves_defaults(&self) -> bool {
         !self.defaults.is_empty()
     }
 
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.refused.is_empty() && self.named_before.is_empty() && self.defaults.is_empty()
     }
 }

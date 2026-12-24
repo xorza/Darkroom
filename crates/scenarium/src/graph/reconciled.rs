@@ -24,7 +24,7 @@ pub struct GraphSetReconciled {
 
 impl GraphSetReconciled {
     /// Whether the set was already one the library can run.
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.repairs.is_empty()
     }
 }
