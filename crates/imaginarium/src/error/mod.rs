@@ -23,6 +23,31 @@ pub enum DescError {
     TooLarge { size: USize2, pixel_byte_len: usize },
 }
 
+impl DescError {
+    /// `Ok` for a size of at least one pixel whose pixels of `pixel_byte_len` bytes a `usize`
+    /// counts, else the first rule broken.
+    pub(crate) const fn check_size(size: USize2, pixel_byte_len: usize) -> Result<(), Self> {
+        let USize2 { width, height } = size;
+        if width == 0 {
+            return Err(Self::ZeroWidth);
+        }
+        if height == 0 {
+            return Err(Self::ZeroHeight);
+        }
+        let byte_len = match width.checked_mul(height) {
+            Some(pixel_count) => pixel_count.checked_mul(pixel_byte_len),
+            None => None,
+        };
+        match byte_len {
+            Some(_) => Ok(()),
+            None => Err(Self::TooLarge {
+                size,
+                pixel_byte_len,
+            }),
+        }
+    }
+}
+
 /// Bytes that are not the pixels of the descriptor they came with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("{byte_len} bytes are no {desc} image, which holds {}", desc.byte_len())]

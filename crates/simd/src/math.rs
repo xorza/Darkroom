@@ -10,7 +10,7 @@ use crate::isa::Isa;
 use crate::mask8::Mask8;
 
 /// Cephes `exp()` (Stephen Moshier, public domain): with `x = n·ln 2 + r`,
-/// `exp(r) ≈ 1 + 2r·P(r²) / (Q(r²) − r·P(r²))`, to under 2e-13 relative.
+/// `exp(r) ≈ 1 + 2r·P(r²) / (Q(r²) − r·P(r²))`, within 2ε relative.
 const EXP_P: [f64; 3] = [1.261_771_930_748_105_8e-4, 3.029_944_077_074_419_5e-2, 1.0];
 const EXP_Q: [f64; 4] = [
     3.001_985_051_386_644_6e-6,
@@ -107,7 +107,7 @@ pub const ASINH_LOG_FROM: f32 = 4096.0;
 
 /// Transcendental functions on any [`Isa`]'s vectors.
 pub trait Math: Isa {
-    /// `exp(x)` to under 2e-13 relative, `x` clamped to `[−708, 709]` first (a NaN to −708).
+    /// `exp(x)` within 2ε relative, `x` clamped to `[−708, 709]` first (a NaN to −708).
     #[inline(always)]
     fn exp_f64(self, x: Self::F64) -> Self::F64 {
         let x = x.min(self.splat_f64(EXP_MAX)).max(self.splat_f64(EXP_MIN));
@@ -245,8 +245,8 @@ pub trait Math: Isa {
     /// `asinh(x)` for a finite `x ≥ 0`, within 2ε relative at every magnitude: `log1p(u)` with
     /// `u = x + x²/(1 + √(1 + x²))` — `√(1 + x²) + x − 1` without its cancellation — and
     /// `log1p(u) = ln(1 + u) · u / ((1 + u) − 1)`, whose ratio cancels the rounding of `1 + u`
-    /// (Goldberg 1991); past [`ASINH_LOG_FROM`], `ln x + ln 2`. A negative `x` gives a value that
-    /// is not positive, or NaN; +∞ a finite value, as [`Self::ln_f32`] gives one.
+    /// (Goldberg 1991); past [`ASINH_LOG_FROM`], `ln x + ln 2`. A negative `x` gives an
+    /// unspecified value, the same on every Isa; +∞ a finite one, as [`Self::ln_f32`] gives one.
     #[inline(always)]
     fn asinh_f32(self, x: Self::F32) -> Self::F32 {
         let one = self.splat_f32(1.0);

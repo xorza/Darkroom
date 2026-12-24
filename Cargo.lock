@@ -1241,7 +1241,6 @@ dependencies = [
  "simd",
  "thiserror 2.0.21",
  "tiff",
- "tokio",
  "wgpu",
  "zune-jpeg",
 ]

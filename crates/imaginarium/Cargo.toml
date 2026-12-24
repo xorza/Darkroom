@@ -37,7 +37,6 @@ serde = { workspace = true, features = ["derive", "std"] }
 simd = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
 tiff = { workspace = true, features = ["deflate", "fax", "jpeg", "lzw"] }
-tokio = { workspace = true, optional = true, features = ["sync"] }
 zune-jpeg = { workspace = true, features = ["neon", "std", "x86"] }
 
 [dependencies.wgpu]
@@ -50,7 +49,7 @@ common = { workspace = true, features = ["internals"] }
 
 [features]
 internals = ["common/internals", "dep:criterion", "simd/internals"]
-wgpu = ["dep:wgpu", "dep:pollster", "dep:tokio"]
+wgpu = ["dep:wgpu", "dep:pollster"]
 
 [lints]
 workspace = true

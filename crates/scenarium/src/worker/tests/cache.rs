@@ -3,7 +3,7 @@ use crate::decl::cache_mode::Keep;
 
 use std::time::SystemTime;
 
-use common::fs;
+use common::{fs, internals};
 
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
@@ -102,7 +102,7 @@ async fn an_attached_store_is_pruned_once_against_the_installed_program() {
         fs::write(path, b"x").unwrap();
     }
     let two_days = Duration::from_hours(48);
-    fs::open_write(&stale_temp)
+    internals::open_write(&stale_temp)
         .unwrap()
         .set_modified(SystemTime::now() - two_days)
         .unwrap();

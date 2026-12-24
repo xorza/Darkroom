@@ -18,7 +18,7 @@ pub struct InterleavedImage {
 
 impl InterleavedImage {
     #[inline]
-    pub const fn desc(&self) -> InterleavedDesc {
+    pub fn desc(&self) -> InterleavedDesc {
         InterleavedDesc::new(self.pixels.size(), self.pixels.format())
     }
 

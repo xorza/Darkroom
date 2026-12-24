@@ -14,13 +14,19 @@ pub mod with_unknown_field;
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::fs::temp_dir;
 use crate::{FileSystem, platform};
+
+/// For writing an existing file in place, neither created nor truncated.
+pub fn open_write(path: impl AsRef<Path>) -> io::Result<File> {
+    OpenOptions::new().write(true).open(path)
+}
 
 pub const DEBUG_OUTPUT_VAR: &str = "DARKROOM_TEST_OUTPUT";
 

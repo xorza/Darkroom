@@ -1,6 +1,5 @@
 use std::iter;
-
-use tokio::sync::oneshot;
+use std::sync::mpsc;
 
 use crate::error::GpuError;
 use crate::gpu::Gpu;
@@ -71,23 +70,7 @@ impl GpuImage {
     }
 
     pub fn to_image(&self, gpu: &Gpu) -> Result<InterleavedImage, GpuError> {
-        let staging = self.start_readback(gpu).wait(gpu)?;
-        Ok(self.finish_readback(&staging))
-    }
-
-    /// Reads the image back to the CPU asynchronously: the future completes once the device is
-    /// polled, from any thread.
-    pub async fn to_image_async(&self, gpu: &Gpu) -> Result<InterleavedImage, GpuError> {
-        let readback = self.start_readback(gpu);
-        readback.mapped.await.expect("the map callback runs once")?;
-        Ok(self.finish_readback(&readback.staging))
-    }
-
-    fn start_readback(&self, gpu: &Gpu) -> Readback {
-        Readback::start(gpu, &self.buffer, buffer_byte_len(self.desc))
-    }
-
-    fn finish_readback(&self, staging: &wgpu::Buffer) -> InterleavedImage {
+        let staging = Readback::start(gpu, &self.buffer, buffer_byte_len(self.desc)).wait(gpu)?;
         let mut image = InterleavedImage::new_zeroed(self.desc);
         {
             let mapped = staging
@@ -99,7 +82,7 @@ impl GpuImage {
                 .copy_from_slice(&mapped[..self.desc.byte_len()]);
         }
         staging.unmap();
-        image
+        Ok(image)
     }
 
     pub fn clone_buffer(&self, gpu: &Gpu) -> Result<Self, GpuError> {
@@ -130,7 +113,7 @@ impl GpuImage {
 #[derive(Debug)]
 struct Readback {
     staging: wgpu::Buffer,
-    mapped: oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    mapped: mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 
 impl Readback {
@@ -149,7 +132,7 @@ impl Readback {
         encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, byte_len);
         gpu.queue.submit(iter::once(encoder.finish()));
 
-        let (sender, mapped) = oneshot::channel();
+        let (sender, mapped) = mpsc::sync_channel(1);
         staging
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
@@ -163,7 +146,7 @@ impl Readback {
         gpu.wait();
         // A concurrent poll on a shared device may claim this callback and fire it just
         // after our wait returns, so block on the handoff, not the poll.
-        pollster::block_on(self.mapped).expect("the map callback runs once")?;
+        self.mapped.recv().expect("the map callback runs once")?;
         Ok(self.staging)
     }
 }
@@ -212,7 +195,8 @@ mod tests {
     }
 
     /// Every format, at a width whose packed size is not a whole number of words, comes
-    /// back byte for byte through both readback paths and a buffer copy.
+    /// back byte for byte, and through a buffer copy while another thread polls the device, which
+    /// may run the read-back's callback in its place.
     #[test]
     fn upload_and_read_back_round_trip() {
         let gpu = test_gpu();
@@ -235,9 +219,13 @@ mod tests {
                     }
                 });
                 let _stop = StopOnDrop(&done);
-                pollster::block_on(copy.to_image_async(gpu)).unwrap()
+                copy.to_image(gpu).unwrap()
             });
-            assert_eq!(read_back.bytes(), image.bytes(), "{format}, async");
+            assert_eq!(
+                read_back.bytes(),
+                image.bytes(),
+                "{format}, polled elsewhere"
+            );
         }
     }
 }

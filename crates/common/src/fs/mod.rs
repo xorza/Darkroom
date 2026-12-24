@@ -124,11 +124,6 @@ pub fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
 }
 
-/// For writing an existing file in place, neither created nor truncated.
-pub fn open_write(path: impl AsRef<Path>) -> io::Result<File> {
-    OpenOptions::new().write(true).open(path)
-}
-
 /// For writing, created or truncated, as `File::create`.
 pub fn create(path: impl AsRef<Path>) -> io::Result<File> {
     File::create(path)

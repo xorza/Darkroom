@@ -89,7 +89,6 @@ use std::collections::btree_map::Entry;
 use ::serde::{Deserialize, Serialize};
 
 use crate::data::const_value::ConstValue;
-use crate::decl::ports::Ports;
 use crate::decl::ports::error::BindingRejection;
 use crate::decl::saved_decl::{SavedDecl, SavedEvent, SavedPort, ShownPort};
 use crate::graph::binding::Binding;
@@ -676,15 +675,6 @@ impl Graph {
         self.nodes.get_mut(&id)
     }
 
-    /// Inserts `node` under `node_id` with each default its declaration's `ports` state.
-    ///
-    /// # Panics
-    /// As [`Self::insert`].
-    pub fn insert_seeded(&mut self, node_id: NodeId, node: Node, ports: &Ports) {
-        self.insert(node_id, node);
-        self.wiring.extend(Wiring::defaults(node_id, ports));
-    }
-
     /// Takes the node `node_id` out with the wiring, live and ghost, that touches it. One node a
     /// call, as a wire between two redirected nodes needs the first move before the second.
     /// Refused: a batch detach, which splits such a wire across records; the load ghosts many
@@ -746,14 +736,6 @@ impl Graph {
     /// [`Self::set_input_state`] for a live binding or none, replacing a ghost too.
     pub fn set_input_binding(&mut self, port: InputPort, binding: impl Into<Option<Binding>>) {
         self.set_input_state(port, InputState::from(binding.into()));
-    }
-
-    pub fn subscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
-        self.set_subscription_state(Subscription::new(event, trigger), SubscriptionState::Live);
-    }
-
-    pub fn unsubscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
-        self.set_subscription_state(Subscription::new(event, trigger), SubscriptionState::Absent);
     }
 
     /// Validates this graph structurally: everything a document must satisfy to be a graph,
@@ -1088,13 +1070,32 @@ impl Graph {
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     use crate::decl::func::Func;
-    use crate::graph::Graph;
+    use crate::decl::ports::Ports;
     use crate::graph::compound::Compound;
     use crate::graph::node::Node;
-    use crate::identity::{CompoundId, NodeId};
+    use crate::graph::subscription::Subscription;
+    use crate::graph::wiring::Wiring;
+    use crate::graph::{Graph, SubscriptionState};
+    use crate::identity::{CompoundId, EventPort, NodeId, TriggerPort};
 
-    /// A test's shorthand for [`Graph::insert_seeded`] under a fresh id.
     impl Graph {
+        /// Inserts `node` under `node_id` with each default its declaration's `ports` state.
+        pub fn insert_seeded(&mut self, node_id: NodeId, node: Node, ports: &Ports) {
+            self.insert(node_id, node);
+            self.wiring.extend(Wiring::defaults(node_id, ports));
+        }
+
+        pub fn subscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
+            self.set_subscription_state(Subscription::new(event, trigger), SubscriptionState::Live);
+        }
+
+        pub fn unsubscribe(&mut self, event: EventPort, trigger: impl Into<TriggerPort>) {
+            self.set_subscription_state(
+                Subscription::new(event, trigger),
+                SubscriptionState::Absent,
+            );
+        }
+
         pub fn add_func_node(&mut self, func: &Func) -> NodeId {
             let node_id = NodeId::unique();
             self.insert_seeded(node_id, Node::from(func), func.ports());

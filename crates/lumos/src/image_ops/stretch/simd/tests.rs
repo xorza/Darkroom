@@ -125,12 +125,31 @@ fn a_nan_sample_is_black<T: VectorTone + ToneCurve>(curve: T) {
     }
 }
 
+/// A sample below black stays black under a softening as small as a sky of σ 1e-7 takes, where the
+/// steps of `asinh` for a positive argument give −0.024 75 / 1e-9 a value above 0.
+#[test]
+fn a_sample_far_below_black_is_black_under_any_softening() {
+    let curve = AsinhCurve::new(1e-9);
+    assert_eq!(curve.eval(-0.024_75), 0.0);
+    for tier in IsaTier::supported() {
+        let mut plane = [-0.024_75; 9];
+        tier.run(TonePlane {
+            plane: &mut plane,
+            black: BlackPoint::new(0.0),
+            curve,
+        });
+        assert_eq!(plane, [0.0; 9], "{tier}");
+    }
+}
+
 #[test]
 fn asinh_and_identity_kernels_match_scalar() {
-    let curve = AsinhCurve::new(0.05);
-    plane_matches_scalar(curve);
-    color_preserve_matches_scalar(curve);
-    a_nan_sample_is_black(curve);
+    for beta in [0.05, 1e-9] {
+        let curve = AsinhCurve::new(beta);
+        plane_matches_scalar(curve);
+        color_preserve_matches_scalar(curve);
+        a_nan_sample_is_black(curve);
+    }
     plane_matches_scalar(IdentityCurve);
     color_preserve_matches_scalar(IdentityCurve);
     a_nan_sample_is_black(IdentityCurve);

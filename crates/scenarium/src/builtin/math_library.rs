@@ -1,6 +1,7 @@
 use crate::async_lambda;
 use crate::data::data_type::DataType;
 use crate::decl::func::Func;
+use crate::decl::func::func_builder::FuncBuilder;
 use crate::decl::func::func_lambda::{FuncLambda, Invocation};
 use crate::decl::ports::{InputDecl, OutputDecl};
 use crate::identity::FuncId;
@@ -61,7 +62,7 @@ struct FloatFunc<const N: usize> {
 
 impl<const N: usize> FloatFunc<N> {
     /// The func, its inputs numbered from 1 in the table's order: the table is the declaration.
-    fn declare(self, lambda: FuncLambda) -> Func {
+    fn declare(self, lambda: FuncLambda) -> FuncBuilder {
         let builder = Func::builder(self.id, self.name, lambda)
             .description(self.description)
             .category("Math")
@@ -72,12 +73,11 @@ impl<const N: usize> FloatFunc<N> {
                 builder.input(number, input.declare())
             })
             .output(1, self.output.declare())
-            .build()
     }
 }
 
 impl FloatFunc<1> {
-    fn unary(self, operation: fn(f64) -> f64) -> Func {
+    fn unary(self, operation: fn(f64) -> f64) -> FuncBuilder {
         self.declare(async_lambda!(move |Invocation {
                                              inputs, outputs, ..
                                          }| {
@@ -90,7 +90,7 @@ impl FloatFunc<1> {
 }
 
 impl FloatFunc<2> {
-    fn binary(self, operation: fn(f64, f64) -> f64) -> Func {
+    fn binary(self, operation: fn(f64, f64) -> f64) -> FuncBuilder {
         self.declare(async_lambda!(move |Invocation {
                                              inputs, outputs, ..
                                          }| {
@@ -127,7 +127,8 @@ pub fn math_library() -> LibraryBuilder {
                 description: "A + B.",
             },
         }
-        .binary(|a, b| a + b),
+        .binary(|a, b| a + b)
+        .build(),
     );
     library.add(
         FloatFunc {
@@ -151,7 +152,8 @@ pub fn math_library() -> LibraryBuilder {
                 description: "A − B.",
             },
         }
-        .binary(|a, b| a - b),
+        .binary(|a, b| a - b)
+        .build(),
     );
     library.add(
         FloatFunc {
@@ -175,7 +177,8 @@ pub fn math_library() -> LibraryBuilder {
                 description: "A × B.",
             },
         }
-        .binary(|a, b| a * b),
+        .binary(|a, b| a * b)
+        .build(),
     );
     library.add(divide_func());
     library.add(
@@ -200,7 +203,8 @@ pub fn math_library() -> LibraryBuilder {
                 description: "Base raised to Exponent.",
             },
         }
-        .binary(f64::libm_powf),
+        .binary(f64::libm_powf)
+        .build(),
     );
     library.add(
         FloatFunc {
@@ -217,7 +221,8 @@ pub fn math_library() -> LibraryBuilder {
                 description: "√Value.",
             },
         }
-        .unary(f64::sqrt),
+        .unary(f64::sqrt)
+        .build(),
     );
 
     for function in trigonometry_funcs() {
@@ -246,7 +251,9 @@ pub fn math_library() -> LibraryBuilder {
                 description: "log_Base(Value).",
             },
         }
-        .binary(f64::libm_log),
+        .binary(f64::libm_log)
+        .revision(1)
+        .build(),
     );
 
     library
@@ -268,7 +275,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "sin(Angle).",
             },
         }
-        .unary(f64::libm_sin),
+        .unary(f64::libm_sin)
+        .build(),
         FloatFunc {
             id: COSINE_FUNC_ID,
             name: "Cosine",
@@ -283,7 +291,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "cos(Angle).",
             },
         }
-        .unary(f64::libm_cos),
+        .unary(f64::libm_cos)
+        .build(),
         FloatFunc {
             id: TANGENT_FUNC_ID,
             name: "Tangent",
@@ -298,7 +307,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "tan(Angle).",
             },
         }
-        .unary(f64::libm_tan),
+        .unary(f64::libm_tan)
+        .build(),
         FloatFunc {
             id: ARCSINE_FUNC_ID,
             name: "Arcsine",
@@ -313,7 +323,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "Angle in radians.",
             },
         }
-        .unary(f64::libm_asin),
+        .unary(f64::libm_asin)
+        .build(),
         FloatFunc {
             id: ARCCOSINE_FUNC_ID,
             name: "Arccosine",
@@ -328,7 +339,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "Angle in radians.",
             },
         }
-        .unary(f64::libm_acos),
+        .unary(f64::libm_acos)
+        .build(),
         FloatFunc {
             id: ARCTANGENT_FUNC_ID,
             name: "Arctangent",
@@ -343,7 +355,8 @@ fn trigonometry_funcs() -> [Func; 6] {
                 description: "Angle in radians.",
             },
         }
-        .unary(f64::libm_atan),
+        .unary(f64::libm_atan)
+        .build(),
     ]
 }
 
@@ -436,6 +449,8 @@ mod tests {
             let outputs = invoke(name, &[float(2.0), float(3.0)]).await.unwrap();
             assert_eq!(outputs[0].as_f64(), Some(expected), "{name}(2, 3)");
         }
+        let decades = invoke("Logarithm", &[float(1000.0), float(10.0)]).await;
+        assert_eq!(decades.unwrap()[0].as_f64(), Some(3.0));
 
         let divide = invoke("Divide", &[float(7.0), float(3.0)]).await.unwrap();
         assert_eq!(divide[0].as_f64(), Some(7.0 / 3.0));

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
-use common::{TempDir, USize2, WorkerPool, fs};
+use common::{TempDir, USize2, WorkerPool, fs, internals};
 use fits_well::header::Header;
 use fits_well::image::{Image as FitsImage, Scaling};
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -93,14 +93,14 @@ fn spill_of<'a>(kept: &'a Path, source: &'a CachedSource) -> FrameSpill<'a> {
 
 /// Overwrite sample `idx` of a spilled plane in place, as anything outside lumos could.
 fn poke(path: &Path, idx: usize, value: f32) {
-    let mut file = fs::open_write(path).unwrap();
+    let mut file = internals::open_write(path).unwrap();
     file.seek(SeekFrom::Start((idx * size_of::<f32>()) as u64))
         .unwrap();
     file.write_all(&value.to_le_bytes()).unwrap();
 }
 
 fn set_mtime(path: &Path, nanos_past_epoch: u64) {
-    fs::open_write(path)
+    internals::open_write(path)
         .unwrap()
         .set_modified(UNIX_EPOCH + Duration::from_nanos(nanos_past_epoch))
         .unwrap();

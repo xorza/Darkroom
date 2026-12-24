@@ -29,8 +29,20 @@ impl FuncInvoker {
         func: &Func,
         inputs: impl IntoIterator<Item = DynamicValue>,
     ) -> InvokeResult<Vec<DynamicValue>> {
-        let mut inputs: Vec<DynamicValue> = inputs.into_iter().collect();
         let demand = vec![OutputDemand::Produce; func.outputs().len()];
+        self.call_demanding(func, inputs, &demand).await
+    }
+
+    /// [`Self::call`] with the demand on each output stated, as a run states it of a node some of
+    /// whose outputs nothing reads.
+    pub async fn call_demanding(
+        &mut self,
+        func: &Func,
+        inputs: impl IntoIterator<Item = DynamicValue>,
+        demand: &[OutputDemand],
+    ) -> InvokeResult<Vec<DynamicValue>> {
+        assert_eq!(demand.len(), func.outputs().len(), "a demand an output");
+        let mut inputs: Vec<DynamicValue> = inputs.into_iter().collect();
         let mut outputs = vec![DynamicValue::Unbound; func.outputs().len()];
         func.lambda()
             .invoke(Invocation {
@@ -38,7 +50,7 @@ impl FuncInvoker {
                 state: &mut self.state,
                 event_state: &self.event_state,
                 inputs: &mut inputs,
-                demand: &demand,
+                demand,
                 outputs: &mut outputs,
             })
             .await?;

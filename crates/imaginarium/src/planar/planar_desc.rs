@@ -28,23 +28,8 @@ impl PlanarDesc {
     /// The descriptor `size` and `layout` make, or the first rule they break: a zero side, or more
     /// bytes than a `usize` counts.
     pub const fn checked(size: USize2, layout: ChannelLayout) -> Result<Self, DescError> {
-        let USize2 { width, height } = size;
-        if width == 0 {
-            return Err(DescError::ZeroWidth);
-        }
-        if height == 0 {
-            return Err(DescError::ZeroHeight);
-        }
-        let pixel_byte_len = layout.count() * size_of::<f32>();
-        let byte_len = match width.checked_mul(height) {
-            Some(pixel_count) => pixel_count.checked_mul(pixel_byte_len),
-            None => None,
-        };
-        if byte_len.is_none() {
-            return Err(DescError::TooLarge {
-                size,
-                pixel_byte_len,
-            });
+        if let Err(error) = DescError::check_size(size, layout.count() * size_of::<f32>()) {
+            return Err(error);
         }
         Ok(Self { size, layout })
     }

@@ -289,7 +289,7 @@ pub(crate) mod internals {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
-    use common::fs;
+    use common::internals;
     use scenarium::Library;
 
     use crate::core::io::recovery::{OpenedRecovery, Recovery};
@@ -319,7 +319,7 @@ pub(crate) mod internals {
         let library = Library::default();
         recovery.tick(open, &library, Duration::ZERO);
         recovery.land();
-        fs::open_write(recovery.file())
+        internals::open_write(recovery.file())
             .unwrap()
             .set_modified(SystemTime::UNIX_EPOCH + written)
             .unwrap();

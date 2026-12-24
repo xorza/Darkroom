@@ -234,6 +234,68 @@ async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     }
 }
 
+/// Each image op reads each of its inputs, by numbers no two of which could change places: contrast
+/// 2 and brightness 0.125 take 0.25 to 0.5 · (1 − 2) + 0.125 + 0.25 · 2 = 0.125; 0.75 over 0.25 at
+/// a quarter is 0.1875 + 0.1875 = 0.375, and 0.25 taken from 0.75 is 0.5.
+#[tokio::test]
+async fn an_image_op_reads_each_input_in_its_place() {
+    let library = image_library().build();
+    let image = |value: f32| DynamicValue::from_custom(Image::from(mono_f32(1, vec![value; 3])));
+    let float = |value: f64| DynamicValue::from(ConstValue::Float(value));
+    let pick = |name: &str| DynamicValue::from(ConstValue::Enum(name.to_owned()));
+    for (node, inputs, want) in [
+        (
+            "Brightness / Contrast",
+            vec![image(0.25), float(0.125), float(2.0), pick("Black")],
+            0.125,
+        ),
+        (
+            "Blend",
+            vec![
+                image(0.75),
+                image(0.25),
+                pick("Normal"),
+                float(0.25),
+                pick("Black"),
+            ],
+            0.375,
+        ),
+        (
+            "Blend",
+            vec![
+                image(0.25),
+                image(0.75),
+                pick("Subtract"),
+                float(1.0),
+                pick("Black"),
+            ],
+            0.5,
+        ),
+    ] {
+        let outputs = FuncInvoker::default()
+            .call(library.by_name(node).unwrap(), inputs)
+            .await
+            .unwrap();
+        assert_eq!(f32_samples(&outputs[0]), [want; 3], "{node}");
+    }
+
+    let desc = InterleavedDesc::new((1, 1), ColorFormat::RGB_U8);
+    let rgb = InterleavedImage::new_with_data(desc, vec![0, 255, 51]).unwrap();
+    for (format, converted, bytes) in [
+        ("RGBA u8", ColorFormat::RGBA_U8, &[0, 255, 51, 255][..]),
+        (AS_IS, ColorFormat::RGB_U8, &[0, 255, 51]),
+    ] {
+        let image = DynamicValue::from_custom(Image::from(rgb.clone()));
+        let outputs = FuncInvoker::default()
+            .call(library.by_name("Convert").unwrap(), [image, pick(format)])
+            .await
+            .unwrap();
+        let image = outputs[0].required_custom::<Image>().interleaved();
+        assert_eq!(image.desc().color_format(), converted, "{format}");
+        assert_eq!(image.bytes(), bytes, "{format}");
+    }
+}
+
 /// The lower layer is blended in place where the node alone holds it, and copied where another
 /// wire does: 0.25 over 0.75 at a quarter is 0.625 in both, and the held one keeps its 0.75.
 #[tokio::test]

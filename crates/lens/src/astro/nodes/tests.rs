@@ -6,20 +6,24 @@ use std::borrow::Cow;
 use common::TempDir;
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
-    CFA_EXTENSIONS, Denoise, DrizzleScale, ExtractBg, Hdr, LinearImage, LocalContrast,
-    PREVIEW_IMAGE_EXTENSIONS, Pixfrac, SigmaThreshold, SourceProvenance,
+    AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, Denoise, DrizzleScale, ExtractBg, Hdr,
+    LinearImage, LocalContrast, NeutralizeBg, OpError, PREVIEW_IMAGE_EXTENSIONS, Pixfrac, Scnr,
+    ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, Threshold,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
-use scenarium::{ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library, LogLevel};
+use scenarium::{
+    ConstValue, DataType, DynamicValue, FileMode, FuncBehavior, Library, LogLevel, OutputDemand,
+};
 
+use crate::astro::config::preset::Preset;
 use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet};
-use crate::astro::masters::MASTERS_DATA_TYPE;
+use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::{astro_frame_paths_type, astro_image_path_type};
 use crate::astro::nodes::{MlModelPaths, astro_library};
 use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
 use crate::image::{IMAGE_DATA_TYPE, Image};
-use crate::internals::{STARS, default_inputs, invoker, write_light};
+use crate::internals::{STARS, default_inputs, frame, invoker, write_calibration, write_light};
 
 /// The astro library as the editor composes it, over the image library.
 fn library(model_paths: &MlModelPaths) -> Library {
@@ -558,5 +562,268 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
             LogLevel::Info,
             "Stacked 3 of 3 lights, aligned to the image given."
         )]
+    );
+}
+
+/// A `lumos` op under one config.
+type FrameOp = Box<dyn Fn(&mut LinearImage) -> Result<(), OpError>>;
+
+/// A node over one frame, a pick or a few knobs from its second input on, and the op it runs.
+struct OpCase {
+    node: &'static str,
+    knobs: Vec<ConstValue>,
+    op: FrameOp,
+}
+
+/// Each processing node hands its op the config its inputs state: under each of two, the output is
+/// the op's own on the same frame, and the two differ.
+#[tokio::test]
+async fn a_processing_node_runs_its_op_under_its_inputs() {
+    fn case(
+        node: &'static str,
+        knobs: impl Into<Vec<ConstValue>>,
+        op: impl Fn(&mut LinearImage) -> Result<(), OpError> + 'static,
+    ) -> OpCase {
+        OpCase {
+            node,
+            knobs: knobs.into(),
+            op: Box::new(op),
+        }
+    }
+    fn picked<P>(
+        node: &'static str,
+        pick: P,
+        name: &str,
+        op: fn(&P::Config, &mut LinearImage) -> Result<(), OpError>,
+    ) -> OpCase
+    where
+        P: Preset,
+        P::Config: 'static,
+    {
+        let config = pick.config();
+        case(node, [ConstValue::Enum(name.to_owned())], move |image| {
+            op(&config, image)
+        })
+    }
+    let pick = |name: &str| ConstValue::Enum(name.to_owned());
+    let denoise = |k: f32, threshold, name: &str, strength: f32| {
+        let op = Denoise {
+            scales: 3,
+            k,
+            threshold,
+            strength,
+        };
+        let knobs = [
+            ConstValue::Int(3),
+            ConstValue::Float(k.into()),
+            pick(name),
+            ConstValue::Float(strength.into()),
+        ];
+        case("Denoise", knobs, move |image| op.apply(image))
+    };
+    let hdr = |scales: u8, amount: f32| {
+        let op = Hdr {
+            scales: scales.into(),
+            amount,
+        };
+        let knobs = [
+            ConstValue::Int(scales.into()),
+            ConstValue::Float(amount.into()),
+        ];
+        case("HDR Compression", knobs, move |image| op.apply(image))
+    };
+    let contrast = |tiles: u8, clip_limit: f32, strength: f32| {
+        let op = LocalContrast {
+            tiles: tiles.into(),
+            clip_limit,
+            strength,
+        };
+        let knobs = [
+            ConstValue::Int(tiles.into()),
+            ConstValue::Float(clip_limit.into()),
+            ConstValue::Float(strength.into()),
+        ];
+        case("Local Contrast", knobs, move |image| op.apply(image))
+    };
+    let balance = |[red, green, blue]: [f32; 3]| {
+        let op = ColorBalance::Gains { red, green, blue };
+        let gains = [red, green, blue].map(|gain| ConstValue::Float(gain.into()));
+        let knobs = [vec![pick("gains")], gains.to_vec()].concat();
+        case("Color Balance", knobs, move |image| op.apply(image))
+    };
+    let cases = [
+        [
+            picked("Auto Stretch", AutoStretch::Asinh, "asinh", Stretch::apply),
+            picked("Auto Stretch", AutoStretch::Stf, "stf", Stretch::apply),
+        ],
+        [
+            picked(
+                "Extract Background",
+                BgMode::Subtract,
+                "subtract",
+                ExtractBg::apply,
+            ),
+            picked(
+                "Extract Background",
+                BgMode::Divide,
+                "divide",
+                ExtractBg::apply,
+            ),
+        ],
+        [
+            picked(
+                "SCNR",
+                ScnrProtection::AverageNeutral,
+                "average_neutral",
+                Scnr::apply,
+            ),
+            picked(
+                "SCNR",
+                ScnrProtection::MaximumMask,
+                "maximum_mask",
+                Scnr::apply,
+            ),
+        ],
+        [
+            denoise(2.5, Threshold::Soft, "soft", 0.75),
+            denoise(1.5, Threshold::Hard, "hard", 0.5),
+        ],
+        [hdr(4, 0.75), hdr(5, 0.25)],
+        [contrast(4, 3.0, 0.75), contrast(6, 2.0, 0.5)],
+        [balance([1.25, 1.0, 0.75]), balance([0.75, 1.25, 1.0])],
+    ];
+
+    let library = library(&MlModelPaths::default());
+    let digest = |image: &Image| {
+        let mut hasher = blake3::Hasher::new();
+        image.hash_into(&mut hasher);
+        hasher.finalize()
+    };
+    let frame = frame(0.05);
+    let run = async |node: &str, knobs: &[ConstValue]| {
+        let func = library.by_name(node).unwrap();
+        let mut inputs = default_inputs(func);
+        inputs[0] = frame.clone();
+        assert_eq!(inputs.len(), 1 + knobs.len(), "{node}");
+        for (input, knob) in inputs[1..].iter_mut().zip(knobs) {
+            *input = knob.into();
+        }
+        let outputs = invoker().call(func, inputs).await.unwrap();
+        digest(outputs[0].required_custom::<Image>())
+    };
+    let applied = |op: &FrameOp| {
+        let mut image = Image::take_planar(frame.clone()).unwrap();
+        op(&mut image).unwrap();
+        digest(&Image::from(image))
+    };
+    for pair in cases {
+        let mut digests = Vec::new();
+        for OpCase { node, knobs, op } in &pair {
+            let got = run(node, knobs).await;
+            assert_eq!(got, applied(op), "{node} {knobs:?}");
+            digests.push(got);
+        }
+        assert_ne!(digests[0], digests[1], "{}", pair[0].node);
+    }
+    let neutralized: FrameOp = Box::new(|image| NeutralizeBg.apply(image));
+    let got = run("Neutralize Background", &[]).await;
+    assert_eq!(got, applied(&neutralized));
+    assert_ne!(got, digest(frame.required_custom::<Image>()));
+}
+
+/// Three frames wired to a role make that role's master and no other: a dark at input 0, a flat at
+/// 1 with the bias at 2 or the flat-dark at 3, one of which it needs; the flat-dark is spent on it.
+/// The one hot pixel each frame has is 1 of 65 536, 0.0015 %.
+#[tokio::test]
+async fn build_masters_takes_each_role_from_its_own_input() {
+    let dir = TempDir::new("lens-build-masters");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    let frames: Vec<ConstValue> = [("dark", 0.02), ("flat", 0.5), ("bias", 0.01), ("fd", 0.015)]
+        .into_iter()
+        .map(|(role, level)| {
+            let paths = (0..3)
+                .map(|idx| {
+                    let name = format!("{role}{idx}.fits");
+                    write_calibration(&dir, &name, level, role == "flat", 20 + idx)
+                })
+                .collect();
+            ConstValue::FsPaths(paths)
+        })
+        .collect();
+    for (wired, want) in [
+        (&[0][..], "dark, defects; 1 defective pixels, 0.002%"),
+        (&[1, 2], "flat, bias, defects; 1 defective pixels, 0.002%"),
+        (&[2], "bias"),
+        (&[1, 3], "flat, defects; 1 defective pixels, 0.002%"),
+    ] {
+        let mut inputs = default_inputs(build);
+        for &idx in wired {
+            inputs[idx] = (&frames[idx]).into();
+        }
+        inputs[5] = ConstValue::Bool(false).into();
+        let outputs = invoker().call(build, inputs).await.unwrap();
+        let masters = outputs[0].required_custom::<Masters>().to_string();
+        assert_eq!(masters, format!("masters: {want}"), "{wired:?}");
+    }
+}
+
+/// The masters wired to the stack calibrate its lights, and the run says what of the calibration it
+/// could not check. An output nothing reads is not made.
+#[tokio::test]
+async fn a_run_calibrates_with_the_masters_wired_to_it() {
+    let dir = TempDir::new("lens-stack-masters");
+    let library = library(&MlModelPaths::default());
+    let build = library.by_name("Build Masters").unwrap();
+    let mut inputs = default_inputs(build);
+    let darks = (0..3)
+        .map(|idx| write_calibration(&dir, &format!("dark{idx}.fits"), 0.02, false, 20 + idx))
+        .collect();
+    inputs[0] = ConstValue::FsPaths(darks).into();
+    inputs[5] = ConstValue::Bool(false).into();
+    let masters = invoker().call(build, inputs).await.unwrap().remove(0);
+
+    let stack = library.by_name("Stack Lights").unwrap();
+    let mut inputs = default_inputs(stack);
+    let lights = [("a.fits", (0.0, 0.0)), ("b.fits", (3.0, 2.0))]
+        .map(|(name, shift)| write_light(&dir, name, &STARS, shift));
+    inputs[0] = ConstValue::FsPaths(lights.to_vec()).into();
+    inputs[1] = masters;
+    inputs[5] = ConstValue::Int(0).into();
+    let mut node = invoker();
+    let demand = [
+        OutputDemand::Produce,
+        OutputDemand::Skip,
+        OutputDemand::Skip,
+        OutputDemand::Skip,
+    ];
+    let outputs = node.call_demanding(stack, inputs, &demand).await.unwrap();
+    assert!(outputs[0].as_custom::<Image>().is_some());
+    assert!(
+        outputs[1..]
+            .iter()
+            .all(|output| matches!(output, DynamicValue::Unbound))
+    );
+    let warned = |how: &str| format!("2 of 2 lights calibrated with {how}.");
+    assert_eq!(
+        logs(&node),
+        [
+            (LogLevel::Info, "Stacked 2 of 2 lights, aligned to a.fits."),
+            (
+                LogLevel::Warn,
+                &warned("a dark whose exposure, or their own, is not stated")
+            ),
+            (
+                LogLevel::Warn,
+                &warned("a dark that shares no temperature reading with them")
+            ),
+            (
+                LogLevel::Warn,
+                &warned(
+                    "a bias or dark whose gain, ISO, offset or binning could not be compared in \
+                     full"
+                )
+            ),
+        ]
     );
 }

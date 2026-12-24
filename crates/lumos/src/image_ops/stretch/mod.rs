@@ -670,7 +670,7 @@ mod internals {
     /// The scalar curve the kernels are held to: the kernels' `asinh`, then their scale and clamp.
     impl ToneCurve for AsinhCurve {
         fn eval(&self, x: f32) -> f32 {
-            unit(self.curved(x))
+            unit(self.curved(if x > 0.0 { x } else { 0.0 }))
         }
     }
 

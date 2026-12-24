@@ -694,8 +694,7 @@ fn bitmask_puts_lane_i_at_bit_i() {
     assert_eq!(lanes.lanes_gt(isa.splat_f32(0.5)).to_bitmask(), 0b1000_0100);
 }
 
-/// `exp` holds 1e-12 relative from −700 to 700, the whole range a Gaussian exponent `−½·q` takes
-/// and well past it, on every tier: below 1e-300 it may underflow instead.
+/// `exp` is within 2ε relative over the whole range it takes, −708 to 709, on every tier.
 #[test]
 fn exp_is_accurate_across_the_normal_range() {
     #[derive(Debug)]
@@ -716,17 +715,17 @@ fn exp_is_accurate_across_the_normal_range() {
         }
     }
 
-    let mut xs: Vec<f64> = (0..1400).map(|i| f64::from(i) * 0.5 - 700.0).collect();
-    xs.extend([0.001, -0.001, 0.1, -0.1, PI, -PI, 1.0, -1.0]);
+    let mut xs: Vec<f64> = (-1416..=1418).map(|i| f64::from(i) * 0.5).collect();
+    xs.extend([0.001, -0.001, 0.1, -0.1, PI, -PI]);
+    xs.resize(xs.len().next_multiple_of(F64_LANES), 0.0);
     for tier in IsaTier::supported() {
         for (&x, got) in xs.iter().zip(tier.run(Exp(&xs))) {
             let want = libm::exp(x);
-            if want < 1e-300 {
-                assert!(got < 1e-290, "{tier} exp({x}) = {got}");
-            } else {
-                let error = (got - want).abs() / want;
-                assert!(error < 1e-12, "{tier} exp({x}) = {got}, {error:e} off");
-            }
+            let error = (got - want).abs() / want;
+            assert!(
+                error <= 2.0 * f64::EPSILON,
+                "{tier} exp({x}) = {got}, {error:e} off"
+            );
         }
     }
 }

@@ -38,6 +38,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         "Method",
         Stretch::apply,
     )
+    .revision(1)
     .build());
     library.add(
         preset_func::<BgMode>(

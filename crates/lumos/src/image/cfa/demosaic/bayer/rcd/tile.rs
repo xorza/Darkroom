@@ -121,6 +121,16 @@ struct Vectors {
     end: usize,
 }
 
+impl Crop {
+    fn new(size: USize2, pattern: BayerPattern) -> Self {
+        Self {
+            size,
+            pattern,
+            red_blue: [0, 1].map(|row| pattern.color_at(USizeVec2::new(0, row)).idx() & 1),
+        }
+    }
+}
+
 impl Tile {
     pub(super) fn new(pattern: BayerPattern) -> Self {
         let plane = || vec![0.0f32; PLANE];
@@ -192,18 +202,9 @@ impl Tile {
                 *odd = balance.applied(odd_color, pair[1]);
             }
         }
-        // The column phase of the red and blue sites of each row parity.
-        let red_blue = [
-            pattern.color_at(USizeVec2::new(0, 0)).idx() & 1,
-            pattern.color_at(USizeVec2::new(0, 1)).idx() & 1,
-        ];
         Stages {
             tile: self,
-            crop: Crop {
-                size,
-                pattern,
-                red_blue,
-            },
+            crop: Crop::new(size, pattern),
         }
         .dispatch();
         let border = INTERPOLATED_BORDER;
@@ -929,6 +930,79 @@ pub(crate) mod internals {
                 .chain([&mut self.line])
             {
                 buffer.fill(value);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::USize2;
+    use simd::IsaTier;
+
+    use crate::image::cfa::bayer_pattern::BayerPattern;
+    use crate::image::cfa::demosaic::bayer::rcd::tile::{Crop, STRIDE, Stages, Tile};
+    use crate::image::cfa::demosaic::bayer::rcd::{INTERPOLATED_BORDER, TILE};
+    use crate::internals::test_rng::TestRng;
+
+    /// The stages compute the same colors, bit for bit, on every Isa the CPU has, over a full crop
+    /// and one cut short on both axes, whose rows end in a partial vector. The samples lie on both
+    /// sides of zero, with a NaN, both infinities, a −0 and a patch of equal samples, whose filters
+    /// cancel to zero, inside the crop.
+    #[test]
+    fn the_stages_agree_on_every_isa() {
+        let border = INTERPOLATED_BORDER;
+        for (pattern, width, height) in [
+            (BayerPattern::Rggb, TILE, TILE),
+            (BayerPattern::Gbrg, TILE - 21, TILE - 13),
+        ] {
+            let mut rng = TestRng::new(7);
+            let mut samples: Vec<f32> = (0..width * height).map(|_| rng.next_f32() - 0.5).collect();
+            for (idx, special) in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0]
+                .into_iter()
+                .enumerate()
+            {
+                samples[(border + 5 + 20 * idx) * width + border + 7 + 17 * idx] = special;
+            }
+            for row in 30..45 {
+                samples[row * width + 70..][..15].fill(0.25);
+            }
+            let run = |tier: IsaTier| {
+                let mut tile = Tile::new(pattern);
+                for (idx, &sample) in samples.iter().enumerate() {
+                    let (row, col) = (idx / width, idx % width);
+                    tile.cfa[2 * (row % 2) + col % 2][(row / 2) * STRIDE + col / 2] = sample;
+                }
+                tier.run(Stages {
+                    tile: &mut tile,
+                    crop: Crop::new(USize2::new(width, height), pattern),
+                });
+                let mut colors = Vec::new();
+                for planes in &tile.rgb {
+                    for (phase, plane) in planes.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+                        for row in (border..height - border).filter(|row| row % 2 == phase / 2) {
+                            for col in (border..width - border).filter(|col| col % 2 == phase % 2) {
+                                colors.push(plane[(row / 2) * STRIDE + col / 2]);
+                            }
+                        }
+                    }
+                }
+                colors
+            };
+            let portable = run(IsaTier::portable());
+            // Two of the three colors are interpolated at each site.
+            assert_eq!(
+                portable.len(),
+                2 * (width - 2 * border) * (height - 2 * border)
+            );
+            assert!(portable.iter().any(|color| color.is_nan()));
+            assert!(portable.contains(&0.25));
+            for tier in IsaTier::supported() {
+                let colors = run(tier);
+                let differs = colors.iter().zip(&portable).position(|(color, model)| {
+                    color.to_bits() != model.to_bits() && !(color.is_nan() && model.is_nan())
+                });
+                assert_eq!(differs, None, "{tier} {pattern:?}");
             }
         }
     }

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 10 batches, 132 items
+- [Part 2: Plan](#part-2-plan): 9 batches, 125 items
 
 # Part 1: Proposal
 
@@ -2031,66 +2031,7 @@ Each item whose shape differs from its target, and why.
 - **DAP-8:** `RunCounts::of(&App)` in `driver/run_watch.rs` reads the counts, in place of `App::run_counts`, so the GUI does not import the driver; the launch counts from zero, as its document's run is one to wait for.
 - **DAP-4:** `NotStarted` is a case of `Session`, not of `Ended`, so no server ends for a session that never was.
 - **XOW-4:** the worker's own panic is held by two tests that meet, the worker bridge's drop, which resumes the lambda's payload, and a table over `Ended::after_drop_panicked`, in place of one test that kills a worker through the server, which needed a door into the runtime host for it alone.
-
-## Batch 12: Image nodes, codecs and vector ops
-
-Files: `Cargo.toml`; `common`: `fs`, `libm_ext.rs`; `imaginarium`: `Cargo.toml`, `codec`, `error`, `examples`, `gpu`, `interleaved`, `internals`, `ops/affine_warp`, `ops/blend`, `ops/contrast_brightness`, `planar`; `lens`: `astro/nodes`, `image/nodes`; `lumos`: `image/cfa`, `image_ops/stretch`, `io`; `scenarium`: `builtin`, `graph`, `internals`, `runtime`; `simd`: `f32x8.rs`, `math.rs`, `tests.rs`.
-
-The five functions whose result changes here (LEN1, IMG2, IMG3, SCD-4, SIM1) each raise their revision (SCA1).
-
-- [ ] **SIM1: The asinh stretch turns pixels far below black white.** *bug, wrong result*
-  - **Where:** crates/lumos/src/image_ops/stretch/simd/mod.rs:131-138; crates/lumos/src/image_ops/stretch/mod.rs:400-411 (the scalar eval); crates/simd/src/math.rs:243-250 (doc)
-  - **Defect:** Python f32 model: for x under about -4096, `x²/(1+√(1+x²))` cancels `x` and `1 + u` rounds to a wrong positive number: asinh(-24_750_000) = +1.0986, asinh(-53_191_068) = +1.6094. With β = 1e-9 the sample -0.024_75 comes out 0.0513, and 847 of 19 999 samples on [-1, 0) come out bright. β this small comes from the auto solver alone, as the node offers no explicit β. The kernel's doc promises "not positive, or NaN". `MidtoneCurve`'s kernel already clamps its input first.
-  - **Who meets it:** a person who runs Auto Stretch (Asinh, the default) on a mono image, or a color one Per Channel, whose sky is nearly noise-free (denoised or synthetic, σ about 1e-7 or less) and holds pixels well below black; an ordinary stack does not meet it, and Color Preserving is safe
-  - **Target:** the kernel: `let x = v.max(isa.splat_f32(0.0)); (isa.asinh_f32(x * inv_beta) * inv_norm).max(0).min(1)`. The last `.max(0)` stays, as a subnormal β gives `0 · ∞ = NaN`. Scalar the same: `Self::unit(self.curved(if x > 0.0 { x } else { 0.0 }))`. `asinh_f32`'s doc: "For x < 0 the result is unspecified." Tests: `AsinhCurve::new(1e-9).eval(-0.024_75) == 0.0`; a plane of nine `-0.024_75`, black 0, is nine `0.0` on every tier; β = 1e-9 joins `asinh_and_identity_kernels_match_scalar`.
-  - **Note:** The revision of the func goes up with this change (SCA1)
-
-- [ ] **SCD-4: Logarithm at its default base answers 2.9999999999999996 for 1000, which an Int input reads as 2.** *bug, wrong result*
-  - **Where:** crates/common/src/libm_ext.rs:180-182; crates/scenarium/src/builtin/math_library.rs:427-438
-  - **Defect:** Python port of `libm` 0.2.16: ln/ln misses 10^n at n = 3, 6, 9, 12, 13, 15, 18, 21 and 2^n at n = 29, 31, 39, 47, 51, 55, 58, 59, 62; `log10` and `log2` are exact on all of them. One production caller.
-  - **Who meets it:** any person who uses Logarithm on a power of ten or two
-  - **Target:** `libm_log(self, base)`: base 10 is `self.libm_log10()`, base 2 is `self.libm_log2()`, else the quotient; doc: "exact on the powers of 10 and 2, where a quotient of two rounded logarithms is not". Tests: `1000.0_f64.libm_log(10.0) == 3.0`, `2f64.powi(29).libm_log(2.0) == 29.0`, `2.0_f64.libm_log(3.0) == 0.630_929_753_571_457_5` (unchanged); node row Logarithm(1000, 10) = 3.0.
-  - **Note:** The revision of the func goes up with this change (SCA1)
-
-- [ ] **XDU-9: `PlanarDesc::checked` and `InterleavedDesc::checked` are one check written twice, and their `new`s differ.** *dup*
-  - **Where:** crates/imaginarium/src/planar/planar_desc.rs:24-52; crates/imaginarium/src/interleaved/interleaved_desc.rs:20-52; crates/imaginarium/src/error/mod.rs:10-24
-  - **Defect:** the bodies differ in `pixel_byte_len` alone. One signature `new(size: USize2, _)` would break 204 of the 251 `PlanarDesc::new` calls, which pass a tuple. The other direction breaks none: a script found no `const` or `const fn` that calls `InterleavedDesc::new`, and `USize2` goes into `impl Into<USize2>`. `lumos::frame_desc::checked` calls `PlanarDesc::checked` in a `const fn`, so both `checked` stay `const`.
-  - **Who meets it:** library API only
-  - **Target:** (Declared in the proposal.)
-    `checked` in a `const fn` matches on the result: `if let Err(error) = DescError::check_size(..) { return Err(error); }`. The restated panic texts go.
-    Tests: both `checked_names_the_first_rule_broken` tables stay, one per `pixel_byte_len`, and hold the shared check; `InterleavedDesc::new((4, 0), MONO_U8)` panics "height must be positive" as its test asks now. A zero-size panic for a too large size now names the size.
-
-- [ ] **XDU-10, SCG-10: Public items that only tests reach, not gated as AGENTS.md "Test code" asks.** *dead*
-  - **Where:** crates/imaginarium/src/gpu/gpu_image.rs:3, 78-84, 130-168, 197-245; crates/imaginarium/Cargo.toml (`tokio`); crates/scenarium/src/runtime/any_state.rs:52-59, 97-119; crates/scenarium/src/graph/wiring.rs:83; crates/scenarium/src/graph/mod.rs:677-684, 749-755, 1086; crates/common/src/fs/mod.rs:122-125
-  - **Defect:** each word searched over all crates, tests, benches, examples and both submodules. `Graph::subscribe` (graph/mod.rs:749) is one of them: its callers are `TestGraph`, darkroom's gated document fixture and tests; the edit steps go through `set_subscription_state`, and `remap` through `Wiring::subscribe`. With `to_image_async` gone nothing awaits the read-back, so imaginarium's optional `tokio` goes too.
-  - **Who meets it:** library API only
-  - **Target:** - gpu_image.rs: delete `to_image_async`. `Readback::mapped` is `std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>` from `sync_channel(1)`, `wait` reads `self.mapped.recv().expect("the map callback runs once")?`; `wgpu = ["dep:wgpu", "dep:pollster"]`, the `tokio` line removed. The test keeps its poll thread, as that is the race `wait`'s comment names, and reads through `copy.to_image(gpu).unwrap()`.
-    - any_state.rs: delete `get_or_default`; its two tests call `get_or_insert_with(u32::default)`, and `seeding_with_a_closure_over_a_mismatch_panics` goes as the same test.
-    - graph/mod.rs: `insert_seeded`, `subscribe`, `unsubscribe` move into the existing `internals` module's `impl Graph`; wiring.rs gains a last `#[cfg(feature = "internals")] pub(crate) mod internals` with `impl Wiring { pub fn is_subscribed(..) }`. darkroom's tests reach them through the `internals` feature it already turns on.
-    - `common::fs::open_write` moves to `common::internals::open_write`, same signature; its four callers are tests (lumos loader/tests.rs:96, 103, decode_cache/mod.rs:430, scenarium worker/tests/cache.rs:105).
-    No new test. `cargo gate-ship` and `gate-lint` over `--features internals` show a wrong gate.
-  - **Needs:** none; `get_or_default` goes here alone
-
-- [ ] **SIM3: No test holds RCD's vector tiers to the scalar reference.** *test*
-  - **Where:** crates/lumos/src/image/cfa/demosaic/bayer/rcd/tile.rs:684-696
-  - **Defect:** rcd/tests.rs calls the dispatched `demosaic` alone, and `estimate_green` on the portable tier alone. The pattern is markesteijn/tile.rs:816-850.
-  - **Who meets it:** maintainers; the rule "a test holds each tier the CPU has to it" (AGENTS.md) is broken for the default Bayer demosaic
-  - **Target:** a test in tile.rs, for crops TILE×TILE and (TILE-21)×(TILE-13): `cfa` from `TestRng` in [-0.5, 0.5), with a NaN, +∞, -∞, -0.0 and a pair that cancels exactly placed in the interior; run `Stages` on `IsaTier::portable()` and on each of `IsaTier::supported()`; the crop's interior RGB is equal by bits, two NaNs being equal.
-
-- [ ] **SIM4: `exp_f64`'s test allows five times the error its doc states and skips part of the range.** *test*
-  - **Where:** crates/simd/src/math.rs:13, 110; crates/simd/src/tests.rs:700-731
-  - **Defect:** the docs say "under 2e-13", the test asserts 1e-12 and lets any result under 1e-300 pass.
-  - **Who meets it:** maintainers
-  - **Target:** both docs "within 2ε relative"; the test sweeps -708 to 709 by 0.5, ends included, padded to whole lanes, and asserts `error <= 2.0 * f64::EPSILON` against `libm`; the 1e-300 escape goes. If a run shows up to 3ε, doc and test both say 3ε.
-
-- [ ] **XTE1: Most node funcs are never run by a test that looks at their output.** *test*
-  - **Where:** crates/lens/src/image/nodes/tests.rs:203-241; crates/lens/src/astro/nodes/tests.rs; crates/scenarium/src/internals/func_invoker.rs:33-55
-  - **Defect:** Blend and Transform assert `is_ok()` alone; a lambda reads `inputs[n]` by position, so a swap passes. `channel_affine.rs` confirms the contrast formula (0.5·(1-c) + b + v·c).
-  - **Who meets it:** maintainers; LEN1 is a bug this let through
-  - **Target:** `pub async fn call_demanding(&mut self, func: &Func, inputs: impl IntoIterator<Item = DynamicValue>, demand: &[OutputDemand]) -> InvokeResult<Vec<DynamicValue>>`, which `call` delegates to with every output demanded. Table tests, mono f32 unless said:
-    Brightness / Contrast 0.25, brightness 0.125, contrast 2 = 0.125. Blend Normal, alpha 0.25, source 0.75, destination 0.25 = 0.375; Subtract, alpha 1, source 0.25, destination 0.75 = 0.5. Convert RGB u8 (0,255,51) to RGBA u8 = (0,255,51,255); "As Is" = the same descriptor and bytes. Transform: LEN1's rows, and Translate X 1 alone = `[0,10,20, 0,40,50, 0,70,80]`, Translate Y 1 alone = `[0,0,0, 10,20,30, 40,50,60]`.
-    Each lumos op node equals the op's own `apply` on a clone of the frame, for two configs whose outputs differ. Build Masters with one role wired at a time: `Masters`' `Display` names that role alone. Stack Lights with a dark wired logs a calibration. The ML nodes need a model: ml.rs's tests say that only `real-data` runs them.
-  - **Needs:** LEN1, LEN12
+- **XDU-10, SCG-10:** `Wiring::is_subscribed` stays public, as the canvas now asks it where a wire lies on another.
 
 ## Batch 13: What nodes declare and report
 
