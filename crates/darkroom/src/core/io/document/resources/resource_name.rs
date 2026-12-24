@@ -1,8 +1,13 @@
 //! [`ResourceName`]: the one parser and writer of an entry's name,
 //! `resources/<digest>/<file name>`.
+//!
+//! - **The file name is one every system takes**, checked as text and not by the running system's
+//!   rules: none of the reserved characters and device names of
+//!   [Naming Files](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file), and no dot
+//!   or space at its end. Refused: the source's own name, which another system does not unpack.
 
 use std::fmt::{self, Display, Formatter};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use blake3::Hash;
 
@@ -11,20 +16,29 @@ use crate::core::io::document::resources::RESOURCES;
 const DIGEST_LEN: usize = 64;
 
 /// An entry's name in its full form alone: the digest is 64 lowercase hex digits, as blake3 writes
-/// one, and the file name one part of a path.
+/// one, and the file name one every system takes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ResourceName(String);
 
 impl ResourceName {
-    /// The entry of the content `digest` names, from the file at `source`; one whose name is no
-    /// Unicode reads `resource`.
+    /// The entry of the content `digest` names, from the file at `source`: its name with a `_` in
+    /// place of what some system refuses, and before a device's; one that is no Unicode reads
+    /// `resource`.
     pub(super) fn new(digest: &Hash, source: &Path) -> Self {
-        let file = source
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| is_file_name(name))
-            .unwrap_or("resource");
-        Self::of_parts(digest.to_hex().as_str(), file)
+        let name = source.file_name().and_then(|name| name.to_str());
+        let mut file: String = name
+            .unwrap_or("resource")
+            .chars()
+            .map(|c| if is_reserved(c) { '_' } else { c })
+            .collect();
+        if file.ends_with(['.', ' ']) {
+            file.pop();
+            file.push('_');
+        }
+        if names_device(&file) {
+            file.insert(0, '_');
+        }
+        Self::checked(digest.to_hex().as_str(), &file).expect("a mended name is one")
     }
 
     pub(super) fn parse(value: &str) -> Option<Self> {
@@ -47,11 +61,7 @@ impl ResourceName {
             && digest
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        (is_digest && is_file_name(file)).then(|| Self::of_parts(digest, file))
-    }
-
-    fn of_parts(digest: &str, file: &str) -> Self {
-        Self(format!("{RESOURCES}/{digest}/{file}"))
+        (is_digest && is_portable(file)).then(|| Self(format!("{RESOURCES}/{digest}/{file}")))
     }
 
     pub(super) fn unpacked_in(&self, root: &Path) -> PathBuf {
@@ -77,10 +87,44 @@ impl Display for ResourceName {
     }
 }
 
-fn is_file_name(name: &str) -> bool {
-    let mut components = Path::new(name).components();
-    matches!(components.next(), Some(Component::Normal(part)) if part == name)
-        && components.next().is_none()
+/// Whether every system takes `name` as a file's.
+fn is_portable(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(is_reserved)
+        && !name.ends_with(['.', ' '])
+        && !names_device(name)
+}
+
+fn is_reserved(c: char) -> bool {
+    c < ' ' || "<>:\"/\\|?*".contains(c)
+}
+
+/// Whether Windows reads `name` as a device, whatever follows its first dot: `NUL.tar.gz` is `NUL`.
+fn names_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let numbered = |port: &str| {
+        stem.get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case(port))
+            && matches!(
+                &stem[3..],
+                "1" | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+    };
+    ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+        || numbered("COM")
+        || numbered("LPT")
 }
 
 /// The archive whose resources folder `path`, `<archive>-resources/<digest>/<file name>`, lies in:
@@ -97,6 +141,40 @@ mod tests {
 
     use crate::core::io::document::resources::folder;
     use crate::core::io::document::resources::resource_name::{ResourceName, archive_of};
+
+    /// A file whose name some system refuses is bundled under one each takes, and what `new` writes
+    /// reads back; a name every system takes stays as it is.
+    #[test]
+    fn a_bundled_file_takes_a_name_every_system_takes() {
+        let digest = blake3::hash(b"pixels");
+        for (source, file) in [
+            ("a.fits", "a.fits"),
+            ("M31_22:30.fits", "M31_22_30.fits"),
+            ("a\\b.fits", "a_b.fits"),
+            ("<a>|\"b\"?*\u{1}", "_a___b____"),
+            ("CON.fits", "_CON.fits"),
+            ("nul", "_nul"),
+            ("lpt9.tar.gz", "_lpt9.tar.gz"),
+            ("COM\u{b2} .x", "_COM\u{b2} .x"),
+            ("COM0", "COM0"),
+            ("console.fits", "console.fits"),
+            ("a.", "a_"),
+            ("a. ", "a._"),
+            (".hidden", ".hidden"),
+            (
+                "\u{440}\u{430}\u{43c}\u{430}.fits",
+                "\u{440}\u{430}\u{43c}\u{430}.fits",
+            ),
+        ] {
+            if cfg!(windows) && source.contains(['\\', ':']) {
+                // Not a file name there, so no file has it.
+                continue;
+            }
+            let name = ResourceName::new(&digest, &Path::new("/p").join(source));
+            assert_eq!(name.file(), file, "{source:?}");
+            assert_eq!(ResourceName::parse(name.as_str()), Some(name));
+        }
+    }
 
     /// The full form alone is a name, and its parts read back; an unpacked file gives its name
     /// and its archive.
@@ -121,6 +199,10 @@ mod tests {
             format!("resources/{digest}/.."),
             format!("other/{digest}/a.fits"),
             format!("resources/{}/a.fits", &digest[1..]),
+            format!("resources/{digest}/M31_22:30.fits"),
+            format!("resources/{digest}/a\\b.fits"),
+            format!("resources/{digest}/a."),
+            format!("resources/{digest}/com1.fits"),
         ] {
             assert_eq!(ResourceName::parse(&other), None, "{other}");
         }

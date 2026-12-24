@@ -42,8 +42,10 @@ pub(crate) enum DocumentLoadError {
     },
     #[error("{path} contains overlapping ZIP entries", path = .path.display())]
     OverlappingEntries { path: PathBuf },
-    #[error("{path} must contain exactly one {DOCUMENT_ENTRY}, found {count}", path = .path.display())]
-    DocumentEntryCount { path: PathBuf, count: usize },
+    #[error("{path} contains two ZIP entries of one name", path = .path.display())]
+    DuplicateEntries { path: PathBuf },
+    #[error("{path} contains no {DOCUMENT_ENTRY}", path = .path.display())]
+    NoDocumentEntry { path: PathBuf },
     #[error("failed to open {DOCUMENT_ENTRY} in {path}", path = .path.display())]
     OpenDocumentEntry {
         path: PathBuf,

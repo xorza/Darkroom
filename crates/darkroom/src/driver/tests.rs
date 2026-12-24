@@ -664,7 +664,7 @@ fn a_folder_a_copy_would_break_is_refused() {
     let mut driver = driver();
     let dir = TempDir::new("darkroom-driver-break");
     let path = fixture::project(dir.path(), &["Load Image"]);
-    let mut document = io_document::load(&path).unwrap().document;
+    let mut document = io_document::load(&path).unwrap().document.document;
     let node_id = document.graphs.main().iter().next().unwrap().node_id;
     document.graphs.main_mut().set_input_binding(
         InputPort::new(node_id, PortId::new(1)),
@@ -1034,7 +1034,7 @@ fn a_save_writes_the_format_its_extension_names() {
     let fixture = fixture::project(dir.path(), &[BRIGHTNESS]);
     let path = dir.join("scene.darkroomz");
     io_document::save(
-        &io_document::load(&fixture).unwrap().document,
+        &io_document::load(&fixture).unwrap().document.document,
         RuntimeLibrary::new(&MlModelPaths::default()).cur(),
         &path,
         SavedPaths::Relative,
@@ -1091,9 +1091,10 @@ fn a_save_writes_the_format_its_extension_names() {
         "and a bare name then keeps the plain format"
     );
     assert_eq!(
-        io_document::load(&again).unwrap().document,
+        io_document::load(&again).unwrap().document.document,
         io_document::load(&dir.join("copy.darkroomz"))
             .unwrap()
+            .document
             .document
     );
 }

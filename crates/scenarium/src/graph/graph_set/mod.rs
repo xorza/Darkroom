@@ -33,6 +33,7 @@ use hashbrown::HashMap;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::data_type::type_ref::TypeRef;
 use crate::decl::func::Func;
@@ -225,6 +226,16 @@ impl GraphSet {
             .get_mut(&id)
             .expect("an interface edit's compound is in the set")
             .interface = interface;
+    }
+
+    /// [`Interface::retain_defaults`] over each compound's interface.
+    pub fn retain_interface_defaults(
+        &mut self,
+        mut keep: impl FnMut(DataType, &mut ConstValue) -> bool,
+    ) {
+        for decl in self.decls.values_mut() {
+            decl.interface.retain_defaults(&mut keep);
+        }
     }
 
     /// Names compound `id` `name` and hands back the old name. Nothing else changes, as a name

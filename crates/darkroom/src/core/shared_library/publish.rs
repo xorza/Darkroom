@@ -117,7 +117,7 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
         .graphs
         .placed_first(id)
         .into_iter()
-        .any(|placed| held(&loaded.document, placed) != held(scanned, placed));
+        .any(|placed| held(&loaded.document.document, placed) != held(scanned, placed));
     if moved {
         return Err(PublishError::Moved {
             path: path.to_path_buf(),
@@ -153,11 +153,12 @@ fn merged(
     library: &Library,
 ) -> Result<Document, PlacementRejection> {
     let Loaded {
-        document: mut file,
+        document: file,
         manifest,
         ..
     } = file;
-    log_repairs(&file.reconcile(library, &manifest));
+    let (mut file, reconciled) = file.reconciled(library, &manifest);
+    log_repairs(&reconciled);
 
     let placed = document.graphs.placed_first(id);
     let definitions: BTreeMap<CompoundId, &Graph> = placed

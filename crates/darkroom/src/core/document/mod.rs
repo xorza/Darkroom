@@ -14,7 +14,8 @@
 //!   and a read-only title, and a copy of a node that cannot run has little use.
 //! - **An edit takes a ghost and never makes one.** Binding or clearing an input removes the
 //!   ghost on it in the same step, and a removed node takes the ghosts that touch it; an undo
-//!   puts each back. Only a load makes a ghost or makes one live again.
+//!   puts each back. A ghost is made, or made live again, where a definition or a library moves
+//!   under the graph: a load, an update, a replaced node, and what a paste or a place brings in.
 //! - **View and layout state is repaired, not refused.** Refused: refusing the file, as a bad
 //!   viewport alone would keep the graph closed.
 //! - **A removal closes what stops resolving.** Every step that takes a node out, applied, undone
@@ -52,7 +53,9 @@ pub(crate) mod graph_revision;
 pub(crate) mod graph_view;
 pub(crate) mod inspect_target;
 pub(crate) mod item_id;
-mod layout_file;
+pub(crate) mod path_holder;
+pub(crate) mod path_use;
+pub(crate) mod read_document;
 pub(crate) mod reconciled;
 pub(crate) mod route;
 pub(crate) mod sync_state;
@@ -66,7 +69,6 @@ pub(crate) mod wire_key;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::mem;
-use std::slice;
 
 use common::IntrospectEnum;
 use lens::DisplayStretch;
@@ -76,7 +78,7 @@ use scenarium::{
     GraphId, GraphSet, InputPort, InstancePath, Library, Manifest, Node, NodeAddr, NodeId,
     PathForm, ProgramId,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::error::DocumentValidationError;
@@ -84,6 +86,7 @@ use crate::core::document::free_name::free_name;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::path_holder::PathHolder;
 use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
 use crate::core::document::sync_state::{DefinitionDigest, UntouchedDigests};
 use crate::core::document::tab_ref::{TabHome, TabRef};
@@ -94,13 +97,12 @@ use crate::core::preview_sink;
 /// The thing being edited: its graphs and ghost nodes, the editor's view of each, and the pane
 /// layout showing them.
 ///
-/// A decoded document is made consistent once, by [`Self::reconcile`] at load; every edit after
-/// keeps it so.
+/// One read from a file is a [`ReadDocument`](read_document::ReadDocument) until it is made
+/// consistent, by [`Self::reconcile`] at load; every edit after keeps it so.
 ///
 /// The fields are public so a caller can borrow several at once; accessor methods would each
 /// borrow the whole `Document`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Document {
     /// Each graph holds only nodes its scope resolves, and keeps the rest as ghost nodes.
     pub(crate) graphs: GraphSet,
@@ -109,7 +111,7 @@ pub(crate) struct Document {
     /// One per compound of `graphs`.
     pub(crate) sides: BTreeMap<CompoundId, CompoundSide>,
     /// The pane arrangement. Mutated only through a `DockOperation`, none of which is undoable.
-    #[serde(with = "layout_file")]
+    #[serde(serialize_with = "read_document::serialize_layout")]
     pub(crate) layout: DockState<TabRef>,
     /// The graph the window's commands act on. View state, not undoable; a request against a
     /// graph makes it the active one.
@@ -617,10 +619,10 @@ impl Document {
             self.validate()
         );
         let mut foreign_paths = Vec::new();
-        self.for_each_path(|node, path| {
+        self.for_each_path(|holder, path| {
             if PathForm::of(path) == PathForm::Foreign {
                 foreign_paths.push(ForeignPath {
-                    node,
+                    holder,
                     path: path.to_string(),
                 });
             }
@@ -724,10 +726,10 @@ impl Document {
         // A file holds relative paths; memory resolves each where it enters, so a relative one
         // here would be read against the working directory.
         let mut relative = None;
-        self.for_each_path(|node, path| {
+        self.for_each_path(|holder, path| {
             if relative.is_none() && PathForm::of(path) == PathForm::Relative {
                 relative = Some(DocumentValidationError::RelativePath {
-                    node,
+                    holder,
                     path: path.to_string(),
                 });
             }
@@ -744,36 +746,48 @@ impl Document {
         }
     }
 
-    /// Visits each path a constant holds in any graph, the ghost nodes' included, with the node
-    /// it binds.
-    pub(crate) fn for_each_path(&self, mut visit: impl FnMut(NodeAddr, &str)) {
+    /// Visits each path the document holds: a constant's in any graph, the ghost nodes' included,
+    /// and an interface input's default.
+    pub(crate) fn for_each_path(&self, mut visit: impl FnMut(PathHolder, &str)) {
+        let mut visit_each = |holder, value: &ConstValue| {
+            for path in value.as_fs_paths().into_iter().flatten() {
+                visit(holder, path);
+            }
+        };
         for (graph, held) in self.graphs.graphs() {
             for (port, value) in held.constants() {
-                for path in value.as_fs_paths().into_iter().flatten() {
-                    visit(NodeAddr::new(graph, port.node_id), path);
+                visit_each(PathHolder::Input(NodeAddr::new(graph, port.node_id)), value);
+            }
+        }
+        for (compound, held) in self.graphs.compounds() {
+            for input in held.decl.interface.inputs() {
+                if let Some(value) = &input.default_value {
+                    let port = input.id;
+                    visit_each(PathHolder::InterfaceDefault { compound, port }, value);
                 }
             }
         }
     }
 
-    /// Replace each path a constant holds, the ghost nodes' included, with `map`'s answer where
-    /// it gives one.
+    /// Replace each path [`Self::for_each_path`] visits with `map`'s answer where it gives one.
     pub(crate) fn map_paths(&mut self, mut map: impl FnMut(&str) -> Option<String>) {
+        let mut map_each = |value: &mut ConstValue| {
+            for path in value.as_fs_paths_mut().into_iter().flatten() {
+                if let Some(mapped) = map(path) {
+                    *path = mapped;
+                }
+            }
+        };
         let ids: Vec<GraphId> = self.graphs.graphs().map(|(graph, _)| graph).collect();
         for graph in ids {
             for value in self.graphs.graph_mut(graph).constants_mut() {
-                let paths: &mut [String] = match value {
-                    ConstValue::FsPath(path) => slice::from_mut(path),
-                    ConstValue::FsPaths(paths) => paths,
-                    _ => continue,
-                };
-                for path in paths {
-                    if let Some(mapped) = map(path) {
-                        *path = mapped;
-                    }
-                }
+                map_each(value);
             }
         }
+        self.graphs.retain_interface_defaults(|_, value| {
+            map_each(value);
+            true
+        });
     }
 }
 

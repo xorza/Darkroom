@@ -21,13 +21,17 @@
 //!   the files the person picked, hashed as they are read. Files stream from disk, so none holds
 //!   every file in memory. One that is nowhere does not fail the save, or an archive that lacks an
 //!   entry could never be saved again: its name is kept and the person is told.
-//! - **Only a regular file under `resources/` is unpacked**: an entry whose name the zip crate's
-//!   `enclosed_name` refuses, a link, or an entry longer or shorter than its header says is refused
-//!   and named in the load report, as an archive is another person's data
+//! - **Only a regular file under `resources/` is unpacked**, to the place its [`ResourceName`]
+//!   gives, which leads nowhere else: a link, or an entry longer or shorter than its header says is
+//!   refused and named in the load report, as an archive is another person's data
 //!   ([CVE-2025-29787](https://www.sentinelone.com/vulnerability-database/cve-2025-29787/)). Its
 //!   path in memory still names the place it would unpack to, which a save finds in the archive.
 //!   A path not of the digest form names no entry: it is a file in a folder that happens to be
 //!   called `resources`.
+//! - **An unpack is held to the free space, not to a total**: what is not unpacked yet either fits
+//!   by the sizes its headers give, or none of it is written, so an archive of a few megabytes
+//!   cannot fill the disk of whoever opens it or lists its folder. Refused: a cap, as a real project
+//!   may hold hundreds of GiB.
 //! - **An entry unpacks when a path that names it enters memory**: every one at the open of the
 //!   archive, and those a compound names when the library copies it in, by the unpacked file's
 //!   place in the library folder. Cost: sending that document on means exporting it with the
@@ -44,7 +48,7 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use common::fs;
+use common::{FileSystem, fs};
 use thiserror::Error;
 use zip::ZipArchive;
 use zip::result::ZipError;
@@ -73,14 +77,23 @@ pub(crate) fn folder(archive: &Path) -> PathBuf {
 /// Why an entry a document names was not unpacked, named in the load report.
 #[derive(Debug, Error)]
 pub(crate) enum RefusedEntry {
-    #[error("the archive names {name} by a path that leaves its folder")]
-    Unnamed { name: String },
     #[error("the archive holds no entry {name}")]
     Missing { name: String },
     #[error("{name} is not a regular file")]
     NotAFile { name: String },
     #[error("{name} holds {size} bytes, over the {max} byte limit", max = MAX_RESOURCE_BYTES)]
     TooLarge { name: String, size: u64 },
+    #[error(
+        "the {count} resources to unpack take {size} bytes, and {path} has {free} bytes free",
+        path = .path.display()
+    )]
+    NoSpace {
+        path: PathBuf,
+        /// The entries none of which was written.
+        count: usize,
+        size: u64,
+        free: u64,
+    },
     #[error("{name} is not as long as its header says")]
     WrongLength { name: String },
     #[error("{name} does not hold the content its name's digest names")]
@@ -99,10 +112,31 @@ pub(crate) enum RefusedEntry {
     },
 }
 
+impl RefusedEntry {
+    /// The entries it says were not unpacked.
+    pub(crate) const fn count(&self) -> usize {
+        match self {
+            Self::NoSpace { count, .. } => *count,
+            _ => 1,
+        }
+    }
+}
+
 /// Unpack each entry of `zip`, the archive at `archive`, that `document` names into the archive's
 /// resources folder, and put the absolute path of its place there in place of each name, unpacked
 /// or refused. An entry already unpacked is not written again. What it refused, each once.
 pub(crate) fn unpack(
+    zip: &mut ZipArchive<File>,
+    archive: &Path,
+    document: &mut Document,
+) -> Vec<RefusedEntry> {
+    let beside = archive.parent().unwrap_or(archive);
+    unpack_within(FileSystem::free_space(beside), zip, archive, document)
+}
+
+/// [`unpack`] into a file system with `free` bytes left, `None` where it states no figure.
+fn unpack_within(
+    free: Option<u64>,
     zip: &mut ZipArchive<File>,
     archive: &Path,
     document: &mut Document,
@@ -115,12 +149,27 @@ pub(crate) fn unpack(
     }
     let mut named = BTreeSet::new();
     document.for_each_path(|_, value| named.extend(ResourceName::parse(value)));
-    let refused = named
+    document.map_paths(|value| Some(place(&ResourceName::parse(value)?, &root)));
+    named.retain(|name| !fs::is_file(name.unpacked_in(&root)));
+    let size = named
+        .iter()
+        .filter_map(|name| Some(zip.by_name(name.as_str()).ok()?.size()))
+        .filter(|&size| size <= MAX_RESOURCE_BYTES)
+        .sum();
+    if let Some(free) = free
+        && size > free
+    {
+        return vec![RefusedEntry::NoSpace {
+            path: root,
+            count: named.len(),
+            size,
+            free,
+        }];
+    }
+    named
         .iter()
         .filter_map(|name| unpack_entry(zip, &root, name).err())
-        .collect();
-    document.map_paths(|value| Some(place(&ResourceName::parse(value)?, &root)));
-    refused
+        .collect()
 }
 
 /// Put each unpacked path of `document`, in any archive's resources folder, where a load of
@@ -142,16 +191,12 @@ fn place(name: &ResourceName, root: &Path) -> String {
         .expect("a Unicode folder joined with a Unicode name")
 }
 
-/// Unpack the entry `name` of `zip` into `root`, or find it there unpacked.
+/// Unpack the entry `name` of `zip` into `root`.
 fn unpack_entry(
     zip: &mut ZipArchive<File>,
     root: &Path,
     name: &ResourceName,
 ) -> Result<(), RefusedEntry> {
-    let target = name.unpacked_in(root);
-    if fs::is_file(&target) {
-        return Ok(());
-    }
     let named = || name.to_string();
     let mut entry = zip.by_name(name.as_str()).map_err(|source| match source {
         ZipError::FileNotFound => RefusedEntry::Missing { name: named() },
@@ -160,12 +205,6 @@ fn unpack_entry(
             source,
         },
     })?;
-    if entry
-        .enclosed_name()
-        .is_none_or(|enclosed| enclosed != Path::new(name.as_str()))
-    {
-        return Err(RefusedEntry::Unnamed { name: named() });
-    }
     if !entry.is_file() || entry.is_symlink() {
         return Err(RefusedEntry::NotAFile { name: named() });
     }
@@ -177,7 +216,7 @@ fn unpack_entry(
         });
     }
     let write = |source| RefusedEntry::Write {
-        path: target.clone(),
+        path: name.unpacked_in(root),
         source,
     };
     // One byte past the header's size, so an entry longer than it says is told apart.

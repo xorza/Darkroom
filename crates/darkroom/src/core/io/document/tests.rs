@@ -7,8 +7,8 @@ use glam::Vec2;
 use lens::MlModelPaths;
 use palantir::{DockDrop, DockOperation, SplitSide, SplitSize};
 use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, EventPort, InputPort, Interface, Node, NodeId,
-    OutputPort, PortId, ProgramId,
+    Binding, Compound, CompoundId, ConstValue, DataType, EventPort, InputDecl, InputPort,
+    Interface, Node, NodeId, Numbered, OutputPort, PortId, Ports, ProgramId,
 };
 
 use zip::write::SimpleFileOptions;
@@ -82,15 +82,18 @@ fn document_round_trips_in_either_format() {
             Replace::Any,
         )
         .expect("save document");
-        assert_eq!(load(path).expect("load document").document, document);
+        assert_eq!(
+            load(path).expect("load document").document.document,
+            document
+        );
     }
     let misnamed = dir.join("misnamed.darkroom");
     fs::copy(&zipped, &misnamed).unwrap();
-    assert_eq!(load(&misnamed).unwrap().document, document);
+    assert_eq!(load(&misnamed).unwrap().document.document, document);
 
     let text = fs::read_to_string(&plain).unwrap();
     let written: FileOwned = ron::from_str(&text).unwrap();
-    assert_eq!(written.document, document);
+    assert_eq!(written.document.document, document);
     assert_eq!(written.manifest, document.graphs.manifest(&library));
     let mut declared: Vec<&str> = written
         .manifest
@@ -147,7 +150,7 @@ fn document_extension_is_required_case_insensitively() {
         Replace::Any,
     )
     .expect("uppercase extension is valid");
-    assert_eq!(load(&uppercase).unwrap().document, document);
+    assert_eq!(load(&uppercase).unwrap().document.document, document);
     let uppercase_zipped = dir.join("uppercase.DARKROOMZ");
     save(
         &document,
@@ -200,7 +203,28 @@ fn load_rejects_malformed_documents_and_archives() {
     write_test_archive(&other, "other.ron", b"()");
     assert!(matches!(
         load(&other).unwrap_err(),
-        DocumentLoadError::DocumentEntryCount { path, count: 0 } if path == other
+        DocumentLoadError::NoDocumentEntry { path } if path == other
+    ));
+
+    // The writer refuses a name twice, so one of another name is renamed in the bytes.
+    let twice = dir.join("twice.darkroomz");
+    let mut archive = ZipWriter::new(fs::create(&twice).unwrap());
+    for name in [DOCUMENT_ENTRY, "document.rom"] {
+        archive
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+    }
+    archive.finish().unwrap();
+    let mut bytes = fs::read(&twice).unwrap();
+    for at in 0..bytes.len() {
+        if bytes[at..].starts_with(b"document.rom") {
+            bytes[at..at + DOCUMENT_ENTRY.len()].copy_from_slice(DOCUMENT_ENTRY.as_bytes());
+        }
+    }
+    fs::write(&twice, bytes).unwrap();
+    assert!(matches!(
+        load(&twice).unwrap_err(),
+        DocumentLoadError::DuplicateEntries { path } if path == twice
     ));
 
     let zipped_malformed = dir.join("zipped-malformed.darkroomz");
@@ -352,7 +376,7 @@ fn paths_of(document: &Document, nodes: [NodeId; 4]) -> Vec<String> {
 /// The paths the file at `path` stores, as its RON text holds them.
 fn stored(path: &Path, nodes: [NodeId; 4]) -> Vec<String> {
     let file: FileOwned = ron::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    paths_of(&file.document, nodes)
+    paths_of(&file.document.document, nodes)
 }
 
 /// A save writes each path inside the document's folder relative to it, `/` between its parts,
@@ -415,7 +439,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
         ]
     );
     assert_eq!(
-        load(&saved).unwrap().document,
+        load(&saved).unwrap().document.document,
         document,
         "read back where it was written"
     );
@@ -423,7 +447,7 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     let copy = second.join("scene.darkroom");
     fs::copy(&saved, &copy).unwrap();
     assert_eq!(
-        paths_of(&load(&copy).unwrap().document, nodes),
+        paths_of(&load(&copy).unwrap().document.document, nodes),
         [
             inside(&second, "a.tiff"),
             inside(&second, "b.fit"),
@@ -464,6 +488,51 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 }
 
+/// The default of an interface input is saved and moved as a constant is.
+#[test]
+fn an_interface_default_inside_the_folder_is_saved_relative_and_moves_with_it() {
+    let dir = TempDir::new("darkroom-document-default");
+    let folders = ["first", "second"].map(|name| dir.join(name));
+    for folder in &folders {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let compound = CompoundId::unique();
+    let dark = folders[0].join("dark.fit").display().to_string();
+    let input = InputDecl::optional("dark", DataType::Dir).default(ConstValue::FsPath(dark));
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(PortId::new(1), input)],
+        outputs: Vec::new(),
+    });
+    let mut document = Document::default();
+    insert_compound(&mut document, compound, Compound::new("inner", interface));
+    let default = |document: &Document| {
+        let held = document.graphs.compound(compound).unwrap();
+        held.decl.interface.inputs()[0].default_value.clone()
+    };
+
+    let [first, second] = folders.map(|folder| folder.join("scene.darkroom"));
+    save(
+        &document,
+        &Library::default(),
+        &first,
+        SavedPaths::Relative,
+        Replace::Any,
+    )
+    .unwrap();
+    let file: FileOwned = ron::from_str(&fs::read_to_string(&first).unwrap()).unwrap();
+    assert_eq!(
+        default(&file.document.document),
+        Some(ConstValue::FsPath("dark.fit".to_string()))
+    );
+    assert_eq!(load(&first).unwrap().document.document, document);
+    fs::copy(&first, &second).unwrap();
+    let moved = second.with_file_name("dark.fit").display().to_string();
+    assert_eq!(
+        default(&load(&second).unwrap().document.document),
+        Some(ConstValue::FsPath(moved))
+    );
+}
+
 /// A path in either system's absolute form stays byte for byte through a save and a load and
 /// another save, on either system: a join would make `/data/a.fit` into `C:\data\a.fit` on Windows,
 /// and `C:\data\b.fit` into one file name under the folder on Unix.
@@ -496,7 +565,7 @@ fn paths_of_another_system_stay_as_they_are() {
     .unwrap();
     assert_eq!(stored(&first, nodes), want);
 
-    let loaded = load(&first).unwrap().document;
+    let loaded = load(&first).unwrap().document.document;
     assert_eq!(paths_of(&loaded, nodes), want);
 
     let second = dir.join("second.darkroom");

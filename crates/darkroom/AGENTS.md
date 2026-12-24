@@ -90,6 +90,11 @@ desktop for an agent or a test.
 - **Paths are absolute in memory and relative inside the document's folder in the file**, never
   with `..`. Refused: relative paths in memory, which an undo after Save As would point at
   another file ([Blender](https://docs.blender.org/manual/en/latest/files/blend/open_save.html)).
+- **An interface input's path default is a path the document holds**, saved, packed, listed and
+  stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
+  ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was
+  not authored for others. Refused: no default on a path port, by which each instance needs its path
+  set by hand.
 - **A path in another system's absolute form stays as the file holds it**; the load report names
   it and the node that reads it fails. Refused: refusing the load, which makes a project
   unopenable for one outside path; clearing the input, which a Save then loses.

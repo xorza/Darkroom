@@ -19,6 +19,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::data::const_value::ConstValue;
+use crate::data::data_type::DataType;
 use crate::decl::ports::error::{PortList, PortsError};
 use crate::decl::ports::{EventDecl, InputDecl, Numbered, OutputDecl, Ports, check_ids};
 use crate::graph::node::Boundary;
@@ -30,9 +31,9 @@ use crate::library::Library;
 /// no edit inside the compound retypes the wires on its instances.
 ///
 /// Held to the rules a func's ports pass ([`Ports::check`]), apart from an output never being
-/// `Any`: a port made from an `Any` input is an `Any` output of the `Inputs` node. Immutable and
-/// built by [`Self::checked`] alone, so the ports its boundary nodes derive are never stale; the
-/// file and equality hold the ports alone.
+/// `Any`: a port made from an `Any` input is an `Any` output of the `Inputs` node. Built by
+/// [`Self::checked`] alone, and only its inputs' defaults change after, which the ports its boundary
+/// nodes derive hold none of, so those are never stale; the file and equality hold the ports alone.
 #[derive(Clone, Debug)]
 pub struct Interface {
     ports: Ports,
@@ -139,6 +140,22 @@ impl Interface {
             .filter(|input| !library.admits_default(input))
             .filter_map(|input| Some((input.id, input.default_value.take()?)))
             .collect()
+    }
+
+    /// Hands each input's type and default to `keep`, to rewrite, and takes out each it answers
+    /// `false` for.
+    ///
+    /// # Panics
+    /// If one it keeps is no longer a constant its input declares.
+    pub fn retain_defaults(&mut self, mut keep: impl FnMut(DataType, &mut ConstValue) -> bool) {
+        // The boundary ports derived from an input hold no default.
+        for input in &mut self.ports.inputs {
+            let data_type = input.data_type;
+            input.default_value.take_if(|value| !keep(data_type, value));
+        }
+        self.ports
+            .check()
+            .expect("a default stays one its input declares");
     }
 
     /// This interface with `event_ports`, refused for an event id twice.
@@ -282,6 +299,36 @@ mod tests {
         let interface = Interface::new(ports(vec![input(1)], vec![output(1)]));
         assert_eq!(interface.inputs(), [input(1)]);
         assert_eq!(interface.outputs(), [output(1)]);
+    }
+
+    /// Each default is handed with its type, once; one kept holds what was written into it, one not
+    /// kept goes, and an input with none is not asked about.
+    #[test]
+    fn the_defaults_are_rewritten_or_taken_out() {
+        let path = |id: u32, default: Option<&str>| {
+            let mut input = InputDecl::optional("path", DataType::Dir);
+            input.default_value = default.map(|path| ConstValue::FsPath(path.into()));
+            Numbered::new(PortId::new(id), input)
+        };
+        let mut interface = Interface::new(ports(
+            vec![input(1), path(2, Some("a")), path(3, None)],
+            vec![output(1)],
+        ));
+        let mut asked = Vec::new();
+        interface.retain_defaults(|data_type, value| {
+            asked.push(data_type);
+            if let Some([path]) = value.as_fs_paths_mut() {
+                path.push('b');
+            }
+            data_type == DataType::Dir
+        });
+        assert_eq!(asked, [DataType::Float, DataType::Dir]);
+        let mut bare = input(1);
+        bare.default_value = None;
+        assert_eq!(
+            interface.inputs(),
+            [bare, path(2, Some("ab")), path(3, None)]
+        );
     }
 
     /// The `Inputs` node shows each interface input as an output of its id, name, type and

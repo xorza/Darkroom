@@ -277,9 +277,9 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
 }
 
 /// A library file is read as written, with no reconcile: a shared compound placing a sideless one
-/// lists the shared one alone, and placing it copies both in, the sideless one laid out in a row.
+/// lists the shared one alone, and placing it copies both in, the sideless one's nodes at the origin.
 #[test]
-fn a_compound_with_no_side_in_a_library_file_is_carried_in_a_row() {
+fn a_compound_with_no_side_in_a_library_file_is_carried_at_the_origin() {
     let dir = TempDir::new("darkroom-library-sideless");
     let [outer, inner] = [1, 2].map(CompoundId::from_u128);
     let mut file = library_file(inner, Compound::new("Inner", Interface::default()), false);
@@ -300,7 +300,7 @@ fn a_compound_with_no_side_in_a_library_file_is_carried_in_a_row() {
     assert_eq!(
         carried[0].view,
         GraphView::new(&carried[0].compound.graph),
-        "a compound with no side shows in a row"
+        "a compound with no side shows at the origin"
     );
 }
 
@@ -883,7 +883,10 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
     let document = library_file(id, mine.clone(), false);
     publish(&document, id, &shared, &newer.1).unwrap();
 
-    let written = document::load(&dir.join("lib.darkroom")).unwrap().document;
+    let written = document::load(&dir.join("lib.darkroom"))
+        .unwrap()
+        .document
+        .document;
     assert_eq!(written.graphs.compound(id), Some(mine.as_ref()));
     assert_eq!(
         written
@@ -1024,7 +1027,7 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
         publish::overwritten(document, outer, scanned)
     };
     let written_inner = || {
-        let written = document::load(&path).unwrap().document;
+        let written = document::load(&path).unwrap().document.document;
         written
             .graphs
             .compound(inner)

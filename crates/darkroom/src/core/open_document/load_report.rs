@@ -39,10 +39,10 @@ impl LoadReport {
         for repair in repairs {
             tracing::warn!(target: "darkroom::load", "{repair}");
         }
-        for ForeignPath { node, path } in foreign_paths {
+        for ForeignPath { holder, path } in foreign_paths {
             tracing::warn!(
                 target: "darkroom::load",
-                "{node:?} names {path:?}, a path this system cannot read as written, kept as it is"
+                "{holder} names {path:?}, a path this system cannot read as written, kept as it is"
             );
         }
         for UnknownType { data_type, ports } in unknown_types {
@@ -90,7 +90,7 @@ impl Display for LoadReport {
                 " type(s) this build does not register",
             ),
             (
-                self.refused_entries.len(),
+                self.refused_entries.iter().map(RefusedEntry::count).sum(),
                 "the archive holds ",
                 " resource(s) that were not unpacked",
             ),
@@ -113,7 +113,9 @@ mod tests {
         PortId, PortList, Repair, UnknownType,
     };
 
+    use crate::core::document::path_holder::PathHolder;
     use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
+    use crate::core::io::document::resources::RefusedEntry;
     use crate::core::open_document::load_report::LoadReport;
 
     #[test]
@@ -123,7 +125,7 @@ mod tests {
         }];
         let foreign_paths: Vec<ForeignPath> = ["/a", "/b"]
             .map(|path| ForeignPath {
-                node: NodeAddr::new(GraphId::Main, NodeId::unique()),
+                holder: PathHolder::Input(NodeAddr::new(GraphId::Main, NodeId::unique())),
                 path: path.to_string(),
             })
             .into();
@@ -136,6 +138,25 @@ mod tests {
             }],
         }];
         assert!(LoadReport::default().is_empty());
+        let refused = LoadReport {
+            refused_entries: vec![
+                RefusedEntry::Missing {
+                    name: "a".to_owned(),
+                },
+                RefusedEntry::NoSpace {
+                    path: "/b".into(),
+                    count: 2,
+                    size: 10,
+                    free: 9,
+                },
+            ],
+            ..LoadReport::default()
+        };
+        assert!(!refused.is_empty());
+        assert_eq!(
+            refused.to_string(),
+            "the archive holds 3 resource(s) that were not unpacked"
+        );
         let report = |repairs: &[DocumentRepair], paths: &[ForeignPath], types: &[UnknownType]| {
             let report = LoadReport {
                 reconciled: Reconciled {

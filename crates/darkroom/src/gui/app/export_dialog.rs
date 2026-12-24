@@ -7,7 +7,7 @@ use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign,
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
-use crate::core::io::export::{ExportPath, export_paths};
+use crate::core::io::export::{ExportPath, ExportPathKind, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
 use crate::gui::theme::Theme;
@@ -58,7 +58,7 @@ impl ExportDialog {
         self.paths
             .iter()
             .zip(&self.bundled)
-            .filter(|(path, picked)| **picked && !path.output)
+            .filter(|(_, picked)| **picked)
             .map(|(path, _)| path.path.clone())
             .collect()
     }
@@ -107,7 +107,7 @@ impl ExportDialog {
     }
 }
 
-/// One path's row: the tick that bundles it, off for an output, the path, and its size.
+/// One path's row: the tick that bundles it, or why an export strips it, the path, and its size.
 fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &mut bool) {
     Panel::hstack()
         .id(WidgetId::from_hash(("darkroom.export.path", idx)))
@@ -115,28 +115,33 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &
         .gap(theme.space.sm)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
-            if path.output {
-                Text::new("output, stripped")
-                    .style(&support::muted_text(ui, theme, theme.font.caption))
-                    .show(ui);
-            } else {
-                Checkbox::new(picked)
-                    .id(bundle_wid(idx))
-                    .label("bundle")
-                    .show(ui);
+            let muted = support::muted_text(ui, theme, theme.font.caption);
+            match path.kind {
+                ExportPathKind::Input { .. } => {
+                    Checkbox::new(picked)
+                        .id(bundle_wid(idx))
+                        .label("bundle")
+                        .show(ui);
+                }
+                ExportPathKind::Folder => {
+                    Text::new("folder, stripped").style(&muted).show(ui);
+                }
+                ExportPathKind::Output => {
+                    Text::new("output, stripped").style(&muted).show(ui);
+                }
             }
             Text::new(path.path.as_str())
                 .style(&support::body_text(ui, theme))
                 .text_wrap(TextWrap::EllipsisMiddle)
                 .size(SizeSpec::FILL_W)
                 .show(ui);
-            let size = match path.size {
-                Some(bytes) => fmt!(ui, "{}", Bytes::new(bytes)),
-                None => ui.intern("missing"),
-            };
-            Text::new(size)
-                .style(&support::muted_text(ui, theme, theme.font.caption))
-                .show(ui);
+            if let ExportPathKind::Input { size } = path.kind {
+                let size = match size {
+                    Some(bytes) => fmt!(ui, "{}", Bytes::new(bytes)),
+                    None => ui.intern("missing"),
+                };
+                Text::new(size).style(&muted).show(ui);
+            }
         });
 }
 
@@ -150,30 +155,31 @@ mod tests {
     use palantir::ColorScheme;
     use palantir::Harness;
 
-    use crate::core::io::export::ExportPath;
+    use crate::core::io::export::{ExportPath, ExportPathKind};
     use crate::gui::app::confirm_dialog::part_wid;
     use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, NAME, bundle_wid};
     use crate::gui::theme::Theme;
     use scenarium::CompoundId;
 
-    /// Each input path starts stripped; a tick bundles it, an output offers no tick, and Export
-    /// reports the paths ticked.
+    /// Each input path starts stripped; a tick bundles it, an output and a folder offer none, and
+    /// Export reports the paths ticked.
     #[test]
     fn a_ticked_path_is_bundled_and_the_rest_stripped() {
-        let path = |path: &str, output| ExportPath {
+        let path = |path: &str, kind| ExportPath {
             path: path.to_string(),
-            size: Some(4),
-            output,
+            kind,
         };
+        let input = ExportPathKind::Input { size: Some(4) };
         let mut dialog = ExportDialog {
             compound: CompoundId::from_u128(1),
             name: "Calibrate".to_string(),
             paths: vec![
-                path("/a.fits", false),
-                path("/b.fits", false),
-                path("/out", true),
+                path("/a.fits", input),
+                path("/b.fits", input),
+                path("/out", ExportPathKind::Output),
+                path("/folder", ExportPathKind::Folder),
             ],
-            bundled: vec![false; 3],
+            bundled: vec![false; 4],
         };
         let theme = Theme::new(ColorScheme::Dark);
         let mut h = Harness::new(UVec2::new(900, 700));
@@ -181,7 +187,12 @@ mod tests {
             dialog.record(ui, &theme);
         });
         assert!(dialog.bundled().is_empty(), "stripped by default");
-        assert!(h.rect(bundle_wid(2)).is_none(), "an output offers no tick");
+        for stripped in [2, 3] {
+            assert!(
+                h.rect(bundle_wid(stripped)).is_none(),
+                "{stripped}: no tick"
+            );
+        }
         h.click(bundle_wid(1));
         h.frame(|ui| {
             dialog.record(ui, &theme);

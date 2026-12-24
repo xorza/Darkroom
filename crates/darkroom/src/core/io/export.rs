@@ -3,7 +3,8 @@
 //!
 //! - **An export lists every path the definition holds, and each is bundled or stripped**, with
 //!   its size; stripped is the default, as an absolute path names the author's system and
-//!   nothing on the receiver's. An output path is always stripped, as it names no file to bundle.
+//!   nothing on the receiver's. An output path and a folder are always stripped, as neither names a
+//!   file to bundle; a path one input writes and another reads is the file the other reads.
 //! - **An export is a library document**: the definitions, the exported one marked shared, and a
 //!   main graph holding one instance of it, where its author may wire it to sample inputs. As
 //!   Blender's asset library file, an ordinary blend-file. With a file bundled it is one
@@ -16,79 +17,104 @@
 //! - **Export is a Graph menu command on the selected instance, else the compound the pane
 //!   shows**, beside Make Unique and Remove Unused, and asks in a modal dialog, as Save does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec2;
 use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, DataType, FileMode, GhostSource, Graph, GraphId,
-    GraphSet, InputPort, InputState, Library, Node, PortId,
+    Binding, Compound, CompoundId, ConstValue, GhostSource, Graph, GraphId, GraphSet, InputPort,
+    InputState, Library, Node, Scope,
 };
 
 use common::fs;
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::NodePlacement;
+use crate::core::document::path_use::PathUse;
 
 /// One path the definitions an export writes hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExportPath {
     pub(crate) path: String,
-    /// The file's size when it is there to read; `None` for one that is not.
-    pub(crate) size: Option<u64>,
-    /// A path an input writes to, which an export always strips.
-    pub(crate) output: bool,
+    pub(crate) kind: ExportPathKind,
 }
 
-/// Each path compound `id` of `document` and each compound it places hold as a constant, each
-/// once, sorted, with its size read off the disk: what the export dialog lists.
+/// Whether an export can carry what a path names; each but [`Self::Input`] is always stripped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExportPathKind {
+    Input {
+        /// `None` for a file that is not there to read.
+        size: Option<u64>,
+    },
+    Folder,
+    /// A path only written to.
+    Output,
+}
+
+impl ExportPathKind {
+    /// Of `path`, which is held where `path_use` says. A constant of an `Any` input is one it may
+    /// read.
+    fn read(path: &str, path_use: Option<PathUse>) -> Self {
+        match path_use {
+            Some(PathUse::Writes) => Self::Output,
+            Some(PathUse::Folder) => Self::Folder,
+            Some(PathUse::Reads) | None => match fs::metadata(path) {
+                Ok(metadata) if metadata.is_dir() => Self::Folder,
+                Ok(metadata) => Self::Input {
+                    size: Some(metadata.len()),
+                },
+                Err(_) => Self::Input { size: None },
+            },
+        }
+    }
+}
+
+/// Each path compound `id` of `document` and each compound it places hold, as a constant or an
+/// interface input's default, each once, sorted, with its size read off the disk: what the export
+/// dialog lists.
 pub(crate) fn export_paths(
     document: &Document,
     id: CompoundId,
     library: &Library,
 ) -> Vec<ExportPath> {
-    let mut paths: Vec<ExportPath> = Vec::new();
+    let mut values: Vec<(&ConstValue, Option<PathUse>)> = Vec::new();
     for placed in document.graphs.placed_first(id) {
-        let graph = document.graphs.graph(GraphId::Compound(placed));
+        let graph_id = GraphId::Compound(placed);
+        let scope = document.graphs.scope(library, graph_id);
+        let graph = document.graphs.graph(graph_id);
         for (port, binding) in graph.wiring().bindings() {
-            let Binding::Const(value) = binding else {
-                continue;
-            };
-            let output = writes(graph.find(port.node_id), port.port, library);
-            for path in value.as_fs_paths().into_iter().flatten() {
-                if path.is_empty() || paths.iter().any(|held| held.path == *path) {
-                    continue;
-                }
-                paths.push(ExportPath {
-                    path: path.clone(),
-                    size: fs::metadata(path).ok().map(|metadata| metadata.len()),
-                    output,
-                });
+            if let Binding::Const(value) = binding {
+                values.push((value, PathUse::of_input(scope, graph, port)));
+            }
+        }
+        let compound = document.graphs.compound(placed);
+        let interface = &compound.expect("a placed compound is held").decl.interface;
+        for input in interface.inputs() {
+            if let Some(value) = &input.default_value {
+                values.push((value, PathUse::of_type(input.data_type)));
             }
         }
     }
-    paths.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    let mut paths: BTreeMap<&str, ExportPathKind> = BTreeMap::new();
+    for (value, path_use) in values {
+        for path in value.as_fs_paths().into_iter().flatten() {
+            let held = paths.get(path.as_str());
+            if !path.is_empty() && !matches!(held, Some(ExportPathKind::Input { .. })) {
+                paths.insert(path, ExportPathKind::read(path, path_use));
+            }
+        }
+    }
     paths
-}
-
-/// Whether `port` of `node` is an input that names a file to write.
-fn writes(node: Option<&Node>, port: PortId, library: &Library) -> bool {
-    node.and_then(Node::func_id)
-        .and_then(|func| library.by_id(func))
-        .and_then(|func| func.ports().input(port))
-        .is_some_and(|input| {
-            matches!(
-                input.data_type,
-                DataType::File {
-                    mode: FileMode::Save,
-                    ..
-                }
-            )
+        .into_iter()
+        .map(|(path, kind)| ExportPath {
+            path: path.to_owned(),
+            kind,
         })
+        .collect()
 }
 
 /// The library document an export of `document`'s compound `id` writes: it and each compound it
-/// places, with their views, `id` marked shared, each path stripped but the inputs' paths in
-/// `bundled`, and a main graph holding one instance of `id`.
+/// places, with their views, `id` marked shared, each path stripped but those of `bundled` that are
+/// not written to, and a main graph holding one instance of `id`.
 pub(crate) fn exported(
     document: &Document,
     id: CompoundId,
@@ -103,7 +129,11 @@ pub(crate) fn exported(
             .compound(held)
             .expect("a placed compound is held")
             .into();
-        strip(&mut compound.graph, library, bundled);
+        let scope = document.graphs.scope(library, GraphId::Compound(held));
+        strip(&mut compound.graph, scope, bundled);
+        compound.decl.interface.retain_defaults(|data_type, value| {
+            keep_bundled(value, PathUse::of_type(data_type), bundled)
+        });
         graphs.insert_compound(held, compound);
     }
     let instance = Node::instance(id);
@@ -127,10 +157,10 @@ pub(crate) fn exported(
     exported
 }
 
-/// Take out of `graph` each path constant but an input's in `bundled`: a list keeps the paths it
-/// bundles, and a binding left with none goes. A ghost constant that holds a path goes whole: no
+/// Take out of `graph`, whose nodes `scope` declares, each path constant [`keep_bundled`] does not
+/// keep. A ghost constant that holds a path goes whole: no
 /// declaration says whether it names a file to read, and the dialog lists none of them.
-fn strip(graph: &mut Graph, library: &Library, bundled: &BTreeSet<String>) {
+fn strip(graph: &mut Graph, scope: Scope<'_>, bundled: &BTreeSet<String>) {
     let ghost_paths: Vec<InputPort> = graph
         .ghost_wiring()
         .bindings()
@@ -145,23 +175,35 @@ fn strip(graph: &mut Graph, library: &Library, bundled: &BTreeSet<String>) {
     for port in ghost_paths {
         graph.set_input_state(port, InputState::Unbound);
     }
-    let ports: Vec<_> = graph.wiring().bindings().map(|(port, _)| port).collect();
+    let ports: Vec<InputPort> = graph.wiring().bindings().map(|(port, _)| port).collect();
     for port in ports {
-        let output = writes(graph.find(port.node_id), port.port, library);
-        let kept = |path: &String| !output && bundled.contains(path);
         let Some(Binding::Const(value)) = graph.wiring().binding(port) else {
             continue;
         };
-        // Only a constant that loses a path is written.
-        let kept_value = match value {
-            ConstValue::FsPath(path) if !path.is_empty() && !kept(path) => None,
-            ConstValue::FsPaths(paths) if paths.is_empty() || !paths.iter().all(kept) => {
-                let paths: Vec<String> = paths.iter().filter(|path| kept(path)).cloned().collect();
-                (!paths.is_empty()).then_some(ConstValue::FsPaths(paths))
-            }
-            _ => continue,
-        };
-        graph.set_input_binding(port, kept_value.map(Binding::Const));
+        let mut kept = value.clone();
+        let keeps = keep_bundled(&mut kept, PathUse::of_input(scope, graph, port), bundled);
+        if !keeps || kept != *value {
+            graph.set_input_binding(port, keeps.then_some(Binding::Const(kept)));
+        }
+    }
+}
+
+/// Take out of `value`, held where `path_use` says, each path not in `bundled`, and each one
+/// written to. Whether it stays: a path or a list left with none does not, and what holds no path,
+/// an unset one among it, does.
+fn keep_bundled(
+    value: &mut ConstValue,
+    path_use: Option<PathUse>,
+    bundled: &BTreeSet<String>,
+) -> bool {
+    let keeps = |path: &String| path_use != Some(PathUse::Writes) && bundled.contains(path);
+    match value {
+        ConstValue::FsPath(path) => path.is_empty() || keeps(path),
+        ConstValue::FsPaths(paths) => {
+            paths.retain(keeps);
+            !paths.is_empty()
+        }
+        _ => true,
     }
 }
 
@@ -173,16 +215,17 @@ mod tests {
     use common::{TempDir, fs};
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId,
-        GhostBinding, GraphId, InputDecl, InputPort, InputState, Interface, Library, Node, PortId,
-        internals,
+        GhostBinding, GraphId, InputDecl, InputPort, InputState, Interface, Library, Node,
+        Numbered, PortId, Ports, internals,
     };
 
     use crate::core::document::internals::{DocumentFixture, insert_compound};
-    use crate::core::io::export::{ExportPath, export_paths, exported};
+    use crate::core::io::export::{ExportPath, ExportPathKind, export_paths, exported};
 
-    /// The dialog lists each path of the definition once with its size, an output marked; the
-    /// export keeps a bundled input's path, strips an unbundled one, every output and every path
-    /// a ghost holds, marks the definition shared and places one instance of it.
+    /// The dialog lists each path of the definition once with its size, a constant's and an
+    /// interface default's, an output and a folder marked; the export keeps a bundled input's path,
+    /// strips an unbundled one, every output, an instance's too, and every path a ghost holds, marks
+    /// the definition shared and places one instance of it.
     #[test]
     fn an_export_lists_each_path_and_strips_what_it_does_not_bundle() {
         let dir = TempDir::new("darkroom-export");
@@ -197,10 +240,41 @@ mod tests {
             .input(1, InputDecl::optional("read", file(FileMode::Open)))
             .input(2, InputDecl::optional("also", file(FileMode::Open)))
             .input(3, InputDecl::optional("write", file(FileMode::Save)))
+            .input(6, InputDecl::optional("folder", DataType::Dir))
             .build();
         let mut library = Library::default();
         library.add(func.clone());
-        let mut compound = Compound::new("Calibrate", Interface::default());
+        // A compound the exported one places, whose one input writes and declares where.
+        let default = |id, name, mode, path: &str| {
+            let value = ConstValue::FsPath(path.to_string());
+            Numbered::new(
+                PortId::new(id),
+                InputDecl::optional(name, file(mode)).default(value),
+            )
+        };
+        let interface = |inputs| {
+            Interface::new(Ports {
+                inputs,
+                outputs: Vec::new(),
+            })
+        };
+        let writer = CompoundId::from_u128(2);
+        let write_default = interface(vec![default(1, "to", FileMode::Save, "/out/default.fits")]);
+        let folder = dir.path().to_str().unwrap().to_string();
+        let mut compound = Compound::new(
+            "Calibrate",
+            interface(vec![
+                default(1, "dark", FileMode::Open, kept.to_str().unwrap()),
+                default(2, "flat", FileMode::Open, "/flat.fits"),
+            ]),
+        );
+        let instance = compound.graph.add(Node::instance(writer));
+        let written_inside = InputPort::new(instance, PortId::new(1));
+        compound.graph.set_input_binding(
+            written_inside,
+            // Also read below, which wins the list.
+            Binding::Const(ConstValue::FsPath(kept.to_str().unwrap().to_string())),
+        );
         let node = compound.graph.add(Node::from(&func));
         let path = |p: &Path| p.to_str().unwrap().to_string();
         let port = |n| InputPort::new(node, PortId::new(n));
@@ -208,6 +282,7 @@ mod tests {
             (1, path(&kept)),
             (2, path(&dropped)),
             (3, "/out/x.fits".to_string()),
+            (6, folder.clone()),
         ] {
             compound
                 .graph
@@ -223,29 +298,26 @@ mod tests {
             .set_input_state(port(5), ghost(ConstValue::Int(7)));
         let id = CompoundId::from_u128(1);
         let mut fixture = DocumentFixture::default();
+        let written_to = Compound::new("Write", write_default);
+        insert_compound(&mut fixture.document, writer, written_to);
         insert_compound(&mut fixture.document, id, compound);
         let document = fixture.document;
 
-        assert_eq!(
-            export_paths(&document, id, &library),
-            [
-                ExportPath {
-                    path: "/out/x.fits".to_string(),
-                    size: None,
-                    output: true
-                },
-                ExportPath {
-                    path: path(&dropped),
-                    size: Some(2),
-                    output: false
-                },
-                ExportPath {
-                    path: path(&kept),
-                    size: Some(5),
-                    output: false
-                },
-            ]
-        );
+        let listed = |path: &str, kind| ExportPath {
+            path: path.to_string(),
+            kind,
+        };
+        let input = |size| ExportPathKind::Input { size };
+        let mut expected = [
+            listed("/flat.fits", input(None)),
+            listed("/out/default.fits", ExportPathKind::Output),
+            listed("/out/x.fits", ExportPathKind::Output),
+            listed(&folder, ExportPathKind::Folder),
+            listed(&path(&dropped), input(Some(2))),
+            listed(&path(&kept), input(Some(5))),
+        ];
+        expected.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(export_paths(&document, id, &library), expected);
         let bundled = BTreeSet::from([path(&kept), "/out/x.fits".to_string()]);
         let written = exported(&document, id, &library, &bundled);
         let bindings = written.graphs.graph(GraphId::Compound(id)).wiring();
@@ -259,6 +331,25 @@ mod tests {
             None,
             "an output is always stripped"
         );
+        assert_eq!(bindings.binding(port(6)), None, "a folder is no file");
+        assert_eq!(
+            bindings.binding(written_inside),
+            None,
+            "an instance's output, though another input reads the file"
+        );
+        let defaults = |id| {
+            let compound = written.graphs.compound(id).unwrap();
+            let inputs = compound.decl.interface.inputs().iter();
+            inputs
+                .map(|input| input.default_value.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            defaults(id),
+            [Some(ConstValue::FsPath(path(&kept))), None],
+            "a default is bundled or stripped as a constant is"
+        );
+        assert_eq!(defaults(writer), [None]);
         let written_graph = written.graphs.graph(GraphId::Compound(id));
         assert_eq!(
             written_graph.input_state(port(4)),

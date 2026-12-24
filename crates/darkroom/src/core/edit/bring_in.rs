@@ -12,21 +12,22 @@
 //!   of what comes out: a node its graph cannot hold here stays a ghost node, so the definition
 //!   travels whole. Refused: taking it in as the other file held it, which leaves the document a
 //!   graph the compile refuses.
-//! - **A definition from another file loses its output paths**, as a write inside a compound is
-//!   one the receiver did not pick and cannot see; the input takes the receiver's library
-//!   default, as a new node's input does. A node pasted onto the canvas keeps its own, which is
-//!   in view.
+//! - **A definition from another file loses its output paths**, its interface's defaults among
+//!   them, as a write inside a compound is one the receiver did not pick and cannot see; the input
+//!   takes the receiver's library default, as a new node's input does. A node pasted onto the canvas
+//!   keeps its own, which is in view.
 
 use std::collections::{HashMap, HashSet};
 
 use scenarium::{
-    Binding, Compound, CompoundDigest, CompoundId, DataType, FileMode, Graph, GraphId, GraphSet,
-    InputPort, InputState, Library, Manifest, NodeId, TypeNames,
+    Binding, Compound, CompoundDigest, CompoundId, Graph, GraphId, GraphSet, InputPort, InputState,
+    Library, Manifest, NodeId, Scope, TypeNames,
 };
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::path_use::PathUse;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::NewCompound;
 
@@ -68,14 +69,20 @@ impl Entered {
                 tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
             }
         }
+        set.retain_interface_defaults(|data_type, _| {
+            PathUse::of_type(data_type) != Some(PathUse::Writes)
+        });
         let mut definitions = placed_first(&set, carried);
         for Carried {
             id, compound, view, ..
         } in &mut definitions
         {
-            let graph = set.graph_mut(GraphId::Compound(*id));
-            strip_output_paths(graph, library);
-            take_path_defaults(graph, library);
+            let graph_id = GraphId::Compound(*id);
+            let entering = entering_paths(set.scope(library, graph_id), set.graph(graph_id));
+            let graph = set.graph_mut(graph_id);
+            for (port, binding) in entering {
+                graph.set_input_binding(port, binding);
+            }
             view.repair(graph, &mut |repair| {
                 tracing::info!(target: "darkroom::edit", "bringing in the view of {id:?}: {repair}");
             });
@@ -231,60 +238,41 @@ impl BroughtIn {
     }
 }
 
-/// Put the library's default on each empty path input of `graph`'s func nodes, as a new node's
-/// input takes it, so an input an export stripped follows the receiver's preferences.
-fn take_path_defaults(graph: &mut Graph, library: &Library) {
-    let mut defaults = Vec::new();
+/// The path inputs of `graph`, whose nodes `scope` declares, that enter with another binding than
+/// the one they hold, and that binding: one that names a file to write takes the default its node
+/// declares, and so does an empty one of a func's, as a new node's input takes it, so an input an
+/// export stripped follows the receiver's preferences.
+fn entering_paths(scope: Scope<'_>, graph: &Graph) -> Vec<(InputPort, Option<Binding>)> {
+    let mut entering = Vec::new();
     for node in graph.iter() {
-        let Some(func) = node.func_id().and_then(|id| library.by_id(id)) else {
-            continue;
-        };
-        for input in func.inputs() {
+        for input in &scope.decl(&node).ports().inputs {
+            let Some(path_use) = PathUse::of_type(input.data_type) else {
+                continue;
+            };
             let port = InputPort::new(node.node_id, input.id);
-            let path = matches!(input.data_type, DataType::Dir | DataType::File { .. });
-            if path
-                && graph.input_state(port) == InputState::Unbound
-                && let Some(default) = &input.default_value
-            {
-                defaults.push((port, default.clone()));
+            let default = || input.default_value.clone().map(Binding::Const);
+            match graph.input_state(port) {
+                InputState::Live(Binding::Const(_)) if path_use == PathUse::Writes => {
+                    entering.push((port, default()));
+                }
+                InputState::Unbound
+                    if node.func_id().is_some() && input.default_value.is_some() =>
+                {
+                    entering.push((port, default()));
+                }
+                InputState::Live(_) | InputState::Unbound | InputState::Ghost(_) => {}
             }
         }
     }
-    for (port, default) in defaults {
-        graph.set_input_binding(port, Binding::Const(default));
-    }
-}
-
-/// Take each constant out of an input of `graph`'s func nodes that names a file to write, putting
-/// the library's default in its place where the func declares one.
-fn strip_output_paths(graph: &mut Graph, library: &Library) {
-    let outputs: Vec<_> = graph
-        .wiring()
-        .bindings()
-        .filter(|(_, binding)| matches!(binding, Binding::Const(_)))
-        .filter_map(|(port, _)| {
-            let func = library.by_id(graph.find(port.node_id)?.func_id()?)?;
-            let input = func.ports().input(port.port)?;
-            matches!(
-                input.data_type,
-                DataType::File {
-                    mode: FileMode::Save,
-                    ..
-                }
-            )
-            .then(|| (port, input.default_value.clone()))
-        })
-        .collect();
-    for (port, default) in outputs {
-        graph.set_input_binding(port, default.map(Binding::Const));
-    }
+    entering
 }
 
 #[cfg(test)]
 mod tests {
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId,
-        InputDecl, InputPort, Interface, Library, Manifest, Node, OutputPort, PortId, internals,
+        InputDecl, InputPort, Interface, Library, Manifest, Node, Numbered, OutputPort, PortId,
+        Ports, internals,
     };
 
     use glam::Vec2;
@@ -298,8 +286,9 @@ mod tests {
     use crate::core::edit::bring_in::{Carried, Entered};
     use crate::core::edit::compound_intent::CompoundIntent;
 
-    /// An entering definition loses the constant on a file-to-write input, keeps the one on a
-    /// file-to-read input, and an empty path input takes the library's default.
+    /// An entering definition loses the constant on a file-to-write input, an instance's too, and
+    /// its interface's default for one; it keeps those of a file to read, and an empty path input of
+    /// a func takes the library's default.
     #[test]
     fn a_definition_that_enters_loses_its_output_paths() {
         let file = |mode| DataType::File {
@@ -317,7 +306,20 @@ mod tests {
             .build();
         let mut library = Library::default();
         library.add(writer.clone());
+        let to = |mode, path: &str| {
+            let value = ConstValue::FsPath(path.to_string());
+            InputDecl::optional("file", file(mode)).default(value)
+        };
+        let interface = Interface::new(Ports {
+            inputs: vec![
+                Numbered::new(PortId::new(1), to(FileMode::Open, "/data/dark.tif")),
+                Numbered::new(PortId::new(2), to(FileMode::Save, "/data/out.tif")),
+            ],
+            outputs: Vec::new(),
+        });
+        let inner = CompoundId::from_u128(2);
         let mut compound = Compound::new("export", Interface::default());
+        let instance = compound.graph.add(Node::instance(inner));
         let node = compound.graph.add(Node::from(&writer));
         let path = |name: &str| Binding::Const(ConstValue::FsPath(format!("/data/{name}")));
         let (read, write) = (
@@ -326,30 +328,66 @@ mod tests {
         );
         compound.graph.set_input_binding(read, path("in.tif"));
         compound.graph.set_input_binding(write, path("out.tif"));
-        let view = GraphView::new(&compound.graph);
+        let [instance_read, instance_write] =
+            [1, 2].map(|port| InputPort::new(instance, PortId::new(port)));
+        compound
+            .graph
+            .set_input_binding(instance_write, path("out.tif"));
         let id = CompoundId::from_u128(1);
-        let carried = Carried {
+        let carried = |id, compound: Compound| Carried {
             id,
+            view: GraphView::new(&compound.graph),
             compound,
-            view,
             library: None,
             locked: false,
         };
-        let brought = Entered::parse(vec![carried], &library, &Manifest::default())
-            .bring_into(&Document::default(), [id]);
-        let [entered] = brought.compounds.as_slice() else {
-            panic!("one definition comes in");
+        let both = vec![
+            carried(id, compound),
+            carried(inner, Compound::new("inner", interface)),
+        ];
+        let entered = || Entered::parse(both.clone(), &library, &Manifest::default());
+        let brought = entered().bring_into(&Document::default(), [id]);
+        let [placed, entering_outer] = brought.compounds.as_slice() else {
+            panic!("both definitions come in");
         };
-        assert_eq!(entered.id, id, "an id the document lacks is kept");
-        let bindings = entered.compound.graph.wiring();
+        let defaults: Vec<_> = placed
+            .compound
+            .decl
+            .interface
+            .inputs()
+            .iter()
+            .map(|input| input.default_value.clone())
+            .collect();
+        let dark = ConstValue::FsPath("/data/dark.tif".to_string());
+        assert_eq!(defaults, [Some(dark), None]);
+        assert_eq!(entering_outer.id, id, "an id the document lacks is kept");
+        let bindings = entering_outer.compound.graph.wiring();
         assert_eq!(bindings.binding(read), Some(&path("in.tif")));
         assert_eq!(bindings.binding(write), None);
+        assert_eq!(bindings.binding(instance_write), None);
+        assert_eq!(
+            bindings.binding(instance_read),
+            None,
+            "an instance's empty input is the author's to leave"
+        );
         assert_eq!(
             bindings.binding(InputPort::new(node, PortId::new(3))),
             Some(&Binding::Const(ConstValue::FsPath(
                 "/models/here.onnx".to_string()
             ))),
             "a path input left empty takes the receiver's default"
+        );
+
+        let mut document = Document::default();
+        for new in brought.compounds {
+            CompoundIntent::Add(Box::new(new))
+                .commit(&mut document, &library, &mut Vec::new())
+                .unwrap();
+        }
+        let again = entered().bring_into(&document, [id]);
+        assert!(
+            again.compounds.is_empty(),
+            "the document holds what entered"
         );
     }
 

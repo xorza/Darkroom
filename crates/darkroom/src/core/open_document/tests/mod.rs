@@ -7,6 +7,7 @@ use std::rc::Rc;
 use common::{TempDir, fs};
 use glam::Vec2;
 use lens::MlModelPaths;
+use palantir::{DockError, SplitSize};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
@@ -14,6 +15,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::path_holder::PathHolder;
 use crate::core::document::reconciled::{DocumentRepair, ForeignPath};
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
@@ -974,7 +976,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
         .into_iter()
         .filter(|(_, value)| !Path::new(value).is_absolute())
         .map(|(node_id, value)| ForeignPath {
-            node: NodeAddr::new(GraphId::Main, node_id),
+            holder: PathHolder::Input(NodeAddr::new(GraphId::Main, node_id)),
             path: value.to_string(),
         })
         .collect();
@@ -990,6 +992,53 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
         loaded.report.to_string(),
         "the document names 1 path(s) this system cannot read as written"
     );
+}
+
+/// A file whose pane layout palantir refuses, one of a split past its bounds, opens with its graph
+/// on one pane, dirty, and says so; text that is no layout fails the load.
+#[test]
+fn a_layout_that_does_not_load_is_reset_and_reported() {
+    let dir = TempDir::new("darkroom-open-layout");
+    let path = dir.join("scene.darkroom");
+    let mut fixture = DocumentFixture::default();
+    fixture.node_at(Vec2::new(10.0, 20.0));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    document.layout = OpenDocument::new_document().document.layout;
+    let (paths, replace) = (SavedPaths::Relative, Replace::Any);
+    document::save(&document, &library, &path, paths, replace).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let ratio = text.find("Ratio(").unwrap() + "Ratio(".len();
+    let end = ratio + text[ratio..].find(')').unwrap();
+    let with_ratio = |ratio_text: &str| {
+        fs::write(&path, [&text[..ratio], ratio_text, &text[end..]].concat()).unwrap();
+        OpenDocument::load(path.clone(), &library)
+    };
+
+    let Loaded { open, report } = with_ratio("7.5").unwrap();
+    let error = DockError::SplitSize {
+        size: SplitSize::Ratio(7.5),
+    };
+    assert_eq!(
+        report.reconciled.repairs,
+        [DocumentRepair::LayoutReset { error }]
+    );
+    assert_eq!(
+        report.reconciled.repairs[0].to_string(),
+        "reset the panes: split size Ratio(7.5) out of bounds"
+    );
+    let tabs: Vec<TabRef> = open.document.layout.all_tabs().collect();
+    assert_eq!(tabs, [TabRef::Graph(GraphId::Main)]);
+    assert_eq!(open.document.graphs, document.graphs);
+    assert_eq!(open.document.main_view, document.main_view);
+    assert!(open.is_dirty(), "a save keeps the reset");
+
+    assert!(matches!(
+        with_ratio("wide").unwrap_err(),
+        DocumentLoadError::Deserialize { .. }
+    ));
 }
 
 /// A file whose two compounds place each other opens with the loop broken at one instance, kept

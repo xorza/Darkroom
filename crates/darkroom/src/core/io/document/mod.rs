@@ -3,7 +3,7 @@
 //!
 //! - **The file holds the document and its manifest**, the saved declaration of each func its
 //!   graphs name ([`scenarium::Manifest`]). A save derives the manifest from the library and a
-//!   load hands it to [`Document::reconcile`]; memory keeps none, as the file holds paths
+//!   load hands it to [`ReadDocument::reconciled`]; memory keeps none, as the file holds paths
 //!   relative and memory absolute ([`SavedPaths`]).
 
 pub(crate) mod document_format;
@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
 use crate::core::document::Document;
+use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError, DocumentWriteError};
 use crate::core::io::document::file_job::JobProgress;
@@ -40,7 +41,7 @@ const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 /// archive it names that was not unpacked.
 #[derive(Debug)]
 pub(crate) struct Loaded {
-    pub(crate) document: Document,
+    pub(crate) document: ReadDocument,
     pub(crate) manifest: Manifest,
     pub(crate) refused: Vec<RefusedEntry>,
     /// The version of the file it was read from; `None` where the system states no time.
@@ -87,13 +88,13 @@ struct FileRef<'a> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileOwned {
-    document: Document,
+    document: ReadDocument,
     manifest: Manifest,
 }
 
 /// Decode the document at `path`, in either format, unpack the resources of an archive it names
 /// beside it, and make each path it holds absolute against its folder. What it holds is made
-/// consistent by [`Document::reconcile`], which the caller runs against its library.
+/// consistent by [`ReadDocument::reconciled`], which the caller runs against its library.
 pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
     let Decoded {
         file: FileOwned {
@@ -103,13 +104,14 @@ pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
         archive,
         stamp,
     } = decode(path)?;
-    let untouched = document.untouched();
+    let ReadDocument { document: read, .. } = &mut document;
+    let untouched = read.untouched();
     let refused = match archive {
-        Some(mut archive) => resources::unpack(&mut archive, path, &mut document),
+        Some(mut archive) => resources::unpack(&mut archive, path, read),
         None => Vec::new(),
     };
-    saved_paths::resolve(&mut document, path)?;
-    document.settle(&untouched);
+    saved_paths::resolve(read, path)?;
+    read.settle(&untouched);
     Ok(Loaded {
         document,
         manifest,
@@ -380,7 +382,9 @@ const fn fits(size: u64) -> bool {
 
 /// The relative paths the document at `path` holds that climb out of its folder.
 pub(crate) fn paths_leaving_folder(path: &Path) -> Result<Vec<String>, DocumentLoadError> {
-    Ok(saved_paths::leaving_folder(&decode(path)?.file.document))
+    Ok(saved_paths::leaving_folder(
+        &decode(path)?.file.document.document,
+    ))
 }
 
 #[cfg(test)]

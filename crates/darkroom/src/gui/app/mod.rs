@@ -21,6 +21,7 @@ use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentSaveError;
 use crate::core::io::document::file_job::{FileJobs, JobKind, JobResult};
+use crate::core::io::document::resources::pack::Repointed;
 use crate::core::io::document::resources::{self, pack};
 use crate::core::io::export;
 use crate::core::io::preferences::preferences_store::{OpenedPreferences, PreferencesStore, Saved};
@@ -602,9 +603,17 @@ impl App {
                 let library = self.runtime.library.cur();
                 let edits = pack::repointed(self.session.open.document(), library, &copies)
                     .into_iter()
-                    .map(|input| {
-                        let to = Binding::Const(input.value);
-                        DocumentRequest::edit(input.graph, GraphIntent::set_input(input.port, to))
+                    .map(|repointed| match repointed {
+                        Repointed::Input { graph, port, value } => {
+                            let to = Binding::Const(value);
+                            DocumentRequest::edit(graph, GraphIntent::set_input(port, to))
+                        }
+                        Repointed::Interface { compound, to } => {
+                            DocumentRequest::Compound(CompoundIntent::SetInterface {
+                                id: compound,
+                                to,
+                            })
+                        }
                     });
                 self.session.apply_edits(edits, library, &mut self.requests);
             }

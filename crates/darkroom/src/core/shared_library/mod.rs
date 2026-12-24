@@ -150,7 +150,7 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
                         path: path.clone(),
                         refused,
                     }));
-                library.add_file(path, loaded.document, loaded.manifest);
+                library.add_file(path, loaded.document.document, loaded.manifest);
             }
             Err(error) => library.problems.push(ScanProblem::File { path, error }),
         }

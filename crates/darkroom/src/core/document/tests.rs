@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use scenarium::{EventPort, Interface, OutputPort, PortId};
+use scenarium::{DataType, EventPort, InputDecl, Interface, Numbered, OutputPort, PortId, Ports};
 
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
@@ -244,7 +244,7 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
     assert_eq!(group(&document, pinned), group(&document, inspector));
     assert_eq!(document.layout.groups().count(), 3);
 
-    // The defect `ISSUES.md` logged: a viewer behind Main in one strip, then an inspector.
+    // A viewer behind Main in one strip, then an inspector.
     let mut document = Document::default();
     let pinned = TabRef::Viewer(ViewTarget::Node(ProgramId::from(NodeId::from_u128(9))));
     document
@@ -465,13 +465,13 @@ fn validation_holds_paths_absolute() {
     let document = fixture.document;
     assert!(matches!(
         document.validate(),
-        Err(DocumentValidationError::RelativePath { node, path })
-            if node == NodeAddr::new(GraphId::Main, ghost) && path == "inputs/x.tiff"
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == PathHolder::Input(NodeAddr::new(GraphId::Main, ghost)) && path == "inputs/x.tiff"
     ));
 }
 
 /// The load gives each compound a side and drops a side for none: a compound with no side gets
-/// one placed in a row; a side whose `through` names no instance of its compound shows it through
+/// one placed at the origin; a side whose `through` names no instance of its compound shows it through
 /// none; a tab on a graph the set lacks closes, while the active compound and its tab stay.
 #[test]
 fn reconcile_keeps_one_side_per_compound() {
@@ -742,12 +742,12 @@ fn a_compound_path_is_checked_and_mapped() {
     );
     insert_compound(&mut fixture.document, id, compound);
     let mut document = fixture.document;
-    let addr = NodeAddr::new(GraphId::Compound(id), inner);
+    let node_input = PathHolder::Input(NodeAddr::new(GraphId::Compound(id), inner));
 
     assert!(matches!(
         document.validate(),
-        Err(DocumentValidationError::RelativePath { node, path })
-            if node == addr && path == "inputs/x.tiff"
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == node_input && path == "inputs/x.tiff"
     ));
     document.map_paths(|path| Some(format!("/root/{path}")));
     assert_eq!(
@@ -760,8 +760,34 @@ fn a_compound_path_is_checked_and_mapped() {
         Binding::Const(ConstValue::FsPath("/root/inputs/x.tiff".to_string()))
     );
     let mut visited = Vec::new();
-    document.for_each_path(|node, path| visited.push((node, path.to_string())));
-    assert_eq!(visited, [(addr, "/root/inputs/x.tiff".to_string())]);
+    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
+    assert_eq!(visited, [(node_input, "/root/inputs/x.tiff".to_string())]);
+}
+
+/// The default of an interface input is a path the document holds as a constant is: visited,
+/// rewritten, and refused relative.
+#[test]
+fn the_paths_of_a_document_include_the_defaults_of_an_interface() {
+    let mut document = Document::default();
+    let (compound, port) = (CompoundId::from_u128(1), PortId::new(4));
+    let value = ConstValue::FsPath("dark.tiff".to_string());
+    let input = InputDecl::optional("dark", DataType::Dir).default(value);
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(port, input)],
+        outputs: Vec::new(),
+    });
+    insert_compound(&mut document, compound, Compound::new("inner", interface));
+    let default = PathHolder::InterfaceDefault { compound, port };
+
+    assert!(matches!(
+        document.validate(),
+        Err(DocumentValidationError::RelativePath { holder, path })
+            if holder == default && path == "dark.tiff"
+    ));
+    document.map_paths(|path| Some(format!("/root/{path}")));
+    let mut visited = Vec::new();
+    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
+    assert_eq!(visited, [(default, "/root/dark.tiff".to_string())]);
 }
 
 /// Run on Change seeds a preview the document holds that is not disabled: not a disabled one, not

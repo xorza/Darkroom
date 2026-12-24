@@ -8,35 +8,41 @@
 //!   less its "packing will happen on the next save": here the copy is the pack.
 //! - **A file is read once**: streamed into a temporary file in the folder while it is hashed,
 //!   then renamed to the name its digest gives, or dropped where a copy of it is there.
-//! - **Only a file an input reads is packed**: not a folder, not a path an input writes, and not
-//!   what a ghost holds, as no declaration says it names a file to read. A file past
-//!   [`MAX_RESOURCE_BYTES`], which no unpack would take, stays where it is, and so does one a
-//!   followed or locked compound reads, which takes no edit.
+//! - **Only a file an input reads is packed**, by its constant or an interface input's default: not
+//!   a folder, not a path an input writes, and not what a ghost holds, as no declaration says it
+//!   names a file to read. A file past [`MAX_RESOURCE_BYTES`], which no unpack would take, stays
+//!   where it is, and so does one a followed or locked compound reads, which takes no edit.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::slice;
 
 use common::{CancelToken, fs};
-use scenarium::{
-    Binding, ConstValue, DataType, FileMode, Graph, GraphId, InputPort, Library, Scope,
-};
+use scenarium::{Binding, CompoundId, ConstValue, GraphId, InputPort, Interface, Library};
 use thiserror::Error;
 
 use crate::core::document::Document;
+use crate::core::document::path_use::PathUse;
 use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 use crate::core::io::document::resources::hashed_copy::CopyError;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::staged::Staged;
 
-/// One input whose constant Pack Resources points at the copies, and what it holds then.
+/// One place Pack Resources points at the copies, and what it holds then.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PackedInput {
-    pub(crate) graph: GraphId,
-    pub(crate) port: InputPort,
-    pub(crate) value: ConstValue,
+pub(crate) enum Repointed {
+    /// The constant of an input.
+    Input {
+        graph: GraphId,
+        port: InputPort,
+        value: ConstValue,
+    },
+    /// The interface of a compound, with each default that named a file read.
+    Interface {
+        compound: CompoundId,
+        to: Box<Interface>,
+    },
 }
 
 /// Why a pack stopped.
@@ -62,16 +68,18 @@ pub(crate) enum PackError {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Copies(BTreeMap<String, String>);
 
-/// The path of each file `document`'s inputs read, less those that name a copy in `root`, its
-/// resources folder. One in another document's resources folder is among them, as that document's
-/// folder is a person's to delete.
+/// The path of each file `document`'s inputs and its interfaces' defaults read, less those that name
+/// a copy in `root`, its resources folder. One in another document's resources folder is among them,
+/// as that document's folder is a person's to delete.
 pub(crate) fn sources(document: &Document, library: &Library, root: &Path) -> BTreeSet<String> {
     let is_packed = |path: &Path| {
         ResourceName::of_unpacked(path).is_some_and(|name| name.unpacked_in(root) == path)
     };
     reading_inputs(document, library)
         .into_iter()
-        .flat_map(|(_, _, value)| value.as_fs_paths().into_iter().flatten())
+        .map(|(_, _, value)| value)
+        .chain(editable_interfaces(document).flat_map(|(_, interface)| reading_defaults(interface)))
+        .flat_map(|value| value.as_fs_paths().into_iter().flatten())
         .filter(|path| !is_packed(Path::new(path)))
         .cloned()
         .collect()
@@ -98,37 +106,66 @@ pub(crate) fn copy_all(
     Ok(copies)
 }
 
-/// The inputs of `document`, as it stands now, whose constants name a file `copies` holds, each
-/// with the constant that names the copy.
-pub(crate) fn repointed(
-    document: &Document,
-    library: &Library,
-    copies: &Copies,
-) -> Vec<PackedInput> {
-    let mut packed = Vec::new();
+/// Each place of `document`, as it stands now, that names a file `copies` holds, with what names
+/// the copy: the inputs, then one interface a compound.
+pub(crate) fn repointed(document: &Document, library: &Library, copies: &Copies) -> Vec<Repointed> {
+    let mut repointed = Vec::new();
     for (graph, port, value) in reading_inputs(document, library) {
-        let mut moved = value.clone();
-        let paths: &mut [String] = match &mut moved {
-            ConstValue::FsPath(path) => slice::from_mut(path),
-            ConstValue::FsPaths(paths) => paths,
-            _ => continue,
-        };
+        let mut value = value.clone();
+        if copies.repoint(&mut value) {
+            repointed.push(Repointed::Input { graph, port, value });
+        }
+    }
+    for (compound, interface) in editable_interfaces(document) {
+        if reading_defaults(interface).next().is_none() {
+            continue;
+        }
+        let mut to = interface.clone();
         let mut changed = false;
-        for path in paths {
-            if let Some(copy) = copies.0.get(path.as_str()) {
+        to.retain_defaults(|data_type, value| {
+            if PathUse::of_type(data_type) == Some(PathUse::Reads) {
+                changed |= copies.repoint(value);
+            }
+            true
+        });
+        if changed {
+            let to = Box::new(to);
+            repointed.push(Repointed::Interface { compound, to });
+        }
+    }
+    repointed
+}
+
+impl Copies {
+    /// Point each path of `value` a copy was made of at the copy; whether there was one.
+    fn repoint(&self, value: &mut ConstValue) -> bool {
+        let mut changed = false;
+        for path in value.as_fs_paths_mut().into_iter().flatten() {
+            if let Some(copy) = self.0.get(path.as_str()) {
                 path.clone_from(copy);
                 changed = true;
             }
         }
-        if changed {
-            packed.push(PackedInput {
-                graph,
-                port,
-                value: moved,
-            });
-        }
+        changed
     }
-    packed
+}
+
+/// Each interface of `document` a pack may edit: a compound's that takes edits.
+fn editable_interfaces(document: &Document) -> impl Iterator<Item = (CompoundId, &Interface)> {
+    document
+        .graphs
+        .compounds()
+        .filter(|&(id, _)| document.read_only(GraphId::Compound(id)).is_none())
+        .map(|(id, compound)| (id, &compound.decl.interface))
+}
+
+/// The defaults of `interface` on inputs that read files.
+fn reading_defaults(interface: &Interface) -> impl Iterator<Item = &ConstValue> {
+    interface
+        .inputs()
+        .iter()
+        .filter(|input| PathUse::of_type(input.data_type) == Some(PathUse::Reads))
+        .filter_map(|input| input.default_value.as_ref())
 }
 
 /// Each live constant of `document` on an input that reads files, in graph order, outside a
@@ -147,31 +184,12 @@ fn reading_inputs<'a>(
             let Binding::Const(value) = binding else {
                 continue;
             };
-            if reads_files(scope, held, port) {
+            if PathUse::of_input(scope, held, port) == Some(PathUse::Reads) {
                 reading.push((graph, port, value));
             }
         }
     }
     reading
-}
-
-/// Whether the input at `port`, which `graph` binds, reads the files its constant names.
-fn reads_files(scope: Scope<'_>, graph: &Graph, port: InputPort) -> bool {
-    let node = graph
-        .find(port.node_id)
-        .expect("a bound input's node is in the graph");
-    let input = scope
-        .decl(node)
-        .ports()
-        .input(port.port)
-        .expect("a bound input is declared");
-    matches!(
-        input.data_type,
-        DataType::File {
-            mode: FileMode::Open | FileMode::OpenMany,
-            ..
-        }
-    )
 }
 
 fn is_packable(path: &Path) -> bool {

@@ -6,9 +6,10 @@
 //!
 //! # Decisions
 //!
-//! - **What a load cannot keep is removed and reported.** A binding or subscription the library
-//!   refuses goes, and the document is dirty, so a save accepts the change. Refused: refusing the
-//!   document; resetting the port to its default, which changes the meaning with no warning.
+//! - **What a load changes is reported.** A node, a binding or a subscription the library refuses is
+//!   kept as a ghost, what of the view and the layout does not fit is reset, and the document is
+//!   dirty, so a save accepts the change. Refused: refusing the document; resetting the port to its
+//!   default, which changes the meaning with no warning.
 //! - **The report is one status line plus the log.** One warning line counts the changes the load
 //!   made and the paths this system cannot read as written, and one `tracing` warning names each;
 //!   the next success of the document family, such as a save, clears the line. Refused: a list in
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
+use crate::core::document::read_document::ReadDocument;
 use crate::core::document::touched::Touched;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
@@ -357,17 +359,18 @@ impl OpenDocument {
         self.revisions.get(&graph).copied().unwrap_or_default()
     }
 
-    /// Open the document at `path`, made consistent with `library` by [`Document::reconcile`]. A
+    /// Open the document at `path`, made consistent with `library` by [`ReadDocument::reconciled`]. A
     /// load that changed something leaves the document dirty.
     pub(crate) fn load(path: PathBuf, library: &Library) -> Result<Loaded, DocumentLoadError> {
         let document::Loaded {
-            mut document,
+            document,
             manifest,
             refused,
             stamp,
         } = document::load(&path)?;
+        let (document, reconciled) = document.reconciled(library, &manifest);
         let report = LoadReport {
-            reconciled: document.reconcile(library, &manifest),
+            reconciled,
             refused_entries: refused,
         };
         let open = Self {
@@ -381,14 +384,15 @@ impl OpenDocument {
 
     /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
     /// dirty: its file, if it has one, holds an older version.
-    pub(crate) fn restored(recovered: RecoveryFile, library: &Library) -> Loaded {
+    pub(crate) fn restored(recovered: RecoveryFile<ReadDocument>, library: &Library) -> Loaded {
         let RecoveryFile {
             on_disk,
             manifest,
-            mut document,
+            document,
         } = recovered;
+        let (document, reconciled) = document.reconciled(library, &manifest);
         let report = LoadReport {
-            reconciled: document.reconcile(library, &manifest),
+            reconciled,
             refused_entries: Vec::new(),
         };
         let open = Self {
@@ -516,16 +520,17 @@ pub(crate) struct OnDisk {
     pub(crate) stamp: Option<FileStamp>,
 }
 
-/// What a recovery copy holds of an open document.
+/// What a recovery copy holds of an open document, which is a [`Document`] to write and a
+/// [`ReadDocument`] read back.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RecoveryFile {
+pub(crate) struct RecoveryFile<D> {
     /// So the first save after a restore still asks before it writes over another version; `None`
     /// too for a path that is not Unicode, which the text cannot hold.
     pub(crate) on_disk: Option<OnDisk>,
     pub(crate) manifest: Manifest,
     /// Its paths absolute, as memory holds them.
-    pub(crate) document: Document,
+    pub(crate) document: D,
 }
 
 /// What a save does with a file that changed since this document last read or wrote it.

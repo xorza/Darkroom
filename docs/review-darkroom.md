@@ -68,35 +68,6 @@ pub(crate) fn activate(&mut self, graph: GraphId);              // nothing where
 fn settle_active(&mut self);                                    // else a visible graph tab's, else Main
 pub(crate) fn viewed(&self, program_id: ProgramId) -> bool;     // a viewer shows it, its tab the group's visible one
 pub(crate) fn has_live_preview(&self) -> bool;                  // any enabled preview node in the set
-pub(crate) fn for_each_path(&self, visit: impl FnMut(PathHolder, &str));
-pub(crate) fn map_paths(&mut self, map: impl FnMut(&str) -> Option<String>);
-
-// path_holder.rs
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathHolder {
-    Input(NodeAddr),
-    InterfaceDefault { compound: CompoundId, port: PortId },
-}
-
-// path_use.rs
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathUse { Reads, Writes, Folder }
-pub(crate) fn of_type(data_type: DataType) -> Option<PathUse>;
-pub(crate) fn of_input(scope: Scope<'_>, graph: &Graph, port: InputPort) -> Option<PathUse>;
-
-// reconciled.rs
-DocumentRepair::LayoutReset { error: DockError<TabRef> }        // so it loses Eq
-
-// read_document.rs, in place of layout_file.rs's `deserialize`; `Document` loses its `Deserialize`
-/// A document as a file gave it, before `reconcile`.
-#[derive(Debug, Deserialize)]
-#[serde(from = "SavedDocument")]
-pub(crate) struct ReadDocument { pub(crate) document: Document, refused_layout: Option<DockError<TabRef>> }
-/// `Document`'s fields, `layout` as the `DockLayout<TabRef>` the file holds.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SavedDocument { layout: DockLayout<TabRef>, .. }
-pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled;   // then `document` is taken
 
 // sync_state.rs
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,10 +87,6 @@ pub(crate) fn of_ghosts(ghosts: &GhostWiring) -> impl Iterator<Item = WireKey> +
 
 - `Document`: the edited value. `active` names a graph with an open tab; `apply_view`,
   `prune_views` and `reconcile` end in `settle_active`, and `validate` checks it.
-- `PathHolder`: who holds a path. The two walks visit constants, ghost constants and interface
-  defaults, and no other code walks paths.
-- `PathUse`: the one answer to what an input does with its path. It resolves through the scope, so a
-  func, an instance and a boundary node answer alike.
 - `DefinitionDigest`: a share stands on its own, and asks nothing of the shares of the compounds it
   places. `own` always holds the definition's own id; `of(graphs, id)` is the only constructor.
 
@@ -193,18 +160,12 @@ pub(crate) enum JobResult {
 pub(crate) fn cancel_pack(&self) -> bool;                       // whether one ran; `cancel(kind)` from batch 14
 pub(crate) fn start_open(&mut self, path: PathBuf, decoded: Decoded);
 
-// io/document/mod.rs: `Loaded` and `FileOwned` hold a `ReadDocument`, as `RecoveryFile` does; batch 14
+// io/document/mod.rs, batch 14
 pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError>;
 pub(crate) struct Decoded { file: FileOwned, archive: Option<ZipArchive<File>>, stamp: Option<FileStamp> }
 pub(crate) fn needs_unpack(&self, path: &Path) -> bool;         // a bundled file it names is not in the folder
 pub(crate) fn into_loaded(self, path: &Path, progress: &JobProgress) -> Result<Loaded, DocumentLoadError>;
 
-// io/document/resources/
-RefusedEntry::NoSpace { path: PathBuf, size: u64, free: u64 }
-pub(crate) enum Repointed {                                     // pack: one `Interface` a compound
-    Input { graph: GraphId, port: InputPort, value: ConstValue },
-    Interface { compound: CompoundId, to: Interface },
-}
 // io/preferences/
 pub(crate) fn merged(on_disk: &Preferences, base: &Preferences, session: &Preferences) -> Preferences;
 pub(crate) fn save(&self, base: &Preferences, session: &Preferences) -> Result<Saved, PreferencesSaveError>;
@@ -494,7 +455,6 @@ serve_window: run_driven returns → Tasks::close → ServerEnd::WindowClosed �
 
 ```
 crates/darkroom/src/core/
-├─ document/     + path_holder.rs, path_use.rs, read_document.rs
 ├─ preview_func/ from preview_sink/, the func and its ids alone
 └─ worker_outbox/ from worker_bridge/report_mailbox.rs
 crates/darkroom/src/gui/
@@ -550,11 +510,6 @@ named.
   neighbor a sweep in 18 %, the ends alone in 36 %; of parallel and fanned wires through three ties
   it crosses none. Refused: those three; the median, better by that paper on large ranks and one more
   rule for a band of a few strands. Extends "A route is stored, a strand's slot is derived".
-- **An interface input's path default is a path the document holds**, saved, packed, listed and
-  stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
-  ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was
-  not authored for others. Refused: no default on a path port, by which each instance needs its path
-  set by hand.
 - **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
   left to unpack; Kdenlive too extracts an archived project in a step of its own
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
@@ -564,11 +519,6 @@ named.
   those on screen kept: five at 24 MP, so two previews compared in one viewer flip at once. The
   worker's cache drops its values by the same rule. Refused: freeing one as its viewer turns away,
   which shows the thumbnail at each flip; keeping each until its node goes, which has no bound.
-- **A pane layout that does not load is reset and reported**, as each other inconsistency a load can
-  mend: how the panes were split must not keep a graph closed. Microsoft's Reactor docking likewise
-  never throws on a load, logs the reason and leaves the app its default layout
-  ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
-  Cost: the next save writes the default over it. Refused: failing the decode.
 - **A large image uploads in bands, a bounded number of bytes a frame**, as Bevy bounds what a frame
   sends to the GPU
   ([`RenderAssetBytesPerFrame`](https://docs.rs/bevy_render/0.18.1/bevy_render/render_asset/index.html)).
@@ -579,12 +529,6 @@ named.
   [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)).
   Refused: the sum of the directions, which cancels for two opposite wires; each turned to the
   first's way, which hangs on which is first and jumps as one passes a right angle to it.
-- **A bundled file's name is one every system takes**, checked as text and not by the running
-  system's rules: the reserved characters, device names and trailing dot or space of
-  [Naming Files](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). Refused: the
-  source's own name, which another system does not unpack. Module doc of `resource_name.rs`.
-- **An unpack is held to the free space, not to a total.** Refused: a cap, as a real project may hold
-  hundreds of GiB.
 - **Two editors merge their preferences by field, under a lock**, as `QSettings` merges an INI file
   under an advisory lock ([docs](https://doc.qt.io/qt-6/qsettings.html)). Refused: following the file
   live, which changes a running editor under a person's hands; the last writer, which drops the
@@ -618,42 +562,6 @@ Whoever addresses an item deletes it, and the batch with its last item. Each bat
 the tests green. Batches run in order; "after" names a real dependency. An item states its test where
 one is not obvious from the defect. What an item adds to palantir lands there first, with palantir's own
 gate and its `AGENTS.md` entry.
-
-## Batch 5: paths, archives and the load
-
-Files: `core/document/`, `core/edit/bring_in.rs`, `core/io/document/`, `core/io/export.rs`,
-`core/open_document/`, `app/export_dialog.rs`, `crates/scenarium/src/graph/`, `crates/common`.
-
-- [ ] **5.1** `core/document/mod.rs:752,764`, `core/io/export.rs:50,133`: a path default of an interface
-  input is saved absolute, not bundled, and leaks into an export that says "It holds no path". Both walks
-  visit the defaults, with `PathHolder`; the export lists and strips them; `ForeignPath` and
-  `DocumentValidationError::RelativePath` name the holder. Tests: a default inside the folder reads
-  relative in the file and moves with it; an export lists and strips it.
-- [ ] **5.2** `resources/pack/mod.rs`: a pack skips the defaults. `repointed` returns `Repointed`, one whole
-  interface a compound, which `land_job` raises as `SetInterface`.
-- [ ] **5.3** `export.rs:74`, `bring_in.rs:237`, `pack/mod.rs:159`: three functions decide whether an input
-  writes, and two miss an instance's. An export so offers to bundle an output, and a folder it cannot read
-  fails the whole export. `PathUse` for the three; one path used both ways counts as read.
-- [ ] **5.4** `resource_name.rs:21,80`: a capture named by its time does not unpack on Windows, one with a
-  backslash nowhere. `new` writes a portable name and `checked` holds the same rule as text. Test:
-  `M31_22:30.fits` → `M31_22_30.fits`, `a\b.fits` → `a_b.fits`, `CON.fits` → `_CON.fits`.
-- [ ] **5.5** `resources/mod.rs:60,118`: entries of 4 GiB each have no total, so a 100 MB archive can fill the
-  disk, from a library folder with no click. The sizes of what is not unpacked yet are summed against
-  `free_space` before the first write: `RefusedEntry::NoSpace`.
-- [ ] **5.6** `document_format.rs:119`: the check for several `document.ron` entries cannot see them.
-  `has_duplicate_names` → `DuplicateEntries`; a missing one is `NoDocumentEntry`.
-- [ ] **5.7** `core/document/layout_file.rs`: a layout palantir refuses closes the whole document.
-  `ReadDocument` takes the place of `Document`'s `Deserialize`, in `FileOwned` and `RecoveryFile`; a
-  refused layout is the default one there, and `ReadDocument::reconcile` reports it as
-  `DocumentRepair::LayoutReset`, which leaves the document dirty as each repair does. The report line
-  gives palantir's reason. Text that is no layout at all still fails the decode. Tests: a split ratio
-  out of bounds opens the graph on one pane with that one repair; a round trip holds each field of `Document`.
-- [ ] **5.8** `core/document/load_report.rs:210` and two test names: the load says "in a row" of nodes it
-  stacks at the origin. The text says so.
-- [ ] **5.9** `core/open_document/mod.rs:9`: the doc says a load drops refused wiring, which is kept as
-  ghosts. `core/document/mod.rs:15` says only a load makes a ghost; Replace, Update and a copy do too.
-- [ ] **5.10** `the_status_line_names_each_kind` never sets `refused_entries`; `core/document/tests.rs` cites
-  an entry of `ISSUES.md` that is gone.
 
 ## Batch 6: the active graph and the panes
 
@@ -970,3 +878,8 @@ Files: `core/io/document/{mod,file_job}.rs`, `core/io/document/resources/`, `cor
 - **4.5** `ParamError` writes its own `Display`, as `CliError` beside it does, so the crate takes no `thiserror`.
 - **5a** the round trips of `open_document` moved to `tests/round_trip.rs`, as the order reads a `tests`
   folder as test code; `clip_commands` is private to `gui/command`.
+- **5.3** an export strips a folder too, and the dialog offers no tick for one: an archive carries files,
+  and a folder picked to bundle failed the whole export.
+- **5.7** `ReadDocument::reconciled` takes the value and gives the `Document` with its report, so no one
+  reads a document before it is reconciled; `RecoveryFile` is generic over the document it writes and
+  the `ReadDocument` it reads back.

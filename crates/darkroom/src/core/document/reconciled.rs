@@ -4,11 +4,11 @@
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
-use scenarium::{
-    CompoundId, GraphId, InstancePath, NodeAddr, NodeId, ProgramId, Repair, UnknownType,
-};
+use palantir::DockError;
+use scenarium::{CompoundId, GraphId, InstancePath, NodeId, ProgramId, Repair, UnknownType};
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::path_holder::PathHolder;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
@@ -28,13 +28,17 @@ pub(crate) struct Reconciled {
 /// change, so it leaves the document clean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ForeignPath {
-    pub(crate) node: NodeAddr,
+    pub(crate) holder: PathHolder,
     pub(crate) path: String,
 }
 
 /// One change a load made.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DocumentRepair {
+    /// A pane layout palantir refuses, in place of which the document has a new one's.
+    LayoutReset {
+        error: DockError<TabRef>,
+    },
     /// A change to one graph: its wiring, a ghost node attached or a node kept as one.
     Graph {
         graph: GraphId,
@@ -109,6 +113,7 @@ impl DocumentRepair {
 impl Display for DocumentRepair {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            Self::LayoutReset { error } => write!(f, "reset the panes: {error}"),
             Self::Graph {
                 graph: GraphId::Main,
                 repair,
@@ -128,7 +133,7 @@ impl Display for DocumentRepair {
             Self::SideAdded { compound } => {
                 write!(
                     f,
-                    "placed the nodes of compound {compound:?} in a row: it had no view"
+                    "placed the nodes of compound {compound:?} at the origin: it had no view"
                 )
             }
             Self::SideDropped { compound } => {
