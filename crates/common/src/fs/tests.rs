@@ -2,6 +2,7 @@ use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::{Seek as _, SeekFrom, Write as _};
+use std::path::Path;
 use std::sync::Barrier;
 use std::thread;
 
@@ -169,4 +170,61 @@ fn a_folder_link_opens_as_its_folder_and_a_file_link_as_its_file() {
     );
     assert_eq!(fs::read(linked.join("inside.txt")).unwrap(), b"x");
     assert_eq!(fs::read(dir.join("file-link")).unwrap(), b"x");
+}
+
+/// Two durable publications over a link write the file it names, made or not yet, through a
+/// relative link; two links that name each other name no file and stay as they are.
+#[test]
+fn a_publication_writes_the_file_a_link_names() {
+    let dir = TempDir::new("common-publication-link");
+    if !FileSystem::symlinks_allowed(dir.path()) {
+        return;
+    }
+    let is_link = |path: &Path| fs::symlink_metadata(path).unwrap().is_symlink();
+    let names = |folder: &Path| {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    let real = dir.join("real");
+    fs::create_dir(&real).unwrap();
+    fs::write(real.join("state.bin"), b"old").unwrap();
+    for (link, target) in [("link.bin", "state.bin"), ("dangling.bin", "new.bin")] {
+        let link = dir.join(link);
+        symlink(Path::new("real").join(target), &link).unwrap();
+        publish_bytes(&link, b"new", PublicationMode::Durable).unwrap();
+        assert!(is_link(&link), "{target}");
+        assert_eq!(fs::read(real.join(target)).unwrap(), b"new", "{target}");
+    }
+    assert_eq!(names(&real), ["new.bin", "state.bin"]);
+
+    let (a, b) = (dir.join("a.bin"), dir.join("b.bin"));
+    symlink("b.bin", &a).unwrap();
+    symlink("a.bin", &b).unwrap();
+    let error = publish_bytes(&a, b"new", PublicationMode::Durable).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(is_link(&a));
+    assert!(is_link(&b));
+    assert_eq!(
+        names(dir.path()),
+        ["a.bin", "b.bin", "dangling.bin", "link.bin", "real"]
+    );
+}
+
+/// The longest names a system takes, 255 one-byte letters and 85 three-byte ones, leave no room
+/// for the temporary's suffix and publish all the same.
+#[test]
+fn a_name_as_long_as_a_system_takes_publishes() {
+    let dir = TempDir::new("common-publication-long");
+    for name in ["n".repeat(255), "\u{6c49}".repeat(85)] {
+        assert_eq!(name.len(), 255);
+        let path = dir.join(&name);
+        publish_bytes(&path, name.as_bytes(), PublicationMode::Cache).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), name.as_bytes());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "{name}");
+    }
 }

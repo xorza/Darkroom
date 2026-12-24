@@ -3,8 +3,10 @@
 //! publication, and the identity a cache keyed on a file compares.
 
 pub(crate) mod file_identity;
+pub(crate) mod folder_watch;
 pub(crate) mod temp_dir;
 
+use std::ffi::OsString;
 use std::fs::{self, DirEntry, File, Metadata, OpenOptions, Permissions, ReadDir};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +14,14 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::platform;
+
+/// The longest file name every system takes: 255 bytes on Linux and macOS, 255 UTF-16 units on
+/// Windows, which 255 UTF-8 bytes never pass.
+const NAME_BYTES_MAX: usize = 255;
+
+/// The links a path is followed through, as many as Linux follows
+/// ([path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html)).
+const LINKS_MAX: usize = 40;
 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     fs::read(path)
@@ -108,12 +118,6 @@ pub fn symlink_dir(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Re
     platform::symlink_dir(original.as_ref(), link.as_ref())
 }
 
-/// A watcher that hands `handler` each change under the paths it is told to watch, as
-/// `notify::recommended_watcher`.
-pub fn watcher(handler: impl notify::EventHandler) -> notify::Result<notify::RecommendedWatcher> {
-    notify::recommended_watcher(handler)
-}
-
 /// For reading, as `File::open`.
 pub fn open(path: impl AsRef<Path>) -> io::Result<File> {
     File::open(path)
@@ -170,7 +174,7 @@ impl Publication {
         file.flush()?;
         prepare_destination(&file, &self.destination)?;
         if self.mode == PublicationMode::Durable {
-            file.sync_all()?;
+            platform::sync(&file)?;
         }
         Ok(())
     }
@@ -186,6 +190,10 @@ impl Drop for Publication {
 
 /// A file that atomically replaces its destination only when [`commit`](Self::commit) succeeds.
 /// Dropping it removes the temporary and keeps the destination, so readers see a complete file.
+/// A destination that is a link stays one, and the file it names is replaced, as Qt's `QSaveFile`
+/// resolves the chain ([source](https://github.com/qt/qtbase/blob/dev/src/corelib/io/qsavefile.cpp)).
+/// Refused: replacing the link, which parts the two files with no word; `canonicalize`, which
+/// fails on a link to a file not made yet.
 #[derive(Debug)]
 pub struct AtomicFile {
     // The handle must close before `Publication` removes the path on Windows.
@@ -197,9 +205,9 @@ impl AtomicFile {
     /// A new temporary beside `destination`, for reading and writing; a name another writer holds
     /// is skipped.
     pub fn new(destination: impl AsRef<Path>, mode: PublicationMode) -> io::Result<Self> {
-        let destination = destination.as_ref();
+        let destination = link_target(destination.as_ref())?;
         loop {
-            let temporary = temporary_path(destination)?;
+            let temporary = temporary_path(&destination)?;
             match OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -210,7 +218,7 @@ impl AtomicFile {
                     return Ok(Self {
                         file,
                         publication: Publication {
-                            destination: destination.to_path_buf(),
+                            destination,
                             temporary,
                             mode,
                         },
@@ -253,6 +261,30 @@ pub fn temporary_destination(name: &str) -> Option<&str> {
     (is_number(sequence) && is_number(process) && !destination.is_empty()).then_some(destination)
 }
 
+/// The file `path` names: itself, or what a chain of links ends at, which need not exist.
+fn link_target(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=LINKS_MAX {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_symlink() => {
+                let target = fs::read_link(&path)?;
+                // An absolute target takes the whole path's place.
+                path = path
+                    .parent()
+                    .map_or_else(|| target.clone(), |folder| folder.join(&target));
+            }
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "too many links",
+    ))
+}
+
+/// A name past [`NAME_BYTES_MAX`] with the suffix is cut to fit; the counter keeps two apart.
 fn temporary_path(destination: &Path) -> io::Result<PathBuf> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -260,8 +292,14 @@ fn temporary_path(destination: &Path) -> io::Result<PathBuf> {
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let mut temp_name = file_name.to_os_string();
-    temp_name.push(format!(".{}.{sequence}.tmp", process::id()));
+    let suffix = format!(".{}.{sequence}.tmp", process::id());
+    let mut temp_name = if file_name.len() + suffix.len() <= NAME_BYTES_MAX {
+        file_name.to_os_string()
+    } else {
+        let name = file_name.to_string_lossy();
+        OsString::from(&name[..name.floor_char_boundary(NAME_BYTES_MAX - suffix.len())])
+    };
+    temp_name.push(suffix);
     Ok(destination.with_file_name(temp_name))
 }
 

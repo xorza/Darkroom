@@ -59,6 +59,7 @@ pub use cancel_token::CancelToken;
 pub use error_chain::ErrorChain;
 pub use float_ext::FloatExt;
 pub use fs::file_identity::{FileId, FileIdentity};
+pub use fs::folder_watch::{FolderWatch, FolderWatchError, WatchDepth};
 pub use fs::temp_dir::TempDir;
 pub use glam;
 pub use id::Id;

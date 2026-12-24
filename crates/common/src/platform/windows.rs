@@ -4,9 +4,10 @@
 use std::ffi::c_void;
 use std::fs::{File, Metadata, OpenOptions};
 use std::mem::offset_of;
+use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::{env, io};
 
 use memmap2::Mmap;
@@ -100,16 +101,39 @@ pub(super) const fn advise_sequential(_map: &Mmap) {}
 pub(super) fn free_space(path: &Path) -> Option<u64> {
     let mut available = 0;
     // SAFETY: the path is a live wide string, and `available` is a local the call writes.
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(path), Some(&raw mut available), None, None) }
+    unsafe { GetDiskFreeSpaceExW(&verbatim(path).ok()?, Some(&raw mut available), None, None) }
         .ok()?;
     Some(available)
 }
 
-/// The host's available memory, or less where the process's job object caps what a process or
-/// the whole job may commit, less what is committed against the cap now. A cap alone would
-/// overstate what a process that already holds memory can allocate.
+/// `path` as the Win32 calls take it past 260 units: absolute, with the `\\?\` prefix that
+/// `std::fs` gives its own calls ([maximum path
+/// length](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)).
+/// Refused: a `longPathAware` manifest, which also needs a registry value of the machine.
+fn verbatim(path: &Path) -> io::Result<HSTRING> {
+    let path = std::path::absolute(path)?;
+    let (prefix, skipped) = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // Its own leading `\\` gives way to the prefix.
+            Prefix::UNC(..) => (r"\\?\UNC\", 2),
+            _ => ("", 0),
+        },
+        _ => ("", 0),
+    };
+    let wide: Vec<u16> = prefix
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide().skip(skipped))
+        .collect();
+    Ok(HSTRING::from_wide(&wide))
+}
+
+/// The host's free memory, or what the commit limit still allows when that is less, or less where
+/// the process's job object caps what a process or the whole job may commit, less what is
+/// committed against the cap now. A cap alone would overstate what a process that already holds
+/// memory can allocate.
 pub(super) fn available_memory() -> u64 {
-    let mut available = host_memory().ullAvailPhys;
+    let mut available = allocatable(&host_memory());
     let Some(limits) = job_limits() else {
         return available;
     };
@@ -128,6 +152,13 @@ pub(super) fn available_memory() -> u64 {
         available = available.min((limits.JobMemoryLimit as u64).saturating_sub(committed));
     }
     available
+}
+
+/// The page file's figure is "the maximum amount of memory the current process can commit"
+/// ([`MEMORYSTATUSEX`](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex)),
+/// past which an allocation fails however much RAM is free.
+fn allocatable(host: &MEMORYSTATUSEX) -> u64 {
+    host.ullAvailPhys.min(host.ullAvailPageFile)
 }
 
 /// The host's physical memory, or less where the process's job object caps what a process or the
@@ -263,13 +294,14 @@ pub(super) fn symlink_dir(original: &Path, link: &Path) -> io::Result<()> {
 /// with POSIX semantics, which replaces a file that still has handles open. `std::fs::rename`
 /// takes the two in this order: every file system takes `MoveFileExW`, only some the second.
 pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) -> io::Result<()> {
-    let destination = HSTRING::from(destination);
+    let destination = verbatim(destination)?;
+    let source_name = verbatim(source)?;
     let mut flags = MOVEFILE_REPLACE_EXISTING;
     if mode == PublicationMode::Durable {
         flags |= MOVEFILE_WRITE_THROUGH;
     }
     // SAFETY: both paths are live wide strings.
-    let Err(error) = (unsafe { MoveFileExW(&HSTRING::from(source), &destination, flags) }) else {
+    let Err(error) = (unsafe { MoveFileExW(&source_name, &destination, flags) }) else {
         return Ok(());
     };
     if WIN32_ERROR::from_error(&error) != Some(ERROR_ACCESS_DENIED) {
@@ -313,6 +345,10 @@ fn rename_posix(source: &Path, destination: &HSTRING, mode: PublicationMode) -> 
         )
     }
     .map_err(io_error)
+}
+
+pub(super) fn sync(file: &File) -> io::Result<()> {
+    file.sync_all()
 }
 
 /// Nothing: a durable rename goes through a write-through handle, which returns once on disk.
@@ -499,5 +535,63 @@ pub(crate) mod internals {
     #[cfg(test)]
     pub(crate) const fn set_uncommon_permissions(_path: &Path) -> Option<Permissions> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use windows::Win32::System::SystemInformation::MEMORYSTATUSEX;
+
+    use crate::fs::{PublicationMode, publish_bytes};
+    use crate::platform::windows::{allocatable, verbatim};
+    use crate::{FileSystem, TempDir};
+
+    #[test]
+    fn a_path_takes_the_prefix_of_its_kind() {
+        for (path, expected) in [
+            (r"C:\a\b", r"\\?\C:\a\b"),
+            ("C:/a/b", r"\\?\C:\a\b"),
+            (r"\\srv\share\f", r"\\?\UNC\srv\share\f"),
+            (r"\\?\C:\a", r"\\?\C:\a"),
+        ] {
+            let wide = verbatim(Path::new(path)).unwrap();
+            assert_eq!(wide.to_string_lossy(), expected, "{path}");
+        }
+    }
+
+    /// Four folders of 80 letters put the file past 320 units, whatever the temporary folder.
+    #[test]
+    fn a_long_path_publishes_and_states_its_free_space() {
+        let dir = TempDir::new("common-long-path");
+        let mut folder = dir.path().to_path_buf();
+        for _ in 0..4 {
+            folder.push("d".repeat(80));
+        }
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("state.bin");
+        for (mode, bytes) in [
+            (PublicationMode::Durable, b"durable" as &[u8]),
+            (PublicationMode::Cache, b"cache"),
+        ] {
+            publish_bytes(&path, bytes, mode).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+        assert!(FileSystem::free_space(&folder).is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    fn free_memory_past_the_commit_limit_is_not_allocatable() {
+        const GIB: u64 = 1 << 30;
+        for (free, commit) in [(18, 6), (6, 18)] {
+            let host = MEMORYSTATUSEX {
+                ullAvailPhys: free * GIB,
+                ullAvailPageFile: commit * GIB,
+                ..Default::default()
+            };
+            assert_eq!(allocatable(&host), 6 * GIB);
+        }
     }
 }

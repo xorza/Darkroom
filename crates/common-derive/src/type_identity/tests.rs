@@ -1,6 +1,6 @@
 use syn::{DeriveInput, parse_quote};
 
-use crate::type_identity::{Derive, TypeIdentity, type_label};
+use crate::type_identity::{Derive, TypeIdentity};
 
 /// Each malformed type-level `#[config]` is refused with its rule's message, naming the derive
 /// that read it; a well-formed one yields its id and name.
@@ -75,22 +75,4 @@ fn type_identity_refuses_each_malformed_attribute() {
         "Blend Mode",
         "the type's name in words"
     );
-}
-
-/// A type name splits into words at each capital that starts one: after a lower-case letter or a
-/// digit, and at the last capital of a run before a lower-case letter, so an acronym stays whole.
-#[test]
-fn type_label_splits_a_type_name_into_words() {
-    for (ident, label) in [
-        ("Mode", "Mode"),
-        ("BlendMode", "Blend Mode"),
-        ("CombineMethodChoice", "Combine Method Choice"),
-        ("HTTPServer", "HTTP Server"),
-        ("ServeHTTP", "Serve HTTP"),
-        ("Rgb2Hsv", "Rgb2 Hsv"),
-        ("Hdr", "Hdr"),
-        ("A", "A"),
-    ] {
-        assert_eq!(type_label(ident), label, "{ident}");
-    }
 }

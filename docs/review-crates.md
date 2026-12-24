@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 17 batches, 251 items
+- [Part 2: Plan](#part-2-plan): 16 batches, 240 items
 
 # Part 1: Proposal
 
@@ -1998,103 +1998,6 @@ it. Whoever addresses an item deletes it.
 - **A decision an item makes goes to the `AGENTS.md` of its crate in the same commit**, and the
   sample document is written anew once, with DED6, SCG-3 and XDU-6.
 - **A line number is where the code stood at `8769c877c`**; a batch before may have moved it.
-
-## Batch 5: Writing and watching files
-
-Files: `common`: `env.rs`, `fs`, `lib.rs`, `platform`; `common-derive`: `lib.rs`, `type_identity`; `darkroom`: `core/shared_library`; `lens`: `fs_watch`.
-
-- [ ] **COM2, DCO8: Publishing to a symbolic link replaces the link with a plain file and leaves the file it names as it was.** *bug, data loss*
-  - **Where:** crates/common/src/fs/mod.rs:199-223 (`AtomicFile::new`)
-  - **Defect:** `rename(2)` and `MoveFileExW` replace the link; `prepare_destination` (289) uses `fs::metadata`, so it follows it: the two halves disagree. No caller resolves first (every `publish`, `publish_bytes` and `AtomicFile::new` caller listed; none calls `canonicalize`). `QSaveFile` resolves the chain, up to 128, and writes a dangling link's target (https://github.com/qt/qtbase/blob/dev/src/corelib/io/qsavefile.cpp).
-  - **Who meets it:** any person whose project or preferences file is a link (a dotfiles folder, a link to a shared copy): the first save forks it with no message
-  - **Target:** the `read_link` loop of COM2. Refused: DCO8's `fs::canonicalize`, which fails on a dangling link, and on Windows answers a `\\?\` path and fails on some RAM-disk and network drivers.
-    (Declared in the proposal.)
-    Loop: `fs::symlink_metadata(path)`; NotFound or not a symlink -> return `path`; else `target = fs::read_link(path)`, a relative one joined to the link's parent. After `LINKS_MAX` hops: `io::Error::new(InvalidInput, "too many links")`. Any other error is returned. `AtomicFile::new` starts with `let destination = link_target(destination.as_ref())?;`, so the temporary, the permissions, the rename and the synced folder are the target's.
-    Test (behind `FileSystem::symlinks_allowed`): `real/state.bin` = `old`, `link.bin` -> `real/state.bin` (relative); `publish_bytes(link, b"new", Durable)`: `link.bin` is still a symlink, `real/state.bin` reads `new`, no temporary in either folder. A dangling link: the target is created with the bytes. Two links that name each other: Err(InvalidInput), both links still there.
-
-- [ ] **COM1: On a macOS share that refuses `F_FULLFSYNC` every durable save fails, and a folder that cannot be synced reports a failed save after the file is in place.** *bug, data loss*
-  - **Where:** crates/common/src/fs/mod.rs:173; crates/common/src/platform/unix.rs:70-72; crates/common/src/platform/{mod,linux/mod,macos,windows}.rs (new `sync`)
-  - **Defect:** std 1.100.1 `sys/fs/unix.rs:1266-1273` is `fcntl(F_FULLFSYNC)` alone on Apple, no fallback. Go falls back to `fsync` on ENOTSUP, naming SMB mounts (https://github.com/golang/go/blob/master/src/internal/poll/fd_fsync_darwin.go). PostgreSQL ignores EACCES on the open and EBADF/EINVAL on a directory's fsync (`fsync_fname`, https://github.com/postgres/postgres/blob/master/src/common/file_utils.c). `commit` calls `sync_parent(parent)?` after `replace` succeeded. Measured: a WebDAV mount refuses `F_FULLFSYNC` with ENOTTY, for a file and for a folder, and takes plain `fsync` for both. SMB was not measured.
-  - **Who meets it:** any person on a Mac who saves a project, a stack or an image to such a share (SMB is the reported case); a stack of hours fails at its last step
-  - **Target:** one `sync` per OS behind `platform`, used by the file and by its folder.
-    (Declared in the proposal.)
-    `Publication::seal` calls `platform::sync(&file)?`. `sync_parent`'s doc: the file is in place already and the system offers no more. An EIO stays an error in both.
-    Tests: macos.rs table: ENOTSUP, ENOTTY, EINVAL -> true; EIO, ENOSPC, EACCES -> false. fs/tests.rs (Unix, not as root, as `Unreadable` skips): parent of mode 0o300, `publish_bytes(path, b"new", Durable)` is Ok, and after the mode is restored the file reads `new` with no temporary beside it.
-
-- [ ] **COM7: The temporary's suffix pushes a legal file name past the 255-byte limit.** *bug, wrong behavior*
-  - **Where:** crates/common/src/fs/mod.rs:256-266
-  - **Defect:** `.{pid}.{sequence}.tmp` is 12 to 20 bytes. `temporary_destination` is read only for the disk store's and decode cache's short names, so a cut name loses nothing.
-  - **Who meets it:** a person who saves under a name of about 242 to 255 bytes, some 80 CJK characters: the system takes the name and the save fails
-  - **Target:** one rule for every OS, no Windows branch: 255 UTF-8 bytes are never more than 255 UTF-16 units. In `temporary_path`: `let suffix = format!(...)`; when `file_name.len() + suffix.len() <= NAME_BYTES_MAX` (255) push as today; else `let stem = file_name.to_string_lossy(); let cut = stem.floor_char_boundary(NAME_BYTES_MAX - suffix.len());` and the name is `stem[..cut]` + suffix. The lossy form is safe as the name is only a temporary. Uniqueness stays with the counter and `create_new`.
-    Test: a 255-byte ASCII name, and one of 85 three-byte characters, each publish, read back, and leave no temporary.
-  - **Needs:** COM2 (the name is the link target's)
-
-- [ ] **COM4: On Windows a publication whose temporary passes 260 units is written and then cannot be renamed.** *bug, wrong behavior*
-  - **Where:** crates/common/src/platform/windows.rs:103, 265-279, 284-316
-  - **Defect:** std's `maybe_verbatim` (`sys/path/windows.rs:81-150`) prefixes `\\?\` from 248 units on and its own `rename` uses it, so create succeeds; `replace` hands `HSTRING::from(path)` bare. The error is not ACCESS_DENIED, so no fallback runs. No manifest sets `longPathAware`.
-  - **Who meets it:** a person on Windows with a project or cache path of about 247 units or more, which opens but never saves
-  - **Target:** `fn verbatim(path: &Path) -> io::Result<HSTRING>` in windows.rs: `std::path::absolute(path)?`, then by its first `Component::Prefix`: `Disk` -> `\\?\` + path; `UNC` -> `\\?\UNC\` + path without its leading `\\`; every other prefix (verbatim, device) kept. `replace` (both paths), `rename_posix`'s destination and `free_space` take it. Refused: `longPathAware`, which also needs a registry value; `std::fs::rename`, which has no write-through.
-    Tests (Windows): `C:\a\b` -> `\\?\C:\a\b`; `C:/a/b` -> `\\?\C:\a\b`; `\\srv\share\f` -> `\\?\UNC\srv\share\f`; `\\?\C:\a` unchanged. A publication, Durable then Cache, into nested folders whose path passes 300 units, read back, and `free_space` of that folder is Some.
-
-- [ ] **DCO2, XOW-2, DAS3, LEN3, LEN4, DCO17: No one owns what "this folder changed" means: the library scan hears its own reads and never stops on Linux, and each watcher dies with its folder.** *bug, wrong behavior*
-  - **Where:** crates/common/src/fs/mod.rs:111-115; new crates/common/src/fs/folder_watch.rs and crates/common/src/lib.rs; crates/darkroom/src/core/shared_library/scanner.rs; crates/lens/src/fs_watch/{mod,tests}.rs; crates/{darkroom,lens}/Cargo.toml (`notify` goes); clippy.toml:215, 236 (reason: `common::FolderWatch`)
-  - **Defect:** The loop: notify 9.0.1 config.rs:268-274 defaults to `CORE | ACCESS_OPEN | ACCESS_CLOSE`; inotify.rs:80-81 asks for `OPEN` and reports it as `Access(Open)`; the scanner sets `changed` on every Ok. Windows subscribes to no access time and FSEvents reports no opens, so only Linux loops. Measured there: 3,533 scans in a minute over a folder nobody touched, one a frame.
-    Lost events: all three back ends send `Other` + `Flag::Rescan` for lost events; `is_content_change(Other)` is false. notify's own mask lets `Other` through (`EventKindMask::matches`), so a mask alone, with no predicate, fixes both.
-    A folder deleted and made again: inotify.rs:618-631, 802-840 and windows.rs `handle_event` drop the watch with the folder. A `FileId` alone does not tell the two folders apart: ext4 can hand a new folder the freed inode, so the creation time joins it. Rebuilding the state also replaces `signal`, while a manual run keeps the event loop (`EventLoopTransition::Preserve`), so the parked event future would wait on the old signal for good. And a subscriber that does not read the node's output never re-runs the node (schedule/mod.rs:312-330 seeds subscribers, not the emitter), so a check in the node's lambda alone does not heal it. The scanner has the same dead watch.
-  - **Who meets it:** any person on Linux with a library folder set (endless scans, a thread, a read of every file and a frame each); any person whose watched folder is deleted and made again, unmounted or replugged (nothing fires until the path is edited or the app restarts); on Windows a bulk copy that overflows the buffer at its end
-  - **Target:** one type in `common` owns the watch and its contract; both callers keep only their reaction.
-    (Declared in the proposal.)
-    Rules:
-    1. The OS watcher is built with `Config::default().with_event_kinds(CONTENT)`. The handler calls `on_change` for every `Ok` event, so a rescan counts. An `Err` is logged with the folder; one that names no path or the folder itself also sets `broken`.
-    2. A thread `folder-watch` holds the `Keeper` and every `CHECK_EVERY` (`recv_timeout`; disconnected ends it) reads `FolderId`. When it differs from the armed one, or `broken` is set, it drops the watcher and arms a new one if the folder is there. It calls `on_change` when a watch was lost or gained, after arming, so nothing between is missed. A refused arming is logged once (`refused`) and tried again.
-    3. `new` reads the id before it arms, so a folder swapped in between is caught at the next check. Drop does not join: a dead share may hold the check.
-    Why a check on a clock, one `stat` in 5 s off every frame: no back end reports a renamed parent or a mount over the path on Linux, or a renamed folder on Windows, and inotify and `ReadDirectoryChangesW` end with the folder. VS Code polls a missing path at the same rate, 5007 ms (https://github.com/microsoft/vscode/blob/main/src/vs/platform/files/node/watcher/baseWatcher.ts). Refused: a watch of the parent folder, which misses a mount; a check only when a run comes, which heals nothing unattended.
-    `LibraryScanner`: state per folder is one `Option`, and all I/O leaves the frame thread.
-    `follow` only sets the state (`changed` true). `poll` starts a scan as today, moving `watch` into the scan thread, which makes it first when there is none (a failure is logged, and the folder is then read at start alone), scans, and posts both back. The header's decision reads: watched through `common::FolderWatch`; still refused, a poll of the files' times.
-    Watch Directory: `WatchState { watch: FolderWatch, debounce: Duration, signal: Arc<Notify> }`. Every run with a path goes through `task::run_blocking` and stats the folder: `Inspect` or `NotDir` as a first run. With the same path and depth the state stays, failed stat or not, so the parked event hears the folder come back; with another, it is cleared and replaced. An empty path clears it. `is_content_change` and `WatchError::{Create, Register}` go for `FolderWatchError`.
-    Tests:
-    - common: `CONTENT.matches`: Create(File), Remove(File), Modify(Data(Content)), Modify(Name(Both)), Modify(Any), Other true; Modify(Metadata(AccessTime)), Access(Open(Any)), Access(Close(Write)) false.
-    - common, raw events through the private watcher builder: a folder with one file; watch, list the folder, read the file, then create `sentinel`; collect until an event names `sentinel`: none is `Access`. inotify keeps order, so this fails on Linux today with no sleep.
-    - common, through a private constructor that takes the interval (10 ms): delete the folder -> a call; make it again -> a call; then a file made in it -> a call. A folder missing at `new` -> Ok, and a call once it is made. Each wait bounded at 10 s on a channel.
-    - scanner/tests.rs, `Wake` sending on a channel: `follow` moves generation 0 -> 1, the first landing -> 2; a file renamed into the folder is listed; `follow(None)` right after `follow(folder)` leaves an empty library at generation 2, and `poll` lands nothing after; a folder missing at `follow` lands with 1 failure.
-    - lens: delete the folder, call -> `Inspect`, the state still there with the same `signal`; the existing replace, clear and retune tests stay on the new fields.
-
-- [ ] **XOW-8: A folder written more often than the debounce never fires Watch Directory, and nothing says so.** *docs, wrong behavior*
-  - **Where:** crates/lens/src/fs_watch/mod.rs (the "Debounce (ms)" input's description)
-  - **Defect:** this is what a trailing quiet window means, and the input is described as one. A cap on the wait would harm the common case: a copy of frames that takes 40 s would fire at 10 s, 20 s and 30 s on half-written files, where it now fires once, when the copy ends. webpack's watchpack resets its timer on each change with no cap (https://github.com/webpack/watchpack/blob/main/lib/index.js), and lodash's `maxWait` is off unless asked for. The person has the way out: a smaller value, or 0.
-  - **Who meets it:** a person who watches a folder with a file written at least once a second, at the default 1000 ms
-  - **Target:** no cap. The description reads: "Quiet window after a change before firing, collapsing a burst into one event. A folder written more often than this never falls quiet and never fires: lower it there. 0 disables debouncing."
-
-- [ ] **COM5: A program opened for a link inherits stdin, stdout and stderr, and under `--mcp` stdout is the protocol.** *bug, wrong behavior*
-  - **Where:** crates/common/src/platform/unix.rs:27
-  - **Defect:** `Command::spawn` inherits all three. The MCP connection is `io::stdin()`/`io::stdout()` (darkroom-app/src/mcp/connection.rs:41-46). Windows goes through `ShellExecuteW`, which hands no handles, so only Unix does it.
-  - **Who meets it:** an agent or person who opens a link in an editor served over MCP on Linux or macOS; whether a line lands in the protocol depends on the opener or browser
-  - **Target:** `Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()`. Doc: "its streams are null, as this process's stdout may be a protocol".
-    Test in unix.rs: the test runs itself in a child through `process::output(current_exe, ["--exact", name, "--nocapture"], [(var, "1")])`; the child calls `failure_of("sh", &["-c", "echo leaked; echo leaked >&2"])` == None; the parent asserts the child succeeded and neither its stdout nor its stderr holds `leaked`. (A null-stdin assertion proves nothing here: `Command::output` already gives the child a null stdin.)
-
-- [ ] **COM3: On Windows the memory a run is planned on ignores the commit limit.** *bug, crash*
-  - **Where:** crates/common/src/platform/windows.rs:111-131
-  - **Defect:** `ullAvailPageFile` is "the maximum amount of memory the current process can commit" (https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex). Readers: scenarium executor/mod.rs:116, lumos ingest_run.rs:32, darkroom runtime_host/mod.rs:92. The page says a system-managed page file can grow later, so the figure can be low, never too high; low is the safe side.
-  - **Who meets it:** a person on Windows with a small or no page file and other programs that committed much more than they touched: the allocation past the limit aborts the editor
-  - **Target:** `fn allocatable(host: &MEMORYSTATUSEX) -> u64 { host.ullAvailPhys.min(host.ullAvailPageFile) }`, and `let mut available = allocatable(&host_memory());`. Doc of `available_memory`: "The host's free memory, or what the commit limit still allows when that is less, or less where the job object caps it". Test in windows.rs: phys 18 GiB, page file 6 GiB -> 6 GiB; 6 and 18 -> 6 GiB.
-
-- [ ] **COM6: MacOS does have a tmpfs, and a scratch folder on one is taken for a disk.** *bug, cost*
-  - **Where:** crates/common/src/platform/macos.rs:136-139; crates/common/src/platform/mod.rs:204-215 (doc and `expect`)
-  - **Defect:** `/sbin/mount_tmpfs` is part of the system. The code's stated reason, "macOS has no tmpfs", is false, and the doc in mod.rs repeats it.
-  - **Who meets it:** rare: a person who mounted a tmpfs as root and put the cache or scratch folder on it; the run then fills RAM where Linux refuses
-  - **Target:** `memory_backed(path)`: `libc::statfs` on the path as a `CString` (None when it fails), then `fn memory_backed_type(name: &CStr) -> Option<String>`, `Some("tmpfs")` for `tmpfs`, else None. Docs: "`None` on a disk, on a RAM disk made as a disk image, and on Windows, which lists none". The `missing_const_for_fn` expectation becomes `cfg_attr(windows, ...)`. Test: `tmpfs` -> Some("tmpfs"), `apfs` and `smbfs` -> None.
-
-- [ ] **COM11: `common::env::current_exe` has no caller.** *dead*
-  - **Where:** crates/common/src/env.rs:15-17 (and its `io` and unused imports)
-  - **Defect:** `rg current_exe` over crates without LibRaw: the definition and internals/alone.rs:27, which calls std's.
-  - **Who meets it:** nobody
-  - **Target:** delete the fn and `use std::io`. The ban at clippy.toml:221 stays.
-
-- [ ] **COM10: Common-derive splits an identifier into words by two rules written twice.** *dup*
-  - **Where:** crates/common-derive/src/lib.rs:182-197; crates/common-derive/src/type_identity/mod.rs:84-101
-  - **Defect:** the rules differ only after `_` and on non-ASCII. `json_schema.rs:94` is serde's own rule and stays apart.
-  - **Who meets it:** library authors only; the two rules agree on every ASCII PascalCase name, so no output is wrong today
-  - **Target:** new `crates/common-derive/src/words.rs`: `pub(crate) fn words(ident: &str) -> Vec<&str>`, a word starting at an uppercase letter after a lowercase letter or a digit, or after an uppercase one when a lowercase follows. `snake_case` = words lowercased, joined by `_`; `type_label` = words joined by a space. Table test, both columns: `AutoStf` -> `auto_stf` / `Auto Stf`; `HTTPServer` -> `http_server` / `HTTP Server`; `Rgb8Bit` -> `rgb8_bit` / `Rgb8 Bit`; `A` -> `a` / `A`.
 
 ## Batch 6: What a save keeps
 

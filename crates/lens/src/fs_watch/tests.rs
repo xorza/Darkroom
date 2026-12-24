@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use common::{TempDir, fs};
-use notify::RecursiveMode;
+use common::{TempDir, WatchDepth, fs};
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{ConstValue, DynamicValue, Func, FuncBehavior, InvokeError, SharedAnyState};
 use tokio::sync::Notify;
@@ -80,40 +79,6 @@ fn registers_watch_dir_func() {
     assert!(matches!(func.behavior(), FuncBehavior::Impure));
 }
 
-#[test]
-fn classifies_filesystem_event_kinds() {
-    use notify::EventKind;
-    use notify::event::{
-        AccessKind, CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind, RenameMode,
-    };
-
-    use crate::fs_watch::is_content_change;
-
-    // Subscribed: writes, new files, removes, renames.
-    assert!(is_content_change(EventKind::Create(CreateKind::File)));
-    assert!(is_content_change(EventKind::Remove(RemoveKind::File)));
-    assert!(is_content_change(EventKind::Modify(ModifyKind::Data(
-        DataChange::Content
-    ))));
-    assert!(is_content_change(EventKind::Modify(ModifyKind::Name(
-        RenameMode::Both
-    ))));
-    // Coarse `Modify(Any)` is kept: `notify`'s Windows backend reports real writes that way.
-    assert!(is_content_change(EventKind::Modify(ModifyKind::Any)));
-
-    // Dropped: metadata-only changes (incl. access time), reads, and the
-    // uncategorized catch-alls.
-    assert!(!is_content_change(EventKind::Modify(ModifyKind::Metadata(
-        MetadataKind::AccessTime
-    ))));
-    assert!(!is_content_change(EventKind::Modify(ModifyKind::Metadata(
-        MetadataKind::Permissions
-    ))));
-    assert!(!is_content_change(EventKind::Access(AccessKind::Read)));
-    assert!(!is_content_change(EventKind::Any));
-    assert!(!is_content_change(EventKind::Other));
-}
-
 #[tokio::test]
 async fn passes_directory_through_and_seeds_watcher() {
     let dir = TempDir::new("lens-watch");
@@ -126,8 +91,8 @@ async fn passes_directory_through_and_seeds_watcher() {
 
     let guard = event_state.lock();
     let ws = guard.get::<WatchState>().expect("watcher seeded");
-    assert_eq!(ws.path, dir.path());
-    assert_eq!(ws.mode, RecursiveMode::Recursive);
+    assert_eq!(ws.watch.folder(), dir.path());
+    assert_eq!(ws.watch.depth(), WatchDepth::Tree);
 }
 
 #[tokio::test]
@@ -158,8 +123,8 @@ async fn reuses_watcher_until_params_change() {
 
     let guard = event_state.lock();
     assert_eq!(
-        guard.get::<WatchState>().unwrap().mode,
-        RecursiveMode::NonRecursive
+        guard.get::<WatchState>().unwrap().watch.depth(),
+        WatchDepth::Folder
     );
     drop(guard);
 }
@@ -263,10 +228,35 @@ async fn invalid_replacement_drops_previous_watcher() {
     assert!(event_state.lock().get::<WatchState>().is_none());
 }
 
+/// A directory that went away fails the run and keeps its watch, so the parked event hears it come
+/// back.
+#[tokio::test]
+async fn a_deleted_directory_keeps_its_watch() {
+    let dir = TempDir::new("lens-watch");
+    let watched = dir.join("watched");
+    fs::create_dir(&watched).unwrap();
+    let mut node = WatchNode::new();
+    let event_state = node.event_state();
+    node.call(watched.to_str().unwrap(), true).await;
+    let signal = stored_signal(&event_state).unwrap();
+
+    fs::remove_dir(&watched).unwrap();
+    let error = node
+        .try_call(watched.to_str().unwrap(), true, 250)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("failed to inspect watch directory")
+    );
+    assert!(Arc::ptr_eq(&signal, &stored_signal(&event_state).unwrap()));
+}
+
 #[tokio::test]
 async fn watcher_signals_on_content_change() {
     let dir = TempDir::new("lens-watch");
-    let ws = WatchState::new(dir.path(), RecursiveMode::NonRecursive, Duration::ZERO).unwrap();
+    let ws = WatchState::new(dir.path(), WatchDepth::Folder, Duration::ZERO).unwrap();
     let signal = Arc::clone(&ws.signal);
 
     // The directory existed before the watch began, so nothing it did fires the watcher; a
@@ -292,12 +282,7 @@ async fn debounce_collapses_burst_into_one_fire() {
     // Seed per-node state with a 200ms-debounce watcher, then drive the real
     // `changed` event lambda against a hand-pulsed signal (a "burst").
     let event_state = SharedAnyState::default();
-    let ws = WatchState::new(
-        dir.path(),
-        RecursiveMode::NonRecursive,
-        Duration::from_millis(200),
-    )
-    .unwrap();
+    let ws = WatchState::new(dir.path(), WatchDepth::Folder, Duration::from_millis(200)).unwrap();
     let signal = Arc::clone(&ws.signal);
     event_state.lock().set(ws);
 

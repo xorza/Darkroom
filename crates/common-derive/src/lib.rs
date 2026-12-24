@@ -19,6 +19,7 @@
 mod json_schema;
 mod kind;
 mod type_identity;
+mod words;
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
@@ -124,7 +125,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<TokenStream> {
                 "IntrospectEnum requires fieldless (unit) variants",
             ));
         }
-        let name = snake_case(&variant.ident.to_string());
+        let name = words::snake_case(&variant.ident.to_string());
         let label = config_label(&variant.attrs)?.unwrap_or_else(|| prettify(&name));
         variants.push(&variant.ident);
         names.push(LitStr::new(&name, variant.ident.span()));
@@ -174,26 +175,6 @@ fn config_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
         })?;
     }
     Ok(label)
-}
-
-/// A variant name in the `snake_case` the persisted string uses: an underscore before each
-/// uppercase letter that follows a lowercase letter or digit, or that leads a lowercase run out
-/// of an acronym.
-fn snake_case(ident: &str) -> String {
-    let chars: Vec<char> = ident.chars().collect();
-    let mut out = String::with_capacity(chars.len() + 4);
-    for (i, &c) in chars.iter().enumerate() {
-        let starts_word = i > 0
-            && c.is_uppercase()
-            && (chars[i - 1].is_lowercase()
-                || chars[i - 1].is_ascii_digit()
-                || chars.get(i + 1).is_some_and(char::is_ascii_lowercase));
-        if starts_word {
-            out.push('_');
-        }
-        out.extend(c.to_lowercase());
-    }
-    out
 }
 
 /// A `FieldDesc { name, label, kind, default, required }`; `d`, the `Default` instance, is in
