@@ -1,4 +1,4 @@
-use common::CancelToken;
+use common::{CancelToken, fs};
 
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::ml::backend::OnnxModel;
@@ -25,14 +25,14 @@ fn mean_adjacent_diff(image: &LinearImage) -> f32 {
 #[test]
 fn deepsnr_denoises() {
     init_tracing();
-    let weights = real_data::dataset_path("DeepSNR_weights_v2.onnx");
+    let weights = fs::read(real_data::dataset_path("DeepSNR_weights_v2.onnx")).unwrap();
 
     let img = real_data::display_master();
     visual::save_linear(&img, "ml_denoise/input");
 
     // `apply` denoises in place; the comparison below needs the noisy original.
     let mut denoised = img.clone();
-    MlDenoise::new(OnnxModel::load(weights).expect("the DeepSNR model loads"))
+    MlDenoise::new(OnnxModel::from_bytes(&weights).expect("the DeepSNR model loads"))
         .apply(&mut denoised, &CancelToken::never())
         .expect("denoise succeeds");
     visual::save_linear(&denoised, "ml_denoise/denoised");

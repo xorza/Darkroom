@@ -1,15 +1,13 @@
 //! ONNX-backed denoise and star-removal nodes.
 
-use common::MutexExt;
-use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::{io, mem};
 
-use common::FileIdentity;
+use common::{FileIdentity, fs};
 use lumos::{MlDenoise, MlError, OnnxModel, RemoveStars};
 use scenarium::{
     AnyState, ConstValue, DataType, DynamicValue, FileKind, FileKindId, FileMode, Func, FuncId,
-    InputDecl, Invocation, InvokeError, LibraryBuilder, OutputDecl, async_lambda,
+    InputDecl, Invocation, InvokeError, InvokeResult, LibraryBuilder, OutputDecl, async_lambda,
 };
 
 use crate::astro::nodes::{MlModelPaths, runtime};
@@ -38,16 +36,11 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 1);
                 let path = PathBuf::from(inputs[1].required_fs_path());
-                let kept = KeptModel::<MlDenoise>::shared(state, &path);
-                let (output, kept) =
-                    runtime::run_on_planes(mem::take(&mut inputs[0]), move |mut image| {
-                        let kept = KeptModel::current(kept, path, denoise)?;
-                        let output = kept.model.lock_unpoisoned().apply(&mut image, &cancel).map(|()| image);
-                        Ok::<_, MlError>((output, kept))
-                    })
-                    .await?;
-                state.set(kept);
-                let output = output.map_err(invoke_error)?;
+                let mut image = runtime::take_planes(mem::take(&mut inputs[0]))?;
+                let output = run_model(state, path, denoise, move |model: &mut MlDenoise| {
+                    model.apply(&mut image, &cancel).map(|()| image)
+                })
+                .await?;
                 outputs[0] = DynamicValue::from_custom(Image::from(output));
                 Ok(())
             }),
@@ -58,7 +51,10 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
         .pure()
         .input(1, Image::input("Image"))
         .input(2, model_input("Model", model_path))
-        .output(1, OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Processed image."))
+        .output(
+            1,
+            OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Processed image."),
+        )
         .build(),
     );
 }
@@ -75,32 +71,19 @@ fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 2);
                 let path = PathBuf::from(inputs[1].required_fs_path());
-                let kept = KeptModel::<RemoveStars>::shared(state, &path);
+                let mut image = runtime::take_planes(mem::take(&mut inputs[0]))?;
                 if need_stars {
-                    let (result, kept) =
-                        runtime::run_on_planes(mem::take(&mut inputs[0]), move |image| {
-                            let kept = KeptModel::current(kept, path, star_removal)?;
-                            let result = kept.model.lock_unpoisoned().split(image, &cancel);
-                            Ok::<_, MlError>((result, kept))
-                        })
-                        .await?;
-                    state.set(kept);
-                    let result = result.map_err(invoke_error)?;
+                    let result = run_model(state, path, star_removal, move |model: &mut RemoveStars| {
+                        model.split(image, &cancel)
+                    })
+                    .await?;
                     outputs[0] = DynamicValue::from_custom(Image::from(result.starless));
                     outputs[1] = DynamicValue::from_custom(Image::from(result.stars));
                 } else {
-                    let (starless, kept) = runtime::run_on_planes(
-                        mem::take(&mut inputs[0]),
-                        move |mut image| {
-                            let kept = KeptModel::current(kept, path, star_removal)?;
-                            let starless =
-                                kept.model.lock_unpoisoned().apply(&mut image, &cancel).map(|()| image);
-                            Ok::<_, MlError>((starless, kept))
-                        },
-                    )
+                    let starless = run_model(state, path, star_removal, move |model: &mut RemoveStars| {
+                        model.apply(&mut image, &cancel).map(|()| image)
+                    })
                     .await?;
-                    state.set(kept);
-                    let starless = starless.map_err(invoke_error)?;
                     outputs[0] = DynamicValue::from_custom(Image::from(starless));
                 }
                 Ok(())
@@ -139,8 +122,21 @@ fn model_input(name: &str, default: Option<&Path>) -> InputDecl {
     }
 }
 
-/// A model's failure as the node reports it; a cancel stays the run's own, so the executor reads
-/// the node as stopped.
+/// Why a node has no model to run.
+#[derive(Debug, thiserror::Error)]
+enum ModelError {
+    #[error("the model file {} cannot be read", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(transparent)]
+    Ml(#[from] MlError),
+}
+
+/// A run's failure as the node reports it; a cancel stays the run's own, so the executor reads the
+/// node as stopped.
 fn invoke_error(error: MlError) -> InvokeError {
     match error {
         MlError::Cancelled => InvokeError::Cancelled,
@@ -148,52 +144,66 @@ fn invoke_error(error: MlError) -> InvokeError {
     }
 }
 
-fn denoise(path: &Path) -> Result<MlDenoise, MlError> {
-    Ok(MlDenoise::new(OnnxModel::load(path)?))
+fn denoise(model: &[u8]) -> Result<MlDenoise, MlError> {
+    Ok(MlDenoise::new(OnnxModel::from_bytes(model)?))
 }
 
-fn star_removal(path: &Path) -> Result<RemoveStars, MlError> {
-    Ok(RemoveStars::new(OnnxModel::load(path)?))
+fn star_removal(model: &[u8]) -> Result<RemoveStars, MlError> {
+    Ok(RemoveStars::new(OnnxModel::from_bytes(model)?))
 }
 
-/// A model a node loaded, shared with its state while the file it read stays the same: a load
-/// reads some 125 MB and builds an ONNX session, which a run of the node with the same file skips.
-/// The state keeps its share whatever becomes of the run, a failed one included.
+/// `op` over the model of the file at `path`, on the blocking pool. The model is `state`'s where it
+/// kept one of that file as it is now, and goes back to `state` whatever `op` returns.
+async fn run_model<T, R>(
+    state: &mut AnyState,
+    path: PathBuf,
+    load: fn(&[u8]) -> Result<T, MlError>,
+    op: impl FnOnce(&mut T) -> Result<R, MlError> + Send + 'static,
+) -> InvokeResult<R>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+{
+    let kept = state.take();
+    let (result, kept) = runtime::run_blocking_op(move || {
+        let mut kept = KeptModel::current(kept, path, load)?;
+        let result = op(&mut kept.model);
+        Ok::<_, ModelError>((result, kept))
+    })
+    .await?;
+    state.set(kept);
+    result.map_err(invoke_error)
+}
+
+/// A model a node loaded, kept in its state between runs while the file it read stays the same: a
+/// load reads some 125 MB and builds an ONNX session.
 #[derive(Debug)]
 struct KeptModel<T> {
     path: PathBuf,
     identity: FileIdentity,
-    /// Locked for one run; a node runs one at a time, so nothing waits on it.
-    model: Arc<Mutex<T>>,
+    model: T,
 }
 
-impl<T: Send + 'static> KeptModel<T> {
-    /// A share of the model `state` keeps for `path`; none for another path.
-    fn shared(state: &AnyState, path: &Path) -> Option<Self> {
-        state
-            .get::<Self>()
-            .filter(|kept| kept.path == path)
-            .map(|kept| Self {
-                path: kept.path.clone(),
-                identity: kept.identity,
-                model: Arc::clone(&kept.model),
-            })
-    }
-
-    /// `kept` while the file at `path` is the one it read, else what `load` makes of the file now.
+impl<T> KeptModel<T> {
+    /// `kept` while the file at `path` is the one it read, else what `load` makes of the file now,
+    /// `kept` dropped first, so a node never holds two models.
     fn current(
         kept: Option<Self>,
         path: PathBuf,
-        load: impl FnOnce(&Path) -> Result<T, MlError>,
-    ) -> Result<Self, MlError> {
-        let identity = FileIdentity::of(&path).map_err(|source| MlError::Read {
+        load: impl FnOnce(&[u8]) -> Result<T, MlError>,
+    ) -> Result<Self, ModelError> {
+        let unread = |source| ModelError::Read {
             path: path.clone(),
             source,
-        })?;
-        if let Some(kept) = kept.filter(|kept| kept.identity == identity) {
+        };
+        let identity = FileIdentity::of(&path).map_err(unread)?;
+        if let Some(kept) = kept
+            && kept.path == path
+            && kept.identity == identity
+        {
             return Ok(kept);
         }
-        let model = Arc::new(Mutex::new(load(&path)?));
+        let model = load(&fs::read(&path).map_err(unread)?)?;
         Ok(Self {
             path,
             identity,
@@ -204,14 +214,14 @@ impl<T: Send + 'static> KeptModel<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     use common::{TempDir, fs};
     use lumos::MlError;
     use scenarium::{AnyState, InvokeError};
 
-    use crate::astro::nodes::ml::{KeptModel, invoke_error};
-    use common::MutexExt;
+    use crate::astro::nodes::ml::{KeptModel, ModelError, invoke_error, run_model};
 
     #[test]
     fn a_cancelled_model_reports_the_run_cancelled() {
@@ -225,32 +235,79 @@ mod tests {
         ));
     }
 
-    /// A model is loaded once and kept while its file stays the same: a second run of the same
-    /// file loads nothing, a rewritten file of another length loads again, and a node asked for
-    /// another path shares nothing from its state.
+    /// What a test does with a model and when, in order.
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// A model that logs its drop, named by its file's text.
+    #[derive(Debug)]
+    struct Logged {
+        name: String,
+        log: Log,
+    }
+
+    impl Drop for Logged {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push(format!("drop {}", self.name));
+        }
+    }
+
+    /// A model is loaded once and kept while its file stays the same. A rewritten file, of another
+    /// length, and a file at another path load again, each after the stale model is dropped; a file
+    /// that is gone is named.
     #[test]
-    fn a_kept_model_is_loaded_again_only_when_its_file_changes() {
+    fn a_kept_model_is_loaded_again_only_for_another_file() {
         let dir = TempDir::new("lens-kept-model");
+        let log = Log::default();
+        let current = |kept, name: &str| {
+            KeptModel::current(kept, dir.join(name), |bytes| {
+                let name = String::from_utf8(bytes.to_vec()).unwrap();
+                log.borrow_mut().push(format!("load {name}"));
+                let log = Rc::clone(&log);
+                Ok(Logged { name, log })
+            })
+        };
+        let events = || log.take();
+        fs::write(dir.join("model.onnx"), b"a").unwrap();
+        fs::write(dir.join("other.onnx"), b"other").unwrap();
+
+        let kept = current(None, "model.onnx").unwrap();
+        assert_eq!(events(), ["load a"]);
+        let kept = current(Some(kept), "model.onnx").unwrap();
+        assert!(events().is_empty());
+        fs::write(dir.join("model.onnx"), b"bb").unwrap();
+        let kept = current(Some(kept), "model.onnx").unwrap();
+        assert_eq!(events(), ["drop a", "load bb"]);
+        let kept = current(Some(kept), "other.onnx").unwrap();
+        assert_eq!(events(), ["drop bb", "load other"]);
+
+        let gone = dir.join("gone.onnx");
+        let error = current(Some(kept), "gone.onnx").unwrap_err();
+        assert!(
+            matches!(&error, ModelError::Read { path, .. } if *path == gone),
+            "{error:?}"
+        );
+    }
+
+    /// The state holds the model again after a run, one whose op failed included; a load that fails
+    /// leaves nothing to keep.
+    #[tokio::test]
+    async fn a_failed_op_keeps_the_model_and_a_failed_load_none() {
+        let dir = TempDir::new("lens-run-model");
         let path = dir.join("model.onnx");
-        fs::write(&path, b"a").unwrap();
-        let loads = Cell::new(0);
-        let load = |_: &std::path::Path| {
-            loads.set(loads.get() + 1);
-            Ok(loads.get())
-        };
+        fs::write(&path, b"abc").unwrap();
         let mut state = AnyState::default();
-        let run = |state: &mut AnyState| {
-            let kept = KeptModel::<u32>::shared(state, &path);
-            let kept = KeptModel::current(kept, path.clone(), load).unwrap();
-            let model = *kept.model.lock_unpoisoned();
-            state.set(kept);
-            model
-        };
-        assert_eq!(run(&mut state), 1);
-        assert_eq!(run(&mut state), 1);
-        fs::write(&path, b"bb").unwrap();
-        assert_eq!(run(&mut state), 2);
-        assert!(KeptModel::<u32>::shared(&state, &dir.join("other.onnx")).is_none());
-        assert_eq!(loads.get(), 2);
+        let len = |bytes: &[u8]| Ok(bytes.len());
+        let runs = run_model(&mut state, path.clone(), len, |model| {
+            *model += 10;
+            Err::<(), _>(MlError::Cancelled)
+        });
+        assert!(matches!(runs.await, Err(InvokeError::Cancelled)));
+        // 3 bytes, then 10 of the failed run: the model it ran, not one loaded anew.
+        let model = run_model(&mut state, path, len, |model| Ok(*model)).await;
+        assert_eq!(model.unwrap(), 13);
+
+        let gone = run_model(&mut state, dir.join("gone.onnx"), len, |model| Ok(*model));
+        assert!(matches!(gone.await, Err(InvokeError::External(_))));
+        assert!(state.is_none());
     }
 }

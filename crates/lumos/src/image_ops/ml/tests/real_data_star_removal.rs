@@ -1,4 +1,4 @@
-use common::CancelToken;
+use common::{CancelToken, fs};
 
 use crate::image_ops::ml::backend::OnnxModel;
 use crate::image_ops::ml::remove_stars::RemoveStars;
@@ -13,14 +13,15 @@ fn max_of(p: &[f32]) -> f32 {
 #[test]
 fn starnet_removes_stars() {
     init_tracing();
-    let weights = real_data::dataset_path("StarNet2_weights.onnx");
+    let weights = fs::read(real_data::dataset_path("StarNet2_weights.onnx")).unwrap();
 
     let img = real_data::display_master();
     visual::save_linear(&img, "star_removal/input");
     // Captured before `split` consumes `img`.
     let input = img.intensity_plane();
 
-    let mut remove = RemoveStars::new(OnnxModel::load(weights).expect("the StarNet model loads"));
+    let mut remove =
+        RemoveStars::new(OnnxModel::from_bytes(&weights).expect("the StarNet model loads"));
     // The starless-only path must reproduce `split`'s `starless` exactly; `apply` overwrites in
     // place, so it gets its own copy.
     let mut starless_only = img.clone();

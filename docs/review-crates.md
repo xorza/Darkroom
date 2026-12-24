@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 9 batches, 115 items
+- [Part 2: Plan](#part-2-plan): 9 batches, 113 items
 
 # Part 1: Proposal
 
@@ -2036,24 +2036,6 @@ Each item whose shape differs from its target, and why.
 ## Batch 13: What nodes declare and report
 
 Files: `common`: `introspect`; `common-derive`: `kind.rs`, `lib.rs`; `darkroom`: `core/document`, `core/preview_sink`, `core/worker_bridge`, `gui/pane`, `gui/state`, `gui/widgets`; `imaginarium`: `Cargo.toml`, `lib.rs`, `ops`; `lens`: `astro/config`, `astro/nodes`, `choice.rs`, `config_node.rs`, `image`, `lib.rs`; `lumos`: `image_ops/ml`, `progress/`; `scenarium`: `Cargo.toml`, `builtin`, `data`, `decl`, `exec`, `internals/program`, `internals/test_graph`, `lib.rs`, `library`, `runtime`, `worker`.
-
-- [ ] **LOP5: `OnnxModel` opens a path and carries a public stride no one sets.** *api*
-  - **Where:** crates/lumos/src/image_ops/ml/backend/mod.rs:34-95, :145-165; crates/lumos/src/image_ops/ml/backend/tests.rs:121, :148-174, :323; crates/lumos/src/image_ops/ml/tests/real_data_ml_denoise.rs:35; crates/lumos/src/image_ops/ml/tests/real_data_star_removal.rs:23; crates/lens/src/astro/nodes/ml.rs:140-190
-  - **Defect:** `load(path)` calls `fs::read`; `stride` is only ever `DEFAULT_STRIDE`. Two callers, both in lens. `MlError::Config` has one source, the stride check.
-  - **Who meets it:** library API only; it breaks the rule "A library takes bytes, readers and writers, never paths"
-  - **Target:** (Declared in the proposal.)
-    `MlError` loses `Read` and `Config`. `run_tiles` keeps its `stride` argument, which its tests vary, and asserts `1..=MAX_STRIDE`; `validate_stride` and `the_stride_must_cover_the_frame` go. The other tests pass `STRIDE`.
-    In lens, `nodes/ml.rs`:
-    `KeptModel::current` reads through `common::fs::read` and hands the bytes to its loader, now `fn(&[u8]) -> Result<_, MlError>`. `invoke_error` maps `Ml(MlError::Cancelled)` to `InvokeError::Cancelled`, the rest to external. If lens has no `thiserror`, write the two impls as its other errors do. The real-data tests read the bytes themselves. Tests: a missing file gives `ModelError::Read` with that path; `from_bytes(b"not a model")` gives `MlError::Model`.
-
-- [ ] **LEN11: A changed ONNX model is loaded while the old one is still held, and the kept model is shared through an `Arc<Mutex>` nothing shares.** *ownership, cost*
-  - **Where:** crates/lens/src/astro/nodes/ml.rs:38-54, 76-110, 156-200 and its tests; crates/lens/src/astro/nodes/runtime.rs:25-41; crates/scenarium/src/runtime/any_state.rs
-  - **Defect:** `KeptModel::shared` clones the `Arc`, the state keeps its own, and `current` calls `load` before either is dropped. Its comment says "a node runs one at a time, so nothing waits on it". Taking the model needs care: `run_on_planes` can fail on the image before the closure runs, which would drop a taken model.
-  - **Who meets it:** any person who re-saves or switches the model file of ML Denoise or ML Star Removal: about 125 MB and an ONNX session twice at the peak
-  - **Target:** (Declared in the proposal.)
-    Order in the node: planes first, then `state.take()`, then the blocking op, which returns `(result, kept)` whatever the op's outcome, then `state.set(kept)`, then the result's `?`. A failed load leaves the slot empty.
-    Tests: the existing reuse test; a `T` with a drop counter shows the stale model dropped before `load` is called; an op that fails keeps the model; `take::<u32>` on a held `String` is `None` and leaves it.
-  - **Needs:** LOP5 (`ModelError`, and bytes in place of the path); SCD-10 (same file)
 
 - [ ] **XOW-5: Lumos counts its stacking progress, and nothing shows it.** *structure, wrong behavior*
   - **Where:** crates/lumos/src/progress/; shipped callers crates/lens/src/astro/nodes/stacking.rs:350 and crates/lens/src/astro/nodes/calibration/mod.rs

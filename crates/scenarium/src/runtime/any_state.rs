@@ -44,6 +44,15 @@ impl AnyState {
         self.boxed = Some(Box::new(value));
     }
 
+    /// The held `T`, taken, the slot left empty; a value of another type stays.
+    pub fn take<T>(&mut self) -> Option<T>
+    where
+        T: Any + Send,
+    {
+        let boxed = self.boxed.take_if(|boxed| boxed.is::<T>())?;
+        Some(*boxed.downcast().expect("type checked above"))
+    }
+
     /// Drop the held value (whatever its type), releasing anything it owns.
     pub fn clear(&mut self) {
         self.boxed = None;
@@ -98,6 +107,17 @@ mod tests {
         state.clear();
         assert_eq!(*state.get_or_insert_with(|| 41u32), 41);
         assert_eq!(*state.get_or_insert_with(|| 0u32), 41);
+    }
+
+    /// A take empties the slot of its own type alone.
+    #[test]
+    fn a_take_leaves_a_value_of_another_type() {
+        let mut state = AnyState::default();
+        assert_eq!(state.take::<u32>(), None);
+        state.set(String::from("kept"));
+        assert_eq!(state.take::<u32>(), None);
+        assert_eq!(state.take::<String>().as_deref(), Some("kept"));
+        assert!(state.is_none());
     }
 
     /// A populated slot of the wrong type is a wiring bug, not an empty slot: seeding over it

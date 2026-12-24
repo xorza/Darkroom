@@ -13,24 +13,28 @@ pub(crate) async fn run_frame_op<F>(value: DynamicValue, op: F) -> InvokeResult<
 where
     F: FnOnce(&mut LinearImage) -> Result<(), OpError> + Send + 'static,
 {
-    run_on_planes(value, move |mut planar| {
+    let mut planar = take_planes(value)?;
+    run_blocking_op(move || {
         op(&mut planar)?;
         Ok::<_, OpError>(DynamicValue::from_custom(Image::from(planar)))
     })
     .await
 }
 
-/// `op` over the planes of the required image at input 0, on the blocking pool.
-pub(crate) async fn run_on_planes<R, E, F>(value: DynamicValue, op: F) -> InvokeResult<R>
+/// The planes of the required image at input 0.
+pub(crate) fn take_planes(value: DynamicValue) -> InvokeResult<LinearImage> {
+    Image::take_planar(value)
+        .map_err(|error| InvokeError::invalid_input(0, "an image with no side past 2^30 px", error))
+}
+
+/// `op` on the blocking pool.
+pub(crate) async fn run_blocking_op<R, E, F>(op: F) -> InvokeResult<R>
 where
-    F: FnOnce(LinearImage) -> Result<R, E> + Send + 'static,
+    F: FnOnce() -> Result<R, E> + Send + 'static,
     E: error::Error + Send + Sync + 'static,
     R: Send + 'static,
 {
-    let planar = Image::take_planar(value).map_err(|error| {
-        InvokeError::invalid_input(0, "an image with no side past 2^30 px", error)
-    })?;
-    task::run_blocking(move || op(planar))
+    task::run_blocking(op)
         .await
         .map_err(|task::Shutdown| InvokeError::Cancelled)?
         .map_err(InvokeError::external)

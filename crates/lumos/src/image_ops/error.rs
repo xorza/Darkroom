@@ -51,16 +51,8 @@ pub enum OpError {
 pub enum MlError {
     #[error("image must be at least {WINDOW}×{WINDOW}, got {}×{}", .0.width, .0.height)]
     TooSmall(USize2),
-    #[error("invalid ML tiling configuration")]
-    Config(#[from] InvalidConfigField),
     #[error("ONNX model error")]
     Model(#[from] ort::Error),
-    #[error("cannot read the model {}", .path.display())]
-    Read {
-        path: std::path::PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
     #[error(
         "model output has {len} values, expected {} (NHWC [1,{WINDOW},{WINDOW},3])",
         WINDOW * WINDOW * 3
