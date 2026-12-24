@@ -4,7 +4,8 @@
 //! - **Collapse and Expand are each a [`Plan`] of ordinary edits**, so each lands whole, as one
 //!   history entry, or not at all. As Blender's Make Group and Ungroup. Refused: a step of
 //!   their own, which would repeat what adding, removing and wiring nodes already record.
-//! - **One port per source a crossing wire reads, of the source's type**, and one per inside
+//! - **One port per source a crossing wire reads, of the source's type**, declared as the inputs it
+//!   feeds ([`exposed_input`](crate::core::edit::port_edit::exposed_input)), and one per inside
 //!   output an outside consumer reads: inputs that share a source share its port.
 //! - **A collapse is refused when the selection would feed itself**: a wire leaves it and a later
 //!   one returns, through a node the refusal names. Refused: collapsing anyway, which leaves a
@@ -39,6 +40,7 @@ use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::plan::Plan;
+use crate::core::edit::port_edit;
 
 /// How far left of the selection the new `Inputs` node sits, and right its `Outputs`, in canvas
 /// units.
@@ -164,14 +166,12 @@ pub(crate) fn collapse(
             .output(port.port)
             .expect("a wire reads a declared output")
     };
-    let input_name = |port: InputPort| -> String {
+    let input_decl = |port: InputPort| -> &InputDecl {
         scope
             .decl(held.find(port.node_id).expect("a wire feeds a graph node"))
             .ports()
             .input(port.port)
             .expect("a wire feeds a declared input")
-            .name
-            .clone()
     };
     let port_id = |idx: usize| PortId::new(idx as u32 + 1);
     let interface = Interface::new(Ports {
@@ -179,12 +179,15 @@ pub(crate) fn collapse(
             .iter()
             .enumerate()
             .map(|(idx, crossing)| {
+                let data_type = output_decl(crossing.source).data_type;
+                let consumers: Vec<&InputDecl> = crossing
+                    .consumers
+                    .iter()
+                    .map(|&port| input_decl(port))
+                    .collect();
                 Numbered::new(
                     port_id(idx),
-                    InputDecl::optional(
-                        input_name(crossing.consumers[0]),
-                        output_decl(crossing.source).data_type,
-                    ),
+                    port_edit::exposed_input(data_type, &consumers),
                 )
             })
             .collect(),
@@ -192,11 +195,7 @@ pub(crate) fn collapse(
             .iter()
             .enumerate()
             .map(|(idx, crossing)| {
-                let decl = output_decl(crossing.source);
-                Numbered::new(
-                    port_id(idx),
-                    OutputDecl::new(decl.name.clone(), decl.data_type),
-                )
+                Numbered::new(port_id(idx), output_decl(crossing.source).clone())
             })
             .collect(),
     });

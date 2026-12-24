@@ -5,7 +5,7 @@ use scenarium::{
     Binding, Compiler, Compound, CompoundId, ConstValue, DataType, EventDecl, EventPort,
     EventPorts, FloatSpan, FuncId, GhostBinding, GhostSubscription, GraphId, InputDecl, InputPort,
     InputState, Interface, Library, Node, NodeId, Numbered, OutputDecl, OutputPort, PortId, Ports,
-    Subscription, SubscriptionState, TriggerPort, internals,
+    Subscription, SubscriptionState, TriggerPort, ValueVariant, internals,
 };
 
 use crate::core::document::Document;
@@ -460,4 +460,73 @@ fn a_ghost_that_crosses_the_selection_refuses_the_collapse() {
         assert_eq!(collapsed(&[a, b, c]), Ok(()));
         assert_eq!(collapsed(&[d, e]), Ok(()));
     }
+}
+
+/// A picker that takes only a constant, fed by its compound's own port, collapses to a port that is
+/// the same picker, so the wire into it holds and the instance's value can be set.
+#[test]
+fn a_collapse_keeps_what_the_inputs_it_feeds_declare() {
+    let preset = InputDecl::required("preset", DataType::String)
+        .const_only()
+        .variants(
+            ["fast", "good"]
+                .map(|name| ValueVariant::new(name, ConstValue::from(name)))
+                .into(),
+        )
+        .default("good");
+    let func = internals::stub_func(FuncId::unique(), "detect")
+        .input(1, preset.clone())
+        .output(
+            1,
+            OutputDecl::new("stars", DataType::Int).description("found"),
+        )
+        .build();
+    let mut library = Library::default();
+    library.add(func.clone());
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(FIRST, preset.clone())],
+        outputs: vec![Numbered::new(FIRST, OutputDecl::new("out", DataType::Int))],
+    });
+    let mut compound = Compound::new("outer", interface);
+    let detect = compound.graph.add(Node::from(&func));
+    let picker = InputPort::new(detect, FIRST);
+    let from = Binding::wire(compound.graph.inputs_node(), FIRST);
+    compound.graph.set_input_binding(picker, from.clone());
+    let out = InputPort::new(compound.graph.outputs_node(), FIRST);
+    compound
+        .graph
+        .set_input_binding(out, Binding::wire(detect, FIRST));
+    let id = CompoundId::from_u128(1);
+    let graph = GraphId::Compound(id);
+    let mut document = Document::default();
+    insert_compound(&mut document, id, compound);
+    let mut open = OpenDocument::over(document);
+    let selection = BTreeSet::from([ItemId::Node(detect)]);
+    let plan = collapse(open.document(), graph, &library, &selection)
+        .unwrap()
+        .unwrap();
+    let mut queue = DocumentQueue::default();
+    queue.push_plan(graph, plan);
+    let _ = open.drain_requests(&mut queue, &library);
+
+    let graphs = &open.document().graphs;
+    let instance = graphs
+        .graph(graph)
+        .iter()
+        .find(|node| node.compound().is_some())
+        .unwrap();
+    let made = graphs.compound(instance.compound().unwrap()).unwrap();
+    let interface = &made.decl.interface;
+    assert_eq!(interface.inputs()[0].port, preset);
+    assert_eq!(interface.outputs()[0].port, func.ports().outputs[0].port);
+    let wiring = graphs.graph(graph).wiring();
+    assert_eq!(
+        wiring.binding(InputPort::new(instance.node_id, FIRST)),
+        Some(&from)
+    );
+    assert_eq!(
+        made.graph.wiring().binding(picker),
+        Some(&Binding::wire(made.graph.inputs_node(), FIRST))
+    );
+    graphs.validate_with(&library).unwrap();
 }

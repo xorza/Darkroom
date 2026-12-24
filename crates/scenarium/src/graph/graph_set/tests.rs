@@ -1284,6 +1284,79 @@ fn an_interface_port_removed_drops_its_wires_in_every_graph_and_undo_restores_th
     assert_eq!(set, before);
 }
 
+/// Input 1, default 5, gives way to input 2, default 0.5. An instance holding the old default
+/// loses it and one holding a 7 loses that as the fate says, and both take the new input's
+/// default, but for one whose input keeps a ghost. Retyped with another default, the old default
+/// gives way to the new one. The backward write puts each back.
+#[test]
+fn an_interface_edit_moves_the_defaults_of_its_instances() {
+    let library = library();
+    let [one, two] = [1, 2].map(PortId::new);
+    let input = |id, data_type, default: ConstValue| {
+        let input = InputDecl::optional("in", data_type).default(default);
+        inputs(vec![Numbered::new(id, input)])
+    };
+    let before = input(one, DataType::Int, 5i64.into());
+    let swapped = input(two, DataType::Float, 0.5.into());
+    let retyped = input(one, DataType::Float, 0.5.into());
+    let mut set = GraphSet::default();
+    set.insert_compound(s(1), Compound::new("gain", before));
+    let constant = |value: ConstValue| InputState::Live(Binding::Const(value));
+    let kept = InputState::Ghost(GhostBinding::from(Binding::Const(3i64.into())));
+    for (id, value) in [(1, 5i64), (2, 7)] {
+        set.main_mut().insert(n(id), Node::instance(s(1)));
+        set.main_mut()
+            .set_input_state(InputPort::new(n(id), one), constant(value.into()));
+    }
+    set.main_mut()
+        .set_input_state(InputPort::new(n(2), two), kept.clone());
+    let held = |set: &GraphSet| {
+        [(1, one), (1, two), (2, one), (2, two)]
+            .map(|(id, port)| set.main().input_state(InputPort::new(n(id), port)))
+    };
+    let ghost = |name: Option<&str>| {
+        InputState::Ghost(GhostBinding {
+            input: name.map(|name| SavedPort {
+                name: name.to_owned(),
+                data_type: DataType::Int,
+            }),
+            source: GhostSource::Const(7i64.into()),
+        })
+    };
+    let half = constant(0.5.into());
+    let unbound = InputState::Unbound;
+    let start = set.clone();
+    for (to, fate, expected) in [
+        (
+            &swapped,
+            RefusedFate::Ghost,
+            [&unbound, &half, &ghost(Some("in")), &kept],
+        ),
+        (
+            &swapped,
+            RefusedFate::Drop,
+            [&unbound, &half, &unbound, &kept],
+        ),
+    ] {
+        let change = set.plan_interface(s(1), to.clone(), &library, fate);
+        assert_eq!(change.refused_bindings().len(), 1, "the 7 alone is refused");
+        set.write_interface(&change, ChangeSide::After);
+        assert_eq!(held(&set).each_ref(), expected, "{fate:?}");
+        set.validate_with(&library).unwrap();
+        set.write_interface(&change, ChangeSide::Before);
+        assert_eq!(set, start);
+    }
+    // Only a type that refuses the old default moves it: a Float input takes an authored 5.
+    let to = input(one, DataType::String, "x".into());
+    for (to, held_by_one) in [(retyped, constant(5i64.into())), (to, constant("x".into()))] {
+        let change = set.plan_interface(s(1), to, &library, RefusedFate::Drop);
+        set.write_interface(&change, ChangeSide::After);
+        assert_eq!(held(&set)[0], held_by_one);
+        set.write_interface(&change, ChangeSide::Before);
+        assert_eq!(set, start);
+    }
+}
+
 /// A port retyped drops only what the new type refuses: `b` as a `String` refuses the constant 7
 /// on the instance and its wire into the `Int` input of `add`, and keeps every binding of `a`.
 #[test]

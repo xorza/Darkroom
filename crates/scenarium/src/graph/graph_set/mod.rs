@@ -8,7 +8,7 @@
 //!   apart.
 //! - **The hierarchy lives here, not in a host.** The compounds sit beside the main graph and the
 //!   compile flattens them, as MaterialX keeps node graphs in its core and flattens there
-//!   ([`NodeGraph::flattenCompounds`](https://www.sidefx.com/docs/hdk/class_node_graph.html)).
+//!   ([`NodeGraph::flattenSubgraphs`](https://www.sidefx.com/docs/hdk/class_node_graph.html)).
 //! - **Compounds do not recurse.** No compound places itself, directly or through others, as
 //!   Blender ("Recursive node groups are prohibited") and Substance Designer forbid
 //!   ([graph instances](https://helpx.adobe.com/substance-3d-designer/substance-model-graphs/graph-instances-in-substance-model-graphs.html)).

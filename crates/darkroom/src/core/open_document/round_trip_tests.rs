@@ -35,7 +35,7 @@ use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
-use crate::core::edit::port_edit::{DataSide, PortEdit};
+use crate::core::edit::port_edit::PortEdit;
 use crate::core::open_document::OpenDocument;
 
 const HELD: CompoundId = CompoundId::from_u128(1);
@@ -181,11 +181,9 @@ impl Scene {
     fn expose(&self) -> Plan {
         let held = self.document().graphs.compound(HELD).unwrap();
         let interface = &held.decl.interface;
-        let edit = PortEdit::Add {
-            side: DataSide::Outputs,
+        let edit = PortEdit::AddOutput {
             port: SECOND,
-            name: "exposed".to_owned(),
-            data_type: DataType::Int,
+            decl: OutputDecl::new("exposed", DataType::Int),
         };
         let mut plan = Plan::default();
         plan.compound(CompoundIntent::SetInterface {

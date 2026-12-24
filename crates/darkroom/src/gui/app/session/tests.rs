@@ -547,6 +547,89 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
     );
 }
 
+/// A wire from a node's input dropped on the `Inputs` node gives the interface that input's
+/// declaration, the constant it held its default, and each instance placed before holds it, so it
+/// runs as it did. A held path is no default, and one undo takes it all back.
+#[test]
+fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
+    use palantir::PointerButton;
+    use scenarium::{
+        Compound, CompoundId, ConstValue, DataType, FloatSpan, FuncId, InputDecl, InputState,
+        Interface, Node, internals,
+    };
+
+    use crate::core::document::internals::insert_compound;
+    use crate::gui::port_ref::PortRef;
+
+    let first = PortId::new(1);
+    let gain = InputDecl::optional("gain", DataType::Float)
+        .float_span(FloatSpan::between(0.5, 4.0))
+        .default(1.0);
+    let folder = InputDecl::optional("folder", DataType::Dir);
+    let path = ConstValue::FsPath("/data".to_owned());
+    for (input, held, exposed) in [
+        (&gain, None, gain.clone()),
+        (&gain, Some(2.0.into()), gain.clone().default(2.0)),
+        (&folder, Some(path), folder.clone()),
+    ] {
+        let func = internals::stub_func(FuncId::unique(), "amplify")
+            .input(1, input.clone())
+            .build();
+        let mut fixture = DocumentFixture::default();
+        fixture.library.add(func.clone());
+        let id = CompoundId::from_u128(1);
+        let mut compound = Compound::new("inner", Interface::default());
+        let inside = compound.graph.add(Node::from(&func));
+        let inner = InputPort::new(inside, first);
+        compound.graph.set_input_state(
+            inner,
+            held.map_or(InputState::Unbound, |value| {
+                InputState::Live(Binding::Const(value))
+            }),
+        );
+        let inputs = compound.graph.inputs_node();
+        insert_compound(&mut fixture.document, id, compound);
+        let instance = fixture.add_instance(id);
+        let graph = GraphId::Compound(id);
+        let before = fixture.document.graphs.clone();
+        let mut test = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
+        test.prime(2);
+        let center = |test: &SessionHarness, wid| test.ui.rect(wid).expect("it shows").center();
+        let from = center(
+            &test,
+            wid::port_circle(graph, PortRef::input(inside, first)),
+        );
+        let onto = center(&test, wid::body(graph, inputs));
+        test.ui.press(from, PointerButton::Left);
+        test.frame();
+        test.ui.drag_to(onto);
+        test.frame();
+        test.ui.release(PointerButton::Left);
+        test.frame();
+        test.drain();
+
+        let graphs = &test.session.open.document().graphs;
+        let interface = &graphs.compound(id).unwrap().decl.interface;
+        let [port] = interface.inputs() else {
+            panic!("one input: {interface:?}");
+        };
+        assert_eq!(port.port, exposed);
+        assert_eq!(
+            graphs.graph(graph).wiring().binding(inner),
+            Some(&Binding::wire(inputs, port.id))
+        );
+        assert_eq!(
+            graphs
+                .main()
+                .wiring()
+                .binding(InputPort::new(instance, port.id)),
+            exposed.default_value.map(Binding::Const).as_ref()
+        );
+        assert!(test.undo());
+        assert_eq!(test.session.open.document().graphs, before);
+    }
+}
+
 /// The ghost subscriptions on an `Outputs` node's trigger, whose interface event is gone, show as
 /// one ghost row under the name the interface change saved, inside the node's body, and as no
 /// ghost on its header: trigger 1 there is a row's, not the node's own.

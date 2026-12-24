@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 15 batches, 215 items
+- [Part 2: Plan](#part-2-plan): 15 batches, 212 items
 
 # Part 1: Proposal
 
@@ -2021,32 +2021,6 @@ Each item whose shape differs from its target, and why.
 
 Files: `darkroom`: `core/clip`, `core/document`, `core/edit`, `core/io`, `core/shared_library`, `gui/app`, `gui/command`, `gui/frame`, `gui/pane`, `sample/sample.darkroom`; `scenarium`: `graph`, `library`.
 
-- [ ] **SCG-5: A library update that adds an input leaves every existing instance without its default.** *bug, wrong result*
-  - **Where:** crates/scenarium/src/graph/interface_change.rs:5-23 (decisions), 43-60, 124-291, 299-380; crates/darkroom/src/core/edit/step/set_interface.rs (`facts`)
-  - **Defect:** `plan_interface` records refused wiring and named ghosts alone. No later load seeds an instance, as `Before::of` needs a func (`node.declared_func()?`). The module's own text says an update acts "as a func update does", and a func update seeds and drops defaults (crates/scenarium/src/graph/mod.rs, the two "default" bullets).
-    Doing it for `RefusedFate::Ghost` alone would leave the same hole in a person's own edit: exposing an inner input that held 0.7 turns the constant into a wire from a new port no existing instance holds, so each stops running or changes result.
-  - **Who meets it:** any person whose followed or updated library compound gains an input with a default: the document stops running, or runs with another result than a new instance gives
-  - **Target:** one rule for both fates: **an input the edit gains takes its default on each instance, and a constant that was the old default is no wiring of yours.**
-    (Declared in the proposal.)
-    For each node of a graph that places `id`: an input of the new interface the old one lacks, `Unbound` and with a default, gives `{ None, Some(default) }`. A refused constant equal to the old port's default goes here and not into `refused`: `{ Some(old), the port's new default if the interface still has it }`. `write_interface` asserts one side and writes the other, `InputState::Live(Const)` or `Unbound`. `is_empty` and serde (`serialize_pairs`) take the new map in; `SetInterface::facts` sets `binding_kind` when any graph has one; the dropped and ghosted counts leave it out. A kept ghost on a returning port stays, as the input is not `Unbound`.
-    The first decision gains: "and the defaults of the ports it gains or takes". The third (SCG-9) reads "The plan reads the graphs under a copy of the declarations".
-    Test: interface {1: default 5} to {2: default 0.5}, instance A holding 5 on 1, B holding 7. With `Ghost`: A has nothing on 1 and 0.5 on 2; B has a ghost 7 on 1 and 0.5 on 2. With `Drop`: B has nothing on 1 and 0.5 on 2. `ChangeSide::Before` gives back an equal set under both.
-
-- [ ] **DED4, SCD-3: Exposing or collapsing an input loses its default, picker, span and need, and Expand then panics on a constant the inner input refuses.** *bug, crash*
-  - **Where:** crates/darkroom/src/core/edit/port_edit.rs:69-75, 91-96, 160-173; crates/darkroom/src/gui/pane/graph_ui/gesture/wire_ui/mod.rs:237-279; crates/darkroom/src/core/edit/collapse/mod.rs:165-200, 296-392; crates/darkroom/src/gui/pane/interface_card.rs:95-110, 350-397; crates/darkroom/src/gui/command/mod.rs:463-469
-  - **Defect:** both sites build `InputDecl::optional(name, type)`, against crates/scenarium/src/decl/ports/mod.rs:4-6, the `Interface` doc and port_edit.rs:5-7. Expand binds the instance's constant onto the inner input; `validate::seed_bindings` asks `admit_onto`, gets `ConstMismatch`, and `commit` panics on `Malformed`.
-    Only constants can fail there: a wire fits two steps exactly when it fits one (`DataType::compatible_with` is transitive over scalars and file kinds, and `Any` feeds `Any` alone). A `Null` on an optional interface input over a required inner one fails the same way.
-    The interface card also edits a default with `domain: &ValueDomain::Any`, so once ports keep a domain a `Custom` picker default has no editor. An `Int` constant on a `Float` input is authored but no declared default, and `PortEdit::apply` answers a refused interface with the old one, so the wire queued beside it would name a port that is not there and panic.
-  - **Who meets it:** any person who exposes or collapses a spanned or picker input, sets the instance's plain field outside it, and expands the instance (panic); or exposes a preset picker such as `Detection`, which then cannot be set on the instance at all
-  - **Target:** (Declared in the proposal.)
-    `exposed_input`: when every consumer has type `data_type` and one same domain, it is the first consumer's declaration whole (name, description, `const_only`, default, domain), with `required` and `const_only` each true if any consumer's is. Otherwise `optional(first name, data_type)` with those same two. A path input's default is left out: it is the machine's, and `Document::map_paths` visits no interface default.
-    - The gesture calls it with the one input. When that input holds a constant that is no path and `library.admits_default` (SCD-2) takes it as the port's default, the constant replaces the default. With SCG-5 (a) every existing instance then runs as before. A const-only input stays refused by the drag. An exposed output takes `output.port.clone()`, description included.
-    - `collapse` calls it with the consumers of each crossing and the source's type. Its outputs take the declaration whole. A const-only consumer can only be fed by a const-only `Inputs` port, so the new port and its two wires are admitted; today's plain port panics there with `WiredConstOnly`.
-    - `interface_card`: `RowDefault::Input(&InputDecl)`; the editor gets `&input.domain`, and "set" seeds `library.default_const(input)`.
-    - The constant Expand cannot place stays as a ghost (DED5's `KeepInput`), so nothing is lost and nothing panics.
-    Tests: exposing an optional `Float` in [0.5, 4.0] with default 1.0 and no constant gives an interface input equal to that declaration; holding 2.0, the same with default 2.0. The `Detection` case gives an instance input for which `takes_const` is true and whose domain is the picker. Two consumers with spans [0, 1] and [0, 10] give domain `Any` and no default. DED5's test holds the constant that does not fit.
-  - **Needs:** SCD-1 (`default_const` inside the domain), SCD-2 (`admits_default`), SCG-5; Expand's other half is DED5
-
 - [ ] **SCG-6: Publish reads the author's definition against the library file's older manifest and changes it.** *bug, wrong result*
   - **Where:** crates/darkroom/src/core/shared_library/mod.rs:227-254
   - **Defect:** `Before::of` (crates/scenarium/src/graph/load.rs:37) reads the file's manifest for every node of the set, the author's included; `seed_defaults` (load.rs:597) seeds a port that manifest lacks. With `Manifest::default()` in the second pass, a ghost it makes takes no saved name (`note_ghosts` reads `before`). `file.graphs.manifest(library)` lists every port as it is now, so nothing counts as gained and ghosts keep their names. The file's own instances of the compound get neither the names nor the defaults an Update gives them, as `put_compound` skips the interface edit.
@@ -3706,12 +3680,6 @@ Comments and messages, but for XDU-4. A line that an earlier batch rewrote is sk
   - **Defect:** "A port's dot wears its type's hue…" heads `an_instances_inspector_wears_its_compound_mark`; the dot test has no comment.
   - **Who meets it:** none; readers of the code
   - **Target:** move the two lines onto `a_port_dot_wears_its_type_hue`.
-
-- [ ] **SCG-9: Two module docs say what the code does not do.** *docs*
-  - **Where:** crates/scenarium/src/graph/interface_change.rs:21-23; crates/scenarium/src/graph/graph_set/mod.rs:11
-  - **Defect:** the plan copies the declarations and no graph; the linked MaterialX method is [`flattenSubgraphs`](https://materialx.org/docs/api/class_graph_element.html), and there is no `flattenCompounds`.
-  - **Who meets it:** a reader of the module
-  - **Target:** interface_change.rs: "The plan reads the graphs under a copy of the declarations with the new interface, so the one admission rule decides what goes." graph_set/mod.rs: `NodeGraph::flattenSubgraphs`, same link.
 
 - [ ] **SCA7, SCE-8: Comments describe a digest of `None`, a missing implementation, a probe that deletes, and drops only after a run, none of which exist.** *docs*
   - **Where:** crates/scenarium/src/exec/engine/tests/cache_persistence/blob_recovery.rs:132-137; crates/scenarium/src/exec/cache/runtime_cache/mod.rs:497-499; crates/scenarium/src/exec/resolve/mod.rs:19-26; crates/scenarium/src/exec/executor/mod.rs:64 and the `Err(error)` arm of `needs_invoke` ("its digest stays `None`"); crates/scenarium/src/exec/report/node_status.rs:19-20; crates/darkroom/src/gui/state/run_state/run_outcome.rs:12; crates/scenarium/src/exec/engine/mod.rs:50; crates/scenarium/src/worker/protocol.rs:59; crates/darkroom/src/core/worker_bridge/mod.rs:143; crates/darkroom/src/core/io/preferences/memory_headroom.rs:5

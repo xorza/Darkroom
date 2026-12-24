@@ -4,7 +4,7 @@ use scenarium::{Binding, Boundary, GraphId, InputPort, OutputPort, PortId};
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
-use crate::core::edit::port_edit::{DataSide, PortEdit};
+use crate::core::edit::port_edit::{self, PortEdit};
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -221,11 +221,9 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
             let output = decl.ports().output(start.port)?;
             let port = PortId::mint(|id| interface.ports().output(id).is_some());
             (
-                PortEdit::Add {
-                    side: DataSide::Outputs,
+                PortEdit::AddOutput {
                     port,
-                    name: output.name.clone(),
-                    data_type: output.data_type,
+                    decl: output.port.clone(),
                 },
                 GraphIntent::SetInput {
                     input: InputPort::new(boundary, port),
@@ -239,12 +237,23 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
                 return None;
             }
             let port = PortId::mint(|id| interface.ports().input(id).is_some());
+            let mut exposed = port_edit::exposed_input(input.data_type, &[input]);
+            // What the input held is the port's default, so each instance goes on as it ran. A path
+            // is this machine's.
+            if let Some(Binding::Const(value)) = body
+                .wiring()
+                .binding(InputPort::new(start.node_id, start.port))
+                && value.as_fs_paths().is_none()
+            {
+                let holding = exposed.clone().default(value.clone());
+                if graph_ctx.library().admits_default(&holding) {
+                    exposed = holding;
+                }
+            }
             (
-                PortEdit::Add {
-                    side: DataSide::Inputs,
+                PortEdit::AddInput {
                     port,
-                    name: input.name.clone(),
-                    data_type: input.data_type,
+                    decl: exposed,
                 },
                 GraphIntent::SetInput {
                     input: InputPort::new(start.node_id, start.port),

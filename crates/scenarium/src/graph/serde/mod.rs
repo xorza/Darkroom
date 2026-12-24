@@ -17,7 +17,7 @@ use crate::graph::binding::Binding;
 use crate::graph::compound::Compound;
 use crate::graph::ghost_node::GhostNode;
 use crate::graph::ghost_wiring::{GhostBinding, GhostSubscription};
-use crate::graph::interface_change::WiringChange;
+use crate::graph::interface_change::{DefaultMove, WiringChange};
 use crate::graph::node::Node;
 use crate::graph::subscription::Subscription;
 use crate::identity::{CompoundId, FuncId, GraphId, InputPort, NodeId};
@@ -71,6 +71,13 @@ pub(super) fn deserialize_wiring_changes<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<GraphId, WiringChange>, D::Error> {
     unique_pairs(deserializer, "wiring change of graph")
+}
+
+/// An interface change's defaults, refusing an input given twice.
+pub(super) fn deserialize_default_moves<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<InputPort, DefaultMove>, D::Error> {
+    unique_pairs(deserializer, "default of input port")
 }
 
 /// The node table, decoded as a map but refusing a repeated id: keeping the last would

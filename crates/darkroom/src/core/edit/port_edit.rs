@@ -3,9 +3,9 @@
 //!
 //! # Decisions
 //!
-//! - **A port's type is inferred when the port is made, then held as its declaration**: the first
-//!   wire names the type, the name and the default; a collapse reads them off each crossing wire;
-//!   the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
+//! - **A port is declared as what it feeds when it is made, then held as that declaration**
+//!   ([`exposed_input`]): the first wire gives the type, the name, the default, the picker and the
+//!   need; a collapse reads them off each crossing wire; the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
 //!   from the inner wiring on every edit, where removing the last inner wire breaks wires on
 //!   instances in other graphs; a type picked by hand first, as Unreal's Function Input ([material
 //!   function
@@ -72,12 +72,15 @@ pub(crate) enum PortEdit {
         port: PortId,
         value: Option<ConstValue>,
     },
-    /// Add a data port at the end of its list, under `port`, a fresh id.
-    Add {
-        side: DataSide,
+    /// Add an input at the end of its list, under `port`, a fresh id.
+    AddInput {
         port: PortId,
-        name: String,
-        data_type: DataType,
+        decl: InputDecl,
+    },
+    /// Add an output at the end of its list, under `port`, a fresh id.
+    AddOutput {
+        port: PortId,
+        decl: OutputDecl,
     },
     /// Add an event at the end of the list, under `port`, a fresh id, named "event" with the next
     /// free number.
@@ -87,13 +90,6 @@ pub(crate) enum PortEdit {
     /// Give the interface the trigger an instance hears on its pin, or take it away. A blank name
     /// keeps the trigger's own.
     SetTrigger(Option<EventDecl>),
-}
-
-/// The data lists of an interface, the sides a typed port is added to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DataSide {
-    Inputs,
-    Outputs,
 }
 
 impl PortEdit {
@@ -168,19 +164,8 @@ impl PortEdit {
                     }
                 }
             }
-            Self::Add {
-                side,
-                port,
-                name,
-                data_type,
-            } => match side {
-                DataSide::Inputs => ports
-                    .inputs
-                    .push(Numbered::new(port, InputDecl::optional(name, data_type))),
-                DataSide::Outputs => ports
-                    .outputs
-                    .push(Numbered::new(port, OutputDecl::new(name, data_type))),
-            },
+            Self::AddInput { port, decl } => ports.inputs.push(Numbered::new(port, decl)),
+            Self::AddOutput { port, decl } => ports.outputs.push(Numbered::new(port, decl)),
             Self::AddEvent { port } => {
                 let held = &events.events;
                 let name = free_name("event", held.len(), |name| {
@@ -208,6 +193,31 @@ impl PortEdit {
     }
 }
 
+/// The declaration an interface input of `data_type` takes from the inputs it feeds, at least one:
+/// the first one's whole where all are of that type and admit the same constants, else its name
+/// alone. It is required, or takes only a constant, where any of them is or does. A path default
+/// stays out, as it names a place on this machine.
+pub(crate) fn exposed_input(data_type: DataType, consumers: &[&InputDecl]) -> InputDecl {
+    let first = consumers[0];
+    let alike = consumers
+        .iter()
+        .all(|consumer| consumer.data_type == data_type && consumer.domain == first.domain);
+    let mut decl = if alike {
+        first.clone()
+    } else {
+        InputDecl::optional(first.name.clone(), data_type)
+    };
+    decl.required = consumers.iter().any(|consumer| consumer.required);
+    decl.const_only = consumers.iter().any(|consumer| consumer.const_only);
+    let path = matches!(data_type, DataType::Dir | DataType::File { .. });
+    // "Explicitly unset" is no default of a port another consumer requires.
+    let unset = decl.required && decl.default_value == Some(ConstValue::Null);
+    if path || unset {
+        decl.default_value = None;
+    }
+    decl
+}
+
 /// Move the item `is` names one place in `items` by `shift`; nothing at the end of the list or
 /// for an item `items` lacks.
 fn shift_port<T>(items: &mut [T], is: impl Fn(&T) -> bool, shift: Shift) {
@@ -226,11 +236,11 @@ fn shift_port<T>(items: &mut [T], is: impl Fn(&T) -> bool, shift: Shift) {
 #[cfg(test)]
 mod tests {
     use scenarium::{
-        ConstValue, DataType, EnumId, EnumType, InputDecl, Interface, Library, Numbered,
+        ConstValue, DataType, EnumId, EnumType, FloatSpan, InputDecl, Interface, Library, Numbered,
         OutputDecl, PortId, Ports,
     };
 
-    use crate::core::edit::port_edit::{DataSide, InterfaceSide, PortEdit, Shift};
+    use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift, exposed_input};
 
     fn interface() -> Interface {
         Interface::new(Ports {
@@ -345,11 +355,9 @@ mod tests {
         .apply(&base, &Library::default());
         assert_eq!(set.inputs()[2].default_value, Some(ConstValue::Int(7)));
 
-        let added = PortEdit::Add {
-            side: DataSide::Outputs,
+        let added = PortEdit::AddOutput {
             port: id(10),
-            name: "more".to_string(),
-            data_type: DataType::Bool,
+            decl: OutputDecl::new("more", DataType::Bool),
         }
         .apply(&base, &Library::default());
         assert_eq!(
@@ -364,6 +372,53 @@ mod tests {
             .apply(&base, &Library::default()),
             base
         );
+    }
+
+    /// An input alone in feeding a port declares it whole, but for a path default. Two of one type
+    /// and span do so by the first, the need of either kept; of two spans, or of another type than
+    /// the wire's, only the name goes over.
+    #[test]
+    fn an_exposed_input_is_declared_as_what_it_feeds() {
+        let spanned = |name: &str, max| {
+            InputDecl::required(name, DataType::Float)
+                .float_span(FloatSpan::between(0.0, max))
+                .default(1.0)
+                .description("how much")
+        };
+        let gain = spanned("gain", 1.0);
+        assert_eq!(exposed_input(DataType::Float, &[&gain]), gain);
+        let bias = InputDecl {
+            required: false,
+            const_only: true,
+            ..spanned("bias", 1.0)
+        };
+        assert_eq!(
+            exposed_input(DataType::Float, &[&bias, &gain]),
+            InputDecl {
+                required: true,
+                ..bias.clone()
+            }
+        );
+        let plain = |name: &str, data_type| InputDecl::required(name, data_type);
+        let wide = spanned("wide", 10.0);
+        assert_eq!(
+            exposed_input(DataType::Float, &[&gain, &wide]),
+            plain("gain", DataType::Float)
+        );
+        assert_eq!(
+            exposed_input(DataType::Int, &[&gain]),
+            plain("gain", DataType::Int)
+        );
+
+        let folder = InputDecl::optional("folder", DataType::Dir);
+        let here = folder
+            .clone()
+            .default(ConstValue::FsPath("/data".to_owned()));
+        assert_eq!(exposed_input(DataType::Dir, &[&here]), folder);
+        let unset = InputDecl::optional("seed", DataType::Int).default(ConstValue::Null);
+        let needed = InputDecl::required("seed", DataType::Int);
+        assert_eq!(exposed_input(DataType::Int, &[&unset]), unset);
+        assert_eq!(exposed_input(DataType::Int, &[&unset, &needed]), needed);
     }
 
     /// A default is an enum's own variant: a retype keeps the one the new enum has too and clears

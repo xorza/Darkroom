@@ -91,10 +91,12 @@ impl SetInterface {
     }
 
     /// The ports of every instance and both boundary nodes change, in every graph that places
-    /// one, and a refused constant takes its editor with it.
+    /// one, and a refused constant and a moved default change which inputs show an editor.
     pub(super) fn facts(&self) -> EditFacts {
-        let refused = || self.change.graphs().map(|(_, wiring)| wiring.refused());
-        let count = refused()
+        let count = self
+            .change
+            .graphs()
+            .map(|(_, wiring)| wiring.refused())
             .map(|refused| refused.bindings().len() + refused.subscriptions().len())
             .sum();
         let (dropped, ghosted) = match self.change.fate() {
@@ -103,10 +105,12 @@ impl SetInterface {
         };
         EditFacts {
             ports: true,
-            binding_kind: refused().any(|refused| {
-                refused
-                    .bindings()
-                    .any(|(_, ghost)| matches!(ghost.binding(), Binding::Const(_)))
+            binding_kind: self.change.graphs().any(|(_, wiring)| {
+                wiring.moves_defaults()
+                    || wiring
+                        .refused()
+                        .bindings()
+                        .any(|(_, ghost)| matches!(ghost.binding(), Binding::Const(_)))
             }),
             dropped,
             ghosted,

@@ -3,12 +3,18 @@
 //! # Decisions
 //!
 //! - **An interface edit is the set's, and it changes another graph only by the wiring it
-//!   refuses and the ghosts it names.** A reorder and a rename change no binding, as wiring names
-//!   a port by id. A removed port refuses the wires and constants on it in every graph, a retyped
-//!   one those it no longer admits, and a kept ghost naming a removed port takes its name, as a
-//!   func's remap does; undo puts each back, so the record is the two interfaces, those bindings
-//!   and those ghosts. Refused: the interface as a field a host sets, which leaves the refused
+//!   refuses, the ghosts it names and the defaults of the ports it gains or takes.** A reorder and
+//!   a rename change no binding, as wiring names a port by id. A removed port refuses the wires and
+//!   constants on it in every graph, a retyped one those it no longer admits, and a kept ghost
+//!   naming a removed port takes its name, as a func's remap does; undo puts each back, so the
+//!   record is the two interfaces, those bindings and those ghosts. Refused: the interface as a field a host sets, which leaves the refused
 //!   wires in other graphs to each host.
+//! - **An input the edit gains takes its default on each instance, and a constant that was the
+//!   old default is no wiring of yours**, whoever edits, as a func that gains or loses an input
+//!   treats its saved nodes: else each instance placed before stops running, or runs with another
+//!   result than a new one, and a removed port leaves a ghost holding a default nobody set.
+//!   Refused: a default for an update alone, as exposing an inner input that held a constant makes
+//!   the same hole.
 //! - **What it refuses is dropped or kept as ghosts, as the caller says** ([`RefusedFate`]). A
 //!   port a person removes or retypes takes its wiring, as they pointed at it; an update from a
 //!   library changes the interface under them, as a func update does, so it keeps the wiring as
@@ -18,14 +24,14 @@
 //!   ([thread](https://forums.unrealengine.com/t/new-dead-pin-functionality-buggy/404854)),
 //!   which leaves a row on every instance for a port removed on purpose; a drop for both, which
 //!   takes your wires for another author's edit.
-//! - **The plan reads a copy of the set under the new interface**, so the one admission rule
-//!   decides what goes, at the cost of one copy of the graphs per interface edit. Refused: a
-//!   second rule beside [`Graph::admit`](crate::Graph::admit), which would drift from it.
+//! - **The plan reads the graphs under a copy of the declarations with the new interface**, so the
+//!   one admission rule decides what goes. Refused: a second rule beside [`Graph::admit`](crate::Graph::admit), which would drift from it.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::data::const_value::ConstValue;
 use crate::decl::saved_decl::{SavedEvent, SavedPort};
 use crate::graph::RefusedWiring;
 use crate::graph::binding::Binding;
@@ -67,6 +73,20 @@ pub struct WiringChange {
     named_before: GhostWiring,
     /// The same ghosts, named: each end the edit removes under the name the old interface gave it.
     named_after: GhostWiring,
+    /// Each input of an instance whose default comes or goes with the edit.
+    #[serde(
+        serialize_with = "crate::graph::serde::serialize_pairs",
+        deserialize_with = "crate::graph::serde::deserialize_default_moves"
+    )]
+    defaults: BTreeMap<InputPort, DefaultMove>,
+}
+
+/// A default an interface edit takes off or puts on one input; `None` is unbound.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DefaultMove {
+    before: Option<ConstValue>,
+    after: Option<ConstValue>,
 }
 
 impl WiringChange {
@@ -74,8 +94,12 @@ impl WiringChange {
         &self.refused
     }
 
+    pub fn moves_defaults(&self) -> bool {
+        !self.defaults.is_empty()
+    }
+
     fn is_empty(&self) -> bool {
-        self.refused.is_empty() && self.named_before.is_empty()
+        self.refused.is_empty() && self.named_before.is_empty() && self.defaults.is_empty()
     }
 }
 
@@ -117,7 +141,8 @@ impl InterfaceChange {
 impl GraphSet {
     /// What setting compound `id`'s interface to `to` changes: each binding, in any graph, on or
     /// from an instance of `id`, or a boundary node of its graph, whose port the new interface
-    /// lacks or no longer admits, which `fate` drops or keeps as ghosts.
+    /// lacks or no longer admits, which `fate` drops or keeps as ghosts, and each default of an
+    /// input it gains or loses.
     ///
     /// # Panics
     /// If this set holds no compound under `id`.
@@ -210,6 +235,10 @@ impl GraphSet {
                     name: old.name.clone(),
                 })
             };
+            let places = |port: InputPort| {
+                held.find(port.node_id)
+                    .is_some_and(|node| node.compound() == Some(id))
+            };
             for refusal in held.refused_wiring(scope) {
                 let port = match refusal {
                     RefusedWiring::Binding { port, .. } => port,
@@ -225,6 +254,14 @@ impl GraphSet {
                     }
                 };
                 let source = match held.wiring.bindings[&port].clone() {
+                    Binding::Const(value)
+                        if places(port) && default_of(&before, port) == Some(&value) =>
+                    {
+                        let after = default_of(&to, port).cloned();
+                        let before = Some(value);
+                        change.defaults.insert(port, DefaultMove { before, after });
+                        continue;
+                    }
                     Binding::Const(value) => GhostSource::Const(value),
                     Binding::Wire(output) => GhostSource::Wire {
                         output,
@@ -238,6 +275,19 @@ impl GraphSet {
                         source,
                     },
                 );
+            }
+            for node in held.iter().filter(|node| node.compound() == Some(id)) {
+                for input in to.inputs() {
+                    let port = InputPort::new(node.node_id, input.id);
+                    if before.ports().input(input.id).is_none()
+                        && input.default_value.is_some()
+                        && held.input_state(port) == InputState::Unbound
+                    {
+                        let after = input.default_value.clone();
+                        let before = None;
+                        change.defaults.insert(port, DefaultMove { before, after });
+                    }
+                }
             }
             // A kept ghost whose end names a removed port takes the old interface's name, as a
             // func's remap does (`port_map`), so its row reads by name, not number.
@@ -319,6 +369,22 @@ impl GraphSet {
                 );
                 held.set_input_state(port, to);
             }
+            for (&port, DefaultMove { before, after }) in &wiring.defaults {
+                let [from, to] = match side {
+                    ChangeSide::After => [before, after],
+                    ChangeSide::Before => [after, before],
+                }
+                .map(|value| match value {
+                    Some(value) => InputState::Live(Binding::Const(value.clone())),
+                    None => InputState::Unbound,
+                });
+                assert_eq!(
+                    held.input_state(port),
+                    from,
+                    "an interface edit moves the default it recorded"
+                );
+                held.set_input_state(port, to);
+            }
             for (&subscription, ghost) in &wiring.refused.subscriptions {
                 let refused = match change.fate {
                     RefusedFate::Drop => SubscriptionState::Absent,
@@ -361,6 +427,11 @@ impl GraphSet {
             self.set_interface(change.id, change.after.clone());
         }
     }
+}
+
+/// The default `interface` gives the instance's input `port`.
+fn default_of(interface: &Interface, port: InputPort) -> Option<&ConstValue> {
+    interface.ports().input(port.port)?.default_value.as_ref()
 }
 
 #[cfg(test)]
