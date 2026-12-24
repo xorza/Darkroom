@@ -572,12 +572,12 @@ mod tests {
         }
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("state.bin");
-        for (mode, bytes) in [
-            (PublicationMode::Durable, b"durable" as &[u8]),
-            (PublicationMode::Cache, b"cache"),
+        for (mode, text) in [
+            (PublicationMode::Durable, "durable"),
+            (PublicationMode::Cache, "cache"),
         ] {
-            publish_bytes(&path, bytes, mode).unwrap();
-            assert_eq!(fs::read(&path).unwrap(), bytes);
+            publish_bytes(&path, text.as_bytes(), mode).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), text.as_bytes());
         }
         assert!(FileSystem::free_space(&folder).is_some_and(|bytes| bytes > 0));
     }
