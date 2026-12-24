@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use common::internals::alone::alone;
 use common::{LogRing, TempDir, fs, par, thread as threads};
 use darkroom::driver::error::DriverError;
-use darkroom::driver::state::Detail;
+use darkroom::driver::state::{Detail, NodeRun};
 use darkroom::driver::{DisplayKind, SessionConfig};
 use darkroom::internals::fixture;
 use glam::UVec2;
@@ -314,8 +314,21 @@ fn an_opened_project_is_driven_through_the_tools() {
         2
     );
 
+    // A concise node says only what a concise report holds, so no list reads as empty.
+    let keys = |value: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    };
+    let main = &opened["state"]["graphs"][0];
+    assert_eq!(keys(&main["nodes"][0]), ["func", "name", "screen"]);
+    assert_eq!(main.get("details"), None);
     let state = client.call_json("darkroom_state", &json!({ "detail": "detailed" }));
     let main = &state["graphs"][0];
+    assert_eq!(
+        keys(&main["nodes"][0]["details"]),
+        ["id", "inputs", "outputs", "run"]
+    );
     assert_eq!(main["name"], "main");
     let names: Vec<&str> = main["nodes"]
         .as_array()
@@ -420,6 +433,26 @@ fn an_opened_project_is_driven_through_the_tools() {
         Value::Null,
         "a project that does not open leaves the new document open"
     );
+}
+
+/// A node's run is in the protocol by the report's own names.
+#[test]
+fn a_run_is_written_in_snake_case_with_its_fields() {
+    for (run, written) in [
+        (NodeRun::NotRun, json!("not_run")),
+        (
+            NodeRun::Executed { seconds: 0.25 },
+            json!({ "executed": { "seconds": 0.25 } }),
+        ),
+        (
+            NodeRun::MissingInputs {
+                ports: vec!["Image".to_owned()],
+            },
+            json!({ "missing_inputs": { "ports": ["Image"] } }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(run).unwrap(), written);
+    }
 }
 
 /// A quit, which an action asks, ends the session and the server, and says so in place of the

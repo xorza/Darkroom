@@ -4,15 +4,17 @@ use glam::Vec2;
 use palantir::InspectedWidget;
 use palantir::{Rect, Sense, Ui};
 use scenarium::{
-    Binding, GhostNode, GhostSource, Graph, GraphId, InputPort, NodeId, NodeTriggers, OutputPort,
-    ProgramId, SavedPort, Scope, TriggerPort,
+    Binding, GhostNode, GhostSource, Graph, GraphId, InputPort, Node, NodeDecl, NodeId,
+    NodeTriggers, OutputPort, ProgramId, SavedPort, Scope, TriggerPort,
 };
 use serde::Serialize;
 
 use crate::core::document::Document;
+use crate::driver::locator;
 use crate::gui::app::App;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
 
 /// The characters of a widget's text a [`UiList`] keeps: a scroll area's text is all its rows.
 pub const TEXT_CUT: usize = 120;
@@ -56,20 +58,26 @@ pub struct GraphSummary {
     /// The nodes whose name holds the report's filter, by name, at most [`NODE_LIMIT`] of them.
     pub nodes: Vec<NodeSummary>,
     pub omitted: usize,
+    /// The selected nodes, ghost nodes included.
     pub selection: Vec<String>,
+    /// The count of selected wire ties, which have no name.
+    pub ties_selected: usize,
     /// The nodes the graph keeps and cannot hold, with what they were.
     pub ghost_nodes: Vec<GhostNodeSummary>,
     /// The wiring the graph keeps and cannot hold, each as
     /// `<node>.<output> -> <node>.<input>`, `const <value> -> <node>.<input>` or
     /// `<node>.<event> => <node>`, a port no declaration gives by its saved name or number.
     pub ghosts: Vec<String>,
-    pub details: Option<Details>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<GraphDetails>,
 }
 
 /// One node a graph keeps and cannot hold.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GhostNodeSummary {
     pub name: String,
+    /// As [`NodeSummary::screen`].
+    pub screen: Option<[f32; 4]>,
     /// Why the load took it out.
     pub reason: String,
     /// What its func was called, where a save kept it.
@@ -84,11 +92,43 @@ pub struct NodeSummary {
     pub func: String,
     /// The body's visible rect in the window, `[x, y, w, h]` in logical pixels; `None` off screen.
     pub screen: Option<[f32; 4]>,
-    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<NodeDetails>,
+}
+
+/// What a detailed report adds about a node.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NodeDetails {
+    pub id: String,
     pub inputs: Vec<PortSummary>,
     pub outputs: Vec<String>,
-    /// How its last run went, in the instance its graph's pane shows.
-    pub run: Option<String>,
+    pub run: NodeRun,
+}
+
+/// How a node's last run went, in the instance its graph's pane shows; for an instance, what its
+/// nodes came to.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeRun {
+    NotRun,
+    Cached,
+    Executed {
+        seconds: f64,
+    },
+    /// For `seconds` so far.
+    Running {
+        seconds: f64,
+    },
+    /// The inputs the run could not satisfy, by name; none for an instance, whose nodes inside
+    /// miss them.
+    MissingInputs {
+        ports: Vec<String>,
+    },
+    Failed {
+        message: Option<String>,
+    },
+    /// A node before it failed.
+    Skipped,
 }
 
 /// One input port.
@@ -101,7 +141,7 @@ pub struct PortSummary {
 
 /// What a detailed report adds about a whole graph.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Details {
+pub struct GraphDetails {
     /// Every wire with a listed node's name at either end, `<node>.<output> -> <node>.<input>`.
     pub wires: Vec<String>,
     pub pan: Vec2,
@@ -131,15 +171,9 @@ pub struct UiWidget {
 }
 
 impl State {
-    /// `app` as its last frame shows it in `ui`, with `log` as the lines since the last report,
-    /// keeping the nodes whose name contains `nodes`.
-    pub(crate) fn of(
-        app: &App,
-        ui: &Ui,
-        detail: Detail,
-        nodes: Option<&str>,
-        log: Vec<String>,
-    ) -> Self {
+    /// `app` as its last frame shows it in `ui`, keeping the nodes whose name contains `nodes`, its
+    /// log for the driver to fill.
+    pub(crate) fn of(app: &App, ui: &Ui, detail: Detail, nodes: Option<&str>) -> Self {
         let open = app.open_document();
         let document = open.document();
         let mut widgets = Vec::new();
@@ -166,7 +200,7 @@ impl State {
                     .map_or_else(|| format!("{id:?}"), |widget| widget.text.clone())
             }),
             status: app.status().cur().map(|message| message.line.to_string()),
-            log,
+            log: Vec::new(),
             can_undo: open.can_undo(),
         }
     }
@@ -176,6 +210,30 @@ impl State {
             .iter()
             .find(|graph| graph.active)
             .expect("one graph is active")
+    }
+}
+
+impl NodeRun {
+    /// `status` of a node `decl` declares.
+    fn of(status: &ExecStatus, decl: NodeDecl<'_>) -> Self {
+        match status {
+            ExecStatus::None => Self::NotRun,
+            ExecStatus::Cached => Self::Cached,
+            &ExecStatus::Executed(seconds) => Self::Executed { seconds },
+            ExecStatus::Running(since) => Self::Running {
+                seconds: since.elapsed().as_secs_f64(),
+            },
+            ExecStatus::MissingInputs(ports) => Self::MissingInputs {
+                ports: ports
+                    .iter()
+                    .map(|&idx| decl.inputs()[idx].name.clone())
+                    .collect(),
+            },
+            ExecStatus::Errored(message) => Self::Failed {
+                message: message.clone(),
+            },
+            ExecStatus::Skipped => Self::Skipped,
+        }
     }
 }
 
@@ -193,15 +251,14 @@ impl Report<'_> {
     fn graph(&self, id: GraphId) -> GraphSummary {
         let Self {
             app,
-            ui,
             document,
             detailed,
             nodes,
+            ..
         } = *self;
         let graph = document.graphs.graph(id);
         let scope = document.graphs.scope(app.library(), id);
         let view = document.view(id);
-        let through = document.through(id);
         let listed = |name: &str| nodes.is_none_or(|part| name.contains(part));
         // By name, then id, as a reader looks a node up by its name.
         let mut matching: Vec<_> = graph
@@ -227,65 +284,97 @@ impl Report<'_> {
                 .into_iter()
                 .take(NODE_LIMIT)
                 .map(|node| {
-                    let node_id = node.node_id;
                     let decl = scope.decl(&node);
-                    let mut state = NodeSummary {
+                    NodeSummary {
                         name: scope.title(&node).to_owned(),
                         func: decl.name().to_string(),
-                        screen: ui.response_for(wid::body(id, node_id)).rect.map(rect),
-                        id: None,
-                        inputs: Vec::new(),
-                        outputs: Vec::new(),
-                        run: None,
-                    };
-                    if detailed {
-                        state.id = Some(node_id.to_string());
-                        state.inputs = decl
-                            .inputs()
-                            .iter()
-                            .map(|input| PortSummary {
-                                name: input.name.clone(),
-                                binding: binding(graph, scope, InputPort::new(node_id, input.id)),
-                            })
-                            .collect();
-                        state.outputs = decl
-                            .outputs()
-                            .iter()
-                            .map(|output| output.name.clone())
-                            .collect();
-                        state.run = through
-                            .and_then(|path| app.run_state().node(ProgramId::of(*path, node_id)))
-                            .map(|node| format!("{:?}", node.status()));
+                        screen: self.screen(id, node.node_id),
+                        details: detailed.then(|| NodeDetails {
+                            id: node.node_id.to_string(),
+                            inputs: decl
+                                .inputs()
+                                .iter()
+                                .map(|input| PortSummary {
+                                    name: input.name.clone(),
+                                    binding: binding(
+                                        graph,
+                                        scope,
+                                        InputPort::new(node.node_id, input.id),
+                                    ),
+                                })
+                                .collect(),
+                            outputs: decl
+                                .outputs()
+                                .iter()
+                                .map(|output| output.name.clone())
+                                .collect(),
+                            run: self.run(id, node.node_id, &node, decl),
+                        }),
                     }
-                    state
                 })
                 .collect(),
             selection: view
                 .selected
                 .iter()
-                .filter_map(|item| {
-                    graph
-                        .find(item.node()?)
-                        .map(|node| scope.title(node).to_owned())
-                })
+                .filter_map(|item| item.node())
+                .map(|node_id| node_title(graph, scope, node_id).to_owned())
                 .collect(),
+            ties_selected: view
+                .selected
+                .iter()
+                .filter(|item| item.node().is_none())
+                .count(),
             ghost_nodes: graph
                 .ghost_nodes()
                 .filter(|(_, ghost)| listed(ghost.title()))
-                .map(|(_, ghost)| GhostNodeSummary {
+                .map(|(node_id, ghost)| GhostNodeSummary {
                     name: ghost.title().to_owned(),
+                    screen: self.screen(id, node_id),
                     reason: ghost.reason.to_string(),
                     was: ghost.saved.as_ref().map(|saved| saved.name.clone()),
                 })
                 .collect(),
             ghosts: ghosts(graph, scope),
-            details: detailed.then(|| Details {
+            details: detailed.then(|| GraphDetails {
                 wires: wires(graph, scope, listed),
                 pan: view.viewport.pan,
                 zoom: view.viewport.zoom,
             }),
         }
     }
+
+    /// The visible rect of a node's body.
+    fn screen(&self, graph: GraphId, node_id: NodeId) -> Option<[f32; 4]> {
+        locator::visible(self.ui.response_for(wid::body(graph, node_id)).rect).map(rect)
+    }
+
+    fn run(&self, graph: GraphId, node_id: NodeId, node: &Node, decl: NodeDecl<'_>) -> NodeRun {
+        let run_state = self.app.run_state();
+        let status = self.document.through(graph).and_then(|&path| {
+            if node.compound().is_some() {
+                run_state
+                    .instance(path.child(node_id))
+                    .map(InstanceRunState::status)
+            } else {
+                run_state
+                    .node(ProgramId::of(path, node_id))
+                    .map(NodeRunState::status)
+            }
+        });
+        status.map_or(NodeRun::NotRun, |status| NodeRun::of(status, decl))
+    }
+}
+
+/// Each node `graph` shows a card of, by id and title: the nodes in its order, then the ghost
+/// nodes.
+pub(crate) fn cards<'a>(
+    graph: &'a Graph,
+    scope: Scope<'a>,
+) -> impl Iterator<Item = (NodeId, &'a str)> {
+    let nodes = graph
+        .iter()
+        .map(move |node| (node.node_id, node_title(graph, scope, node.node_id)));
+    nodes.chain(graph.ghost_nodes().map(|(id, ghost)| (id, ghost.title())))
 }
 
 impl UiList {
@@ -437,10 +526,13 @@ fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use scenarium::GraphId;
+    use lens::MlModelPaths;
+    use scenarium::{GraphId, NodeDecl};
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::driver::state::{trigger_name, wires};
+    use crate::core::runtime_library::RuntimeLibrary;
+    use crate::driver::state::{NodeRun, trigger_name, wires};
+    use crate::gui::state::run_state::ExecStatus;
 
     /// The wires come sorted, whatever the graph's order; a filter keeps those with a listed
     /// node at either end.
@@ -468,6 +560,36 @@ mod tests {
                 "sum.out0 -> mult.in0",
             ]
         );
+    }
+
+    /// Each status in the report's words, a missing input by the name the declaration gives it.
+    #[test]
+    fn a_run_reads_in_the_reports_own_words() {
+        let library = RuntimeLibrary::new(&MlModelPaths::default());
+        let func = library.cur().by_name("Brightness / Contrast").unwrap();
+        for (status, reported) in [
+            (ExecStatus::None, NodeRun::NotRun),
+            (ExecStatus::Cached, NodeRun::Cached),
+            (
+                ExecStatus::Executed(0.25),
+                NodeRun::Executed { seconds: 0.25 },
+            ),
+            (
+                ExecStatus::MissingInputs(vec![0]),
+                NodeRun::MissingInputs {
+                    ports: vec!["Image".to_owned()],
+                },
+            ),
+            (
+                ExecStatus::Errored(Some("no file".to_owned())),
+                NodeRun::Failed {
+                    message: Some("no file".to_owned()),
+                },
+            ),
+            (ExecStatus::Skipped, NodeRun::Skipped),
+        ] {
+            assert_eq!(NodeRun::of(&status, NodeDecl::Func(func)), reported);
+        }
     }
 
     /// A subscription's end reads as its node's title on the node's own trigger, and with the id

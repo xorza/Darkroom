@@ -268,10 +268,10 @@ impl Driver {
         // only once no answer is queued, and a closed window has no dialogs.
         let frames = played?;
         let unused_answers = unused.map_err(failed(actions.len()))?;
-        // Not `Self::state`, whose report takes the log lines a later `state` call is owed.
+        // Not `Self::state`, which takes the log lines a later `state` call is owed.
         let state = self
             .backend
-            .read(|app, ui| State::of(app, ui, Detail::Concise, None, Vec::new()))
+            .read(|app, ui| State::of(app, ui, Detail::Concise, None))
             .map_err(failed(actions.len()))?;
         Ok(ActReport {
             frames,
@@ -284,10 +284,13 @@ impl Driver {
 
     /// The editor as its last frame shows it, keeping the nodes whose name contains `nodes`.
     pub fn state(&mut self, detail: Detail, nodes: Option<&str>) -> Result<State, DriverError> {
-        let log = self.log.drain();
         let nodes = nodes.map(str::to_owned);
-        self.backend
-            .read(move |app, ui| State::of(app, ui, detail, nodes.as_deref(), log))
+        let mut state = self
+            .backend
+            .read(move |app, ui| State::of(app, ui, detail, nodes.as_deref()))?;
+        // Past the read, as one that fails leaves the log for the next.
+        state.log = self.log.drain();
+        Ok(state)
     }
 
     /// The visible interactive widgets whose text contains `filter`, at most `limit`.

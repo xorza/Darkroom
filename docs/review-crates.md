@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 11 batches, 160 items
+- [Part 2: Plan](#part-2-plan): 11 batches, 155 items
 
 # Part 1: Proposal
 
@@ -2035,45 +2035,6 @@ Each item whose shape differs from its target, and why.
 ## Batch 11: The driver, the MCP server and the packages
 
 Files: `common`: `json_schema`; `common-derive`: `json_schema.rs`; `darkroom`: `AGENTS.md`, `core/io`, `core/runtime_host`, `driver`, `gui/app`, `gui/dialogs`; `darkroom-app`: `build.rs`, `mcp`, `packaging/linux`, `packaging/macos`; `scenarium`: `decl/value_domain`.
-
-- [ ] **DAP-5: A node, title or port locator presses whatever covers it, and a canvas point off the canvas presses the neighbouring pane, both reported as done.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/locator.rs:43-107; crates/darkroom/src/driver/shot.rs:75-100
-  - **Defect:** palantir's `reached()` guards text and id targets only (palantir/src/driver/locator.rs:249-257, :296-318), and `point_for` checks only for a disabled widget. No new palantir API is needed: `Ui::inspect` is public and lists the hit table itself, in paint order with rect and sense (inspected_widget.rs `collect` over `cascade.hit_rows()`). `Region::Node` resolves through the same locator: a cover check in `find_all` would refuse a picture of a node whose footer is covered, which `a_shot_is_the_frame_with_a_legend_of_what_it_shows` takes.
-  - **Who meets it:** any agent on a graph with overlapping nodes, or that names a world point panned out of view
-  - **Target:** (Declared in the proposal.)
-    `World` is `LocateMiss::OffScreen` unless `canvas.contains(at)`; `Region::World` maps both corners by `canvas_point` with no such check, so its `EmptyRegion` cases stay; `Region::Node` uses `NodeFrame`. `Node` tries the footer's middle, then the body's, and takes the first whose topmost press widget is its `wid::body` or `wid::rename`; `NodeHeader` needs `wid::rename`; `Port` needs its `wid::port_circle`. A covered match is left out and `nth` counts the reachable ones, as palantir's text rule does; when none is left, `LocateMiss::Refused { reason: "another widget covers it; move that one, or press a screen point" }`.
-    Tests: drag one node's title so its body covers the other's: `click(node(covered))` is `LocateError::Refused` and the selection stays, and `click(node(covering))` selects it; `click(World(1e4, 1e4))` is `OffScreen`; both `Region::World` cases and the node shot are unchanged.
-  - **Needs:** with DAP-6 (same functions)
-
-- [ ] **DAP-6: Ghost nodes are missing from the locators, the selection and the shot's legend.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/locator.rs:63-68, :109-140; state.rs:58-74, :263-280; shot.rs:209-247
-  - **Defect:** `Graph::iter` walks `nodes` alone (scenarium graph/mod.rs:199), `find` is `None` for a ghost; the card draws a ghost with the same `wid::body` and `wid::rename` (header/mod.rs:343, read-only title). A ghost's ports use `wid::ghost_port`, "no end a wire drag starts on", so refusing them is right. At 1600×1000 the sample's Denoise opens at (98, 257) of the canvas, in view.
-  - **Who meets it:** any agent on a document with a ghost node, the shipped sample's `Denoise` among them; `selection` reads `[]` with one selected, so a Delete surprises
-  - **Target:** in driver/state.rs, `pub(crate) fn cards<'a>(graph: &'a Graph, scope: Scope<'a>) -> impl Iterator<Item = (NodeId, &'a str)>`, live nodes by `scope.title` then ghosts by `GhostNode::title`. `node_ids`, the not-found list and the legend walk it, a ghost's legend ports empty; `find_port` returns `LocateMiss::Refused { reason: "it is a ghost node, whose ports take no wire" }` in place of its `expect`. `GhostNodeSummary` gains `screen: Option<[f32; 4]>` (so it loses `Eq`); `selection` names each selected node by `node_title`; `GraphSummary` gains `ties_selected: usize`.
-    Test in `the_sample_project_runs_to_its_previews`: `act([click(node("Denoise"))])` → `selection == ["Denoise"]`; a port of it is `Refused`; the `GhostNodeSummary` equality compares the three old fields.
-  - **Needs:** DAP-5
-
-- [ ] **DAP-10: `darkroom_state` reports a node's run as the `Debug` text of a private enum, and an instance's as none.** *api, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/state.rs:88-91, :256-258; crates/darkroom/src/driver/tests.rs:1112-1125, :1203-1222
-  - **Defect:** `nodes` holds program nodes alone; an instance's fold is `RunState::instance(path)` (run_state/mod.rs:365), which state.rs never asks, against the field's own doc.
-  - **Who meets it:** any agent reading a detailed state after a run: a time with no unit, a raw clock value, input numbers in place of names, `null` for an instance that ran
-  - **Target:** (Declared in the proposal.)
-    An instance (`node.compound().is_some()`) reads `run_state().instance(path.child(node_id))`, any other node `node(..)`; neither held, or a graph no pane shows an instance of, is `NotRun`. An instance's missing inputs name no port, as its fold holds none.
-    Tests: the two string matches become variants, `Off` and `Save Image` read `NotRun`; in the sample `Adjust A`, `Adjust B` and `Stretch` leave the idle list and read `Executed` or `Cached`; a table over `NodeRun::of` with `MissingInputs(vec![0])` on a func whose first input is `Image` → `["Image"]`, serialized `{"missing_inputs":{"ports":["Image"]}}`.
-  - **Needs:** with DAP-11
-
-- [ ] **DAP-11: A concise report writes the detailed fields as empty, which reads as "no inputs".** *structure, cost*
-  - **Where:** crates/darkroom/src/driver/state.rs:57, :79-92, :221-262
-  - **Defect:** the four fields are filled only `if detailed`; `GraphSummary::details` beside them is the right shape. No reader needs the empty form.
-  - **Who meets it:** every `darkroom_state`, `darkroom_open` and `darkroom_wait_run` answer: 46 bytes a node, and a node with five inputs says `"inputs":[]`
-  - **Target:** `pub struct NodeSummary { pub name: String, pub func: String, pub screen: Option<[f32; 4]>, #[serde(skip_serializing_if = "Option::is_none")] pub details: Option<NodeDetails> }`, `pub struct NodeDetails { pub id: String, pub inputs: Vec<PortSummary>, pub outputs: Vec<String>, pub run: NodeRun }`; `Details` becomes `GraphDetails`, with the same `skip_serializing_if` on `GraphSummary::details`. Test: a concise node's JSON has exactly the keys `func`, `name`, `screen`, and its graph no `details`; the detailed one has both.
-  - **Needs:** DAP-10
-
-- [ ] **DAP-12: `Driver::state` empties the log before the read that can fail.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/driver/mod.rs:181-201; crates/darkroom/src/driver/state.rs:151-160, :190
-  - **Defect:** the drained `Vec` moves into the closure and drops with it on `NativeDialog` and `NoFrame`. Offscreen the read cannot fail.
-  - **Who meets it:** `darkroom --mcp` with a window: a `darkroom_state` that fails while a native dialog or a busy thread holds it loses the warnings that say why
-  - **Target:** `State::of(app, ui, detail, nodes)` sets `log: Vec::new()`; `Driver::state` reads, then `state.log = self.log.drain()`. `act`'s argument and its comment go. No test: the failure needs a window, and the order is one line.
 
 - [ ] **DAP-9: The app states macOS 11 and links ONNX Runtime objects built for macOS 13.4.** *bug, crash*
   - **Where:** crates/darkroom-app/packaging/macos/Info.plist:24-25; .cargo/config.toml; crates/darkroom-app/packaging/macos/bundle.sh:58-67

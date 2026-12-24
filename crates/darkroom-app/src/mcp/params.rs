@@ -149,7 +149,8 @@ pub(crate) enum ActionParam {
     LoseDevice,
 }
 
-/// A place in the window: by what the editor shows first, by text next, by position last.
+/// A place in the window: by what the editor shows first, by text next, by position last. A node,
+/// title, port or text that another widget covers is refused.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum LocatorParam {

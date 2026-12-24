@@ -26,7 +26,7 @@ use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
 use crate::driver::offscreen;
 use crate::driver::shot::{NODE_MARGIN, Region, Shot};
-use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, State};
+use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, State};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
@@ -41,6 +41,9 @@ use std::num::NonZeroU32;
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 const CONVERT: &str = "Convert";
+
+/// A node that ran, its time left out.
+const EXECUTED: NodeRun = NodeRun::Executed { seconds: 0.0 };
 
 fn driver() -> Driver {
     logged(LogRing::default())
@@ -172,9 +175,12 @@ fn clicks_drags_and_keys_edit_the_document() {
     let before = placed(&driver, BRIGHTNESS);
     let header = Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string()));
     driver
-        .act(&[drag(header.clone(), header.offset(Vec2::new(120.0, 60.0)))])
+        .act(&[drag(header.clone(), header.offset(Vec2::new(120.0, 300.0)))])
         .unwrap();
-    assert_eq!(placed(&driver, BRIGHTNESS), before + Vec2::new(120.0, 60.0));
+    assert_eq!(
+        placed(&driver, BRIGHTNESS),
+        before + Vec2::new(120.0, 300.0)
+    );
 
     let wire = drag(
         Locator::app(EditorTarget::Port {
@@ -370,6 +376,51 @@ fn a_node_locator_names_exactly_one_node() {
     let header = Locator::app(EditorTarget::NodeHeader(BRIGHTNESS.to_string()));
     let first = driver.act(&[nth(header, 0)]).unwrap();
     assert_eq!(first.selection, [BRIGHTNESS], "the first title of the two");
+}
+
+/// A press aims where its target takes it: a node under another is refused, its title and its port
+/// too, and the click plays nothing; the one on top is not, and once moved off the other is
+/// reached again. A point of the canvas panned out of view is off screen.
+#[test]
+fn a_press_is_refused_where_its_target_is_covered() {
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-covered");
+    let path = fixture::project(dir.path(), &[BRIGHTNESS, CONVERT]);
+    driver.open(&path, OpenMode::Copy).unwrap();
+    let header = |name: &str| Locator::app(EditorTarget::NodeHeader(name.to_string()));
+    let apart = placed(&driver, CONVERT) - placed(&driver, BRIGHTNESS);
+    let onto = |by: Vec2| drag(header(BRIGHTNESS), header(BRIGHTNESS).offset(by));
+    let report = driver.act(&[onto(apart)]).unwrap();
+    assert_eq!(placed(&driver, BRIGHTNESS), placed(&driver, CONVERT));
+    assert_eq!(report.selection, [BRIGHTNESS]);
+    let port = Locator::app(EditorTarget::Port {
+        node: CONVERT.to_string(),
+        side: Side::In,
+        port: "0".to_string(),
+    });
+    for covered in [node(CONVERT), header(CONVERT), port] {
+        match driver.act(&[click(covered)]) {
+            Err(ActFailure {
+                ran: 0,
+                error: DriverError::Locate(LocateError::Refused { reason, .. }),
+            }) => assert!(reason.starts_with("another widget covers it"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let state = active(driver.state(Detail::Concise, None).unwrap());
+    assert_eq!(state.selection, [BRIGHTNESS]);
+    driver.act(&[click(node(BRIGHTNESS))]).unwrap();
+    let report = driver.act(&[onto(-apart), click(node(CONVERT))]).unwrap();
+    assert_eq!(report.selection, [CONVERT]);
+
+    let away = Locator::app(EditorTarget::World(Vec2::splat(1e4)));
+    assert!(matches!(
+        driver.act(&[click(away)]),
+        Err(ActFailure {
+            error: DriverError::Locate(LocateError::OffScreen { .. }),
+            ..
+        })
+    ));
 }
 
 /// Two clicks on a node's title with a key between them stay two clicks: the second waits out
@@ -1176,27 +1227,24 @@ fn the_sample_project_runs_to_its_previews() {
     wait_run(&mut driver).unwrap();
 
     let state = driver.state(Detail::Detailed, None).unwrap();
-    // An instance runs nothing of its own, and Frame Event, which feeds no sink, runs once the
-    // events start.
-    let idle = ["Adjust A", "Adjust B", "Stretch", "Frame Event"];
     // Each reads what a node inside an instance reads, under one digest, so whichever the run
-    // reaches second takes the other's values.
-    let twinned = ["Auto Stretch", "Brightness / Contrast"];
-    for node in state
-        .active()
-        .nodes
-        .iter()
-        .filter(|node| !idle.contains(&node.name.as_str()))
-    {
-        assert!(
-            node.run
-                .as_ref()
-                .is_some_and(|run| run.starts_with("Executed")
-                    || (twinned.contains(&node.name.as_str()) && run == "Cached")),
-            "{}: {:?}",
-            node.name,
-            node.run
-        );
+    // reaches second takes the other's values: the node, or the instance as a whole.
+    let twinned = [
+        "Adjust A",
+        "Adjust B",
+        "Auto Stretch",
+        "Brightness / Contrast",
+        "Stretch",
+    ];
+    for node in &state.active().nodes {
+        let name = node.name.as_str();
+        match node.details.as_ref().unwrap().run {
+            // It feeds no sink, so it runs once the events start.
+            NodeRun::NotRun if name == "Frame Event" => {}
+            NodeRun::Executed { .. } => {}
+            NodeRun::Cached if twinned.contains(&name) => {}
+            ref run => panic!("{name}: {run:?}"),
+        }
     }
     let mut sizes: Vec<(String, Option<UVec2>)> = state
         .active()
@@ -1245,14 +1293,26 @@ fn the_sample_project_runs_to_its_previews() {
         );
     }
     let main = state.active();
+    let [
+        GhostNodeSummary {
+            name,
+            screen,
+            reason,
+            was,
+        },
+    ] = main.ghost_nodes.as_slice()
+    else {
+        panic!("{:?}", main.ghost_nodes);
+    };
     assert_eq!(
-        main.ghost_nodes,
-        [GhostNodeSummary {
-            name: "Denoise".to_string(),
-            reason: "the library holds no func under its id".to_string(),
-            was: Some("Denoise".to_string()),
-        }]
+        (name.as_str(), reason.as_str(), was.as_deref()),
+        (
+            "Denoise",
+            "the library holds no func under its id",
+            Some("Denoise")
+        )
     );
+    assert!(screen.is_some(), "in view");
     assert_eq!(
         main.ghosts,
         [
@@ -1261,6 +1321,21 @@ fn the_sample_project_runs_to_its_previews() {
             "const Float(0.8) -> Denoise.Strength",
         ]
     );
+
+    let report = driver.act(&[click(node("Denoise"))]).unwrap();
+    assert_eq!(report.selection, ["Denoise"], "a ghost node is selected");
+    let port = Locator::app(EditorTarget::Port {
+        node: "Denoise".to_string(),
+        side: Side::In,
+        port: "Image".to_string(),
+    });
+    assert!(matches!(
+        driver.act(&[click(port)]),
+        Err(ActFailure {
+            error: DriverError::Locate(LocateError::Refused { .. }),
+            ..
+        })
+    ));
 }
 
 /// In On Change, the start, an open runs the previews that are not disabled and nothing else: the
@@ -1278,37 +1353,30 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     // Each node's name and how its last run went, an execution's time left out.
     let runs = |driver: &mut Driver| {
         let state = driver.state(Detail::Detailed, None).unwrap();
-        let mut runs: Vec<(String, Option<String>)> = state
-            .active()
-            .nodes
-            .iter()
+        let nodes = active(state).nodes.into_iter();
+        nodes
             .map(|node| {
-                let run = node.run.as_deref().map(|run| {
-                    if run.starts_with("Executed") {
-                        "Executed".to_owned()
-                    } else {
-                        run.to_owned()
-                    }
-                });
-                (node.name.clone(), run)
+                let run = match node.details.unwrap().run {
+                    NodeRun::Executed { .. } => EXECUTED,
+                    run => run,
+                };
+                (node.name, run)
             })
-            .collect();
-        runs.sort_unstable();
-        runs
+            .collect::<Vec<_>>()
     };
-    let expected = |runs: &[(&str, Option<&str>)]| -> Vec<(String, Option<String>)> {
+    let expected = |runs: &[(&str, NodeRun)]| -> Vec<(String, NodeRun)> {
         runs.iter()
-            .map(|&(name, run)| (name.to_owned(), run.map(str::to_owned)))
+            .map(|(name, run)| ((*name).to_owned(), run.clone()))
             .collect()
     };
     wait_run(&mut driver).unwrap();
     assert_eq!(
         runs(&mut driver),
         expected(&[
-            ("Off", None),
-            ("Save Image", None),
-            ("Shown", Some("Executed")),
-            ("Spare", Some("Executed")),
+            ("Off", NodeRun::NotRun),
+            ("Save Image", NodeRun::NotRun),
+            ("Shown", EXECUTED),
+            ("Spare", EXECUTED),
         ]),
         "the open ran the previews"
     );
@@ -1318,9 +1386,9 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     assert_eq!(
         runs(&mut driver),
         expected(&[
-            ("Off", None),
-            ("Save Image", None),
-            ("Shown", Some("Cached"))
+            ("Off", NodeRun::NotRun),
+            ("Save Image", NodeRun::NotRun),
+            ("Shown", NodeRun::Cached)
         ])
     );
     let shown = driver
@@ -1357,10 +1425,10 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     assert_eq!(
         runs(&mut driver),
         expected(&[
-            ("Off", None),
-            ("Save Image", None),
-            ("Shown", Some("Cached")),
-            ("Spare", Some("Executed")),
+            ("Off", NodeRun::NotRun),
+            ("Save Image", NodeRun::NotRun),
+            ("Shown", NodeRun::Cached),
+            ("Spare", EXECUTED),
         ])
     );
 }
@@ -1408,13 +1476,12 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
     };
     let row = |driver: &mut Driver| {
         let state = driver.state(Detail::Detailed, None).unwrap();
-        let shown = state
-            .active()
-            .nodes
-            .iter()
-            .find(|node| node.name == "Shown");
-        let run = shown.and_then(|node| node.run.clone()).unwrap_or_default();
-        run.split('(').next().unwrap_or_default().to_owned()
+        let mut nodes = active(state).nodes.into_iter();
+        let shown = nodes.find(|node| node.name == "Shown").unwrap();
+        match shown.details.unwrap().run {
+            NodeRun::Executed { .. } => EXECUTED,
+            run => run,
+        }
     };
     let five = Some(fixture::SHOWN_PREVIEW_VALUE.to_string());
 
@@ -1426,7 +1493,7 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
         .act(&[click(node("Shown")), key("delete"), key("ctrl+z")])
         .unwrap();
     assert_eq!(card(&driver), None, "the delete let it go");
-    for expected in ["Executed", "Cached"] {
+    for expected in [EXECUTED, NodeRun::Cached] {
         driver
             .act(&[
                 click(node("Shown")),
@@ -1436,7 +1503,7 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
             .unwrap();
         wait_run(&mut driver).unwrap();
         assert_eq!(row(&mut driver), expected);
-        assert_eq!(card(&driver), five, "{expected}");
+        assert_eq!(card(&driver), five, "{expected:?}");
     }
 
     driver
