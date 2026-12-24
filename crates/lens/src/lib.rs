@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod astro;
+mod choice;
 mod config_node;
 mod fs_watch;
 #[cfg(test)]

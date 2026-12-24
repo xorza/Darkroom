@@ -16,7 +16,6 @@ use scenarium::{
     InvokeResult, LibraryBuilder, OutputDecl, OutputDemand,
 };
 
-use crate::astro::config::choice::Choice;
 use crate::astro::config::preset::Preset;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
@@ -24,6 +23,7 @@ use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet, Night};
 use crate::astro::masters::MASTERS_DATA_TYPE;
 use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
+use crate::choice::Choice;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
 const LIGHT_SET_FUNC_ID: FuncId = FuncId::literal("63d1035a-dc4a-4ac4-9618-b11fc131767c");

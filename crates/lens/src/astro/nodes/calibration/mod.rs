@@ -15,11 +15,11 @@ use scenarium::{
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
-use crate::astro::config::choice::Choice;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
+use crate::choice::Choice;
 
 const BUILD_MASTERS_FUNC_ID: FuncId = FuncId::literal("f2f6f1ff-5b10-409c-900f-d6b48750a529");
 

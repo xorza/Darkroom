@@ -3,7 +3,7 @@
 use common::IntrospectEnum;
 use lumos::{BayerPattern, IngestConfig, Mosaic, UndeclaredCfa};
 
-use crate::astro::config::choice::Choice;
+use crate::choice::Choice;
 
 /// Lumos's [`UndeclaredCfa`], with the four Bayer patterns named; an X-Trans file states its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, IntrospectEnum)]
