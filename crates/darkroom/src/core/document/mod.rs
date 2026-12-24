@@ -384,7 +384,7 @@ impl Document {
         (replaced, view)
     }
 
-    /// [`free_name`] among the compounds' names but `except`'s, the one being renamed.
+    /// [`free_name()`] among the compounds' names but `except`'s, the one being renamed.
     pub(crate) fn free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String {
         free_name(wanted, self.graphs.compounds().len(), |name| {
             self.graphs
