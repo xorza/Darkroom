@@ -66,7 +66,7 @@ pub(super) struct CombineOutput {
     dispersion: Option<PlanarImage>,
     /// The stack's flags, for a frame set where a frame carries flags or is not gathered at every
     /// pixel — see [`MeasuredSet::flag_plane`]: `NO_DATA` where no frame reached a pixel,
-    /// `SATURATED` where a kept sample was.
+    /// `SATURATED` where a sample its value is made of was.
     flags: Option<Buffer2<u8>>,
     report: RunReport,
 }

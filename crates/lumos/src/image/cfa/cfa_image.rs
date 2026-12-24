@@ -60,6 +60,22 @@ impl Frame<MosaicPlane> {
         }
     }
 
+    /// Mark the pixels at `idxs`, whose values are repaired, for `cause`: the one way a photosite is
+    /// marked [`QualityFlags::REPAIRED`]. The flags that bounded the value replaced go with it, so
+    /// no later reader takes a neighbours' median for a bound.
+    pub(crate) fn mark_repaired(&mut self, cause: QualityFlags, idxs: &[usize]) {
+        let size = self.size();
+        match &mut self.flags {
+            Some(existing) => {
+                debug_assert_eq!(existing.size(), size, "flags for another geometry");
+                existing.repair_at(cause, idxs);
+            }
+            None => {
+                self.flags = PixelFlags::at_idxs(size, cause.union(QualityFlags::REPAIRED), idxs);
+            }
+        }
+    }
+
     /// An in-memory sensor image whose CFA classification the caller supplies.
     ///
     /// # Panics
@@ -158,7 +174,7 @@ impl Frame<MosaicPlane> {
                 repaired.push(idx);
             }
         });
-        self.add_flags_at(QualityFlags::REPAIRED, &repaired);
+        self.mark_repaired(QualityFlags::default(), &repaired);
     }
 
     /// Demosaic this CFA image into a 3-channel `LinearImage`, an X-Trans one with `passes`.
@@ -238,7 +254,10 @@ impl Frame<MosaicPlane> {
                 spread.dilate(demosaic.support(), QualityFlags::default());
                 spread
             });
-            flags.dilate(demosaic.bound_reach(), QualityFlags::RESAMPLE_EXCLUDED);
+            flags.dilate(
+                demosaic.provenance().bound_reach(),
+                QualityFlags::RESAMPLE_EXCLUDED,
+            );
             if let Some(spread) = spread {
                 flags.or_where(QualityFlags::NO_DATA, |idx| spread.is_flagged(idx));
             }
@@ -324,7 +343,7 @@ impl Frame<MosaicPlane> {
                         let green =
                             flags.map_or_else(QualityFlags::default, |flags| flags.at(neighbour));
                         let passed = if green.intersects(QualityFlags::REPAIRED) {
-                            green.intersection(QualityFlags::RESAMPLE_CARRIED)
+                            QualityFlags::default()
                         } else {
                             green
                         };

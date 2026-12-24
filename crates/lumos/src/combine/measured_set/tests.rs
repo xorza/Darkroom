@@ -653,6 +653,62 @@ fn flagged_samples_are_left_out_while_enough_clean_ones_remain() {
     );
 }
 
+/// A stack's pixel is flagged for a bound its value is made of, not for one the reduction set aside.
+/// Of ten frames, 0.1 ± 0.001 clean and 1 where saturated:
+/// - one saturated: the clip cuts it and the median's two middles, the 5th and 6th, are clean;
+/// - five: the clip keeps all, and the 6th is a bound, so both are flagged; the median is
+///   (0.1 + 1)/2 to the clean ones' scatter;
+/// - six: the median's 5th is one too.
+#[test]
+fn a_bound_the_reduction_sets_aside_flags_nothing() {
+    let desc = PlanarDesc::new((1, 1), ChannelLayout::Mono);
+    for (method, saturated, value, flagged) in [
+        (Combine::sigma_clip(3.0), 1, 0.1, false),
+        (Combine::Median, 1, 0.1, false),
+        (Combine::Mean, 1, 0.19, true),
+        (Combine::Median, 5, 0.55, true),
+        (Combine::Median, 6, 1.0, true),
+    ] {
+        let frames: Vec<StackFrame> = (0..10)
+            .map(|frame| {
+                let bound = frame < saturated;
+                let sign = if frame % 2 == 0 { 1.0 } else { -1.0 };
+                let sample = if bound { 1.0 } else { 0.1 + 0.001 * sign };
+                let mut image = LinearImage::from_interleaved(desc, vec![sample]);
+                image.metadata.derived.set_saturation_flagged(true);
+                image.set_flags(PixelFlags::from_fn(desc.size(), |_| {
+                    if bound {
+                        QualityFlags::SATURATED
+                    } else {
+                        QualityFlags::default()
+                    }
+                }));
+                image.into()
+            })
+            .collect();
+        let config = StackConfig {
+            combine: method,
+            weighting: Weighting::Equal,
+            normalization: Normalization::None,
+            ..StackConfig::light()
+        };
+        let product = combine(frames, &config).unwrap();
+        let context = format!("{method:?} of {saturated}");
+        assert_close!(product.image.channel(0)[0], value, 1e-3);
+        assert_eq!(
+            product
+                .image
+                .flags()
+                .is_some_and(|flags| flags.at(0).intersects(QualityFlags::SATURATED)),
+            flagged,
+            "{context}"
+        );
+        if matches!(method, Combine::RejectedMean { .. }) {
+            assert_eq!(product.report.combine.rejected_high, 1, "{context}");
+        }
+    }
+}
+
 /// A sample mostly filled from around its pixel, at coverage 0.5, is left out while
 /// `min_survivors` (3) well supported ones remain: of five frames, four at 1 and it at 9, the mean
 /// is 1. Of three it stays, (1 + 1 + 9)/3 = 11/3. At [`PixelCoverage::WELL_SUPPORTED`] itself it

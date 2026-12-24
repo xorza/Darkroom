@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 8 batches, 112 items
+- [Part 2: Plan](#part-2-plan): 8 batches, 99 items
 
 # Part 1: Proposal
 
@@ -2032,124 +2032,14 @@ Each item whose shape differs from its target, and why.
 - **DAP-4:** `NotStarted` is a case of `Session`, not of `Ended`, so no server ends for a session that never was.
 - **XOW-4:** the worker's own panic is held by two tests that meet, the worker bridge's drop, which resumes the lambda's payload, and a table over `Ended::after_drop_panicked`, in place of one test that kills a worker through the server, which needed a door into the runtime host for it alone.
 - **XDU-10, SCG-10:** `Wiring::is_subscribed` stays public, as the canvas now asks it where a wire lies on another.
+- **LSA1**: `ClippedCentre::SIGMA` is 0.07 and holds from a FWHM of 3 px, not 0.05: demosaiced stars reach 0.068 there, 0.095 at 2.5 px and 0.13 at 2 px. A mono frame's stay within 0.05, as the kept test says.
+- **LKA-1**: `mean_holds_bound` and `median_holds_bound` are methods of `GatherScratch`, which holds the samples and their flags, not of `ChunkGather`, which they would not read.
 
 ## Batch 14: Flags and star detection
 
 Files: `lumos`: `bg_mesh/mesh_workspace`, `bg_mesh/tile_stats`, `bit_buffer2`, `calibration/cosmic_ray`, `calibration/defect_map`, `combine/measured_set`, `combine/reducer`, `drizzle`, `image/cfa`, `image/flags`, `image/metadata`, `math/statistics`, `pipeline`, `registration/resample`, `star_detection`.
 
 LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
-
-- [ ] **LCA-1, LCA-2: A repair replaces a photosite's value and keeps the SATURATED and FLAT_FLOOR of the value it replaced, so every later reader takes a neighbours' median for a bound.** *bug, wrong result*
-  - **Where:** crates/lumos/src/image/cfa/cfa_image.rs:143-165 (`repair_nulls_at`), crates/lumos/src/calibration/defect_map/mod.rs:449-456 (`correct`), crates/lumos/src/calibration/cosmic_ray/cosmic_ray_detector.rs:147-153, crates/lumos/src/image/cfa/cfa_image.rs:326-330 (`green_proxy`), crates/lumos/src/image/flags/pixel_flags.rs, crates/lumos/src/image/flags/flag_counts.rs, crates/lumos/src/image/flags/quality_flags.rs:11-14
-  - **Defect:** all three writers store a median and then only OR flags. Misled readers: `KeptOut` (cosmic_ray/kept_out.rs:45-57, 83-114: the clip level is the median of the flagged samples, so repaired sky pulls it down), the demosaic's dilation (cfa_image.rs:241, an 11 x 11 patch of false `SATURATED` for each under RCD), `mark_saturated` (prepared_frame/mod.rs:397), star photometry's `UNMEASURED` mask, `leave_out_doubtful`. No existing test asserts `SATURATED` on a repaired pixel (searched calibration_masters, cosmic_ray, image/cfa and combine tests).
-  - **Who meets it:** any person who calibrates lights with a defect map whose hot photosites saturate in the light (long, uncooled or narrowband frames)
-  - **Target:** fix the three writers, not the six readers.
-    (Declared in the proposal.)
-    `repair_nulls_at` calls `mark_repaired(QualityFlags::default(), &repaired)`; `NO_DATA | REPAIRED` stays as today. `DefectMap::correct` keeps `add_flags_at(DEFECT, ..)` for both lists, then `mark_repaired(QualityFlags::default(), &repaired)`; the method is idempotent, as a pixel may be in both lists. An unrepairable defect keeps its value and so its `SATURATED`. The cosmic-ray pass gathers the indices of `found` with `for_each_set` and calls `mark_repaired(COSMIC_RAY, &idxs)`. `green_proxy` passes on no green bound at a `REPAIRED` pixel. `add_flags_where` stays (drizzle_run.rs:338 uses it). `kept_out.rs` needs no change. No production code sets `REPAIRED` by any other method. Accepted: a defect repaired inside a clipped core is made of clipped neighbours and still loses the bit; it is `RESAMPLE_EXCLUDED` anyway, and on a mosaic its neighbours' spread covers it.
-    Refused: the raw fact kept on the mosaic with a reader-side `bounds()`, as six readers must then remember it and each new one can forget.
-    Tests: `repair_at` on bytes `[SATURATED|DEFECT, FLAT_FLOOR, 0, NO_DATA]`, all four indices, cause default gives `[DEFECT|REPAIRED, REPAIRED, REPAIRED, NO_DATA|REPAIRED]`, counts equal to `FlagCounts::of` of those bytes, and the same again on a second call. Extend `demosaic_spreads_flags_by_their_reach` (image/cfa/tests.rs, 48 x 48 RGGB): `SATURATED` at (5, 5) and `FLAT_FLOOR` at (30, 5), both then `mark_repaired(DEFECT)`: `SATURATED` stays 121, `FLAT_FLOOR` 0, `DEFECT` 3, `REPAIRED` 5. Extend `a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not` (cosmic_ray/tests/mod.rs): 200 sky pixels flagged `SATURATED`, then `mark_repaired(DEFECT)`: the hit at (44, 30) is still found, the 75 core pixels kept, and `KeptOut::of(..).never_flagged` is as without them. `DefectMap::correct`: a hot photosite saturated in the light ends exactly `DEFECT|REPAIRED`; one with every neighbour masked ends `SATURATED|DEFECT`.
-
-- [ ] **LSA1: A clipped star's centre is taken over the demosaic-spread SATURATED mask, which joins a neighbour or unclipped wing to the plateau and moves the centre by tenths of a pixel.** *bug, wrong result*
-  - **Where:** crates/lumos/src/star_detection/centroid/clipped_centre.rs:46-88 (`measure`), crates/lumos/src/star_detection/star_detector/stages/prepared_frame/mod.rs:397-414 (`mark_saturated`) and :100, crates/lumos/src/image/cfa/demosaic/mod.rs:109-124 (`bound_reach`), crates/lumos/src/image/metadata/image_provenance.rs
-  - **Defect:** `measure` gives each masked pixel weight 1 and takes the masked mean as the clip level; the mask is spread by 5 (RCD), 6 or 8 (Markesteijn). A simulation gives rms per axis 0.105-0.317 px (max 0.72) with the spread mask, 0.012-0.086 (max 0.21) with it undone; with a companion of 0.3 x clip at 9 px, FWHM 3, 0.537 rms falls to 0.017. The stated `ClippedCentre::SIGMA` is 0.05.
-  - **Who meets it:** any person who registers color-camera lights with clipped bright stars; mono frames are unaffected
-  - **Target:** (Declared in the proposal.)
-    `Demosaic::bound_reach` becomes `self.provenance().bound_reach()`, so the numbers stand once. `erode_square`: a row pass ANDing word shifts, then a column pass ANDing the rows of the window, clipped to the frame; padding bits stay clear. The existing `dilate` is a disk, so its complement is not this. `mark_saturated` erodes only a mask filled from flags, not one from a level, and only when the reach is over 0. Its scratch is leased from the bitmask pool and returned before the threshold mask is leased; `PEAK_BITMASKS` (resources.rs:66) must stay 4, which `pool_working_set` holds. Star photometry keeps the spread mask: the flux there does move. A stack's flags are spread at least as far, so it is eroded too; a core flagged in patches may lose its mark, accepted.
-    Tests: a square dilation by 5 of one bit, eroded by 5, is that bit, at the middle, at (0, 0) and at the last column of a width of 100. A clipped star of FWHM 4 sampled on RGGB and X-Trans, demosaiced, through `PreparedFrame::new`, over 5 x 5 phases: rms per axis at most `ClippedCentre::SIGMA`, alone and with a 0.3 x clip companion at 9 px. The simulation's worst case (FWHM 2.5) is 0.086, so re-measure `SIGMA` on demosaiced stars and state the FWHM range it holds for; the mono test `a_clipped_star_is_centred_on_its_plateau` stays.
-  - **Needs:** LCA-1, LCA-2 (a repaired hot photosite would otherwise still seed a plateau)
-
-- [ ] **LSA3: A star is marked saturated by a clipped pixel within its own measured half-width, so a wide blob beside a clipped star is marked and skips the roundness, eccentricity and FWHM cuts.** *bug, wrong result*
-  - **Where:** crates/lumos/src/star_detection/centroid/mod.rs:276 and :288 (`core_radius`), crates/lumos/src/star_detection/centroid/measure_grid.rs, crates/lumos/src/star_detection/star_detector/stages/filter/mod.rs
-  - **Defect:** the radius comes from the source's own fitted FWHM, so the wrong shape widens the search that then excuses the shape. The aperture, stamp and window already follow the expected FWHM.
-  - **Who meets it:** any person whose frames hold a clipped star with a knot of nebula or halo beside it
-  - **Target:** `MeasureGrid` gains `pub(super) core_radius: usize`, "the half-width of a star's core about its peak: half the expected FWHM, rounded up, at least 1", computed in `MeasureGrid::new`; `centroid/mod.rs` reads `any_in_square(region.peak, grid.core_radius)` and its `core_radius` function goes. Tests: `the_grid_follows_the_expected_fwhm` also asserts core radius 2 at FWHM 4, 1 at FWHM 1, 10 at FWHM 20. `a_saturated_pixel_in_the_core_flags_the_star` (centroid/tests/measurement.rs) stays, plus: expected FWHM 4, a star clipped out to x = 5 from its centre and a Gaussian knot of sigma 3, height 0.4, at x = 9: the knot is not saturated. Today it measures FWHM about 9.3, searches 5 px and is.
-  - **Needs:** LSA1 (the spread mask alone would reach the knot on a mosaic)
-
-- [ ] **LKA-1: The combine flags a pixel SATURATED for a bound its clip then rejects, and the drizzle, finding its stack flagged, keeps that hit.** *bug, wrong result*
-  - **Where:** crates/lumos/src/combine/measured_set/chunk_gather.rs:73-79, :194-261; crates/lumos/src/combine/measured_set/chunk_reducer.rs (`reduce_row`, `screen_row`, `settle_row`, `write_gathered`); crates/lumos/src/combine/reducer/lane_reducer/mod.rs (`first`, `settle`, `reduce_lane`); crates/lumos/src/drizzle/outlier_mask.rs (`PixelTest::row`); crates/lumos/src/registration/resample/blot.rs (`BlotRows::flags`)
-  - **Defect:** `write_gathered` runs on what was gathered, before the rejection is known to it, though `CombineOutput::flags` promises "`SATURATED` where a kept sample was". Nine clean at 0.1 and a clipped 1.0: the stack reads 0.1 but is flagged; `PixelTest::row` then returns `Kept` before comparing, and the drizzled cell reads (9 x 0.1 + 1)/10 = 0.19. The blot samples with Lanczos3, so a flagged stack pixel also shields every frame pixel within its 6 x 6 window.
-  - **Who meets it:** any person who stacks frames where a cosmic ray, satellite or plane clips photosites in one frame; the pixel value goes wrong only when drizzling
-  - **Target:** in the combine alone.
-    (Declared in the proposal.)
-    `cut_high` is filled for lanes where `self.marks_cuts || bounded[lane]`; `QualityRows::mark_cuts` still does nothing without trails. `takes_median` is true for `Combine::Median` and for a small-count fallback to the median. For a mean, the pixel holds a bound when some gathered sample carries `SATURATED` and its bit in `cut_high` is clear. For a median, let `least` be the smallest bounded sample and `below` the count of samples under it: the value was made of a bound exactly when `below <= count / 2`, as every position up to `count / 2` must then be free of one (this covers the two middle samples of an even count). `write_gathered` keeps coverage and `NO_DATA`; the `SATURATED` bit is ORed in where the value is written: in `reduce_row`, in `screen_row` for the settled lanes, and in `settle_row`. Channel 0 still starts the byte. The tallies of kept and left-out flagged samples are unchanged. A bound that no mark names as cut keeps the flag, the safe side.
-    The drizzle stays as it is: with the flag right, the mask leaves the hit out by itself. A prototype on the trail of the test below, its pixels flagged, left out none of 48 before and all 48 after, and the worst cell went from 14.9 off to 0.0017.
-    Refused, measured: the drizzle reading the flag of the one stack pixel under the frame's, in place of `BlotRows::flags`. It adds nothing on the trail, and where three frames of ten are 15 % sharper than the rest and clip a core, it takes 0.14 to 0.16 % more of the core's flux, past the 0.1 % set for it, and 4 to 10 % at 30 % sharper, as the rejection then cuts the cores of the sharper frames, clipped or not.
-    Tests: a second sweep in `flagged_samples_are_left_out_while_enough_clean_ones_remain`, ten frames, clean 0.1 +/- 0.001, saturated samples at 1.0: `Combine::sigma_clip(3.0)` with one saturated is unflagged, one rejected high, value within 0.001 of 0.1; `Combine::Median` with one is unflagged, with 5 (the upper middle is a bound) and with 6 flagged. The first sweep, a plain mean, keeps `[T, T, T, T, F, F, F]`, 14 left out and 25 kept. `a_satellite_trail_in_one_frame_is_rejected` (drizzle/tests/combine.rs:130) also with its 48 trail pixels flagged `SATURATED`: 48 masked and every cell within 0.005 of the sky.
-
-- [ ] **LSA2: The detection plane weighs channels by inverse variance alone, ignoring the photosites each color has, so a mosaic's faint stars lose about 5 % (Bayer) to 10 % (X-Trans) of SNR.** *bug, cost*
-  - **Where:** crates/lumos/src/star_detection/star_detector/stages/prepared_frame/mod.rs:258 (`ChannelMix::of`), :355-391 (`inverse_variance_weights`)
-  - **Defect:** `ChannelMix::noise_scale` already counts the variance over a star as `sum(w^2 sigma^2 / f)`, whose minimum at `sum(w) = 1` is `w ~ f / sigma^2`; the weights omit `f`. At equal sigma the variance ratio is 1.111 for Bayer and 1.2 for X-Trans (SNR 5.4 % and 9.5 %). Stars limited by their own photons lose at unequal sigma: 0.01-6 % of variance in the cases computed, up to 25 % at sigmas (2, 1, 2).
-  - **Who meets it:** any person who detects on demosaiced color frames, for the faintest stars
-  - **Target:** `fn inverse_variance_weights(sigmas: [Option<f32>; 3], shares: [f32; 3]) -> [f32; 3]`, each weight `shares[c] * (least / sigma_c)^2` over their sum; where the present code splits equally (channels of sigma 0, or none informative) it splits by share. Tests: equal sigma, shares [0.25, 0.5, 0.25] give [0.25, 0.5, 0.25], gain factor 1.0 (now 0.9), correlation 1.0 (now 1.0541); sigmas (0.02, 0.01, 0.02) give [0.1, 0.8, 0.1], gain factor 1/1.36 = 0.735294, noise 0.0126491; shares [1, 1, 1] give today's weights. Update `detection_weights_are_inverse_variances` and `the_mix_scales_the_gain_and_the_correlation`. Land only if `cargo real-data` on the X-Trans set, against `docs/PERF.md`, shows no loss in stars kept, matched pairs and final-fit rms.
-
-- [ ] **LSA4: The error of a star's local sky is counted as a mean's though the sky is a median, so a flux sigma reads 4-17 % low.** *bug, wrong result*
-  - **Where:** crates/lumos/src/star_detection/centroid/star_noise.rs:~48-58 (`flux_variance`), crates/lumos/src/math/statistics/median_variance.rs:51-58, crates/lumos/src/star_detection/centroid/stamp_bg.rs:54-66
-  - **Defect:** `sky_error = n / samples` is the variance of a mean; the sky is a clipped median, whose variance is larger by `median_variance_factor(n)`, 1.45-1.57. The sigma ratio is 1.041 at FWHM 4 and 1.172 at FWHM 20.
-  - **Who meets it:** any person who reads or filters by star SNR and flux sigma, most for wide stars
-  - **Target:** use the crate's one table instead of a new pi/2. `median_variance_factor(n)` returns `FRAC_PI_2`, its limit, past `MAX_SAMPLES`, and panics on 0 alone; its doc states the step there (under 4.5 % at n = 34, falling as 1/n). `sky_error = samples.map_or(0.0, |s| median_variance_factor(s) * n / s as f64)`, and the doc's formula becomes `F/G + n sigma_B^2 (1 + f(n_B) n / n_B)`. The clip's own small loss stays uncounted and is said so. Tests: `snr(2.0, 4.0, Some(16))` at sky sigma 0.02 and 1000 electrons a unit = 2 / sqrt(0.0016 (1 + 0.25 x 1.446003651) + 0.002) = 30.940328 (now 31.62); `a_flux_is_the_light_in_its_aperture`: the annulus holds 904 px, not the 1160 its comment states, so the sky factor is 1 + (pi/2) x 49 pi / 904 = 1.267484 (now 1.170285), asserted to a relative tolerance in place of the two inequalities; the factor at 33 is pi/2.
-
-- [ ] **LSA5: When the reweighted fit fails, the first fit is returned beside the second fit's weights, so its position sigma is computed from weights it was not fitted with.** *bug, wrong result*
-  - **Where:** crates/lumos/src/star_detection/centroid/stamp.rs:262-276 (`fit_at_order`)
-  - **Defect:** `self.weights` is overwritten before the second fit, and `unwrap_or(first)` does not put it back; the covariance step reads `self.weights`.
-  - **Who meets it:** a star of a frame of known gain whose second fit does not converge; how often is not measured
-  - **Target:**
-    ```rust
-    let first = model.fit(self.data(grid), initial)?;
-    if self.weights.is_none() {
-        return Some(first);
-    }
-    let from_model = self.variances(model, grid, &first.params).iter().map(|variance| 1.0 / variance).collect();
-    let observed = self.weights.replace(from_model);
-    let second = model.fit(self.data(grid), first.params);
-    if second.is_none() {
-        self.weights = observed;
-    }
-    Some(second.unwrap_or(first))
-    ```
-    Test: a stub `LmModel` whose `fit` returns `None` on its second call: the parameters are the first's and the weights equal those before the call.
-
-- [ ] **LSB1: Local-maxima deblending drops a component's own peak when a brighter pixel outside the component touches it.** *bug, wrong result*
-  - **Where:** crates/lumos/src/star_detection/deblend/local_maxima/mod.rs:85-95 (`maxima`) and `is_local_maximum`
-  - **Defect:** `Candidates::detect` removes no-data pixels from the mask while the plane keeps their values, and `is_local_maximum` reads the plane with no regard to labels.
-  - **Who meets it:** any person who picks local-maxima deblending on a frame with masked (no data) pixels beside a star
-  - **Target:** the filter becomes `p.value >= min_peak_value && (p.pos() == component.peak().pos() || is_local_maximum(p, residual))`; the docs say a neighbour outside the component counts, but never against the component's own peak. Test: plane 0.2 over x 2..22, y 9..14; (6, 11) = 1.0 outside the component, (7, 11) = 0.9, (16, 11) = 0.6: `maxima(&component, 3, 0.3)` is [(7, 11), (16, 11)] (today [(16, 11)]) and the component splits into 2 regions.
-
-- [ ] **LSB2: Tile sampling steps in phase with the rows, so a large tile reads a few columns only and can take a star's disk for sky.** *bug, wrong result*
-  - **Where:** crates/lumos/src/bg_mesh/tile_stats/mod.rs:242-248 (`sample_ordinal`)
-  - **Defect:** columns read by tile side, old to new: 64: 32 to 64; 256: 8 to 256; 1024: 2 to 896. The share of samples inside a centred disk of true share 0.283: 0.600 at 1024 and 0.000 at 2048 today, 0.283 and 0.289 with the target. The replacement was checked for 1..3000 candidates and several large counts: in range, strictly rising, point symmetric, no violation.
-  - **Who meets it:** any person who sets a tile size of 128 px or more on the background-extraction node, or in a config
-  - **Target:**
-    ```rust
-    /// The `k`-th of `count` samples of `candidates` pixels: one in each equal stretch, at a place
-    /// that runs through the golden-ratio sequence, so no column repeats row after row; the second
-    /// half mirrors the first.
-    const fn sample_ordinal(k: usize, count: usize, candidates: usize) -> usize {
-        if 2 * k + 1 == count {
-            return (candidates - 1) / 2;
-        }
-        if 2 * k >= count {
-            return candidates - 1 - sample_ordinal(count - 1 - k, count, candidates);
-        }
-        let start = k * candidates / count;
-        let end = (k + 1) * candidates / count;
-        // 2^32 / phi.
-        let fraction = (k as u64 * 2_654_435_769) & 0xffff_ffff;
-        start + ((fraction * (end - start) as u64) >> 32) as usize
-    }
-    ```
-    Tests: `sample_ordinals_are_even_and_point_symmetric` (tile_stats/tests.rs:37) takes new hand rows and the gap bound `1..=2 * ceil(n / m)`; a 1024 px tile reads over 500 columns; a 1024 px tile holding a centred disk of radius 307 at 1 on a sky of 0 with a fine checkerboard reads the sky's level. Snapshots move within the noise.
-
-- [ ] **LSB4: A very large deblending separation overflows and scans the whole frame for each peak.** *bug, crash*
-  - **Where:** crates/lumos/src/star_detection/deblend/local_maxima/mod.rs:100-117
-  - **Defect:** `pos + reach + 1` and `min_separation * min_separation` are unchecked and clipped to the frame, not to the component.
-  - **Who meets it:** library API only, for separations no person would choose
-  - **Target:** clip the window to `component.bbox()`, with `saturating_add` on its far side and `saturating_mul` for the squared separation. Test: a row of separation 200 and one of `usize::MAX` in `fast_paths_match_the_definitions` (61 x 43 field): one peak, the brightest.
-
-- [ ] **LSA6: `FwhmConfig` accepts a `min_stars` above the 1000 stars an estimate ever measures, so the estimate can never succeed.** *api, wrong behavior*
-  - **Where:** crates/lumos/src/star_detection/star_detection_config/fwhm_config.rs:80-81, crates/lumos/src/star_detection/star_detector/stages/fwhm/mod.rs:29 and :79
-  - **Defect:** regions are truncated to `MEASURED_REGIONS_MAX` = 1000; the config checks only the lower bound.
-  - **Who meets it:** library API only
-  - **Target:** move `MEASURED_REGIONS_MAX` to fwhm_config.rs as `pub(crate)`, and check `(5..=MEASURED_REGIONS_MAX).contains(&self.min_stars)` through the existing `must_be_against_count("at least 5 and at most the stars an estimate measures", MEASURED_REGIONS_MAX, ..)`. Test: 5 and 1000 pass; 4 and 1001 fail naming "fwhm min_stars".
 
 - [ ] **LSB3: Labeling keeps a union-find made for concurrent unions, though its parallel strips never share a label.** *structure*
   - **Where:** crates/lumos/src/star_detection/labeling/union_find.rs, crates/lumos/src/star_detection/labeling/labeler.rs, crates/lumos/src/bit_buffer2/mod.rs (`count_runs`), crates/lumos/src/star_detection/resources.rs:68-72
@@ -2169,18 +2059,6 @@ LCA-1 first: LSA1, LSA3 and the drizzle read the flags it corrects.
   - **Defect:** `NoiseRows`, `fill_mask_from`, `PlaneRows` and `fill_mask_plane` have one production implementation between them.
   - **Who meets it:** whoever changes the threshold
   - **Target:** the row loop moves into `fill_mask`, reading `noise.reader()`; those four go. A test helper runs the kernel on each row: `ProcessWords { pixels, noise: noise.row(y), threshold, words: mask.row_words_mut(y) }.dispatch()`. Existing assertions stay.
-
-- [ ] **LSA8: `detection_plane` and `final_plane` each build the same `PlaneSpec`.** *dup*
-  - **Where:** crates/lumos/src/star_detection/star_detector/stages/prepared_frame/mod.rs:148-192
-  - **Defect:** the two bodies differ only in where the source mask comes from.
-  - **Who meets it:** latent: no caller sees a difference today
-  - **Target:** a private `fn plane(&self, fwhm: Option<f32>, sources: Option<&BitBuffer2>, config: &StarDetectionConfig, resources: &mut DetectionResources) -> DetectionPlane` holds the spec; `detection_plane` passes `self.sources.as_deref()`, and `final_plane` takes `self.sources` and passes that. No new test.
-
-- [ ] **LSA9: Four tests of `metric_curves.rs` assert loose trends that exact tests elsewhere already hold.** *test*
-  - **Where:** crates/lumos/src/star_detection/tests/metric_curves.rs
-  - **Defect:** the exact ones exist: `the_position_sigma_matches_the_scatter` (centroid/tests/subpixel_recovery.rs:86) and `rejection_bounds_and_precedence` (stages/filter/tests.rs:502).
-  - **Who meets it:** whoever runs the suite
-  - **Target:** delete `astrometric_rms_is_subpixel_on_bright_stars`, `completeness_falls_for_fainter_sources`, `completeness_falls_with_crowding` and `min_snr_knob_gates_faint_detections`, with the helpers and imports only they use. Keep the bright-field and pure-noise tests; the noise one asserts the total over its 4 seeds is under 2, not a mean under 0.5. Rewrite the module doc to those two.
 
 ## Batch 15: Files of images
 

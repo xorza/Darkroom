@@ -9,7 +9,7 @@
 //! coarser than the centroid's tolerance beyond x ≈ 1024.
 
 mod circular_aperture;
-mod clipped_centre;
+pub(crate) mod clipped_centre;
 mod covariance;
 mod gaussian_fit;
 pub(super) mod measure_grid;
@@ -273,24 +273,10 @@ impl MeasurePlanes<'_> {
             snr: metrics.snr,
             peak: metrics.peak,
             // A clipped pixel of the core beside its peak.
-            saturated: saturation.any_in_square(region.peak, core_radius(fwhm)),
+            saturated: saturation.any_in_square(region.peak, grid.core_radius),
             sharpness: metrics.sharpness,
             roundness: metrics.roundness?,
         })
-    }
-}
-
-/// The half-width, in whole pixels and at least one, around a star's peak its core spans.
-#[expect(
-    clippy::cast_sign_loss,
-    reason = "the half-width is finite and past 1 where it is cast"
-)]
-fn core_radius(fwhm: f32) -> usize {
-    let half = (0.5 * fwhm).ceil();
-    if half.is_finite() && half > 1.0 {
-        half as usize
-    } else {
-        1
     }
 }
 

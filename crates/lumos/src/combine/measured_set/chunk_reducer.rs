@@ -118,7 +118,9 @@ impl ChunkReducer<'_> {
             let FirstPass {
                 samples: mut reduced,
                 screened,
-            } = self.reducer.first(samples, &mut scratch.reducer);
+            } = self
+                .reducer
+                .first(samples, gathered.bounded, &mut scratch.reducer);
             if let Some(Screened {
                 medians,
                 units,
@@ -132,14 +134,16 @@ impl ChunkReducer<'_> {
                     waits: cuts,
                     ranges: [0.0; LANES],
                 };
-                let settled = self.reducer.settle(samples, &start, &mut scratch.reducer);
+                let settled =
+                    self.reducer
+                        .settle(samples, &start, gathered.bounded, &mut scratch.reducer);
                 for lane in (0..LANES).filter(|&lane| cuts[lane]) {
                     reduced[lane] = settled[lane];
                 }
             }
             self.write_gathered(row, group, gathered);
             for (lane, x) in group.pixels() {
-                row.write(x, reduced[lane]);
+                row.write(x, reduced[lane], self.holds_bound(scratch, gathered, lane));
                 tallies.count(&reduced[lane]);
             }
             row.mark_cuts(group, &scratch.reducer.cut_high);
@@ -156,9 +160,11 @@ impl ChunkReducer<'_> {
         scratch: &mut CombineScratch,
     ) -> RowTallies {
         let tallies = self.each_group(y, scratch, |group, gathered, scratch, tallies| {
-            let FirstPass { samples, screened } = self
-                .reducer
-                .first(&scratch.gather.samples, &mut scratch.reducer);
+            let FirstPass { samples, screened } = self.reducer.first(
+                &scratch.gather.samples,
+                gathered.bounded,
+                &mut scratch.reducer,
+            );
             let screened = screened.expect("a sigma clip screens its pixels");
             for (lane, x) in group.pixels() {
                 let unit = screened.cuts[lane].then_some(screened.units[lane]);
@@ -169,7 +175,7 @@ impl ChunkReducer<'_> {
             };
             self.write_gathered(row, group, gathered);
             for (lane, x) in group.pixels().filter(|&(lane, _)| !screened.cuts[lane]) {
-                row.write(x, samples[lane]);
+                row.write(x, samples[lane], self.holds_bound(scratch, gathered, lane));
                 tallies.count(&samples[lane]);
             }
         });
@@ -215,13 +221,17 @@ impl ChunkReducer<'_> {
             let group = PixelGroup::new(self.gather.chunk.row_start(y), &xs[..count]);
             // The screen counted these pixels' flags.
             let mut counted = RowTallies::default();
-            self.gather
+            let gathered = self
+                .gather
                 .gather(y, &group, &mut scratch.gather, &mut counted);
-            let settled =
-                self.reducer
-                    .settle(&scratch.gather.samples, &start, &mut scratch.reducer);
+            let settled = self.reducer.settle(
+                &scratch.gather.samples,
+                &start,
+                gathered.bounded,
+                &mut scratch.reducer,
+            );
             for (lane, x) in group.pixels() {
-                row.write(x, settled[lane]);
+                row.write(x, settled[lane], self.holds_bound(scratch, &gathered, lane));
                 tallies.count(&settled[lane]);
             }
             row.mark_cuts(&group, &scratch.reducer.cut_high);
@@ -248,7 +258,19 @@ impl ChunkReducer<'_> {
         tallies
     }
 
-    /// Write what the gather alone says of `group`: its coverage and flags.
+    /// Whether what pixel `lane` of `gathered` was reduced to is made of a saturated sample.
+    fn holds_bound(&self, scratch: &CombineScratch, gathered: &Gathered, lane: usize) -> bool {
+        let CombineScratch { gather, reducer } = scratch;
+        gathered.bounded[lane]
+            && if self.reducer.takes_median(gather.samples.counts[lane]) {
+                gather.median_holds_bound(lane)
+            } else {
+                gather.mean_holds_bound(&reducer.cut_high, lane)
+            }
+    }
+
+    /// Write what the gather alone says of `group`: its coverage, and `NO_DATA` where no frame
+    /// covers a pixel.
     fn write_gathered(&self, row: &mut QualityRows<'_>, group: &PixelGroup, gathered: &Gathered) {
         if let Some(coverage) = row.coverage.as_deref_mut() {
             let inverse_frame_count = 1.0 / self.gather.chunk.frames.len() as f32;
@@ -260,8 +282,6 @@ impl ChunkReducer<'_> {
             for (lane, x) in group.pixels() {
                 let pixel_flags = if gathered.covered[lane] == 0 {
                     QualityFlags::NO_DATA
-                } else if gathered.saturated[lane] {
-                    QualityFlags::SATURATED
                 } else {
                     QualityFlags::default()
                 };

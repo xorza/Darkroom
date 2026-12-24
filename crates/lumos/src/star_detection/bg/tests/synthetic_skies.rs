@@ -18,7 +18,7 @@ use crate::star_detection::tests::Scenario;
 /// The estimate of the bare sky (no stars, no noise) differs from the truth only by what the
 /// tile mesh cannot follow: nothing on a plane (to 8ε of the largest value), and on a curved sky
 /// the smoothing of its curvature at the 64-px tile scale, pinned at its measured size (vignette
-/// 0.04995, nebula 0.2006).
+/// 0.05007, nebula 0.2009).
 ///
 /// Camera noise then moves the estimate from the bare sky's by the sampling scatter of each tile's
 /// sky: the Pearson mode `2.5·median − 1.5·mean` of N Gaussian samples of spread σ scatters by
@@ -47,7 +47,7 @@ fn rendered_skies_are_recovered() {
             sky: BgField::Uniform { level: 0.15 },
             star_count: 30,
             model_error: None,
-            star_move: 0.000_165,
+            star_move: 0.000_078,
         },
         Case {
             name: "gradient",
@@ -68,8 +68,8 @@ fn rendered_skies_are_recovered() {
                 falloff: 2.0,
             }),
             star_count: 30,
-            model_error: Some(0.049_95),
-            star_move: 0.000_421,
+            model_error: Some(0.050_07),
+            star_move: 0.000_582,
         },
         Case {
             name: "nebula",
@@ -82,8 +82,8 @@ fn rendered_skies_are_recovered() {
                 angle: 0.3,
             }),
             star_count: 40,
-            model_error: Some(0.2006),
-            star_move: 0.005_05,
+            model_error: Some(0.2009),
+            star_move: 0.003_21,
         },
     ];
     let config = BgConfig::default();

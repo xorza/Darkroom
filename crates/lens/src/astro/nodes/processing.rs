@@ -50,6 +50,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             "Mode",
             ExtractBg::apply,
         )
+        .revision(1)
         .build(),
     );
     library.add(
@@ -121,6 +122,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
+        .revision(1)
         .build(),
     );
 }

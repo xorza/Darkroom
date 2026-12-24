@@ -1,5 +1,7 @@
 //! [`PreparedFrame`]: a frame reduced to the planes detection and measurement read.
 
+use std::array;
+
 use arrayvec::ArrayVec;
 use common::Libm;
 use common::{Buffer2, PerWorker, par};
@@ -98,7 +100,7 @@ impl PreparedFrame {
 
         // Saturation is read before anything combines the recorded values.
         let mut saturation = resources.acquire_bit();
-        mark_saturated(image, &mut saturation);
+        mark_saturated(image, &mut saturation, resources);
         let sky = refined.estimate.subtract_from(&mut plane);
         let electrons_per_unit = config
             .measurement
@@ -152,16 +154,7 @@ impl PreparedFrame {
         config: &StarDetectionConfig,
         resources: &mut DetectionResources,
     ) -> DetectionPlane {
-        self.plane(
-            PlaneSpec {
-                prefilter: self.prefilter,
-                matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
-                mask: self.sources.as_deref().or(self.no_data.as_deref()),
-                bg: &config.bg,
-                quantization_sigma: self.quantization_sigma,
-            },
-            resources,
-        )
+        self.plane(fwhm, self.sources.as_deref(), config, resources)
     }
 
     /// The last detection plane of this frame. It takes the source mask, which no later plane
@@ -173,20 +166,28 @@ impl PreparedFrame {
         resources: &mut DetectionResources,
     ) -> DetectionPlane {
         let sources = self.sources.take();
-        self.plane(
+        self.plane(fwhm, sources.as_deref(), config, resources)
+    }
+
+    /// The plane filtered at `fwhm`, its noise measured around `sources`.
+    fn plane(
+        &self,
+        fwhm: Option<f32>,
+        sources: Option<&BitBuffer2>,
+        config: &StarDetectionConfig,
+        resources: &mut DetectionResources,
+    ) -> DetectionPlane {
+        DetectionPlane::filtered(
+            FilterSource::Plane(&self.measure),
             PlaneSpec {
                 prefilter: self.prefilter,
                 matched: fwhm.map(|fwhm| config.fwhm.filter_at(fwhm)),
-                mask: sources.as_deref().or(self.no_data.as_deref()),
+                mask: sources.or(self.no_data.as_deref()),
                 bg: &config.bg,
                 quantization_sigma: self.quantization_sigma,
             },
             resources,
         )
-    }
-
-    fn plane(&self, spec: PlaneSpec<'_>, resources: &mut DetectionResources) -> DetectionPlane {
-        DetectionPlane::filtered(FilterSource::Plane(&self.measure), spec, resources)
     }
 
     /// Measure the stars of `request.regions` on the measurement plane, in parallel, into `out`,
@@ -257,14 +258,15 @@ struct ChannelMix {
 impl ChannelMix {
     fn of(image: &LinearImage) -> Self {
         let sigmas = channel_noise(image);
+        let shares = image
+            .metadata
+            .derived
+            .mosaic_noise()
+            .map_or([1.0; 3], |noise| noise.photosite_shares);
         Self {
-            weights: inverse_variance_weights(sigmas),
+            weights: inverse_variance_weights(sigmas, shares),
             sigmas,
-            shares: image
-                .metadata
-                .derived
-                .mosaic_noise()
-                .map_or([1.0; 3], |noise| noise.photosite_shares),
+            shares,
         }
     }
 
@@ -359,33 +361,28 @@ fn channel_noise(image: &LinearImage) -> [Option<f32>; 3] {
 /// break flux linearity. Unlike Rec.709 luminance it never zeroes a band, so red- and blue-dominant
 /// stars stay detectable.
 ///
-/// Each weight is `(σ_min/σ)²` before the sum, which avoids a `1/σ²` a tiny σ could overflow.
-/// Channels at σ = 0 (only synthetic data) share the whole weight, the limit of `1/σ²`. A channel
-/// of one value (`None`) weighs nothing; with no other, the channels share alike.
-fn inverse_variance_weights(sigmas: [Option<f32>; 3]) -> [f32; 3] {
-    let informative = sigmas.iter().flatten().count();
-    if informative == 0 {
-        return [1.0 / 3.0; 3];
-    }
-    let quiet = sigmas
-        .iter()
-        .flatten()
-        .filter(|&&sigma| sigma == 0.0)
-        .count();
-    if quiet > 0 {
-        return sigmas.map(|sigma| {
-            if sigma == Some(0.0) {
-                1.0 / quiet as f32
-            } else {
-                0.0
-            }
-        });
-    }
+/// The variance is a star's, `σ²/f` where a color was interpolated from a share `f` of the
+/// photosites: the pixels between them repeat their noise.
+///
+/// Each weight is `f·(σ_min/σ)²` before the sum, which avoids a `1/σ²` a tiny σ could overflow.
+/// Channels at σ = 0 (only synthetic data) take the whole weight, the limit of `1/σ²`, by their
+/// shares. A channel of one value (`None`) weighs nothing; with no other, all three do by theirs.
+fn inverse_variance_weights(sigmas: [Option<f32>; 3], shares: [f32; 3]) -> [f32; 3] {
     let least = sigmas
         .iter()
         .flatten()
-        .fold(f32::INFINITY, |least, &sigma| least.min(sigma));
-    let relative = sigmas.map(|sigma| sigma.map_or(0.0, |sigma| (least / sigma).libm_powi(2)));
+        .copied()
+        .reduce(f32::min)
+        .unwrap_or(0.0);
+    let relative: [f32; 3] = array::from_fn(|channel| {
+        let precision = match sigmas[channel] {
+            // Only with no other channel to weigh does one of a single value count.
+            None => f32::from(sigmas == [None; 3]),
+            Some(sigma) if sigma == least => 1.0,
+            Some(sigma) => (least / sigma).libm_powi(2),
+        };
+        shares[channel] * precision
+    });
     let sum: f32 = relative.iter().sum();
     relative.map(|weight| weight / sum)
 }
@@ -394,11 +391,26 @@ fn inverse_variance_weights(sigmas: [Option<f32>; 3]) -> [f32; 3] {
 /// saturation (recorded before calibration moves the samples), otherwise every pixel where any
 /// input channel reaches its metadata's saturation level. Per channel, before combining: a star
 /// clipped in green alone, (0.6, 1.0, 0.6), combines to 0.8.
-fn mark_saturated(image: &LinearImage, mask: &mut BitBuffer2) {
+///
+/// The demosaic spread the flags by [`DemosaicProvenance::bound_reach`], over the wings of a clipped
+/// star, which the light still shapes: the mask takes that much back, so a plateau is the photosites
+/// that clipped. A stack's flags are spread at least as far, each warp adding its own. Where three
+/// or more of those lie within twice the reach, what is between them stays marked.
+///
+/// [`DemosaicProvenance::bound_reach`]: crate::image::metadata::image_provenance::DemosaicProvenance::bound_reach
+fn mark_saturated(image: &LinearImage, mask: &mut BitBuffer2, resources: &DetectionResources) {
     let Some(level) = image.metadata.derived.unflagged_saturation() else {
         match image.flags() {
             Some(flags) => {
                 mask.fill_from_predicate(|idx| flags.at(idx).intersects(QualityFlags::SATURATED));
+                let reach = image
+                    .metadata
+                    .derived
+                    .provenance()
+                    .map_or(0, |provenance| provenance.demosaic.bound_reach());
+                if reach > 0 {
+                    mask.erode_square(reach, &mut resources.acquire_bit());
+                }
             }
             None => mask.fill(false),
         }

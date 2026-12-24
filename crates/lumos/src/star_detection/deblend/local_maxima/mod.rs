@@ -3,7 +3,8 @@
 //! 1. Collect every local maximum of the component at least `min_relative_height` of its brightest
 //!    pixel: a pixel at least as high as its 8 neighbours, as photutils' `find_peaks` and
 //!    scikit-image's `peak_local_max` take one, with ties broken in raster order so a plateau gives
-//!    a candidate and the component's own peak is always one.
+//!    a candidate and the component's own peak is always one: a neighbour outside the component
+//!    counts, but never against that peak.
 //! 2. Rank them brightest first and keep each one that is at least `min_separation` from every
 //!    brighter one kept — greedy non-maximum suppression, as in those two.
 //! 3. Assign every pixel to its nearest kept peak (Voronoi partition).
@@ -80,13 +81,12 @@ impl LocalMaximaParams {
             occupied,
         } = kept;
         let residual = component.residual();
-        let min_peak_value = component.peak().value * min_relative_height;
+        let peak = component.peak();
+        let min_peak_value = peak.value * min_relative_height;
         maxima.clear();
-        maxima.extend(
-            component
-                .pixels()
-                .filter(|&p| p.value >= min_peak_value && is_local_maximum(p, residual)),
-        );
+        maxima.extend(component.pixels().filter(|&p| {
+            p.value >= min_peak_value && (p.pos() == peak.pos() || is_local_maximum(p, residual))
+        }));
         maxima.sort_unstable_by(Pixel::brighter_first);
         peaks.clear();
         if maxima.len() < 2 {
@@ -98,11 +98,17 @@ impl LocalMaximaParams {
         occupied.clear();
         occupied.resize(pixels.pixels.len(), false);
         let reach = min_separation.saturating_sub(1);
-        let min_sep_sq = min_separation * min_separation;
+        let min_sep_sq = min_separation.saturating_mul(min_separation);
+        // Every kept peak lies in the box, so a separation past the component costs its pixels.
+        let bbox = component.bbox();
         for &candidate in maxima.iter() {
             let pos = candidate.pos();
-            let crowded = (pos.y.saturating_sub(reach)..=pos.y + reach).any(|y| {
-                (pos.x.saturating_sub(reach)..=pos.x + reach).any(|x| {
+            let window = |at: usize, min: usize, max: usize| {
+                at.saturating_sub(reach).max(min)
+                    ..at.saturating_add(reach).saturating_add(1).min(max)
+            };
+            let crowded = window(pos.y, bbox.min.y, bbox.max.y).any(|y| {
+                window(pos.x, bbox.min.x, bbox.max.x).any(|x| {
                     let near = USizeVec2::new(x, y);
                     pixels.idx_of(near).is_some_and(|idx| occupied[idx])
                         && deblend::dist_sq(pos, near) < min_sep_sq

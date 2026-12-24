@@ -146,10 +146,9 @@ impl CosmicRayDetector {
         }
         let count = found.count_ones();
         if count > 0 {
-            image.add_flags_where(
-                QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED),
-                |idx| found.get(idx),
-            );
+            let mut idxs = Vec::with_capacity(count);
+            found.for_each_set(|pos| idxs.push(size.idx_of(pos)));
+            image.mark_repaired(QualityFlags::COSMIC_RAY, &idxs);
         }
         Ok(count)
     }

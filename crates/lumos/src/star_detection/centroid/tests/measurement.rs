@@ -341,7 +341,8 @@ fn moment_star_local_offset_removes_what_the_global_map_left() {
         "the local offset must remove exactly 0.05 a pixel of the aperture: flux diff {flux_diff}"
     );
 
-    let expected_snr = local.flux / (0.05 * (npix * (1.0 + npix / 900.0)).sqrt());
+    // The sky is a median of 900 samples, whose variance is π/2 times a mean's.
+    let expected_snr = local.flux / (0.05 * (npix * (1.0 + 0.5 * PI * npix / 900.0)).sqrt());
     assert!(
         (local.snr - expected_snr).abs() / expected_snr < 1e-6,
         "local noise must feed the SNR: got {}, expected {expected_snr}",
@@ -661,6 +662,40 @@ fn a_saturated_pixel_in_the_core_flags_the_star() {
     assert!(saturated_at(Some(USizeVec2::new(33, 32))));
     assert!(!saturated_at(Some(USizeVec2::new(37, 32))));
     assert!(!saturated_at(None));
+}
+
+/// A wide blob beside a clipped star is not saturated for it: its core is that of the expected star,
+/// not its own. A star of FWHM 4 at (32, 32) clips out to 5 px, and a knot of σ 3 and height 0.6
+/// peaks at (42, 32), 5 px from the clip: at an expected FWHM of 4 its core reaches 2 px, where half
+/// the FWHM it measures would reach the clip.
+#[test]
+fn a_blob_beside_a_clipped_star_is_not_saturated() {
+    let size = USize2::new(64, 64);
+    let star = StarProfile::gaussian(fwhm::to_sigma(4.0));
+    let amplitude = (0.9 / star.shape_at(5.0, 0.0)) as f32;
+    let mut pixels = SyntheticStar::new(Vec2::new(32.0, 32.0), amplitude, star).stamp(size, 0.0);
+    SyntheticStar::new(Vec2::new(42.0, 32.0), 0.6, StarProfile::gaussian(3.0)).add_to(&mut pixels);
+    let clipped: Vec<usize> = (0..size.pixel_count())
+        .filter(|&idx| pixels[idx] >= 0.9)
+        .collect();
+    for value in pixels.pixels_mut() {
+        *value = value.min(0.9);
+    }
+    let mut measured = Measured::flat(&pixels, 0.0, 0.01);
+    for idx in clipped {
+        measured.saturation.set(idx, true);
+    }
+    let region = measured.region_at(DVec2::new(42.0, 32.0));
+    let knot = measured
+        .measure(&region, &MeasurementConfig::default(), 4.0)
+        .expect("the knot measures");
+    assert!(!knot.saturated);
+    let reach = (0.5 * knot.fwhm).ceil() as usize;
+    assert!(
+        measured.saturation.any_in_square(region.peak, reach),
+        "premise: a core of its own width, {}, reaches the clip",
+        knot.fwhm
+    );
 }
 
 /// The aperture moves with the FWHM where the stamp's radius steps: at an expected FWHM of 3.99 the

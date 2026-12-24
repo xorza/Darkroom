@@ -101,26 +101,6 @@ impl Demosaic {
         }
     }
 
-    /// How far the demosaic carries a photosite's bound, one that reads near the light and not
-    /// nothing of it: past this a clipped photosite moves a pixel by under a tenth of its own noise,
-    /// where [`Self::support`] bounds the reach of any value. Flagged further out, a frame whose
-    /// star clips would leave the stack where it is sound
-    /// (`a_clipped_star_moves_nothing_past_the_bounds_reach`).
-    pub(crate) const fn bound_reach(self) -> usize {
-        match self {
-            Self::None => 0,
-            Self::Rcd(_) => 5,
-            Self::Markesteijn {
-                passes: MarkesteijnPasses::One,
-                ..
-            } => 6,
-            Self::Markesteijn {
-                passes: MarkesteijnPasses::Three,
-                ..
-            } => 8,
-        }
-    }
-
     pub(crate) const fn footprint(self, desc: PlanarDesc, workers: usize) -> Footprint {
         match self {
             Self::None => Footprint::kept(desc.pixel_count().saturating_mul(size_of::<f32>())),

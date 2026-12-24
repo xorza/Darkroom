@@ -203,8 +203,9 @@ mod tests {
     /// A star's flux is its light in a circle of 1.75 FWHM above the sky about it: of a Gaussian's
     /// `2πσ²·peak` all but `exp(−4·ln 2·1.75²)` = 2·10⁻⁴, on any sky and in each channel. Its noise
     /// is the CCD equation's: the sky's over the circle's π·7² = 153.9 px, that of the sky's own
-    /// level, `π/2` times as large by the median of the ring's `n` pixels, and the star's photons,
-    /// 1000 a unit. Between radii 17 and 24 a ring holds 1160 px or so, which adds a fifth.
+    /// level, `π/2` times a mean's as it is the median of the ring's 904 px between radii 17 and 24,
+    /// and the star's photons, 1000 a unit: `10⁻⁴·49π·(1 + (π/2)·49π/904) + flux/1000`, the factor
+    /// 1.267484. The tolerance is the f32 σ's rounding.
     #[test]
     fn a_flux_is_the_light_in_its_aperture() {
         let pos = DVec2::new(31.3, 32.6);
@@ -231,10 +232,9 @@ mod tests {
             let flux = std::f64::consts::TAU * f64::from(sigma * sigma) * peak;
             assert_close!(star.flux, flux, 5e-4 * flux);
             let area = std::f64::consts::PI * 49.0;
-            let sky = 1e-4 * area;
-            let photons = flux / 1000.0;
-            assert!(star.sigma * star.sigma > sky + photons);
-            assert!(star.sigma * star.sigma < 1.25 * sky + photons);
+            let sky = 1e-4 * area * (1.0 + std::f64::consts::FRAC_PI_2 * area / 904.0);
+            let variance = sky + star.flux / 1000.0;
+            assert_close!(star.sigma * star.sigma, variance, 1e-6 * variance);
         }
     }
 

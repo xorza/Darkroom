@@ -6,6 +6,7 @@ use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 use crate::combine::frame_read::pixel_group::PixelGroup;
 use crate::combine::measured_set::trail_masks::TrailRow;
 use crate::combine::reducer::combined_sample::CombinedSample;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::stack_product::quality_planes::QualityPlanes;
 
 /// The planes beside the combined pixels, each present when the combine writes it.
@@ -89,9 +90,12 @@ impl OutputPlanes {
 }
 
 impl QualityRows<'_> {
-    /// Write what pixel `x` was reduced to.
-    pub(super) fn write(&mut self, x: usize, sample: CombinedSample) {
+    /// Write what pixel `x` was reduced to, `bounded` where that is made of a saturated sample.
+    pub(super) fn write(&mut self, x: usize, sample: CombinedSample, bounded: bool) {
         self.value[x] = sample.value;
+        if let Some(flags) = self.flags.as_deref_mut().filter(|_| bounded) {
+            flags[x] |= QualityFlags::SATURATED.byte();
+        }
         if let Some(weight) = self.weight.as_deref_mut() {
             weight[x] = sample.weight;
         }

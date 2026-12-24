@@ -2,6 +2,7 @@ use glam::{DVec2, USizeVec2};
 
 use super::*;
 use crate::drizzle::blot_rejection::BlotRejection;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use imaginarium::ChannelLayout;
 
@@ -123,9 +124,10 @@ fn a_sliver_frame_weighs_in_by_its_sliver() {
 /// ±0.005, and frame 3 crossed by a trail of 100 along input row 64, columns 40 to 87. A cell the
 /// trail reaches by any share `a` reads `1 + 99a` in that frame, hundreds of σ off. The light
 /// preset's clip keeps it out of the stack, the 48 pixels lie far from what that says, and every
-/// cell reads the sky to within the noise. The plain mean shows the trail, so the fixture does
-/// reach the drizzle. The frame leaves sky beyond the
-/// trail's 30-pixel reach in the noise estimate's coarsest layer, which noise weighting needs.
+/// cell reads the sky to within the noise, as it does where the trail clipped and its pixels are
+/// flagged. The plain mean shows the trail, so the fixture does reach the drizzle. The frame leaves
+/// sky beyond the trail's 30-pixel reach in the noise estimate's coarsest layer, which noise
+/// weighting needs.
 #[test]
 fn a_satellite_trail_in_one_frame_is_rejected() {
     const FRAMES: usize = 10;
@@ -165,8 +167,21 @@ fn a_satellite_trail_in_one_frame_is_rejected() {
         rejection: Some(BlotRejection::default()),
         ..config
     };
-    let frames = drizzle_frames(images.clone(), &transforms);
-    let rejected = drizzle_after(stack, frames, &rejecting).unwrap();
+    let mut clipped = images.clone();
+    for image in &mut clipped {
+        image.metadata.derived.set_saturation_flagged(true);
+    }
+    clipped[TRAIL_FRAME].set_flags(PixelFlags::from_fn(size, |idx| {
+        if images[TRAIL_FRAME].channel(0)[idx] == 100.0 {
+            QualityFlags::SATURATED
+        } else {
+            QualityFlags::default()
+        }
+    }));
+    let [rejected, of_clipped] = [images.clone(), clipped].map(|images| {
+        let frames = drizzle_frames(images, &transforms);
+        drizzle_after(stack, frames, &rejecting).unwrap()
+    });
     let plain = drizzle_plain(drizzle_frames(images, &transforms), &config).unwrap();
     let report = rejected.report.drizzle.unwrap();
     assert_eq!(report.masked_pixels, 48, "the trail and nothing else");
@@ -174,11 +189,14 @@ fn a_satellite_trail_in_one_frame_is_rejected() {
     // r = 2·0.8 = 1.6: r/(1 − 1/(3r)) = 1.6·4.8/3.8 = 192/95.
     assert_eq!(report.noise_correlation, Some(192.0 / 95.0));
     assert_eq!(plain.report.drizzle.unwrap().masked_pixels, 0);
-    for (idx, &value) in rejected.image.channel(0).pixels().iter().enumerate() {
-        assert!(
-            value == -1.0 || (value - 1.0).abs() <= 0.005,
-            "pixel {idx}: {value}"
-        );
+    assert_eq!(of_clipped.report.drizzle.unwrap().masked_pixels, 48);
+    for product in [&rejected, &of_clipped] {
+        for (idx, &value) in product.image.channel(0).pixels().iter().enumerate() {
+            assert!(
+                value == -1.0 || (value - 1.0).abs() <= 0.005,
+                "pixel {idx}: {value}"
+            );
+        }
     }
     let brightest = plain
         .image

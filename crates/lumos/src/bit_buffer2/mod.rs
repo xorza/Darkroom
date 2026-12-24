@@ -9,6 +9,7 @@
 //! O(n²) deduplication and +82% on registration's fill-scatter-scan, which stay `Vec<bool>`.
 
 mod dilation;
+mod erosion;
 
 use std::ops::{Index, Range};
 
@@ -348,6 +349,13 @@ impl BitBuffer2 {
     /// `radius` is at most 63. A disk rather than a square, as `dilation::dilate_mask` says.
     pub(crate) fn dilate(&mut self, radius: usize, scratch: &mut Self) {
         dilation::dilate_mask(self, radius, scratch);
+    }
+
+    /// Erode in place by the square of `radius`, at most 63: a pixel stays set where every pixel of
+    /// the frame within `radius` of it on both axes is. `scratch`, of this buffer's size, holds the
+    /// rows meanwhile.
+    pub(crate) fn erode_square(&mut self, radius: usize, scratch: &mut Self) {
+        erosion::erode_mask(self, radius, scratch);
     }
 }
 

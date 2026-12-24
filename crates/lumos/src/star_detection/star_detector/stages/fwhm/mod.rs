@@ -10,7 +10,7 @@ use crate::star_detection::star::Star;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detection_config::filter_config::FilterConfig;
-use crate::star_detection::star_detection_config::fwhm_config::FwhmConfig;
+use crate::star_detection::star_detection_config::fwhm_config::{FwhmConfig, MEASURED_REGIONS_MAX};
 use crate::star_detection::star_detector::detection_result::FwhmSource;
 use crate::star_detection::star_detector::stages::detect::{Candidates, DetectionInput};
 use crate::star_detection::star_detector::stages::filter;
@@ -23,10 +23,6 @@ const FWHM_OUTLIER_SIGMA: f32 = 3.0;
 /// The least σ a cluster is given, in ln FWHM: 2 %, what pixel phases alone spread a field's widths
 /// by, so a cluster of nearly equal widths keeps its own.
 const LEAST_LOG_SIGMA: f32 = 0.02;
-
-/// The most regions an estimate measures, the brightest: the median of 1000 widths errs by
-/// `1.25·σ/√1000`, 4 % of one star's scatter.
-const MEASURED_REGIONS_MAX: usize = 1000;
 
 /// The FWHM estimate from a frame's bright stars, with `fallback` the configured seed.
 #[derive(Debug, Clone, Copy)]

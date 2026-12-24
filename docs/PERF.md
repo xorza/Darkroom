@@ -116,8 +116,13 @@ a prototype timed and taken back out.
   entries of the replaced archive copied as they lie, and noise that deflates to 70 %: 0.41 s for
   each of the three saves after the first.
 - **Detection and registration of the dataset's first and last X-Trans lights**
-  (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,090 and 2,362
-  stars, 1,447 matched pairs, and a final fit of 0.3551 px rms, 0.3454 px with the SIP correction.
+  (`cargo real-data register_two_lights -- --nocapture`, the precise ground preset): 2,307 and 2,567
+  stars, 1,568 matched pairs, and a final fit of 0.3557 px rms, 0.3476 px with the SIP correction.
+  - It was 2,090 and 2,362 stars, 1,447 pairs, 0.3551 and 0.3454 px. A tile sampled over all its
+    columns puts 5.0 and 4.8 M pixels above the threshold in the two, where a stride in phase with the
+    rows put 5.7 and 4.1 M there; with the sky's error counted as a median's, which the SNR of 15 the
+    preset asks for reads against, that made 2,044 and 2,062 stars and 1,333 pairs, 0.3558 and
+    0.3455 px. Channels weighed by their photosites as well as their noise make the rest.
 - **The noise estimate's share of a detection**: 3.7 ms for one 4096 × 4096 plane
   (`noise/frame/mrs_estimate`), 99.8 ms for `integration/detect/typical`, which is one channel and
   measures none this way. On a 24 MP RGB frame, spiked, the three channels take 8.6 of a detection's

@@ -327,7 +327,8 @@ fn the_demosaic_support_bounds_every_impulse_response() {
 /// A bound on one photosite covers every output pixel it moves by a share of the noise, and a
 /// repaired photosite stays where it was: a saturated photosite at (20, 20) flags the 11 × 11 square
 /// around it, while the null at (40, 40), the defect at (40, 5) and the hit at (5, 40) flag their
-/// own pixel alone, each `REPAIRED`.
+/// own pixel alone, each `REPAIRED`. A bound a repair replaced spreads nowhere: the defects at
+/// (5, 5), once saturated, and at (30, 5), once at the flat's floor, flag their own pixel alone.
 #[test]
 fn demosaic_spreads_flags_by_their_reach() {
     let size = USize2::new(48usize, 48usize);
@@ -341,8 +342,11 @@ fn demosaic_spreads_flags_by_their_reach() {
         idx if idx == 40 * 48 + 40 => QualityFlags::NO_DATA,
         idx if idx == 5 * 48 + 40 => QualityFlags::DEFECT.union(QualityFlags::REPAIRED),
         idx if idx == 40 * 48 + 5 => QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED),
+        idx if idx == 5 * 48 + 5 => QualityFlags::SATURATED,
+        idx if idx == 5 * 48 + 30 => QualityFlags::FLAT_FLOOR,
         _ => QualityFlags::default(),
     }));
+    cfa.mark_repaired(QualityFlags::DEFECT, &[5 * 48 + 5, 5 * 48 + 30]);
     let flags = cfa
         .demosaic_measured(MarkesteijnPasses::One)
         .flags()
@@ -350,9 +354,10 @@ fn demosaic_spreads_flags_by_their_reach() {
         .unwrap();
     assert_eq!(flags.count(QualityFlags::SATURATED), 11 * 11);
     assert_eq!(flags.count(QualityFlags::NO_DATA), 1);
-    assert_eq!(flags.count(QualityFlags::DEFECT), 1);
+    assert_eq!(flags.count(QualityFlags::FLAT_FLOOR), 0);
+    assert_eq!(flags.count(QualityFlags::DEFECT), 3);
     assert_eq!(flags.count(QualityFlags::COSMIC_RAY), 1);
-    assert_eq!(flags.count(QualityFlags::REPAIRED), 3);
+    assert_eq!(flags.count(QualityFlags::REPAIRED), 5);
     assert_eq!(
         flags.at_pos(USizeVec2::new(40, 5)),
         QualityFlags::DEFECT.union(QualityFlags::REPAIRED)
@@ -369,7 +374,7 @@ fn demosaic_spreads_flags_by_their_reach() {
     );
 }
 
-/// A star that clips moves nothing past [`Demosaic::bound_reach`] of a clipped photosite: against
+/// A star that clips moves nothing past [`DemosaicProvenance::bound_reach`] of a clipped photosite: against
 /// the same noisy field unclipped, the pixels at each of the next 8 distances differ by under 0.1σ
 /// of their own noise, rms, where those 2 px off differ by over 0.5σ. Stars of FWHM 2.5 px and of up
 /// to 4 times the full well, 50 000 electrons, over a read noise of 3.
@@ -428,7 +433,7 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
             }));
             cfa.demosaic_measured(passes)
         });
-        let reach = Demosaic::of(cfa_type, passes).bound_reach();
+        let reach = Demosaic::of(cfa_type, passes).provenance().bound_reach();
         let mut at = PixelFlags::from_fn(size, |idx| {
             if light[idx] > 1.0 {
                 QualityFlags::SATURATED

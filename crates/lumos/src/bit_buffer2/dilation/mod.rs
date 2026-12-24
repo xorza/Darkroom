@@ -61,7 +61,7 @@ pub(super) fn dilate_mask(mask: &mut BitBuffer2, radius: usize, scratch: &mut Bi
 /// `cur` smeared `reach` bits either way, the bits `prev` and `next` reach into it
 /// included (`reach` ≤ 63).
 #[inline]
-fn smear(prev: u64, cur: u64, next: u64, reach: usize) -> u64 {
+pub(super) fn smear(prev: u64, cur: u64, next: u64, reach: usize) -> u64 {
     let up = smear_up((u128::from(cur) << 64) | u128::from(prev), reach) >> 64;
     let down = smear_down((u128::from(next) << 64) | u128::from(cur), reach);
     (up | down) as u64

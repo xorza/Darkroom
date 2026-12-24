@@ -75,8 +75,43 @@ pub(super) struct GatherScratch {
 pub(super) struct Gathered {
     /// The frames that cover each pixel, those left out as doubtful with them.
     pub(super) covered: [usize; LANES],
-    /// Whether a saturated sample is among those kept.
-    pub(super) saturated: [bool; LANES],
+    /// Whether a saturated sample is among those left to reduce.
+    pub(super) bounded: [bool; LANES],
+}
+
+impl GatherScratch {
+    /// Whether a saturated sample is in the mean of pixel `lane`, `cut` naming by frame those the
+    /// reduction cut, a bit a lane. One cut and not named counts as in it.
+    pub(super) fn mean_holds_bound(&self, cut: &[u8], lane: usize) -> bool {
+        self.bounds(lane)
+            .any(|(frame, _)| (cut[frame] >> lane) & 1 == 0)
+    }
+
+    /// Whether the median of pixel `lane` was made of a saturated sample: with `below` of its
+    /// `count` samples under the least of those, every place in the order up to `count / 2`, which
+    /// the middle or both middles lie at, is free of one only where `below` is past it.
+    pub(super) fn median_holds_bound(&self, lane: usize) -> bool {
+        let least = self
+            .bounds(lane)
+            .map(|(_, value)| value)
+            .fold(f32::INFINITY, f32::min);
+        let values = self.samples.values.iter().map(|values| values[lane]);
+        let below = values.filter(|&value| value < least).count();
+        below <= self.samples.counts[lane] / 2
+    }
+
+    /// The saturated samples left of pixel `lane`, each with its frame.
+    fn bounds(&self, lane: usize) -> impl Iterator<Item = (usize, f32)> {
+        self.samples
+            .values
+            .iter()
+            .zip(&self.doubts)
+            .enumerate()
+            .filter(move |(_, (values, doubts))| {
+                values[lane] < f32::INFINITY && doubts[lane] & QualityFlags::SATURATED.byte() != 0
+            })
+            .map(move |(frame, (values, _))| (frame, values[lane]))
+    }
 }
 
 impl ChunkGather<'_> {
@@ -191,12 +226,12 @@ impl ChunkGather<'_> {
         }
         let covered = covered.map(|count| count as usize);
         samples.counts = covered;
-        let mut saturated = [false; LANES];
+        let mut bounded = [false; LANES];
         for lane in (0..LANES).filter(|&lane| doubted[lane] != 0) {
-            saturated[lane] =
+            bounded[lane] =
                 leave_out_doubtful(samples, doubts, lane, self.request.min_survivors, tallies);
         }
-        Gathered { covered, saturated }
+        Gathered { covered, bounded }
     }
 }
 

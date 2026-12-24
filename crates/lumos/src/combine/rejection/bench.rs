@@ -71,7 +71,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 );
                 b.iter(|| {
                     for samples in &lanes {
-                        let first = reducer.first(samples, &mut scratch);
+                        let first = reducer.first(samples, [false; LANES], &mut scratch);
                         if let Some(screened) = &first.screened
                             && screened.cuts != [false; LANES]
                         {
@@ -81,7 +81,12 @@ pub(crate) fn atomic(c: &mut Criterion) {
                                 waits: screened.cuts,
                                 ranges: [0.0; LANES],
                             };
-                            black_box(reducer.settle(samples, &start, &mut scratch));
+                            black_box(reducer.settle(
+                                samples,
+                                &start,
+                                [false; LANES],
+                                &mut scratch,
+                            ));
                         }
                         black_box(first);
                     }

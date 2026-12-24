@@ -157,7 +157,8 @@ fn gradient_bg() {
 fn vignette_bg() {
     init_tracing();
     let frame = Scenario {
-        star_count: 25,
+        size: USize2::new(512, 512),
+        star_count: 60,
         bg: BgField::Vignette(Vignette {
             center: 0.2,
             edge: 0.05,
@@ -170,7 +171,7 @@ fn vignette_bg() {
         label: "challenging_vignette_background",
         frame: &frame,
         config: &StarDetectionConfig::default(),
-        min_decided: 2,
+        min_decided: 20,
     }
     .check();
 }
@@ -247,7 +248,8 @@ fn faint_in_noise() {
 fn very_low_snr() {
     init_tracing();
     let frame = Scenario {
-        star_count: 20,
+        size: USize2::new(512, 512),
+        star_count: 60,
         fwhm: 4.0,
         flux: (1.0, 4.0),
         full_well_e: 2_000.0,
@@ -263,7 +265,7 @@ fn very_low_snr() {
         label: "challenging_very_low_snr",
         frame: &frame,
         config: &extraction_config,
-        min_decided: 1,
+        min_decided: 6,
     }
     .check();
 }

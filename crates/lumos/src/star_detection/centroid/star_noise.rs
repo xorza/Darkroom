@@ -1,5 +1,7 @@
 //! [`StarNoise`]: the noise of one star's pixels, by the CCD equation.
 
+use crate::math::statistics::median_variance::median_variance_factor;
+
 /// What turns the sky's σ at a star into the noise of its pixels, one for a frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NoiseScale {
@@ -43,12 +45,16 @@ impl StarNoise {
     }
 
     /// The variance of `flux` summed over `pixels`, an aperture's area, its sky measured from
-    /// `sky_samples` of them when it was: `F/G + n·σ_B²·(1 + n/n_B)`, the last factor the error the
-    /// sky's own estimate carries into every summed pixel alike (Merline & Howell). A sky from the
-    /// global map, measured from thousands of samples per tile, adds no term.
+    /// `sky_samples` of them when it was: `F/G + n·σ_B²·(1 + f(n_B)·n/n_B)`, the last factor the
+    /// error the sky's own estimate carries into every summed pixel alike (Merline & Howell), a
+    /// median's, `f` times a mean's ([`median_variance_factor`]). The few samples its clip takes from
+    /// clean sky are not counted. A sky from the global map, measured from thousands of samples per
+    /// tile, adds no term.
     pub(super) fn flux_variance(self, flux: f64, pixels: f64, sky_samples: Option<usize>) -> f64 {
         let n = pixels;
-        let sky_error = sky_samples.map_or(0.0, |samples| n / samples as f64);
+        let sky_error = sky_samples.map_or(0.0, |samples| {
+            median_variance_factor(samples) * n / samples as f64
+        });
         let bg = n * self.bg_sigma * self.bg_sigma * (1.0 + sky_error);
         let source = self
             .electrons_per_unit
@@ -95,7 +101,8 @@ mod tests {
 
     /// Flux 2 over 4 pixels of σ 0.02: background-limited, 2/√(4·0.0004) = 50. With 1000 electrons
     /// per unit the source adds 2/1000: 2/√0.0036 = 33.33. Its sky from 16 samples raises the
-    /// background term by 1 + 4/16: 2/√(0.002 + 0.002) = 31.62. A pixel's variance at signal 0.5
+    /// background term by 1 + 1.446003651·4/16, the median's factor at 16:
+    /// 2/√(0.0016·1.361500913 + 0.002) = 30.940328. A pixel's variance at signal 0.5
     /// is 0.0004 + 0.0005, and below the sky the background's alone.
     #[test]
     fn the_ccd_equation_counts_each_term_once() {
@@ -106,7 +113,7 @@ mod tests {
             ..bg
         };
         assert!((gain.snr(2.0, 4.0, None) - 2.0 / 0.0036f64.sqrt()).abs() < 1e-12);
-        assert!((gain.snr(2.0, 4.0, Some(16)) - 2.0 / 0.004f64.sqrt()).abs() < 1e-12);
+        assert!((gain.snr(2.0, 4.0, Some(16)) - 30.940_328).abs() < 1e-6);
         assert!((gain.variance(0.5) - 0.0009).abs() < 1e-15);
         assert!((gain.variance(-0.5) - 0.0004).abs() < 1e-15);
     }

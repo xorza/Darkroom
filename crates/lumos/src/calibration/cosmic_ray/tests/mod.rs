@@ -14,6 +14,7 @@ use glam::{USizeVec2, Vec2};
 use crate::bg_mesh::color_mesh::ColorMesh;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::calibration::cosmic_ray::cosmic_ray_config::NoiseEstimation;
+use crate::calibration::cosmic_ray::kept_out::KeptOut;
 use crate::calibration::cosmic_ray::mosaic_view::MosaicView;
 use crate::calibration::cosmic_ray::noise_model::{NoiseModel, PixelBgs};
 use crate::calibration::cosmic_ray::pixel_repair::{PixelRepair, Replacement};
@@ -704,7 +705,9 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
 /// σ 1.6 and peak 40 clipped at 0.9 has a core of 69 pixels to a radius of about 4.4, and its bleed 7
 /// pixels either way adds 6. The same frame without its saturation flags has 6 of them marked cosmic
 /// rays; with them none is, while a hit that saturates a single pixel 14 pixels off, its 5×5 median
-/// the sky, is still found and repaired from the sky around it.
+/// the sky, is still found and repaired from the sky around it, and its flag of a bound goes with
+/// the value it bounded. 200 sky pixels that a repair took from a clip count as no clip: read as
+/// one, they would bring the clip level down to the sky and keep the hit out as a star's core.
 #[test]
 fn a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not() {
     let sky = Sky {
@@ -742,16 +745,16 @@ fn a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not() {
         .filter(|&idx| idx != size.idx_of(hit))
         .collect();
     assert_eq!(core.len(), 75);
+    let defects: Vec<usize> = (0..200).collect();
     let rejected = |data: Buffer2<f32>, flag: bool| {
         let mut image = cfa_from_plane(data, CfaType::Mono);
         if flag {
-            image.set_flags(PixelFlags::from_fn(size, |idx| {
-                if clipped.contains(&idx) {
-                    QualityFlags::SATURATED
-                } else {
-                    QualityFlags::default()
-                }
-            }));
+            image.add_flags_at(QualityFlags::SATURATED, &clipped);
+            let stars = KeptOut::of(image.data(), image.flags()).unwrap();
+            image.add_flags_at(QualityFlags::SATURATED, &defects);
+            image.mark_repaired(QualityFlags::DEFECT, &defects);
+            let kept_out = KeptOut::of(image.data(), image.flags()).unwrap();
+            assert_eq!(kept_out.never_flagged, stars.never_flagged);
         }
         reject(&mut image, &CosmicRayConfig::default()).unwrap();
         image
@@ -774,7 +777,10 @@ fn a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not() {
         assert!(!cosmic(&kept, idx), "core pixel {:?}", size.point_of(idx));
         assert_eq!(kept.data()[idx], 0.9);
     }
-    assert!(cosmic(&kept, size.idx_of(hit)));
+    assert_eq!(
+        kept.flags().unwrap().at(size.idx_of(hit)),
+        QualityFlags::COSMIC_RAY.union(QualityFlags::REPAIRED)
+    );
     assert!(
         (kept.data()[size.idx_of(hit)] - 0.05).abs() < 0.02,
         "the hit is repaired from the sky: {}",

@@ -30,9 +30,8 @@ fn sextractor_sky_hand_computed() {
     assert_eq!(sextractor_sky(&stats(5.0, 5.0, 0.0)), 5.0);
 }
 
-/// Hand rows, then the invariants over a sweep: strictly increasing, gaps within one of the even
-/// spacing `n/m` (the two halves meet one wider, where the mirrored floors round apart), and
-/// `o_k + o_(m−1−k) = n − 1`.
+/// Hand rows, then the invariants over a sweep: strictly increasing, gaps under two stretches of
+/// `n/m`, as each holds one ordinal, and `o_k + o_(m−1−k) = n − 1`.
 #[test]
 fn sample_ordinals_are_even_and_point_symmetric() {
     let ordinals = |count: usize, candidates: usize| -> Vec<usize> {
@@ -40,10 +39,11 @@ fn sample_ordinals_are_even_and_point_symmetric() {
             .map(|k| sample_ordinal(k, count, candidates))
             .collect()
     };
-    // ⌊((2k+1)·10 − 4)/8⌋ = 0, 3, then the mirror 9 − 3, 9 − 0.
+    // The stretches 0..2 and 2..5 at 0 and 0.618 of their length: 0 and 2 + ⌊1.85⌋ = 3, then the
+    // mirror 9 − 3, 9 − 0.
     assert_eq!(ordinals(4, 10), [0, 3, 6, 9]);
     // An odd count of an odd n keeps the middle ordinal (9 − 1)/2 = 4.
-    assert_eq!(ordinals(3, 9), [1, 4, 7]);
+    assert_eq!(ordinals(3, 9), [0, 4, 8]);
     assert_eq!(ordinals(10, 10), (0..10).collect::<Vec<_>>());
 
     for candidates in (2..3000).step_by(7).chain([4096, 65536]) {
@@ -52,7 +52,7 @@ fn sample_ordinals_are_even_and_point_symmetric() {
                 continue;
             }
             let picked = ordinals(count, candidates);
-            let (low, high) = (candidates / count, candidates.div_ceil(count) + 1);
+            let (low, high) = (1, 2 * candidates.div_ceil(count));
             for pair in picked.windows(2) {
                 let gap = pair[1] - pair[0];
                 assert!(
@@ -69,6 +69,52 @@ fn sample_ordinals_are_even_and_point_symmetric() {
             }
         }
     }
+}
+
+/// The samples of a tile of 1024 px a side lie in over half as many columns as there are, and share
+/// the tile as its area does: a disk of radius 307 at its centre, `π·307²/1024²` = 28.2 % of it and
+/// 1 bright, leaves the sky the level about it, a checkerboard of ±0.01 about 0.
+#[test]
+fn a_large_tile_is_sampled_over_its_whole_width() {
+    let size = USize2::new(1024, 1024);
+    let in_disk = |x: usize, y: usize| {
+        let (dx, dy) = (x as f64 - 511.5, y as f64 - 511.5);
+        dx * dx + dy * dy <= 307.0 * 307.0
+    };
+    let pixels = Buffer2::from_fn(size, |at| {
+        if in_disk(at.x, at.y) {
+            1.0
+        } else if (at.x + at.y).is_multiple_of(2) {
+            0.01
+        } else {
+            -0.01
+        }
+    });
+    let tile = USizeRect2::new(USizeVec2::ZERO, USizeVec2::new(1024, 1024));
+    let mut scratch = TileScratch::default();
+    let stats = TileStats::compute(
+        &TileInput {
+            pixels: &pixels,
+            mask: None,
+            color: None,
+            sigma_clip_max_iterations: 3,
+            noise_floor: 0.0,
+        },
+        tile,
+        &mut scratch,
+    )
+    .unwrap();
+    assert!(stats.sky.abs() <= 0.01, "{}", stats.sky);
+    let columns: std::collections::BTreeSet<i32> = scratch
+        .samples
+        .offsets
+        .iter()
+        .map(|offset| offset.x)
+        .collect();
+    assert!(columns.len() > 512, "{}", columns.len());
+    let bright = scratch.samples.values.iter().filter(|&&v| v == 1.0).count();
+    let share = bright as f64 / MAX_TILE_SAMPLES as f64;
+    assert!((share - 0.282).abs() < 0.02, "{share}");
 }
 
 /// A 64×64 tile at (10, 20) in a frame of `x + 1000·y`: 1024 of its 4096 pixels, centred on the

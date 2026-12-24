@@ -231,6 +231,11 @@ fn config_invalid_parameters_return_exact_errors() {
             4.0,
         ),
         (
+            configured(|config| config.fwhm.min_stars = 1001),
+            "fwhm min_stars",
+            1001.0,
+        ),
+        (
             configured(|config| config.fwhm.estimation_sigma_factor = 0.5),
             "fwhm estimation_sigma_factor",
             0.5,
@@ -342,6 +347,13 @@ fn config_invalid_parameters_return_exact_errors() {
     for (config, field, value) in cases {
         let invalid = config.validate().unwrap_err();
         assert_eq!((invalid.field, invalid.value), (field, value));
+    }
+    for min_stars in [5, 1000] {
+        assert!(
+            configured(|config| config.fwhm.min_stars = min_stars)
+                .validate()
+                .is_ok()
+        );
     }
 }
 

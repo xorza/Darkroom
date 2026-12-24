@@ -160,6 +160,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
+        .revision(1)
         .description(
             "Stacks selected FITS or camera-RAW calibration frames (darks/flats/bias/flat-darks) \
                  into calibration masters. With `cache` on, each master is written next to its \

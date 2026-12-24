@@ -905,7 +905,8 @@ fn a_defect_is_not_repaired_from_a_repair() {
 /// its value, flagged `DEFECT` alone, where one beside a measured neighbour takes it and is flagged
 /// `REPAIRED` too. A 3 × 3 mono frame whose eight outer pixels are hot and whose centre is clean:
 /// each hot pixel's eight nearest are the other hot ones and the centre at 1, so each takes the
-/// centre's 1; with the centre dead too, none is repaired.
+/// centre's 1; with the centre dead too, none is repaired. Every photosite is saturated in the
+/// frame: a repair takes that flag with the value it bounded, and an unrepaired defect keeps both.
 #[test]
 fn a_defect_with_every_neighbour_masked_is_not_repaired() {
     let size = USize2::new(3, 3);
@@ -913,9 +914,11 @@ fn a_defect_with_every_neighbour_masked_is_not_repaired() {
     let pixels = || {
         let mut pixels = vec![9.0; 9];
         pixels[4] = 1.0;
-        make_cfa(size, pixels, CfaType::Mono)
+        let mut image = make_cfa(size, pixels, CfaType::Mono);
+        image.add_flags_where(QualityFlags::SATURATED, |_| true);
+        image
     };
-    let defect = QualityFlags::DEFECT.byte();
+    let defect = QualityFlags::DEFECT.union(QualityFlags::SATURATED).byte();
     let repaired = QualityFlags::DEFECT.union(QualityFlags::REPAIRED).byte();
 
     let mut image = pixels();
@@ -924,7 +927,7 @@ fn a_defect_with_every_neighbour_masked_is_not_repaired() {
         .correct(&mut image, None);
     assert_eq!(image.data().pixels(), &[1.0; 9]);
     let mut flags = vec![repaired; 9];
-    flags[4] = 0;
+    flags[4] = QualityFlags::SATURATED.byte();
     assert_eq!(image.flags().unwrap().bytes(), flags.as_slice());
 
     let mut image = pixels();

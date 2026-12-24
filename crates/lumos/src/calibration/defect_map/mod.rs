@@ -433,7 +433,8 @@ impl DefectMap {
             mask: Some(mask),
         };
         let gathered = PerWorker::new(Gathered::default);
-        // A defect whose every neighbour is masked keeps its value, flagged a defect alone.
+        // A defect whose every neighbour is masked keeps its value and what bounds it, and is not
+        // marked repaired.
         let (repaired, values): (Vec<usize>, Vec<f32>) =
             par::chunks(&self.hot.idxs, REPAIRS_PER_TASK)
                 .chain(par::chunks(&self.cold_idxs, REPAIRS_PER_TASK))
@@ -453,7 +454,7 @@ impl DefectMap {
         for idxs in [&self.hot.idxs, &self.cold_idxs] {
             image.add_flags_at(QualityFlags::DEFECT, idxs);
         }
-        image.add_flags_at(QualityFlags::REPAIRED, &repaired);
+        image.mark_repaired(QualityFlags::default(), &repaired);
     }
 }
 

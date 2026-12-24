@@ -2618,8 +2618,9 @@ fn dark_frames_share_one_exposure() {
 
 /// Every flag a calibration sets is counted as it is set, and the counts equal a recount of the
 /// plane: a light saturated at one pixel and holding a null at another, against a bias with no
-/// measurement at a third, a dark with a hot pixel, and a flat at its floor at a fourth, ends
-/// with `SATURATED`, `NO_DATA`, `REPAIRED`, `DEFECT` and `FLAT_FLOOR`, each where its cause is.
+/// measurement at a third, a dark with a hot pixel, and a flat dead at a fourth, ends with
+/// `SATURATED`, `NO_DATA`, `REPAIRED` and `DEFECT`, each where its cause is. The dead photosite's
+/// repair takes the `FLAT_FLOOR` of the division it replaced.
 #[test]
 fn calibration_counts_its_flags_as_it_sets_them() {
     let size = USize2::new(16, 16);
@@ -2660,7 +2661,6 @@ fn calibration_counts_its_flags_as_it_sets_them() {
         QualityFlags::SATURATED,
         QualityFlags::DEFECT,
         QualityFlags::REPAIRED,
-        QualityFlags::FLAT_FLOOR,
     ] {
         let recount = bytes
             .iter()
@@ -2677,5 +2677,9 @@ fn calibration_counts_its_flags_as_it_sets_them() {
     assert!(flags.at(at(4, 4)).intersects(QualityFlags::NO_DATA));
     assert!(flags.at(at(10, 12)).intersects(QualityFlags::REPAIRED));
     assert!(flags.at(at(8, 8)).intersects(QualityFlags::DEFECT));
-    assert!(flags.at(at(12, 3)).intersects(QualityFlags::FLAT_FLOOR));
+    assert_eq!(
+        flags.at(at(12, 3)),
+        QualityFlags::DEFECT.union(QualityFlags::REPAIRED)
+    );
+    assert_eq!(flags.count(QualityFlags::FLAT_FLOOR), 0);
 }

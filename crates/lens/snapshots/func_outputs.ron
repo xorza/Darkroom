@@ -11,8 +11,8 @@
     ),
     ("5a8c9043-61ca-4a5a-8e55-ce27c804e84b"): (
         name: "Neutralize Background",
-        revision: 0,
-        output: "27ec0da6506c66aefb9793d938ce04e8b7a0e47671e9e2db99ba6c12589788c7",
+        revision: 1,
+        output: "eb21859972804bcab10129759e0cc6fd264d8f7aa512e2d2ec988cf581399e84",
     ),
     ("61c17dfa-8369-446b-b6e7-d91d62d344ee"): (
         name: "Denoise",
@@ -66,8 +66,8 @@
     ),
     ("b02f5c42-7bda-48f6-81dd-81338efbb126"): (
         name: "Stack Lights",
-        revision: 0,
-        output: "c91dc8596e56d9c3a928b6f277d74c12b5e7f05ac50deb662b770ae54d06f2a1",
+        revision: 1,
+        output: "e605d7edefcc32bec439a48e8d852ba60f90eff0101a735405bc4121d2580e5f",
     ),
     ("c15248e0-006a-4a4a-9aae-b1fc7886dea1"): (
         name: "Auto Stretch",
@@ -86,8 +86,8 @@
     ),
     ("e27c2a02-ec2a-4c6d-afea-60d1276ff8e1"): (
         name: "Extract Background",
-        revision: 0,
-        output: "8c975092c945c2b7178bff314970a4b57c865b844a7c8f4447d4d2dfecff5885",
+        revision: 1,
+        output: "e47f331f76bb32ffe298535cfe9beb761e8a5c00d4c266a7c354ed5cced717d0",
     ),
     ("ebe9a4d0-2cb1-4354-b66e-8e7bee7cb860"): (
         name: "Brightness / Contrast",
@@ -101,7 +101,7 @@
     ),
     ("f2f6f1ff-5b10-409c-900f-d6b48750a529"): (
         name: "Build Masters",
-        revision: 0,
+        revision: 1,
         output: "6029668c27940292b58aedd1d6e39ff3762d96c5cdffebcb0ba8dd937b572695",
     ),
     ("f6b2434f-d654-478b-91c9-f2a71e94fdcb"): (
