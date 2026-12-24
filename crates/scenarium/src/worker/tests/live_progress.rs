@@ -139,7 +139,11 @@ async fn activity_is_reported_absolutely_and_in_order() {
     }
     assert_eq!(
         activities,
-        [WorkerActivity::Executing, WorkerActivity::EventLoop]
+        [
+            WorkerActivity::ExecutingEventLoop,
+            WorkerActivity::EventLoop
+        ],
+        "the loop is on from its start, its sources' first run included"
     );
 
     w.settle([WorkerMessage::StopEventLoop]).await;

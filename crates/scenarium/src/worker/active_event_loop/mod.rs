@@ -86,4 +86,20 @@ impl ActiveEventLoop {
 }
 
 #[cfg(test)]
+pub(crate) mod internals {
+    use tokio::task::JoinSet;
+
+    use crate::worker::active_event_loop::ActiveEventLoop;
+
+    impl ActiveEventLoop {
+        /// A loop of no task.
+        pub(crate) fn bare() -> Self {
+            Self {
+                tasks: JoinSet::new(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests;

@@ -723,13 +723,12 @@ impl App {
         // Its copies are the old document's. An export is written from a document of its own.
         self.cancel_pack();
         self.run_state.clear();
-        self.runtime.clear_program();
+        self.runtime.swap_document(open.path());
         // One assignment, so no window holds fresh panes over a stale graph's gesture state.
         self.session = Session::new(open);
         self.requests.owe_run();
-        self.runtime.set_document_cache(self.session.open.path());
         self.remember_document_path();
-        self.status.succeeded(StatusFamily::Document);
+        self.status.document_replaced();
         self.follow_library();
     }
 
@@ -956,14 +955,14 @@ impl App {
     }
 
     /// Run the previews' cones once a document opened or an edit changed what a run reads, in On
-    /// Change: the run in flight stops first, so the last edit's run is the one that finishes. The
-    /// cancel goes out whether or not the editor has heard a run start: one the worker took and
-    /// has not reported stops, and with none the worker clears it when it takes the new run.
+    /// Change. The refresh an earlier edit started stops first, so the last edit's is the one that
+    /// finishes; a run the person asked for goes on, and the refresh waits behind it. The worker
+    /// tells the two apart, as the editor hears of a run only after it started.
     fn spend_run(&mut self) {
         if !self.requests.take_run() || self.preferences.run_mode != RunMode::OnChange {
             return;
         }
-        self.run(RunCommand::Cancel);
+        self.runtime.cancel_refresh();
         self.run(RunCommand::Previews);
     }
 

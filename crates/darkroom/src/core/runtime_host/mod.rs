@@ -159,14 +159,15 @@ impl RuntimeHost {
         RunProgram { compiled, unshown }
     }
 
-    /// Drop the worker's installed program and the runtime cache behind it, as a document swap
-    /// owes: nothing the outgoing document computed can serve the incoming one, and those values
-    /// (decoded frames) are the editor's largest RAM tenant. The disk store is
-    /// untouched: [`Self::set_document_cache`] repoints it, and the old document's blobs stay for
-    /// when it is reopened.
-    pub(crate) fn clear_program(&mut self) {
+    /// The host's half of a document swap: end the outgoing document's run, drop its program and
+    /// the runtime cache behind it, and point the disk cache at `path`'s store. Nothing the
+    /// outgoing document computed can serve the incoming one, and those values (decoded frames) are
+    /// the editor's largest RAM tenant; its blobs stay for when it is reopened.
+    pub(crate) fn swap_document(&mut self, path: Option<&Path>) {
+        self.worker.cancel_run();
         self.disk_backed = false;
         self.dispatch(WorkerBridge::clear);
+        self.set_document_cache(path);
     }
 
     /// Create the disk root with its `.gitignore` before the first blob can land there: once per
@@ -229,7 +230,7 @@ impl RuntimeHost {
     }
 
     /// Compile `document` and evaluate the upstream cone of each preview it runs on change; the
-    /// previews alone are seeds. Nothing reaches the worker when the document runs none.
+    /// previews alone are seeds, and [`Self::cancel_refresh`] takes the run back. Nothing reaches the worker when the document runs none.
     pub(crate) fn run_previews(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
         let RunProgram { compiled, unshown } = self.compile_for_run(document, shown);
         let seeds: Vec<ProgramId> = compiled
@@ -241,7 +242,7 @@ impl RuntimeHost {
         }
         self.dispatch(|worker| {
             worker.install_for_run(compiled, unshown)?;
-            worker.run_nodes(seeds)
+            worker.refresh_nodes(seeds)
         });
     }
 
@@ -342,6 +343,11 @@ impl RuntimeHost {
     /// scheduled.
     pub(crate) fn cancel_run(&self) {
         self.worker.cancel_run();
+    }
+
+    /// Take back what the last [`Self::run_previews`] still runs. A run asked for goes on.
+    pub(crate) fn cancel_refresh(&self) {
+        self.worker.cancel_refresh();
     }
 
     /// Start the event loop on `document`. The worker's `Update` tears down any prior loop first.

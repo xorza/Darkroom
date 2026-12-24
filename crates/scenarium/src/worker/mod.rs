@@ -46,6 +46,12 @@ impl Worker {
         self.mailbox.cancel();
     }
 
+    /// Void the refreshes posted so far, and stop the run in flight if it is a refresh alone. A run
+    /// asked for goes on, and a refresh posted next waits behind it.
+    pub fn cancel_refresh(&self) {
+        self.mailbox.cancel_refresh();
+    }
+
     pub fn send(&self, msg: WorkerMessage) -> Result<(), WorkerExited> {
         self.mailbox.post([msg])
     }

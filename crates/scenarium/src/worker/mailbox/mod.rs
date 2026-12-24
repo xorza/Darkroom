@@ -28,6 +28,8 @@ pub(crate) struct Mailbox {
 #[derive(Debug, Default)]
 struct Pending {
     intent: BatchIntent,
+    /// Whether the batch last taken is a refresh alone.
+    refreshing: bool,
     shutdown: bool,
     /// Set as the worker task ends: a post after it fails.
     closed: bool,
@@ -95,6 +97,15 @@ impl Mailbox {
         self.cancel.cancel();
     }
 
+    /// Void every refresh posted so far, and cancel the run in flight if it is a refresh alone.
+    pub(crate) fn cancel_refresh(&self) {
+        let mut pending = self.pending.lock_unpoisoned();
+        pending.intent.void_refresh();
+        if pending.refreshing {
+            self.cancel.cancel();
+        }
+    }
+
     pub(crate) fn cancel_token(&self) -> CancelToken {
         self.cancel.clone()
     }
@@ -129,6 +140,7 @@ impl Mailbox {
             return Taken::Shutdown;
         }
         mem::swap(intent, &mut pending.intent);
+        pending.refreshing = intent.is_refresh();
         self.cancel.reset();
         if intent.is_empty() {
             Taken::Nothing

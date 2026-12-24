@@ -100,7 +100,7 @@ impl WorkerBridge {
         })
     }
 
-    /// Drop the installed program and everything its cache holds, acknowledged with
+    /// Drop the installed program and everything its cache holds, and stop its event loop, acknowledged with
     /// `WorkerReport::Cleared`.
     pub(crate) fn clear(&self) -> Result<(), WorkerExited> {
         self.worker.send(WorkerMessage::Clear)
@@ -149,6 +149,12 @@ impl WorkerBridge {
         })
     }
 
+    /// Execute these nodes to keep the previews current: a run the next edit takes back.
+    pub(crate) fn refresh_nodes(&self, program_ids: Vec<ProgramId>) -> Result<(), WorkerExited> {
+        self.worker
+            .send(WorkerMessage::RefreshNodes { program_ids })
+    }
+
     /// Point the engine's output cache at another store root. Attaching writes nothing; see
     /// [`Self::flush_all_caches`].
     pub(crate) fn set_disk_store(&self, cache: DiskStore) -> Result<(), WorkerExited> {
@@ -172,6 +178,11 @@ impl WorkerBridge {
     /// finishes; no further nodes are scheduled.
     pub(crate) fn cancel_run(&self) {
         self.worker.cancel();
+    }
+
+    /// Void every refresh requested before it, and cancel the in-flight run if it is one.
+    pub(crate) fn cancel_refresh(&self) {
+        self.worker.cancel_refresh();
     }
 
     pub(crate) fn start_event_loop(&self) -> Result<(), WorkerExited> {

@@ -136,6 +136,61 @@ async fn a_cancel_stops_the_run_in_flight_and_voids_the_one_posted_behind_it() {
     assert_eq!(calls.count(), 1);
 }
 
+/// An edit's cancel takes back a refresh and leaves a run asked for: held in `gate`, the sinks' run
+/// goes on to `after`, and the refresh posted meanwhile runs behind it. The same gate held by a
+/// refresh is cancelled, and `after` does not run.
+#[tokio::test]
+async fn a_cancelled_refresh_leaves_a_run_asked_for() {
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let calls = Calls::default();
+    let mut graph = TestGraph::new();
+    graph.add("gate", |node| {
+        let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+        node.output(DataType::Int).lambda(async_lambda!(
+            move |Invocation { outputs, .. }| {
+                entered = Arc::clone(&entered),
+                release = Arc::clone(&release)
+            } => {
+                entered.notify_one();
+                release.notified().await;
+                outputs[0] = ConstValue::Int(1).into();
+                Ok(())
+            }
+        ))
+    });
+    graph.add("after", |node| {
+        let calls = calls.clone();
+        node.sink()
+            .input(DataType::Int)
+            .observes(move |_| calls.bump())
+    });
+    graph.add("preview", |node| node.returns(1));
+    graph.wire("gate", "after");
+    let mut w = TestWorker::over(graph);
+    let [after, preview] = ["after", "preview"].map(|name| w.id(name));
+    let refresh = |program_id| WorkerMessage::RefreshNodes {
+        program_ids: vec![program_id],
+    };
+
+    w.send_many([w.update(), TestWorker::sinks()]);
+    timeout(PATIENCE, entered.notified()).await.unwrap();
+    w.worker.cancel_refresh();
+    w.send_many([w.update(), refresh(preview)]);
+    release.notify_one();
+    let run = w.run().await;
+    assert!(!run.cancelled);
+    assert_eq!(calls.count(), 1);
+    assert_eq!(w.run().await.ran(), ["preview"]);
+
+    w.send(refresh(after));
+    timeout(PATIENCE, entered.notified()).await.unwrap();
+    w.worker.cancel_refresh();
+    release.notify_one();
+    assert!(w.run().await.cancelled);
+    assert_eq!(calls.count(), 1);
+}
+
 /// A `Sync` sent behind a run is acknowledged only after the run reported:
 /// the completion is already queued when `settle` returns.
 #[tokio::test]

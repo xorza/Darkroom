@@ -13,13 +13,16 @@ async fn clear_resets_the_execution_graph() {
 }
 
 /// Scan-then-commit ordering: `Clear` zeroes the execution graph, `Update` queues a replacement,
-/// and the commit applies it, so the event still executes.
+/// and the commit reports the one, then the other, so the run asked for behind them is the
+/// replacement's.
 #[tokio::test]
 async fn clear_then_update_in_one_batch_applies_the_update() {
     let mut w = TestWorker::frames();
 
-    w.send_many([WorkerMessage::Clear, w.update(), w.fire("Frame Event", 0)]);
+    w.send_many([WorkerMessage::Clear, w.update(), TestWorker::sinks()]);
 
+    assert!(matches!(w.report().await, WorkerReport::Cleared));
+    assert!(matches!(w.report().await, WorkerReport::Installed { .. }));
     let run = w.run().await;
     assert_eq!(run.executed_node_count, 3);
     assert_eq!(run.logs(), ["1"]);

@@ -11,7 +11,7 @@ decide say so.
 Item names such as `DED1` are the plan's, and each has one entry there.
 
 - [Part 1: Proposal](#part-1-proposal): the causes, the target, the decisions, what saved files go through
-- [Part 2: Plan](#part-2-plan): 14 batches, 210 items
+- [Part 2: Plan](#part-2-plan): 14 batches, 204 items
 
 # Part 1: Proposal
 
@@ -2027,58 +2027,6 @@ Each item whose shape differs from its target, and why.
 Files: `darkroom`: `core/runtime_host`, `core/status_log`, `core/worker_bridge`, `gui/app`; `scenarium`: `builtin/worker_events_library`, `decl/func`, `exec/cache`, `exec/compile`, `exec/executor`, `internals`, `library`, `worker`.
 
 SCE-1, SCE-2, SCE-7, DAS6 and DAS8 edit the same three functions of the worker and land as one change.
-
-- [ ] **SCE-1: A cancel that lands in the run that starts an event loop ends the loop, or leaves it with only some of its sources.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/worker/worker_task/mod.rs:19-38, :86-96, :118-140, :142-206, :260-345; crates/scenarium/src/worker/active_event_loop/mod.rs (test constructor); tests: crates/scenarium/src/worker/worker_task/tests.rs, crates/scenarium/src/worker/tests/event_loop.rs, crates/scenarium/src/worker/tests/live_progress.rs:140-144
-  - **Defect:** `apply_intent` empties `event_loop` before the run; `execute` arms whatever `armed_events` holds without reading `outcome.cancelled`; the next batch sees no loop and gives `Preserve`. `App::spend_run` sends Cancel then Previews on each edit. `void_runs` states that a loop command is not a run, and a cancel before the take keeps the start, so a cancel after it must too: which is why a cancel does not turn the loop off. A smaller form, reposting a start into the mailbox, fails: a Stop merged with it would find no loop and report no `Idle`.
-  - **Who meets it:** any person with Events on in Run On Change who edits twice while a slow preview runs (the second edit's cancel ends the loop); or who presses Cancel Run during such a run
-  - **Target:** (Declared in the proposal.)
-    Rules. `for_intent`: Start gives Rebuild, Stop gives Stop, neither gives Rebuild when `Owed`, or when `Running` with a batch that clears or installs (DAS8), else Preserve. `next_batch`: while `Owed` it takes without waiting and returns `Batch` even for an empty take, so a cancel with nothing behind it runs the sources alone. After a rebuild's run: cancelled or `Err` drops `armed_events` and leaves `Owed`; nothing armed, or no run because the engine is empty, leaves `Off`; else `Running`. `Idle` is reported when the loop was on, the transition ended it, and no run followed. `executing_activity` answers `ExecutingEventLoop` for a rebuild or a running loop; `resting_activity` answers `EventLoop` when `is_on()`. So the Events toggle stays on through a rebuild and offers Stop Events. Each repeat needs a new cancel, so it is bounded; a retry after `Err` carries no node seed, the only cause of `ExecError`.
-    Tests. The transition table takes `EventLoop` values (`ActiveEventLoop` gets a `#[cfg(test)]` constructor over an empty `JoinSet`) and gains `Owed` rows: none gives Rebuild, Stop gives Stop. `activity_is_reported_absolutely_and_in_order` becomes `[ExecutingEventLoop, EventLoop]`. event_loop.rs, one graph: `source` (counted body, event on a `Notify`), `subscriber` sink, `gate` sink declared last (the later-declared root runs first) that signals entry and waits. Settle the loop (source body 1), send `[update, sinks]`, wait for `gate`, `cancel()`, then per row send `[update]`, nothing, or `[StopEventLoop]`, and release: body count 2, 2, 1; a fire then runs `subscriber` in the first two; the third reports `Idle`. A second test: two sources, the cancel between their bodies: after the retry a fire of each runs the subscriber.
-  - **Needs:** SCE-2, SCE-7 (same functions, one change)
-
-- [ ] **SCE-2: Opening a document while the worker is busy starts the new document's event loop.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/worker/batch_intent/mod.rs (`push`, the `Clear` arm); crates/scenarium/src/worker/batch_intent/tests.rs; crates/scenarium/src/worker/worker_task/tests.rs (rows with `GraphOp::Clear`)
-  - **Defect:** `adopt_document` posts Clear and SetDiskStore, `spend_run` posts Cancel, Update and RunNodes; behind a busy worker they merge, Update overwrites the Clear slot, and an active loop with a graph op gives Rebuild. With an idle worker the Clear is its own batch and the loop ends.
-  - **Who meets it:** any person with Events on who opens or creates a document in Run On Change while a run is in flight: the new document's Watch Directory or Frame Event starts unasked
-  - **Target:** the `Clear` arm also sets `self.loop_request = Some(LoopCommand::Stop)`, with the reason in one comment: a loop belongs to the program it was armed over, and an `Update` merged after would hide the clear. A `StartEventLoop` after it still wins; one before it does not.
-    Tests: batch_intent rows `[Clear, Update]` gives Stop, `[Clear, Update, Start]` gives Start, `[Start, Clear, Update]` gives Stop. event_loop.rs: settle a running `frames()` loop, `settle([Clear, update()])`: the drained reports hold `Activity(Idle)`, then `assert_no_run`. In the transition table the row `Clear` with a loop active and no loop request goes, as `push` no longer makes it.
-  - **Needs:** SCE-1
-
-- [ ] **SCE-7: A cancel between an event's fire and the worker's take stops that event source until some other batch runs.** *bug, wrong behavior*
-  - **Where:** crates/scenarium/src/worker/worker_task/mod.rs:134 (`Taken::Nothing => {}`); crates/scenarium/src/worker/run_epoch.rs:1-9 (docs)
-  - **Defect:** a source waits on `epoch.changed()` after its fire (active_event_loop/mod.rs:42-53); only `run` advances the epoch, after a batch; `cancel` clears the pending event and leaves the wake permit, so the take finds an empty batch and loops. `run_previews` posts nothing when no preview is seeded, so nothing follows. A spare advance is harmless, as a second fire of an event merges with the first.
-  - **Who meets it:** any person with Events on who cancels, or edits in Run On Change with no preview to run, in the moment between a fire and its take: rare for a timer, likelier for a source that fires back to back; the toggle stays on while nothing fires
-  - **Target:** `Taken::Nothing => self.epoch.advance()` (behind SCE-1's `Owed` case); `RunEpoch`'s docs say it counts the takes a worker has answered, a batch run or a wake with nothing left in it.
-    Test in worker_task/tests.rs: subscribe to `task.epoch`; `mailbox.fire(event)`; `mailbox.cancel()`; `tokio::select! { biased; _ = task.next_batch() => panic!(), () = task::yield_now() => {} }`; assert `epoch.has_changed().unwrap()`. Today it is false.
-  - **Needs:** SCE-1
-
-- [ ] **DAS8: A document swap leaves the old document's run going in Manual, and its run and edit messages on the status bar.** *bug, wrong behavior*
-  - **Where:** crates/darkroom/src/core/runtime_host/mod.rs:128-136; crates/darkroom/src/gui/app/mod.rs:523-549; crates/darkroom/src/core/status_log/mod.rs:12-27; crates/scenarium/src/worker/batch_intent/mod.rs:15-19, 71-85; crates/scenarium/src/worker/worker_task/mod.rs:29-36, 156-176
-  - **Defect:** `clear_program` posts `Clear`, which waits for the run in flight; only `spend_run`'s cancel stops it, and Manual returns before that. `adopt_document` clears the Document family alone. Also, a `Clear` merged with the new document's `Update` is lost (`GraphOp` holds one), so no `Cleared` arrives, and the old run's `Completed` leaves "Run cancelled." on the new document until its first run ends.
-  - **Who meets it:** any person in Manual who opens or starts a document during a run: Run stays grey, the old run keeps its memory and may still write its files; in either mode "Run failed" or "the compound is locked" of the old document stays up
-  - **Target:** one call for the host's half of a swap, which `adopt_document` makes in place of `clear_program` and `set_document_cache`:
-    (Declared in the proposal.)
-    In the worker, a clear is a fact of the batch and no slot an update overwrites: `GraphOp` goes; `BatchIntent` holds `cleared: bool` and `install: Option<Arc<CompiledGraph>>`. `Clear` sets `cleared`, drops `install`, the seeds and the fired events, and sets `loop_request = Some(LoopCommand::Stop)` (SCE-2); a `StartEventLoop` after it still wins. `apply_intent` clears the engine and reports `Cleared`, then installs and reports `Installed`.
-    Tests: runtime_host/tests.rs, a `TestGraph` program installed through `host.worker`, whose first sink waits on `ctx.cancel_flag()` and whose second reads it and counts: run, wait for the first to enter, `swap_document(None)`: the reports end in `Completed` with `cancelled`, then `Cleared`; the count is 0. batch_intent: `[Clear, Update(b)]` gives `cleared` true, `install` b, `loop_request` Stop. worker: that batch reports `Cleared`, then `Installed`. status_log: a table of the six families over `document_replaced`.
-  - **Needs:** one change with SCE-2, which edits the same `Clear` arm
-
-- [ ] **DAS6: In Run on Change, an edit cancels a run the person asked for, and nothing runs it again.** *bug, data loss*
-  - **Where:** crates/darkroom/src/gui/app/mod.rs:765-775; crates/darkroom/src/core/runtime_host/mod.rs:196-211; crates/darkroom/src/core/worker_bridge/mod.rs:126-160; crates/scenarium/src/worker/protocol.rs:63-71; crates/scenarium/src/worker/batch_intent/mod.rs; crates/scenarium/src/worker/mailbox/mod.rs:33-135; crates/scenarium/src/worker/mod.rs:46-52; crates/scenarium/src/worker/worker_task/mod.rs (`apply_intent`)
-  - **Defect:** `spend_run` sends `Cancel`, then `Previews`. The cancel voids every pending run and stops the one in flight; the previews' cones reach no Save Image. `RunMode`'s own decision says a sink that is not a preview "runs on Run alone", so the previews' run cannot stand in for the cancelled one. An edit and a Run on one frame lose the Run at once, as `spend_run` follows the command drain. Refused: a run's origin kept in `RunState`: the editor hears of a run after it started, so between two reports it would name the wrong run.
-  - **Who meets it:** any person in the default mode who presses Run or Run to Selected Node and changes a value before it ends: the sinks never finish and Save Image writes no file
-  - **Target:** the mailbox tells the two kinds of run apart, under the lock that already orders a cancel against a take. An edit replaces only the refresh before it. The refresh it starts waits in the mailbox behind an asked run, merged with later edits, so the editor holds no debt.
-    (Declared in the proposal.)
-    `Mailbox::cancel_refresh` locks, calls `void_refresh`, and cancels the token when `refreshing`. `void_runs` also clears `refresh`, so Cancel Run voids both. The worker merges `refresh` into `seeds.program_ids` as it applies the batch. A batch holding a fired event is no refresh, so an edit no longer stops a run a Watch Directory fired, which nothing would fire again. In darkroom: `WorkerBridge::{refresh_nodes, cancel_refresh}`, `RuntimeHost::cancel_refresh`; `run_previews` sends `RefreshNodes`; `spend_run` calls `self.runtime.cancel_refresh()` in place of `RunCommand::Cancel`.
-    Tests, mailbox (post, take, `cancel_refresh`, then the token): `RefreshNodes` cancelled; `RunSinks` not; `RunSinks` and `RefreshNodes` not; a fired event and `RefreshNodes` not. Pending `RunSinks` and `RefreshNodes`, `cancel_refresh`, take: `seeds.sinks` true, `refresh` empty. Pending `RefreshNodes` alone, `cancel_refresh`, take: `Nothing`. Worker: a sink that waits on a gate and a second sink reading it; `RunSinks`, entered, `cancel_refresh`, `[Update, RefreshNodes([p])]`, release: the first `Completed` has `cancelled == false` and the second sink's count is 1, the next run executes `p`.
-  - **Needs:** with SCE-1, as a refresh that rebuilds the event loop can still be cancelled mid-bootstrap
-
-- [ ] **XTE3: Nothing tests that Cancel Run stops a run from the editor.** *test*
-  - **Where:** crates/darkroom/src/core/worker_bridge/tests.rs; crates/darkroom/src/core/worker_bridge/mod.rs:156-160
-  - **Defect:** in darkroom, `cancelled: true` comes from hand-built summaries alone; an empty `WorkerBridge::cancel_run` passes the suite.
-  - **Who meets it:** whoever changes the bridge
-  - **Target:** `a_cancel_stops_the_run_in_flight_and_what_follows_it`: a `TestGraph` with sink `held`, which signals entry, waits on `ctx.cancel_flag()` and returns `InvokeError::Cancelled`, and a counted sink `after` that reads its output. Install, `run_sinks`, wait for the signal, `cancel_run`, drain until `Completed`, within 5 s: `cancelled` is true, `after`'s count is 0. With DAS6 a second row on the same fixture: `cancel_refresh` in place of the cancel, then release `held` by a gate: `cancelled` is false, the count is 1.
-  - **Needs:** second row with DAS6
 
 - [ ] **SCE-3: A disabled instance still passes events and values through itself, and the test that denies it cannot fail.** *bug, wrong behavior*
   - **Where:** crates/scenarium/src/exec/compile/mod.rs (`collect_triggered` and `lower`, the `NodeKind::Instance` arms); crates/scenarium/src/exec/compile/tests/flatten.rs:440-510 and :297-350

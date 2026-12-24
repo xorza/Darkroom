@@ -36,6 +36,7 @@ pub enum WorkerMessage {
     Update {
         compiled: Arc<CompiledGraph>,
     },
+    /// Drop the program, all it cached and the runs asked for so far, and stop its event loop.
     Clear,
     EvictCache {
         program_ids: Vec<ProgramId>,
@@ -64,6 +65,11 @@ pub enum WorkerMessage {
     /// disabled node named here runs for this run; one the program does not hold fails the run,
     /// unless a later `Update` or `Clear` in the batch replaced the program.
     RunNodes {
+        program_ids: Vec<ProgramId>,
+    },
+    /// Run these nodes as [`Self::RunNodes`] does, to keep a view current. Unlike that one,
+    /// [`Worker::cancel_refresh`](crate::Worker::cancel_refresh) takes it back.
+    RefreshNodes {
         program_ids: Vec<ProgramId>,
     },
     /// Run the subscribers of these events, as if the event loop fired them.

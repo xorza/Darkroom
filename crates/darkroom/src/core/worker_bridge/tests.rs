@@ -124,6 +124,79 @@ fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
     );
 }
 
+/// Cancel Run stops the run in flight and what follows it: `held` waits until it is cancelled, and
+/// `after`, which reads it, does not run. An edit's cancel of a refresh does neither to a run asked
+/// for: `held` is let go and `after` runs.
+#[test]
+fn a_cancel_stops_the_run_in_flight_and_what_follows_it() {
+    use scenarium::internals::calls::Calls;
+    use scenarium::internals::test_graph::TestGraph;
+    use scenarium::{DataType, Invocation, InvokeError};
+    use tokio::sync::{Notify, mpsc};
+    use tokio::time;
+
+    for by_edit in [false, true] {
+        let release = Arc::new(Notify::new());
+        let (entered, mut has_entered) = mpsc::unbounded_channel();
+        let calls = Calls::default();
+        let mut graph = TestGraph::new();
+        graph.add("held", |node| {
+            let release = Arc::clone(&release);
+            node.output(DataType::Int).lambda(scenarium::async_lambda!(
+                move |Invocation { ctx, outputs, .. }| {
+                    entered = entered.clone(),
+                    release = Arc::clone(&release)
+                } => {
+                    let cancel = ctx.cancel_flag();
+                    entered.send(()).unwrap();
+                    let let_go = release.notified();
+                    tokio::pin!(let_go);
+                    while time::timeout(Duration::from_millis(1), &mut let_go).await.is_err() {
+                        if cancel.is_cancelled() {
+                            return Err(InvokeError::Cancelled);
+                        }
+                    }
+                    outputs[0] = ConstValue::Int(1).into();
+                    Ok(())
+                }
+            ))
+        });
+        graph.add("after", |node| {
+            let calls = calls.clone();
+            node.sink()
+                .input(DataType::Int)
+                .observes(move |_| calls.bump())
+        });
+        graph.wire("held", "after");
+        let bridge = WorkerBridge::new(wake::internals::noop(), PATIENCE);
+        let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
+        bridge.install(Arc::new(compiled)).unwrap();
+        bridge.run_sinks().unwrap();
+        has_entered.blocking_recv().expect("the run starts");
+        if by_edit {
+            bridge.cancel_refresh();
+            release.notify_one();
+        } else {
+            bridge.cancel_run();
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let cancelled = 'ended: loop {
+            assert!(Instant::now() < deadline, "the run ends");
+            let mut reports = VecDeque::new();
+            bridge.drain(&mut reports);
+            for report in reports {
+                if let WorkerReport::Completed(summary) = report {
+                    break 'ended summary.cancelled;
+                }
+            }
+            thread::yield_now();
+        };
+        assert_eq!(cancelled, !by_edit);
+        assert_eq!(calls.count(), usize::from(by_edit));
+    }
+}
+
 /// A worker error records its status line and a cancelled run its node count; a run that ends and
 /// the other reports record nothing.
 #[test]

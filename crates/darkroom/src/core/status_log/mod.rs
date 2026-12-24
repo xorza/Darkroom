@@ -26,6 +26,16 @@ pub(crate) enum StatusFamily {
     Job,
 }
 
+impl StatusFamily {
+    /// Whether what it says is of the open document. A job is not: an export outlives the swap.
+    const fn of_document(self) -> bool {
+        match self {
+            Self::Run | Self::Document | Self::Edit => true,
+            Self::Preferences | Self::View | Self::Library | Self::Job => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Severity {
     Error,
@@ -93,6 +103,11 @@ impl StatusLog {
         {
             self.slot = None;
         }
+    }
+
+    /// Drop a line about the document that was open: another took its place.
+    pub(crate) fn document_replaced(&mut self) {
+        self.slot.take_if(|entry| entry.family.of_document());
     }
 
     pub(crate) fn cur(&self) -> Option<StatusMessage<'_>> {
