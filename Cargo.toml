@@ -175,8 +175,8 @@ unescaped_backticks = "warn"
 # The wgpu fork palantir runs on (`palantir/AGENTS.md`, "Platforms"): cargo reads a patch from the
 # root workspace alone, so its `[patch]` does not reach here. The two move together.
 [patch.crates-io]
-naga = { git = "https://github.com/xorza/wgpu", rev = "9f913d9f35b3502d6f7ffa8f3e1331189e1c9ed4" }
-wgpu = { git = "https://github.com/xorza/wgpu", rev = "9f913d9f35b3502d6f7ffa8f3e1331189e1c9ed4" }
+naga = { git = "https://github.com/xorza/wgpu", rev = "0aff212faf2f78949139d1466dc960e6dc9dbf5b" }
+wgpu = { git = "https://github.com/xorza/wgpu", rev = "0aff212faf2f78949139d1466dc960e6dc9dbf5b" }
 
 [profile.dev]
 debug = "line-tables-only"
