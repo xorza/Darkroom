@@ -571,7 +571,10 @@ fn a_tab_chip_and_its_close_button_are_bare() {
         tabs.close.hovered.chrome.paint.fill,
         looks.hovered.chrome.paint.fill
     );
-    assert_eq!(tabs.close.normal.chrome, Chrome::NONE);
+    assert_eq!(
+        tabs.close.normal.chrome,
+        Chrome::NONE.with_corners(tabs.close.hovered.chrome.corners)
+    );
     assert_eq!(
         (
             tabs.close_size,
