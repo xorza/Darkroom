@@ -1,5 +1,10 @@
 # Open issues
 
+- **A lumos test fails on a machine with 32 threads.**
+  `pipeline::tests::wider::a_framing_moves_the_frame_and_not_the_stack` panics in `between_tiers`
+  (`crates/lumos/src/pipeline/tests/wider.rs`) with "the larger master needs more" on every run.
+  The same binary passes when held to 4, 8 or 16 of the threads, as CI's machines are smaller.
+
 ## Decide
 
 - **Do three workarounds for palantir go?** They were written before palantir did the same itself. Read in the code,
