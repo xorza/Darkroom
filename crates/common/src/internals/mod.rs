@@ -12,6 +12,7 @@ pub(crate) mod temp_file;
 pub(crate) mod unreadable;
 pub mod with_unknown_field;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -60,6 +61,17 @@ pub fn non_unicode_name(idx: u8) -> OsString {
 /// none in a folder a test can list.
 pub fn make_socket(path: &Path) -> bool {
     platform::internals::make_socket(path)
+}
+
+/// Count all process threads by name, including those started by libraries and drivers. Unnamed
+/// threads use the empty string. Linux threads inherit the creator's name until they run and set
+/// their own.
+pub fn running_threads() -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for name in platform::internals::thread_names() {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    counts
 }
 
 /// The publication temporaries beside `destination`, which a failed publication must not leave

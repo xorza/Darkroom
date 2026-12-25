@@ -104,16 +104,15 @@ stands on the module, and the module's name says who may call what it holds:
 - `test_internals`, under `#[cfg(test)]`: tests of other files of the crate.
 - `tests`, private: the file's own tests alone.
 
-A method of a helper type stays with its type. Refused: one module with a gate
-on each test-only item, which puts one on each `use` behind it too; one
-`internals` under the feature for both, as a helper that reads what only a
-test build keeps, like a `TestOnly` counter of palantir, does not compile in a
-bench build; every helper in `tests`, which opens it to the crate and leaves
-files a `tests` that holds no test. Never `any(test, feature = "internals")`:
-a wrong gate shows as dead code in a
-`--features internals` build. The one exception is a test-fixture tree: it
-compiles whole under `internals`, and an `expect(dead_code)` outside tests on
-its root covers what benches leave unused.
+The methods of a helper type stay together, unless one needs the other gate.
+Refused: one module with a gate on each test-only item, which puts one on each
+`use` behind it too; one `internals` under the feature for both, as a helper that reads what only a test build keeps, like a
+`TestOnly` counter of palantir, does not compile in a bench build; every helper
+in `tests`, which opens it to the crate and leaves files a `tests` that holds
+no test. Never `any(test, feature = "internals")`: a wrong gate shows as dead
+code in a `--features internals` build. The one exception is a test-fixture
+tree: it compiles whole under `internals`, and an `expect(dead_code)` outside
+tests on its root covers what benches leave unused.
 
 ## Benches
 
@@ -137,8 +136,9 @@ arguments after a `--`; each submodule runs its own.
   keeps of one, the owner of a tokio runtime states its thread counts, and `main` starts the one
   rayon pool through `common::par::start`, as Bevy sizes its pools in one place
   ([`TaskPoolOptions`](https://docs.rs/bevy/latest/bevy/app/struct.TaskPoolOptions.html)).
-  `common::thread::internals::running` counts the process's threads by name, and a test in `darkroom-app` holds
-  the served editor to exactly its own, so a new one is a decision. It reads the system's list.
+  `common::internals::running_threads` counts the process's threads by name, and a test in
+  `darkroom-app` holds the served editor to exactly its own, so a new one is a decision. It reads
+  the system's list.
   Refused: a register of the threads `common` spawns, which misses those a library, a driver or the
   system starts; tokio's defaults, a worker a core and 512 blocking threads
   ([`Builder`](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html)), where one task

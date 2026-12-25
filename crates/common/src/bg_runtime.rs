@@ -58,8 +58,9 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     use common::internals::alone::alone;
+    use common::internals::running_threads;
 
-    use crate::{BgRuntime, BgThreads, task, thread};
+    use crate::{BgRuntime, BgThreads, task};
 
     const THREADS: BgThreads = BgThreads {
         workers: 3,
@@ -78,7 +79,7 @@ mod tests {
     #[test]
     fn a_runtime_runs_on_the_threads_it_is_given() {
         alone(|| {
-            let total = || thread::internals::running().values().sum::<usize>();
+            let total = || running_threads().values().sum::<usize>();
             let before = total();
             let rt = BgRuntime::new("bg-runtime-test", THREADS);
             assert_eq!(total(), before + 3);

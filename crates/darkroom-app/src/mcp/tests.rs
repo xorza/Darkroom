@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use common::internals::alone::alone;
+use common::internals::running_threads;
 use common::{LogRing, TempDir, fs, par, thread as threads};
 use darkroom::driver::error::DriverError;
 use darkroom::driver::state::{Detail, NodeRun};
@@ -893,7 +894,7 @@ fn a_document_that_does_not_open_is_refused() {
 #[test]
 fn a_served_editor_runs_on_the_threads_it_states() {
     alone(|| {
-        let before = threads::internals::running();
+        let before = running_threads();
         par::start();
         let Connected {
             client: _client,
@@ -919,7 +920,7 @@ fn a_served_editor_runs_on_the_threads_it_states() {
         // A thread names itself as it starts to run.
         let deadline = Instant::now() + Duration::from_secs(10);
         let ours = loop {
-            let mut ours = threads::internals::running();
+            let mut ours = running_threads();
             for (name, count) in &before {
                 let now = ours.get_mut(name).expect("the harness's threads stay");
                 *now -= *count;

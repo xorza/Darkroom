@@ -55,24 +55,6 @@ impl<'scope> Scope<'scope, '_> {
     }
 }
 
-#[cfg(feature = "internals")]
-pub mod internals {
-    use std::collections::BTreeMap;
-
-    use crate::platform;
-
-    /// Count all process threads by name, including those started by libraries and drivers. Unnamed
-    /// threads use the empty string. Linux threads inherit the creator's name until they run and set
-    /// their own.
-    pub fn running() -> BTreeMap<String, usize> {
-        let mut counts = BTreeMap::new();
-        for name in platform::internals::thread_names() {
-            *counts.entry(name).or_insert(0) += 1;
-        }
-        counts
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -80,6 +62,7 @@ mod tests {
     use std::sync::Barrier;
 
     use common::internals::alone::alone;
+    use common::internals::running_threads;
 
     use crate::thread;
 
@@ -87,11 +70,11 @@ mod tests {
     fn the_running_threads_count_by_name() {
         alone(|| {
             let named = || -> BTreeMap<String, usize> {
-                let mut counts = thread::internals::running();
+                let mut counts = running_threads();
                 counts.retain(|name, _| name.starts_with("count-"));
                 counts
             };
-            let before: usize = thread::internals::running().values().sum();
+            let before: usize = running_threads().values().sum();
             let gate = Barrier::new(4);
             thread::scope(|scope| {
                 for name in ["count-a", "count-b", "count-b"] {
@@ -103,7 +86,7 @@ mod tests {
                 // Past the first wait each has run, and so has its name.
                 gate.wait();
                 let counts = named();
-                let total: usize = thread::internals::running().values().sum();
+                let total: usize = running_threads().values().sum();
                 gate.wait();
                 assert_eq!(
                     counts,
