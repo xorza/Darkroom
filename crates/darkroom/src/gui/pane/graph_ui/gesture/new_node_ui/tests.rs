@@ -145,7 +145,8 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
     h.frame();
     let anchor = Vec2::new(500.0, 400.0);
     h.ui.right_click(anchor);
-    h.prime(2);
+    // The third settles the hover of the palette that opened under the pointer.
+    h.prime(3);
     let opened = h.ui.rect(results_wid()).expect("the palette opened");
 
     h.ui.advance(IDLE);

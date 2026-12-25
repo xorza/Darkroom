@@ -154,11 +154,8 @@ pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
 ///
 /// Not just the body panel: the header title's idle label senses `DRAG` and swallows the press.
 ///
-/// Curated, not everything under the node: port circles, header chips and const editors latch a
-/// drag of their own once the pointer travels (palantir's drag latch ignores `Sense`, so even a
-/// `Sense::CLICK` port circle reports one), so a subtree-wide "did anything start a drag" would
-/// wrongly move the node along with them. Palantir's tab chips carry the same shape for the same
-/// reason.
+/// Curated, not everything under the node: port circles and const editors sense a drag of their own,
+/// so a subtree-wide "did anything start a drag" would wrongly move the node along with them.
 pub(super) fn drag_handles(graph: GraphId, node_id: NodeId) -> impl Iterator<Item = WidgetId> {
     [body(graph, node_id), rename(graph, node_id)].into_iter()
 }

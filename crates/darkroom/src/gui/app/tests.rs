@@ -1269,6 +1269,8 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
         ui.advance_past_double_click();
         ui.click(shown);
         ui.frame_app(counted);
+        // Off the node, whose return under the pointer would ask a frame for its hover.
+        ui.hover(Vec2::new(800.0, 700.0));
         ui.key(Command::Delete.chord_keys());
         for _ in 0..2 {
             ui.frame_app(counted);

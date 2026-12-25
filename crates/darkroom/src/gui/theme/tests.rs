@@ -165,8 +165,8 @@ fn every_palantir_widget_resolves_to_the_body_tier() {
         ("selected tab", &ui.tabs.selected),
         ("unselected tab", &ui.tabs.unselected),
         ("text edit", &ui.text_edit.looks),
-        ("unchecked checkbox", &ui.checkbox.unchecked),
-        ("checked checkbox", &ui.checkbox.checked),
+        ("unchecked checkbox", &ui.checkbox.toggle.unchecked),
+        ("checked checkbox", &ui.checkbox.toggle.checked),
     ];
     for (widget, look) in looks {
         for state in [&look.normal, &look.hovered, &look.active, &look.disabled] {
