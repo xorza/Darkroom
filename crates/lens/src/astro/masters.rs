@@ -55,7 +55,7 @@ impl From<CalibrationMasters> for Masters {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::{Buffer2, CancelToken};
     use lumos::{
         CalibrationMasters, CalibrationSet, CfaImage, CfaType, ImageMetadata, SigmaThreshold,
@@ -84,7 +84,7 @@ mod tests {
     use lumos::CalibrationMasters;
 
     use crate::astro::masters::Masters;
-    use crate::astro::masters::internals::dark_bundle;
+    use crate::astro::masters::test_internals::dark_bundle;
 
     #[test]
     fn display_empty_bundle() {

@@ -74,7 +74,7 @@ impl RadialField {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use glam::DVec2;
 
     use crate::internals::synthetic::distortion::RadialField;

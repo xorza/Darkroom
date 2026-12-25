@@ -106,7 +106,7 @@ impl<S: Isa> Profile<S> {
 }
 
 #[cfg(test)]
-pub(super) mod internals {
+pub(super) mod test_internals {
     use simd::{F64x4, Isa, Kernel, Math};
 
     /// `u^neg_beta` for one `u`, as a lane of `Profile::pow_neg`'s general power computes it.
@@ -132,8 +132,8 @@ mod tests {
     use crate::star_detection::centroid::moffat_fit::MoffatFixedBeta;
     use crate::star_detection::centroid::moffat_fit::simd::MoffatBatch;
     use crate::star_detection::centroid::profile_problem::LmModel;
-    use crate::star_detection::centroid::profile_problem::internals::ModelStamp;
-    use crate::star_detection::centroid::simd::internals::assert_every_tier_matches_portable;
+    use crate::star_detection::centroid::profile_problem::test_internals::ModelStamp;
+    use crate::star_detection::centroid::simd::test_internals::assert_every_tier_matches_portable;
 
     /// Under each `PowStrategy`: 2.5 half-integer, 3 integer, 2.3 general.
     #[test]

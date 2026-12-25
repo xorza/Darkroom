@@ -21,7 +21,7 @@ use crate::exec::error::{ExecResult, RunError};
 use crate::exec::program_event::ProgramEvent;
 use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::node_status::{NodeExecStatus, NodeStatus};
-use crate::exec::report::run_reporter::internals::{CollectingReporter, DiscardedReports};
+use crate::exec::report::run_reporter::test_internals::{CollectingReporter, DiscardedReports};
 use crate::exec::report::run_reporter::{RunPhase, RunReporter};
 use crate::exec::schedule::NodeState;
 use crate::exec::seeds::RunSeeds;

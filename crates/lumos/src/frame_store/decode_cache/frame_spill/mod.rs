@@ -325,7 +325,7 @@ fn read_sidecar<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::Path;
 
     use common::fs;

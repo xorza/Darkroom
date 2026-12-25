@@ -7,6 +7,12 @@ use crate::internals::cfa::XTRANS_PATTERN;
 use common::Rng;
 use glam::USizeVec2;
 
+impl MarkesteijnPasses {
+    const fn border(self) -> usize {
+        self.tiling().border()
+    }
+}
+
 const PASSES: [MarkesteijnPasses; 2] = [MarkesteijnPasses::One, MarkesteijnPasses::Three];
 
 /// The interior of every scene, at one pass and at three, is librtprocess's Markesteijn to the bit.

@@ -140,8 +140,8 @@ fn median_fwhm(stars: &[Star], values: &mut Vec<f32>) -> Option<f32> {
 }
 
 #[cfg(test)]
-pub(super) mod internals {
-    use crate::star_detection::resources::internals::BufferCounts;
+pub(super) mod test_internals {
+    use crate::star_detection::resources::test_internals::BufferCounts;
     use crate::star_detection::star_detector::StarDetector;
 
     impl StarDetector {

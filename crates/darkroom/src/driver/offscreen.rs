@@ -118,7 +118,7 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use palantir::Ui;
 
     use crate::driver::offscreen::Offscreen;

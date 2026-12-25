@@ -135,7 +135,7 @@ mod tests {
     use crate::core::document::tab_ref::TabRef;
     use crate::core::document::viewport::Viewport;
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::menu::{MENU_BAR, MenuRow};
     use crate::gui::command::{Availability, Command};
     use crate::gui::frame::app_command::AppCommand;

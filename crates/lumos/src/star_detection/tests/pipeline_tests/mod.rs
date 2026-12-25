@@ -15,7 +15,7 @@ use crate::internals::visual::comparison::Comparison;
 use crate::internals::visual::report::{DetectionMetrics, save_metrics};
 use crate::internals::visual::{ToneMap, save};
 use crate::star_detection::convolution::filter_kernels::MatchedFilter;
-use crate::star_detection::convolution::internals::matched_filter_fresh;
+use crate::star_detection::convolution::test_internals::matched_filter_fresh;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
 use crate::star_detection::star_detector::detection_result::DetectionResult;

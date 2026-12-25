@@ -21,7 +21,7 @@ use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::preview_func;
 use crate::gui::app::App;
-use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::FileCommand;
@@ -82,7 +82,7 @@ fn a_settled_frame_records_without_allocating() {
     app.adopt_document(OpenDocument::over(fixture.document));
     app.run_state.previews_mut().publish(
         ProgramId::from(preview),
-        preview_store::internals::opaque_image_value(),
+        preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
     app.run_state.previews_mut().settle(ui.ui());
@@ -149,7 +149,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut test = SessionHarness::new(fixture);
     test.run_state.previews_mut().publish(
         node,
-        preview_store::internals::opaque_image_value(),
+        preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
     test.run_state.previews_mut().settle(test.ui.ui());

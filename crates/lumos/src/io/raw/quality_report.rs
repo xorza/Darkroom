@@ -15,7 +15,7 @@ use crate::internals::init_tracing;
 use crate::internals::real_data::{dataset_path, raw_frames};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::raw;
-use crate::io::raw::internals::load_raw_libraw_demosaic;
+use crate::io::raw::test_internals::load_raw_libraw_demosaic;
 use glam::USizeVec2;
 
 /// Pixels this far from an edge are left out: both demosaics extrapolate there.

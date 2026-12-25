@@ -139,7 +139,7 @@ pub(crate) mod internals {
 #[cfg(test)]
 mod tests {
     use crate::gpu::bindable_byte_len;
-    use crate::internals::gpu::test_gpu;
+    use crate::test_internals::gpu::test_gpu;
 
     /// The smaller of the two limits, held to the `u32` the shaders index bytes in: 128 MiB
     /// buffers bind as they are, and Metal's 8 GiB buffer behind a 4 GiB binding gives

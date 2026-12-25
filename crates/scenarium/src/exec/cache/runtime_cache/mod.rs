@@ -799,7 +799,7 @@ impl RuntimeCache {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::CancelToken;
 
     use crate::data::dynamic_value::DynamicValue;

@@ -412,7 +412,7 @@ impl MeasuredSet {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::combine::measured_set::MeasuredSet;
     use crate::combine::normalization::Normalization;
     use crate::combine::stack_frame::StackFrame;

@@ -78,7 +78,7 @@ mod tests {
     use common::{CancelToken, TempDir, fs};
 
     use crate::core::io::document::resources::hashed_copy::CopyError;
-    use crate::core::io::document::resources::hashed_copy::internals::FailsAfter;
+    use crate::core::io::document::resources::hashed_copy::test_internals::FailsAfter;
     use crate::core::io::document::resources::resource_name::ResourceName;
     use crate::core::io::document::resources::staged::Staged;
 

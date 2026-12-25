@@ -368,7 +368,7 @@ impl TreeBuffers {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::star_detection::deblend::multi_threshold::TreeBuffers;
 
     impl TreeBuffers {

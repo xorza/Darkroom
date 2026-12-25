@@ -18,12 +18,13 @@ use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_job::JobProgress;
-use crate::core::io::document::internals::{save, write_unchecked};
+use crate::core::io::document::internals::save;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::{
     RefusedEntry, folder, needs_unpack, unpack, unpack_within,
 };
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::io::document::test_internals::write_unchecked;
 use crate::core::io::document::{self, Replace, SaveReport, decode, load};
 
 fn save_bundling(

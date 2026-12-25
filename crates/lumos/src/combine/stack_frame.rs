@@ -52,7 +52,7 @@ impl From<LinearImage> for StackFrame {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::combine::stack_frame::StackFrame;

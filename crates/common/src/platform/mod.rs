@@ -334,28 +334,6 @@ pub(crate) mod internals {
         os::internals::thread_names()
     }
 
-    /// Whether `Metadata` holds what [`Stated`] carries, which [`FileIdentity::from_metadata`]
-    /// reads.
-    ///
-    /// [`Stated`]: crate::platform::Stated
-    /// [`FileIdentity::from_metadata`]: crate::FileIdentity::from_metadata
-    #[cfg(test)]
-    pub(crate) const METADATA_HOLDS_STATED: bool = files::internals::METADATA_HOLDS_STATED;
-
-    /// Permissions on `path` that a writable file holds and a new one does not take, and the
-    /// permissions it then has; `None` where a writable file holds no others, as on Windows.
-    #[cfg(test)]
-    #[cfg_attr(
-        not(unix),
-        expect(
-            clippy::missing_const_for_fn,
-            reason = "const where the system has no such permissions, not on Unix"
-        )
-    )]
-    pub(crate) fn set_uncommon_permissions(path: &Path) -> Option<Permissions> {
-        files::internals::set_uncommon_permissions(path)
-    }
-
     impl FileSystem {
         /// Whether this process may make a link in `dir`: always on Unix; on Windows only in
         /// Developer Mode or elevated.
@@ -426,6 +404,34 @@ pub(crate) mod internals {
         pub fn resident_share(&self) -> Option<f64> {
             os::internals::resident_share(&self.map)
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::fs::Permissions;
+    use std::path::Path;
+
+    use crate::platform::files;
+
+    /// Whether `Metadata` holds what [`Stated`] carries, which [`FileIdentity::from_metadata`]
+    /// reads.
+    ///
+    /// [`Stated`]: crate::platform::Stated
+    /// [`FileIdentity::from_metadata`]: crate::FileIdentity::from_metadata
+    pub(crate) const METADATA_HOLDS_STATED: bool = files::test_internals::METADATA_HOLDS_STATED;
+
+    /// Permissions on `path` that a writable file holds and a new one does not take, and the
+    /// permissions it then has; `None` where a writable file holds no others, as on Windows.
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "const where the system has no such permissions, not on Unix"
+        )
+    )]
+    pub(crate) fn set_uncommon_permissions(path: &Path) -> Option<Permissions> {
+        files::test_internals::set_uncommon_permissions(path)
     }
 }
 

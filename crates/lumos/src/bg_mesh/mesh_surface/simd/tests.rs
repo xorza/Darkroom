@@ -3,6 +3,23 @@ use crate::bg_mesh::spline::spline_segment::SplineSegment;
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
 use simd::Kernel;
 
+impl SegmentRamp {
+    /// The spline parameter at output pixel `i`: outside [0, 1] past the segment's knots,
+    /// where the end segments extrapolate.
+    fn t_at(self, i: usize) -> f32 {
+        self.start + i as f32 * self.step
+    }
+}
+
+impl InterpolateSegment<'_> {
+    /// The scalar reference: `SplineSegment::eval` at each pixel's parameter.
+    fn run_scalar(self) {
+        for (i, px) in self.out.iter_mut().enumerate() {
+            *px = self.segment.eval(self.ramp.t_at(i));
+        }
+    }
+}
+
 fn eval_magnitude(segment: SplineSegment, t: f32) -> f32 {
     let ct = 1.0 - t;
     segment.f0.abs()

@@ -146,7 +146,7 @@ pub(crate) fn demosaic(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::image::cfa::demosaic::bayer::rcd::tile::Tile;
     use crate::image::cfa::demosaic::tiled;
 

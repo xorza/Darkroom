@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn a_runtime_runs_on_the_threads_it_is_given() {
         alone(|| {
-            let total = || thread::running().values().sum::<usize>();
+            let total = || thread::internals::running().values().sum::<usize>();
             let before = total();
             let rt = BgRuntime::new("bg-runtime-test", THREADS);
             assert_eq!(total(), before + 3);

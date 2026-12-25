@@ -116,17 +116,10 @@ impl DetectionResources {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    use crate::scratch_pool::ScratchPool;
-    use crate::star_detection::resources::DetectionResources;
     use common::USize2;
 
-    #[cfg(test)]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) struct BufferCounts {
-        pub(crate) floats: usize,
-        pub(crate) bitmasks: usize,
-        pub(crate) surfaces: usize,
-    }
+    use crate::scratch_pool::ScratchPool;
+    use crate::star_detection::resources::DetectionResources;
 
     impl DetectionResources {
         /// Resources for frames of `size`, for a stage a test or a bench runs on its own; a
@@ -138,8 +131,21 @@ pub(crate) mod internals {
                 ..Self::default()
             }
         }
+    }
+}
 
-        #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::star_detection::resources::DetectionResources;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct BufferCounts {
+        pub(crate) floats: usize,
+        pub(crate) bitmasks: usize,
+        pub(crate) surfaces: usize,
+    }
+
+    impl DetectionResources {
         pub(crate) fn buffer_counts(&self) -> BufferCounts {
             BufferCounts {
                 floats: self.floats.pooled(),
@@ -153,7 +159,7 @@ pub(crate) mod internals {
 #[cfg(test)]
 mod tests {
     use crate::star_detection::resources::DetectionResources;
-    use crate::star_detection::resources::internals::BufferCounts;
+    use crate::star_detection::resources::test_internals::BufferCounts;
     use common::USize2;
 
     const fn counts(floats: usize, bitmasks: usize) -> BufferCounts {

@@ -362,7 +362,7 @@ fn frame_stretch(warp: &WarpTransform, extent: &WarpExtent) -> f32 {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     /// Catmull-Rom (`A = −½`), the definition the vector weights are held to.
     #[inline]
     pub(crate) fn bicubic_kernel(x: f32) -> f32 {

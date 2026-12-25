@@ -148,7 +148,7 @@ struct Removal {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::combine::rejection::gesd_config::GesdConfig;
     use crate::combine::rejection::pass::Pass;
 

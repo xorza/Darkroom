@@ -766,7 +766,7 @@ fn lim(x: f32, lo: f32, hi: f32) -> f32 {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use super::*;
 
     impl Tile {

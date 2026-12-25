@@ -346,11 +346,11 @@ fn demosaic_costs_in_planes() {
     for (cfa_type, workspace) in [
         (
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-            rcd::internals::workspace_bytes(4),
+            rcd::test_internals::workspace_bytes(4),
         ),
         (
             CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-            markesteijn::internals::workspace_bytes(MarkesteijnPasses::One, 4),
+            markesteijn::test_internals::workspace_bytes(MarkesteijnPasses::One, 4),
         ),
     ] {
         assert_eq!(

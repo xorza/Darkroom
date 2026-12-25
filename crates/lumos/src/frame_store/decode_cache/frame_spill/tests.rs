@@ -50,7 +50,7 @@ fn stats(channels: &[(f32, f32)], quantization_sigma: Option<f32>) -> Admitted {
         medians: channels.iter().map(|&(median, _)| median).collect(),
         bg: channels
             .iter()
-            .map(|&(_, mad)| statistics::internals::mad_to_sigma(mad))
+            .map(|&(_, mad)| statistics::test_internals::mad_to_sigma(mad))
             .map(BgSplit::of_sigma)
             .collect(),
         sky: channels.iter().map(|&(median, _)| median).collect(),

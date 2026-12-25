@@ -252,9 +252,10 @@ impl SurfaceReader<'_> {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
+    use common::USize2;
+
     use crate::bg_mesh::mesh_surface::MeshSurface;
     use crate::scratch_pool::ScratchPool;
-    use common::USize2;
 
     impl MeshSurface {
         /// A surface of `value` at every pixel of a frame of `size`: a mesh of one tile.
@@ -269,8 +270,15 @@ pub(crate) mod internals {
                 rows: ScratchPool::new(1),
             }
         }
+    }
+}
 
-        #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::bg_mesh::mesh_surface::MeshSurface;
+    use crate::scratch_pool::ScratchPool;
+
+    impl MeshSurface {
         pub(crate) fn plane(&self) -> common::Buffer2<f32> {
             let mut plane = common::Buffer2::new_default(self.size);
             let mut reader = self.reader();
@@ -280,7 +288,6 @@ pub(crate) mod internals {
             plane
         }
 
-        #[cfg(test)]
         pub(crate) fn duplicate(&self) -> Self {
             Self {
                 values: self.values.clone(),

@@ -143,7 +143,7 @@ impl ViewerFixture {
         let mut inputs = fixture.inputs;
         inputs.store.publish(
             inputs.node,
-            preview_store::internals::image_value(image, ColorFormat::RGB_U8),
+            preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
             DisplayStretch::Linear,
         );
         inputs.store.settle(fixture.h.ui());

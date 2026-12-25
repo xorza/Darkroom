@@ -376,7 +376,7 @@ mod tests {
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tie::TieId;
     use crate::core::preview_func;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::port_ref::PortRef;
 

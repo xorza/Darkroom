@@ -136,7 +136,7 @@ fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::sync::mpsc::Receiver;
     use std::time::Duration;
 

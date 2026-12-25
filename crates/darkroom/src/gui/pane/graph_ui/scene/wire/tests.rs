@@ -1,7 +1,7 @@
 use palantir::Size;
 
 use super::*;
-use crate::gui::pane::graph_ui::internals::assert_close;
+use crate::gui::pane::graph_ui::test_internals::assert_close;
 
 /// A wire's chord is the straight distance between its ends, whatever its handles.
 #[test]

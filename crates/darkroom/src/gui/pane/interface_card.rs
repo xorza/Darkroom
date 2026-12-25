@@ -490,7 +490,7 @@ mod tests {
     use crate::core::document::tab_ref::TabRef;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::port_edit::InterfaceSide;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
     use crate::gui::pane::inspector;
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};

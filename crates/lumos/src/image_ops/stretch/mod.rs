@@ -616,10 +616,10 @@ fn apply_color_preserving_tone<T: VectorTone + Sync>(
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::image::rgb::Rgb;
     use crate::image_ops::stretch::{
-        AsinhCurve, BlackPoint, Curve, GhsCurve, GhsShape, IdentityCurve, MtfCurve, Tone, mtf,
+        AsinhCurve, BlackPoint, GhsCurve, GhsShape, IdentityCurve, MtfCurve, mtf,
     };
 
     /// The scalar curve the kernels are held to, on values after the black point: its output is
@@ -679,18 +679,6 @@ mod internals {
                 self.tp_hp_sp * (x - hp) + self.t_hp_sp
             };
             unit((raw - self.t0) * self.inv_range)
-        }
-    }
-
-    impl Curve {
-        pub(super) fn eval(&self, x: f32) -> f32 {
-            let x = self.black.rescale(x);
-            match self.tone {
-                Tone::Identity => IdentityCurve.eval(x),
-                Tone::Mtf(c) => c.eval(x),
-                Tone::Asinh(c) => c.eval(x),
-                Tone::Ghs(c) => c.eval(x),
-            }
         }
     }
 }

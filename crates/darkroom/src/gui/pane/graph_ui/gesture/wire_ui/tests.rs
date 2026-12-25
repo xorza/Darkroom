@@ -3,8 +3,8 @@ use scenarium::internals::test_graph::TestGraph;
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::graph_ctx::internals::GraphCtxFixture;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
 #[test]

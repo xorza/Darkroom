@@ -1,3 +1,5 @@
+use crate::exec::compile::compiled_graph::ExecInput;
+use crate::exec::engine::ExecEngine;
 use std::sync::Arc;
 
 use super::*;
@@ -39,6 +41,18 @@ mod output_demand;
 mod resource_binds;
 mod topology;
 mod twins;
+
+impl ExecEngine {
+    fn node_inputs(&self, program_id: ProgramId) -> &[ExecInput] {
+        let program = self.compiled();
+        &program.inputs[program.by_id(program_id).inputs]
+    }
+
+    /// Read the allocatable memory from `memory`, a test's fixed figure.
+    const fn set_memory_probe(&mut self, memory: fn() -> u64) {
+        self.memory = MemoryProbe(memory);
+    }
+}
 
 /// The bytes of a node's first input, a [`Blob`], or none.
 pub(super) fn blob(inputs: &[DynamicValue]) -> Vec<u8> {

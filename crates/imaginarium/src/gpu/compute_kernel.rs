@@ -161,7 +161,7 @@ mod tests {
 
     use crate::gpu::compute_kernel::{ComputeKernel, KernelJob, OutputStart, workgroups};
     use crate::gpu::gpu_image;
-    use crate::internals::gpu::test_gpu;
+    use crate::test_internals::gpu::test_gpu;
 
     /// 24 MP of `RGB_F32` is 72 M words: 281 250 groups of 256, which one row of at most
     /// 65 535 cannot hold — five rows can (5 · 65 535 = 327 675).
@@ -216,7 +216,7 @@ mod tests {
                 },
                 row_length,
             );
-            let image = gpu_image::internals::read_back_words(gpu, &output, count);
+            let image = gpu_image::test_internals::read_back_words(gpu, &output, count);
             assert_eq!(
                 image,
                 (0..count).collect::<Vec<_>>(),

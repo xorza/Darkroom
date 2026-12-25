@@ -10,7 +10,7 @@ use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::error::RunError;
 use crate::exec::executor::{CollectRequest, Executor, MemoryProbe, RunRequest};
 use crate::exec::report::exec_outcome::ExecOutcome;
-use crate::exec::report::run_reporter::internals::DiscardedReports;
+use crate::exec::report::run_reporter::test_internals::DiscardedReports;
 use crate::exec::resolve;
 use crate::exec::schedule::{NodeState, ResolvedOutputs, RootFlags, RunSchedule};
 use crate::internals::program::{Placed, ProgramBuilder};

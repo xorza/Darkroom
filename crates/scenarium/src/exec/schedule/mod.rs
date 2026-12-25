@@ -451,30 +451,4 @@ impl RunSchedule {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-    use super::*;
-
-    /// Root inspection for tests asserting on one property at a time.
-    impl RunSchedule {
-        pub(crate) fn seeded_roots(&self) -> Vec<NodeIdx> {
-            self.roots_where(RootFlags::is_seeded)
-        }
-
-        pub(crate) fn event_source_roots(&self) -> Vec<NodeIdx> {
-            self.roots_where(RootFlags::is_event_source)
-        }
-
-        fn roots_where(&self, property: fn(RootFlags) -> bool) -> Vec<NodeIdx> {
-            self.roots()
-                .filter(|&node_idx| property(self.root_flags[node_idx]))
-                .collect()
-        }
-
-        pub(crate) fn root_flags_mut(&mut self) -> &mut Col<NodeIdx, RootFlags> {
-            &mut self.root_flags
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests;

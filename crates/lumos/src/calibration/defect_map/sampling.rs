@@ -139,7 +139,7 @@ const fn stratified_center(part: usize, part_count: usize, length: usize) -> usi
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::calibration::defect_map::sampling;

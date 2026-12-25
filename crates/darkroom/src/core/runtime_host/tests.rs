@@ -15,8 +15,8 @@ use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_host::{CacheRootChange, RuntimeHost};
 use crate::core::wake;
-use crate::core::worker_bridge::internals::HeldRun;
-use crate::core::worker_outbox::internals::reports_until;
+use crate::core::worker_bridge::test_internals::HeldRun;
+use crate::core::worker_outbox::test_internals::reports_until;
 
 /// The default value seeded into `func`'s model-path input (index 1), read back through the
 /// published library.
@@ -298,7 +298,7 @@ fn a_first_save_writes_the_values_computed_before_it() {
 
 /// A host of a test, and the wakes its worker sends.
 fn host() -> (RuntimeHost, Receiver<()>) {
-    let (wake, woken) = wake::internals::channel();
+    let (wake, woken) = wake::test_internals::channel();
     let host = RuntimeHost::new(wake, &MlModelPaths::default(), MemoryHeadroom::default());
     (host, woken)
 }

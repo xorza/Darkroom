@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Waker};
 use common::internals::alloc_audit;
 
 use crate::data::data_type::custom_type::CustomType;
-use crate::exec::report::run_reporter::internals::DiscardedReports;
+use crate::exec::report::run_reporter::test_internals::DiscardedReports;
 
 /// A future polled to its end, and how many polls that took.
 #[derive(Debug)]

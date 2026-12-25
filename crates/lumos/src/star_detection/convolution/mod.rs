@@ -57,25 +57,12 @@ fn fill_gaussian_kernel_1d(sigma: f32, radius: usize, kernel: &mut Vec<f32>) {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
+    use crate::star_detection::convolution::filter_kernels::{FilterKernels, MatchedFilter};
+    use crate::star_detection::convolution::simd::{ConvolveColsRow, ConvolveRow, RowRing};
     use common::{Buffer2, par};
     use rayon::prelude::*;
-
-    use crate::star_detection::convolution::filter_kernels::MatchedFilter;
-    use crate::star_detection::convolution::filter_kernels::{EllipticalGaussian, FilterKernels};
-    use crate::star_detection::convolution::simd::{
-        Convolve2dRow, ConvolveColsRow, ConvolveRow, Kernel2d, RowRing,
-    };
-    use crate::star_detection::convolution::{fill_gaussian_kernel_1d, kernel_radius};
-    use ::simd::Kernel;
-    use glam::Vec2;
-
-    /// The 1D kernel of `sigma` out to `3σ`.
-    pub(crate) fn gaussian_kernel_1d(sigma: f32) -> Vec<f32> {
-        let mut kernel = Vec::new();
-        fill_gaussian_kernel_1d(sigma, kernel_radius(sigma), &mut kernel);
-        kernel
-    }
+    use simd::Kernel;
 
     pub(crate) fn convolve_rows(input: &Buffer2<f32>, output: &mut Buffer2<f32>, kernel: &[f32]) {
         par::chunks_mut(output.pixels_mut(), input.width())
@@ -104,80 +91,6 @@ pub(crate) mod internals {
                 }
                 .dispatch();
             });
-    }
-
-    /// `pixels` convolved with the 2D `kernel`, into `output`, mirrored on both axes.
-    pub(super) fn convolve_2d(
-        pixels: &Buffer2<f32>,
-        kernel: Kernel2d<'_>,
-        output: &mut Buffer2<f32>,
-    ) {
-        par::chunks_mut(output.pixels_mut(), pixels.width())
-            .enumerate()
-            .for_each(|(y, output_row)| {
-                Convolve2dRow {
-                    input: RowRing::plane(pixels),
-                    output_row,
-                    y,
-                    kernel,
-                }
-                .dispatch();
-            });
-    }
-
-    /// The circular separable convolution of `values` in place on fresh kernels, `temp` for the
-    /// row pass; returns `sqrt(sum(K²))` of the equivalent 2D kernel.
-    pub(crate) fn gaussian_convolve(
-        values: &mut Buffer2<f32>,
-        sigma: f32,
-        temp: &mut Buffer2<f32>,
-    ) -> f32 {
-        separable_convolve(values, Vec2::splat(sigma), temp)
-    }
-
-    /// The Gaussian of `[σx, σy]` along the axes convolved with `values` in place, out to `3σ` of
-    /// the wider both ways, `temp` for the row pass; returns `sqrt(Σkx²·Σky²)`.
-    pub(super) fn separable_convolve(
-        values: &mut Buffer2<f32>,
-        sigma: Vec2,
-        temp: &mut Buffer2<f32>,
-    ) -> f32 {
-        let radius = kernel_radius(sigma.max_element());
-        let (mut rows, mut cols) = (Vec::new(), Vec::new());
-        fill_gaussian_kernel_1d(sigma.x, radius, &mut rows);
-        fill_gaussian_kernel_1d(sigma.y, radius, &mut cols);
-        convolve_rows(values, temp, &rows);
-        convolve_cols(temp, values, &cols);
-        let squares = |kernel: &[f32]| kernel.iter().map(|&weight| weight * weight).sum::<f32>();
-        (squares(&rows) * squares(&cols)).sqrt()
-    }
-
-    #[derive(Debug)]
-    pub(super) struct GaussianKernel2d {
-        pub(super) weights: Vec<f32>,
-        pub(super) size: usize,
-    }
-
-    pub(super) fn elliptical_gaussian_kernel_2d(ellipse: EllipticalGaussian) -> GaussianKernel2d {
-        let mut weights = Vec::new();
-        let size = ellipse.fill_kernel(&mut weights);
-        GaussianKernel2d { weights, size }
-    }
-
-    /// The full 2D convolution on fresh kernels, at any angle, into `output`; returns
-    /// `sqrt(sum(K²))`.
-    pub(super) fn elliptical_gaussian_convolve(
-        pixels: &Buffer2<f32>,
-        ellipse: EllipticalGaussian,
-        output: &mut Buffer2<f32>,
-    ) -> f32 {
-        let GaussianKernel2d { weights, size } = elliptical_gaussian_kernel_2d(ellipse);
-        convolve_2d(pixels, Kernel2d::new(&weights, size), output);
-        weights
-            .iter()
-            .map(|&weight| weight * weight)
-            .sum::<f32>()
-            .sqrt()
     }
 
     /// The matched filter of `values` in place on fresh kernels, over whole planes, `temp` holding

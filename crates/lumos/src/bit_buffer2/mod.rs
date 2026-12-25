@@ -352,7 +352,7 @@ impl Index<usize> for BitBuffer2 {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use common::Buffer2;
 
     use crate::bit_buffer2::BitBuffer2;

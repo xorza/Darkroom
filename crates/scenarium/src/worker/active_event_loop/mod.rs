@@ -86,7 +86,7 @@ impl ActiveEventLoop {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use tokio::task::JoinSet;
 
     use crate::worker::active_event_loop::ActiveEventLoop;

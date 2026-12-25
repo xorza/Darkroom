@@ -478,7 +478,7 @@ pub(super) fn desc_from_shape(
 }
 
 #[cfg(test)]
-pub(super) mod internals {
+pub(super) mod test_internals {
     use fits_well::header::Header;
     use fits_well::image::{Bitpix, Metadata as FitsMetadata, Scaling};
 

@@ -89,7 +89,7 @@ mod tests {
 
     use crate::codec::orient::{TURN_BLOCK, oriented};
     use crate::color::color_format::ColorFormat;
-    use crate::internals::create_test_image;
+    use crate::test_internals::create_test_image;
 
     /// Every format, over an image past one block and of odd sides: a turn and its opposite, or a
     /// flip twice, give the image back, and the four quarter turns swap its sides.

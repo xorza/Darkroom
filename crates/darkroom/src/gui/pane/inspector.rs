@@ -537,7 +537,7 @@ mod tests {
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
 
     /// The base of the selection's tab while it shows `node` of the main graph.
     fn selection_wid(node: NodeId) -> WidgetId {
@@ -854,7 +854,7 @@ mod tests {
     fn a_port_dot_wears_its_type_hue() {
         use scenarium::CustomTypeId;
 
-        use crate::gui::graph_ctx::internals::GraphCtxFixture;
+        use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 
         let fixture = GraphCtxFixture::default();
         let (ctx, theme) = (fixture.graph_ctx(), &fixture.theme);

@@ -228,27 +228,6 @@ pub(crate) mod internals {
     use scenarium::DynamicValue;
 
     use crate::gui::state::preview_store::preview_converter::{Card, Thumbnail, card};
-    #[cfg(test)]
-    use crate::gui::state::preview_store::preview_converter::{
-        Converted, PreviewConverter, Ticket,
-    };
-
-    #[cfg(test)]
-    impl Ticket {
-        pub(crate) const fn count(self) -> u64 {
-            self.0
-        }
-    }
-
-    #[cfg(test)]
-    impl PreviewConverter {
-        /// The next result, waiting for it, as production waits for the next frame.
-        pub(crate) fn wait(&self) -> Converted {
-            self.results
-                .recv()
-                .expect("the preview converter thread panicked")
-        }
-    }
 
     /// An image converted linearly on the calling thread, whose card a bench that times the landing
     /// alone lands again and again.
@@ -275,6 +254,28 @@ pub(crate) mod internals {
                 source: self.source.clone(),
                 stretch: DisplayStretch::Linear,
             }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::gui::state::preview_store::preview_converter::{
+        Converted, PreviewConverter, Ticket,
+    };
+
+    impl Ticket {
+        pub(crate) const fn count(self) -> u64 {
+            self.0
+        }
+    }
+
+    impl PreviewConverter {
+        /// The next result, waiting for it, as production waits for the next frame.
+        pub(crate) fn wait(&self) -> Converted {
+            self.results
+                .recv()
+                .expect("the preview converter thread panicked")
         }
     }
 }
@@ -315,7 +316,7 @@ mod tests {
             }
         }
 
-        let (wake, woken) = wake::internals::channel();
+        let (wake, woken) = wake::test_internals::channel();
         let converter = PreviewConverter::new(wake);
         converter.jobs().send(Job {
             program_id: ProgramId::from(NodeId::unique()),

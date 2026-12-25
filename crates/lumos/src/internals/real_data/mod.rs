@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use common::fs;
 
 use crate::calibration::calibration_masters::CalibrationMasters;
-use crate::calibration::calibration_masters::internals::masters_from_files;
+use crate::calibration::calibration_masters::test_internals::masters_from_files;
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;

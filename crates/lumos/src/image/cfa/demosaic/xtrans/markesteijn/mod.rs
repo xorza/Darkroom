@@ -129,16 +129,10 @@ pub(crate) fn demosaic(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::image::cfa::demosaic::tiled;
     use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
     use crate::image::cfa::demosaic::xtrans::markesteijn::tile::Tile;
-
-    impl MarkesteijnPasses {
-        pub(crate) const fn border(self) -> usize {
-            self.tiling().border()
-        }
-    }
 
     pub(crate) fn workspace_bytes(passes: MarkesteijnPasses, workers: usize) -> usize {
         tiled::workspace_bytes(Tile::bytes(passes.directions()), workers)

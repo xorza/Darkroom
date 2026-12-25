@@ -212,7 +212,7 @@ impl StackConfig {
 pub(crate) mod bench;
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::combine::error::StackError;
     use crate::combine::normalization::Normalization;
     use crate::combine::stack_config::StackConfig;

@@ -287,7 +287,7 @@ fn is_temporary(file: &Path) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 

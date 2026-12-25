@@ -584,7 +584,7 @@ fn checked_header_len(output_count: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::cache::disk_store::format::FORMAT_VERSION;
 
     /// Rewrite `blob`'s format version to the one before the current, as an earlier build wrote.

@@ -199,7 +199,7 @@ impl Requests {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::gui::frame::requests::Requests;
 
     impl Requests {

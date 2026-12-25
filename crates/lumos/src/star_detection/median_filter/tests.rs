@@ -2,7 +2,7 @@
 
 use common::Buffer2;
 
-use crate::star_detection::median_filter::internals::apply_3x3;
+use crate::star_detection::median_filter::test_internals::apply_3x3;
 use crate::star_detection::median_filter::*;
 use common::Rng;
 use glam::USizeVec2;

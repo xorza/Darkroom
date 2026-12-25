@@ -94,7 +94,7 @@ mod tests {
 
     use crate::astro::light_set::{LightSet, Night};
     use crate::astro::masters::Masters;
-    use crate::astro::masters::internals::dark_bundle;
+    use crate::astro::masters::test_internals::dark_bundle;
 
     /// The dark of 4 × 4 `f32`s, 64 bytes, and its map's mask, 4 rows padded to 128 bits, 64: 128
     /// bytes a bundle. A set of two nights one bundle calibrates holds it once, joined to a night

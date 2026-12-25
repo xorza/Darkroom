@@ -3,7 +3,7 @@ use palantir::PointerButton;
 use scenarium::{Binding, GraphId, InputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::port_ref::PortRef;
 
 fn center(h: &CanvasHarness, port: PortRef) -> Option<Vec2> {

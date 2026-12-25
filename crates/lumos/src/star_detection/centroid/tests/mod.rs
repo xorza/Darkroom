@@ -27,7 +27,7 @@ use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detection_config::bg_config::BgConfig;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
 use crate::star_detection::star_detection_config::measurement_config::MeasurementConfig;
-use crate::star_detection::star_detector::stages::detect::internals::detect_stars_test;
+use crate::star_detection::star_detector::stages::detect::test_internals::detect_stars_test;
 
 /// The FWHM most fixtures are built at: σ = 2.5 → 2.3548 · 2.5 = 5.887.
 const TEST_EXPECTED_FWHM: f32 = 5.9;

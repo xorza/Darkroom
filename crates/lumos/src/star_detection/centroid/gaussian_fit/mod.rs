@@ -38,7 +38,7 @@ pub(super) struct GaussianFit {
     /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
     /// arithmetic that fills them.
     #[cfg(test)]
-    debug: internals::GaussianFitDebug,
+    debug: test_internals::GaussianFitDebug,
 }
 
 /// The elliptical Gaussian for L-M optimization, `[x0, y0, amplitude, a, b, c, bg]`.
@@ -196,7 +196,7 @@ impl GaussianFit {
                 xy: -b / det,
             },
             #[cfg(test)]
-            debug: internals::GaussianFitDebug::of(
+            debug: test_internals::GaussianFitDebug::of(
                 &result,
                 model.batch_compute_chi2(fit.data(grid), &result.params),
                 fit.stamp.z.len(),
@@ -207,13 +207,13 @@ impl GaussianFit {
 }
 
 #[cfg(test)]
-mod internals {
-    use common::Libm;
-    use glam::Vec2;
-
+mod test_internals {
     use crate::math::lm_controller::LmFit;
-    use crate::star_detection::centroid::gaussian_fit::{Gaussian2D, GaussianFit};
-    use crate::star_detection::centroid::profile_problem::internals::{ModelJacobian, ModelSample};
+    use crate::star_detection::centroid::gaussian_fit::Gaussian2D;
+    use crate::star_detection::centroid::profile_problem::test_internals::{
+        ModelJacobian, ModelSample,
+    };
+    use common::Libm;
 
     impl ModelJacobian<7> for Gaussian2D {
         fn point(&self, x: f64, y: f64, params: &[f64; 7]) -> f64 {
@@ -260,16 +260,6 @@ mod internals {
         pub(super) order: usize,
     }
 
-    impl GaussianFit {
-        /// The profile's σ along x and along y: its covariance's diagonal.
-        pub(super) fn axis_sigma(&self) -> Vec2 {
-            Vec2::new(
-                self.covariance.xx.sqrt() as f32,
-                self.covariance.yy.sqrt() as f32,
-            )
-        }
-    }
-
     impl GaussianFitDebug {
         /// Derive the diagnostics from the optimizer's report, `n` the sample count `chi2` was
         /// summed over.
@@ -282,28 +272,6 @@ mod internals {
                 iterations: result.iterations,
                 order,
             }
-        }
-    }
-
-    impl Gaussian2D {
-        /// The Jacobian row alone at one point, derived independently of
-        /// [`Gaussian2D::point_and_jacobian`]'s fused form. Keep the two written out separately:
-        /// sharing a helper would make the consistency test compare an expression with itself.
-        pub(super) fn jacobian_row(x: f64, y: f64, params: &[f64; 7]) -> [f64; 7] {
-            let [x0, y0, amp, a, b, c, _bg] = *params;
-            let dx = x - x0;
-            let dy = y - y0;
-            let quadratic = a * dx * dx + 2.0 * b * dx * dy + c * dy * dy;
-            let e = (-quadratic / 2.0).libm_exp();
-            [
-                amp * e * (a * dx + b * dy),
-                amp * e * (b * dx + c * dy),
-                e,
-                -amp * e * dx * dx / 2.0,
-                -amp * e * dx * dy,
-                -amp * e * dy * dy / 2.0,
-                1.0,
-            ]
         }
     }
 }

@@ -282,7 +282,7 @@ mod tests {
         let ghost = fixture.ghost_node_at(Vec2::ZERO);
         fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![name.clone()]));
         let plain = dir.join("plain.darkroom");
-        document::internals::write_unchecked(&fixture.document, &plain);
+        document::test_internals::write_unchecked(&fixture.document, &plain);
         let text = fs::read(&plain).unwrap();
         let mut zip = ZipWriter::new(fs::create(folder.join("a.darkroomz")).unwrap());
         for (entry, bytes) in [("document.ron", &*text), (&name, b"held")] {

@@ -558,44 +558,15 @@ impl RunState {
     }
 }
 
-#[cfg(feature = "internals")]
-pub(crate) mod internals {
-    #[cfg(test)]
-    use scenarium::ProgramId;
-
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::core::status_log::StatusLog;
     use crate::gui::state::run_state::RunState;
-    #[cfg(test)]
+    use scenarium::{CompiledGraph, ProgramId, RunPhase, RunSummary, WorkerReport};
     use std::sync::Arc;
 
-    #[cfg(test)]
-    use scenarium::{CompiledGraph, RunPhase, RunSummary, WorkerReport};
-
-    #[cfg(test)]
-    use crate::core::status_log::StatusLog;
-    #[cfg(test)]
-    use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
-
-    #[cfg(test)]
-    impl InstanceRunState {
-        pub(crate) const fn executed_secs(&self) -> f64 {
-            self.executed_secs
-        }
-    }
-
     impl RunState {
-        #[cfg(test)]
-        pub(crate) fn status(&self, id: ProgramId) -> ExecStatus {
-            self.node(id)
-                .map_or(ExecStatus::None, |node| node.status().clone())
-        }
-
-        #[cfg(test)]
-        pub(crate) fn ram_bytes(&self, id: ProgramId) -> usize {
-            self.node(id).map_or_default(NodeRunState::ram_bytes)
-        }
-
         /// Take in `phase` as the worker's report on `node`, of a program of that node alone.
-        #[cfg(test)]
         pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
             self.compiled = Some(Arc::new(CompiledGraph::bare([node])));
             self.apply_report(
@@ -608,7 +579,6 @@ pub(crate) mod internals {
         }
 
         /// Take in `summary` as the worker's completed run of a program of exactly its rows' nodes.
-        #[cfg(test)]
         pub(crate) fn complete(&mut self, summary: RunSummary) {
             let nodes = summary.nodes.iter().map(|row| row.program_id);
             self.compiled = Some(Arc::new(CompiledGraph::bare(nodes)));

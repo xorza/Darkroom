@@ -244,7 +244,7 @@ fn a_compound_with_no_side_in_a_library_file_is_carried_at_the_origin() {
     file.sides.get_mut(&outer).unwrap().shared = true;
     file.sides.remove(&inner);
     // Written by hand, as a save refuses a document with a compound and no side.
-    document::internals::write_unchecked(&file, &dir.join("a.darkroom"));
+    document::test_internals::write_unchecked(&file, &dir.join("a.darkroom"));
 
     let library = scan(dir.path());
     let ids: Vec<CompoundId> = library.entries().iter().map(|entry| entry.id).collect();

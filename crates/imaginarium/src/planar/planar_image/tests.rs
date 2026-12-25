@@ -4,10 +4,10 @@ use crate::color::color_format::{ColorFormat, SampleType};
 use crate::error::{DescError, PlanesError};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
 use crate::planar::channel_layout::ChannelLayout;
 use crate::planar::planar_desc::PlanarDesc;
 use crate::planar::planar_image::PlanarImage;
+use crate::test_internals::create_test_image;
 
 fn f32_image(format: ColorFormat, size: USize2, samples: &[f32]) -> InterleavedImage {
     InterleavedImage::new_with_data(

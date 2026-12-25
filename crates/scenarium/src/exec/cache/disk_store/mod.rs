@@ -192,7 +192,7 @@ fn remove(path: PathBuf) -> Result<(), RemovalError> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::PathBuf;
 
     use common::fs;
@@ -224,7 +224,7 @@ pub(crate) mod internals {
                 .node_path(program_id)
                 .expect("a disk-backed store has a root");
             let mut bytes = fs::read(&path).unwrap();
-            format::internals::age_format(&mut bytes);
+            format::test_internals::age_format(&mut bytes);
             fs::write(&path, bytes).unwrap();
         }
     }

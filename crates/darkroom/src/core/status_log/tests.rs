@@ -1,5 +1,11 @@
 use super::*;
 
+impl StatusLog {
+    fn lines(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().map(String::as_str)
+    }
+}
+
 #[test]
 fn the_last_failure_shows_and_history_keeps_both() {
     let mut log = StatusLog::default();

@@ -423,10 +423,16 @@ pub(crate) mod internals {
     pub(crate) fn save(document: &Document, library: &Library, path: &Path) -> SaveReport {
         document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap()
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::path::Path;
+
+    use crate::core::document::Document;
 
     /// Write `document` to `path` as it is, unchecked, with an empty manifest: a file holding
     /// what no save writes, as a relative path that climbs out of its folder.
-    #[cfg(test)]
     pub(crate) fn write_unchecked(document: &Document, path: &Path) {
         use common::{SerdeFormat, fs};
         use scenarium::Manifest;

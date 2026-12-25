@@ -5,10 +5,10 @@ use crate::color::color_format::ColorFormat;
 use crate::gpu::gpu_image::GpuImage;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
-use crate::internals::gpu::test_gpu;
-use crate::internals::image_diff::assert_matches_cpu;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
+use crate::test_internals::create_test_image;
+use crate::test_internals::gpu::test_gpu;
+use crate::test_internals::image_diff::assert_matches_cpu;
 
 /// A few ULP can change the nearest pixel, so test nearest only at exact positions: identity,
 /// doubling and shifts, one of them past the image. Bilinear sampling is continuous and also covers rotation and shrinking.

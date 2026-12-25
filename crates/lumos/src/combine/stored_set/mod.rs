@@ -371,7 +371,7 @@ impl StoredSet {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::combine::stored_set::StoredSet;
     use crate::frame::admitted::Admitted;
     use crate::frame::frame_quality::FrameQuality;

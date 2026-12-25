@@ -11,10 +11,10 @@ use crate::combine::normalization::Normalization;
 use crate::combine::rejection::Rejection;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::test_internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
-use crate::combine::stack_frame::internals::stack_frame;
+use crate::combine::stack_frame::test_internals::stack_frame;
 use crate::frame::frame_norm::{FrameNorm, GainSource, SlotNorm};
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame::frame_stats::FrameStats;
@@ -298,7 +298,7 @@ fn common_coverage_makes_reference_norms_and_noise_weights_fill_invariant() {
             );
             frame.admitted.stats = FrameStats {
                 medians: [median].into_iter().collect(),
-                bg: [statistics::internals::mad_to_sigma(mad)]
+                bg: [statistics::test_internals::mad_to_sigma(mad)]
                     .into_iter()
                     .map(BgSplit::of_sigma)
                     .collect(),

@@ -1,6 +1,6 @@
 use common::{Buffer2, USizeRect2};
 
-use crate::calibration::defect_map::sampling::internals::color_samples;
+use crate::calibration::defect_map::sampling::test_internals::color_samples;
 use crate::calibration::defect_map::*;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stored_set::StoredSet;

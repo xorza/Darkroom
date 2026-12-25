@@ -265,18 +265,15 @@ impl ExecEngine {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-
+pub(crate) mod test_internals {
     use crate::data::dynamic_value::DynamicValue;
     use crate::decl::func::func_lambda::OutputDemand;
     use crate::exec::cache::disk_store::DiskStore;
     use crate::exec::cache::runtime_slot::{OutputSnapshot, RuntimeSlot};
     use crate::exec::compile;
-    use crate::exec::compile::compiled_graph::ExecBinding;
-    use crate::exec::compile::compiled_graph::{CompiledGraph, ExecInput};
+    use crate::exec::compile::compiled_graph::{CompiledGraph, ExecBinding};
     use crate::exec::engine::ExecEngine;
     use crate::exec::error::ExecResult;
-    use crate::exec::executor::MemoryProbe;
     use crate::exec::idx::NodeIdx;
     use crate::exec::resolve;
     use crate::exec::schedule::NodeState;
@@ -333,11 +330,6 @@ pub(crate) mod internals {
             self.schedule.states[self.node_idx(program_id)]
         }
 
-        pub(crate) fn node_inputs(&self, program_id: ProgramId) -> &[ExecInput] {
-            let program = self.compiled();
-            &program.inputs[program.by_id(program_id).inputs]
-        }
-
         pub(crate) fn node_output_demand(&self, program_id: ProgramId) -> &[OutputDemand] {
             &self.schedule.outputs.demand[self.compiled().by_id(program_id).outputs]
         }
@@ -367,11 +359,6 @@ pub(crate) mod internals {
                 .map_or_default(<[DynamicValue]>::to_vec);
 
             Some(ArgumentValues { inputs, outputs })
-        }
-
-        /// Read the allocatable memory from `memory`, a test's fixed figure.
-        pub(crate) const fn set_memory_probe(&mut self, memory: fn() -> u64) {
-            self.memory = MemoryProbe(memory);
         }
 
         pub(crate) fn slot(&self, program_id: ProgramId) -> &RuntimeSlot {

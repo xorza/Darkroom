@@ -273,15 +273,14 @@ impl Arrival {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-    use std::sync::Arc;
-    use std::time::Duration;
-
+pub(crate) mod test_internals {
     use scenarium::internals::calls::Calls;
     use scenarium::internals::test_graph::TestGraph;
     use scenarium::{
         CompiledGraph, Compiler, ConstValue, DataType, Invocation, InvokeError, async_lambda,
     };
+    use std::sync::Arc;
+    use std::time::Duration;
     use tokio::sync::{Notify, mpsc};
     use tokio::time;
 

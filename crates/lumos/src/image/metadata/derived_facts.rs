@@ -253,7 +253,7 @@ impl DerivedFacts {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::image::metadata::calibration_state::CalibrationState;
     use crate::image::metadata::dark_comparison::DarkComparison;
     use crate::image::metadata::derived_facts::DerivedFacts;

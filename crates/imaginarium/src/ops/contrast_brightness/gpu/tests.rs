@@ -2,11 +2,11 @@ use crate::color::color_format::ColorFormat;
 use crate::gpu::gpu_image::GpuImage;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
-use crate::internals::gpu::test_gpu;
-use crate::internals::image_diff::assert_matches_cpu;
 use crate::ops::clamp::Clamp;
 use crate::ops::contrast_brightness::ContrastBrightness;
+use crate::test_internals::create_test_image;
+use crate::test_internals::gpu::test_gpu;
+use crate::test_internals::image_diff::assert_matches_cpu;
 use common::{IntrospectEnum, USize2};
 
 /// Every format under the identity, a contrast and brightness that saturate part of the range,

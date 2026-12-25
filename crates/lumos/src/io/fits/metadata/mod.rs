@@ -550,40 +550,4 @@ fn read_real_where(
 }
 
 #[cfg(test)]
-mod internals {
-    use crate::io::fits::metadata::MetadataField;
-
-    impl MetadataField {
-        pub(crate) const ALL: [Self; 26] = [
-            Self::Object,
-            Self::Instrument,
-            Self::Telescope,
-            Self::DateObs,
-            Self::DateLocal,
-            Self::ExposureTime,
-            Self::Iso,
-            Self::Filter,
-            Self::Gain,
-            Self::Egain,
-            Self::CcdTemp,
-            Self::CameraTemp,
-            Self::ImageType,
-            Self::XBinning,
-            Self::YBinning,
-            Self::SetTemp,
-            Self::Offset,
-            Self::FocalLength,
-            Self::Airmass,
-            Self::PixelSizeX,
-            Self::PixelSizeY,
-            Self::DataMax,
-            Self::Saturate,
-            Self::StackCount,
-            Self::LiveTime,
-            Self::EndMjd,
-        ];
-    }
-}
-
-#[cfg(test)]
 mod tests;

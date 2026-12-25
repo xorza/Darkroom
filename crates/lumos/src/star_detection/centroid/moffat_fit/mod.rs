@@ -39,7 +39,7 @@ pub(super) struct MoffatFit {
     /// Diagnostics only tests read, gated so a release build neither stores them nor runs the
     /// arithmetic that fills them.
     #[cfg(test)]
-    debug: internals::MoffatFitDebug,
+    debug: test_internals::MoffatFitDebug,
 }
 
 /// Strategy for computing `u^(-beta)`, chosen at model construction to avoid per-pixel branching.
@@ -207,17 +207,19 @@ impl MoffatFit {
             pos_sigma: fit.pos_sigma(&model, grid, &result)?,
             fwhm: fwhm::from_alpha_beta(alpha, f64::from(beta)) as f32,
             #[cfg(test)]
-            debug: internals::MoffatFitDebug::of(&result, model.quadrature.nodes().len()),
+            debug: test_internals::MoffatFitDebug::of(&result, model.quadrature.nodes().len()),
         })
     }
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::math::lm_controller::LmFit;
-    use crate::star_detection::centroid::moffat_fit::simd::internals::GeneralPower;
+    use crate::star_detection::centroid::moffat_fit::simd::test_internals::GeneralPower;
     use crate::star_detection::centroid::moffat_fit::{MoffatFixedBeta, PowStrategy};
-    use crate::star_detection::centroid::profile_problem::internals::{ModelJacobian, ModelSample};
+    use crate::star_detection::centroid::profile_problem::test_internals::{
+        ModelJacobian, ModelSample,
+    };
     use common::Libm;
     use simd::Kernel;
 
@@ -296,32 +298,6 @@ mod internals {
                 bg: bg as f32,
                 order,
             }
-        }
-    }
-
-    impl MoffatFixedBeta {
-        /// The Jacobian row alone at one point, derived independently of
-        /// [`MoffatFixedBeta::point_and_jacobian`]'s fused form. Keep the two written out
-        /// separately: sharing a helper would make the consistency test compare an expression with
-        /// itself.
-        pub(super) fn jacobian_row(&self, x: f64, y: f64, params: &[f64; 5]) -> [f64; 5] {
-            let [x0, y0, amp, alpha, _bg] = *params;
-            let alpha2 = alpha * alpha;
-            let dx = x - x0;
-            let dy = y - y0;
-            let r2 = dx * dx + dy * dy;
-            let u = 1.0 + r2 / alpha2;
-            let u_neg_beta = fast_pow_neg(u, self.pow_strategy);
-            let u_neg_beta_m1 = u_neg_beta / u;
-            let common = 2.0 * amp * self.beta / alpha2 * u_neg_beta_m1;
-
-            [
-                common * dx,         // df/dx0
-                common * dy,         // df/dy0
-                u_neg_beta,          // df/damp
-                common * r2 / alpha, // df/dalpha
-                1.0,                 // df/dbg
-            ]
         }
     }
 }

@@ -911,7 +911,7 @@ const fn cols(col: usize, cols: Range<usize>) -> Range<usize> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use super::*;
 
     impl Tile {

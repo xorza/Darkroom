@@ -89,7 +89,7 @@ impl MeshWorkspace {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::bg_mesh::BgMesh;

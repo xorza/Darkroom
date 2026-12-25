@@ -305,23 +305,7 @@ impl WeightedTap<'_> {
 
 #[cfg(feature = "internals")]
 mod internals {
-    #[cfg(test)]
-    use crate::star_detection::convolution::simd::RowRing;
-    #[cfg(test)]
-    use common::Buffer2;
-
-    #[cfg(test)]
-    impl<'a> RowRing<'a> {
-        pub(crate) fn plane(image: &'a Buffer2<f32>) -> Self {
-            Self::new(image.pixels(), image.size())
-        }
-    }
-
-    #[cfg(test)]
-    use crate::star_detection::convolution::simd::{Convolve2dRow, ConvolveColsRow, mirror_idx};
     use crate::star_detection::convolution::simd::{ConvolveRow, convolve_pixel_scalar};
-    #[cfg(test)]
-    use glam::USizeVec2;
 
     impl ConvolveRow<'_> {
         /// The scalar row convolution the kernel is tested and benched against.
@@ -331,34 +315,16 @@ mod internals {
             }
         }
     }
+}
 
-    #[cfg(test)]
-    impl ConvolveColsRow<'_> {
-        /// The scalar column pass over one output row.
-        pub(super) fn run_scalar(self) {
-            let radius = self.kernel.len() / 2;
-            for (x, out) in self.out_row.iter_mut().enumerate() {
-                let mut sum = 0.0f32;
-                for (k, &kval) in self.kernel.iter().enumerate() {
-                    let sy = mirror_idx(
-                        self.y as isize + k as isize - radius as isize,
-                        self.input.size.height,
-                    );
-                    sum += self.input.row(sy)[x] * kval;
-                }
-                *out = sum;
-            }
-        }
-    }
+#[cfg(test)]
+mod test_internals {
+    use crate::star_detection::convolution::simd::RowRing;
+    use common::Buffer2;
 
-    #[cfg(test)]
-    impl Convolve2dRow<'_> {
-        pub(super) fn run_scalar(self) {
-            for (x, out) in self.output_row.iter_mut().enumerate() {
-                *out = self
-                    .kernel
-                    .convolve_pixel(self.input, USizeVec2::new(x, self.y));
-            }
+    impl<'a> RowRing<'a> {
+        pub(crate) fn plane(image: &'a Buffer2<f32>) -> Self {
+            Self::new(image.pixels(), image.size())
         }
     }
 }

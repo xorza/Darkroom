@@ -9,12 +9,12 @@ use common::Buffer2;
 use glam::{USizeVec2, Vec2};
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::star_detection::deblend::internals::{
+use crate::star_detection::deblend::local_maxima::LocalMaximaParams;
+use crate::star_detection::deblend::multi_threshold::*;
+use crate::star_detection::deblend::test_internals::{
     Ladder, TestComponent, deblend_multi_threshold_floored, deblend_multi_threshold_test,
     make_test_component, separated_pair,
 };
-use crate::star_detection::deblend::local_maxima::LocalMaximaParams;
-use crate::star_detection::deblend::multi_threshold::*;
 use crate::star_detection::labeling::LabelMap;
 use crate::star_detection::labeling::component_data::ComponentData;
 use common::{USize2, USizeRect2};

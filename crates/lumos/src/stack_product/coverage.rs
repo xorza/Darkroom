@@ -43,7 +43,7 @@ impl Coverage {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::ops::Index;
 
     use common::Buffer2;

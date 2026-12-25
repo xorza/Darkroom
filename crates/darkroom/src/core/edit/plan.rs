@@ -67,7 +67,7 @@ impl Plan {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use scenarium::GraphId;
 
     use crate::core::edit::compound_intent::CompoundIntent;

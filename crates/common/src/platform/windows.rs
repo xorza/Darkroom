@@ -530,13 +530,17 @@ pub(crate) mod internals {
     pub(crate) fn non_unicode_name(idx: u8) -> OsString {
         OsString::from_wide(&[0xDC00 + u16::from(idx)])
     }
+}
 
-    #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::fs::Permissions;
+    use std::path::Path;
+
     pub(crate) const METADATA_HOLDS_STATED: bool = false;
 
     /// `None`: `Permissions` is the read-only flag alone here, and a publication refuses a
     /// read-only destination.
-    #[cfg(test)]
     pub(crate) const fn set_uncommon_permissions(_path: &Path) -> Option<Permissions> {
         None
     }

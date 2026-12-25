@@ -136,15 +136,4 @@ pub(crate) fn log_error(line: &str) {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-    use crate::core::status_log::StatusLog;
-
-    impl StatusLog {
-        pub(crate) fn lines(&self) -> impl Iterator<Item = &str> {
-            self.lines.iter().map(String::as_str)
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests;

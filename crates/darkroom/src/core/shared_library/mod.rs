@@ -361,7 +361,7 @@ impl SharedLibrary {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use scenarium::CompoundId;
 
     use crate::core::shared_library::{LibraryEntry, Listing, SharedLibrary};

@@ -80,7 +80,7 @@ fn a_rewrite_that_restores_the_mtime_moves_the_identity() {
     let original = FileIdentity::of(&path).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     assert!(original.file_id.is_some() && original.changed_ns.is_some());
-    let from_metadata = if platform::internals::METADATA_HOLDS_STATED {
+    let from_metadata = if platform::test_internals::METADATA_HOLDS_STATED {
         original
     } else {
         FileIdentity {

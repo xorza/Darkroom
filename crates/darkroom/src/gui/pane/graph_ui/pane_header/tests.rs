@@ -18,7 +18,7 @@ use crate::gui::theme::Theme;
 /// pane it sits on.
 #[test]
 fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::Command;
     use crate::gui::frame::app_command::AppCommand;
     use crate::gui::frame::framing::Framing;
@@ -75,7 +75,7 @@ fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
 fn a_drag_on_the_zoom_control_zooms_and_holds_its_width() {
     use palantir::PointerButton;
 
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::pane_header::zoom_control_wid;
 
@@ -118,7 +118,7 @@ fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
     use palantir::{Key, PointerButton};
 
     use crate::core::document::item_id::ItemId;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::pane::graph_ui::pane_header::zoom_control_wid;
 
     let mut fixture = DocumentFixture::probes(1);
@@ -169,7 +169,7 @@ fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
 fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
     use glam::UVec2;
 
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
 
     let mut fixture = DocumentFixture::default();
     let compound = CompoundId::from_u128(1);
@@ -227,7 +227,7 @@ fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
 #[test]
 fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
     use crate::core::io::preferences::run_mode::RunMode;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::AppCommand;
 
     let mut fixture = DocumentFixture::default();
@@ -288,7 +288,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     use scenarium::Library;
 
     use crate::core::shared_library::scan;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::AppCommand;
 
     let dir = TempDir::new("darkroom-band-library");

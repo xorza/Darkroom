@@ -28,14 +28,14 @@ impl ExecOutcome {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::error::RunError;
     use crate::exec::report::exec_outcome::ExecOutcome;
     use crate::exec::report::node_status::NodeExecStatus;
     use crate::identity::program_id::ProgramId;
 
     impl ExecOutcome {
-        pub(crate) fn status(&self, program_id: ProgramId) -> Option<&NodeExecStatus> {
+        fn status(&self, program_id: ProgramId) -> Option<&NodeExecStatus> {
             self.nodes
                 .iter()
                 .find(|node| node.program_id == program_id)?

@@ -607,7 +607,7 @@ pub(crate) mod compiled;
 pub(crate) mod sets;
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use std::sync::Arc;
 
     use crate::exec::compile::Compiler;

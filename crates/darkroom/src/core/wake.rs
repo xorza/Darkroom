@@ -10,8 +10,6 @@ pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     use std::sync::Arc;
-    #[cfg(test)]
-    use std::sync::mpsc::{self, Receiver};
 
     use crate::core::wake::Wake;
 
@@ -19,9 +17,16 @@ pub(crate) mod internals {
     pub(crate) fn noop() -> Wake {
         Arc::new(|| {})
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::sync::Arc;
+    use std::sync::mpsc::{self, Receiver};
+
+    use crate::core::wake::Wake;
 
     /// A wake a test waits for, as the host loop does.
-    #[cfg(test)]
     pub(crate) fn channel() -> (Wake, Receiver<()>) {
         let (sender, woken) = mpsc::channel();
         // A closed channel means the test is over.

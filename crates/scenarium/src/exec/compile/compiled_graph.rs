@@ -300,9 +300,14 @@ pub(crate) mod internals {
             compiled
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::exec::compile::compiled_graph::{CompiledGraph, ExecNode};
+    use crate::identity::program_id::ProgramId;
 
     /// Id lookups for a unit test that stood a program up by hand. Production carries `NodeIdx`.
-    #[cfg(test)]
     impl CompiledGraph {
         pub(crate) fn by_id(&self, id: ProgramId) -> &ExecNode {
             &self[self.node(id).expect("the fixture placed this node")]

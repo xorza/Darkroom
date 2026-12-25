@@ -5,7 +5,7 @@ use crate::interleaved::conversion::scalar::{self, Luma};
 use crate::interleaved::conversion::vector_conversion::VectorConversion;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
+use crate::test_internals::create_test_image;
 use common::USize2;
 
 /// `(r·13933 + g·46871 + b·4732) / 65536`, rounded half to even: red 255 → 3 552 915 / 65536

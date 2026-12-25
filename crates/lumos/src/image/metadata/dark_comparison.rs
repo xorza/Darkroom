@@ -78,7 +78,7 @@ impl fmt::Display for DarkComparison {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::image::metadata::dark_comparison::DarkComparison;
 
     impl DarkComparison {

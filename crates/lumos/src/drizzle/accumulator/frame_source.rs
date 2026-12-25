@@ -314,7 +314,7 @@ impl<'a> FrameSource<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::ops::Range;
 
     use crate::combine::combined::FrameTerms;

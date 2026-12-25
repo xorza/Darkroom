@@ -392,7 +392,7 @@ impl ChannelSpan<'_> {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use common::Buffer2;
 
     use crate::drizzle::accumulator::output_sums::OutputSums;

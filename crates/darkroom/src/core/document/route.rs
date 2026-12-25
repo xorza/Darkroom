@@ -68,7 +68,7 @@ impl<'a> IntoIterator for &'a Route {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::core::document::route::Route;
     use crate::core::document::tie::TieId;
 

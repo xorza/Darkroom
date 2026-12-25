@@ -79,7 +79,7 @@ impl FrameWeights {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::iter;
 
     use crate::combine::frame_read::slots::Slots;

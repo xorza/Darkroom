@@ -103,7 +103,7 @@ impl Votes {
 }
 
 #[cfg(test)]
-pub(super) mod internals {
+pub(super) mod test_internals {
     use crate::registration::triangle::voting::{PairVotes, Votes};
 
     impl Votes {

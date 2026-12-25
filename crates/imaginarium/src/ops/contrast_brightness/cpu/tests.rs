@@ -2,11 +2,11 @@ use crate::color::color_format::{ColorFormat, SampleType};
 use crate::color::sample::Sample;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
-use crate::internals::image_diff::{max_pixel_diff, pixels_equal};
 use crate::ops::clamp::Clamp;
 use crate::ops::contrast_brightness::channel_affine::ChannelAffine;
 use crate::ops::contrast_brightness::{ContrastBrightness, cpu};
+use crate::test_internals::create_test_image;
+use crate::test_internals::image_diff::{max_pixel_diff, pixels_equal};
 use common::{IntrospectEnum, USize2};
 use simd::IsaTier;
 

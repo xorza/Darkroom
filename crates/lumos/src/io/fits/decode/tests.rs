@@ -35,7 +35,7 @@ use crate::io::fits::cfa;
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::decode::plan;
 use crate::io::fits::decode::plan::HduRule;
-use crate::io::fits::decode::plan::internals::HduSpec;
+use crate::io::fits::decode::plan::test_internals::HduSpec;
 use crate::io::fits::decode::selected_fits::SelectedFits;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::fits_load_config::{

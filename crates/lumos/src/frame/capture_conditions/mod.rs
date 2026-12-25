@@ -204,7 +204,7 @@ impl CaptureConditions {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::frame::capture_conditions::{CaptureConditions, SensorSetting};
 
     impl CaptureConditions {

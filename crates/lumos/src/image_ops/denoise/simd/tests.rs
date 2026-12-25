@@ -2,10 +2,42 @@
 
 use std::array;
 
-use crate::image_ops::denoise::simd::{ShrinkRow, WINDOW};
+use crate::image_ops::denoise::simd::{REACH, ShrinkRow, WINDOW};
 use crate::internals::assertions::assert_close;
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
 use ::simd::Kernel;
+
+impl ShrinkRow<'_> {
+    #[expect(
+        clippy::imprecise_flops,
+        reason = "the reference takes the kernel's steps, and a vector has no hypot"
+    )]
+    fn run_scalar(self) {
+        let width = self.out.len();
+        let layer = |row: usize, x: usize| self.fine[row][x] - self.smooth[row][x];
+        for x in 0..width {
+            self.energy[REACH + x] = (0..WINDOW).fold(0.0, |sum, row| {
+                let w = layer(row, x);
+                sum + w * w
+            });
+        }
+        Self::mirror_ends(self.energy, width);
+        for x in 0..width {
+            let sum = (0..WINDOW).fold(0.0, |sum, column| sum + self.energy[x + column]);
+            let mean = sum * (1.0 / (WINDOW * WINDOW) as f32);
+            let signal = (mean - self.noise_variance).max(0.0).sqrt();
+            let w = layer(REACH, x);
+            let parent = self.smooth[REACH][x] - self.coarse[x];
+            let r = (w * w + parent * parent).sqrt();
+            let kept = if r > 0.0 {
+                (r - 3.0f32.sqrt() * self.noise_variance / signal).max(0.0) / r
+            } else {
+                0.0
+            };
+            self.out[x] -= self.strength * (w - w * kept);
+        }
+    }
+}
 
 /// One coefficient by hand, in a window of its own: `w = 0.5` everywhere, so `E[w²] = 0.25`, and
 /// with `s² = 0.09` the signal's spread is `√0.16 = 0.4` and the shrink `√3·0.09/0.4 = 0.3897114`.

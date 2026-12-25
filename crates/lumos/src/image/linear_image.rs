@@ -293,7 +293,7 @@ impl From<LinearImage> for InterleavedImage {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::image::linear_image::LinearImage;

@@ -163,7 +163,7 @@ impl<P> FrameQuality<P> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::frame::frame_quality::FrameQuality;

@@ -121,17 +121,7 @@ impl<T: Pod> StoredPlane<T> {
 pub(crate) mod internals {
     use bytemuck::Pod;
 
-    #[cfg(test)]
-    use crate::frame_store::stored_plane::PlaneDigest;
     use crate::frame_store::stored_plane::StoredPlane;
-
-    #[cfg(test)]
-    impl PlaneDigest {
-        /// A digest of `bytes` as it is, for a fixture that pins what a commit holds.
-        pub(crate) const fn from_bytes(bytes: [u8; 32]) -> Self {
-            Self(bytes)
-        }
-    }
 
     impl<T: Pod> StoredPlane<T> {
         /// Drop a mapped plane's pages from the page cache, so its next read comes from the disk;
@@ -144,24 +134,39 @@ pub(crate) mod internals {
                 Self::Mapped { file, .. } => file.evict(),
             }
         }
+    }
+}
 
-        /// The share of a mapped plane's pages in memory; `None` for a resident plane, or where
-        /// the system does not say.
-        #[cfg(test)]
-        pub(crate) fn resident_share(&self) -> Option<f64> {
-            match self {
-                Self::Memory(_) => None,
-                Self::Mapped { file, .. } => file.resident_share(),
-            }
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::frame_store::stored_plane::PlaneDigest;
+
+    impl PlaneDigest {
+        /// A digest of `bytes` as it is, for a fixture that pins what a commit holds.
+        pub(crate) const fn from_bytes(bytes: [u8; 32]) -> Self {
+            Self(bytes)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::frame_store::stored_plane::StoredPlane;
+    use bytemuck::Pod;
     use common::TempDir;
 
     use crate::frame_store::run_scratch::RunScratch;
+
+    impl<T: Pod> StoredPlane<T> {
+        /// The share of a mapped plane's pages in memory; `None` for a resident plane, or where
+        /// the system does not say.
+        fn resident_share(&self) -> Option<f64> {
+            match self {
+                Self::Memory(_) => None,
+                Self::Mapped { file, .. } => file.resident_share(),
+            }
+        }
+    }
 
     /// A scratch plane of 4 MiB is in memory once written, out of it once evicted, and back in once
     /// read through: every page, by `mincore`, each time, where the system both evicts and says

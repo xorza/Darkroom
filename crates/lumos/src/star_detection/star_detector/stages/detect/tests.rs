@@ -5,8 +5,8 @@ use crate::internals::synthetic::bg_map;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::scratch_pool::Pooled;
 use crate::star_detection::bg::sky_noise::SkyNoise;
-use crate::star_detection::deblend::internals::{TestComponent, make_test_component};
-use crate::star_detection::star_detector::stages::detect::internals::detect_test;
+use crate::star_detection::deblend::test_internals::{TestComponent, make_test_component};
+use crate::star_detection::star_detector::stages::detect::test_internals::detect_test;
 use crate::star_detection::star_detector::stages::detect::*;
 
 fn local_maxima_config() -> ExtractionConfig {

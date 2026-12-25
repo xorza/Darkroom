@@ -12,7 +12,7 @@ use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::internals::visual::drawing::{self, draw_circle, draw_cross};
 use crate::internals::visual::{ToneMap, mono_to_rgb, save_image};
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
-use crate::star_detection::star_detector::stages::detect::internals::detect_stars_test;
+use crate::star_detection::star_detector::stages::detect::test_internals::detect_stars_test;
 use crate::star_detection::tests::stage_effects::{bg_estimate, peaks};
 use crate::star_detection::tests::{ISOLATION, Scenario, isolated, near};
 use common::Libm;

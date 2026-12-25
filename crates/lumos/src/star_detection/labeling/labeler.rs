@@ -245,22 +245,25 @@ impl Strip {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    #[cfg(test)]
-    use crate::bit_buffer2::BitBuffer2;
     use crate::star_detection::labeling::LabelMap;
     use crate::star_detection::labeling::labeler::Labeler;
-    #[cfg(test)]
-    use crate::star_detection::star_detection_config::extraction_config::Connectivity;
 
     impl Labeler {
         pub(crate) fn into_map(self) -> LabelMap {
             self.map
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::bit_buffer2::BitBuffer2;
+    use crate::star_detection::labeling::LabelMap;
+    use crate::star_detection::labeling::labeler::Labeler;
+    use crate::star_detection::star_detection_config::extraction_config::Connectivity;
 
     /// Label `mask` in exactly `strip_count` bands, whatever the thread count, so a test reaches
     /// the stitch across band boundaries on any machine.
-    #[cfg(test)]
     pub(crate) fn label_in_strips(
         mask: &BitBuffer2,
         connectivity: Connectivity,

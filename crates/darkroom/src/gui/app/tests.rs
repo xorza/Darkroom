@@ -18,7 +18,7 @@ use crate::core::document::internals::{
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::internals::save;
-use crate::core::recovery::internals::leave_behind;
+use crate::core::recovery::test_internals::leave_behind;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::gui::app::confirm_dialog::part_wid;
 use crate::gui::app::export_dialog::bundle_wid;

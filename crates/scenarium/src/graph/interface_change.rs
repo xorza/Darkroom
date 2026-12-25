@@ -435,7 +435,7 @@ fn default_of(interface: &Interface, port: InputPort) -> Option<&ConstValue> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::graph::ghost_wiring::{GhostBinding, GhostSubscription};
     use crate::graph::interface_change::InterfaceChange;
     use crate::graph::subscription::Subscription;

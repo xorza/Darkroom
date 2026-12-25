@@ -513,36 +513,4 @@ fn io_error(path: &Path, source: io::Error) -> DriverError {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-    use crate::driver::action::Action;
-    use crate::driver::backend::Backend;
-    use crate::driver::error::ActFailure;
-    use crate::driver::offscreen::Offscreen;
-    use crate::driver::{ActReport, Driver};
-    use crate::gui::app::App;
-
-    impl Driver {
-        /// [`Driver::act`] for a caller that waits to the end.
-        pub(crate) fn play_all(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
-            self.act(actions, &|| false)
-        }
-
-        /// The offscreen editor, for a test that reads what no report says.
-        pub(crate) fn offscreen(&mut self) -> &mut Offscreen {
-            match &mut self.backend {
-                Backend::Offscreen(offscreen) => offscreen,
-                Backend::Window(_) => unreachable!("a test drives an offscreen editor"),
-            }
-        }
-
-        pub(crate) fn app(&self) -> &App {
-            match &self.backend {
-                Backend::Offscreen(offscreen) => offscreen.app(),
-                Backend::Window(_) => unreachable!("a test drives an offscreen editor"),
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests;

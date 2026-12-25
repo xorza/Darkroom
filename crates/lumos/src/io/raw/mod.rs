@@ -172,7 +172,7 @@ pub(crate) fn load_cfa_read(
 }
 
 #[cfg(all(test, feature = "real-data"))]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::Path;
 
     use crate::image::linear_image::LinearImage;

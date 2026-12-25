@@ -122,7 +122,7 @@ mod tests {
     use scenarium::GraphId;
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::theme::Theme;
 

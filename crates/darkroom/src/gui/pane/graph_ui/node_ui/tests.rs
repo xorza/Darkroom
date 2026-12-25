@@ -7,9 +7,9 @@ use scenarium::{
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::tab_ref::TabRef;
-use crate::gui::app::session::internals::SessionHarness;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;

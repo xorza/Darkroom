@@ -10,7 +10,7 @@ use crate::core::document::wire_key::WireKey;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 

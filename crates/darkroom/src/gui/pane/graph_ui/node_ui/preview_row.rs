@@ -133,7 +133,7 @@ mod tests {
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::preview_func;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::state::preview_store;
 
@@ -158,7 +158,7 @@ mod tests {
 
         h.ctx.run_state.previews_mut().publish(
             ProgramId::from(node),
-            preview_store::internals::opaque_image_value(),
+            preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
         h.ctx.run_state.previews_mut().settle(h.ui.ui());
@@ -180,7 +180,7 @@ mod tests {
         // without a value the card records `Sense::NONE` and swallows the click.
         h.ctx.run_state.previews_mut().publish(
             ProgramId::from(node),
-            preview_store::internals::opaque_image_value(),
+            preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
         h.ctx.run_state.previews_mut().settle(h.ui.ui());

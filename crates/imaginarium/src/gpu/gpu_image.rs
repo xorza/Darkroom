@@ -158,7 +158,7 @@ const fn buffer_byte_len(desc: InterleavedDesc) -> u64 {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::gpu::Gpu;
     use crate::gpu::gpu_image::Readback;
 
@@ -180,8 +180,8 @@ mod tests {
 
     use crate::color::color_format::ColorFormat;
     use crate::gpu::gpu_image::GpuImage;
-    use crate::internals::create_test_image;
-    use crate::internals::gpu::test_gpu;
+    use crate::test_internals::create_test_image;
+    use crate::test_internals::gpu::test_gpu;
 
     /// Raises its flag as it drops, so the poll thread stops however the read-back ends, a
     /// panic included: `thread::scope` joins it before passing the panic on and would wait

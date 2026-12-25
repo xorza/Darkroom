@@ -13,7 +13,7 @@ use crate::bg_mesh::mesh_surface::MeshSurface;
 use crate::internals::synthetic::fixtures::star_field;
 use crate::star_detection::convolution;
 use crate::star_detection::detection_filter::BandScratch;
-use crate::star_detection::resources::internals::BufferCounts;
+use crate::star_detection::resources::test_internals::BufferCounts;
 use crate::star_detection::resources::{
     DetectionResources, PEAK_BITMASKS, PEAK_FLOATS, PEAK_SURFACES,
 };

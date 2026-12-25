@@ -1129,11 +1129,6 @@ impl App {
         self.run(RunCommand::Previews);
     }
 
-    #[cfg(test)]
-    pub(crate) const fn run_mode(&self) -> RunMode {
-        self.preferences.run_mode
-    }
-
     /// Take in what the host and the worker queued, for this pass's record to read.
     fn sweep(&mut self, ui: &Ui) {
         self.track_window_state(ui);
@@ -1466,17 +1461,22 @@ impl App {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::sync::Arc;
 
     use palantir::Ui;
     use scenarium::CompiledGraph;
 
     use crate::core::document::Document;
+    use crate::core::io::preferences::run_mode::RunMode;
     use crate::gui::app::{App, LaunchInputs};
     use crate::gui::state::run_state::RunState;
 
     impl App {
+        pub(crate) const fn run_mode(&self) -> RunMode {
+            self.preferences.run_mode
+        }
+
         /// The open document, to edit between frames.
         pub(crate) fn document_mut(&mut self) -> &mut Document {
             self.session.open.document_mut()

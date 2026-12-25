@@ -3,9 +3,9 @@ use scenarium::{GraphId, InputPort, OutputPort, PortId};
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::graph_ctx::internals::GraphCtxFixture;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
 #[test]
 fn item_bounds_uses_cached_sizes_and_falls_back_to_points() {

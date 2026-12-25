@@ -85,7 +85,7 @@ impl ReferenceTriangles {
 }
 
 #[cfg(test)]
-pub(super) mod internals {
+pub(super) mod test_internals {
     use crate::registration::kd_tree::KdTree;
     use crate::registration::triangle::reference_triangles::ReferenceTriangles;
 

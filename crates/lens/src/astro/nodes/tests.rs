@@ -25,7 +25,9 @@ use crate::astro::nodes::{MlModelPaths, astro_library};
 use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
 use crate::image::{IMAGE_DATA_TYPE, Image};
-use crate::internals::{STARS, default_inputs, frame, invoker, write_calibration, write_light};
+use crate::test_internals::{
+    STARS, default_inputs, frame, invoker, write_calibration, write_light,
+};
 
 /// The astro library as the editor composes it, over the image library.
 fn library(model_paths: &MlModelPaths) -> Library {

@@ -18,7 +18,7 @@ use common::Buffer2;
 use crate::bit_buffer2::BitBuffer2;
 use crate::star_detection::labeling::LabelMap;
 use crate::star_detection::labeling::labeler::Labeler;
-use crate::star_detection::labeling::labeler::internals::label_in_strips;
+use crate::star_detection::labeling::labeler::test_internals::label_in_strips;
 use crate::star_detection::star_detection_config::extraction_config::Connectivity;
 use common::USize2;
 use glam::USizeVec2;
@@ -27,6 +27,15 @@ mod parallel;
 mod property_based;
 mod runs;
 mod shapes;
+
+impl LabelMap {
+    /// Label `mask` with a fresh labeler instead of the detector's.
+    fn from_mask(mask: &BitBuffer2, connectivity: Connectivity) -> Self {
+        let mut labeler = Labeler::default();
+        labeler.label(mask, connectivity);
+        labeler.into_map()
+    }
+}
 
 /// Band counts every mask is labelled in: one band, and several, so a mask more than a few rows
 /// tall crosses band boundaries whatever the machine's thread count.

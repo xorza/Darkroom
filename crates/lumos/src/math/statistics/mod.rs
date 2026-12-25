@@ -159,7 +159,7 @@ pub(crate) const fn mad_floored(mad: f32, center: f32, floor_fraction: f32) -> f
 pub(crate) mod bench;
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::math::statistics::MAD_TO_SIGMA;
     use crate::math::statistics::float::Float;
 

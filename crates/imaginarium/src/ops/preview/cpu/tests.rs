@@ -1,9 +1,9 @@
 use crate::color::color_format::ColorFormat;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
 use crate::ops::preview::Preview;
 use crate::planar::planar_image::PlanarImage;
+use crate::test_internals::create_test_image;
 use common::USize2;
 
 fn img(w: usize, h: usize, fmt: ColorFormat, bytes: Vec<u8>) -> InterleavedImage {

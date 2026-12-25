@@ -1,12 +1,7 @@
 //! Named threads for diagnostics and profiling. Like `std::thread::spawn`, startup failure panics.
 //! The message identifies the thread.
 
-#[cfg(feature = "internals")]
-use std::collections::BTreeMap;
 use std::thread::{self, Builder, JoinHandle, ScopedJoinHandle};
-
-#[cfg(feature = "internals")]
-use crate::platform;
 
 /// The longest name every system keeps whole: Linux cuts one at 15 bytes
 /// ([pthread_setname_np(3)](https://man7.org/linux/man-pages/man3/pthread_setname_np.3.html)).
@@ -22,18 +17,6 @@ pub(crate) fn checked_name(name: impl Into<String>) -> String {
         "Linux cuts the thread name {name:?}"
     );
     name
-}
-
-/// Count all process threads by name, including those started by libraries and drivers. Unnamed
-/// threads use the empty string. Linux threads inherit the creator's name until they run and set
-/// their own.
-#[cfg(feature = "internals")]
-pub fn running() -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for name in platform::internals::thread_names() {
-        *counts.entry(name).or_insert(0) += 1;
-    }
-    counts
 }
 
 pub fn spawn<T: Send + 'static>(
@@ -72,6 +55,24 @@ impl<'scope> Scope<'scope, '_> {
     }
 }
 
+#[cfg(feature = "internals")]
+pub mod internals {
+    use std::collections::BTreeMap;
+
+    use crate::platform;
+
+    /// Count all process threads by name, including those started by libraries and drivers. Unnamed
+    /// threads use the empty string. Linux threads inherit the creator's name until they run and set
+    /// their own.
+    pub fn running() -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for name in platform::internals::thread_names() {
+            *counts.entry(name).or_insert(0) += 1;
+        }
+        counts
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -86,11 +87,11 @@ mod tests {
     fn the_running_threads_count_by_name() {
         alone(|| {
             let named = || -> BTreeMap<String, usize> {
-                let mut counts = thread::running();
+                let mut counts = thread::internals::running();
                 counts.retain(|name, _| name.starts_with("count-"));
                 counts
             };
-            let before: usize = thread::running().values().sum();
+            let before: usize = thread::internals::running().values().sum();
             let gate = Barrier::new(4);
             thread::scope(|scope| {
                 for name in ["count-a", "count-b", "count-b"] {
@@ -102,7 +103,7 @@ mod tests {
                 // Past the first wait each has run, and so has its name.
                 gate.wait();
                 let counts = named();
-                let total: usize = thread::running().values().sum();
+                let total: usize = thread::internals::running().values().sum();
                 gate.wait();
                 assert_eq!(
                     counts,

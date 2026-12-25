@@ -133,7 +133,7 @@ impl<'a> FrameGate<'a> {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::combine::frame_read::frame_gate::FrameGate;
     use crate::combine::frame_read::pixel_group::PixelGroup;
 

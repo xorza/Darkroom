@@ -179,7 +179,7 @@ struct Row<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::star_detection::deblend::component_pixels::ComponentPixels;
 
     impl ComponentPixels {

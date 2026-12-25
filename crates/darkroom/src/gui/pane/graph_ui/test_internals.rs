@@ -20,7 +20,7 @@ use crate::core::open_document::EditSource;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
-use crate::gui::graph_ctx::internals::GraphCtxFixture;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_input::EscapeScope;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;

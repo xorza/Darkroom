@@ -356,7 +356,7 @@ fn sweep_stale_temporaries(dir: &Path, now: SystemTime) {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::Path;
 
     use common::fs;

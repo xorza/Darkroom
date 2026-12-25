@@ -9,7 +9,7 @@ use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
 use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::frame::pane_ask::PaneAsk;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
 fn enlarge(t: &mut palantir::Theme) {
@@ -319,7 +319,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
 
     use crate::core::document::internals::insert_compound;
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::graph_ctx::internals::GraphCtxFixture;
+    use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
     use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{
         NodePalette, Opening, PaletteEntry,
     };

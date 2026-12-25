@@ -6,11 +6,11 @@ use glam::Vec2;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::star_detection::deblend::component::Component;
 use crate::star_detection::deblend::deblend_buffers::DeblendBuffers;
-use crate::star_detection::deblend::internals::{
-    Ladder, TestComponent, deblend_multi_threshold_test, make_test_component, separated_pair,
-};
 use crate::star_detection::deblend::local_maxima::LocalMaximaParams;
 use crate::star_detection::deblend::region::Region;
+use crate::star_detection::deblend::test_internals::{
+    Ladder, TestComponent, deblend_multi_threshold_test, make_test_component, separated_pair,
+};
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
 use common::USize2;
 

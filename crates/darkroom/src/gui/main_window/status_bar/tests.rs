@@ -6,7 +6,7 @@ use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusMessage;
-use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::pane::graph_ui::wid;
 use scenarium::ProgramId;
 

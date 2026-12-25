@@ -3,7 +3,7 @@ mod real_data;
 
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
-use crate::image_ops::stretch::internals::ToneCurve;
+use crate::image_ops::stretch::test_internals::ToneCurve;
 use crate::image_ops::stretch::*;
 use crate::internals::assertions::assert_close;
 use crate::internals::images::{mono_image, rgb_image};
@@ -14,6 +14,18 @@ use common::USize2;
 use std::array;
 use std::f32::consts::LN_10;
 use std::iter;
+
+impl Curve {
+    fn eval(&self, x: f32) -> f32 {
+        let x = self.black.rescale(x);
+        match self.tone {
+            Tone::Identity => IdentityCurve.eval(x),
+            Tone::Mtf(c) => c.eval(x),
+            Tone::Asinh(c) => c.eval(x),
+            Tone::Ghs(c) => c.eval(x),
+        }
+    }
+}
 
 fn median_of(v: &[f32]) -> f32 {
     let mut c = v.to_vec();

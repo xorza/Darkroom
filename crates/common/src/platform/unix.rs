@@ -150,12 +150,17 @@ pub(crate) mod internals {
     pub(crate) fn non_unicode_name(idx: u8) -> OsString {
         OsString::from_vec(vec![0x80 + idx])
     }
+}
 
-    #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::Path;
+
     pub(crate) const METADATA_HOLDS_STATED: bool = true;
 
     /// Mode `0o640`, which a new file does not take under the usual umask.
-    #[cfg(test)]
     #[expect(
         clippy::unnecessary_wraps,
         reason = "one signature on every system: Windows has no such permissions"

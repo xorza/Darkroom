@@ -10,10 +10,10 @@ mod fs_watch;
 #[cfg(test)]
 mod func_outputs;
 mod image;
-#[cfg(test)]
-mod internals;
 mod node_spec;
 mod random;
+#[cfg(test)]
+mod test_internals;
 
 // Published surface: only what darkroom consumes.
 pub use astro::nodes::{MlModelPaths, astro_library};

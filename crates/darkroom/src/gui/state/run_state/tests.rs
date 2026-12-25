@@ -13,6 +13,23 @@ use crate::core::wake;
 use crate::core::worker_outbox::WorkerOutbox;
 use crate::gui::state::preview_store::StoredContent;
 
+impl InstanceRunState {
+    const fn executed_secs(&self) -> f64 {
+        self.executed_secs
+    }
+}
+
+impl RunState {
+    fn status(&self, id: ProgramId) -> ExecStatus {
+        self.node(id)
+            .map_or(ExecStatus::None, |node| node.status().clone())
+    }
+
+    fn ram_bytes(&self, id: ProgramId) -> usize {
+        self.node(id).map_or_default(NodeRunState::ram_bytes)
+    }
+}
+
 fn node_id(n: u128) -> ProgramId {
     ProgramId::from(NodeId::from_u128(n))
 }

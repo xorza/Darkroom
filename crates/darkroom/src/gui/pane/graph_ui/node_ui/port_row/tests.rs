@@ -49,7 +49,7 @@ fn double_clicking_a_wired_input_port_circle_clears_its_binding() {
     use scenarium::{Binding, InputPort};
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::port_ref::PortRef;
 
@@ -97,7 +97,7 @@ fn a_ghost_ports_name_acts_as_its_dot() {
     use scenarium::{Binding, GhostBinding, InputPort, InputState};
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
     let held = |clicks: fn(&mut CanvasHarness, Vec2)| {
         let mut fixture = DocumentFixture::probes(2);
@@ -159,7 +159,7 @@ fn a_ghost_moves_only_to_an_input_that_takes_it() {
     use scenarium::{Binding, ConstValue, GhostBinding, InputPort, InputState};
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::graph_ctx::internals::GraphCtxFixture;
+    use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 
     #[derive(Debug, Clone, Copy)]
     enum Held {

@@ -343,7 +343,7 @@ impl RuntimeSlot {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::cache::digest::Digest;
     use crate::exec::cache::runtime_slot::{BlobState, OutputSnapshot, RuntimeSlot, ValueState};
 

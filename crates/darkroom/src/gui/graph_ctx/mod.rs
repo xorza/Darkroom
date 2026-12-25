@@ -290,7 +290,7 @@ impl<'a> GraphCtx<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals;
+pub(crate) mod test_internals;
 
 #[cfg(test)]
 mod tests;

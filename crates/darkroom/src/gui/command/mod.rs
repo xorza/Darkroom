@@ -262,12 +262,6 @@ impl Command {
         self.spec().keys
     }
 
-    /// The command's keys, for a test that presses its chord.
-    #[cfg(test)]
-    pub(crate) const fn chord_keys(self) -> Shortcut {
-        self.keys().expect("the command has a chord")
-    }
-
     /// Whether the command's chord is pressed this frame. Read every frame for every command,
     /// pressed or not: the read also watches the chord, and palantir's wake-gate delivers an
     /// off-focus press only for a chord watched the frame before.
@@ -669,6 +663,20 @@ fn duplicate(ctx: GraphCtx<'_>, incoming: IncomingWires, out: &mut Requests) {
     let mut plan = Plan::default();
     plan.graph(graph, copies);
     out.push_plan(graph, plan);
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use palantir::Shortcut;
+
+    use crate::gui::command::Command;
+
+    impl Command {
+        /// The command's keys, for a test that presses its chord.
+        pub(crate) const fn chord_keys(self) -> Shortcut {
+            self.keys().expect("the command has a chord")
+        }
+    }
 }
 
 #[cfg(test)]

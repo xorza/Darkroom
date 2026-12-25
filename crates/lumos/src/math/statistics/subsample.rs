@@ -69,7 +69,7 @@ impl Subsample {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::math::statistics::subsample::Subsample;
 
     impl Subsample {

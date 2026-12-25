@@ -5,7 +5,7 @@ use scenarium::{
 };
 
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::graph_ctx::internals::GraphCtxFixture;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::node_ui::input_field::InputField;
 
 /// Which case a field is, and the constant one carries.

@@ -323,20 +323,6 @@ impl BoundedMaxHeap<'_> {
     }
 }
 
-#[cfg(test)]
-mod internals {
-    use super::*;
-
-    impl KdTree {
-        /// [`KdTree::k_nearest_into`] into a new `Vec`.
-        pub(super) fn k_nearest(&self, query: DVec2, k: usize) -> Vec<Neighbor> {
-            let mut out = Vec::new();
-            self.k_nearest_into(query, k, &mut out);
-            out
-        }
-    }
-}
-
 #[cfg(feature = "internals")]
 pub(crate) mod bench;
 #[cfg(test)]

@@ -1,15 +1,44 @@
 //! Tests for SIMD convolution implementations.
 
 use common::Buffer2;
+use glam::USizeVec2;
 
 use crate::internals::simd_check::data_shape::DataShape;
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
-use crate::star_detection::convolution::internals::convolve_cols;
 use crate::star_detection::convolution::simd::{
     Convolve2dRow, ConvolveColsRow, ConvolveRow, Kernel2d, RowRing, mirror_idx,
 };
+use crate::star_detection::convolution::test_internals::convolve_cols;
 use common::USize2;
 use simd::Kernel;
+
+impl ConvolveColsRow<'_> {
+    /// The scalar column pass over one output row.
+    fn run_scalar(self) {
+        let radius = self.kernel.len() / 2;
+        for (x, out) in self.out_row.iter_mut().enumerate() {
+            let mut sum = 0.0f32;
+            for (k, &kval) in self.kernel.iter().enumerate() {
+                let sy = mirror_idx(
+                    self.y as isize + k as isize - radius as isize,
+                    self.input.size.height,
+                );
+                sum += self.input.row(sy)[x] * kval;
+            }
+            *out = sum;
+        }
+    }
+}
+
+impl Convolve2dRow<'_> {
+    fn run_scalar(self) {
+        for (x, out) in self.output_row.iter_mut().enumerate() {
+            *out = self
+                .kernel
+                .convolve_pixel(self.input, USizeVec2::new(x, self.y));
+        }
+    }
+}
 
 /// An asymmetric kernel, so a tap applied in mirrored order shows.
 fn asymmetric_kernel(radius: usize) -> Vec<f32> {

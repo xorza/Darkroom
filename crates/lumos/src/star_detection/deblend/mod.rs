@@ -39,7 +39,7 @@ fn nearest_peak_idx(pos: USizeVec2, peaks: &[Pixel]) -> usize {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};

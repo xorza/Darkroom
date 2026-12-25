@@ -19,7 +19,7 @@ fn publication_replaces_complete_files_and_cleans_up_failures() {
     let path = dir.join("state.bin");
     fs::write(&path, b"previous").unwrap();
 
-    let uncommon = platform::internals::set_uncommon_permissions(&path);
+    let uncommon = platform::test_internals::set_uncommon_permissions(&path);
 
     // A handle open on the destination does not refuse the replace, and still reads the file it
     // opened. Windows' `MoveFileExW` refuses here, so this reaches the POSIX rename.

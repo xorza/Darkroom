@@ -15,8 +15,8 @@ use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
 use crate::gui::pane::graph_ui::node_ui::header::cache_button_wid;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 
@@ -305,7 +305,7 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
     use crate::core::document::inspect_target::InspectTarget;
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tab_ref::TabRef;
-    use crate::gui::app::session::internals::SessionHarness;
+    use crate::gui::app::session::test_internals::SessionHarness;
 
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let ids: Vec<NodeId> = h

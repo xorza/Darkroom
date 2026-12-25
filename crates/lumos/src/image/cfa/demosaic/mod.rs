@@ -123,7 +123,7 @@ impl Demosaic {
 #[cfg(feature = "internals")]
 pub(crate) mod bench;
 #[cfg(test)]
-mod memory_tests {
+mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -149,11 +149,11 @@ mod memory_tests {
         for (cfa_type, workspace) in [
             (
                 CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
-                rcd::internals::workspace_bytes(4),
+                rcd::test_internals::workspace_bytes(4),
             ),
             (
                 CfaType::Mosaic(Mosaic::XTrans(XTRANS_PATTERN)),
-                markesteijn::internals::workspace_bytes(MarkesteijnPasses::One, 4),
+                markesteijn::test_internals::workspace_bytes(MarkesteijnPasses::One, 4),
             ),
         ] {
             for desc in [even, odd] {
@@ -174,8 +174,8 @@ mod memory_tests {
             .map(|passes| Demosaic::of(xtrans, passes).footprint(even, 4).peak);
         assert_eq!(
             three - one,
-            markesteijn::internals::workspace_bytes(MarkesteijnPasses::Three, 4)
-                - markesteijn::internals::workspace_bytes(MarkesteijnPasses::One, 4)
+            markesteijn::test_internals::workspace_bytes(MarkesteijnPasses::Three, 4)
+                - markesteijn::test_internals::workspace_bytes(MarkesteijnPasses::One, 4)
         );
         assert!(three > one, "the directions are charged");
     }

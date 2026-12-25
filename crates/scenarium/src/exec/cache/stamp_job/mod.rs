@@ -230,7 +230,7 @@ impl StampJob {
 }
 
 #[cfg(test)]
-pub(super) mod internals {
+pub(super) mod test_internals {
     use common::FileIdentity;
 
     use crate::exec::cache::stamp_job::FsPathId;

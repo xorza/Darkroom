@@ -22,9 +22,41 @@ use crate::io::fits::cfa;
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::metadata::domain_keywords::{DomainRecord, RecordedScale};
 use crate::io::fits::metadata::{
-    self, domain_keywords, parse_sexagesimal, read_camera_white_balance, read_row_order,
+    self, MetadataField, domain_keywords, parse_sexagesimal, read_camera_white_balance,
+    read_row_order,
 };
 use crate::io::load_ctx::LoadCtx;
+
+impl MetadataField {
+    const ALL: [Self; 26] = [
+        Self::Object,
+        Self::Instrument,
+        Self::Telescope,
+        Self::DateObs,
+        Self::DateLocal,
+        Self::ExposureTime,
+        Self::Iso,
+        Self::Filter,
+        Self::Gain,
+        Self::Egain,
+        Self::CcdTemp,
+        Self::CameraTemp,
+        Self::ImageType,
+        Self::XBinning,
+        Self::YBinning,
+        Self::SetTemp,
+        Self::Offset,
+        Self::FocalLength,
+        Self::Airmass,
+        Self::PixelSizeX,
+        Self::PixelSizeY,
+        Self::DataMax,
+        Self::Saturate,
+        Self::StackCount,
+        Self::LiveTime,
+        Self::EndMjd,
+    ];
+}
 
 /// A minimal Bayer image header, with `ROWORDER` omitted when `roworder` is `None`.
 fn bayer_header(bayerpat: &str, roworder: Option<&str>) -> Header {

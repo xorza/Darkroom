@@ -13,10 +13,10 @@ use scenarium::{
 };
 
 use crate::core::wake;
-use crate::core::worker_bridge::internals::HeldRun;
+use crate::core::worker_bridge::test_internals::HeldRun;
 use crate::core::worker_bridge::{Arrival, RunAsk, WorkerBridge};
 use crate::core::worker_outbox::WorkerOutbox;
-use crate::core::worker_outbox::internals::{PATIENCE, reports_until};
+use crate::core::worker_outbox::test_internals::{PATIENCE, reports_until};
 
 /// A bridge, the outbox it posts into, and the wakes it sends.
 struct Rig {
@@ -27,7 +27,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let (wake, woken) = wake::internals::channel();
+        let (wake, woken) = wake::test_internals::channel();
         let outbox = Arc::new(WorkerOutbox::default());
         Self {
             bridge: WorkerBridge::new(wake, Arc::clone(&outbox), PATIENCE),

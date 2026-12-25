@@ -518,9 +518,8 @@ fn evaluate_basis(uv: DVec2, terms: &[(usize, usize)], basis: &mut [f64]) {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use super::*;
-    use common::USize2;
 
     impl SipPolynomial {
         /// The polynomial of `terms`, the coefficients in pixels of `uᵖ·vᵠ` by their `(p, q)`, about
@@ -549,25 +548,6 @@ pub(crate) mod internals {
                     .collect(),
                 coeffs_v: coefficients.map(|coefficient| coefficient.y).collect(),
             }
-        }
-
-        /// The largest correction over a grid of `grid_spacing` across `size`, far edges included.
-        #[expect(
-            clippy::cast_sign_loss,
-            reason = "a size over a positive grid spacing is non-negative"
-        )]
-        pub(crate) fn max_grid_correction(&self, size: USize2, grid_spacing: f64) -> f64 {
-            // Integer-stepped so float drift cannot skip the boundary band.
-            let nx = (size.width as f64 / grid_spacing).floor() as usize;
-            let ny = (size.height as f64 / grid_spacing).floor() as usize;
-            let mut max_mag = 0.0f64;
-            for iy in 0..=ny {
-                for ix in 0..=nx {
-                    let point = DVec2::new(ix as f64 * grid_spacing, iy as f64 * grid_spacing);
-                    max_mag = max_mag.max(self.correction_at(point).length());
-                }
-            }
-            max_mag
         }
     }
 }

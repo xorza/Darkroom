@@ -16,6 +16,12 @@ use crate::core::document::view_target::ViewTarget;
 use crate::core::preview_func;
 use crate::core::wake;
 
+impl PreviewStore {
+    fn next_converted(&self) -> Converted {
+        self.converter.wait()
+    }
+}
+
 /// A document holding one preview node of the main graph at `node`, so the same node's document can
 /// be built twice. No viewer tab: retention is the node's alone.
 fn document_with_preview(node: ProgramId) -> Document {
@@ -136,7 +142,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
 
     store.publish(
         node,
-        internals::image_value(USize2::new(1024, 512), ColorFormat::RGB_F32),
+        test_internals::image_value(USize2::new(1024, 512), ColorFormat::RGB_F32),
         DisplayStretch::Linear,
     );
     assert!(
@@ -350,7 +356,7 @@ fn a_moved_display_converts_the_image_again_once() {
 
     store.publish(
         node,
-        internals::image_value(USize2::new(4, 4), ColorFormat::MONO_F32),
+        test_internals::image_value(USize2::new(4, 4), ColorFormat::MONO_F32),
         DisplayStretch::Auto,
     );
     store.settle(arena.ui());
@@ -386,7 +392,7 @@ impl ShownPreviews {
         let arena = Harness::builder(UVec2::ONE).mono().build();
         let mut store = PreviewStore::new(wake::internals::noop());
         for node in nodes {
-            let value = internals::image_value(USize2::new(64, 32), ColorFormat::RGB_U8);
+            let value = test_internals::image_value(USize2::new(64, 32), ColorFormat::RGB_U8);
             store.publish(node, value, DisplayStretch::Linear);
         }
         store.settle(arena.ui());
@@ -533,7 +539,7 @@ fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
         let mut store = PreviewStore::new(wake::internals::noop());
         store.publish(
             node,
-            internals::image_value(size, ColorFormat::RGB_U8),
+            test_internals::image_value(size, ColorFormat::RGB_U8),
             DisplayStretch::Linear,
         );
         store.settle(host.ui());

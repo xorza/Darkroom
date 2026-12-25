@@ -9,7 +9,7 @@ use glam::Vec2;
 use crate::internals::synthetic::patterns;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::star_detection::centroid::gaussian_fit::*;
-use crate::star_detection::centroid::profile_problem::internals::{
+use crate::star_detection::centroid::profile_problem::test_internals::{
     ModelJacobian, ModelSample, ModelStamp, assert_batch_matches_reference,
     assert_jacobian_matches_differences,
 };
@@ -17,6 +17,38 @@ use crate::star_detection::centroid::stamp::StampGrid;
 use crate::star_detection::centroid::star_noise::StarNoise;
 use crate::star_detection::centroid::tests::perturbation::Perturbation;
 use common::USize2;
+
+impl GaussianFit {
+    /// The profile's σ along x and along y: its covariance's diagonal.
+    fn axis_sigma(&self) -> Vec2 {
+        Vec2::new(
+            self.covariance.xx.sqrt() as f32,
+            self.covariance.yy.sqrt() as f32,
+        )
+    }
+}
+
+impl Gaussian2D {
+    /// The Jacobian row alone at one point, derived independently of
+    /// [`Gaussian2D::point_and_jacobian`]'s fused form. Keep the two written out separately:
+    /// sharing a helper would make the consistency test compare an expression with itself.
+    fn jacobian_row(x: f64, y: f64, params: &[f64; 7]) -> [f64; 7] {
+        let [x0, y0, amp, a, b, c, _bg] = *params;
+        let dx = x - x0;
+        let dy = y - y0;
+        let quadratic = a * dx * dx + 2.0 * b * dx * dy + c * dy * dy;
+        let e = (-quadratic / 2.0).libm_exp();
+        [
+            amp * e * (a * dx + b * dy),
+            amp * e * (b * dx + c * dy),
+            e,
+            -amp * e * dx * dx / 2.0,
+            -amp * e * dx * dy,
+            -amp * e * dy * dy / 2.0,
+            1.0,
+        ]
+    }
+}
 
 /// One recovery case: render a star of known parameters, optionally spoil the stamp or lie to the
 /// fitter about its background, then check what it got back.

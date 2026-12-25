@@ -14,7 +14,7 @@ use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::math::fwhm;
 use crate::star_detection::deblend::region::Region;
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
-use crate::star_detection::star_detector::stages::detect::internals::{
+use crate::star_detection::star_detector::stages::detect::test_internals::{
     detect_stars_test, detect_test,
 };
 use crate::star_detection::tests::stage_effects::{bg_estimate, matched_truths};

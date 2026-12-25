@@ -36,7 +36,7 @@ impl RunSeeds {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::program_event::ProgramEvent;
     use crate::exec::seeds::RunSeeds;
     use crate::identity::program_id::ProgramId;

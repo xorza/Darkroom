@@ -105,19 +105,19 @@ impl<M: LmModel<N>, const N: usize> LmProblem<N> for ProfileProblem<'_, M> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::math::lm_controller::NormalEquations;
     use crate::star_detection::centroid::profile_problem::{FitData, LmModel};
     use common::Libm;
 
     impl<'a> FitData<'a> {
-        pub(crate) const fn unweighted(x: &'a [f64], y: &'a [f64], z: &'a [f64]) -> Self {
+        const fn unweighted(x: &'a [f64], y: &'a [f64], z: &'a [f64]) -> Self {
             Self::new([x, y, z], None)
         }
     }
 
     impl<const N: usize> NormalEquations<N> {
-        pub(crate) const fn zeroed() -> Self {
+        const fn zeroed() -> Self {
             Self {
                 hessian: [[0.0f64; N]; N],
                 gradient: [0.0f64; N],
@@ -171,7 +171,7 @@ pub(crate) mod internals {
     /// calling [`NormalEquations::mirror_lower_triangle`]: sharing that step with the code under
     /// test would let a bug in it pass unnoticed. Unweighted, like the batch paths it is compared
     /// against.
-    pub(crate) fn reference_normal_equations<const N: usize>(
+    fn reference_normal_equations<const N: usize>(
         jacobian: &[[f64; N]],
         residuals: &[f64],
     ) -> NormalEquations<N> {

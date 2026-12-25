@@ -220,7 +220,7 @@ mod tests {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::main_window::MainWindow;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
     /// A canvas's node caches are swept only when its graph's revision moved: a node removed
     /// behind the edit pipeline's back stays cached, and a removal through it sweeps every node

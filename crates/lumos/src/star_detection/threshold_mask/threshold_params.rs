@@ -50,7 +50,7 @@ impl ThresholdParams {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::star_detection::threshold_mask::threshold_params::ThresholdParams;
 
     /// The σ floor this module's tests threshold with, shared with the kernel cross-checks in

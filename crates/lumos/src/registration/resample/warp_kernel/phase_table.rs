@@ -79,7 +79,7 @@ impl Kernel for PhaseRows<'_> {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::registration::resample::warp_kernel::phase_table::PhaseTable;
 
     impl PhaseTable {

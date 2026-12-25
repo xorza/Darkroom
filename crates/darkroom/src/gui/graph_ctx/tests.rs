@@ -7,8 +7,8 @@ use scenarium::{PortId, TriggerPort, internals::test_graph::NodeSpec};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
-use crate::gui::graph_ctx::internals::GraphCtxFixture;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::port_ref::PortKind;
 
 /// Composing a context does not ask whether anyone is looking: the document, the library and the

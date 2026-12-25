@@ -314,7 +314,7 @@ fn missing_inputs(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::executor::Executor;
     use crate::exec::idx::OutputIdx;
 

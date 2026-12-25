@@ -311,7 +311,7 @@ impl<S: Isa, P: LaneProfile<S, N>, const N: usize> LaneSink<S> for NormalSums<P,
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::math::lm_controller::NormalEquations;
     use crate::math::pixel_quadrature::PixelQuadrature;
     use crate::star_detection::centroid::profile_problem::FitData;

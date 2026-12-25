@@ -4,12 +4,12 @@ use simd::{IsaTier, U8_LANES};
 use crate::color::color_format::{ColorFormat, SampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
-use crate::internals::image_diff::{max_pixel_diff, pixels_equal};
 use crate::ops::blend::cpu;
 use crate::ops::blend::{Blend, BlendMode};
 use crate::ops::clamp::Clamp;
 use crate::ops::clamp::internals::hold;
+use crate::test_internals::create_test_image;
+use crate::test_internals::image_diff::{max_pixel_diff, pixels_equal};
 
 /// `src` blended over a copy of `dst` through the public CPU entry point.
 fn blend(params: Blend, src: &InterleavedImage, dst: &InterleavedImage) -> InterleavedImage {

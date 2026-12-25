@@ -218,8 +218,6 @@ pub(crate) mod internals {
     use std::mem::ManuallyDrop;
 
     use crate::scratch_pool::{Pooled, Scratch, ScratchPool};
-    #[cfg(test)]
-    use common::MutexExt;
 
     impl<T: Scratch> Pooled<T> {
         pub(crate) fn loose(value: T, shape: T::Shape) -> Self {
@@ -235,16 +233,21 @@ pub(crate) mod internals {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use common::MutexExt;
+
+    use crate::scratch_pool::{Scratch, ScratchPool};
 
     impl<T: Scratch> ScratchPool<T> {
         /// How many values are free: once warm, the high-water mark of concurrent leases.
-        #[cfg(test)]
         pub(crate) fn pooled(&self) -> usize {
             self.shelf.lock_unpoisoned().free.len()
         }
 
         /// Whether every free value passes `predicate`.
-        #[cfg(test)]
         pub(crate) fn all_free(&self, predicate: impl Fn(&T) -> bool) -> bool {
             self.shelf.lock_unpoisoned().free.iter().all(predicate)
         }

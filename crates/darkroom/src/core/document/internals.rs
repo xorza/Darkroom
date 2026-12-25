@@ -133,7 +133,6 @@ pub(crate) struct DocumentFixture {
 
 impl Document {
     /// Take a node out as its removal's step does.
-    #[cfg(test)]
     pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) {
         self.detach_node(graph, node_id);
         self.prune_views(&mut |_| {});

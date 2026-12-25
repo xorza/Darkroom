@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use common::CancelToken;
 use glam::USizeVec2;
 
-use crate::calibration::calibration_masters::internals::masters_from_files;
+use crate::calibration::calibration_masters::test_internals::masters_from_files;
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::HotPixels;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;

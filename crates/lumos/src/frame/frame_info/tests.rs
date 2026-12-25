@@ -36,7 +36,7 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
         }
     );
     let noise = MosaicNoiseMeasure::heap_bytes(desc.size(), rggb.mosaic().unwrap());
-    let demosaic_peak = 4 * 320 + rcd::internals::workspace_bytes(4) + 80;
+    let demosaic_peak = 4 * 320 + rcd::test_internals::workspace_bytes(4) + 80;
     assert_eq!(
         info(rggb).demosaiced(info(rggb).decoded(), MarkesteijnPasses::One, 4),
         Footprint {

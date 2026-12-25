@@ -7,7 +7,7 @@ use crate::math::statistics;
 fn stats(quantization_sigma: Option<f32>) -> FrameStats {
     FrameStats {
         medians: [0.5].into_iter().collect(),
-        bg: [statistics::internals::mad_to_sigma(0.1)]
+        bg: [statistics::test_internals::mad_to_sigma(0.1)]
             .into_iter()
             .map(BgSplit::of_sigma)
             .collect(),

@@ -7,7 +7,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::pane::graph_ui::gesture::group_drag;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
 /// A drag on a node body moves that node, by the pointer's travel. The input stage latches it off
 /// the frame's edge on one of the node's `drag_handles` and moves the node in that frame; later

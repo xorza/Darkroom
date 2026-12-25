@@ -48,7 +48,7 @@ impl StackRejection {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::drizzle::blot_rejection::BlotRejection;
     use crate::drizzle::stack_rejection::StackRejection;
 

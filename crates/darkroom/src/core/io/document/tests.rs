@@ -539,7 +539,7 @@ fn relative_paths_that_leave_the_folder_are_listed() {
         "../i.tiff",
     );
     let path = dir.join("scene.darkroom");
-    internals::write_unchecked(&fixture.document, &path);
+    test_internals::write_unchecked(&fixture.document, &path);
     assert_eq!(
         paths_leaving_folder(&path).unwrap(),
         ["../i.tiff", "../x.tiff", "a/../../y.tiff"]

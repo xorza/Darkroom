@@ -3,7 +3,7 @@ use scenarium::{Binding, GraphId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_func;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use std::sync::Arc;
 

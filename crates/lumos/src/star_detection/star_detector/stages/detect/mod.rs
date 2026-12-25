@@ -203,7 +203,7 @@ fn extract_candidates(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::scratch_pool::Pooled;
     use crate::star_detection::bg::sky_noise::SkyNoise;
     use crate::star_detection::deblend::region::Region;

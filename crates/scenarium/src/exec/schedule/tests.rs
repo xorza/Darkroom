@@ -1,7 +1,7 @@
 //! The structural pass over the [`RunSchedule`](crate::exec::schedule::RunSchedule),
 //! over bare programs, and the queries a planned schedule answers.
 
-use crate::containers::col::Idx;
+use crate::containers::col::{Col, Idx};
 use crate::exec::program_event::ProgramEvent;
 use crate::identity::program_id::ProgramId;
 
@@ -14,6 +14,27 @@ use crate::exec::schedule::{Delivery, NodeState, RootFlags, RunSchedule};
 use crate::exec::seeds::RunSeeds;
 use crate::identity::NodeId;
 use crate::internals::program::ProgramBuilder;
+
+/// Root inspection for tests asserting on one property at a time.
+impl RunSchedule {
+    fn roots_where(&self, property: fn(RootFlags) -> bool) -> Vec<NodeIdx> {
+        self.roots()
+            .filter(|&node_idx| property(self.root_flags[node_idx]))
+            .collect()
+    }
+
+    fn seeded_roots(&self) -> Vec<NodeIdx> {
+        self.roots_where(RootFlags::is_seeded)
+    }
+
+    fn event_source_roots(&self) -> Vec<NodeIdx> {
+        self.roots_where(RootFlags::is_event_source)
+    }
+
+    fn root_flags_mut(&mut self) -> &mut Col<NodeIdx, RootFlags> {
+        &mut self.root_flags
+    }
+}
 
 #[test]
 #[cfg(debug_assertions)]

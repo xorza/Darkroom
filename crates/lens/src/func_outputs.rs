@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::astro::light_set::LightSet;
 use crate::astro::masters::Masters;
 use crate::image::{IMAGE_DATA_TYPE, Image};
-use crate::internals::{STARS, default_inputs, frame, invoker, write_calibration, write_light};
+use crate::test_internals::{
+    STARS, default_inputs, frame, invoker, write_calibration, write_light,
+};
 use crate::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
 
 /// The funcs whose output is not held, as each needs a model file this repository does not ship.

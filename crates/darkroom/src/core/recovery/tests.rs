@@ -5,7 +5,7 @@ use common::{TempDir, fs};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::open_document::{Loaded, OpenDocument};
-use crate::core::recovery::internals::leave_behind;
+use crate::core::recovery::test_internals::leave_behind;
 use crate::core::recovery::{INTERVAL, OpenedRecovery, Recovery, WRITE_POLL};
 
 fn opened(folder: &Path) -> Recovery {

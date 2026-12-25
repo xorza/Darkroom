@@ -102,7 +102,7 @@ fn is_unset_path(path: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::CancelToken;
 
     use crate::exec::cache::path_identities::PathIdentities;

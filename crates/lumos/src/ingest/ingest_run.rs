@@ -60,7 +60,7 @@ impl<'a> IngestRun<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::par;
 
     use crate::ingest::ingest_config::IngestConfig;

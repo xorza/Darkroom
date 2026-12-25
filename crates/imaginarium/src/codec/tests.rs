@@ -15,7 +15,7 @@ use crate::color::color_format::ColorFormat;
 use crate::error::{CodecError, TiffSampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::{create_test_image, lena};
+use crate::test_internals::{create_test_image, lena};
 
 #[test]
 fn lena_reads_as_packed_rgba() {

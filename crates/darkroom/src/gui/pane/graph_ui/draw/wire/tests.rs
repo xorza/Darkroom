@@ -1,7 +1,7 @@
 use palantir::SrgbaU8;
 
 use super::*;
-use crate::gui::pane::graph_ui::internals::assert_close;
+use crate::gui::pane::graph_ui::test_internals::assert_close;
 
 fn solid(paint: &WirePaint) -> Option<RgbaF32> {
     paint.ramp.is_none().then_some(paint.color)

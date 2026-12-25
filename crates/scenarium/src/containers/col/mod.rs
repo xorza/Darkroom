@@ -307,7 +307,7 @@ impl<I, T> IndexMut<Span<I>> for Col<I, T> {
 }
 
 #[cfg(test)]
-mod internals {
+mod test_internals {
     use crate::containers::col::Col;
 
     impl<I, T> Col<I, T> {

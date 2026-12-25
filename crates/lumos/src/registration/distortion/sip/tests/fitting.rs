@@ -8,7 +8,6 @@ const STEP_50: Grid = Grid {
 use crate::registration::estimate::Pairs;
 use crate::registration::transform::TransformType;
 use common::Rng;
-use common::USize2;
 use std::f64::consts::PI;
 
 /// A fit needs three pairs per term: orders 2 to 5 have 3, 7, 12 and 18 terms, so 9, 21, 36 and 54

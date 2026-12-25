@@ -7,17 +7,90 @@
 
 mod matched_filter;
 
-use common::Buffer2;
+use crate::star_detection::convolution::simd::{Convolve2dRow, Kernel2d, RowRing};
+use ::simd::Kernel;
+use common::{Buffer2, par};
 use glam::Vec2;
+use rayon::prelude::*;
 
 use crate::internals::synthetic::patterns;
 use std::f32::consts::FRAC_PI_2;
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::star_detection::convolution::filter_kernels::MatchedFilter;
-use crate::star_detection::convolution::filter_kernels::{EllipticalGaussian, KernelShape};
-use crate::star_detection::convolution::internals::*;
+use crate::star_detection::convolution::filter_kernels::{
+    EllipticalGaussian, KernelShape, MatchedFilter,
+};
+use crate::star_detection::convolution::test_internals::*;
 use crate::star_detection::convolution::*;
+
+/// The 1D kernel of `sigma` out to `3σ`.
+fn gaussian_kernel_1d(sigma: f32) -> Vec<f32> {
+    let mut kernel = Vec::new();
+    fill_gaussian_kernel_1d(sigma, kernel_radius(sigma), &mut kernel);
+    kernel
+}
+
+/// `pixels` convolved with the 2D `kernel`, into `output`, mirrored on both axes.
+fn convolve_2d(pixels: &Buffer2<f32>, kernel: Kernel2d<'_>, output: &mut Buffer2<f32>) {
+    par::chunks_mut(output.pixels_mut(), pixels.width())
+        .enumerate()
+        .for_each(|(y, output_row)| {
+            Convolve2dRow {
+                input: RowRing::plane(pixels),
+                output_row,
+                y,
+                kernel,
+            }
+            .dispatch();
+        });
+}
+
+/// The circular separable convolution of `values` in place on fresh kernels, `temp` for the
+/// row pass; returns `sqrt(sum(K²))` of the equivalent 2D kernel.
+fn gaussian_convolve(values: &mut Buffer2<f32>, sigma: f32, temp: &mut Buffer2<f32>) -> f32 {
+    separable_convolve(values, Vec2::splat(sigma), temp)
+}
+
+/// The Gaussian of `[σx, σy]` along the axes convolved with `values` in place, out to `3σ` of
+/// the wider both ways, `temp` for the row pass; returns `sqrt(Σkx²·Σky²)`.
+fn separable_convolve(values: &mut Buffer2<f32>, sigma: Vec2, temp: &mut Buffer2<f32>) -> f32 {
+    let radius = kernel_radius(sigma.max_element());
+    let (mut rows, mut cols) = (Vec::new(), Vec::new());
+    fill_gaussian_kernel_1d(sigma.x, radius, &mut rows);
+    fill_gaussian_kernel_1d(sigma.y, radius, &mut cols);
+    convolve_rows(values, temp, &rows);
+    convolve_cols(temp, values, &cols);
+    let squares = |kernel: &[f32]| kernel.iter().map(|&weight| weight * weight).sum::<f32>();
+    (squares(&rows) * squares(&cols)).sqrt()
+}
+
+#[derive(Debug)]
+struct GaussianKernel2d {
+    pub(super) weights: Vec<f32>,
+    pub(super) size: usize,
+}
+
+fn elliptical_gaussian_kernel_2d(ellipse: EllipticalGaussian) -> GaussianKernel2d {
+    let mut weights = Vec::new();
+    let size = ellipse.fill_kernel(&mut weights);
+    GaussianKernel2d { weights, size }
+}
+
+/// The full 2D convolution on fresh kernels, at any angle, into `output`; returns
+/// `sqrt(sum(K²))`.
+fn elliptical_gaussian_convolve(
+    pixels: &Buffer2<f32>,
+    ellipse: EllipticalGaussian,
+    output: &mut Buffer2<f32>,
+) -> f32 {
+    let GaussianKernel2d { weights, size } = elliptical_gaussian_kernel_2d(ellipse);
+    convolve_2d(pixels, Kernel2d::new(&weights, size), output);
+    weights
+        .iter()
+        .map(|&weight| weight * weight)
+        .sum::<f32>()
+        .sqrt()
+}
 
 /// `pixels` less `bg`: the residual the matched filter takes.
 fn less(pixels: &Buffer2<f32>, bg: &Buffer2<f32>) -> Buffer2<f32> {
@@ -452,7 +525,7 @@ fn separable_matches_outer_product_2d() {
             .iter()
             .flat_map(|&ky| kernel.iter().map(move |&kx| ky * kx))
             .collect();
-        convolve_2d(&pixels, simd::Kernel2d::new(&weights, size), &mut result_2d);
+        convolve_2d(&pixels, Kernel2d::new(&weights, size), &mut result_2d);
 
         let tolerance = (size * size) as f32 * f32::EPSILON;
         for (i, (&a, &b)) in result_sep.iter().zip(result_2d.iter()).enumerate() {

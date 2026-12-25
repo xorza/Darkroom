@@ -704,67 +704,9 @@ fn capped_target(native: UVec2, max_dim: Option<NonZeroU32>) -> UVec2 {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    #[cfg(test)]
-    use imaginarium::InterleavedImage;
-
     use super::*;
 
     impl PreviewStore {
-        /// Wait for every conversion in flight, and land each.
-        #[cfg(test)]
-        pub(crate) fn settle(&mut self, ui: &Ui) {
-            while self.in_flight() {
-                self.land_next(ui);
-            }
-        }
-
-        #[cfg(test)]
-        pub(crate) fn land_next(&mut self, ui: &Ui) {
-            let converted = self.converter.wait();
-            self.land_one(ui, converted);
-        }
-
-        #[cfg(test)]
-        pub(crate) fn next_converted(&self) -> Converted {
-            self.converter.wait()
-        }
-
-        #[cfg(test)]
-        pub(crate) fn land_one(&mut self, ui: &Ui, converted: Converted) {
-            accept(
-                Landing {
-                    entries: &mut self.entries,
-                    converting: &mut self.converting,
-                },
-                ui,
-                converted,
-            );
-        }
-
-        #[cfg(test)]
-        pub(crate) fn seed(&mut self, program_id: ProgramId, content: StoredContent) {
-            self.entries.insert(program_id, content);
-        }
-
-        /// How many publishes the store has queued, a lost device's included.
-        #[cfg(test)]
-        pub(crate) const fn publishes(&self) -> u64 {
-            self.last_ticket.count()
-        }
-
-        #[cfg(test)]
-        pub(crate) fn is_empty(&self) -> bool {
-            self.entries.is_empty()
-        }
-
-        #[cfg(test)]
-        pub(crate) fn image_count(&self) -> usize {
-            self.entries
-                .values()
-                .filter(|content| content.image().is_some())
-                .count()
-        }
-
         pub(crate) fn full_landed(&self, program_id: ProgramId) -> bool {
             matches!(
                 self.entries.get(&program_id),
@@ -796,8 +738,58 @@ pub(crate) mod internals {
             );
         }
     }
+}
 
-    #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use super::*;
+    use imaginarium::InterleavedImage;
+
+    impl PreviewStore {
+        /// Wait for every conversion in flight, and land each.
+        pub(crate) fn settle(&mut self, ui: &Ui) {
+            while self.in_flight() {
+                self.land_next(ui);
+            }
+        }
+
+        pub(crate) fn land_next(&mut self, ui: &Ui) {
+            let converted = self.converter.wait();
+            self.land_one(ui, converted);
+        }
+
+        pub(crate) fn land_one(&mut self, ui: &Ui, converted: Converted) {
+            accept(
+                Landing {
+                    entries: &mut self.entries,
+                    converting: &mut self.converting,
+                },
+                ui,
+                converted,
+            );
+        }
+
+        pub(crate) fn seed(&mut self, program_id: ProgramId, content: StoredContent) {
+            self.entries.insert(program_id, content);
+        }
+
+        /// How many publishes the store has queued, a lost device's included.
+        pub(crate) const fn publishes(&self) -> u64 {
+            self.last_ticket.count()
+        }
+
+        pub(crate) fn is_empty(&self) -> bool {
+            self.entries.is_empty()
+        }
+
+        pub(crate) fn image_count(&self) -> usize {
+            self.entries
+                .values()
+                .filter(|content| content.image().is_some())
+                .count()
+        }
+    }
+
     impl DrawablePreview {
         /// Whether the full texture has been uploaded; a test can't ask through
         /// [`DrawablePreview::full`], which queues it.
@@ -806,7 +798,6 @@ pub(crate) mod internals {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn image_value(size: USize2, format: ColorFormat) -> DynamicValue {
         let raw = InterleavedImage::new_zeroed(InterleavedDesc::new(size, format));
         DynamicValue::from_custom(Image::from(raw))
@@ -814,7 +805,6 @@ pub(crate) mod internals {
 
     /// The smallest opaque image a preview card renders, 2×1 RGB8. A card records `Sense::NONE`
     /// until a value is published, so tests of the chip or its viewer tab publish and settle this.
-    #[cfg(test)]
     pub(crate) fn opaque_image_value() -> DynamicValue {
         image_value(USize2::new(2, 1), ColorFormat::RGB_U8)
     }

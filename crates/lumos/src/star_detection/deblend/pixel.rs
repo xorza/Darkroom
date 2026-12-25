@@ -44,7 +44,7 @@ impl Pixel {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::star_detection::deblend::pixel::Pixel;
     use glam::USizeVec2;
 

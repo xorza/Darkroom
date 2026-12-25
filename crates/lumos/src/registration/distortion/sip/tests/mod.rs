@@ -1,6 +1,28 @@
 use crate::internals::synthetic::distortion::{Grid, RadialField, RadialPairs};
 use crate::registration::distortion::sip::*;
 use crate::registration::transform::Transform;
+use common::USize2;
+
+impl SipPolynomial {
+    /// The largest correction over a grid of `grid_spacing` across `size`, far edges included.
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "a size over a positive grid spacing is non-negative"
+    )]
+    fn max_grid_correction(&self, size: USize2, grid_spacing: f64) -> f64 {
+        // Integer-stepped so float drift cannot skip the boundary band.
+        let nx = (size.width as f64 / grid_spacing).floor() as usize;
+        let ny = (size.height as f64 / grid_spacing).floor() as usize;
+        let mut max_mag = 0.0f64;
+        for iy in 0..=ny {
+            for ix in 0..=nx {
+                let point = DVec2::new(ix as f64 * grid_spacing, iy as f64 * grid_spacing);
+                max_mag = max_mag.max(self.correction_at(point).length());
+            }
+        }
+        max_mag
+    }
+}
 
 /// How far an exact fit may miss. Hartley-normalized monomials of a 1000 px grid keep the design's
 /// condition number in the thousands, and corrections up to 35 px round at 8e-15 px, so the fit is

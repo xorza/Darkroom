@@ -1,12 +1,45 @@
 //! Every tier against the scalar curve.
 
-use crate::image_ops::stretch::internals::ToneCurve;
+use crate::image::rgb::Rgb;
 use crate::image_ops::stretch::simd::{ToneColorPreserve, TonePlane, VectorTone};
+use crate::image_ops::stretch::test_internals::{ToneCurve, color_preserve_pixel};
 use crate::image_ops::stretch::{
     AsinhCurve, BlackPoint, GhsCurve, GhsShape, IdentityCurve, MtfCurve,
 };
 use crate::internals::simd_check::{SWEEP_WIDTHS, ScalarSimd, assert_simd_matches_scalar};
 use simd::IsaTier;
+
+impl<T: ToneCurve> TonePlane<'_, T> {
+    fn run_scalar(self) {
+        for value in self.plane {
+            *value = self.curve.eval(self.black.rescale(*value));
+        }
+    }
+}
+
+impl<T: ToneCurve> ToneColorPreserve<'_, T> {
+    fn run_scalar(self) {
+        let pixels = self
+            .red
+            .iter_mut()
+            .zip(self.green.iter_mut())
+            .zip(self.blue.iter_mut());
+        for ((r, g), b) in pixels {
+            let out = color_preserve_pixel(
+                Rgb {
+                    r: *r,
+                    g: *g,
+                    b: *b,
+                },
+                self.black,
+                &self.curve,
+            );
+            *r = out.r;
+            *g = out.g;
+            *b = out.b;
+        }
+    }
+}
 
 /// The black point every case runs after: the shapes put samples below it.
 const BLACK: f32 = 0.02;

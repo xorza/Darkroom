@@ -7,9 +7,9 @@ use common::Libm;
 use glam::Vec2;
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
-use crate::star_detection::centroid::moffat_fit::internals::{fast_pow_neg, int_pow};
+use crate::star_detection::centroid::moffat_fit::test_internals::{fast_pow_neg, int_pow};
 use crate::star_detection::centroid::moffat_fit::*;
-use crate::star_detection::centroid::profile_problem::internals::{
+use crate::star_detection::centroid::profile_problem::test_internals::{
     ModelJacobian, ModelSample, ModelStamp, assert_batch_matches_reference,
     assert_jacobian_matches_differences,
 };
@@ -17,6 +17,32 @@ use crate::star_detection::centroid::stamp::StampGrid;
 use crate::star_detection::centroid::star_noise::StarNoise;
 use crate::star_detection::centroid::tests::perturbation::Perturbation;
 use common::USize2;
+
+impl MoffatFixedBeta {
+    /// The Jacobian row alone at one point, derived independently of
+    /// [`MoffatFixedBeta::point_and_jacobian`]'s fused form. Keep the two written out
+    /// separately: sharing a helper would make the consistency test compare an expression with
+    /// itself.
+    fn jacobian_row(&self, x: f64, y: f64, params: &[f64; 5]) -> [f64; 5] {
+        let [x0, y0, amp, alpha, _bg] = *params;
+        let alpha2 = alpha * alpha;
+        let dx = x - x0;
+        let dy = y - y0;
+        let r2 = dx * dx + dy * dy;
+        let u = 1.0 + r2 / alpha2;
+        let u_neg_beta = fast_pow_neg(u, self.pow_strategy);
+        let u_neg_beta_m1 = u_neg_beta / u;
+        let common = 2.0 * amp * self.beta / alpha2 * u_neg_beta_m1;
+
+        [
+            common * dx,         // df/dx0
+            common * dy,         // df/dy0
+            u_neg_beta,          // df/damp
+            common * r2 / alpha, // df/dalpha
+            1.0,                 // df/dbg
+        ]
+    }
+}
 
 /// One Moffat recovery case, as `gaussian_fit`'s `RecoveryCase` with one more axis: `fixed_beta`,
 /// the shape the fitter is told to assume, which `wrong_beta` sets apart from the rendered `beta`.

@@ -14,10 +14,10 @@ use crate::combine::normalization::*;
 use crate::combine::planned_combine::PlannedFrames;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
-use crate::combine::stack_config::internals::combine;
+use crate::combine::stack_config::test_internals::combine;
 use crate::combine::stack_config::weighting::Weighting;
 use crate::combine::stack_frame::StackFrame;
-use crate::combine::stack_frame::internals::stack_frame;
+use crate::combine::stack_frame::test_internals::stack_frame;
 use crate::frame::admitted::Admitted;
 use crate::frame::capture_conditions::CaptureConditions;
 use crate::frame::frame_facts::FrameFacts;
@@ -54,7 +54,7 @@ fn channel_stats(channels: &[(f32, f32)]) -> Admitted {
         medians: channels.iter().map(|&(median, _)| median).collect(),
         bg: channels
             .iter()
-            .map(|&(_, mad)| statistics::internals::mad_to_sigma(mad))
+            .map(|&(_, mad)| statistics::test_internals::mad_to_sigma(mad))
             .map(BgSplit::of_sigma)
             .collect(),
         sky: channels.iter().map(|&(median, _)| median).collect(),

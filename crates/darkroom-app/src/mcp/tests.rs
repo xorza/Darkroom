@@ -893,7 +893,7 @@ fn a_document_that_does_not_open_is_refused() {
 #[test]
 fn a_served_editor_runs_on_the_threads_it_states() {
     alone(|| {
-        let before = threads::running();
+        let before = threads::internals::running();
         par::start();
         let Connected {
             client: _client,
@@ -919,7 +919,7 @@ fn a_served_editor_runs_on_the_threads_it_states() {
         // A thread names itself as it starts to run.
         let deadline = Instant::now() + Duration::from_secs(10);
         let ours = loop {
-            let mut ours = threads::running();
+            let mut ours = threads::internals::running();
             for (name, count) in &before {
                 let now = ours.get_mut(name).expect("the harness's threads stay");
                 *now -= *count;

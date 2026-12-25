@@ -401,7 +401,7 @@ impl RuntimeHost {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::sync::Arc;
 
     use scenarium::CompiledGraph;

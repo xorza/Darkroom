@@ -368,7 +368,7 @@ impl GraphUi {
 }
 
 #[cfg(test)]
-pub(crate) mod internals;
+pub(crate) mod test_internals;
 
 #[cfg(test)]
 mod tests {
@@ -389,7 +389,7 @@ mod tests {
         use scenarium::PortId;
 
         use crate::core::document::internals::DocumentFixture;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
         use crate::gui::port_ref::PortRef;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(2));
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn a_focused_node_keeps_its_words_at_the_title_level() {
         use crate::core::document::internals::DocumentFixture;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let node = h.node(0);
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn an_empty_graph_says_how_to_add_a_node() {
         use crate::core::document::internals::DocumentFixture;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut empty = CanvasHarness::new(DocumentFixture::default());
         empty.prime(2);
@@ -481,7 +481,7 @@ mod tests {
 
         use crate::core::document::internals::DocumentFixture;
         use crate::core::document::item_id::ItemId;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         const BARE: Vec2 = Vec2::new(600.0, 600.0);
 
@@ -554,7 +554,7 @@ mod tests {
         use scenarium::{Compound, CompoundId, InstancePath, Interface};
 
         use crate::core::document::internals::{DocumentFixture, insert_compound};
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut fixture = DocumentFixture::probes(1);
         let id = CompoundId::from_u128(1);
@@ -590,7 +590,7 @@ mod tests {
         use crate::core::edit::document_request::DocumentRequest;
         use crate::gui::frame::framing::Framing;
         use crate::gui::frame::pane_ask::PaneAsk;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         h.document_mut().main_view.viewport.zoom = 2.0;
@@ -633,7 +633,7 @@ mod tests {
         use crate::core::document::internals::DocumentFixture;
         use crate::gui::frame::framing::Framing;
         use crate::gui::frame::pane_ask::PaneAsk;
-        use crate::gui::pane::graph_ui::internals::CanvasHarness;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let node = h.node(0);

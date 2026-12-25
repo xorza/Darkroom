@@ -26,7 +26,7 @@ pub(crate) trait RunReporter: Send + Debug {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::exec::report::run_reporter::{RunPhase, RunReporter};
     use crate::identity::program_id::ProgramId;
 

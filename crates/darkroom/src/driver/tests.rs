@@ -1,3 +1,6 @@
+use crate::driver::backend::Backend;
+use crate::driver::offscreen::Offscreen;
+use crate::gui::app::App;
 use std::cell::Cell;
 use std::num::NonZeroU32;
 use std::panic::{self, AssertUnwindSafe};
@@ -34,9 +37,9 @@ use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
-use crate::driver::offscreen;
 use crate::driver::shot::{NODE_MARGIN, Region, Shot};
 use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
+use crate::driver::{ActReport, offscreen};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
@@ -48,6 +51,28 @@ use crate::gui::state::preview_store::{PreviewMessage, StoredContent};
 use crate::gui::state::run_state::{ExecStatus, InstanceRunState};
 use crate::gui::theme::Theme;
 use crate::internals::fixture;
+
+impl Driver {
+    /// [`Driver::act`] for a caller that waits to the end.
+    fn play_all(&mut self, actions: &[Action]) -> Result<ActReport, ActFailure> {
+        self.act(actions, &|| false)
+    }
+
+    /// The offscreen editor, for a test that reads what no report says.
+    fn offscreen(&mut self) -> &mut Offscreen {
+        match &mut self.backend {
+            Backend::Offscreen(offscreen) => offscreen,
+            Backend::Window(_) => unreachable!("a test drives an offscreen editor"),
+        }
+    }
+
+    fn app(&self) -> &App {
+        match &self.backend {
+            Backend::Offscreen(offscreen) => offscreen.app(),
+            Backend::Window(_) => unreachable!("a test drives an offscreen editor"),
+        }
+    }
+}
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 const CONVERT: &str = "Convert";
@@ -906,7 +931,7 @@ fn a_folder_a_copy_would_break_is_refused() {
         InputPort::new(node_id, PortId::new(1)),
         Binding::Const(ConstValue::FsPath("../x.tiff".to_string())),
     );
-    io_document::internals::write_unchecked(&document, &path);
+    io_document::test_internals::write_unchecked(&document, &path);
     match driver.open(&path, OpenMode::Copy) {
         Err(DriverError::PathsLeaveFolder { paths, .. }) => assert_eq!(paths, ["../x.tiff"]),
         other => panic!("{other:?}"),

@@ -254,7 +254,7 @@ impl From<LinearImage> for Image {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::{Buffer2, SerdeFormat};
 
     use crate::image::{Image, Pixels};

@@ -13,7 +13,7 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::pane_ask::PaneAsk;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
 const SURFACE: UVec2 = UVec2::new(1600, 900);
 

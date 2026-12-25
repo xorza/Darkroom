@@ -6,7 +6,7 @@ use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::pane::graph_ui::gesture::selection_ui::border;
-use crate::gui::pane::graph_ui::internals::CanvasHarness;
+use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::theme::Theme;
 
 /// Escape cancels a rubber band: no `SetSelection`, and the next band starts from a clean base. A

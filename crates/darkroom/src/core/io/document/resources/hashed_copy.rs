@@ -45,7 +45,7 @@ pub(super) fn copy_hashed(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::io::{self, Read, Write};
 
     /// Takes or gives `left` bytes, then fails; each second read is interrupted first.
@@ -91,7 +91,7 @@ pub(crate) mod internals {
 mod tests {
     use std::io::{self, Read as _};
 
-    use crate::core::io::document::resources::hashed_copy::internals::FailsAfter;
+    use crate::core::io::document::resources::hashed_copy::test_internals::FailsAfter;
     use crate::core::io::document::resources::hashed_copy::{CopyError, HashedCopy, copy_hashed};
 
     #[test]

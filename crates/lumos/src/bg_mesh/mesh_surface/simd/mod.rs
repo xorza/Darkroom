@@ -94,26 +94,4 @@ impl<V: F32x8> Coefficients<V> {
 }
 
 #[cfg(test)]
-mod internals {
-    use crate::bg_mesh::mesh_surface::simd::{InterpolateSegment, SegmentRamp};
-
-    impl SegmentRamp {
-        /// The spline parameter at output pixel `i`: outside [0, 1] past the segment's knots,
-        /// where the end segments extrapolate.
-        pub(super) fn t_at(self, i: usize) -> f32 {
-            self.start + i as f32 * self.step
-        }
-    }
-
-    impl InterpolateSegment<'_> {
-        /// The scalar reference: `SplineSegment::eval` at each pixel's parameter.
-        pub(super) fn run_scalar(self) {
-            for (i, px) in self.out.iter_mut().enumerate() {
-                *px = self.segment.eval(self.ramp.t_at(i));
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests;

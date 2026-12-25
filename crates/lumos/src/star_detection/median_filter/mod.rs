@@ -128,7 +128,7 @@ fn median6(v: &mut [f32]) -> f32 {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::{Buffer2, par};
     use rayon::prelude::*;
 

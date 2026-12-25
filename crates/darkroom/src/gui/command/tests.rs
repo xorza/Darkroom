@@ -12,7 +12,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::document::file_job::{JobKind, JobStatus};
-use crate::gui::app::session::internals::SessionHarness;
+use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command, Scope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};

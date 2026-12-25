@@ -163,7 +163,7 @@ impl Drizzler {
 #[cfg(feature = "internals")]
 pub(crate) mod bench;
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use common::Buffer2;
 
     use crate::combine::combined::FrameTerms;

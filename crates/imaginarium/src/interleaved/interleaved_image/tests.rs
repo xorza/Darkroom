@@ -5,7 +5,7 @@ use crate::color::color_format::{ColorFormat, SampleType};
 use crate::error::{ByteLenError, PlanesError};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::internals::create_test_image;
+use crate::test_internals::create_test_image;
 
 /// One `MONO_U16` pixel is 2 bytes: 3 are refused with both lengths, and 2 make the image.
 #[test]

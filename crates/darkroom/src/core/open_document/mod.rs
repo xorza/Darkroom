@@ -541,13 +541,8 @@ impl BatchGesture {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    #[cfg(test)]
-    use std::path::PathBuf;
-
     use crate::core::document::Document;
     use crate::core::open_document::OpenDocument;
-    #[cfg(test)]
-    use crate::core::open_document::{OnDisk, OpenFile};
 
     impl OpenDocument {
         pub(crate) fn over(document: Document) -> Self {
@@ -556,25 +551,31 @@ pub(crate) mod internals {
                 ..Self::default()
             }
         }
+    }
+}
 
-        #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::path::PathBuf;
+
+    use crate::core::document::Document;
+    use crate::core::open_document::{OnDisk, OpenDocument, OpenFile};
+
+    impl OpenDocument {
         pub(crate) const fn document_mut(&mut self) -> &mut Document {
             &mut self.document
         }
 
-        #[cfg(test)]
         pub(crate) const fn set_dirty(&mut self, dirty: bool) {
             self.dirty = dirty;
         }
 
         /// Count an edit of a definition, which is one of the saved content.
-        #[cfg(test)]
         pub(crate) const fn touch_definition(&mut self) {
             self.content_revision += 1;
             self.definition_revision += 1;
         }
 
-        #[cfg(test)]
         pub(crate) fn set_path(&mut self, path: PathBuf) {
             self.file = Some(OpenFile::new(OnDisk { path, stamp: None }));
         }

@@ -187,7 +187,7 @@ impl Display for Repair {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use crate::graph::reconciled::{GraphSetReconciled, Repair};
     use crate::identity::GraphId;
 

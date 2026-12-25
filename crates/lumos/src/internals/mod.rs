@@ -34,7 +34,6 @@ pub fn usable_memory(available: u64) -> u64 {
 }
 
 /// The text of a caught panic's `&str` or `String` payload.
-#[cfg(test)]
 pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
@@ -45,7 +44,6 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// Route the tests' logs to the test harness's output, at `RUST_LOG`'s filter or `info`; a second
 /// call leaves the first logger in place.
-#[cfg(test)]
 pub(crate) fn init_tracing() {
     // `ort` (ONNX Runtime) logs its arena allocations at INFO; far too chatty.
     common::Logger::install_from_env("info,ort=warn", common::LogOutput::Test, None);

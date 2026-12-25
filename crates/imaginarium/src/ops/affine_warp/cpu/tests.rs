@@ -1,7 +1,7 @@
 use super::*;
 use crate::color::color_format::ColorFormat;
-use crate::internals::create_test_image;
-use crate::internals::image_diff::pixels_equal;
+use crate::test_internals::create_test_image;
+use crate::test_internals::image_diff::pixels_equal;
 use common::USize2;
 use glam::Vec2;
 use std::f32::consts::FRAC_PI_2;

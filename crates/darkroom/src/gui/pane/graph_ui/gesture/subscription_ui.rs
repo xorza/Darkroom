@@ -206,7 +206,7 @@ mod tests {
 
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::pane::graph_ui::internals::CanvasHarness;
+    use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
 
     /// An instance whose interface declares a trigger shows it on its header, as a sink does; an

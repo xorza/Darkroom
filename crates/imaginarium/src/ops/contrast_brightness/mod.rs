@@ -80,8 +80,8 @@ mod tests {
     use common::USize2;
 
     use crate::color::color_format::ColorFormat;
-    use crate::internals::create_test_image;
     use crate::ops::contrast_brightness::ContrastBrightness;
+    use crate::test_internals::create_test_image;
 
     const OP: ContrastBrightness = ContrastBrightness::new(1.5, 0.1);
 

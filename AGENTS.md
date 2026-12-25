@@ -97,8 +97,20 @@ crate turns it on, so every test, bench and example build has it. No crate
 dev-depends on itself: the edge made cargo build each crate's unit tests after
 its library, 4 s of a 29 s build in a measurement of a larger workspace. Code a bench
 or another crate's test reaches is gated `#[cfg(feature = "internals")]`; a
-reach-in only the crate's own tests call is gated `#[cfg(test)]`. Never
-`any(test, feature = "internals")`: a wrong gate shows as dead code in a
+reach-in only the crate's own tests call is gated `#[cfg(test)]`. The gate
+stands on the module, and the module's name says who may call what it holds:
+
+- `internals`, under the feature: a bench or another crate's test.
+- `test_internals`, under `#[cfg(test)]`: tests of other files of the crate.
+- `tests`, private: the file's own tests alone.
+
+A method of a helper type stays with its type. Refused: one module with a gate
+on each test-only item, which puts one on each `use` behind it too; one
+`internals` under the feature for both, as a helper that reads what only a
+test build keeps, like a `TestOnly` counter of palantir, does not compile in a
+bench build; every helper in `tests`, which opens it to the crate and leaves
+files a `tests` that holds no test. Never `any(test, feature = "internals")`:
+a wrong gate shows as dead code in a
 `--features internals` build. The one exception is a test-fixture tree: it
 compiles whole under `internals`, and an `expect(dead_code)` outside tests on
 its root covers what benches leave unused.
@@ -125,7 +137,7 @@ arguments after a `--`; each submodule runs its own.
   keeps of one, the owner of a tokio runtime states its thread counts, and `main` starts the one
   rayon pool through `common::par::start`, as Bevy sizes its pools in one place
   ([`TaskPoolOptions`](https://docs.rs/bevy/latest/bevy/app/struct.TaskPoolOptions.html)).
-  `common::thread::running` counts the process's threads by name, and a test in `darkroom-app` holds
+  `common::thread::internals::running` counts the process's threads by name, and a test in `darkroom-app` holds
   the served editor to exactly its own, so a new one is a decision. It reads the system's list.
   Refused: a register of the threads `common` spawns, which misses those a library, a driver or the
   system starts; tokio's defaults, a worker a core and 512 blocking threads

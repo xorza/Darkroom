@@ -148,11 +148,16 @@ impl UndoStep {
 }
 
 #[cfg(test)]
-impl UndoStep {
-    /// Revert `steps` from the last to the first, as an undo of the entry they make does.
-    pub(crate) fn revert_all(steps: &[Self], document: &mut Document) {
-        for step in steps.iter().rev() {
-            step.revert(document);
+pub(crate) mod test_internals {
+    use crate::core::document::Document;
+    use crate::core::edit::step::undo_step::UndoStep;
+
+    impl UndoStep {
+        /// Revert `steps` from the last to the first, as an undo of the entry they make does.
+        pub(crate) fn revert_all(steps: &[Self], document: &mut Document) {
+            for step in steps.iter().rev() {
+                step.revert(document);
+            }
         }
     }
 }

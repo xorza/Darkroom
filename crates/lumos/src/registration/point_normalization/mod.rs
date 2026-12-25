@@ -120,7 +120,7 @@ fn average_distance(points: &[DVec2], center: DVec2) -> Option<f64> {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use glam::DVec2;
 
     use crate::registration::point_normalization::PointNormalization;

@@ -1,6 +1,15 @@
 use crate::registration::kd_tree::*;
 use common::Rng;
 
+impl KdTree {
+    /// [`KdTree::k_nearest_into`] into a new `Vec`.
+    fn k_nearest(&self, query: DVec2, k: usize) -> Vec<Neighbor> {
+        let mut out = Vec::new();
+        self.k_nearest_into(query, k, &mut out);
+        out
+    }
+}
+
 /// A tree holds every point at its original index whatever order it sorts them into, and has
 /// nothing to hold for an empty set.
 #[test]

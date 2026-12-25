@@ -59,14 +59,10 @@ impl LabelMap {
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
-    use common::Buffer2;
-
-    use crate::bit_buffer2::BitBuffer2;
+pub(crate) mod test_internals {
     use crate::star_detection::labeling::component_data::ComponentData;
-    use crate::star_detection::labeling::labeler::Labeler;
     use crate::star_detection::labeling::{LabelMap, LabelRun};
-    use crate::star_detection::star_detection_config::extraction_config::Connectivity;
+    use common::Buffer2;
     use glam::USizeVec2;
 
     impl LabelMap {
@@ -123,13 +119,6 @@ pub(crate) mod internals {
                 }
             }
             plane
-        }
-
-        /// Label `mask` with a fresh labeler instead of the detector's.
-        pub(crate) fn from_mask(mask: &BitBuffer2, connectivity: Connectivity) -> Self {
-            let mut labeler = Labeler::default();
-            labeler.label(mask, connectivity);
-            labeler.into_map()
         }
     }
 }

@@ -563,7 +563,7 @@ const fn check_record(role: MasterRole, master: &CfaImage) -> Result<(), Calibra
 }
 
 #[cfg(all(test, feature = "real-data"))]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use std::path::Path;
 
     use crate::calibration::calibration_masters::CalibrationMasters;

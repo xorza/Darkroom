@@ -868,7 +868,7 @@ fn insert_routes(
 }
 
 #[cfg(test)]
-pub(crate) mod internals {
+pub(crate) mod test_internals {
     use glam::Vec2;
     use scenarium::{GraphId, Library, Node, NodeId, Wiring};
 
