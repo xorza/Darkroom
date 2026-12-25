@@ -423,13 +423,6 @@ pub(crate) mod test_internals {
 
     /// Permissions on `path` that a writable file holds and a new one does not take, and the
     /// permissions it then has; `None` where a writable file holds no others, as on Windows.
-    #[cfg_attr(
-        not(unix),
-        expect(
-            clippy::missing_const_for_fn,
-            reason = "const where the system has no such permissions, not on Unix"
-        )
-    )]
     pub(crate) fn set_uncommon_permissions(path: &Path) -> Option<Permissions> {
         files::test_internals::set_uncommon_permissions(path)
     }
