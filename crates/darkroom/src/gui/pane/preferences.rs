@@ -52,9 +52,7 @@ impl PreferencesForm<'_> {
                     .padding(theme.pane_padding())
                     .child_align(Align::TOP)
                     .show(ui, |ui| {
-                        // One grid for every section, so the label, control and button columns line up. A
-                        // cell spans no column past the control column: palantir widens a hug column a span
-                        // crosses, the fill one included.
+                        // One grid for every section, so the label, control and button columns line up.
                         Grid::new()
                             .id_salt("preferences_form")
                             .size(SizeSpec::FILL_W)

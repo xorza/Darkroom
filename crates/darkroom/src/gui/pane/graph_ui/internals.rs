@@ -228,10 +228,10 @@ impl CanvasHarness {
 
     /// The clickable rows of the canvas menu open at `anchor`, top to bottom.
     ///
-    /// [`MenuItem`](palantir::MenuItem) takes no caller-supplied id, so a test sweeps a vertical
-    /// line down the open popup and keeps every widget it lands on. The popup's panel shows
-    /// through the padding, gaps and separators, so it is the one widget the sweep meets
-    /// repeatedly, and its first and last sightings bracket exactly the rows.
+    /// The menus leave their rows on ids derived from the call site, which a test cannot name, so
+    /// it sweeps a vertical line down the open popup and keeps every widget it lands on. The
+    /// popup's panel shows through the padding, gaps and separators, so it is the one widget the
+    /// sweep meets repeatedly, and its first and last sightings bracket exactly the rows.
     pub(crate) fn menu_rows(&self, anchor: Vec2) -> Vec<WidgetId> {
         let mut runs: Vec<WidgetId> = Vec::new();
         let mut y = anchor.y;
