@@ -7,6 +7,9 @@
 - **Selected text in a node's number editor is hard to read in the dark theme.** `ConstEditorTheme`
   (`crates/darkroom/src/gui/theme/const_editor_theme.rs`) gives the number editor the text field's selection wash, which
   is computed for the text field's fill, while the focused number editor lies on a lighter one.
+- **`unsaved_work_of_a_crashed_session_is_offered_and_restored` can fail** (`crates/darkroom/src/gui/app/tests.rs`), as
+  it did once in CI on Linux: it asserts that the restored copy is still held "until this session's is written", while a
+  background write is already under way and may have landed.
 
 ## Decide
 
