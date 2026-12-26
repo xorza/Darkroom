@@ -2,9 +2,8 @@ use bytemuck::{Pod, Zeroable};
 use glam::{UVec2, Vec2};
 
 use crate::gpu::Gpu;
-use crate::gpu::compute_kernel::{KernelJob, OutputStart};
+use crate::gpu::compute_kernel::{ComputeKernel, KernelJob, OutputStart};
 use crate::gpu::gpu_image::GpuImage;
-use crate::ops::affine_warp::pipeline;
 use crate::ops::affine_warp::{AffineWarp, FilterMode};
 
 pub(super) fn apply(params: &AffineWarp, gpu: &Gpu, input: &GpuImage, output: &mut GpuImage) {
@@ -37,7 +36,11 @@ pub(super) fn apply(params: &AffineWarp, gpu: &Gpu, input: &GpuImage, output: &m
         },
         _pad: 0,
     };
-    pipeline::kernel(gpu).run(
+    let kernel = gpu
+        .kernels
+        .affine_warp
+        .get_or_init(|| ComputeKernel::new(gpu, "affine_warp", include_str!("../shader.wgsl"), 2));
+    kernel.run(
         gpu,
         KernelJob {
             params: bytemuck::bytes_of(&uniform),

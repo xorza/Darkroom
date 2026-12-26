@@ -99,15 +99,10 @@ impl DocumentRepair {
     /// Whether this keeps a node, a wire or a value as a ghost, which the status line counts
     /// apart from the repairs.
     pub(crate) const fn ghosts(&self) -> bool {
-        matches!(
-            self,
-            Self::Graph {
-                repair: Repair::GhostedNode { .. }
-                    | Repair::GhostedBinding { .. }
-                    | Repair::GhostedSubscription { .. },
-                ..
-            }
-        )
+        match self {
+            Self::Graph { repair, .. } => repair.ghosts(),
+            _ => false,
+        }
     }
 }
 

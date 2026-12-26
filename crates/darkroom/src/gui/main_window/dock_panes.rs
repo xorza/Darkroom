@@ -10,7 +10,7 @@ use std::fmt::Formatter;
 
 use glam::Vec2;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, InternedStr,
+    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, InternedStr,
     MenuItem, Size, SplitSide, SplitSize, TabChip, Ui, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
@@ -31,6 +31,7 @@ use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPa
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
+use crate::gui::state::run_state::{ExecStatus, NodeRunState};
 
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
@@ -67,14 +68,12 @@ pub(crate) fn tab_label<'a>(
         },
         TabRef::Inspector(InspectTarget::Selection) => TabLabel::Plain(PaneKind::Inspector.label()),
         TabRef::Inspector(InspectTarget::Node { addr, .. }) => {
-            let graphs = &document.graphs;
-            let node = graphs
-                .graph(addr.graph)
-                .find(addr.node_id)
+            let name = document
+                .node_name(library, addr.graph, addr.node_id)
                 .expect("a held inspector closes with its node");
             TabLabel::Held {
                 pane: PaneKind::Inspector,
-                name: format::node_name(graphs.scope(library, addr.graph).title(node)),
+                name,
             }
         }
     }
@@ -92,6 +91,13 @@ impl Display for TabLabel<'_> {
             Self::Plain(label) => f.write_str(label),
             Self::Held { pane, name } => write!(f, "{} \u{b7} {name}", pane.label()),
         }
+    }
+}
+
+impl DockPanes<'_> {
+    fn read_only(&self, compound: CompoundId) -> bool {
+        let document = self.stage.ctx.document();
+        document.read_only(GraphId::Compound(compound)).is_some()
     }
 }
 
@@ -143,7 +149,13 @@ impl DockTabs for DockPanes<'_> {
                     return;
                 };
                 let title = image_viewer::node_label(ctx.document(), ctx.library(), program_id);
-                let previews = ctx.run_state().previews();
+                let run_state = ctx.run_state();
+                let previews = run_state.previews();
+                let status = ctx
+                    .document()
+                    .program_func(ctx.library(), program_id)
+                    .and_then(|func| run_state.node(program_id, func))
+                    .map_or(&ExecStatus::None, NodeRunState::status);
                 let viewer = self
                     .image_viewers
                     .entry(target)
@@ -158,7 +170,7 @@ impl DockTabs for DockPanes<'_> {
                     theme: ctx.theme(),
                     title,
                     previews,
-                    status: ctx.run_state().exec_status(program_id),
+                    status,
                     size: size.map(Vec2::from),
                     pinnable: target == ViewTarget::Active,
                     display: PreviewDisplay::of(ctx.document(), program_id),
@@ -178,14 +190,17 @@ impl DockTabs for DockPanes<'_> {
     /// A compound's tab renames it in place: a double click on the chip, or Rename in its menu,
     /// opens an editor of the name, as Excel's sheet tab does
     /// ([rename a worksheet](https://support.microsoft.com/en-us/office/rename-a-worksheet-3f1f7148-ee83-404d-8ef0-9ff99fbad1f9)).
-    /// Enter or a blur commits, Escape keeps the name.
+    /// Enter or a blur commits, Escape keeps the name. A read-only compound's opens none, and closes
+    /// the one that is open as it turns read-only.
     fn chip(&mut self, ui: &mut Ui, tab: TabRef, chip: &TabChip) {
         let TabRef::Graph(GraphId::Compound(compound)) = tab else {
             chip.show_label(ui);
             return;
         };
         let editor = rename_wid(compound);
-        if ui.response_for(chip.id).left.double_clicked() {
+        if self.read_only(compound) {
+            EditableLabel::stop_editing(ui, editor, EditEnd::Canceled);
+        } else if ui.response_for(chip.id).left.double_clicked() {
             EditableLabel::start_editing(ui, editor);
         }
         if !EditableLabel::is_editing(ui, editor) {
@@ -220,7 +235,11 @@ impl DockTabs for DockPanes<'_> {
     /// The keyboard-free route to the split a chip drag performs.
     fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<'_, TabRef>) {
         if let TabRef::Graph(GraphId::Compound(compound)) = menu.tab
-            && MenuItem::new("Rename").show(ui).left.clicked()
+            && MenuItem::new("Rename")
+                .disabled(self.read_only(compound))
+                .show(ui)
+                .left
+                .clicked()
         {
             EditableLabel::start_editing(ui, rename_wid(compound));
         }

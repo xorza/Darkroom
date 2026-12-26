@@ -140,7 +140,7 @@ mod tests {
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let node_id = h.node(0);
-        h.ctx.run_state.complete(RunSummary {
+        h.ctx.complete(RunSummary {
             nodes: vec![NodeStatus {
                 program_id: ProgramId::from(node_id),
                 status: Some(NodeExecStatus::Errored {
@@ -184,9 +184,7 @@ mod tests {
         // Under any content's width, so the footer sizes the node.
         h.ctx.theme.card.min_width = 2.0 * h.ctx.theme.card.border_width;
         let at = Instant::now();
-        h.ctx
-            .run_state
-            .progress(program_id, RunPhase::Started { at });
+        h.ctx.progress(program_id, RunPhase::Started { at });
         // The spinner's own wakes only paint, so each frame that is read is asked for.
         let record = |h: &mut CanvasHarness| {
             for _ in 0..2 {
@@ -202,7 +200,7 @@ mod tests {
         );
         let mut widths = Vec::new();
         for (done, count) in [(9, "Registering 9 / 80"), (12, "Registering 12 / 80")] {
-            h.ctx.run_state.progress(
+            h.ctx.progress(
                 program_id,
                 RunPhase::Working(NodeStep {
                     label: "Registering",
@@ -237,7 +235,7 @@ mod tests {
                 .size
                 .h;
         for ram_bytes in [0, 1024] {
-            h.ctx.run_state.complete(RunSummary {
+            h.ctx.complete(RunSummary {
                 nodes: vec![NodeStatus {
                     program_id: ProgramId::from(node_id),
                     status: Some(NodeExecStatus::Executed { elapsed_secs: 0.25 }),

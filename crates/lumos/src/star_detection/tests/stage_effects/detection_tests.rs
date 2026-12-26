@@ -78,8 +78,7 @@ fn every_isolated_star_is_one_candidate() {
 /// Detection is the same when every sample is scaled by 2⁻²⁰: the decoder's span sets a frame's
 /// magnitude (a 32-bit integer FITS arrives near 1e-8) and every threshold is stated in σ, so
 /// nothing may hinge on an absolute constant. A power of two scales every sum, median and product
-/// exactly, so the candidates are identical (peak, box and area) and each peak value is the native
-/// one times 2⁻²⁰, bit for bit.
+/// exactly, so the candidates are identical, their peaks' positions and their areas.
 #[test]
 fn detection_is_invariant_to_the_frames_sample_scale() {
     let scale = 2.0f32.libm_powi(-20);

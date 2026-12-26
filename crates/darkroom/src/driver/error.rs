@@ -21,7 +21,9 @@ pub enum DriverError {
     /// out of view. The variant restates the error, which is not a cause under it.
     #[error("{}", locate_message(.0))]
     Locate(LocateError),
-    #[error("the editor quit, as an action asked (File ▸ Quit or Ctrl+Q), and the session ended")]
+    #[error(
+        "the editor quit (File ▸ Quit, Ctrl+Q or the window's close button), and the session ended"
+    )]
     Quit,
     #[error("the editor still asked for frames {frames_recorded} frames after {step}")]
     Unsettled { step: String, frames_recorded: u32 },
@@ -111,7 +113,7 @@ pub enum DriverError {
         .waited.as_secs_f32()
     )]
     NoFrame { waited: Duration },
-    #[error("the window closed, and the session with it: the person at it closed it, or it quit")]
+    #[error("the window is gone, and the session with it")]
     WindowClosed,
     #[error("the GPU display needs an adapter, and none is usable")]
     NoAdapter(#[from] GpuRequestError),

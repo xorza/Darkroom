@@ -1,5 +1,6 @@
 use std::f64::consts::FRAC_PI_2;
 use std::iter;
+use std::path::Path;
 
 use common::{Buffer2, ErrorChain, SystemMemory, TempDir, USize2, fs};
 use scenarium::internals::func_invoker::FuncInvoker;
@@ -120,27 +121,31 @@ async fn load_and_save_round_trip_exact_pixels() {
     assert_eq!(cpu.desc(), desc);
     assert_eq!(cpu.bytes(), [0, 255, 51, 0, 255, 51]);
 
-    // A wired quality no JPEG has fails the node and leaves the file that was there.
-    let before = fs::read(&converted).unwrap();
+    // A wired quality no JPEG has fails the node and leaves the file that was there; a PNG has no
+    // quality, so its save reads none.
+    let jpeg = dir.join("quality.jpg");
+    fs::write(&jpeg, b"before").unwrap();
     for quality in [0, 101] {
-        let refused = invoker
-            .call(
-                library.by_name("Save Image").unwrap(),
-                [
-                    outputs[0].clone(),
-                    ConstValue::FsPath(converted.display().to_string()).into(),
-                    ConstValue::Enum(AS_IS.to_string()).into(),
-                    ConstValue::Int(quality).into(),
-                ],
-            )
-            .await
-            .unwrap_err();
+        let mut save = async |path: &Path| {
+            let inputs = [
+                outputs[0].clone(),
+                ConstValue::FsPath(path.display().to_string()).into(),
+                ConstValue::Enum(AS_IS.to_string()).into(),
+                ConstValue::Int(quality).into(),
+            ];
+            invoker
+                .call(library.by_name("Save Image").unwrap(), inputs)
+                .await
+        };
         assert_eq!(
-            ErrorChain::new(&refused).to_string(),
-            format!("a JPEG quality is from 1 to 100, and this is {quality}")
+            save(&jpeg).await.unwrap_err().to_string(),
+            format!("input 3 must be a JPEG quality from 1 to 100, got {quality}")
         );
+        let png = dir.join(format!("quality{quality}.png"));
+        save(&png).await.unwrap();
+        assert_eq!(fs::read(&png).unwrap(), fs::read(&converted).unwrap());
     }
-    assert_eq!(fs::read(&converted).unwrap(), before);
+    assert_eq!(fs::read(&jpeg).unwrap(), b"before");
 }
 
 /// A TIFF whose header states 2³⁰ × 2³⁰ mono bytes, 2⁶⁰ of them, past the RAM of any machine, is
@@ -211,14 +216,20 @@ async fn blend_refuses_a_mismatched_destination_and_an_alpha_out_of_range() {
     };
     let rgb = || image(2, ColorFormat::RGB_U8);
 
-    for destination in [
-        image(3, ColorFormat::RGB_U8),
-        image(2, ColorFormat::RGBA_U8),
+    for (destination, got) in [
+        (image(3, ColorFormat::RGB_U8), "3x2 RGB u8, not 2x2 RGB u8"),
+        (
+            image(2, ColorFormat::RGBA_U8),
+            "2x2 RGBA u8, not 2x2 RGB u8",
+        ),
     ] {
-        assert!(matches!(
-            blend(rgb(), destination, 0.5).await,
-            Err(InvokeError::InvalidInput { idx: 1, .. })
-        ));
+        assert_eq!(
+            blend(rgb(), destination, 0.5)
+                .await
+                .unwrap_err()
+                .to_string(),
+            format!("input 1 must be an image with the source's size and format, got {got}")
+        );
     }
     for alpha in [-0.1, 1.5, f64::NAN] {
         assert!(
@@ -391,9 +402,39 @@ async fn transform_scales_and_turns_about_the_center_then_shifts() {
     }
 }
 
+/// A brightness or a contrast that is no number an `f32` holds fails the node on its input; 1e39 is
+/// past the largest, 3.4e38.
+#[tokio::test]
+async fn an_adjustment_refuses_what_is_not_finite() {
+    let library = image_library().build();
+    for (brightness, contrast, refused) in [
+        (0.0, f64::NAN, (2, "NaN")),
+        (0.0, f64::INFINITY, (2, "inf")),
+        (0.0, 1e39, (2, "1e39")),
+        (f64::NEG_INFINITY, 1.0, (1, "-inf")),
+    ] {
+        let inputs = [
+            DynamicValue::from_custom(Image::from(mono_f32(1, vec![0.5]))),
+            ConstValue::Float(brightness).into(),
+            ConstValue::Float(contrast).into(),
+            ConstValue::Enum("black".to_owned()).into(),
+        ];
+        let error = FuncInvoker::default()
+            .call(library.by_name("Brightness / Contrast").unwrap(), inputs)
+            .await
+            .unwrap_err();
+        let (idx, value) = refused;
+        assert_eq!(
+            error.to_string(),
+            format!("input {idx} must be a finite number a 32-bit float holds, got {value}")
+        );
+    }
+}
+
 /// A zero or non-finite scale, and a non-finite rotation or shift, fail the node with an error on
 /// the input at fault instead of crashing the worker; the identity runs. A scale of 1e-39 is not
-/// zero, and no `f32` holds its inverse.
+/// zero, and no `f32` holds its inverse. Of two scales the one farther from 1 is at fault, the
+/// first where both are as far.
 #[tokio::test]
 async fn transform_refuses_a_transform_with_no_inverse() {
     let image = || mono_f32(2, vec![0.0; 4]);
@@ -404,6 +445,8 @@ async fn transform_refuses_a_transform_with_no_inverse() {
         ([0.0, 1.0, f64::INFINITY, 0.0, 0.0], 3),
         ([1.0, 1.0, 0.0, 0.0, f64::NAN], 5),
         ([1e-39, 1.0, 0.0, 0.0, 0.0], 1),
+        ([1.0, 1e-39, 0.0, 0.0, 0.0], 2),
+        ([1e-30, 1e-30, 0.0, 0.0, 0.0], 1),
     ] {
         match transform(image(), values).await.unwrap_err() {
             InvokeError::InvalidInput { idx, .. } => assert_eq!(idx, fault, "{values:?}"),

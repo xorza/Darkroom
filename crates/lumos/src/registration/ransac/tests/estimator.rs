@@ -237,8 +237,8 @@ fn a_seed_repeats_the_run() {
 /// The adaptive bound stops the loop on every iteration, not only on an improvement. Half the 50
 /// matches are a translation's inliers and half sit far from it, and every sample is the inlier at
 /// index 0: the first hypothesis finds the 25 inliers, nothing later beats it, and
-/// `adaptive_iterations(0.5, 1, 0.999)` = ⌈ln 0.001 / ln 0.5⌉ = ⌈9.97⌉ = 10 is the iteration count,
-/// where a bound read only on improvement ran to the 10 000 cap.
+/// `adaptive_iterations(25, 50, 1, 0.999)` = ⌈ln 0.001 / ln 0.5⌉ = ⌈9.97⌉ = 10 is the iteration
+/// count, where a bound read only on improvement ran to the 10 000 cap.
 #[test]
 fn ransac_stops_at_the_adaptive_bound_without_a_later_improvement() {
     let shift = Transform::translation(DVec2::new(7.0, 3.0));

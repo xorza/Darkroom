@@ -27,9 +27,9 @@
 //! - **`FsPath` identity is the file's [`FileIdentity`]**, or that of every file beneath a
 //!   directory (empty directories are not part of it), prepared by
 //!   [`RuntimeCache::prepare`](crate::exec::cache::runtime_cache::RuntimeCache::prepare). A
-//!   same-size edit within one timestamp tick, on a system that states no change time or file id,
-//!   can slip through; explicit runtime cache eviction removes the affected node and downstream
-//!   blobs.
+//!   same-size edit within one timestamp tick can slip through on a system that states no change
+//!   time, or states the modification time as it, as FAT on Linux; explicit runtime cache eviction
+//!   removes the affected node and downstream blobs.
 //! - **A reference is dereferenced only through an input declared with its resource type.** A
 //!   lambda that reads a file through an `Any`/`String` input keys nothing and can serve stale
 //!   content.
@@ -42,7 +42,7 @@ use common::FileIdentity;
 use crate::data::const_value::ConstValue;
 
 /// Domain separator mixed into every node digest. Bump the suffix when the hashing scheme changes.
-pub(super) const DOMAIN: &[u8] = b"scenarium-cache-v9";
+pub(super) const DOMAIN: &[u8] = b"scenarium-cache-v10";
 
 /// 256-bit content digest. Cross-machine stable for a given binary. A newtype so an arbitrary byte
 /// array can't pose as a digest.
@@ -65,13 +65,8 @@ macro_rules! digest_pod_ints {
         })*
     };
 }
-digest_pod_ints!(u32, u64, u128, i64, i128);
+digest_pod_ints!(u32, u64, u128, i64);
 
-impl DigestPod for f32 {
-    fn write_le(self, hasher: &mut DigestHasher) {
-        hasher.write_bytes(&self.to_bits().to_le_bytes());
-    }
-}
 impl DigestPod for f64 {
     fn write_le(self, hasher: &mut DigestHasher) {
         hasher.write_bytes(&self.to_bits().to_le_bytes());
@@ -166,9 +161,6 @@ impl DigestHasher {
     /// they point at through `PathIdentities::hash`.
     pub(super) fn write_static(&mut self, value: &ConstValue) {
         match value {
-            ConstValue::Null => {
-                self.write_bytes(&[0]);
-            }
             ConstValue::Float(v) => {
                 self.write_bytes(&[1]).write_pod(*v);
             }

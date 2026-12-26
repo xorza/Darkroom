@@ -29,7 +29,7 @@ use crate::data::const_value::ConstValue;
 use crate::decl::saved_decl::{SavedEvent, SavedPort};
 use crate::graph::binding::Binding;
 use crate::graph::subscription::Subscription;
-use crate::graph::wiring::{self, subscription_touches};
+use crate::graph::wiring;
 use crate::identity::{EventPort, InputPort, NodeId, OutputPort, PortId};
 
 /// A binding a graph keeps and cannot hold, with the ports as they were where a node no longer
@@ -193,7 +193,7 @@ impl GhostWiring {
             + self
                 .subscriptions
                 .keys()
-                .filter(|subscription| subscription_touches(**subscription, touches))
+                .filter(|subscription| subscription.touches(touches))
                 .count()
     }
 
@@ -236,7 +236,7 @@ impl GhostWiring {
 
     /// Each ghost that touches any of `nodes`, from either end. `nodes` is ascending, each once.
     #[must_use]
-    pub fn touching(&self, nodes: &[NodeId]) -> Self {
+    pub(crate) fn touching(&self, nodes: &[NodeId]) -> Self {
         let touches = wiring::touches(nodes);
         Self {
             bindings: self
@@ -248,7 +248,7 @@ impl GhostWiring {
             subscriptions: self
                 .subscriptions
                 .iter()
-                .filter(|(subscription, _)| subscription_touches(**subscription, touches))
+                .filter(|(subscription, _)| subscription.touches(touches))
                 .map(|(subscription, ghost)| (*subscription, ghost.clone()))
                 .collect(),
         }
@@ -263,9 +263,7 @@ impl GhostWiring {
                 .collect(),
             subscriptions: self
                 .subscriptions
-                .extract_if(.., |subscription, _| {
-                    subscription_touches(*subscription, touches)
-                })
+                .extract_if(.., |subscription, _| subscription.touches(touches))
                 .collect(),
         }
     }
@@ -284,6 +282,6 @@ impl GhostWiring {
             && self
                 .subscriptions
                 .keys()
-                .all(|subscription| subscription_touches(*subscription, touches))
+                .all(|subscription| subscription.touches(touches))
     }
 }

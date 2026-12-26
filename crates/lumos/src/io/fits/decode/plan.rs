@@ -16,18 +16,10 @@ use crate::image::frame_desc::MAX_SIDE;
 use crate::image::metadata::sample_domain::ScaleOrigin;
 use crate::io::fits::CHUNK_BYTES;
 use crate::io::fits::error::{FitsAllocation, FitsLoadError, FitsRefusal};
-use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsDataMax, FitsFloatScale};
+use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsDataMax};
 use crate::io::fits::metadata;
 use crate::io::fits::metadata::domain_keywords::{DomainRecord, RecordedScale};
-
-/// Above this, a floating-point HDU's `DATAMAX` is read as declaring ADU samples rather than
-/// normalized ones. Siril's threshold, and well clear of both the `[0, 1]` convention and the
-/// slight overshoot an interpolated or stacked frame can carry past unity.
-const FLOAT_ADU_DATAMAX_MIN: f64 = 10.0;
-
-/// What such a frame is divided by: the 16-bit full scale, which is the depth essentially every
-/// camera that writes ADU into a float FITS digitizes at. Siril and PixInsight both use it.
-const FLOAT_ADU_DIVISOR: f64 = 65_535.0;
+use crate::io::sample_scale::{FloatHeader, FloatScale, MaximumRule, SampleScale};
 
 /// How a load reads one HDU's samples: what lumos recorded of them, what a three-plane image is, how a
 /// floating-point image is scaled, and what its `DATAMAX` states.
@@ -37,7 +29,7 @@ pub(super) struct HduRule<'a> {
     /// decides over `float_scale` and `data_max`.
     pub(super) record: Option<&'a DomainRecord>,
     pub(super) cube: FitsCubeInterpretation,
-    pub(super) float_scale: FitsFloatScale,
+    pub(super) float_scale: FloatScale,
     pub(super) data_max: FitsDataMax,
 }
 
@@ -74,8 +66,8 @@ impl<'a> FitsHduDesc<'a> {
     }
 
     /// How the image decodes under `rule`: its shape, scale, saturation level, the rows a chunk
-    /// reads and the memory each step holds, refused when a size overflows. A chunk spans every
-    /// plane, and a tiled image reads whole rows of tiles so each decodes once; `reader` gives what
+    /// reads and the memory each step holds, refused when a size overflows. A chunk is of one
+    /// plane, and a tiled image's of whole rows of tiles so each decodes once; `reader` gives what
     /// fits-well's reader holds reading the chunks.
     pub(super) fn plan(
         self,
@@ -94,9 +86,10 @@ impl<'a> FitsHduDesc<'a> {
             size_of::<f32>(),
             FitsAllocation::DecodedOutput,
         )?;
+        let planes_per_chunk = chunk_planes(self.image.shape, tiles);
         let row_samples = desc
             .width()
-            .checked_mul(desc.channel_count())
+            .checked_mul(planes_per_chunk)
             .ok_or_else(|| overflow(FitsAllocation::OutputRow))?;
         let row_f32_bytes = row_samples
             .checked_mul(size_of::<f32>())
@@ -120,7 +113,8 @@ impl<'a> FitsHduDesc<'a> {
         // A byte per pixel, which the decode builds beside the planes once it meets a null or a
         // saturation level to flag against. Only the samples say whether it does.
         let flag_plane_bytes = checked_bytes(desc.pixel_count(), 1, FitsAllocation::FlagPlane)?;
-        let regions: Vec<_> = chunk_regions(self.image.shape, rows_per_chunk).collect();
+        let regions: Vec<_> =
+            chunk_regions(self.image.shape, planes_per_chunk, rows_per_chunk).collect();
         let peak_bytes = reader(&regions)?
             .checked_add(decoded_bytes)
             .and_then(|bytes| bytes.checked_add(words_bytes))
@@ -138,6 +132,7 @@ impl<'a> FitsHduDesc<'a> {
             decoded_bytes,
             flag_plane_bytes,
             peak_bytes,
+            planes_per_chunk,
             rows_per_chunk,
         })
     }
@@ -156,7 +151,7 @@ impl<'a> FitsHduDesc<'a> {
         })
     }
 
-    /// The header's `DATAMAX`, for the scale of a float HDU read with [`FitsFloatScale::Auto`]
+    /// The header's `DATAMAX`, for the scale of a float HDU read with [`FloatScale::Auto`]
     /// that records no scale of its own. A card of the wrong type fails the load, as every keyword
     /// that decides how the samples are read does; a non-positive one is no maximum, as "not
     /// computed" is how a header writes it.
@@ -188,15 +183,11 @@ impl<'a> FitsHduDesc<'a> {
     /// would move a signed frame's zero, and a clamp would cut the sub-pedestal noise tail that
     /// calibration depends on (see [`crate::io::raw`]'s unclamped normalization).
     ///
-    /// A floating-point `BITPIX` declares no full scale, so the only evidence is `DATAMAX`: above
-    /// [`FLOAT_ADU_DATAMAX_MIN`] means ADU, divided by [`FLOAT_ADU_DIVISOR`] (Siril's threshold and
-    /// divisor). Anything else is taken as already normalized, PixInsight's default, which keeps a
-    /// Lumos-written master round-tripping.
-    ///
-    /// The divisor comes from the *header*, never the pixels, which departs from Siril: with
-    /// `DATAMAX` absent it scans the data, and a divisor read off each frame's own extrema differs
-    /// frame to frame, which `combine` rejects. The scan still refuses a frame taken as normalized
-    /// whose samples reach past Siril's threshold ([`SampleScale::check_maximum`]).
+    /// A floating-point `BITPIX` declares no full scale, so [`FloatScale::resolve`] decides, from
+    /// the caller's word or the header's `DATAMAX`, and never from the pixels, which departs from
+    /// Siril: with `DATAMAX` absent it scans the data, and a divisor read off each frame's own
+    /// extrema differs frame to frame, which `combine` rejects. The largest sample then has to be
+    /// one of that scale ([`SampleScale::settle`]).
     fn sample_scale(&self, rule: HduRule<'_>) -> Result<SampleScale, FitsLoadError> {
         // A lumos-written file stores its samples already normalized, with the scale they were
         // normalized by; that record beats every guess below.
@@ -210,59 +201,26 @@ impl<'a> FitsHduDesc<'a> {
                 scale: scale.scale,
                 origin: scale.origin,
                 pedestal: 0.0,
+                level_unit: 1.0,
                 maximum: MaximumRule::Any,
             });
         }
         let (stored, scaling) = (self.image.bitpix, &self.image.scaling);
-        // Samples in the source's units, a `PEDESTAL` among them.
-        let in_source_units = |full_scale: f64| -> Result<SampleScale, FitsLoadError> {
-            Ok(SampleScale {
-                divisor: full_scale,
-                scale: full_scale,
-                origin: ScaleOrigin::Declared,
-                pedestal: self.stated_pedestal()?,
-                maximum: MaximumRule::Any,
-            })
-        };
         let steps = match stored {
             FitsBitpix::U8 => f64::from(u8::MAX),
             FitsBitpix::I16 => f64::from(u16::MAX),
             FitsBitpix::I32 => f64::from(u32::MAX),
             FitsBitpix::I64 => u64::MAX as f64,
             FitsBitpix::F32 | FitsBitpix::F64 => {
-                // "Already normalized" says where the samples sit, not what a unit of them is worth
-                // in the source's own terms, so without a unit the scale stays a guess. A
-                // `PEDESTAL` is in 16-bit units even beside normalized samples.
-                let normalized = |unit: Option<f64>| -> Result<SampleScale, FitsLoadError> {
-                    Ok(SampleScale {
-                        divisor: 1.0,
-                        scale: unit.unwrap_or(1.0),
-                        origin: match unit {
-                            Some(_) => ScaleOrigin::Declared,
-                            None => ScaleOrigin::Assumed,
-                        },
-                        pedestal: self.stated_pedestal()? / unit.unwrap_or(FLOAT_ADU_DIVISOR),
-                        maximum: MaximumRule::Any,
-                    })
+                let data_max = match rule.float_scale {
+                    FloatScale::Auto => self.scale_data_max()?,
+                    FloatScale::Normalized { .. } | FloatScale::FullScale(_) => None,
                 };
-                return match rule.float_scale {
-                    FitsFloatScale::Normalized { unit } => {
-                        normalized(unit.map(declared_full_scale).transpose()?)
-                    }
-                    FitsFloatScale::FullScale(scale) => Ok(SampleScale {
-                        maximum: MaximumRule::SourceUnits,
-                        ..in_source_units(declared_full_scale(scale)?)?
-                    }),
-                    FitsFloatScale::Auto => match self.scale_data_max()? {
-                        Some(max) if max > FLOAT_ADU_DATAMAX_MIN => {
-                            in_source_units(FLOAT_ADU_DIVISOR)
-                        }
-                        _ => Ok(SampleScale {
-                            maximum: MaximumRule::Normalized,
-                            ..normalized(None)?
-                        }),
-                    },
+                let header = FloatHeader {
+                    data_max,
+                    pedestal: self.stated_pedestal()?,
                 };
+                return Ok(rule.float_scale.resolve(header)?);
             }
         };
         // File-derived metadata: a corrupt or hand-edited header can carry any BSCALE, and a zero
@@ -278,7 +236,10 @@ impl<'a> FitsHduDesc<'a> {
                 bitpix: stored,
             }));
         }
-        in_source_units(divisor)
+        Ok(SampleScale::in_source_units(
+            divisor,
+            self.stated_pedestal()?,
+        ))
     }
 }
 
@@ -298,6 +259,7 @@ pub(super) struct FitsDecodePlan {
     pub(super) decoded_bytes: u64,
     flag_plane_bytes: u64,
     pub(super) peak_bytes: u64,
+    pub(super) planes_per_chunk: usize,
     pub(super) rows_per_chunk: usize,
 }
 
@@ -326,96 +288,47 @@ fn chunk_rows(rows: usize, height: usize, tile_rows: Option<usize>) -> usize {
     rows.min(height)
 }
 
-/// The regions of an image of `shape` that a read views in turn: its chunks of `rows_per_chunk`
-/// rows, each across every plane. A section is plane-major, so each plane's samples are one run
-/// of it.
+/// The planes a chunk reads of an image of `shape`: those a tile of `tiles` spans, so it decodes
+/// once for them, and one of an image stored plain.
+pub(super) fn chunk_planes(shape: &[usize], tiles: Option<&[usize]>) -> usize {
+    let depth = tiles.map_or(1, plane_count);
+    depth.min(plane_count(shape))
+}
+
+/// The planes of an image of `shape`: its third axis, or one.
+pub(super) fn plane_count(shape: &[usize]) -> usize {
+    shape.get(2).copied().unwrap_or(1)
+}
+
+/// The regions of an image of `shape` that a read views in turn, in the order they are stored, so a
+/// read that sums a checksum reads no byte twice: `planes_per_chunk` planes at a time, and of those
+/// `rows_per_chunk` rows. A section is plane-major, so each plane's samples are one run of it.
 pub(super) fn chunk_regions(
     shape: &[usize],
+    planes_per_chunk: usize,
     rows_per_chunk: usize,
 ) -> impl Iterator<Item = ArrayVec<Range<usize>, 3>> + '_ {
     let height = shape[1];
-    (0..height).step_by(rows_per_chunk).map(move |start| {
-        let mut ranges: ArrayVec<Range<usize>, 3> =
-            [0..shape[0], start..(start + rows_per_chunk).min(height)]
+    let planes = plane_count(shape);
+    (0..planes)
+        .step_by(planes_per_chunk)
+        .flat_map(move |plane| {
+            (0..height).step_by(rows_per_chunk).map(move |start| {
+                [
+                    0..shape[0],
+                    start..(start + rows_per_chunk).min(height),
+                    plane..(plane + planes_per_chunk).min(planes),
+                ]
                 .into_iter()
-                .collect();
-        if let Some(&planes) = shape.get(2) {
-            ranges.push(0..planes);
-        }
-        ranges
-    })
+                .take(shape.len())
+                .collect()
+            })
+        })
 }
 
-/// How one HDU's stored samples reach the pipeline's `[0, 1]` domain, and what a decoded unit is
-/// worth.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SampleScale {
-    /// The decoder divides every physical sample by this.
-    pub(super) divisor: f64,
-    /// What one decoded unit is worth in the source's own units: the divisor, but for a file whose
-    /// samples were divided before.
-    pub(super) scale: f64,
-    pub(super) origin: ScaleOrigin,
-    /// What the decoder takes off every physical sample before it divides: the constant the file's
-    /// writer added. 0 for a lumos-written file.
-    pub(super) pedestal: f64,
-    pub(super) maximum: MaximumRule,
-}
-
-/// What a frame's largest sample has to be for its [`SampleScale`] to hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MaximumRule {
-    /// The scale rests on a statement that needs no check.
-    Any,
-    /// The samples were taken as already normalized because nothing declared otherwise: a maximum
-    /// past [`FLOAT_ADU_DATAMAX_MIN`] is ADU, and loading it as normalized would put the saturation
-    /// level at 0.95 ADU.
-    Normalized,
-    /// The samples were said to be in the source's units: a maximum within
-    /// [`FLOAT_ADU_DATAMAX_MIN`] of them is a normalized image's, and dividing it would leave a
-    /// master that subtracts nothing.
-    SourceUnits,
-}
-
-impl SampleScale {
-    /// Refuse a frame whose samples reach `maximum` after the division and so are not what this
-    /// scale says they are. A frame of no positive sample is no evidence.
-    pub(super) fn check_maximum(&self, maximum: f32) -> Result<(), FitsRefusal> {
-        let source = f64::from(maximum) * self.divisor;
-        match self.maximum {
-            MaximumRule::Normalized if source > FLOAT_ADU_DATAMAX_MIN => {
-                Err(FitsRefusal::UndeclaredFloatScale { maximum })
-            }
-            MaximumRule::SourceUnits
-                if self.divisor > FLOAT_ADU_DATAMAX_MIN
-                    && source > 0.0
-                    && source <= FLOAT_ADU_DATAMAX_MIN =>
-            {
-                Err(FitsRefusal::DividedTwice {
-                    maximum: source,
-                    scale: self.divisor,
-                })
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// `level`, in the file's sample units, as a decoded sample.
-    pub(super) fn decoded(&self, level: f64) -> f32 {
-        ((level - self.pedestal) / self.divisor) as f32
-    }
-}
-
-/// The caller's own figure for a full scale, checked rather than trusted: a non-positive one would
-/// invert or erase the samples.
-fn declared_full_scale(scale: f64) -> Result<f64, FitsLoadError> {
-    if scale.is_finite() && scale > 0.0 {
-        Ok(scale)
-    } else {
-        Err(FitsLoadError::from(FitsRefusal::DeclaredFullScale {
-            scale,
-        }))
-    }
+/// The planes a region of [`chunk_regions`] reads, the one of an image of two axes.
+pub(super) fn region_planes(ranges: &[Range<usize>]) -> Range<usize> {
+    ranges.get(2).cloned().unwrap_or(0..1)
 }
 
 pub(super) fn overflow(allocation: FitsAllocation) -> FitsLoadError {
@@ -466,14 +379,6 @@ pub(super) fn desc_from_shape(
             size: USize2::new(width, height),
         }));
     }
-    width
-        .checked_mul(height)
-        .and_then(|pixels| pixels.checked_mul(channels.count()))
-        .ok_or_else(|| {
-            FitsLoadError::from(FitsRefusal::SampleCountOverflow {
-                shape: shape.to_vec(),
-            })
-        })?;
     Ok(PlanarDesc::new((width, height), channels))
 }
 

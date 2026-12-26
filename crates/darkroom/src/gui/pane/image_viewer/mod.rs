@@ -38,9 +38,9 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
-use crate::gui::format;
 use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
+use crate::gui::format::shown_value::float_decimals;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::requests::Requests;
 use crate::gui::pane::image_viewer::camera::VIEWER_ZOOM;
@@ -151,7 +151,7 @@ impl<'a> ShownSource<'a> {
                 ExecStatus::Running { .. } => RUNNING_HINT,
                 ExecStatus::Executed(_) | ExecStatus::Cached => NO_IMAGE_YET_HINT,
                 ExecStatus::MissingInputs(_) => MISSING_INPUT_HINT,
-                ExecStatus::Skipped => STOPPED_BEFORE_HINT,
+                ExecStatus::Skipped(_) => STOPPED_BEFORE_HINT,
                 ExecStatus::Errored(_) => FAILED_HINT,
             })),
         }
@@ -499,6 +499,8 @@ impl ImageViewer {
                         && let Some(v) = self.effective_view(ui, shown.view.image(), Some(pane))
                     {
                         self.view = Some(camera::zoom_about_pane_center(v, 1.0, pane));
+                        // A held pan would put back the view it latched on.
+                        self.pan = None;
                     }
                 });
                 let appearance = Panel::vstack().id(controls.wid("pill_appearance"));
@@ -565,7 +567,7 @@ impl ImageViewer {
     }
 }
 
-/// The viewer's top-left readout: source node, native dimensions and pixel format, then whether the
+/// The viewer's top-left readout: source node, native size and pixel format, then whether the
 /// texture is capped below the source, whether the full texture is still on its way, and the zoom.
 ///
 /// Rendered on demand: `fmt!` puts the finished line into the record pass's text arena every frame.
@@ -586,14 +588,29 @@ struct Probe {
     sample: PixelSample,
 }
 
-/// `x 2471 y 1338 · 0.03127`: the position, then the samples as stored.
+/// `x 2471 y 1338 · 0.031`: the position, then each sample in stored order, an integer as it is and
+/// a float at [`float_decimals`], as an input's constant reads.
 impl Display for Probe {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "x {} y {} \u{b7} {}",
-            self.pos.x, self.pos.y, self.sample
-        )
+        write!(f, "x {} y {} \u{b7}", self.pos.x, self.pos.y)?;
+        match &self.sample {
+            PixelSample::U8(channels) => {
+                for value in channels.as_slice() {
+                    write!(f, " {value}")?;
+                }
+            }
+            PixelSample::U16(channels) => {
+                for value in channels.as_slice() {
+                    write!(f, " {value}")?;
+                }
+            }
+            PixelSample::F32(channels) => {
+                for &value in channels.as_slice() {
+                    write!(f, " {value:.0$}", float_decimals(f64::from(value)))?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -646,9 +663,9 @@ pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
 
 const NOTHING_ACTIVE_HINT: &str = "Press a preview to show its image here.";
 
-/// Display label for a viewer tab / pane header: the node's title through
-/// [`format::node_name`], borrowed from the document, its graph resolved against `library`. Each
-/// reader resolves its own, as one path walk per label is cheaper than a table keyed by every tab.
+/// Display label for a viewer tab / pane header: what the node is called ([`Document::node_name`]).
+/// Each reader resolves its own, as one path walk per label is cheaper than a table keyed by every
+/// tab.
 pub(crate) fn node_label<'a>(
     document: &'a Document,
     library: &'a Library,
@@ -658,12 +675,9 @@ pub(crate) fn node_label<'a>(
         .graphs
         .graph_at(program_id.path())
         .expect("a viewer tab's path is in the set");
-    let node = document
-        .graphs
-        .graph(graph)
-        .find(program_id.node_id())
-        .expect("a viewer tab's node is in its graph");
-    format::node_name(document.graphs.scope(library, graph).title(node))
+    document
+        .node_name(library, graph, program_id.node_id())
+        .expect("a viewer tab's node is in its graph")
 }
 
 /// An image's 1:1 logical footprint on the current display (one source pixel per physical pixel),

@@ -10,16 +10,6 @@
 //! `internals` enables test fixtures and shared benchmark policy.
 
 #![deny(unsafe_code)]
-// The one `thread_local!` is test-only: `WorkerPool` marks the worker whose body is top-level code.
-// An item-position macro's lint level is read at the crate root.
-#![cfg_attr(
-    feature = "internals",
-    expect(
-        clippy::disallowed_types,
-        reason = "`WorkerPool` marks its top-level worker in a thread-local: rayon runs the body, \
-                  with no owner to carry the mark"
-    )
-)]
 
 // Type-holding modules are private, surfaced by the `pub use`s below; free-function namespaces
 // stay `pub`.
@@ -58,10 +48,10 @@ pub use buffer2::Buffer2;
 pub use cancel_token::CancelToken;
 pub use error_chain::ErrorChain;
 pub use float_ext::FloatExt;
-pub use fs::file_identity::{FileId, FileIdentity};
+pub use fs::file_identity::{FileIdentity, epoch_offset_ns};
 pub use fs::file_lock::FileLock;
 pub use fs::folder_watch::{FolderWatch, FolderWatchError, WatchDepth};
-pub use fs::temp_dir::TempDir;
+pub use fs::temp_dir::{TempDir, temp_dir_tag};
 pub use glam;
 pub use id::Id;
 #[cfg(feature = "internals")]
@@ -80,8 +70,8 @@ pub use common_derive::JsonSchema;
 #[cfg(feature = "introspect-derive")]
 pub use common_derive::{Introspect, IntrospectEnum};
 pub use introspect::{
-    FieldDesc, FieldKind, FieldSpan, FieldValue, FloatKind, IntegerKind, IntegerValue, Introspect,
-    IntrospectEnum, IntrospectError, IntrospectFloat, IntrospectInteger,
+    FieldDesc, FieldKind, FieldSpan, FieldValue, Introspect, IntrospectEnum, IntrospectError,
+    IntrospectFloat,
 };
 pub use json_schema::JsonSchema;
 pub use mutex_ext::{CondvarExt, MutexExt};

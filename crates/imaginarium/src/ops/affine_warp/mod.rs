@@ -1,8 +1,6 @@
 mod cpu;
 #[cfg(feature = "wgpu")]
 mod gpu;
-#[cfg(feature = "wgpu")]
-mod pipeline;
 
 use common::LibmVec2;
 use glam::{Affine2, Mat2, Vec2};
@@ -118,9 +116,10 @@ impl AffineWarp {
 
     /// Applies the affine transform on the CPU, sampling `input` into `output`.
     ///
-    /// `output`'s descriptor sets the result dimensions (which may differ from
+    /// `output`'s descriptor sets the size of the result (which may differ from
     /// the input's); output pixels whose source maps outside the input are zero.
-    /// Every channel, alpha included, interpolates the same way.
+    /// Bilinear mixes the color of the pixels by their alphas, so what a clear one hides does not
+    /// show.
     ///
     /// # Panics
     /// Panics if input and output have different color formats, or if the

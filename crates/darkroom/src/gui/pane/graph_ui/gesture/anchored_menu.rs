@@ -1,9 +1,9 @@
 use glam::Vec2;
 use palantir::{Configure, Menu, SizeSpec, Ui};
 
-/// Shared open/close lifecycle and look for the canvas's anchored context popups (the node menu
-/// and the new-node palette). Owns only the surface-space anchor and the dismiss bookkeeping; each
-/// caller stores its own per-open extras (target node, drop position, …).
+/// Shared open/close lifecycle and look for the canvas's anchored context popups. Owns only the
+/// surface-space anchor and the dismiss bookkeeping; each caller stores its own per-open extras
+/// (target node, drop position, …).
 #[derive(Default, Debug)]
 pub(crate) struct AnchoredMenu {
     /// The surface-space point the menu was raised at; palantir's popup keeps its first-frame

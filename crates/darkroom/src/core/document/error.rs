@@ -10,7 +10,7 @@ use crate::core::document::wire_key::WireKey;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum GraphViewValidationError {
-    #[error("graph viewport must have finite pan and positive finite zoom")]
+    #[error("graph viewport must have a finite pan and a zoom the canvas takes")]
     InvalidViewport,
     #[error("view item {node_id:?} position must be finite")]
     NonFinitePos { node_id: NodeId },

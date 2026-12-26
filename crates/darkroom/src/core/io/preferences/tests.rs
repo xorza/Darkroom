@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::str;
 
 use common::internals::non_unicode_name;
@@ -194,13 +194,9 @@ fn a_path_that_is_not_unicode_keeps_no_other_field_from_the_file() {
     assert_eq!(Preferences::load_from(&file).unwrap(), kept);
 }
 
-/// Each field but the window's is a choice: a change to it reads as different, and a change to the
-/// window alone reads as the same.
-#[test]
-fn every_field_but_the_window_is_a_choice() {
-    let base = Preferences::default();
-    assert!(base.same_choices(&base.clone()));
-    let edits: [fn(&mut Preferences); 12] = [
+/// A change to each choice, a field or a part of one.
+fn edits() -> [fn(&mut Preferences); 14] {
+    [
         |p| p.document_path = Some(PathBuf::from("a.darkroom")),
         |p| p.load_last_document = !p.load_last_document,
         |p| p.confirm_unsaved_changes = !p.confirm_unsaved_changes,
@@ -213,16 +209,31 @@ fn every_field_but_the_window_is_a_choice() {
         },
         |p| p.color_scheme = Preference::System,
         |p| p.viewer.bg = ViewerBg::Black,
+        |p| p.viewer.mag_filter = ImageFilter::Linear,
         |p| p.ml_models.denoise = Some(PathBuf::from("b.onnx")),
+        |p| p.ml_models.star_removal = Some(PathBuf::from("s.onnx")),
         |p| p.recent.note(Path::new("c.darkroom")),
         |p| p.run_mode = RunMode::Manual,
         |p| p.memory_headroom = MemoryHeadroom::Gib(3),
         |p| p.library_folder = Some(PathBuf::from("lib")),
-    ];
-    for (idx, edit) in edits.into_iter().enumerate() {
+    ]
+}
+
+/// Each field but the window's is a choice: a change to it reads as different, and a merge takes it
+/// from the side that made it, this session or the file. A change to the window alone reads as the
+/// same.
+#[test]
+fn every_field_but_the_window_is_a_choice() {
+    let base = Preferences::default();
+    assert!(base.same_choices(&base.clone()));
+    for (idx, edit) in edits().into_iter().enumerate() {
         let mut edited = base.clone();
         edit(&mut edited);
         assert!(!edited.same_choices(&base), "edit {idx}");
+        let session = Preferences::merged(&base, &base, &edited);
+        assert_eq!(session, edited, "edit {idx} of the session");
+        let file = Preferences::merged(&edited, &base, &base);
+        assert_eq!(file, edited, "edit {idx} of the file");
     }
     let mut resized = base.clone();
     resized.window = Some(WindowState {
@@ -275,6 +286,26 @@ fn only_a_missing_file_reads_as_the_defaults() {
         Preferences::load_from(&path).unwrap(),
         Preferences {
             confirm_unsaved_changes: false,
+            ..Preferences::default()
+        }
+    );
+
+    // A relative path a person wrote is the file's folder's; an empty one stays unset.
+    let hand_written = br#"(
+        document_path: Some("a.darkroom"),
+        library_folder: Some("lib"),
+        ml_models: (denoise: Some("d.onnx"), star_removal: Some("")),
+    )"#;
+    fs::write(&path, hand_written).unwrap();
+    assert_eq!(
+        Preferences::load_from(&path).unwrap(),
+        Preferences {
+            document_path: Some(dir.join("a.darkroom")),
+            library_folder: Some(dir.join("lib")),
+            ml_models: MlModelPaths {
+                denoise: Some(dir.join("d.onnx")),
+                star_removal: Some(PathBuf::new()),
+            },
             ..Preferences::default()
         }
     );
@@ -417,6 +448,8 @@ fn two_sessions_merge_what_each_changed() {
     let dir = TempDir::new("darkroom-preferences-merge");
     let file = dir.join("darkroom.preferences.ron");
     let store = PreferencesStore::File(file.clone());
+    // On Windows a path with no drive is a relative one, which a load joins to the file's folder.
+    let rooted = |path: &str| path::absolute(path).unwrap();
     let window = |w| {
         Some(WindowState {
             size: Size::new(w, 480.0),
@@ -439,14 +472,14 @@ fn two_sessions_merge_what_each_changed() {
 
     let b = Preferences {
         recent: recent(&["b", "old", "both"]),
-        library_folder: Some(PathBuf::from("/library")),
+        library_folder: Some(rooted("/library")),
         run_mode: RunMode::Manual,
         viewer: ViewerPreferences {
             bg: ViewerBg::Black,
             ..base.viewer
         },
         ml_models: MlModelPaths {
-            denoise: Some(PathBuf::from("/b.onnx")),
+            denoise: Some(rooted("/b.onnx")),
             star_removal: None,
         },
         window: window(640.0),
@@ -463,23 +496,23 @@ fn two_sessions_merge_what_each_changed() {
         },
         ml_models: MlModelPaths {
             denoise: None,
-            star_removal: Some(PathBuf::from("/a.onnx")),
+            star_removal: Some(rooted("/a.onnx")),
         },
         window: window(800.0),
         ..base.clone()
     };
     store.save(&base, &a).unwrap();
     let merged = Preferences {
-        recent: recent(&["a", "both", "b"]),
-        library_folder: Some(PathBuf::from("/library")),
+        recent: recent(&["a", "b", "both"]),
+        library_folder: Some(rooted("/library")),
         color_scheme: Preference::System,
         viewer: ViewerPreferences {
             bg: ViewerBg::Black,
             mag_filter: ImageFilter::Linear,
         },
         ml_models: MlModelPaths {
-            denoise: Some(PathBuf::from("/b.onnx")),
-            star_removal: Some(PathBuf::from("/a.onnx")),
+            denoise: Some(rooted("/b.onnx")),
+            star_removal: Some(rooted("/a.onnx")),
         },
         window: window(800.0),
         run_mode: RunMode::Manual,
@@ -490,11 +523,11 @@ fn two_sessions_merge_what_each_changed() {
     // Both set the library's folder: the later save stands.
     for folder in ["/one", "/two"] {
         let session = Preferences {
-            library_folder: Some(PathBuf::from(folder)),
+            library_folder: Some(rooted(folder)),
             ..base.clone()
         };
         store.save(&base, &session).unwrap();
-        let folder = Some(PathBuf::from(folder));
+        let folder = Some(rooted(folder));
         assert_eq!(
             Preferences::load_from(&file).unwrap().library_folder,
             folder
@@ -527,7 +560,7 @@ fn a_save_leaves_a_file_it_cannot_merge_with() {
     assert_eq!(store.save(&base, &base).unwrap(), Saved::File);
     assert_eq!(fs::read(&file).unwrap(), trimmed, "nothing to add");
 
-    let held = FileLock::lock(lock_name(&file)).unwrap();
+    let held = FileLock::try_lock(lock_name(&file)).unwrap().unwrap();
     assert!(matches!(
         store.save(&base, &session),
         Err(PreferencesSaveError::Locked { path }) if path == file

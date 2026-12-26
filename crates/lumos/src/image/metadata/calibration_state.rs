@@ -27,10 +27,6 @@ impl CalibrationState {
         bias: true,
         ..Self::NONE
     };
-    pub const THERMAL: Self = Self {
-        thermal: true,
-        ..Self::NONE
-    };
     /// Both additive parts: what a dark frame records.
     pub const ADDITIVE: Self = Self {
         bias: true,
@@ -71,6 +67,18 @@ impl CalibrationState {
 
     pub const fn overlaps(self, other: Self) -> bool {
         (self.bias && other.bias) || (self.thermal && other.thermal) || (self.flat && other.flat)
+    }
+}
+
+#[cfg(test)]
+mod test_internals {
+    use crate::image::metadata::calibration_state::CalibrationState;
+
+    impl CalibrationState {
+        pub(crate) const THERMAL: Self = Self {
+            thermal: true,
+            ..Self::NONE
+        };
     }
 }
 

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 
 use common::{TempFile, fs};
@@ -92,16 +94,16 @@ fn deterministic_and_per_function_distinct() {
     assert_eq!(
         first.at(b),
         Stamp::Keyed(Digest([
-            199, 181, 136, 27, 153, 0, 94, 160, 90, 79, 110, 219, 79, 174, 239, 37, 105, 75, 230,
-            79, 22, 218, 63, 111, 74, 193, 193, 147, 18, 198, 78, 27
+            226, 44, 81, 201, 200, 213, 145, 51, 128, 63, 252, 210, 175, 133, 37, 131, 120, 235,
+            86, 113, 34, 32, 111, 71, 161, 141, 107, 132, 186, 176, 142, 60
         ])),
         "bound-input node digest"
     );
     assert_eq!(
         first.at(c),
         Stamp::Keyed(Digest([
-            115, 182, 31, 95, 140, 82, 40, 177, 143, 130, 35, 129, 8, 133, 7, 177, 23, 236, 45, 39,
-            13, 191, 130, 152, 100, 159, 157, 131, 169, 215, 164, 77
+            8, 211, 16, 174, 249, 245, 207, 247, 45, 197, 28, 63, 54, 239, 81, 169, 110, 220, 68,
+            68, 54, 253, 46, 214, 107, 48, 198, 23, 103, 43, 233, 44
         ])),
         "const-input node digest"
     );
@@ -318,8 +320,8 @@ fn fs_path_folds_file_identity_and_path() {
     assert_eq!(
         d_here,
         Stamp::Keyed(Digest([
-            207, 170, 114, 252, 151, 32, 243, 189, 123, 43, 130, 124, 181, 136, 128, 36, 132, 128,
-            148, 118, 246, 63, 207, 22, 8, 237, 140, 117, 19, 205, 135, 31
+            95, 31, 21, 67, 252, 106, 144, 231, 207, 124, 147, 192, 0, 190, 167, 80, 74, 140, 150,
+            214, 208, 9, 43, 88, 24, 83, 113, 5, 227, 29, 238, 183
         ])),
         "the single-path digest encoding must remain stable"
     );
@@ -674,6 +676,25 @@ fn digest_hasher_encodes_deterministically_and_without_collisions() {
         })
     };
     assert_eq!(u64_1, bytes(&[&1u64.to_le_bytes()]), "u64 is 8 LE bytes");
+
+    // A constant folds its kind's tag, then its value, a list its count first.
+    let one = 1u64.to_le_bytes();
+    let a = || "a".to_owned();
+    let constants: [(ConstValue, &[&[u8]]); 7] = [
+        (ConstValue::Float(0.5), &[&[1], &0.5f64.to_le_bytes()]),
+        (ConstValue::Int(-2), &[&[2], &(-2i64).to_le_bytes()]),
+        (ConstValue::Bool(true), &[&[3, 1]]),
+        (ConstValue::String(a()), &[&[4], &one, b"a"]),
+        (ConstValue::FsPath(a()), &[&[5], &one, b"a"]),
+        (ConstValue::FsPaths(vec![a()]), &[&[6], &one, &one, b"a"]),
+        (ConstValue::Enum(a()), &[&[7], &one, b"a"]),
+    ];
+    let mut digests = BTreeSet::new();
+    for (value, encoding) in constants {
+        let digest = hash_with(&|h| h.write_static(&value));
+        assert_eq!(digest, bytes(encoding), "{value:?}");
+        assert!(digests.insert(digest.0), "{value:?} is its own");
+    }
     assert_eq!(
         hash_with(&|h| {
             h.write_pod(0x0102_0304u32);

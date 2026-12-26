@@ -20,7 +20,6 @@ use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 
@@ -96,12 +95,7 @@ impl GroupDrag {
     ) {
         let GrabStart { grab, joined } = start;
         let graph = graph_ctx.graph();
-        // The press and its travel are the last record's, whose camera is the stored one.
-        let recorded = graph_ctx.view().viewport.landed(ui.display());
-        let (Some(pointer), Some(travel)) = (
-            canvas::world_pointer(ui, graph, recorded),
-            ui.response_for(grab.handle).left.drag.delta(),
-        ) else {
+        let Some(pressed_at) = canvas::world_press(ui, graph_ctx, grab.handle) else {
             return;
         };
         let gesture = out.open_gesture();
@@ -109,7 +103,7 @@ impl GroupDrag {
         let anchor = Anchor {
             grab,
             gesture,
-            pressed_at: pointer - travel,
+            pressed_at,
         };
         if let Some(offset) = anchor.offset(ui, graph_ctx) {
             out.extend_graph_in(gesture, graph, [anchor.frame(offset)]);
@@ -185,20 +179,18 @@ impl Anchor {
     }
 }
 
-/// The group drag of `node`, pressed on its `handle`: with the selection when the node is in it,
-/// else alone, selected, with the ties inside it.
-pub(crate) fn node_grab(node: NodeCtx<'_>, handle: WidgetId) -> GrabStart {
-    let graph_ctx = node.graph_ctx;
-    let item = ItemId::Node(node.node_id);
+/// The group drag of the node or the tie `start` places, pressed on its `handle`: with the
+/// selection when the item is in it, else alone, selected, with the ties inside a node.
+pub(crate) fn grab(graph_ctx: GraphCtx<'_>, start: DragStart, handle: WidgetId) -> GrabStart {
+    let item = start.item;
     let (members, joined) = if graph_ctx.is_selected(item) {
         (selected_group(graph_ctx), Vec::new())
     } else {
-        let alone = vec![DragStart {
-            item,
-            pos: node.pos,
-        }];
         let selects = GraphIntent::click(ClickMode::Replace, graph_ctx.selected(), item);
-        (with_inner_ties(graph_ctx.view(), alone), selects.collect())
+        (
+            with_inner_ties(graph_ctx.view(), vec![start]),
+            selects.collect(),
+        )
     };
     GrabStart {
         grab: Grab {
@@ -213,7 +205,7 @@ pub(crate) fn node_grab(node: NodeCtx<'_>, handle: WidgetId) -> GrabStart {
 
 /// The selection's members at their current positions, with the ties inside its nodes:
 /// [`GroupDrag::latch`]'s `members` for a drag that grabbed an already-selected member.
-pub(crate) fn selected_group(graph_ctx: GraphCtx<'_>) -> Rc<[DragStart]> {
+fn selected_group(graph_ctx: GraphCtx<'_>) -> Rc<[DragStart]> {
     let view = graph_ctx.view();
     let nodes = graph_ctx
         .nodes()

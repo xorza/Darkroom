@@ -39,20 +39,14 @@ impl Manifest {
         &self.types
     }
 
-    pub(crate) fn with_types(self, types: TypeNames) -> Self {
+    /// This manifest with `types` in place of the names it holds.
+    #[must_use]
+    pub fn with_types(self, types: TypeNames) -> Self {
         Self { types, ..self }
     }
 
     pub fn func(&self, id: FuncId) -> Option<&SavedDecl> {
         self.funcs.get(&id)
-    }
-
-    pub const fn len(&self) -> usize {
-        self.funcs.len()
-    }
-
-    pub const fn is_empty(&self) -> bool {
-        self.funcs.is_empty()
     }
 
     /// Iterates in func-id order.

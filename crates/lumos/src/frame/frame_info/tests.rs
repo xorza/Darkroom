@@ -6,7 +6,7 @@ use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::bayer::rcd;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic::Mosaic;
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 
 /// A 10 × 8 frame decodes to 320 B of samples and 80 of flags, 400 B kept, 500 at the peak with
@@ -30,7 +30,7 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
     let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     assert_eq!(
         info(rggb).decoded(),
-        Footprint {
+        MemoryFootprint {
             kept: 400,
             peak: 500,
         }
@@ -39,7 +39,7 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
     let demosaic_peak = 4 * 320 + rcd::test_internals::workspace_bytes(4) + 80;
     assert_eq!(
         info(rggb).demosaiced(info(rggb).decoded(), MarkesteijnPasses::One, 4),
-        Footprint {
+        MemoryFootprint {
             kept: 960 + 80,
             peak: demosaic_peak.max(400 + noise.max(640)).max(500),
         }
@@ -49,7 +49,7 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
     // 10-column strip down the 8 rows on each of the 4 workers, 4 × 2 × 80 = 640 B, the larger.
     assert_eq!(
         info(rggb)
-            .demosaiced(Footprint::kept(2_000_000), MarkesteijnPasses::One, 4)
+            .demosaiced(MemoryFootprint::kept(2_000_000), MarkesteijnPasses::One, 4)
             .peak,
         2_000_000 + 640
     );
@@ -57,7 +57,7 @@ fn the_way_to_a_demosaic_holds_the_decode_the_noise_then_the_planes() {
     let mono = info(CfaType::Mono);
     assert_eq!(
         mono.demosaiced(mono.decoded(), MarkesteijnPasses::One, 4),
-        Footprint {
+        MemoryFootprint {
             kept: 400,
             peak: 500,
         }
@@ -95,7 +95,7 @@ fn the_statistics_and_the_decoders_bytes_set_the_way_s_peak() {
         for workers in [1, 8] {
             assert_eq!(
                 info(cfa_type, decoder).footprint(workers),
-                Footprint { kept: 50_000, peak },
+                MemoryFootprint { kept: 50_000, peak },
                 "{cfa_type:?}, {decoder:?}, {workers} workers"
             );
         }

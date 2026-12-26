@@ -109,12 +109,15 @@ pub use frame::capture_condition::CaptureCondition;
 pub use frame::error::{ConditionMismatch, SettingMismatch};
 pub use frame::frame_plane::FramePlane;
 
+pub use io::allocation::Unallocatable;
 pub use io::decode_config::DecodeConfig;
-pub use io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal, WriteError};
+pub use io::error::{
+    ImageError, LoadError, RasterLoadError, ScaleRefusal, ScientificRefusal, WriteError,
+};
 pub use io::fits::error::{FitsAllocation, FitsLoadError, FitsRefusal};
 pub use io::fits::fits_load_config::{
-    FitsChecksumPolicy, FitsCubeInterpretation, FitsDataMax, FitsFloatScale, FitsHduSelector,
-    FitsLoadConfig, UndeclaredCfa,
+    FitsChecksumPolicy, FitsCubeInterpretation, FitsDataMax, FitsHduSelector, FitsLoadConfig,
+    UndeclaredCfa,
 };
 pub use io::fits::lumos_extension::LumosExtension;
 pub use io::input_format::{CFA_EXTENSIONS, PREVIEW_IMAGE_EXTENSIONS, RAW_EXTENSIONS};
@@ -122,6 +125,7 @@ pub use io::load_ctx::LoadCtx;
 pub use io::null_policy::{NullPolicy, NullSamples};
 pub use io::raw::error::{BlackLevelError, RawError, RawScanError};
 pub use io::raw::raw_files::raw_files;
+pub use io::sample_scale::FloatScale;
 
 pub use frame_store::error::FrameStoreError;
 
@@ -170,7 +174,7 @@ pub use image_ops::ml::backend::OnnxModel;
 pub use image_ops::ml::ml_denoise::MlDenoise;
 #[cfg(feature = "ml")]
 pub use image_ops::ml::remove_stars::{RemoveStars, StarRemovalResult};
-pub use image_ops::stretch::{AutoStretch, ColorMode, Stretch, StretchMethod};
+pub use image_ops::stretch::{AutoStretch, ChannelCurves, ColorMode, Stretch, StretchMethod};
 
 pub use registration::distortion::sip::sip_order::SipOrder;
 pub use registration::distortion::sip::{SipConfig, SipPolynomial};
@@ -227,6 +231,7 @@ pub use calibration::error::{
 pub use calibration::master_build::MastersConfig;
 pub use calibration::master_cache::{MasterCache, MasterKey, MasterSlot};
 pub use calibration::master_role::MasterRole;
+pub use calibration::subtraction::SubtractionTarget;
 
 pub use drizzle::blot_rejection::{BlotBand, BlotRejection};
 pub use drizzle::drizzle_config::DrizzleConfig;

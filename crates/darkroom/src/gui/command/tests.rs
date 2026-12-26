@@ -2,7 +2,7 @@ use glam::Vec2;
 use palantir::DockOperation;
 use scenarium::{
     Binding, Boundary, Compound, CompoundId, ConstValue, GhostBinding, GraphId, InputPort,
-    InputState, Interface, Node, NodeId, PortId,
+    InputState, Interface, Node, NodeId, PortId, RunKind, WorkerActivity,
 };
 
 use crate::core::document::compound_side::ReadOnly;
@@ -11,10 +11,10 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::io::document::file_job::{JobKind, JobStatus};
+use crate::core::io::document::file_jobs::{JobKind, JobStatus};
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::pane_kind::PaneKind;
-use crate::gui::command::{Availability, Command, Scope};
+use crate::gui::command::{Availability, Command, CommandScope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -97,7 +97,8 @@ fn no_two_commands_share_a_chord() {
         assert!(!seen.contains(&label), "{command:?} repeats {label}");
         seen.push(label);
     }
-    // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run and
+    // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run and Add
+    // Node 4, and Backspace.
     assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 4 + 1);
 }
 
@@ -145,8 +146,8 @@ fn availability_during(
 /// in front of it, Delete removes nothing, and a chord of the window's scope still fires.
 #[test]
 fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
-    assert_eq!(Command::Delete.spec().scope, Scope::Graph);
-    assert_eq!(Command::SaveDocument.spec().scope, Scope::Window);
+    assert_eq!(Command::Delete.spec().scope, CommandScope::Graph);
+    assert_eq!(Command::SaveDocument.spec().scope, CommandScope::Window);
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let before = nodes(&h);
     select(&mut h, before[0]);
@@ -198,7 +199,7 @@ fn select_all_cut_and_paste() {
     assert_eq!(nodes(&h), [before[0], before[2]], "the cut node went");
 
     h.ui.key(Command::Paste.chord_keys());
-    h.frame();
+    h.frame_answered();
     let after = nodes(&h);
     assert_eq!(after.len(), 3, "the clip came back");
     assert!(!after.contains(&before[1]), "under an id of its own");
@@ -394,5 +395,30 @@ fn a_boundary_node_alone_is_not_offered_to_copy() {
         }
         let expected = Availability::when(inputs_count == 2);
         assert_eq!(availability(&mut h, Command::Delete), expected);
+    }
+}
+
+/// Run is there beside a run nobody asked for, which it takes the place of; Cancel Run for any run,
+/// and the event loop reads as on by the worker's word.
+#[test]
+fn run_and_its_cancel_follow_who_asked() {
+    use Availability::{Available, On, Unavailable};
+
+    let mut h = SessionHarness::new(DocumentFixture::probes(1));
+    let commands = [Command::Run, Command::CancelRun, Command::ToggleEvents];
+    for (run, event_loop, expected) in [
+        (None, false, [Available, Unavailable, Available]),
+        (None, true, [Available, Unavailable, On]),
+        (Some(RunKind::Unasked), true, [Available, Available, On]),
+        (
+            Some(RunKind::Asked),
+            false,
+            [Unavailable, Available, Available],
+        ),
+    ] {
+        let activity = WorkerActivity { run, event_loop };
+        h.run_state.set_activity(activity);
+        let shown = commands.map(|command| availability(&mut h, command));
+        assert_eq!(shown, expected, "{activity:?}");
     }
 }

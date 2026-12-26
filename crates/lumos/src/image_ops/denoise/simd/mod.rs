@@ -86,8 +86,8 @@ impl Kernel for ShrinkRow<'_> {
         for x in (0..width).step_by(F32_LANES) {
             let len = F32_LANES.min(width - x);
             let mut sum = zero;
-            for column in 0..WINDOW {
-                sum = sum + isa.load_f32_partial(&energy[x + column..x + column + len]);
+            for col in 0..WINDOW {
+                sum = sum + isa.load_f32_partial(&energy[x + col..x + col + len]);
             }
             let signal = (sum * share - variance).max(zero).sqrt();
             let at = isa.load_f32_partial(&smooth[REACH][x..x + len]);

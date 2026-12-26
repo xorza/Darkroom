@@ -10,6 +10,7 @@
 
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;
+mod gather;
 pub(crate) mod i32x8;
 pub(crate) mod mask8;
 pub(crate) mod u16x16;
@@ -27,9 +28,8 @@ use crate::f32x8::{F32_LANES, F32x8};
 use crate::f64x4::F64_LANES;
 use crate::full_scale::FullScale;
 use crate::halves::Halves;
-use crate::i32x8::{I32_LANES, I32x8};
-use crate::isa::{Isa, interleave_lanes, lookup_last, pair_lanes, u32_le_lanes};
-use crate::mask8::Mask8;
+use crate::i32x8::I32_LANES;
+use crate::isa::{Isa, interleave_lanes};
 use crate::u8x32::U8_LANES;
 use crate::u16x16::U16_LANES;
 
@@ -269,7 +269,8 @@ impl Isa for Avx2Fma {
     /// `maxps` returns its second operand where either is NaN, so a NaN goes to 0; `cvtps2dq`
     /// rounds under the default round-to-nearest-even mode.
     #[inline(always)]
-    fn round_clamped_f32_to_i32(self, values: Avx2F32, high: Avx2F32) -> Avx2I32 {
+    fn round_clamped_f32_to_i32(self, values: Avx2F32, scale: FullScale) -> Avx2I32 {
+        let high = self.splat_f32(scale.divisor());
         unsafe {
             let clamped = _mm256_min_ps(_mm256_max_ps(values.0, _mm256_setzero_ps()), high.0);
             Avx2I32(_mm256_cvtps_epi32(clamped))
@@ -291,29 +292,11 @@ impl Isa for Avx2Fma {
         Avx2I32(unsafe { _mm256_set1_epi32(value) })
     }
 
-    /// A masked gather reads nothing in a lane its mask clears, so it reads the lanes whose four
-    /// bytes lie in `bytes`. A lane whose four bytes run past the end, rare, sends the vector lane
-    /// by lane.
     #[inline(always)]
     fn gather_u32_le(self, bytes: &[u8], offset: Avx2I32, valid: Avx2Mask) -> Avx2I32 {
-        let reads = Reads::new(bytes.len(), 4, offset, valid);
-        if reads.partial {
-            return self.load_i32(
-                &u32_le_lanes(bytes, offset.to_array(), valid.to_bitmask()).map(u32::cast_signed),
-            );
-        }
-        Avx2I32(unsafe {
-            _mm256_mask_i32gather_epi32::<1>(
-                _mm256_setzero_si256(),
-                bytes.as_ptr().cast(),
-                offset.0,
-                reads.whole,
-            )
-        })
+        gather::u32_le(self, bytes, offset, valid)
     }
 
-    /// Eight 256-bit loads, a lane's eight samples each from its start or, in a lane not read,
-    /// from the table's first, then two in-lane 4 × 4 transposes of their halves.
     #[inline(always)]
     fn gather_pair_f32<const SPLIT: usize>(
         self,
@@ -322,30 +305,9 @@ impl Isa for Avx2Fma {
         first: Avx2Mask,
         second: Avx2Mask,
     ) -> [Avx2F32; 8] {
-        let reads = Reads::new(table.len(), 8, start, first.or(second));
-        if reads.partial {
-            let bits = [first.to_bitmask(), second.to_bitmask()];
-            return pair_lanes::<f32, SPLIT>(table, start.to_array(), bits)
-                .map(|lanes| self.load_f32(&lanes));
-        }
-        let starts = reads.starts(start);
-        let at = table.as_ptr();
-        let lanes = unsafe {
-            [
-                _mm256_loadu_ps(at.add(starts[0])),
-                _mm256_loadu_ps(at.add(starts[1])),
-                _mm256_loadu_ps(at.add(starts[2])),
-                _mm256_loadu_ps(at.add(starts[3])),
-                _mm256_loadu_ps(at.add(starts[4])),
-                _mm256_loadu_ps(at.add(starts[5])),
-                _mm256_loadu_ps(at.add(starts[6])),
-                _mm256_loadu_ps(at.add(starts[7])),
-            ]
-        };
-        pair_transposed::<SPLIT>(lanes, reads.whole, first, second).map(Avx2F32)
+        gather::pair_f32::<SPLIT>(self, table, start, first, second)
     }
 
-    /// [`Self::gather_pair_f32`]'s loads and transposes, each lane's eight words widened first.
     #[inline(always)]
     fn gather_pair_u16<const SPLIT: usize>(
         self,
@@ -354,26 +316,7 @@ impl Isa for Avx2Fma {
         first: Avx2Mask,
         second: Avx2Mask,
     ) -> [Avx2I32; 8] {
-        let reads = Reads::new(table.len(), 8, start, first.or(second));
-        if reads.partial {
-            let bits = [first.to_bitmask(), second.to_bitmask()];
-            return pair_lanes::<u16, SPLIT>(table, start.to_array(), bits)
-                .map(|lanes| self.load_i32(&lanes.map(i32::from)));
-        }
-        let starts = reads.starts(start);
-        let at = table.as_ptr();
-        let lanes = [
-            widened_at(at, starts[0]),
-            widened_at(at, starts[1]),
-            widened_at(at, starts[2]),
-            widened_at(at, starts[3]),
-            widened_at(at, starts[4]),
-            widened_at(at, starts[5]),
-            widened_at(at, starts[6]),
-            widened_at(at, starts[7]),
-        ];
-        pair_transposed::<SPLIT>(lanes, reads.whole, first, second)
-            .map(|samples| Avx2I32(unsafe { _mm256_castps_si256(samples) }))
+        gather::pair_u16::<SPLIT>(self, table, start, first, second)
     }
 
     /// Four channels transpose back into pixels by `transpose4` and leave as four 256-bit
@@ -391,12 +334,20 @@ impl Isa for Avx2Fma {
         }
         let c = channels.as_slice();
         let rows = transpose4([c[0].0, c[1].0, c[2].0, c[3].0]);
-        let at = samples.as_mut_ptr();
+        let (out, []) = samples.as_chunks_mut::<F32_LANES>() else {
+            unreachable!("thirty-two samples are four stores of eight")
+        };
         unsafe {
-            _mm256_storeu_ps(at, _mm256_permute2f128_ps::<0x20>(rows[0], rows[1]));
-            _mm256_storeu_ps(at.add(8), _mm256_permute2f128_ps::<0x20>(rows[2], rows[3]));
-            _mm256_storeu_ps(at.add(16), _mm256_permute2f128_ps::<0x31>(rows[0], rows[1]));
-            _mm256_storeu_ps(at.add(24), _mm256_permute2f128_ps::<0x31>(rows[2], rows[3]));
+            let stores = [
+                _mm256_permute2f128_ps::<0x20>(rows[0], rows[1]),
+                _mm256_permute2f128_ps::<0x20>(rows[2], rows[3]),
+                _mm256_permute2f128_ps::<0x31>(rows[0], rows[1]),
+                _mm256_permute2f128_ps::<0x31>(rows[2], rows[3]),
+            ];
+            _mm256_storeu_ps(out[0].as_mut_ptr(), stores[0]);
+            _mm256_storeu_ps(out[1].as_mut_ptr(), stores[1]);
+            _mm256_storeu_ps(out[2].as_mut_ptr(), stores[2]);
+            _mm256_storeu_ps(out[3].as_mut_ptr(), stores[3]);
         }
     }
 
@@ -405,18 +356,11 @@ impl Isa for Avx2Fma {
         Avx2I32(unsafe { _mm256_cvtepu8_epi32(_mm_loadl_epi64(bytes.as_ptr().cast())) })
     }
 
-    /// `maxpd` returns its second operand where either is NaN, so a NaN goes to 0; `cvtpd2dq`
-    /// rounds under the default round-to-nearest-even mode.
-    #[inline(always)]
-    fn round_clamped_f64_to_i32(self, f64s: Halves<Avx2F64>, high: Avx2F64) -> Avx2I32 {
-        let [low, upper] = [f64s.low, f64s.high].map(|f64s| round4(f64s, high));
-        Avx2I32(unsafe { _mm256_set_m128i(upper, low) })
-    }
-
     /// Each quad rounded into a 128-bit half and the halves packed there: one lane crossing for the
-    /// sixteen words, where packing the 256-bit [`Self::round_clamped_f64_to_i32`]s takes three.
+    /// sixteen words, where packing eight rounded lanes a register takes three.
     #[inline(always)]
-    fn round_clamped_f64_to_u16(self, f64s: [Halves<Avx2F64>; 2], high: Avx2F64) -> Avx2U16 {
+    fn round_clamped_f64_to_u16(self, f64s: [Halves<Avx2F64>; 2]) -> Avx2U16 {
+        let high = self.splat_f64(FullScale::U16.divisor().into());
         let [low, upper] = f64s.map(|f64s| unsafe {
             _mm_packus_epi32(round4(f64s.low, high), round4(f64s.high, high))
         });
@@ -424,9 +368,10 @@ impl Isa for Avx2Fma {
     }
 
     /// As [`Self::round_clamped_f64_to_u16`], two packs deeper: one lane crossing for the
-    /// thirty-two bytes, where packing the 256-bit [`Self::round_clamped_f64_to_i32`]s takes five.
+    /// thirty-two bytes, where packing eight rounded lanes a register takes five.
     #[inline(always)]
-    fn round_clamped_f64_to_u8(self, f64s: [Halves<Avx2F64>; 4], high: Avx2F64) -> Avx2U8 {
+    fn round_clamped_f64_to_u8(self, f64s: [Halves<Avx2F64>; 4]) -> Avx2U8 {
+        let high = self.splat_f64(FullScale::U8.divisor().into());
         let words = f64s.map(|f64s| unsafe {
             _mm_packs_epi32(round4(f64s.low, high), round4(f64s.high, high))
         });
@@ -454,108 +399,7 @@ impl Isa for Avx2Fma {
 
     #[inline(always)]
     fn lookup_f32(self, table: &[f32], idx: Avx2F32) -> Avx2F32 {
-        let clamped = idx
-            .min(self.splat_f32(lookup_last(table)))
-            .max(self.splat_f32(0.0));
-        Avx2F32(unsafe { _mm256_i32gather_ps::<4>(table.as_ptr(), _mm256_cvttps_epi32(clamped.0)) })
-    }
-}
-
-/// The lanes a gather of `width` elements a lane from a table of `len` reads in one instruction
-/// each: `whole`, those `valid` sets whose elements all lie in the table; `partial`, whether a
-/// lane `valid` sets has an element outside it, or the table is shorter than one lane's read,
-/// which sends the gather lane by lane. Only an image's first and last pixels run so.
-#[derive(Debug, Clone, Copy)]
-struct Reads {
-    whole: __m256i,
-    partial: bool,
-}
-
-impl Reads {
-    #[inline(always)]
-    fn new(len: usize, width: usize, start: Avx2I32, valid: Avx2Mask) -> Self {
-        let whole = in_range(len.saturating_sub(width - 1), start, valid);
-        let outside = unsafe { _mm256_andnot_si256(whole, _mm256_castps_si256(valid.0)) };
-        Self {
-            whole,
-            partial: len < width || unsafe { _mm256_testz_si256(outside, outside) } == 0,
-        }
-    }
-
-    /// Each lane's start where it reads whole, and the table's first element elsewhere: a
-    /// start whose `width` elements lie in the table, as [`Self::new`] found them.
-    #[inline(always)]
-    fn starts(self, start: Avx2I32) -> [usize; I32_LANES] {
-        let starts = Avx2I32(unsafe { _mm256_and_si256(start.0, self.whole) }).to_array();
-        let mut lanes = [0; I32_LANES];
-        for (lane, start) in lanes.iter_mut().zip(starts) {
-            *lane = start.cast_unsigned() as usize;
-        }
-        lanes
-    }
-}
-
-/// The lanes `valid` sets whose index is in `[0, end)`. An `end` past `i32::MAX` holds every
-/// non-negative index.
-#[inline(always)]
-fn in_range(end: usize, idx: Avx2I32, valid: Avx2Mask) -> __m256i {
-    let end = i32::try_from(end).unwrap_or(i32::MAX);
-    unsafe {
-        let below_end = _mm256_cmpgt_epi32(_mm256_set1_epi32(end), idx.0);
-        let negative = _mm256_cmpgt_epi32(_mm256_setzero_si256(), idx.0);
-        _mm256_and_si256(
-            _mm256_castps_si256(valid.0),
-            _mm256_andnot_si256(negative, below_end),
-        )
-    }
-}
-/// The eight words of `table` from `start`, widened: a function, not a closure, so the load stays
-/// in line however many lanes call it.
-#[inline(always)]
-fn widened_at(table: *const u16, start: usize) -> __m256 {
-    widened(unsafe { _mm_loadu_si128(table.add(start).cast()) })
-}
-
-#[inline(always)]
-fn widened(words: __m128i) -> __m256 {
-    unsafe { _mm256_castsi256_ps(_mm256_cvtepu16_epi32(words)) }
-}
-
-/// Eight lanes' eight samples, `[samples 0–3 | samples 4–7]` each, as eight vectors of a
-/// sample each: the halves paired across lanes `i` and `i + 4`, then each set of four
-/// transposed. Sample `k` is kept where `whole` and, for `k < SPLIT`, `first`, else `second`,
-/// are set.
-#[inline(always)]
-fn pair_transposed<const SPLIT: usize>(
-    lanes: [__m256; I32_LANES],
-    whole: __m256i,
-    first: Avx2Mask,
-    second: Avx2Mask,
-) -> [__m256; 8] {
-    unsafe {
-        let [s0, s1, s2, s3] = transpose4([
-            _mm256_permute2f128_ps::<0x20>(lanes[0], lanes[4]),
-            _mm256_permute2f128_ps::<0x20>(lanes[1], lanes[5]),
-            _mm256_permute2f128_ps::<0x20>(lanes[2], lanes[6]),
-            _mm256_permute2f128_ps::<0x20>(lanes[3], lanes[7]),
-        ]);
-        let [s4, s5, s6, s7] = transpose4([
-            _mm256_permute2f128_ps::<0x31>(lanes[0], lanes[4]),
-            _mm256_permute2f128_ps::<0x31>(lanes[1], lanes[5]),
-            _mm256_permute2f128_ps::<0x31>(lanes[2], lanes[6]),
-            _mm256_permute2f128_ps::<0x31>(lanes[3], lanes[7]),
-        ]);
-        let whole = _mm256_castsi256_ps(whole);
-        let masks = [
-            _mm256_and_ps(whole, first.0),
-            _mm256_and_ps(whole, second.0),
-        ];
-        let samples = [s0, s1, s2, s3, s4, s5, s6, s7];
-        let mut kept = samples;
-        for (k, kept) in kept.iter_mut().enumerate() {
-            *kept = _mm256_and_ps(samples[k], masks[usize::from(k >= SPLIT)]);
-        }
-        kept
+        gather::lookup_f32(self, table, idx)
     }
 }
 
@@ -577,7 +421,8 @@ fn transpose4(rows: [__m256; 4]) -> [__m256; 4] {
     }
 }
 
-/// [`Isa::round_clamped_f64_to_i32`] of one quad: max with zero first, so a NaN lane becomes 0.
+/// One quad clamped to `[0, high]` and rounded: `maxpd` returns its second operand where either is
+/// NaN, so a NaN goes to 0; `cvtpd2dq` rounds under the default round-to-nearest-even mode.
 #[inline(always)]
 fn round4(f64s: Avx2F64, high: Avx2F64) -> __m128i {
     unsafe {

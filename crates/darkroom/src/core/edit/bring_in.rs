@@ -2,11 +2,11 @@
 //! the library.
 //!
 //! - **Nothing but an explicit Update changes a definition the document holds.** One equal by
-//!   digest to the definition held under its id is that definition, and so is one the held copy
-//!   last synced with and nobody edited since; a different one comes in beside it under a fresh
-//!   id, and what came with it names that one. As Cargo builds two copies of a dependency two
-//!   packages need at incompatible versions. Refused: one version per document, which changes a
-//!   compound nobody touched.
+//!   digest to the definition held under its id, as its file held it or as it enters, is that
+//!   definition, and so is one the held copy last synced with and nobody edited since; a different
+//!   one comes in beside it under a fresh id, and what came with it names that one. As Cargo builds
+//!   two copies of a dependency two packages need at incompatible versions. Refused: one version
+//!   per document, which changes a compound nobody touched.
 //! - **A definition from another file is parsed against this library**, as a load parses a
 //!   document ([`GraphSet::reconcile`]), with the manifest its file held, and its view is made one
 //!   of what comes out: a node its graph cannot hold here stays a ghost node, so the definition
@@ -18,11 +18,13 @@
 //!   keeps its own, which is in view.
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 
 use scenarium::{
     Binding, Compound, CompoundDigest, CompoundId, Graph, GraphId, GraphSet, InputPort, InputState,
     Library, Manifest, NodeId, Scope, TypeNames,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
@@ -31,15 +33,43 @@ use crate::core::document::path_use::PathUse;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::NewCompound;
 
-/// A definition from another file, under the id that file held it under, with its view.
-#[derive(Clone, Debug)]
+/// A definition as it leaves its file, under the id that file holds it under: what of a compound
+/// travels, in a clip, a place from the library and an update.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Carried {
     pub(crate) id: CompoundId,
     pub(crate) compound: Compound,
     pub(crate) view: GraphView,
-    /// The digest of the library definition it is; `None` for one from a clip.
-    pub(crate) library: Option<DefinitionDigest>,
     pub(crate) locked: bool,
+}
+
+impl Carried {
+    /// Compound `id` of `document`, as it stands.
+    ///
+    /// # Panics
+    /// If `document` holds no compound `id`.
+    pub(crate) fn of(document: &Document, id: CompoundId) -> Self {
+        let compound: Compound = document
+            .graphs
+            .compound(id)
+            .expect("a carried compound is in its document")
+            .into();
+        let side = document.sides.get(&id);
+        Self {
+            id,
+            view: side.map_or_else(|| GraphView::new(&compound.graph), |side| side.view.clone()),
+            compound,
+            locked: side.is_some_and(|side| side.locked),
+        }
+    }
+}
+
+/// What a definition came from. A library's is one a copy can sync with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CarriedFrom {
+    Clip,
+    Library,
 }
 
 /// Definitions of another file in the form this document takes: each one this library can run,
@@ -49,24 +79,47 @@ pub(crate) struct Entered {
     /// Each after those it places.
     definitions: Vec<Carried>,
     digests: HashMap<CompoundId, CompoundDigest>,
-    /// The definitions as their file held them, which a held copy's last share is read against.
+    /// The definitions as their file held them, which a held copy and its last share are read
+    /// against.
     theirs: GraphSet,
+    from: CarriedFrom,
     type_names: TypeNames,
+    /// How many ghosts entering made of each definition, those with none left out.
+    ghosted: HashMap<CompoundId, usize>,
+}
+
+/// A definition taken out of an [`Entered`], and how many ghosts entering made of it.
+#[derive(Debug)]
+pub(crate) struct Taken {
+    pub(crate) definition: Carried,
+    pub(crate) ghosted: usize,
 }
 
 impl Entered {
     /// `carried`, in any order and each id once, read against `library` and `manifest`, the one of
     /// their file. They reconcile together, as each resolves the instances it places against the
     /// others.
-    pub(crate) fn parse(carried: Vec<Carried>, library: &Library, manifest: &Manifest) -> Self {
+    pub(crate) fn parse(
+        carried: Vec<Carried>,
+        from: CarriedFrom,
+        library: &Library,
+        manifest: &Manifest,
+    ) -> Self {
         let mut set = GraphSet::default();
         for definition in &carried {
             set.insert_compound(definition.id, definition.compound.clone());
         }
         let theirs = set.clone();
+        let mut ghosted = HashMap::new();
         for (graph, repairs) in set.reconcile(library, manifest).repairs {
+            let ghosts = repairs.iter().filter(|repair| repair.ghosts()).count();
+            if let GraphId::Compound(id) = graph
+                && ghosts > 0
+            {
+                ghosted.insert(id, ghosts);
+            }
             for repair in repairs {
-                tracing::info!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
+                tracing::warn!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
             }
         }
         set.retain_interface_defaults(|data_type, _| {
@@ -98,7 +151,18 @@ impl Entered {
                 .collect(),
             definitions,
             theirs,
+            from,
             type_names: manifest.types().clone(),
+            ghosted,
+        }
+    }
+
+    /// The digest the definition carried under `id` had in the library file it came from; `None` for
+    /// one from a clip.
+    pub(crate) fn library_digest(&self, id: CompoundId) -> Option<DefinitionDigest> {
+        match self.from {
+            CarriedFrom::Clip => None,
+            CarriedFrom::Library => Some(DefinitionDigest::of(&self.theirs, id)),
         }
     }
 
@@ -106,40 +170,41 @@ impl Entered {
     ///
     /// # Panics
     /// If none was.
-    pub(crate) fn take(&mut self, id: CompoundId) -> Carried {
+    pub(crate) fn take(&mut self, id: CompoundId) -> Taken {
         let idx = self
             .definitions
             .iter()
             .position(|definition| definition.id == id)
             .expect("an update carries its own definition");
-        self.definitions.remove(idx)
+        Taken {
+            definition: self.definitions.remove(idx),
+            ghosted: self.ghosted(id),
+        }
+    }
+
+    fn ghosted(&self, id: CompoundId) -> usize {
+        self.ghosted.get(&id).copied().unwrap_or(0)
     }
 
     /// What `document` takes in of these for a node that places `roots`: each definition they reach
     /// that it does not hold already, by the rules in the module doc.
     pub(crate) fn bring_into(
-        self,
+        mut self,
         document: &Document,
         roots: impl IntoIterator<Item = CompoundId>,
     ) -> BroughtIn {
-        let Self {
-            definitions,
-            digests,
-            theirs,
-            type_names,
-        } = self;
         let mut placed: HashSet<CompoundId> = roots.into_iter().collect();
         let mut ids = HashMap::new();
         let mut incoming = Vec::new();
         // Each before those it places, so what a held definition places comes in for no one.
-        for definition in definitions.into_iter().rev() {
+        for definition in mem::take(&mut self.definitions).into_iter().rev() {
             let id = definition.id;
             if !placed.contains(&id) {
                 continue;
             }
             if document.graphs.compound(id).is_none() {
                 ids.insert(id, id);
-            } else if is_held(document, &definition, digests[&id], &theirs) {
+            } else if self.is_held(document, id) {
                 continue;
             } else {
                 ids.insert(id, CompoundId::unique());
@@ -155,6 +220,7 @@ impl Entered {
         }
         let mut brought = BroughtIn {
             compounds: Vec::with_capacity(incoming.len()),
+            type_names: mem::take(&mut self.type_names),
             ids,
         };
         for definition in incoming.into_iter().rev() {
@@ -162,7 +228,6 @@ impl Entered {
                 id,
                 mut compound,
                 view,
-                library,
                 locked,
             } = definition;
             brought.repoint(&mut compound.graph);
@@ -175,11 +240,21 @@ impl Entered {
                 id: brought.id(id),
                 compound,
                 side,
-                library,
-                type_names: type_names.clone(),
+                library: self.library_digest(id),
+                ghosted: self.ghosted(id),
             });
         }
         brought
+    }
+
+    /// Whether the compound `document` holds under `id` is the definition carried under it: equal to
+    /// it as its file held it or as it enters, or a copy in sync with the library definition it is.
+    fn is_held(&self, document: &Document, id: CompoundId) -> bool {
+        let held = document.graphs.digest(id);
+        held == self.digests[&id]
+            || held == self.theirs.digest(id)
+            || (self.from == CarriedFrom::Library
+                && SyncState::of(document, id, &self.theirs) == SyncState::InSync)
     }
 }
 
@@ -198,24 +273,12 @@ fn placed_first(set: &GraphSet, carried: Vec<Carried>) -> Vec<Carried> {
         .collect()
 }
 
-/// Whether the compound `document` holds under `entering`'s id is that definition, of digest
-/// `entered`: equal to it, or a copy in sync with the library definition it is, as `theirs` holds it.
-fn is_held(
-    document: &Document,
-    entering: &Carried,
-    entered: CompoundDigest,
-    theirs: &GraphSet,
-) -> bool {
-    document.graphs.digest(entering.id) == entered
-        || (entering.library.is_some()
-            && SyncState::of(document, entering.id, theirs) == SyncState::InSync)
-}
-
-/// What an [`Entered::bring_into`] adds, in an order whose insertions each hold, and the id each
-/// goes by in the document.
-#[derive(Debug)]
+/// What an [`Entered::bring_into`] adds, in an order whose insertions each hold, the names their
+/// file gave its types, and the id each goes by in the document.
+#[derive(Debug, Default)]
 pub(crate) struct BroughtIn {
     pub(crate) compounds: Vec<NewCompound>,
+    pub(crate) type_names: TypeNames,
     ids: HashMap<CompoundId, CompoundId>,
 }
 
@@ -283,7 +346,7 @@ mod tests {
     use crate::core::document::route::Route;
     use crate::core::document::tie::{Tie, TieAngle, TieId};
     use crate::core::document::wire_key::{DataWire, WireKey};
-    use crate::core::edit::bring_in::{Carried, Entered};
+    use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
     use crate::core::edit::compound_intent::CompoundIntent;
 
     /// An entering definition loses the constant on a file-to-write input, an instance's too, and
@@ -338,14 +401,20 @@ mod tests {
             id,
             view: GraphView::new(&compound.graph),
             compound,
-            library: None,
             locked: false,
         };
         let both = vec![
             carried(id, compound),
             carried(inner, Compound::new("inner", interface)),
         ];
-        let entered = || Entered::parse(both.clone(), &library, &Manifest::default());
+        let entered = || {
+            Entered::parse(
+                both.clone(),
+                CarriedFrom::Clip,
+                &library,
+                &Manifest::default(),
+            )
+        };
         let brought = entered().bring_into(&Document::default(), [id]);
         let [placed, entering_outer] = brought.compounds.as_slice() else {
             panic!("both definitions come in");
@@ -420,11 +489,15 @@ mod tests {
             id,
             compound,
             view,
-            library: None,
             locked: false,
         };
-        let mut brought = Entered::parse(vec![carried], &fixture.library, &Manifest::default())
-            .bring_into(&fixture.document, [id]);
+        let mut brought = Entered::parse(
+            vec![carried],
+            CarriedFrom::Clip,
+            &fixture.library,
+            &Manifest::default(),
+        )
+        .bring_into(&fixture.document, [id]);
         let new = brought.compounds.pop().unwrap();
         assert_eq!(new.side.view, whole);
         CompoundIntent::Add(Box::new(new))
@@ -445,12 +518,16 @@ mod tests {
             id,
             compound: compound.clone(),
             view: GraphView::new(&compound.graph),
-            library: None,
             locked: false,
         };
         let entered = || {
             let both = vec![carried(outer, &enclosing), carried(inner, &theirs)];
-            Entered::parse(both, &Library::default(), &Manifest::default())
+            Entered::parse(
+                both,
+                CarriedFrom::Clip,
+                &Library::default(),
+                &Manifest::default(),
+            )
         };
         let mut document = Document::default();
         let own = Compound::new("inner, ours", Interface::default());

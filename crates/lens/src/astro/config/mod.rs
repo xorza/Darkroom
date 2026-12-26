@@ -1,22 +1,20 @@
 //! Which configs get a builder node, and the projections for the ones the
 //! editor cannot edit in their own shape. See [`processing`] for the split.
 
-pub(crate) mod full_scale;
+pub(crate) mod fits_full_scale;
 pub(crate) mod preset;
 pub(crate) mod processing;
 pub(crate) mod sensor;
 pub(crate) mod stacking;
 
-use std::fmt;
-
 use common::Introspect;
-use lumos::{ExtractBg, Scnr};
-use scenarium::{FuncId, LibraryBuilder};
+use lumos::{AutoStretch, BgMode, ScnrProtection};
+use scenarium::{CustomType, FuncId, LibraryBuilder};
 
-use crate::astro::config::processing::StretchKnobs;
-use crate::astro::config::stacking::{CombineKnobs, DetectionKnobs, RegistrationKnobs};
+use crate::astro::config::preset::Preset;
+use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
 use crate::config_node::ConfigValue;
-use crate::node_spec::NodeSpec;
+use crate::node_listing::NodeListing;
 
 const BUILD_BG_CONFIG_FUNC_ID: FuncId = FuncId::literal("9cda0462-1b8e-4c50-83d6-4db470df22d9");
 const BUILD_DETECTION_CONFIG_FUNC_ID: FuncId =
@@ -30,49 +28,49 @@ const BUILD_STRETCH_CONFIG_FUNC_ID: FuncId =
 const BUILD_SCNR_CONFIG_FUNC_ID: FuncId = FuncId::literal("d07742d1-4469-4739-b2ff-78b4dcf64132");
 
 pub(crate) fn register_builders(library: &mut LibraryBuilder) {
-    add_builder::<ExtractBg>(
+    add_builder::<BgMode>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_BG_CONFIG_FUNC_ID,
             name: "Build Background Config",
             description: "Builds a detailed background-extraction config",
         },
     );
-    add_builder::<DetectionKnobs>(
+    add_builder::<DetectionPreset>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_DETECTION_CONFIG_FUNC_ID,
             name: "Build Detection Config",
             description: "Builds a detailed star-detection config",
         },
     );
-    add_builder::<RegistrationKnobs>(
+    add_builder::<RegistrationPreset>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_REGISTRATION_CONFIG_FUNC_ID,
             name: "Build Registration Config",
             description: "Builds a detailed registration config",
         },
     );
-    add_builder::<CombineKnobs>(
+    add_builder::<CombineMethodChoice>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_COMBINE_CONFIG_FUNC_ID,
             name: "Build Combine Config",
             description: "Builds a detailed frame-combination config",
         },
     );
-    add_builder::<StretchKnobs>(
+    add_builder::<AutoStretch>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_STRETCH_CONFIG_FUNC_ID,
             name: "Build Stretch Config",
             description: "Builds a detailed display-stretch config",
         },
     );
-    add_builder::<Scnr>(
+    add_builder::<ScnrProtection>(
         library,
-        NodeSpec {
+        NodeListing {
             id: BUILD_SCNR_CONFIG_FUNC_ID,
             name: "Build SCNR Config",
             description: "Builds a detailed SCNR (green-removal) config",
@@ -80,11 +78,10 @@ pub(crate) fn register_builders(library: &mut LibraryBuilder) {
     );
 }
 
-fn add_builder<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static>(
-    library: &mut LibraryBuilder,
-    spec: NodeSpec,
-) {
-    let func = ConfigValue::<T>::builder(library, spec)
+/// The node that builds `P`'s detailed config, whose type takes the picks as constants.
+fn add_builder<P: Preset>(library: &mut LibraryBuilder, spec: NodeListing) {
+    let config = CustomType::new(P::Knobs::DISPLAY_NAME).picks(P::picks());
+    let func = ConfigValue::<P::Knobs>::builder(library, spec, config)
         .category("Astro")
         .build();
     library.add(func);
@@ -92,7 +89,7 @@ fn add_builder<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use common::{FieldSpan, FieldValue, IntegerValue, Introspect};
+    use common::{FieldSpan, FieldValue, Introspect};
     use imaginarium::{ChannelLayout, PlanarDesc};
     use lumos::{
         Denoise, ExtractBg, Hdr, LinearImage, LocalContrast, OpError, Registrar, Scnr,
@@ -115,9 +112,10 @@ mod tests {
             let (inside, past) = match field.span {
                 None => continue,
                 Some(FieldSpan::Int { min, max }) => {
-                    let int = |value: i64| FieldValue::Int(IntegerValue::from(value));
-                    let inside = [Some(min), max].map(|end| end.map(int));
-                    (inside, [Some(int(min - 1)), max.map(|max| int(max + 1))])
+                    let inside = [Some(min), max];
+                    let past = [Some(min - 1), max.map(|max| max + 1)];
+                    let int = |end: Option<i64>| end.map(FieldValue::Int);
+                    (inside.map(int), past.map(int))
                 }
                 Some(FieldSpan::Float { min, max }) => {
                     let inside = [Some(min), max].map(|end| end.map(FieldValue::Float));

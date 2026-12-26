@@ -40,10 +40,10 @@ pub enum Ringing {
     Kept,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WarpConfig {
     /// Resampling kernel. A position outside the closed source pixel footprint reads 0 with
-    /// coverage and confidence 0 and flags `NO_DATA`; one inside it with partial kernel support is
+    /// coverage and confidence 0; one inside it with partial kernel support is
     /// reconstructed from real source pixels only.
     pub method: InterpolationMethod,
     pub ringing: Ringing,
@@ -57,7 +57,8 @@ impl WarpConfig {
     /// per pixel, as every stacker's registration does. Use `result.warp()` for the transform of a
     /// `RegistrationResult`, or `WarpTransform::from(transform)` for a plain one.
     ///
-    /// The output has the dimensions and metadata of `image`, and the quality maps of
+    /// The output has the size of `image` and its metadata, the pixel size restated for the
+    /// output's grid, and the quality maps of
     /// [`WarpResult`] are always produced.
     ///
     /// # Example

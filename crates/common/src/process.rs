@@ -1,5 +1,10 @@
 //! Other processes: the one route to starting one outside `common`, as `clippy.toml` holds.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the one route to starting a process"
+)]
+
 use std::ffi::OsStr;
 use std::io;
 use std::process::{Command, Output};

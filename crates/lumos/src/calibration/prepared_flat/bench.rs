@@ -24,7 +24,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
         let flat: &CfaImage = flat.get_or_init(|| {
             let CalibrationSet { bias, flat, .. } = scene::masters(FRAME, cfa_type);
             let (bias, flat) = (bias.unwrap(), flat.unwrap());
-            subtraction::without_bias(MasterRole::Flat, flat, Some(&bias)).unwrap()
+            subtraction::without_own_bias(MasterRole::Flat, flat, Some(&bias)).unwrap()
         });
         b.iter_batched(
             || flat.clone(),

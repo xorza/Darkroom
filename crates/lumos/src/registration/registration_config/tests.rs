@@ -77,31 +77,6 @@ fn config_wide_field_preset() {
 }
 
 #[test]
-fn config_precise_wide_field_preset() {
-    let config = RegistrationConfig::precise_wide_field();
-    assert_eq!(
-        config.model,
-        TransformModel::WithSip(
-            ModelChoice::Auto,
-            SipConfig {
-                max_order: SipOrder::Five,
-                reference_point: None,
-            }
-        )
-    );
-    assert_eq!(config.matching.max_stars, 500);
-    assert_eq!(config.matching.min_matches, 20);
-    assert_eq!(config.matching.triangle.ratio_tolerance, 0.005);
-    assert_eq!(config.ransac.max_iterations, 5000);
-    assert_eq!(config.ransac.confidence, 0.9999);
-    assert!(config.model.sip().is_some());
-    assert_eq!(config.max_rms_error_px, 1.0);
-    assert!(config.ransac.max_rotation_rad.is_none());
-    assert!(config.ransac.scale_range.is_none());
-    config.validate().unwrap();
-}
-
-#[test]
 fn config_wide_scale_preset() {
     RegistrationConfig {
         matching: RegistrationMatchingConfig {

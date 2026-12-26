@@ -40,6 +40,7 @@ use crate::decl::func::Func;
 use crate::decl::ports::error::PortList;
 use crate::decl::saved_decl::SavedDecl;
 use crate::graph::Graph;
+use crate::graph::binding::Binding;
 use crate::graph::compound::{Compound, CompoundDecl, CompoundRef};
 use crate::graph::dfs;
 use crate::graph::dfs::BackEdges;
@@ -54,13 +55,13 @@ use crate::graph::graph_set::unknown_type::{InterfacePort, UnknownType};
 use crate::graph::interface::Interface;
 use crate::graph::load::{Before, GraphLoad, Refusal, Restore};
 use crate::graph::manifest::Manifest;
-use crate::graph::node::Node;
+use crate::graph::node::{Boundary, Node, NodeKind};
 use crate::graph::node_decl::NodeDecl;
 use crate::graph::reconciled::{GraphSetReconciled, Repair};
 use crate::graph::scope::Scope;
 use crate::graph::type_names::TypeNames;
 use crate::identity::instance_path::InstancePath;
-use crate::identity::{CompoundId, FuncId, GraphId, NodeAddr, NodeId};
+use crate::identity::{CompoundId, FuncId, GraphId, InputPort, NodeAddr, NodeId};
 use crate::library::{Library, UNKNOWN_TYPE};
 
 /// Every graph of a document: its main graph, and the compounds it holds by id.
@@ -303,6 +304,26 @@ impl GraphSet {
             graph = GraphId::Compound(placed);
         }
         Some(graph)
+    }
+
+    /// The constant `input` reads in the graph `path` ends in: its own, or through `Inputs` nodes
+    /// the one its instance holds. `None` where nothing is bound, a node computes it, or an edit
+    /// has since broken `path`.
+    pub fn constant_at(&self, path: InstancePath, input: InputPort) -> Option<&ConstValue> {
+        let (mut path, mut input) = (path, input);
+        // Each turn goes one instance out, so at most `InstancePath::MAX_LEN` of them.
+        loop {
+            let graph = self.graph(self.graph_at(path)?);
+            let output = match graph.wiring().binding(input)? {
+                Binding::Const(value) => return Some(value),
+                Binding::Wire(output) => *output,
+            };
+            if graph.find(output.node_id)?.kind != NodeKind::Boundary(Boundary::Inputs) {
+                return None;
+            }
+            input = InputPort::new(path.instance()?, output.port);
+            path = path.parent()?;
+        }
     }
 
     /// Every instance whose expansion is `graph`, as the compile expands them, in path order: the
@@ -571,15 +592,16 @@ impl GraphSet {
     }
 
     /// Makes a decoded set one `library` can run, reporting each change graph by graph. Clears each
-    /// interface default the library refuses, which a new instance would hold as a constant. In each
-    /// graph: removes a node under the nil id, a ghost node under a node's id and wiring that
+    /// interface default the library refuses, which a new instance would hold as a constant. In
+    /// each graph: removes a node under the nil id, a ghost node under a node's id and wiring that
     /// names a missing node; moves nodes of redirected funcs to where the redirects end; attaches
-    /// each ghost node that resolves again; keeps one boundary node a side in a compound's; makes
-    /// a ghost node of each node its scope does not resolve. Across graphs, makes a ghost node of
-    /// each instance, in id order, that closes a loop, nests past [`ProgramShape::MAX_LEVELS`] or
-    /// expands past [`ProgramShape::MAX_NODES`]. Then in each graph makes a ghost of each refused
-    /// binding and subscription and each wire that closes a data cycle, and makes live each ghost
-    /// it can hold again. Afterwards [`Self::validate_with`] holds.
+    /// each ghost node that resolves again; keeps one `Outputs` node and at least one `Inputs` node
+    /// in a compound's; makes a ghost node of each node its scope does not resolve. Across graphs,
+    /// makes a ghost node of each instance, in id order, that closes a loop, nests past
+    /// [`ProgramShape::MAX_LEVELS`] or expands past [`ProgramShape::MAX_NODES`]. Then in each graph
+    /// makes a ghost of each refused binding and subscription and each wire that closes a data
+    /// cycle, and makes live each ghost it can hold again. Afterwards [`Self::validate_with`]
+    /// holds.
     ///
     /// `manifest` is what the file says each func declared at the save: a ghost node takes its
     /// saved declaration from it and a ghost the saved port its node lost; a ghost constant that

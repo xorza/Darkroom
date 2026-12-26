@@ -6,11 +6,13 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::mem;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::async_lambda;
 use crate::data::data_type::custom_type::CustomType;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::data::dynamic_value::CustomValue;
+use crate::data::ram_counter::RamCounter;
 
 const TRACKED_TYPE: CustomTypeId = CustomTypeId::literal("7266406a-8083-4e46-b661-de4308bcec96");
 
@@ -208,4 +210,140 @@ async fn last_read_of_non_ram_output_is_uniquely_owned() {
         "with fan-out only the last read is the move"
     );
     assert_eq!(run.live_after, 0, "both probe copies dropped by run end");
+}
+
+/// A value whose key the sweep moved goes before the run, not after it: the chain of four, all
+/// kept always, holds 4 after the first run; its head's constant changes, which re-keys all four,
+/// so the head finds none alive at its second turn as at its first, and the second run peaks at
+/// its own 4.
+#[tokio::test]
+async fn a_re_keyed_chain_holds_none_of_its_old_values() {
+    let tracker = Arc::new(Mutex::new(LiveTracker::default()));
+    let at_entry = Arc::new(Mutex::new(Vec::new()));
+    let mut g = tracked_graph();
+    g.add("relay0", |n| {
+        let (tracker, at_entry) = (Arc::clone(&tracker), Arc::clone(&at_entry));
+        n.pure()
+            .cache(CacheMode::ALWAYS)
+            .input(DataType::Int)
+            .output(tracked())
+            .lambda(async_lambda!(
+                move |Invocation { outputs, .. }| {
+                    tracker = Arc::clone(&tracker),
+                    at_entry = Arc::clone(&at_entry),
+                } => {
+                    at_entry.lock_unpoisoned().push(tracker.lock_unpoisoned().cur);
+                    outputs[0] = DynamicValue::Custom(Arc::new(Tracked::new(Arc::clone(&tracker))));
+                    Ok(())
+                }
+            ))
+    });
+    g.constant("relay0", 0, 1i64);
+    for stage in 1..4 {
+        let name = format!("relay{stage}");
+        g.add(&name, relay(Arc::clone(&tracker), CacheMode::ALWAYS));
+        g.wire(&format!("relay{}", stage - 1), &name);
+    }
+    g.add("sink", |n| n.sink().input(tracked()));
+    g.wire("relay3", "sink");
+    let mut e = TestEngine::over(g);
+
+    e.run_sinks().await;
+    assert_eq!(tracker.lock_unpoisoned().cur, 4);
+    tracker.lock_unpoisoned().peak = 0;
+    e.edit(|g| g.constant("relay0", 0, 2i64));
+    e.run_sinks().await;
+    assert_eq!(*at_entry.lock_unpoisoned(), [0, 0]);
+    assert_eq!(tracker.lock_unpoisoned().peak, 4);
+}
+
+/// The bytes the [`Weighed`] values alive hold: a static, as the engine reads memory through a
+/// plain `fn`. One test alone makes such values.
+static WEIGHED_LIVE: AtomicU64 = AtomicU64::new(0);
+
+/// A value that weighs its bytes in [`WEIGHED_LIVE`] while it lives.
+#[derive(Debug)]
+struct Weighed(u64);
+
+impl Weighed {
+    fn value(bytes: u64) -> DynamicValue {
+        WEIGHED_LIVE.fetch_add(bytes, Ordering::Relaxed);
+        DynamicValue::from_custom(Self(bytes))
+    }
+}
+
+impl Drop for Weighed {
+    fn drop(&mut self) {
+        WEIGHED_LIVE.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
+
+impl Display for Weighed {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "Weighed({})", self.0)
+    }
+}
+
+impl CustomValue for Weighed {
+    fn custom_type_id(&self) -> CustomTypeId {
+        TRACKED_TYPE
+    }
+
+    fn count_ram(&self, ram: &mut RamCounter) {
+        ram.add(usize::try_from(self.0).unwrap());
+    }
+}
+
+/// Dead values make no memory pressure, so none drops a live one: with 256 bytes in all and 128 to
+/// keep free, `old`'s 64 fit and `mid`'s 128 beside them do not. Run 3 re-keys `mid` and is
+/// cancelled above it, so `mid`'s value is dead and `old`, the least recently used, stays.
+#[tokio::test]
+async fn a_dead_value_costs_no_live_one_its_place() {
+    let cancel = CancelToken::new();
+    let weighs = |bytes: u64| {
+        move |n: NodeSpec| {
+            n.pure()
+                .cache(CacheMode::AUTO)
+                .optional(DataType::Int)
+                .output(tracked())
+                .lambda(async_lambda!(move |Invocation { outputs, .. }| {
+                    outputs[0] = Weighed::value(bytes);
+                    Ok(())
+                }))
+        }
+    };
+    let mut g = tracked_graph();
+    g.add("old", weighs(64));
+    g.add("src", |n| {
+        let cancel = cancel.clone();
+        n.pure()
+            .input(DataType::Int)
+            .output(DataType::Int)
+            .compute(move |inputs| {
+                let value = inputs[0].as_i64().unwrap();
+                if value == 2 {
+                    cancel.cancel();
+                }
+                value.into()
+            })
+    });
+    g.constant("src", 0, 1i64);
+    g.add("mid", weighs(128));
+    g.wire("src", "mid");
+    let mut e = TestEngine::over(g);
+    e.run_nodes(["old"]).await;
+    e.run_nodes(["mid"]).await;
+    assert_eq!(WEIGHED_LIVE.load(Ordering::Relaxed), 64 + 128);
+
+    e.edit(|g| g.constant("src", 0, 2i64));
+    e.engine.set_ram_headroom(128);
+    e.engine
+        .set_memory_probe(|| 256 - WEIGHED_LIVE.load(Ordering::Relaxed));
+    let mid = e.id("mid");
+    let run = e
+        .run_cancellable(RunSeeds::nodes(vec![mid]), cancel.clone())
+        .await;
+    assert!(run.cancelled);
+    assert!(!e.holds_output("mid"));
+    assert!(e.holds_output("old"));
 }

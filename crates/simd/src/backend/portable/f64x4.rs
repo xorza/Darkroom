@@ -11,7 +11,7 @@ pub struct PortableF64(pub(super) [f64; F64_LANES]);
 
 impl PortableF64 {
     #[inline(always)]
-    pub(super) fn zip(self, other: Self, f: impl Fn(f64, f64) -> f64) -> Self {
+    fn zip(self, other: Self, f: impl Fn(f64, f64) -> f64) -> Self {
         Self(array::from_fn(|i| f(self.0[i], other.0[i])))
     }
 }

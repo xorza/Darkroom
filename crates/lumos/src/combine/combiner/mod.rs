@@ -80,7 +80,7 @@ impl Combiner {
             ?combine,
             ?weighting,
             ?normalization,
-            disk_tier = set.tier().spills(),
+            spilled = set.spilled_frames(),
             // Not "warped": a frame carries these when a warp produced them *or* when its source
             // declared pixels with no measurement.
             frame_quality = set.frames().iter().any(|frame| !frame.quality.is_none()),
@@ -146,7 +146,7 @@ impl Combiner {
         let quantization_sigma =
             quantization::largest_step(set.normalized().stats, set.norms.as_deref());
 
-        let combined = set.process_chunked(CombineRequest {
+        let mut combined = set.process_chunked(CombineRequest {
             combine,
             weights: weights.as_ref(),
             planes,
@@ -156,6 +156,7 @@ impl Combiner {
 
         // Every reduction leaves here, so none can hand back a partial stack as a whole one.
         Cancelled::check(set.set.cancel())?;
+        let trails = combined.trails.take();
         let terms = set.terms(weights.as_ref());
         // A median's photon noise is no fixed share of the mean's.
         let electrons_per_unit = (!takes_medians(combine, frame_count))
@@ -167,6 +168,7 @@ impl Combiner {
             weight_kind: weights
                 .as_ref()
                 .map_or(WeightKind::Count, FrameWeights::kind),
+            trails,
         })
     }
 }

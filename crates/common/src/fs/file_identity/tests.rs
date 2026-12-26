@@ -1,8 +1,8 @@
 use std::fs;
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::fs::file_identity::{FileId, FileIdentity, epoch_offset_ns};
-use crate::{TempDir, platform};
+use crate::TempDir;
+use crate::fs::file_identity::{FileIdentity, epoch_offset_ns};
 
 /// Hand-computed against the epoch: signed, so the two sides of it are ordered rather than
 /// folded together, below the microsecond on both. 100 ns is the finest time every system holds:
@@ -36,15 +36,13 @@ fn identity_reads_length_and_mtime() {
     assert!(FileIdentity::of(&dir.path().join("missing")).is_err());
 }
 
-/// The layout a digest folds, byte by byte: the length and the mtime, then a `1` and the id's
-/// volume and file, then a `0` for a change time not stated — 8 + 16 + 1 + 8 + 16 + 1 = 50
-/// bytes. A stated change time is a `1` and its 16 bytes instead.
+/// The layout a digest folds, byte by byte: the length and the mtime, then a `0` for a change time
+/// not stated, 8 + 16 + 1 = 25 bytes, or a `1` and its 16 bytes, 41.
 #[test]
 fn write_to_folds_every_field_in_a_fixed_layout() {
     let mut identity = FileIdentity {
         len: 4,
         mtime_ns: -3,
-        file_id: Some(FileId { volume: 2, file: 5 }),
         changed_ns: None,
     };
     let folded = |identity: &FileIdentity| {
@@ -55,16 +53,15 @@ fn write_to_folds_every_field_in_a_fixed_layout() {
     let mut expected = Vec::new();
     expected.extend_from_slice(&4u64.to_le_bytes());
     expected.extend_from_slice(&(-3i128).to_le_bytes());
-    expected.push(1);
-    expected.extend_from_slice(&2u64.to_le_bytes());
-    expected.extend_from_slice(&5u128.to_le_bytes());
     expected.push(0);
+    assert_eq!(expected.len(), 25);
     assert_eq!(folded(&identity), expected);
 
     identity.changed_ns = Some(7);
     expected.pop();
     expected.push(1);
     expected.extend_from_slice(&7i128.to_le_bytes());
+    assert_eq!(expected.len(), 41);
     assert_eq!(folded(&identity), expected);
 }
 
@@ -72,6 +69,7 @@ fn write_to_folds_every_field_in_a_fixed_layout() {
 #[test]
 fn a_rewrite_that_restores_the_mtime_moves_the_identity() {
     use std::fs::File;
+    use std::path::Path;
     use std::thread;
 
     let dir = TempDir::new("file_identity_rewrite");
@@ -79,34 +77,24 @@ fn a_rewrite_that_restores_the_mtime_moves_the_identity() {
     fs::write(&path, b"1234").unwrap();
     let original = FileIdentity::of(&path).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    assert!(original.file_id.is_some() && original.changed_ns.is_some());
-    let from_metadata = if platform::test_internals::METADATA_HOLDS_STATED {
-        original
-    } else {
-        FileIdentity {
-            file_id: None,
-            changed_ns: None,
-            ..original
-        }
-    };
-    assert_eq!(
-        FileIdentity::from_metadata(&fs::metadata(&path).unwrap()).unwrap(),
-        from_metadata
-    );
+    assert!(original.changed_ns.is_some());
     let settle = || thread::sleep(Duration::from_millis(20));
+    let restore = |path: &Path| {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
 
     settle();
     fs::write(&path, b"5678").unwrap();
-    File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
+    restore(&path);
     let rewritten = FileIdentity::of(&path).unwrap();
     assert_eq!(
-        (rewritten.len, rewritten.mtime_ns, rewritten.file_id),
-        (original.len, original.mtime_ns, original.file_id)
+        (rewritten.len, rewritten.mtime_ns),
+        (original.len, original.mtime_ns)
     );
     assert_ne!(rewritten.changed_ns, original.changed_ns);
 
@@ -120,8 +108,15 @@ fn a_rewrite_that_restores_the_mtime_moves_the_identity() {
     // Windows refuses to rename over a read-only file.
     fs::set_permissions(&path, writable).unwrap();
 
+    settle();
     let replacement = dir.path().join("frame.tmp");
     fs::write(&replacement, b"5678").unwrap();
+    restore(&replacement);
     fs::rename(&replacement, &path).unwrap();
-    assert_ne!(FileIdentity::of(&path).unwrap().file_id, original.file_id);
+    let replaced = FileIdentity::of(&path).unwrap();
+    assert_eq!(
+        (replaced.len, replaced.mtime_ns),
+        (original.len, original.mtime_ns)
+    );
+    assert_ne!(replaced.changed_ns, chmodded.changed_ns);
 }

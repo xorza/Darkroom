@@ -1,8 +1,7 @@
 use glam::Vec2;
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FuncId, GraphId, InputDecl, InputPort,
-    Interface, Library, Node, Numbered, OutputDecl, OutputPort, PortId, Ports, TypeNames,
-    internals,
+    Interface, Library, Node, Numbered, OutputDecl, OutputPort, PortId, Ports, internals,
 };
 
 use crate::core::document::Document;
@@ -56,7 +55,7 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
             compound: compound.clone(),
             side: side.clone(),
             library: None,
-            type_names: TypeNames::default(),
+            ghosted: 0,
         })),
     )
     .unwrap();

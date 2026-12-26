@@ -45,14 +45,18 @@ struct GrowScratch {
 }
 
 impl TrailMasks {
-    /// The bytes the masks of `frame_count` frames of `size` hold, with what [`Self::grow`] finds
-    /// their trails in but for the labels, which are few.
-    pub(crate) const fn heap_bytes(size: USize2, frame_count: usize) -> usize {
+    /// The bytes the marks of `frame_count` frames of `size` hold.
+    pub(crate) const fn marks_bytes(size: USize2, frame_count: usize) -> usize {
         words_per_row(size)
             .saturating_mul(size_of::<u64>())
             .saturating_mul(size.height)
             .saturating_mul(frame_count)
-            .saturating_add(4 * BitBuffer2::heap_bytes(size))
+    }
+
+    /// The bytes the marks hold with what [`Self::grow`] finds their trails in, but for the
+    /// labels, which are few.
+    pub(crate) const fn heap_bytes(size: USize2, frame_count: usize) -> usize {
+        Self::marks_bytes(size, frame_count).saturating_add(4 * BitBuffer2::heap_bytes(size))
     }
 
     /// No sample marked.
@@ -86,7 +90,7 @@ impl TrailMasks {
 
     /// Whether `frame`'s sample at each of `xs` of row `y` is marked.
     #[inline]
-    pub(super) fn marked<const N: usize>(
+    pub(crate) fn marked<const N: usize>(
         &self,
         frame: usize,
         y: usize,
@@ -223,6 +227,28 @@ const fn words_per_row(size: USize2) -> usize {
 }
 
 #[cfg(test)]
+mod test_internals {
+    use common::USize2;
+    use glam::USizeVec2;
+
+    use crate::combine::measured_set::trail_masks::TrailMasks;
+
+    impl TrailMasks {
+        /// The samples at `frames` marked, those of each frame.
+        pub(crate) fn of_marks(size: USize2, frames: &[&[USizeVec2]]) -> Self {
+            let mut masks = Self::new(size, frames.len());
+            for (frame, poss) in frames.iter().enumerate() {
+                for pos in *poss {
+                    let mut rows = masks.rows_mut(pos.y..pos.y + 1);
+                    rows.next().unwrap().mark(frame, pos.x);
+                }
+            }
+            masks
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use common::{CancelToken, USize2};
     use glam::USizeVec2;
@@ -241,13 +267,9 @@ mod tests {
     }
 
     /// `frames`, the marked pixels of each, grown by `growth`.
-    fn grown(growth: TrailGrowth, frames: &[Vec<(usize, usize)>]) -> TrailMasks {
-        let mut masks = TrailMasks::new(SIZE, frames.len());
-        for (frame, poss) in frames.iter().enumerate() {
-            for &(x, y) in poss {
-                masks.rows_mut(y..y + 1).next().unwrap().mark(frame, x);
-            }
-        }
+    fn grown(growth: TrailGrowth, frames: &[Vec<USizeVec2>]) -> TrailMasks {
+        let frames: Vec<&[USizeVec2]> = frames.iter().map(Vec::as_slice).collect();
+        let mut masks = TrailMasks::of_marks(SIZE, &frames);
         masks.grow(growth, &CancelToken::never());
         masks
     }
@@ -283,11 +305,11 @@ mod tests {
     /// frame's marks, a square of 40, grow nothing and go, and so does a lone pixel.
     #[test]
     fn a_line_grows_and_a_blob_does_not() {
-        let line: Vec<_> = (50..90).map(|x| (x, 30)).collect();
+        let line: Vec<_> = (50..90).map(|x| USizeVec2::new(x, 30)).collect();
         let mut square: Vec<_> = (30..70)
-            .flat_map(|y| (30..70).map(move |x| (x, y)))
+            .flat_map(|y| (30..70).map(move |x| USizeVec2::new(x, y)))
             .collect();
-        square.push((120, 90));
+        square.push(USizeVec2::new(120, 90));
         let growth = |min_length_px| TrailGrowth {
             min_length_px,
             grow_px: 2,
@@ -311,7 +333,10 @@ mod tests {
     #[test]
     fn a_trail_bridges_a_gap_of_two_pixels() {
         let broken = |gap: usize| {
-            let line = (10..40).chain(40 + gap..70 + gap).map(|x| (x, 5)).collect();
+            let line = (10..40)
+                .chain(40 + gap..70 + gap)
+                .map(|x| USizeVec2::new(x, 5))
+                .collect();
             let growth = TrailGrowth {
                 min_length_px: 50,
                 grow_px: 1,

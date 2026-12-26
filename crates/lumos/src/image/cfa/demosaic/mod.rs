@@ -23,7 +23,7 @@ use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::xtrans_pattern::XTransPattern;
 use crate::image::metadata::image_provenance::DemosaicProvenance;
 use crate::image::metadata::mosaic_noise::MosaicNoise;
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 
 /// The demosaic of a sensor's frame: none on mono, RCD on a Bayer mosaic, and Markesteijn with its
 /// passes on an X-Trans one.
@@ -101,9 +101,11 @@ impl Demosaic {
         }
     }
 
-    pub(crate) const fn footprint(self, desc: PlanarDesc, workers: usize) -> Footprint {
+    pub(crate) const fn footprint(self, desc: PlanarDesc, workers: usize) -> MemoryFootprint {
         match self {
-            Self::None => Footprint::kept(desc.pixel_count().saturating_mul(size_of::<f32>())),
+            Self::None => {
+                MemoryFootprint::kept(desc.pixel_count().saturating_mul(size_of::<f32>()))
+            }
             Self::Rcd(_) => rcd::footprint(desc.size(), workers),
             Self::Markesteijn { passes, .. } => {
                 markesteijn::footprint(desc.size(), passes, workers)
@@ -134,7 +136,7 @@ mod tests {
     use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
     use crate::image::cfa::mosaic::Mosaic;
     use crate::internals::cfa::XTRANS_PATTERN;
-    use crate::memory::footprint::Footprint;
+    use crate::memory::memory_footprint::MemoryFootprint;
 
     /// Mono holds its one plane. Both demosaics hold the input, the three output planes and the
     /// tile buffers of each worker, whatever the frame's size: four workers' here.
@@ -144,7 +146,7 @@ mod tests {
         let odd = PlanarDesc::new((5, 3), ChannelLayout::Mono);
 
         let mono = Demosaic::of(CfaType::Mono, MarkesteijnPasses::One).footprint(even, 4);
-        assert_eq!(mono, Footprint::kept(80 * 4));
+        assert_eq!(mono, MemoryFootprint::kept(80 * 4));
 
         for (cfa_type, workspace) in [
             (
@@ -160,7 +162,7 @@ mod tests {
                 let plane = desc.pixel_count() * 4;
                 assert_eq!(
                     Demosaic::of(cfa_type, MarkesteijnPasses::One).footprint(desc, 4),
-                    Footprint {
+                    MemoryFootprint {
                         kept: 3 * plane,
                         peak: 4 * plane + workspace,
                     },

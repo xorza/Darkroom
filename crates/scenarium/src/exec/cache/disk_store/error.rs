@@ -7,7 +7,7 @@ use std::io;
 use std::path::PathBuf;
 use std::string::FromUtf8Error;
 
-use crate::data::codec::error::CodecError;
+use crate::data::codec::error::ValueCodecError;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::exec::cache::disk_store::store_outcome::StoreOutcome;
 
@@ -73,7 +73,7 @@ pub enum PruneError {
     Remove(#[from] RemovalError),
 }
 
-/// What the blob format itself rejected, apart from [`CodecError`], which this wraps.
+/// What the blob format itself rejected, apart from [`ValueCodecError`], which this wraps.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecFormatError {
     #[error("cache I/O failed")]
@@ -83,14 +83,14 @@ pub enum CodecFormatError {
     #[error("encoding a {type_id:?} value failed")]
     Encode {
         type_id: CustomTypeId,
-        source: CodecError,
+        source: ValueCodecError,
     },
     #[error("no cache codec registered for custom type {0:?}")]
     UnknownType(CustomTypeId),
     #[error("decoding a {type_id:?} value failed")]
     Decode {
         type_id: CustomTypeId,
-        source: CodecError,
+        source: ValueCodecError,
     },
 }
 

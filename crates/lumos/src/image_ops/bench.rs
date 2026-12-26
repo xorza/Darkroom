@@ -108,11 +108,11 @@ impl Op {
             Self::Ghs => Stretch {
                 method: StretchMethod::Ghs {
                     black_point: 0.02,
-                    d: 5.0,
-                    b: 2.0,
-                    sp: 0.05,
-                    lp: 0.01,
-                    hp: 0.9,
+                    strength: 1.791_759,
+                    local_intensity: 2.0,
+                    symmetry_point: 0.05,
+                    shadow_protection: 0.01,
+                    highlight_protection: 0.9,
                 },
                 color: ColorMode::ColorPreserving,
             }

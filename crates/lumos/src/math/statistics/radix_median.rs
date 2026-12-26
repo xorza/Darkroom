@@ -6,6 +6,9 @@
 //! half of the values in that bin. The keys order the values as [`f32::total_cmp`] does, so the
 //! median is bit for bit that of [`median_mut`](crate::math::statistics::median_mut).
 
+use common::par;
+use rayon::prelude::*;
+
 use crate::math::statistics::float;
 
 /// Bins per pass: one for each value of a 16-bit half of a key.
@@ -64,6 +67,46 @@ impl RadixMedian {
             len: 0,
         }
     }
+
+    /// The median of the values that `each(part, read)` hands to `read` in runs, over every part
+    /// below `parts`, `None` where they are none. The parts are counted in parallel, each into a
+    /// histogram of its own ([`Self::HISTOGRAM_BYTES`]), and each is asked for twice.
+    ///
+    /// # Panics
+    /// For no parts, and in a parallel loop's body.
+    pub(crate) fn of_parts(
+        parts: usize,
+        each: impl Fn(usize, &mut dyn FnMut(&[f32])) + Sync,
+    ) -> Option<f32> {
+        let mut histograms: Vec<Self> = (0..parts).map(|_| Self::default()).collect();
+        let mut highs: Vec<HighPass<'_>> = histograms.iter_mut().map(Self::high_pass).collect();
+        par::iter_mut(&mut highs)
+            .enumerate()
+            .for_each(|(part, high)| each(part, &mut |values| high.add_all(values)));
+
+        let mut whole = highs.pop().expect("a median counts one part at least");
+        for part in &highs {
+            whole.absorb(part);
+        }
+        if whole.len() == 0 {
+            return None;
+        }
+        let whole = whole.finish();
+        let mut lows: Vec<LowPass<'_>> = highs
+            .into_iter()
+            .map(|high| high.for_middle(whole.middle))
+            .collect();
+        lows.push(whole);
+        par::iter_mut(&mut lows)
+            .enumerate()
+            .for_each(|(part, low)| each(part, &mut |values| low.add_all(values)));
+
+        let mut whole = lows.pop().expect("the whole's own part");
+        for part in &lows {
+            whole.absorb(part);
+        }
+        Some(whole.median())
+    }
 }
 
 impl<'a> HighPass<'a> {
@@ -91,6 +134,21 @@ impl<'a> HighPass<'a> {
 
     pub(crate) const fn len(&self) -> usize {
         self.len
+    }
+
+    /// The second pass over this pass's own values, for a `middle` a whole of parts found.
+    fn for_middle(self, middle: Middle) -> LowPass<'a> {
+        self.counts.fill(0);
+        LowPass {
+            counts: self.counts,
+            middle,
+        }
+    }
+
+    /// Take in the values `part` counted.
+    fn absorb(&mut self, part: &HighPass<'_>) {
+        add_counts(self.counts, part.counts);
+        self.len += part.len;
     }
 
     pub(crate) fn finish(self) -> LowPass<'a> {
@@ -128,6 +186,34 @@ impl<'a> HighPass<'a> {
 }
 
 impl LowPass<'_> {
+    /// Take in the values `part` read.
+    fn absorb(&mut self, part: &LowPass<'_>) {
+        match (&mut self.middle, part.middle) {
+            (Middle::OneBin { .. }, Middle::OneBin { .. }) => {
+                add_counts(self.counts, part.counts);
+            }
+            (
+                Middle::Split {
+                    lower_max,
+                    upper_min,
+                    ..
+                },
+                Middle::Split {
+                    lower_max: part_max,
+                    upper_min: part_min,
+                    ..
+                },
+            ) => {
+                *lower_max = (*lower_max).max(part_max);
+                *upper_min = (*upper_min).min(part_min);
+            }
+            (Middle::OneBin { .. }, Middle::Split { .. })
+            | (Middle::Split { .. }, Middle::OneBin { .. }) => {
+                unreachable!("a part reads for the middle of its whole")
+            }
+        }
+    }
+
     #[inline]
     pub(crate) fn add(&mut self, value: f32) {
         let key = float::unsigned_key(value);
@@ -241,6 +327,12 @@ impl LowPass<'_> {
     }
 }
 
+fn add_counts(counts: &mut [u32], part: &[u32]) {
+    for (count, part) in counts.iter_mut().zip(part) {
+        *count += part;
+    }
+}
+
 /// Where a rank falls in a histogram: the bin that holds it, and the count of values in the bins
 /// below that one.
 #[derive(Debug, Clone, Copy)]
@@ -321,12 +413,14 @@ mod tests {
                 "{values:?}"
             );
         }
+        assert_eq!(RadixMedian::of_parts(2, |_, read| read(&[])), None);
     }
 
     /// Cross-check against `median_mut` on sets that put the middle ranks in every position, all
     /// far from overflow: signed values on both sides of zero, both zeros, runs of duplicates, and
     /// counts from 1 to 400, odd and even. The two agree bit for bit, and so do runs of 7, which
-    /// leave a remainder to every octet, and of 64, a mask word's.
+    /// leave a remainder to every octet, and of 64, a mask word's, and the values counted in three
+    /// parts, the middle one of none.
     #[test]
     fn the_median_is_bit_identical_to_selection() {
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -358,6 +452,13 @@ mod tests {
                     "{len} values in runs of {run}"
                 );
             }
+            let (first, last) = values.split_at(len / 3);
+            let in_parts = RadixMedian::of_parts(3, |part, read| read([first, &[], last][part]));
+            assert_eq!(
+                in_parts.map(f32::to_bits),
+                Some(expected.to_bits()),
+                "{len} values in parts"
+            );
         }
     }
 }

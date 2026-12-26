@@ -1,7 +1,10 @@
 use super::*;
 use crate::exec::report::node_status::NodeExecStatus;
+use crate::exec::report::run_reporter::RunPhase;
 
+use std::hint;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// A pure source whose value a test can move under it: a pure node's digest does not notice, so
 /// the cached value stands until something re-keys it.
@@ -141,9 +144,40 @@ async fn executed_nodes_reported() {
     assert!(run.missing_inputs().is_empty());
 
     for name in run.ran() {
-        let Some(NodeExecStatus::Executed { elapsed_secs }) = run.status(name) else {
-            panic!("{name} ran, so it reports an elapsed time");
-        };
-        assert!(*elapsed_secs >= 0.0, "{name} has negative elapsed_secs");
+        assert!(
+            matches!(run.status(name), Some(NodeExecStatus::Executed { .. })),
+            "{name}"
+        );
     }
+}
+
+/// A node's time is its own lambda's: one that spins for 5 ms reports at least those and at most
+/// what the whole run took, the same in its status and in its live progress.
+#[tokio::test]
+async fn a_node_reports_the_time_its_lambda_took() {
+    let spin = Duration::from_millis(5);
+    let mut g = TestGraph::new();
+    g.add("spin", |n| {
+        n.sink().observes(move |_| {
+            let start = Instant::now();
+            while start.elapsed() < spin {
+                hint::spin_loop();
+            }
+        })
+    });
+    let mut e = TestEngine::over(g);
+
+    let start = Instant::now();
+    let ReportedRun { run, progress } = e.run_sinks_reporting().await;
+    let total = start.elapsed().as_secs_f64();
+
+    let Some(&NodeExecStatus::Executed { elapsed_secs }) = run.status("spin") else {
+        panic!("{:?}", run.status("spin"));
+    };
+    assert!(elapsed_secs >= spin.as_secs_f64(), "{elapsed_secs}");
+    assert!(elapsed_secs <= total, "{elapsed_secs} of {total}");
+    let Some((_, RunPhase::Succeeded { elapsed_secs: live })) = progress.last() else {
+        panic!("{progress:?}");
+    };
+    assert_eq!(live.to_bits(), elapsed_secs.to_bits());
 }

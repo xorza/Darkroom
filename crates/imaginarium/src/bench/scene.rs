@@ -33,7 +33,7 @@ fn typed_sky<T: Sample>(format: ColorFormat, size: USize2, seed: u64) -> Interle
         .for_each(|(y, row)| {
             let mut rng = Rng::seeded((seed << 40) ^ y as u64);
             for pixel in row.chunks_exact_mut(channel_count) {
-                let star = if rng.index(0..50) == 0 {
+                let star = if rng.idx(0..50) == 0 {
                     rng.unit_f32()
                 } else {
                     0.0

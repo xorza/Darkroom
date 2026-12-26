@@ -1,6 +1,6 @@
-//! The demosaic of a calibrated light, through `CfaImage::demosaic` as production calls it, with
-//! the camera's white balance applied as the tiles read. The `flagged` case is a light whose
-//! defects are repaired and whose brightest photosites are clipped, as calibration leaves one.
+//! The demosaic of a calibrated light, through `CfaImage::demosaic` as production calls it,
+//! balanced as production balances it. The `flagged` case is a light whose defects are repaired and
+//! whose brightest photosites are clipped, as calibration leaves one.
 
 use std::cell::OnceCell;
 

@@ -332,6 +332,12 @@ pub(super) fn write_image(
     header.set_optional(Field::Airmass.keyword(), metadata.header.airmass)?;
     header.set_optional("RA", metadata.header.ra_deg)?;
     header.set_optional("DEC", metadata.header.dec_deg)?;
+    if let Some([red, green_1, blue, green_2]) = metadata.header.camera_white_balance {
+        header.set("LUMWBR", f64::from(red))?;
+        header.set("LUMWBG1", f64::from(green_1))?;
+        header.set("LUMWBB", f64::from(blue))?;
+        header.set("LUMWBG2", f64::from(green_2))?;
+    }
     header.set_optional(Field::PixelSizeX.keyword(), metadata.header.pixel_size_x)?;
     header.set_optional(Field::PixelSizeY.keyword(), metadata.header.pixel_size_y)?;
     if let Some(StackRecord {
@@ -360,24 +366,21 @@ pub(super) fn write_image(
     Ok(())
 }
 
-/// The order the rows of an image of `metadata` are written in: its source's, or first row first
-/// for a synthesized image.
-fn written_row_order(metadata: &ImageMetadata) -> RowOrder {
-    metadata.derived.row_order().unwrap_or(RowOrder::TopDown)
-}
-
 /// Write the source's row order, so a reader that takes `ROWORDER` for the display orientation
-/// shows the frame as its source did.
+/// shows the frame as its source did; no card where the source states none.
 pub(super) fn write_row_order(
     header: &mut Header,
     metadata: &ImageMetadata,
 ) -> fits_well::Result<()> {
-    header.set("ROWORDER", written_row_order(metadata).keyword())?;
+    header.set_optional(
+        "ROWORDER",
+        metadata.derived.row_order().map(RowOrder::keyword),
+    )?;
     Ok(())
 }
 
-/// Write the `cfa_type` mosaic and the camera's white balance. `BAYERPAT` goes out in the
-/// convention `ROWORDER` sets, the reverse of [`SensorCfa::read`](stated_cfa::SensorCfa::read), so
+/// Write the `cfa_type` mosaic. `BAYERPAT` goes out in the convention `ROWORDER` sets, first row
+/// first with none, the reverse of [`SensorCfa::read`](stated_cfa::SensorCfa::read), so
 /// a reload converts it once.
 pub(super) fn write_cfa(
     header: &mut Header,
@@ -394,7 +397,8 @@ pub(super) fn write_cfa(
         }
         CfaType::Mosaic(Mosaic::Bayer(pattern)) => {
             header.set("CFATYPE", "BAYER")?;
-            let pattern = top_down_phase(pattern, written_row_order(metadata), height);
+            let order = metadata.derived.row_order().unwrap_or(RowOrder::TopDown);
+            let pattern = top_down_phase(pattern, order, height);
             header.set("BAYERPAT", pattern.bayerpat())?;
         }
         CfaType::Mosaic(Mosaic::XTrans(pattern)) => {
@@ -409,35 +413,16 @@ pub(super) fn write_cfa(
             }
         }
     }
-
-    if let Some([red, green_1, blue, green_2]) = metadata.header.camera_white_balance {
-        header.set("LUMWBR", f64::from(red))?;
-        header.set("LUMWBG1", f64::from(green_1))?;
-        header.set("LUMWBB", f64::from(blue))?;
-        header.set("LUMWBG2", f64::from(green_2))?;
-    }
     Ok(())
 }
 
-/// Which way up the stored rows are, as `ROWORDER` declares it. The FITS standard has no
-/// `ROWORDER`; a file without it is read as first row first, as its writers mean it.
-pub(super) fn read_row_order(header: &Header) -> Result<RowOrder, FitsLoadError> {
-    Ok(header
-        .get_text("ROWORDER")?
-        .map_or(RowOrder::TopDown, row_order_of))
-}
-
-/// Anything a keyword does not spell as `BOTTOM-UP` is top-down, as a writer that says nothing
-/// means.
-fn row_order_of(value: &str) -> RowOrder {
-    if value
-        .trim()
-        .eq_ignore_ascii_case(RowOrder::BottomUp.keyword())
-    {
-        RowOrder::BottomUp
-    } else {
-        RowOrder::TopDown
-    }
+/// Which way up the stored rows are, as `ROWORDER` declares it; `None` for a file without the card,
+/// which the FITS standard does not know, and for a word that is neither order's.
+pub(super) fn read_row_order(header: &Header) -> Result<Option<RowOrder>, FitsLoadError> {
+    let stated = header.get_text("ROWORDER")?.map(str::trim);
+    Ok([RowOrder::TopDown, RowOrder::BottomUp]
+        .into_iter()
+        .find(|order| stated.is_some_and(|stated| stated.eq_ignore_ascii_case(order.keyword()))))
 }
 
 fn read_camera_white_balance(header: &Header) -> Result<Option<[f32; 4]>, FitsLoadError> {

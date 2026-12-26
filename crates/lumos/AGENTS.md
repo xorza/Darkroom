@@ -51,15 +51,28 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **The memory budget is soft: it steers caching and spilling, and never refuses
   work.** A run reads the memory it plans for once, at its entry — the
   caller's override, else what the system reports available — and plans with
-  a share of it whether frames stay resident or spill to the run's scratch,
-  and how wide each stage runs: it trades memory for disk I/O. A stage that
+  a share of it how many frames stay in memory while the rest spill to the
+  run's scratch, and how wide each stage runs: it trades memory for disk I/O. A stage that
   needs more than the budget runs anyway; it logs its overcommit and
   continues.
+- **A set too large for the memory spills only the frames that do not fit.** A
+  set stays whole where the narrowest step of each stage it waits through fits
+  beside it; else its stage runs as wide as it can, and what that leaves holds
+  frames. A frame's place in its set alone says where it lies, so a run repeats
+  exactly. The prepared lights in memory are the first the warp takes and the
+  warped ones the last it stores: what waits falls as what stays rises, so the
+  peak is the larger of the two sets, not their sum. Refused: a set in memory or
+  on the disk as one, which writes and reads all of a set a frame too large; the
+  most frames at any width, which always ends at one worker; the first warped
+  lights kept, which adds the two sets.
 - **No decode or stage is refused for its size.** Nothing compares what a file
-  or a stage needs with the budget or with the system's memory. An allocation
-  the system cannot back stops the process. Refused: a ceiling of a share of
-  the available memory or of the physical RAM, which blocks files the machine
-  can load.
+  or a stage needs with the budget or with the system's memory. The system
+  itself may refuse: the samples a raster's header states, a FITS image's
+  planes and the flags beside either are asked for with a way to fail, and the
+  load then fails with an error that names the file, as a header states any
+  size in a few bytes. Any other allocation the system cannot back stops the
+  process. Refused: a ceiling of a share of the available memory or of the
+  physical RAM, which blocks files the machine can load.
 
 ## I/O
 
@@ -114,7 +127,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   stated; a written file carries no `DATAMAX`.
 - **`ROWORDER` states the rows as stored**, the keyword being the "order of the rows in image
   array" ([Siril, FITS orientation](https://siril.readthedocs.io/en/stable/file-formats/FITS.html)),
-  with `BAYERPAT` in that convention; a frame of no source order is written `TOP-DOWN`. Refused:
+  with `BAYERPAT` in that convention. A file with no card states no order and is compared with
+  none, its `BAYERPAT` read first row first, and a frame of no source order is written with no card;
+  a master and a light that state other orders are refused. Refused: taking a silent file as
+  `TOP-DOWN`, which refuses a master that may fit and hides one that does not;
   `TOP-DOWN` always with the truth in a keyword only lumos reads; reordering rows on write, which
   mirrors a master against its sub-frames.
 - **A sensor frame that names no pattern is mono unless its pixels show a mosaic.** No capture
@@ -122,7 +138,7 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   ([source](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/demosaicing.c)); the check
   of the pixels is lumos's own, on the medians of the four positions of a 2 × 2 grid. A bias or a
   dark of such files states no pattern, as it is subtracted by position, and the report counts
-  them. Refused: mono with a warning alone, which gives a color camera a gray master; a refusal by
+  them. Refused: mono with a warning alone, which gives a color camera a mono master; a refusal by
   default, which shuts out every mono camera; an inferred flat under a mosaic light, as a flat is
   normalized per color. Not caught: a sky too dark to tell the colors apart, and X-Trans, whose
   2 × 2 positions hold nearly equal shares of green.
@@ -142,9 +158,15 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   or gain; a stack product or a bundle, which is nothing without its record, is refused. Refused:
   `BSCALE` alone, which says nothing of who wrote it; a refusal of every such file, which shuts out a
   frame a person only looked at and saved.
-- **A float FITS whose samples pass what a normalized image holds, and that states no scale, is
-  refused with the setting that answers it**, `Full Scale` in the editor. Refused: 65535 for
-  it, as Siril divides, which is a guess that a 12-bit or a summed frame proves wrong.
+- **A float file's scale is one rule, for FITS and TIFF, and its largest sample has to fit it.**
+  Samples past what a normalized image holds that nothing declares, and samples a normalized image holds
+  beside a `DATAMAX` past it, are refused with the setting that answers them, `Full Scale` in the
+  editor. Refused: 65535 for the first, as Siril divides, which is a guess that a 12-bit or a summed
+  frame proves wrong; the second divided, which leaves a master that subtracts nothing.
+- **A full scale reads a set's normalized files with its files in ADU**: it is the unit of samples
+  divided before and the divisor of the rest, so one setting relates a master another program
+  normalized to integer lights. Refused: refusing such a master, which no one setting for the set
+  then loads.
 - **`preview` reads a three-plane FITS cube as RGB** whatever `FitsCubeInterpretation` says, and
   clamps a mosaic's preview to `[0, 1]` from either container, recorded as `clipped`, through one
   `LoadCtx::demosaic_preview`; `linear` and `cfa` keep refusing an undeclared cube.
@@ -157,6 +179,12 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   contrast loses or gains flux, 23 % of red at half green's response. The camera's setting serves
   where too few cells show. Refused: that setting first, which is of the scene it was set for and
   which no astronomy camera's file states; the sky's ratio, which is of the light pollution.
+- **The stars' balance tests saturation where it reads the samples**, by level where the decoder
+  flagged none, as the dark scale and calibration do. Refused: flagging inside the demosaic, which
+  gives a preview a flag plane and other flags than its file's.
+- **A balance tile's noise is at least its rounding's**, the stated quantization σ over the root of
+  the photosites averaged: under a sky quieter than a step the MAD is 0, and no star shows. Refused:
+  half a step, a second constant for one quantity.
 - **RCD sees its samples raised to 3σ above zero**, and by nothing where the sky is there already.
   Its ratio divides by low-passed samples, which on a dark-subtracted sky are noise. Siril maps a
   float frame's lowest sample to zero before librtprocess
@@ -176,6 +204,14 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   binning — as [Siril's calibration](https://siril.readthedocs.io/en/latest/preprocessing/calibration.html)
   asks; a side that states nothing counts as unverified, and a filter differing between flat and
   light is recorded, not refused. Refused: recording a stated difference and calibrating anyway.
+- **A master loses its bias to a bias of its own setting alone.** A flat-dark of another setting
+  stays whole and takes the offset out of the flat itself; a dark of another is taken whole from the
+  lights, with a warning, and the bias serves the flats alone. So Siril works by hand: its darks
+  hold the offset and its bias calibrates the flats
+  ([calibration](https://siril.readthedocs.io/en/stable/preprocessing/calibration.html)). Refused:
+  refusing the set, by which the person leaves the bias out and the flats lack one; dropping the
+  bias whenever there are flat-darks, which loses their scaling where the settings agree. Cost: such
+  a dark is not scaled to another exposure, and hot pixels are found with the bias pattern in.
 - **Dark current changes 12 % a degree**, doubling every 5.5–6.3 °C (Widenhorn et al., Proc. SPIE
   4669, 2002). A dark-scale fit replaces the exposure ratio where its relative standard error is
   below that ratio's uncertainty — `12 % · max(|ΔT|, 1 °C)` where a temperature and the exposure
@@ -252,8 +288,8 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   fit's own χ², wrong up to five times.
 - **A region has no maximum area by default**, as SExtractor ships `DETECT_MAXAREA 0`. Refused: a
   limit derived from the FWHM, which needs a profile to turn brightness into area.
-- **A background tile reads at most 1024 samples**, its median and MAD to about 3 % and 4 % at one
-  σ, which the mesh's spline and median filter average further. Refused: every pixel, four times
+- **A background tile reads at most 1024 samples**, its median and MAD each to about 4 % at
+  one σ, which the mesh's spline and median filter average further. Refused: every pixel, four times
   the statistics' cost for a precision no stage downstream resolves.
 - **A mosaic's noise is the 3σ-clipped RMS of its same-color differences**, as Siril takes a FITS
   image's ([`quantize.c`](https://gitlab.com/free-astro/siril/-/blob/master/src/algos/quantize.c)).
@@ -283,6 +319,14 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **The GRIC caps a pair at the final fit's own gate**, χ²₀.₉₉₉(2). Refused: Torr's 4, past which
   13 % of true pairs lie, so the few corner stars that show a lens in a sparse field never repay the
   terms that follow them.
+- **The GRIC's scale comes from the most general fit with three numbers a parameter**, where the
+  estimate is within 8 %, or from the simplest fit when none has as many. The criterion takes the σ
+  of the noise itself, estimated apart from the candidate it scores
+  ([Torr 2002](https://www.robots.ox.ac.uk/~phst/Papers/IJCV03-model/ijcv03.zip), eq. 43 and 47).
+  The cost: a lens in a field of nine or ten matched stars may go uncorrected. Refused: the most
+  general fit always, by which a sparse frame with no lens is bent by its own noise; no candidate
+  under three numbers a parameter, no better without a lens and worse with one; BIC with an unknown
+  variance, which keeps the rigid model less often.
 - **A registration beats chance**: its pairs are held against what a random field of the target's
   star density would give within the same residual, as astrometry.net accepts a match by its odds
   (`solver/verify.c`). Two unrelated skies of 2000 stars always share some twenty pairs under the
@@ -299,9 +343,15 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   dimension, whose robustness the gate already gives.
 - **A position σ the catalogs miss is an excess variance the final fit estimates**: each pass
   takes the `σ_e²` that puts the median of `dᵢ/√(σᵢ² + σ_e²)` at the Rayleigh median
-  `√(2 ln 2)`, `median(dᵢ²/(2 ln 2) − σᵢ²)` in closed form, and weighs each pair by `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the
-  residuals, as Astrometry.net and SCAMP add a systematic floor in quadrature to each centroid's
-  error.
+  `√(2 ln 2)`, `median(dᵢ²/(2 ln 2) − σᵢ²)` in closed form, and weighs each pair by
+  `1/(σᵢ² + σ_e²)`, 0 where the formal σ explains the residuals, as Astrometry.net and SCAMP add a
+  systematic floor in quadrature to each centroid's error.
+- **The excess variance is unbiased for the parameters fitted**: over `n` pairs and a fit of `k`
+  parameters, `dᵢ²` counts `N/(N − k)` times, `N = 2n`, as Kanatani divides the residual by `rN − p`
+  ([Model Selection for Geometric Inference](https://iim.cs.tut.ac.jp/member/kanatani/papers/acmodel.pdf),
+  §4.7). The factor stands on `dᵢ²`, not on `σᵢ²`, which is stated and not fitted. Refused: Torr and
+  Murray's `1 + 5/(n − p)`, too wide for the small models and too narrow for SIP orders 3 and 4; a
+  factor per pair from its leverage, no nearer in simulation.
 - **A SIP fit's rotation and scale are closed form**: with the terms partialled out, the weighted
   Procrustes angle `atan2(Σ r̃ × t̃, Σ r̃ · t̃)` (Schönemann 1966) and, for a similarity, the scale
   that angle's cross-covariance has over `Σ |r̃|²`, then one solve for the terms.
@@ -387,11 +437,12 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   under ten pairs, as green and blue have behind a filter that passes red alone, takes the gain of
   the channel that measured its own best: the exposure and the haze are the light's, and the air
   tells its colors apart by far less than a few bright pixels miss a gain by. With no such channel
-  the light takes the median ratio of the pixels bright in both frames, and 1 where fewer than
-  sixteen are; the report counts both. Refused: one route a set, where one sparse
-  light takes the stars from all others; a route a channel, which moves the light's color; a Deming
-  fit over the pixels, which assumes one noise variance where the residual grows with the signal
-  and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
+  the light takes the median ratio of the pixels bright in both frames, a channel where fewer than
+  sixteen are again that of the best measured, and with no channel measured the gain the frames'
+  domains state, 1 where one states none; the report counts both. Refused: one route a set, where
+  one sparse light takes the stars from all others; a route a channel, which moves the light's
+  color; a Deming fit over the pixels, which assumes one noise variance where the residual grows
+  with the signal and moved a sound ratio by up to a third; the ratio of two blank skies' spreads, which is that of
   their noises.
 - **A frame's background is matched by a quadratic, or by a plane where a quadratic would
   extrapolate**, fitted to tile medians of what is left between the two frames, as LSST matches a
@@ -459,7 +510,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **3σ for lights**, as Siril (`src/core/settings.c`) and ccdproc's `combine`. Refused: 2.5σ, which
   costs 5 % of the exposure at every pixel for a gain where an outlier lies.
 - **Three samples take their median**, under every rejection but the CCD model's, which knows the
-  outlier of three without a spread to measure: the survivor floor would average a hit in. Flats
+  outlier of three without a spread to measure: the survivor floor would average a hit in. A trim,
+  which takes as many from both ends, takes the median of four as well, and meets
+  `StackConfig::min_survivors` by dropping less at both. Refused: a trim exempt from the minimum,
+  whose 40 % of five leaves one sample and no scatter. Flats
   are clipped as darks are, from four frames up. Refused: a floor of eight for flats, whose median
   costs up to 1.5 times the mean's variance.
 - **A trim's planes state the trimmed mean's variance**, the scatter's by
@@ -469,8 +523,10 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **A master states the electrons of all its frames as its `EGAIN`**, SWarp's maximum equivalent gain
   (`src/coadd.c`): the mean of sixteen frames has a sixteenth of one's photon noise, which one
   frame's gain overstates. The least of the channels', and none for a median, whose noise is no
-  fixed share of a mean's. A drizzle at scale `s` divides it by `s²`, as its pixels keep the sky's
-  brightness. Refused: the reference frame's.
+  fixed share of a mean's. It is that of the master's own pixels: a frame's electrons times how many
+  of its pixels one of the grid covers, so a stack on an anchor of finer pixels states fewer, and a
+  drizzle at scale `s` divides it by `s²`, as either keeps the sky's brightness. Refused: the
+  reference frame's.
 - **A stack's record is part of its header** (`StackRecord`), so a master that is stacked again adds
   the frames it holds and not one. The count and the total exposure are Siril's `STACKCNT` and
   `LIVETIME`, the end FITS's `MJD-END`; `DATE-OBS` is the first frame's, and `EXPTIME` stays what
@@ -497,8 +553,14 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
   step, the range of the 3 × 3 pixels around, which still cut 2.7 %.
 - **A stack that rejects nothing judges nothing**: it holds a share of each hit, and holding a frame
   to it would cut the good pixels beside the bad ones.
-- **A pixel at its bound leaves where the stack holds a measurement**, whether or not outliers do, as
-  a mean cannot use a lower bound beside values.
+- **A pixel at its bound leaves where the stack pixel under it holds a measurement**, whether or not
+  outliers do, as a mean cannot use a lower bound beside values. Beside a clipped star of the stack
+  it leaves only when it lies no higher than the stack there, as a long exposure clips where a short
+  one does not and its bound above the stack is still light. Refused: the bounds of every stack
+  pixel within the blot's reach, which kept hits beside a clipped star.
+- **A frame's own trails stay out of its drizzle** as they stayed out of the stack: the stack's
+  marks, grown past what a band finds, are read where each pixel lies on it. Refused: growing them again on
+  each frame's own pixels, a second search for what the stack found.
 - **A mosaic is stacked demosaiced and dropped by color**: the demosaiced frames measure its scale and
   its outliers, and no color of the output is interpolated from another.
 - **A registered run drizzles only when asked**, a mosaic too, and hands back both masters, as
@@ -510,6 +572,14 @@ error, fnv1a, math, memory, progress, recycled, scratch_pool, unsafe_send_ptr
 - **The sums hold a plane only for what was asked for**, and count the frames that reach a pixel in
   `f32`, exact to 2²⁴ of them and the coverage's own memory. Refused: `u16`, which needs a refusal
   past 65 535 lights.
+
+## Image ops
+
+- **A fill takes no part in a statistic or a filter and keeps its value; a map of each sample by
+  itself treats it as any.** A filter or a model mixes pixels, so a border no frame reached would
+  bleed into the sky beside it, and what it writes there would pass for data; a curve, a gain or a
+  shift spreads nothing. Refused: a fill left out of the maps too, a branch at each pixel for a
+  value nothing reads.
 
 ## Ownership
 

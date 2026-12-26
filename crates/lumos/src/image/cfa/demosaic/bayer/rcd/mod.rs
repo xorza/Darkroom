@@ -15,7 +15,7 @@ use crate::image::cfa::demosaic::bayer::rcd::tile::Tile;
 use crate::image::cfa::demosaic::mosaic_view::MosaicView;
 use crate::image::cfa::demosaic::tiled;
 use crate::image::cfa::demosaic::tiled::{TileKernel, Tiling};
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 use common::USize2;
 use simd::{F32x8, Isa, Mask8};
 
@@ -39,7 +39,7 @@ pub(super) const INTERPOLATED_BORDER: usize = 10;
 /// 67 ms at 144, 69 ms at 160, 77 ms at 192 and 105 ms at 256.
 const TILE: usize = 128;
 
-pub(crate) const fn footprint(size: USize2, workers: usize) -> Footprint {
+pub(crate) const fn footprint(size: USize2, workers: usize) -> MemoryFootprint {
     tiled::footprint(size, Tile::bytes(), workers)
 }
 

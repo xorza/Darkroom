@@ -91,6 +91,7 @@ fn each_frame_loses_what_the_subtractor_holds() {
         3,
         &CalibrationError::MasterMismatch {
             component: MasterRole::FlatDark,
+            target: SubtractionTarget::Master(MasterRole::Flat),
             source: MasterMismatch::Exposure {
                 frame: 2.0,
                 dark: 1.0,

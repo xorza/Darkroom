@@ -135,12 +135,12 @@ enum At {
 /// Where a wire's two ends sit: its output's port or its event's glyph, and its input's port or
 /// its trigger's glyph.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Span {
+pub(crate) struct WireSpan {
     pub(crate) start: Vec2,
     pub(crate) end: Vec2,
 }
 
-impl Span {
+impl WireSpan {
     /// The ends of `wire`, of the graph in view, as `geometry` places them, or `None` while a port
     /// has not recorded yet.
     pub(crate) fn of(
@@ -164,7 +164,7 @@ impl Span {
 }
 
 impl TieLayout {
-    pub(crate) fn rebuild(&mut self, view: &GraphView, span: impl Fn(WireKey) -> Option<Span>) {
+    pub(crate) fn rebuild(&mut self, view: &GraphView, span: impl Fn(WireKey) -> Option<WireSpan>) {
         self.clear();
         self.bands
             .extend(view.ties.iter().map(|(&tie, placed)| Band {
@@ -176,7 +176,7 @@ impl TieLayout {
                 strands: 0..0,
             }));
         for (&key, route) in &view.routes {
-            let Some(Span { start, end }) = span(key) else {
+            let Some(WireSpan { start, end }) = span(key) else {
                 continue;
             };
             let wire = u32::try_from(self.wires.len()).expect("a frame's wires fit a u32");

@@ -6,7 +6,7 @@ pub(crate) mod recent_documents;
 pub(crate) mod run_mode;
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 use common::{SerdeFormat, fs};
 use glam::IVec2;
@@ -70,7 +70,7 @@ pub(crate) enum ViewerBg {
     Theme,
     Black,
     White,
-    /// Neutral gray checkerboard, the transparency reference.
+    /// Neutral checkerboard, the transparency reference.
     Checker,
 }
 
@@ -207,7 +207,9 @@ impl Preferences {
         Self::read(path).map(Option::unwrap_or_default)
     }
 
-    /// [`Self::load_from`], `None` for a missing file.
+    /// [`Self::load_from`], `None` for a missing file. A relative path, which only a person writes
+    /// there, is taken against the file's folder, as the working directory differs between a
+    /// terminal and a desktop launch.
     fn read(path: &Path) -> Result<Option<Self>, PreferencesLoadError> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
@@ -220,14 +222,37 @@ impl Preferences {
                 .into());
             }
         };
-        match SerdeFormat::Ron.deserialize(&bytes) {
-            Ok(preferences) => Ok(Some(preferences)),
-            Err(source) => Err(PreferencesParseError {
-                path: path.to_path_buf(),
-                source: Box::new(source),
+        let mut read: Self =
+            SerdeFormat::Ron
+                .deserialize(&bytes)
+                .map_err(|source| PreferencesParseError {
+                    path: path.to_path_buf(),
+                    source: Box::new(source),
+                })?;
+        let folder = path.parent().unwrap_or(path);
+        for held in read.single_paths().into_iter().flatten() {
+            // An empty path is an unset one.
+            if held.is_relative() && !held.as_os_str().is_empty() {
+                let joined = folder.join(&*held);
+                *held = path::absolute(&joined).unwrap_or(joined);
             }
-            .into()),
         }
+        Ok(Some(read))
+    }
+
+    /// Each path but the recent documents'.
+    const fn single_paths(&mut self) -> [&mut Option<PathBuf>; 4] {
+        let Self {
+            document_path,
+            ml_models:
+                MlModelPaths {
+                    denoise,
+                    star_removal,
+                },
+            library_folder,
+            ..
+        } = self;
+        [document_path, denoise, star_removal, library_folder]
     }
 
     /// What the file can hold: everything but a path that is not Unicode, which text has no form
@@ -247,17 +272,7 @@ impl Preferences {
         };
         let mut kept = self.clone();
         kept.recent.retain(is_text);
-        let Self {
-            document_path,
-            ml_models:
-                MlModelPaths {
-                    denoise,
-                    star_removal,
-                },
-            library_folder,
-            ..
-        } = &mut kept;
-        for path in [document_path, denoise, star_removal, library_folder] {
+        for path in kept.single_paths() {
             path.take_if(|path| !is_text(path));
         }
         kept

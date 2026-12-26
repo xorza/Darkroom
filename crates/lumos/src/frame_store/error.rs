@@ -18,9 +18,10 @@ pub enum FrameStoreError {
         #[source]
         source: io::Error,
     },
-    #[error("failed to open frame-store file '{path}'")]
-    OpenFile {
-        path: PathBuf,
+    /// A file of a run's scratch, which has no name to give once it is made.
+    #[error("failed to use a scratch file in '{dir}'")]
+    Scratch {
+        dir: PathBuf,
         #[source]
         source: io::Error,
     },

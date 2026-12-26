@@ -1,5 +1,7 @@
 //! [`GroupMasters`]: which masters each light of a run is calibrated by.
 
+use std::ptr;
+
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::calibration::dark_scale::DarkScaleSource;
@@ -46,7 +48,7 @@ impl<'a> GroupMasters<'a> {
 
     /// What calibrating lights to `outcomes` by these masters could not check, or did in a weaker
     /// form than asked: each fact counted once per light that met it, and the floored photosites
-    /// of every group's flat.
+    /// of each flat, once for all the groups that share its bundle.
     pub(super) fn report(
         &self,
         outcomes: impl IntoIterator<Item = CalibrationOutcome>,
@@ -57,7 +59,9 @@ impl<'a> GroupMasters<'a> {
                 .filter_map(CalibrationMasters::flat_dark)
                 .reduce(DarkComparison::union),
             floored_flat_pixels: masters()
-                .map(|masters| masters.floored_flat_pixels() as u64)
+                .enumerate()
+                .filter(|&(idx, held)| !masters().take(idx).any(|earlier| ptr::eq(earlier, held)))
+                .map(|(_, masters)| masters.floored_flat_pixels() as u64)
                 .sum(),
             ..CalibrationReport::default()
         };

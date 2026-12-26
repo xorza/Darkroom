@@ -5,9 +5,9 @@ use rayon::iter;
 use rayon::prelude::*;
 
 use crate::combine::frame_read::pixel_group::PixelGroup;
+use crate::combine::measured_set::band_medians::{BandMedianRow, BandMedians, Waiting};
 use crate::combine::measured_set::chunk_gather::{ChunkGather, Gathered};
 use crate::combine::measured_set::combine_scratch::CombineScratch;
-use crate::combine::measured_set::median_rows::{MedianRow, MedianRows, Waiting};
 use crate::combine::measured_set::output_planes::QualityRows;
 use crate::combine::measured_set::row_tallies::RowTallies;
 use crate::combine::reducer::lane_reducer::{FirstPass, LaneReducer};
@@ -44,7 +44,7 @@ impl ChunkReducer<'_> {
     pub(super) fn reduce_by_bands(
         &self,
         rows: &mut [QualityRows<'_>],
-        medians: &mut MedianRows,
+        medians: &mut BandMedians,
     ) -> RowTallies {
         let ChunkCtx {
             width,
@@ -71,7 +71,7 @@ impl ChunkReducer<'_> {
                 .zip(par::chunks_mut(&mut unit_rows[first..], *width))
                 .enumerate()
                 .map(|(row_idx, ((row, medians), units))| {
-                    let medians = MedianRow { medians, units };
+                    let medians = BandMedianRow { medians, units };
                     self.unless_cancelled(|scratch| {
                         self.screen_row(start - above + row_idx, row, medians, scratch)
                     })
@@ -156,7 +156,7 @@ impl ChunkReducer<'_> {
         &self,
         y: usize,
         mut row: Option<&mut QualityRows<'_>>,
-        mut medians: MedianRow<'_>,
+        mut medians: BandMedianRow<'_>,
         scratch: &mut CombineScratch,
     ) -> RowTallies {
         let tallies = self.each_group(y, scratch, |group, gathered, scratch, tallies| {

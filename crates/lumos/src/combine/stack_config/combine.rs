@@ -50,7 +50,7 @@ impl Combine {
         Self::rejected(Rejection::winsorized(sigma))
     }
 
-    /// A trimmed mean, dropping `percent` of the samples from each end, with the median below four
+    /// A trimmed mean, dropping `percent` of the samples from each end, with the median below five
     /// samples.
     pub const fn trim(percent: f32) -> Self {
         Self::rejected(Rejection::trim(percent))

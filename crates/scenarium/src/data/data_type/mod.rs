@@ -44,7 +44,7 @@ pub enum FileMode {
 
 impl FileMode {
     /// Whether a value of this mode is a list of paths rather than one.
-    pub const fn holds_many(self) -> bool {
+    pub(crate) const fn holds_many(self) -> bool {
         matches!(self, Self::OpenMany)
     }
 }
@@ -70,7 +70,7 @@ pub enum DataType {
 
 impl DataType {
     /// The zero of a scalar or a path type: the half of
-    /// [`Library::type_default`](crate::Library::type_default) a type answers alone.
+    /// `Library::type_default` a type answers alone.
     pub(crate) const fn default_value(self) -> Option<ConstValue> {
         Some(match self {
             Self::Float => ConstValue::Float(0.0),
@@ -139,18 +139,18 @@ impl DataType {
     ///   the runtime read: every scalar but a float with no integer on an `Int` port.
     ///   [`Strictness::Declared`] demands the exact kind, so a `Bool` default on an `Int` port is
     ///   caught at registration.
-    /// - **Enums.** A literal is a variant *name*; only a [`Library`](crate::Library) knows
-    ///   whether it is registered, so the caller supplies `enum_variant`. Declaration time has no
-    ///   registry yet and passes `|_, _| true`; `LibraryBuilder::build` checks defaults later.
+    /// - **Enums and custom types.** A literal is the *name* of an enum's variant or of a custom
+    ///   type's pick; only a [`Library`](crate::Library) knows whether it is registered, so the
+    ///   caller supplies `variant`. Declaration time has no registry yet and passes `|_, _| true`;
+    ///   `LibraryBuilder::build` checks defaults later.
     ///
     /// A path is checked for its kind of value alone (one or several), not its extension, which
-    /// varies in case and may be absent. A `Custom` port has no literal form; `Any` takes
-    /// anything.
+    /// varies in case and may be absent. `Any` takes anything.
     pub(crate) fn accepts_const(
         self,
         value: &ConstValue,
         strictness: Strictness,
-        enum_variant: impl FnOnce(EnumId, &str) -> bool,
+        variant: impl FnOnce(Self, &str) -> bool,
     ) -> bool {
         match self {
             Self::Any => true,
@@ -169,10 +169,9 @@ impl DataType {
                 matches!(value, ConstValue::FsPaths(_))
             }
             Self::Dir | Self::File { .. } => matches!(value, ConstValue::FsPath(_)),
-            Self::Enum(enum_id) => {
-                matches!(value, ConstValue::Enum(name) if enum_variant(enum_id, name))
+            Self::Enum(_) | Self::Custom(_) => {
+                matches!(value, ConstValue::Enum(name) if variant(self, name))
             }
-            Self::Custom(_) => false,
         }
     }
 }

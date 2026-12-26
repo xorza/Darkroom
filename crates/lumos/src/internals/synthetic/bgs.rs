@@ -93,8 +93,8 @@ pub(crate) struct NebulaConfig {
     /// Fraction of image diagonal.
     pub(crate) radius: f32,
     pub(crate) amplitude: f32,
-    /// Higher is softer.
-    pub(crate) softness: f32,
+    /// The nebula is `e^-falloff` of its peak at `radius`.
+    pub(crate) falloff: f32,
     /// 1.0 is circular.
     pub(crate) aspect_ratio: f32,
     /// Radians.
@@ -107,7 +107,7 @@ impl Default for NebulaConfig {
             center: Vec2::splat(0.5),
             radius: 0.3,
             amplitude: 0.2,
-            softness: 2.0,
+            falloff: 2.0,
             aspect_ratio: 1.0,
             angle: 0.0,
         }
@@ -139,8 +139,8 @@ impl NebulaConfig {
                 let r_sq = dx_rot * dx_rot + dy_rot * dy_rot;
                 let t = r_sq / radius_sq;
 
-                let falloff = (-t * self.softness).libm_exp();
-                pixels[size.idx_of(USizeVec2::new(x, y))] += self.amplitude * falloff;
+                pixels[size.idx_of(USizeVec2::new(x, y))] +=
+                    self.amplitude * (-t * self.falloff).libm_exp();
             }
         }
     }
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(pixels.pixels(), [0.5; 4]);
     }
 
-    /// (32, 32) is the centre of a 64×64 frame, radius 0, so it reads `center_level` exactly. The
+    /// (32, 32) is the centre of a 64×64 frame, radius 0, so it reads `center` exactly. The
     /// corner (0, 0) is at the corner radius, `t = 1`, so it reads `0.5 + (0.1 − 0.5)`: two f32
     /// roundings of at most half an ulp of 0.4 each, ε/4 in all.
     #[test]

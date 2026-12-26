@@ -1,6 +1,8 @@
-use std::mem;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+use std::{mem, thread};
 
+use common::MutexExt;
 use imaginarium::InterleavedImage;
 
 use super::*;
@@ -8,13 +10,18 @@ use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
 use palantir::{App, Harness, OffscreenHost, WindowToken};
 
 use lens::Choice;
-use scenarium::{Binding, ConstValue, InputPort, Node, NodeId, SpecialNode};
+use scenarium::{
+    Binding, ConstValue, CustomTypeId, CustomValue, InputPort, Node, NodeId, SpecialNode,
+};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::preview_func;
 use crate::core::wake;
+
+/// The longest a test waits for the converter thread.
+const WAIT: Duration = Duration::from_secs(10);
 
 impl PreviewStore {
     fn next_converted(&self) -> Converted {
@@ -52,7 +59,7 @@ fn document_with_display(node: ProgramId, stretch: DisplayStretch) -> Document {
 fn capped_target_preserves_aspect_without_upscaling() {
     let device = NonZeroU32::new(16_384);
 
-    // No ceiling: the source's own dimensions, however large.
+    // No ceiling: the source's own size, however large.
     assert_eq!(
         capped_target(UVec2::new(30_000, 20_000), None),
         UVec2::new(30_000, 20_000)
@@ -107,8 +114,7 @@ fn conversion_produces_opaque_rgba8_at_the_target_size() {
 }
 
 /// An edge one past `u32::MAX` is refused, not wrapped to a 0-wide texture, on either axis;
-/// `u32::MAX` itself fits, and a zero edge is empty. Descriptions only: no image that wide fits in
-/// memory.
+/// `u32::MAX` itself fits. Descriptions only: no image that wide fits in memory.
 #[test]
 fn native_size_refuses_an_edge_no_texture_holds() {
     let size = |width, height| {
@@ -503,6 +509,117 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
         "resident",
         "viewed again, it converts again"
     );
+}
+
+/// Names the thread that drops it.
+#[derive(Debug)]
+struct DropProbe(mpsc::Sender<String>);
+
+impl Drop for DropProbe {
+    fn drop(&mut self) {
+        let name = thread::current().name().unwrap_or("unnamed").to_owned();
+        self.0.send(name).ok();
+    }
+}
+
+/// Holds the converter thread at its conversion until the test lets it go.
+#[derive(Debug)]
+struct Gate(Mutex<mpsc::Receiver<()>>);
+
+impl fmt::Display for DropProbe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("probe")
+    }
+}
+
+impl fmt::Display for Gate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let opened = self.0.lock_unpoisoned();
+        opened.recv_timeout(WAIT).expect("the test opens the gate");
+        f.write_str("gate")
+    }
+}
+
+impl CustomValue for DropProbe {
+    fn custom_type_id(&self) -> CustomTypeId {
+        CustomTypeId::literal("daecec01-3c40-48f7-8b4e-5d27e984a8d7")
+    }
+}
+
+impl CustomValue for Gate {
+    fn custom_type_id(&self) -> CustomTypeId {
+        CustomTypeId::literal("435a0e22-a6a3-4393-9f0e-1e89645045fc")
+    }
+}
+
+/// No image is freed on the frame that lets it go: the converter thread drops the source of a card
+/// that is replaced, refused, removed, cleared or swept, and of a waiting conversion that a newer
+/// one replaces or a removal drops.
+#[test]
+fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
+    type LetGo = fn(&mut PreviewStore, &Ui, ProgramId);
+
+    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let node = ProgramId::from(NodeId::unique());
+    let (dropped, names) = mpsc::channel();
+    let kept = || Card::Unstretched {
+        error: DrawablePreviewError::NotAnImage,
+        source: DynamicValue::from_custom(DropProbe(dropped.clone())),
+        stretch: DisplayStretch::Linear,
+    };
+    let freed_on = |what: &str| {
+        let name = names.recv_timeout(WAIT);
+        assert_eq!(name.as_deref(), Ok("preview"), "{what}");
+    };
+
+    let ways: [(&str, LetGo); 4] = [
+        ("replaced", |store, ui, node| {
+            store.land_converted(ui, node, Card::Text("7".to_owned()));
+        }),
+        ("removed", |store, _, node| store.remove(node)),
+        ("cleared", |store, _, _| store.clear()),
+        ("swept", |store, _, _| store.reconcile(&Document::default())),
+    ];
+    let mut store = PreviewStore::new(wake::internals::noop());
+    for (way, let_go) in ways {
+        store.land_converted(arena.ui(), node, kept());
+        assert!(
+            names.try_recv().is_err(),
+            "{way}: the card holds its source"
+        );
+        let_go(&mut store, arena.ui(), node);
+        freed_on(way);
+    }
+
+    let refused = Converted {
+        program_id: ProgramId::from(NodeId::unique()),
+        ticket: Ticket::default(),
+        outcome: Outcome::Card(kept()),
+    };
+    store.land_one(arena.ui(), refused);
+    freed_on("refused");
+
+    // The first conversion holds the thread, so the next ones wait.
+    let (open, opened) = mpsc::channel();
+    let gate = DynamicValue::from_custom(Gate(Mutex::new(opened)));
+    let probe = || DynamicValue::from_custom(DropProbe(dropped.clone()));
+    let other = ProgramId::from(NodeId::unique());
+    store.publish(node, gate, DisplayStretch::Linear);
+    let waiting = |store: &PreviewStore| store.converter.jobs().waiting();
+    while waiting(&store) > 0 {
+        thread::yield_now();
+    }
+    store.publish(node, probe(), DisplayStretch::Linear);
+    let number = DynamicValue::Static(ConstValue::Int(7));
+    store.publish(node, number, DisplayStretch::Linear);
+    store.publish(other, probe(), DisplayStretch::Linear);
+    store.remove(other);
+    assert_eq!(waiting(&store), 1);
+    assert!(names.try_recv().is_err(), "nothing is freed on the frame");
+    open.send(()).unwrap();
+    freed_on("replaced while it waited");
+    freed_on("removed while it waited");
+    assert!(names.try_recv().is_err());
 }
 
 /// Lands what converted and uploaded, as `App` does once a frame, and asks for `node`'s full

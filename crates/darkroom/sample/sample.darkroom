@@ -309,6 +309,10 @@
                             port: 1,
                         ), Const(FsPath("inputs/full_example.fits"))),
                         ((
+                            node_id: ("c3b97484-121a-4c3e-8b83-6644eeb5f563"),
+                            port: 3,
+                        ), Const(Enum("auto"))),
+                        ((
                             node_id: ("ef3d267f-7460-490f-a885-3944c99a9fdb"),
                             port: 1,
                         ), Wire((
@@ -903,15 +907,15 @@
                 shared: false,
                 synced: Some((
                     library: (
-                        whole: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        whole: ("aea0cef0dca08c0da705d53a510e16cbcf0ec56d010ee4a1e589b9bbe76935b2"),
                         own: {
-                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("aea0cef0dca08c0da705d53a510e16cbcf0ec56d010ee4a1e589b9bbe76935b2"),
                         },
                     ),
                     local: (
-                        whole: ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                        whole: ("aea0cef0dca08c0da705d53a510e16cbcf0ec56d010ee4a1e589b9bbe76935b2"),
                         own: {
-                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("612c60ffb95ea484f687e99c6c2964c4da76acf3845113fb4758d3ac380ca1e3"),
+                            ("5493d86c-2444-4d73-89b3-dc02b5ea4480"): ("aea0cef0dca08c0da705d53a510e16cbcf0ec56d010ee4a1e589b9bbe76935b2"),
                         },
                     ),
                 )),

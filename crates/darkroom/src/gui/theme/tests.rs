@@ -1,8 +1,9 @@
 use palantir::{CloseShown, SrgbaU8};
-use scenarium::{CustomTypeId, EnumId};
+use scenarium::{CustomTypeId, EnumId, PortId};
 use static_assertions::assert_not_impl_any;
 
 use super::*;
+use crate::gui::state::run_state::SkipCause;
 use crate::gui::theme::hover::Hover;
 use crate::gui::theme::themes::Themes;
 use crate::gui::widgets::port_glyph;
@@ -597,7 +598,11 @@ fn only_a_status_that_asks_for_attention_frames_the_node() {
         (ExecStatus::None, None, theme.ink.muted),
         (ExecStatus::Cached, None, s.info),
         (ExecStatus::Executed(0.5), None, s.success),
-        (ExecStatus::Skipped, None, theme.ink.muted),
+        (
+            ExecStatus::Skipped(SkipCause::Upstream),
+            None,
+            theme.ink.muted,
+        ),
         (
             ExecStatus::Running {
                 since: std::time::Instant::now(),
@@ -607,7 +612,7 @@ fn only_a_status_that_asks_for_attention_frames_the_node() {
             s.busy,
         ),
         (
-            ExecStatus::MissingInputs(vec![0]),
+            ExecStatus::MissingInputs(vec![PortId::new(1)]),
             Some(s.warning),
             s.warning,
         ),
@@ -622,7 +627,7 @@ fn only_a_status_that_asks_for_attention_frames_the_node() {
 /// No untyped port takes a hue a run status, an alarm or a data type spends: an event is not the
 /// Bool and error red, and an untyped input is not the String and success green, so a port on a
 /// framed node reads as a port, and an untyped input as no type. Busy is left out: it and the
-/// untyped input share the neutral grey, each as no verdict and no type, in forms that differ,
+/// untyped input share the neutral, each as no verdict and no type, in forms that differ,
 /// a spinner and a halo against a hollow ring.
 #[test]
 fn no_untyped_port_borrows_a_status_or_a_type_hue() {

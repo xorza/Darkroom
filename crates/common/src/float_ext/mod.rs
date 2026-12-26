@@ -16,34 +16,23 @@ pub trait FloatExt: Copy {
     fn approximately_eq(self, other: Self) -> bool;
 }
 
-/// Generated per width so each carries its own machine epsilon: `f32`'s on `f64` values is nine
-/// orders of magnitude too loose.
-macro_rules! impl_float_ext {
-    ($($ty:ty),+ $(,)?) => {
-        $(
-            impl FloatExt for $ty {
-                fn approximately_eq(self, other: Self) -> bool {
-                    // Only this branch can call two infinities equal: `INF - INF` is NaN.
-                    if self == other {
-                        return true;
-                    }
-                    // An infinite magnitude makes the tolerance infinite, and `INF <= INF` would
-                    // equal an infinity to every finite value; `max` drops a lone NaN.
-                    let magnitude = self.abs().max(other.abs());
-                    if !magnitude.is_finite() {
-                        return false;
-                    }
-                    // `EPSILON` times the magnitude is within a factor of two of the true ULP. A
-                    // lone NaN leaves the difference NaN, which fails `<=`.
-                    (self - other).abs()
-                        <= <$ty>::from(TOLERANCE_ULPS) * <$ty>::EPSILON * magnitude
-                }
-            }
-        )+
-    };
+impl FloatExt for f32 {
+    fn approximately_eq(self, other: Self) -> bool {
+        // Only this branch can call two infinities equal: `INF - INF` is NaN.
+        if self == other {
+            return true;
+        }
+        // An infinite magnitude makes the tolerance infinite, and `INF <= INF` would equal an
+        // infinity to every finite value; `max` drops a lone NaN.
+        let magnitude = self.abs().max(other.abs());
+        if !magnitude.is_finite() {
+            return false;
+        }
+        // `EPSILON` times the magnitude is within a factor of two of the true ULP. A lone NaN
+        // leaves the difference NaN, which fails `<=`.
+        (self - other).abs() <= Self::from(TOLERANCE_ULPS) * Self::EPSILON * magnitude
+    }
 }
-
-impl_float_ext!(f32, f64);
 
 /// Component-wise, each axis at its own magnitude: a pan of `(4096.0, 0.5)` has noise in `x` at a
 /// scale `y` never reaches.

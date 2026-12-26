@@ -97,7 +97,7 @@ impl<'a> InputCtx<'a> {
     /// The last run could not feed this port, so a port wired to a disabled or itself-unfed
     /// producer counts too. Only a `MissingInputs` status names ports; any other answers `false`.
     pub(crate) fn missing(self) -> bool {
-        self.node.missing_inputs().contains(&self.idx)
+        self.node.missing_inputs().contains(&self.declared.id)
     }
 
     /// The literal this port falls back to when given a const binding: its declared default, else

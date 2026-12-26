@@ -21,10 +21,9 @@ fn backend_failures_keep_their_typed_variant() {
     ));
 }
 
-/// Each format round-trips, `serialize_into` appends the bytes `serialize` returns, and a byte
-/// after the encoding is refused.
+/// Each format round-trips, and a byte after the encoding is refused.
 #[test]
-fn every_format_round_trips_and_appends() {
+fn every_format_round_trips_and_refuses_a_trailing_byte() {
     let value = TestValue {
         label: "payload".to_string(),
         count: 42,
@@ -33,11 +32,6 @@ fn every_format_round_trips_and_appends() {
         let bytes = format.serialize(&value).unwrap();
         let back: TestValue = format.deserialize(&bytes).unwrap();
         assert_eq!(back, value, "{format:?}");
-
-        let mut out = b"prefix".to_vec();
-        format.serialize_into(&value, &mut out).unwrap();
-        assert_eq!(&out[..6], b"prefix", "{format:?}");
-        assert_eq!(&out[6..], bytes, "{format:?}");
 
         let mut trailing = bytes;
         trailing.push(b'x');

@@ -33,7 +33,8 @@ impl SmallN {
         }
     }
 
-    pub(crate) const fn falls_back(self, count: usize) -> bool {
+    /// Whether `count` frames are too few for the rejection.
+    pub const fn falls_back(self, count: usize) -> bool {
         count < self.min_frames
     }
 

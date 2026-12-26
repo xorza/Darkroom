@@ -16,7 +16,7 @@ use palantir::{DebugOverlayConfig, Image, WindowConfig, WinitHost, WinitHostErro
 use crate::core::io::preferences::preferences_store::PreferencesStore;
 use crate::driver::window_link::WindowLink;
 use crate::gui::MAIN_WINDOW;
-use crate::gui::app::{App, LaunchInputs};
+use crate::gui::app::{App, LaunchInputs, LeftCopies, RecoveryInputs};
 use crate::gui::dialogs::{DialogFallback, Dialogs, NativeDialogFlag};
 
 pub use crate::gui::dialogs::DialogAnswer;
@@ -34,28 +34,32 @@ pub struct RunConfig {
 /// Launch the Palantir desktop editor. The winit event loop owns the main thread, so this doesn't
 /// return until the window closes.
 pub fn run(config: RunConfig) -> Result<(), WinitHostError> {
-    let recovery = platform::config_dir().map(|folder| folder.join(RECOVERY_FOLDER));
-    run_with(config, PreferencesStore::user(), recovery, |_| {})
+    run_with(config, PreferencesStore::user(), LeftCopies::Offer, |_| {})
 }
 
 /// [`run`], handing `serve` the link a driver on another thread reaches the window through, on
 /// the main thread once the app exists and before its first frame. Its preferences are the
 /// defaults, kept in memory, as an offscreen driver's are: `crates/darkroom/AGENTS.md`, "The editor
-/// harness", "A driven session leaves the preferences file alone". It keeps no recovery copy.
+/// harness", "A driven session leaves the preferences file alone". It keeps a recovery copy of the
+/// person's edits, and leaves those of crashed sessions to the next [`run`].
 pub fn run_driven(
     config: RunConfig,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
-    run_with(config, PreferencesStore::Memory, None, serve)
+    run_with(config, PreferencesStore::Memory, LeftCopies::Leave, serve)
 }
 
 fn run_with(
     config: RunConfig,
     store: PreferencesStore,
-    recovery: Option<PathBuf>,
+    left: LeftCopies,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
     let RunConfig { document, overlay } = config;
+    let recovery = platform::config_dir().map(|folder| RecoveryInputs {
+        folder: folder.join(RECOVERY_FOLDER),
+        left,
+    });
     // Before the window exists, so a saved size and position seed it at creation; `App::new` runs
     // after the window is up, too late to size it.
     let preferences = store.open();
@@ -97,7 +101,7 @@ fn run_with(
         })?;
 
     // Between `build` and `run`: the only point that works on macOS.
-    platform::route_opened_documents(host.handle(), App::open_document_at);
+    platform::route_opened_documents(host.handle(), App::hand_over);
     host.run()
 }
 

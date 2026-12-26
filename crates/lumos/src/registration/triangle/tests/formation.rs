@@ -117,29 +117,16 @@ fn form_triangles_kdtree_all_collinear() {
     assert!(triangles.is_empty());
 }
 
+/// A square and its centre have ten triples, two of them the diagonals: eight triangles, each half
+/// or a quarter of the square, right and isosceles, of ratios `1/√2` both.
 #[test]
-fn form_triangles_kdtree_ratios_in_valid_range() {
+fn a_square_and_its_centre_form_eight_right_triangles() {
     let triangles = triangles_of(&SQUARE_AND_CENTRE);
-
-    assert!(triangles.len() >= 4);
-
-    // Sides are sorted, so 0 < ratio.0 = shortest/longest <= ratio.1 = middle/longest <= 1.
-    for tri in &triangles {
-        assert!(
-            tri.ratios.x > 0.0 && tri.ratios.x <= 1.0,
-            "ratio.0 = {} out of (0, 1] range",
-            tri.ratios.x
-        );
-        assert!(
-            tri.ratios.y > 0.0 && tri.ratios.y <= 1.0,
-            "ratio.1 = {} out of (0, 1] range",
-            tri.ratios.y
-        );
-        assert!(
-            tri.ratios.x <= tri.ratios.y + 1e-10,
-            "ratio.0 ({}) > ratio.1 ({})",
-            tri.ratios.x,
-            tri.ratios.y
-        );
+    assert_eq!(triangles.len(), 8);
+    for triangle in &triangles {
+        for ratio in triangle.ratios.to_array() {
+            let off = (ratio - std::f64::consts::FRAC_1_SQRT_2).abs();
+            assert!(off <= 4.0 * f64::EPSILON / 2.0, "{triangle:?}");
+        }
     }
 }

@@ -11,16 +11,6 @@ impl AnyState {
         self.boxed.is_none()
     }
 
-    pub fn is_some<T>(&self) -> bool
-    where
-        T: Any + Send,
-    {
-        match &self.boxed {
-            None => false,
-            Some(v) => v.is::<T>(),
-        }
-    }
-
     pub fn get<T>(&self) -> Option<&T>
     where
         T: Any + Send,
@@ -101,7 +91,7 @@ mod tests {
             7,
             "second call must not reseed"
         );
-        assert!(state.is_some::<u32>());
+        assert!(state.get::<u32>().is_some());
 
         // `clear` releases whatever was held, so the slot seeds again.
         state.clear();
@@ -138,6 +128,5 @@ mod tests {
         assert_eq!(state.get::<u32>(), Some(&9));
         assert_eq!(state.get::<String>(), None);
         assert_eq!(state.get_mut::<String>(), None);
-        assert!(!state.is_some::<String>());
     }
 }

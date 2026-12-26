@@ -12,7 +12,7 @@ use criterion::Criterion;
 
 use crate::bench::fixture::Backends;
 use crate::codec;
-use crate::interleaved::conversion;
+use crate::interleaved::{conversion, interleaved_image};
 use crate::ops::{affine_warp, blend, contrast_brightness, preview};
 
 /// Every case, atomic first. The host's adapters are listed once here; no device opens.
@@ -24,6 +24,7 @@ pub fn run(c: &mut Criterion) {
     blend::bench::atomic(c);
     affine_warp::bench::atomic(c);
 
+    interleaved_image::bench::integration(c);
     conversion::bench::integration(c);
     contrast_brightness::bench::integration(c, &backends);
     blend::bench::integration(c, &backends);

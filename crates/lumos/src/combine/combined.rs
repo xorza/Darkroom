@@ -2,6 +2,7 @@
 
 use arrayvec::ArrayVec;
 
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::frame::frame_norm::SlotNorm;
 use crate::noise::ccd_noise::CcdNoise;
 use crate::stack_product::StackProduct;
@@ -16,6 +17,8 @@ pub(crate) struct Combined {
     pub(crate) terms: Vec<FrameTerms>,
     /// What the weights in `terms` are.
     pub(crate) weight_kind: WeightKind,
+    /// The samples left out on a trail, where trails grow.
+    pub(crate) trails: Option<TrailMasks>,
 }
 
 /// How a combine took one frame, a [`SlotTerms`] each of its slots: a channel, or a color of a
@@ -23,6 +26,8 @@ pub(crate) struct Combined {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FrameTerms {
     pub(crate) slots: ArrayVec<SlotTerms, 3>,
+    /// The pixels of the frame's source one pixel of the product covers.
+    pub(crate) pixel_area: f64,
 }
 
 /// One slot of a frame as a combine took it.
@@ -59,6 +64,7 @@ pub(crate) mod internals {
             };
             Self {
                 slots: iter::repeat_n(terms, slots).collect(),
+                pixel_area: 1.0,
             }
         }
     }

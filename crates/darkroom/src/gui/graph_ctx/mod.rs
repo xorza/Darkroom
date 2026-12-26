@@ -6,12 +6,13 @@
 //! widget cannot read anything a frame behind.
 //!
 //! No accessor may walk the graph: each is a field read, a hash lookup or a slice index, so a
-//! per-widget call is O(1). The ghost accessors alone scan, the ghosts that touch the node, which
-//! are few and of a broken document.
+//! per-widget call is O(1). The ghost accessors scan the graph's ghosts, of which a healthy
+//! document has none.
 
 pub(crate) mod ghost_port;
 pub(crate) mod input_ctx;
 pub(crate) mod node_ctx;
+pub(crate) mod node_shape;
 pub(crate) mod output_ctx;
 pub(crate) mod read_at;
 
@@ -27,7 +28,7 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, StackedNode};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
-use crate::core::io::document::file_job::JobStatus;
+use crate::core::io::document::file_jobs::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;

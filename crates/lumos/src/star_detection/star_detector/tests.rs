@@ -3,7 +3,7 @@ use glam::{DVec2, Vec2};
 
 use crate::internals::images::mono_image;
 use crate::internals::synthetic::patterns;
-use crate::internals::synthetic::scene::Placement;
+use crate::internals::synthetic::scene::StarPlacement;
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::math::fwhm;
 use crate::star_detection::star_detection_config::extraction_config::ExtractionConfig;
@@ -56,7 +56,7 @@ fn a_demosaiced_frame_measures_its_stars_unfiltered() {
             color: ColorProvenance::SensorRgb,
             clipped: true,
             demosaic,
-            row_order: RowOrder::TopDown,
+            row_order: Some(RowOrder::TopDown),
         }));
         image
     };
@@ -211,7 +211,7 @@ fn auto_fwhm_recovers_wide_stars() {
             star_count: 20,
             flux: (5.0 * scale, 14.0 * scale),
             fwhm,
-            placement: Placement::Uniform { margin: 40.0 },
+            placement: StarPlacement::Uniform { margin: 40.0 },
             ..Default::default()
         }
         .frame();

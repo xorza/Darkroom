@@ -3,9 +3,10 @@
 //! # Decisions
 //!
 //! - **What a map does not name is kept as a ghost**, under the name and type the old
-//!   declaration gave it. A port id is a key only within one declaration, so an unnamed port
-//!   whose id the new declaration gives another port moves to a minted id the new one does not
-//!   give: else a later load would make it live on a port it never meant.
+//!   declaration gave it. A port id is a key only within one declaration, so an unnamed port moves
+//!   to an id derived from its own ([`PortId::moved`]): under its own id, a load would make it live
+//!   on a port the new declaration gains later and it never meant. Refused: keeping the id where
+//!   the new declaration does not give it today; a random id, by which two reads of one file differ.
 //! - **A moved node goes by the rules a load goes by**: what its old declaration showed is carried
 //!   onto the new ports ([`Moved::before`]), and the load's own steps drop a constant that was the
 //!   old default and give an input the node gains its default. Refused: rules of the remap's own,
@@ -52,33 +53,25 @@ impl Landing {
 struct Side(BTreeMap<PortId, Landing>);
 
 impl Side {
-    /// Place each of `olds` through `map`: a named port on its new one; an unnamed one on a ghost
-    /// port under its own id, or a minted one where that id is another port's.
+    /// Place each of `olds` through `map`: a named port on its new one, an unnamed one on a ghost
+    /// port under an id derived from its own.
     fn of(map: &PortMap, declared: &[PortId], olds: impl IntoIterator<Item = PortId>) -> Self {
         let mut landings: BTreeMap<PortId, Landing> = BTreeMap::new();
-        let mut minted: Vec<PortId> = Vec::new();
         for old in olds {
             if landings.contains_key(&old) {
                 continue;
             }
-            let landing = match map.get(old) {
-                Some(new) => Landing::Port(new),
-                None if declared.contains(&old) || map.targets().any(|new| new == old) => {
-                    minted.push(old);
-                    continue;
-                }
-                None => Landing::Ghost(old),
-            };
+            let landing = map.get(old).map_or_else(
+                || {
+                    Landing::Ghost(PortId::moved(old, |id| {
+                        declared.contains(&id)
+                            || map.targets().any(|new| new == id)
+                            || landings.values().any(|landing| landing.id() == id)
+                    }))
+                },
+                Landing::Port,
+            );
             landings.insert(old, landing);
-        }
-        for old in minted {
-            let id = PortId::mint(|id| {
-                declared.contains(&id)
-                    || map.targets().any(|new| new == id)
-                    || landings.values().any(|landing| landing.id() == id)
-                    || landings.contains_key(&id)
-            });
-            landings.insert(old, Landing::Ghost(id));
         }
         Self(landings)
     }

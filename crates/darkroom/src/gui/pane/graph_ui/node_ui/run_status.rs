@@ -6,7 +6,7 @@ use palantir::{
 use scenarium::NodeStep;
 
 use crate::gui::format::elapsed::Elapsed;
-use crate::gui::state::run_state::ExecStatus;
+use crate::gui::state::run_state::{ExecStatus, SkipCause};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
@@ -84,7 +84,12 @@ impl<'a> RunStatus<'a> {
                 ExecStatus::None => word(ui, theme, "Not run", color),
                 ExecStatus::Cached => word(ui, theme, "Cached", color),
                 ExecStatus::MissingInputs(_) => word(ui, theme, "Missing inputs", color),
-                ExecStatus::Skipped => word(ui, theme, "Skipped \u{b7} input failed", color),
+                ExecStatus::Skipped(SkipCause::Upstream) => {
+                    word(ui, theme, "Skipped \u{b7} input failed", color);
+                }
+                ExecStatus::Skipped(SkipCause::Twin) => {
+                    word(ui, theme, "Skipped \u{b7} identical node failed", color);
+                }
             });
     }
 }

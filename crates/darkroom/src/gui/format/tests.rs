@@ -1,6 +1,5 @@
 use glam::UVec2;
 
-use crate::gui::format;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::format::elapsed::Elapsed;
 use crate::gui::format::percent::Percent;
@@ -97,11 +96,4 @@ fn a_pixel_size_reads_width_by_height() {
         "4144 \u{d7} 2822"
     );
     assert_eq!(PixelSize(UVec2::new(1, 0)).to_string(), "1 \u{d7} 0");
-}
-
-/// A node's name stands as it is; a cleared one reads "Unnamed" on every surface.
-#[test]
-fn a_cleared_node_name_reads_unnamed() {
-    assert_eq!(format::node_name("Blur"), "Blur");
-    assert_eq!(format::node_name(""), "Unnamed");
 }

@@ -128,3 +128,30 @@ fn jacobian_is_the_derivative_of_correct() {
         }
     }
 }
+
+/// `c = (0.01·u² − 0.02·u·v, 0.03·v²)` about (10, 20), over x of 4 to 13 and y of 18 to 25: the
+/// farthest offsets are 6 and 5, so the reach is 0.01·36 + 0.02·30 = 0.96 and 0.03·25 = 0.75. The
+/// corner (4, 25) attains both, and no point of the box is moved further.
+#[test]
+fn no_correction_in_a_box_is_longer_than_its_reach() {
+    let sip = SipPolynomial::of_terms(
+        DVec2::new(10.0, 20.0),
+        SipOrder::Two,
+        &[
+            ((2, 0), DVec2::new(0.01, 0.0)),
+            ((1, 1), DVec2::new(-0.02, 0.0)),
+            ((0, 2), DVec2::new(0.0, 0.03)),
+        ],
+    );
+    let reach = sip.reach_over(DVec2::new(4.0, 18.0), DVec2::new(13.0, 25.0));
+    assert!((reach - DVec2::new(0.96, 0.75)).length() < 1e-12, "{reach}");
+    let corner = DVec2::new(4.0, 25.0);
+    assert!((sip.correct(corner) - corner - reach).length() < 1e-12);
+    for x in 4..=13 {
+        for y in 18..=25 {
+            let p = DVec2::new(f64::from(x), f64::from(y));
+            let moved = (sip.correct(p) - p).abs();
+            assert!((moved - reach).max_element() < 1e-12, "{p}: {moved}");
+        }
+    }
+}

@@ -60,9 +60,10 @@ pub struct CompoundDecl {
 /// ([`NodeDecl`](crate::NodeDecl)), with no body: the compile removes all three.
 ///
 /// Plain data, the value a document, a clip and a library file move whole. Wiring names the
-/// interface's ports by id, so a host that sets another interface removes, in the same edit, each
-/// binding on an instance or boundary node that names a port the new interface lacks or no longer
-/// admits.
+/// interface's ports by id, so a host sets another interface through
+/// [`GraphSet::plan_interface`](crate::GraphSet::plan_interface) and
+/// [`GraphSet::write_interface`](crate::GraphSet::write_interface), which take out each binding on
+/// an instance or boundary node that names a port the new interface lacks or no longer admits.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "CompoundRepr")]
 pub struct Compound {

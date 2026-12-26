@@ -70,6 +70,11 @@ pub(crate) struct ExecuteRequest<'a, 'r> {
 }
 
 impl ExecEngine {
+    /// The installed artifact, the empty one before an install.
+    pub(crate) fn compiled(&self) -> &CompiledGraph {
+        &self.compiled
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.compiled.e_nodes.is_empty()
     }
@@ -163,6 +168,8 @@ impl ExecEngine {
         // disposition, exact output demand and live readers. A cache-hit or blocked consumer
         // contributes no upstream demand.
         resolve::sweep(compiled, &mut self.schedule, &mut self.cache).await;
+        // A value whose key the sweep moved serves nobody: its room goes to this run.
+        self.cache.release_dead_outputs(compiled);
 
         // Phase 3: run the surviving schedule. Each node's disk cache is written the moment it
         // finishes, so earlier caches are durable even if a later node fails or the run is
@@ -290,11 +297,6 @@ pub(crate) mod test_internals {
 
     /// Test-only inspection of the last plan's per-run flags and runtime slots.
     impl ExecEngine {
-        /// The installed artifact itself; production reaches it through the methods above.
-        pub(crate) fn compiled(&self) -> &CompiledGraph {
-            &self.compiled
-        }
-
         /// Compile + install in one step, the shape the in-tree tests use.
         pub(crate) fn update(&mut self, graphs: &GraphSet, library: &Library) {
             self.install(compile::Compiler::default().compile(graphs, library).into());

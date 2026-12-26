@@ -8,26 +8,51 @@ use scenarium::InvokeError;
 use scenarium::LogEntry;
 use scenarium::NodeId;
 use scenarium::NodeStatus;
+use scenarium::RunKind;
 
 use crate::core::wake;
 use crate::core::worker_outbox::WorkerOutbox;
 use crate::gui::state::preview_store::StoredContent;
 
-impl InstanceRunState {
-    const fn executed_secs(&self) -> f64 {
-        self.executed_secs
-    }
-}
+/// The func every node of a [`bare`] program runs.
+const FUNC: FuncId = FuncId::from_u128(1);
 
 impl RunState {
     fn status(&self, id: ProgramId) -> ExecStatus {
-        self.node(id)
+        self.node(id, FUNC)
             .map_or(ExecStatus::None, |node| node.status().clone())
     }
 
     fn ram_bytes(&self, id: ProgramId) -> usize {
-        self.node(id).map_or_default(NodeRunState::ram_bytes)
+        self.node(id, FUNC).map_or_default(NodeRunState::ram_bytes)
     }
+
+    fn logs(&self, id: ProgramId) -> &[NodeLog] {
+        self.node(id, FUNC).map_or(&[], NodeRunState::logs)
+    }
+
+    /// The row of `id`, to write what a run left there.
+    fn row(&mut self, id: ProgramId) -> &mut NodeRunState {
+        self.nodes
+            .entry(id)
+            .or_insert_with(|| NodeRunState::new(FUNC))
+    }
+
+    /// The fold of the instance at `path`, whatever the document holds there.
+    fn folded(&self, path: InstancePath) -> Option<&InstanceRunState> {
+        self.instances.get(&path)
+    }
+}
+
+const fn running_as(kind: RunKind) -> WorkerActivity {
+    WorkerActivity {
+        run: Some(kind),
+        event_loop: false,
+    }
+}
+
+fn bare(nodes: impl IntoIterator<Item = ProgramId>) -> CompiledGraph {
+    CompiledGraph::bare(nodes.into_iter().map(|id| (id, FUNC)))
 }
 
 fn node_id(n: u128) -> ProgramId {
@@ -65,7 +90,7 @@ fn drained(outbox: &WorkerOutbox) -> Vec<WorkerReport> {
 
 fn run_state(nodes: impl IntoIterator<Item = ProgramId>) -> RunState {
     RunState {
-        compiled: Some(Arc::new(CompiledGraph::bare(nodes))),
+        compiled: Some(Arc::new(bare(nodes))),
         ..RunState::new(wake::internals::noop())
     }
 }
@@ -77,18 +102,13 @@ fn an_eviction_drops_the_evicted_nodes_and_keeps_everything_else() {
     let evicted_node = node_id(1);
     let remaining_node = node_id(2);
     let mut state = run_state([evicted_node, remaining_node]);
-    state.nodes.entry(evicted_node).or_default().status = ExecStatus::Cached;
-    state.nodes.entry(evicted_node).or_default().ram_bytes = 11;
-    state
-        .nodes
-        .entry(remaining_node)
-        .or_default()
-        .logs
-        .push(NodeLog {
-            level: LogLevel::Info,
-            message: "kept".into(),
-        });
-    state.nodes.entry(remaining_node).or_default().ram_bytes = 13;
+    state.row(evicted_node).status = ExecStatus::Cached;
+    state.row(evicted_node).ram_bytes = 11;
+    state.row(remaining_node).logs.push(NodeLog {
+        level: LogLevel::Info,
+        message: "kept".into(),
+    });
+    state.row(remaining_node).ram_bytes = 13;
     state.cache_ram_bytes = 24;
     state
         .previews
@@ -136,8 +156,8 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
     let node = node_id(1);
     let mut state = run_state([node]);
     let compiled = state.compiled.clone().expect("the fixture installs one");
-    state.nodes.entry(node).or_default().status = ExecStatus::Executed(1.5);
-    state.nodes.entry(node).or_default().logs.push(NodeLog {
+    state.row(node).status = ExecStatus::Executed(1.5);
+    state.row(node).logs.push(NodeLog {
         level: LogLevel::Info,
         message: "from the old document".into(),
     });
@@ -145,7 +165,7 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
         .previews
         .seed(node, StoredContent::Text("stale".into()));
     state.cache_ram_bytes = 24;
-    state.activity = WorkerActivity::Executing;
+    state.activity = running_as(RunKind::Asked);
 
     state.clear();
 
@@ -163,7 +183,11 @@ fn clear_drops_the_document_half_and_keeps_the_worker_half() {
             .is_some_and(|c| Arc::ptr_eq(c, &compiled)),
         "the acknowledged program is untouched"
     );
-    assert!(state.activity.is_executing(), "the run is still in flight");
+    assert_eq!(
+        state.activity,
+        running_as(RunKind::Asked),
+        "the run is still in flight"
+    );
     assert_eq!(state.cache_ram_bytes, 24);
 
     state.apply_report(
@@ -184,13 +208,13 @@ fn install_and_clear_reports_carry_the_cache_reading() {
     let mut state = run_state([node]);
     let mut log = StatusLog::default();
     state.cache_ram_bytes = 24;
-    state.nodes.entry(node).or_default().status = ExecStatus::Cached;
+    state.row(node).status = ExecStatus::Cached;
     state
         .previews
         .seed(node, StoredContent::Text("stale".into()));
 
     // An install that dropped every cached node reports an empty cache, and the readout follows.
-    let replacement = Arc::new(CompiledGraph::bare([node_id(2)]));
+    let replacement = Arc::new(bare([node_id(2)]));
     state.apply_report(
         WorkerReport::Installed {
             compiled: Arc::clone(&replacement),
@@ -251,10 +275,10 @@ fn progress_marks_the_attributed_node_running_then_finished() {
     };
 
     rs.apply_report(
-        WorkerReport::Activity(WorkerActivity::Executing),
+        WorkerReport::Activity(running_as(RunKind::Asked)),
         &mut StatusLog::default(),
     );
-    assert!(rs.activity.is_executing());
+    assert_eq!(rs.activity, running_as(RunKind::Asked));
     let at = Instant::now();
     progress(&mut rs, succeeds, RunPhase::Started { at });
     assert_eq!(rs.status(succeeds), running(at));
@@ -319,7 +343,7 @@ fn a_step_changes_a_running_node_alone() {
             step: Some(step(done)),
         };
         assert_eq!(rs.status(inside), expected);
-        let around = rs.instance(InstancePath::new(&[instance])).unwrap();
+        let around = rs.folded(InstancePath::new(&[instance])).unwrap();
         assert_eq!(*around.status(), expected);
     }
 
@@ -424,14 +448,19 @@ fn completed_snapshot_replaces_the_previous_run() {
         WorkerReport::Completed(Arc::new(RunSummary {
             nodes: vec![NodeStatus {
                 program_id: executed,
-                status: Some(NodeExecStatus::MissingInputs { ports: vec![1] }),
+                status: Some(NodeExecStatus::MissingInputs {
+                    ports: vec![PortId::new(2)],
+                }),
                 ram_bytes: 0,
             }],
             ..RunSummary::default()
         })),
         &mut log,
     );
-    assert_eq!(rs.status(executed), ExecStatus::MissingInputs(vec![1]));
+    assert_eq!(
+        rs.status(executed),
+        ExecStatus::MissingInputs(vec![PortId::new(2)])
+    );
     assert_eq!(rs.status(errored), ExecStatus::None);
 
     // Fourth run: a log line goes to the node it names, and a node with no status keeps an entry
@@ -499,13 +528,13 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
     assert_eq!(rs.status(node), ExecStatus::None);
 }
 
-/// A node a failure before it stopped reads as skipped, not failed, so the one node that failed
-/// stands out as the cause; the outcome counts each kind and names the first failed node in the
-/// run's order.
+/// A node another's failure stopped reads as skipped, not failed, by the kind of the failure, so
+/// the one node that failed stands out as the cause; the outcome counts each kind and names the
+/// first failed node in the run's order.
 #[test]
 fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
-    let [ran, failed, later_failed, skipped_a, skipped_b] = [1, 2, 3, 4, 5].map(node_id);
-    let mut rs = run_state([ran, failed, later_failed, skipped_a, skipped_b]);
+    let [ran, failed, later_failed, skipped, twin] = [1, 2, 3, 4, 5].map(node_id);
+    let mut rs = run_state([ran, failed, later_failed, skipped, twin]);
     let row = |node_id, status| NodeStatus {
         program_id: node_id,
         status: Some(status),
@@ -514,16 +543,14 @@ fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
     let invoke = || NodeExecStatus::Errored {
         error: RunError::Invoke(InvokeError::external(io::Error::other("boom"))),
     };
-    let skipped = || NodeExecStatus::Errored {
-        error: RunError::SkippedUpstream,
-    };
+    let errored = |error| NodeExecStatus::Errored { error };
     let summary = RunSummary {
         nodes: vec![
             row(ran, NodeExecStatus::Executed { elapsed_secs: 0.5 }),
-            row(skipped_a, skipped()),
+            row(skipped, errored(RunError::SkippedUpstream)),
             row(failed, invoke()),
             row(later_failed, invoke()),
-            row(skipped_b, skipped()),
+            row(twin, errored(RunError::SkippedTwin)),
         ],
         ..RunSummary::default()
     };
@@ -536,8 +563,8 @@ fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
         rs.status(failed),
         ExecStatus::Errored(Some("boom".to_owned()))
     );
-    assert_eq!(rs.status(skipped_a), ExecStatus::Skipped);
-    assert_eq!(rs.status(skipped_b), ExecStatus::Skipped);
+    assert_eq!(rs.status(skipped), ExecStatus::Skipped(SkipCause::Upstream));
+    assert_eq!(rs.status(twin), ExecStatus::Skipped(SkipCause::Twin));
     assert_eq!(
         rs.outcome(),
         Some(RunOutcome {
@@ -570,7 +597,12 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
     let outcome = RunOutcome::of(&RunSummary {
         nodes: vec![
             row(cached, NodeExecStatus::Cached),
-            row(missing, NodeExecStatus::MissingInputs { ports: vec![0] }),
+            row(
+                missing,
+                NodeExecStatus::MissingInputs {
+                    ports: vec![PortId::new(1)],
+                },
+            ),
         ],
         cancelled: true,
         ..RunSummary::default()
@@ -593,13 +625,19 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
 /// run ends in `end`.
 fn event_run(node: ProgramId, end: WorkerReport) -> [WorkerReport; 4] {
     [
-        WorkerReport::Activity(WorkerActivity::Executing),
+        WorkerReport::Activity(WorkerActivity {
+            run: Some(RunKind::Unasked),
+            event_loop: true,
+        }),
         WorkerReport::Progress {
             program_id: node,
             phase: RunPhase::Succeeded { elapsed_secs: 0.5 },
         },
         end,
-        WorkerReport::Activity(WorkerActivity::EventLoop),
+        WorkerReport::Activity(WorkerActivity {
+            run: None,
+            event_loop: true,
+        }),
     ]
 }
 
@@ -622,7 +660,7 @@ fn flush_wrote_nothing(node: ProgramId) -> WorkerReport {
 
 fn installed(nodes: &[ProgramId]) -> WorkerReport {
     WorkerReport::Installed {
-        compiled: Arc::new(CompiledGraph::bare(nodes.iter().copied())),
+        compiled: Arc::new(bare(nodes.iter().copied())),
         cache_ram_bytes: 7,
     }
 }
@@ -706,7 +744,10 @@ fn a_long_event_loop_keeps_its_last_run_alone() {
         [
             WorkerReport::Installed { .. },
             WorkerReport::Completed(_),
-            WorkerReport::Activity(WorkerActivity::EventLoop),
+            WorkerReport::Activity(WorkerActivity {
+                run: None,
+                event_loop: true
+            }),
         ]
     ));
 }
@@ -768,7 +809,7 @@ fn each_row_folds_into_every_instance_above_it() {
     );
     let instance = |state: &RunState, ids: &[NodeId]| {
         state
-            .instance(path(ids))
+            .folded(path(ids))
             .unwrap_or_else(|| panic!("{ids:?} holds a reported node"))
             .status()
             .clone()
@@ -779,15 +820,15 @@ fn each_row_folds_into_every_instance_above_it() {
         matches!(instance(&state, &[i2]), ExecStatus::Errored(Some(_))),
         "the failure inside is the instance's"
     );
-    assert_eq!(state.instance(path(&[i2])).unwrap().executed_secs(), 1.5);
+    assert_eq!(state.folded(path(&[i2])).unwrap().executed_secs, 1.5);
     assert_eq!(
-        state.instance(path(&[i2])).unwrap().failed(),
+        state.folded(path(&[i2])).unwrap().failed(),
         Some(id(&[i2, b]))
     );
-    assert_eq!(state.instance(path(&[i1])).unwrap().failed(), None);
+    assert_eq!(state.folded(path(&[i1])).unwrap().failed(), None);
     assert_eq!(instance(&state, &[i2, n]), ExecStatus::Executed(0.25));
     assert!(
-        state.instance(InstancePath::MAIN).is_none(),
+        state.folded(InstancePath::MAIN).is_none(),
         "the main graph is no instance"
     );
 
@@ -821,8 +862,9 @@ fn an_instance_takes_the_status_that_asks_most_for_a_look() {
     let late = Instant::now();
     let early = late.checked_sub(Duration::from_secs(1)).unwrap();
     let failed = ExecStatus::Errored(Some("boom".to_string()));
+    let skipped = ExecStatus::Skipped(SkipCause::Upstream);
     let cases = [
-        (vec![], ExecStatus::None, 0.0),
+        (vec![ExecStatus::None], ExecStatus::None, 0.0),
         (vec![ExecStatus::Cached], ExecStatus::Cached, 0.0),
         (
             vec![ExecStatus::Cached, ExecStatus::Executed(1.5)],
@@ -842,33 +884,39 @@ fn an_instance_takes_the_status_that_asks_most_for_a_look() {
         (
             vec![
                 ExecStatus::Executed(1.0),
-                ExecStatus::MissingInputs(vec![0, 2]),
+                ExecStatus::MissingInputs([1, 3].map(PortId::new).to_vec()),
             ],
             ExecStatus::MissingInputs(Vec::new()),
             1.0,
         ),
         (
-            vec![ExecStatus::Skipped, ExecStatus::MissingInputs(vec![1])],
-            ExecStatus::Skipped,
+            vec![
+                skipped.clone(),
+                ExecStatus::MissingInputs(vec![PortId::new(2)]),
+            ],
+            skipped.clone(),
             0.0,
         ),
         (
-            vec![
-                failed.clone(),
-                ExecStatus::Skipped,
-                ExecStatus::Executed(0.25),
-            ],
+            vec![failed.clone(), skipped, ExecStatus::Executed(0.25)],
             failed,
             0.25,
         ),
     ];
     for (nodes, status, executed_secs) in cases {
-        let mut instance = InstanceRunState::default();
-        for (idx, node) in nodes.iter().enumerate() {
-            instance.absorb(node_id(idx as u128 + 1), node);
+        let mut rows = (1..)
+            .map(node_id)
+            .zip(nodes.iter().map(|status| NodeRunState {
+                status: status.clone(),
+                ..NodeRunState::new(FUNC)
+            }));
+        let (first, row) = rows.next().unwrap();
+        let mut instance = InstanceRunState::new(first, &row);
+        for (id, row) in rows {
+            instance.absorb(id, &row);
         }
         assert_eq!(instance.status(), &status, "{nodes:?}");
-        assert_eq!(instance.executed_secs(), executed_secs, "{nodes:?}");
+        assert_eq!(instance.executed_secs, executed_secs, "{nodes:?}");
         // The first failure is the instance's: the last case fails at its first node.
         let failed = matches!(status, ExecStatus::Errored(_)).then(|| node_id(1));
         assert_eq!(instance.failed(), failed, "{nodes:?}");
@@ -893,7 +941,7 @@ fn a_value_is_read_against_the_program_installed_with_it() {
         assert!(state.compiled.is_none());
         state.apply_reports(
             [WorkerReport::Installed {
-                compiled: Arc::new(CompiledGraph::bare([installed])),
+                compiled: Arc::new(bare([installed])),
                 cache_ram_bytes: 0,
             }],
             &mut StatusLog::default(),
@@ -901,5 +949,21 @@ fn a_value_is_read_against_the_program_installed_with_it() {
         let published = [(p, DynamicValue::from(5_i64))];
         state.queue_published(published.into_iter(), &fixture.document);
         assert_eq!(state.previews.holds(p), converts, "{installed:?}");
+    }
+}
+
+/// A clear takes the failures of the program that went with it, which the worker reported ahead of
+/// it; one reported after stands, as the next program's.
+#[test]
+fn a_clear_takes_the_failures_of_the_program_it_drops() {
+    let node = node_id(1);
+    let reports = |failures: fn(ProgramId) -> WorkerReport| [failures(node), WorkerReport::Cleared];
+    for failure in [run_error, flush_wrote_nothing] {
+        let mut status = StatusLog::default();
+        run_state([node]).apply_reports(reports(failure), &mut status);
+        assert_eq!(status.cur(), None);
+        let after = reports(failure).into_iter().rev();
+        run_state([node]).apply_reports(after, &mut status);
+        assert!(status.cur().is_some());
     }
 }

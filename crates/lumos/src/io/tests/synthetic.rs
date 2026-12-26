@@ -33,16 +33,19 @@ use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::internals::fits::{fits_bytes, fits_refusal, load_cfa, load_linear, write_fits};
+use crate::internals::fits::{
+    fits_bytes, fits_refusal, load_cfa, load_linear, scale_refusal, write_fits,
+};
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::cfa_decoder::{CfaDecoder, CfaRead};
 use crate::io::decoder::{Decoder, Peek};
-use crate::io::error::{ImageError, LoadError, ScientificRefusal};
+use crate::io::error::{ImageError, LoadError, ScaleRefusal, ScientificRefusal};
 use crate::io::fits::error::FitsLoadError;
 use crate::io::fits::error::FitsRefusal;
-use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsFloatScale, FitsLoadConfig};
+use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsLoadConfig};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::{NullPolicy, NullSamples};
+use crate::io::sample_scale::FloatScale;
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
@@ -204,10 +207,7 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     let with_scale = |scale| {
         LoadCtx::new(
             DecodeConfig {
-                fits: FitsLoadConfig {
-                    float_scale: scale,
-                    ..Default::default()
-                },
+                float_scale: scale,
                 ..DecodeConfig::default()
             },
             CancelToken::never(),
@@ -216,12 +216,12 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
 
     // No DATAMAX, so `Auto` takes the samples as normalized, and they reach 65535: refused.
     assert_eq!(
-        fits_refusal(load_linear(&fits, &with_scale(FitsFloatScale::Auto)).unwrap_err()),
-        FitsRefusal::UndeclaredFloatScale { maximum: 65_535.0 }
+        scale_refusal(load_linear(&fits, &with_scale(FloatScale::Auto)).unwrap_err()),
+        ScaleRefusal::Undeclared { maximum: 65_535.0 }
     );
 
     // Declared: divided, and the span recorded so a later stage can compare it with another's.
-    let declared = load_linear(&fits, &with_scale(FitsFloatScale::FullScale(65_535.0))).unwrap();
+    let declared = load_linear(&fits, &with_scale(FloatScale::FullScale(65_535.0))).unwrap();
     assert_eq!(
         declared.channel(0).pixels(),
         &[0.0, 0.250_003_8, 0.500_007_6, 1.0]
@@ -234,18 +234,17 @@ fn a_float_fits_scale_can_be_declared_when_the_header_does_not() {
     let declaring_fits = fits_bytes(image.view(), Some(&declaring));
     let forced = load_linear(
         &declaring_fits,
-        &with_scale(FitsFloatScale::Normalized { unit: None }),
+        &with_scale(FloatScale::Normalized { unit: None }),
     )
     .unwrap();
     assert_eq!(forced.channel(0).pixels(), &*pixels);
 
     // A scale that would invert or erase the samples is rejected.
     for bad in [0.0, -1.0, f64::NAN] {
-        let reason = fits_refusal(
-            load_linear(&fits, &with_scale(FitsFloatScale::FullScale(bad))).unwrap_err(),
-        );
+        let reason =
+            scale_refusal(load_linear(&fits, &with_scale(FloatScale::FullScale(bad))).unwrap_err());
         assert!(
-            matches!(reason, FitsRefusal::DeclaredFullScale { scale } if scale.to_bits() == bad.to_bits()),
+            matches!(reason, ScaleRefusal::FullScale { scale } if scale.to_bits() == bad.to_bits()),
             "full scale {bad}: {reason:?}"
         );
     }
@@ -294,16 +293,13 @@ fn fits_float_samples_are_normalized_only_when_datamax_declares_them_adu() {
     // and a maximum of 65535 past Siril's threshold of 10 is refused rather than loaded with its
     // saturation level at 0.95 ADU. The caller can still say they are normalized.
     assert_eq!(
-        fits_refusal(write_and_load(&image).unwrap_err()),
-        FitsRefusal::UndeclaredFloatScale { maximum: 65_535.0 }
+        scale_refusal(write_and_load(&image).unwrap_err()),
+        ScaleRefusal::Undeclared { maximum: 65_535.0 }
     );
     let bare_fits = fits_bytes(image.view(), Some(&Header::new()));
     let normalized_options = LoadCtx::new(
         DecodeConfig {
-            fits: FitsLoadConfig {
-                float_scale: FitsFloatScale::Normalized { unit: None },
-                ..Default::default()
-            },
+            float_scale: FloatScale::Normalized { unit: None },
             ..DecodeConfig::default()
         },
         CancelToken::never(),
@@ -437,10 +433,7 @@ fn fits_nulls_are_carried_as_a_mask_rather_than_failing_the_load() {
     // ADU with no declared scale, which `Auto` refuses; the caller says how to read them.
     let float_ctx = LoadCtx::new(
         DecodeConfig {
-            fits: FitsLoadConfig {
-                float_scale: FitsFloatScale::Normalized { unit: None },
-                ..Default::default()
-            },
+            float_scale: FloatScale::Normalized { unit: None },
             ..DecodeConfig::default()
         },
         CancelToken::never(),

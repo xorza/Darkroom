@@ -15,6 +15,13 @@ pub(super) struct Cov2 {
     pub(super) xy: f64,
 }
 
+/// The eigenvalues of a [`Cov2`], `major >= minor`: the variances along its principal axes.
+#[derive(Debug, Clone, Copy)]
+struct PrincipalVariances {
+    major: f64,
+    minor: f64,
+}
+
 impl Cov2 {
     pub(super) const fn trace(self) -> f64 {
         self.xx + self.yy
@@ -22,6 +29,15 @@ impl Cov2 {
 
     pub(super) const fn det(self) -> f64 {
         self.xx * self.yy - self.xy * self.xy
+    }
+
+    fn principal(self) -> PrincipalVariances {
+        let trace = self.trace();
+        let spread = (trace * trace - 4.0 * self.det()).max(0.0).sqrt();
+        PrincipalVariances {
+            major: f64::midpoint(trace, spread),
+            minor: (trace - spread) / 2.0,
+        }
     }
 
     /// The FWHM of the circle of equal area; see [`fwhm::equal_area`].
@@ -32,10 +48,7 @@ impl Cov2 {
     /// `√(1 − λ₂/λ₁)` from the principal variances `λ₁ ≥ λ₂`: 0 for a round profile, toward 1 as
     /// it elongates, whatever its orientation.
     pub(super) fn eccentricity(self) -> f32 {
-        let trace = self.trace();
-        let spread = (trace * trace - 4.0 * self.det()).max(0.0).sqrt();
-        let major = f64::midpoint(trace, spread);
-        let minor = (trace - spread) / 2.0;
+        let PrincipalVariances { major, minor } = self.principal();
         if major > f64::EPSILON {
             (1.0 - minor / major).max(0.0).sqrt().min(1.0) as f32
         } else {
@@ -53,10 +66,7 @@ impl Cov2 {
     /// wide keeps its length and reads eccentricity 1. SExtractor and photutils add 1/12 to both
     /// axes in this singular case, which here would report the pixel's width as the PSF's.
     pub(super) fn less_pixel(self) -> Self {
-        let trace = self.trace();
-        let spread = (trace * trace - 4.0 * self.det()).max(0.0).sqrt();
-        let major = f64::midpoint(trace, spread);
-        let minor = (trace - spread) / 2.0;
+        let PrincipalVariances { major, minor } = self.principal();
         if minor >= PIXEL_VARIANCE {
             Self {
                 xx: self.xx - PIXEL_VARIANCE,

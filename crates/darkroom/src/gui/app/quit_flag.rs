@@ -3,12 +3,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Raised once when the editor quits: File ▸ Quit, the shortcut, or a title-bar close whose
-/// unsaved-changes prompt was answered; a title-bar close with nothing to ask leaves it lowered.
-/// Shared, so a driver on another thread tells a quit from a closed window
-/// after the app is gone. As Electron keeps a quit (`before-quit`, `will-quit`) apart from a
-/// window's `close`
-/// ([Electron `app`](https://www.electronjs.org/docs/latest/api/app#event-before-quit)).
+/// Raised once when the editor quits, however it was asked, the title-bar close included. Shared,
+/// so a driver on another thread tells a quit from a window that is gone after the app is gone too.
+/// As Electron keeps a quit (`before-quit`, `will-quit`) apart from a window's `close` ([Electron
+/// `app`](https://www.electronjs.org/docs/latest/api/app#event-before-quit)).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QuitFlag(Arc<AtomicBool>);
 

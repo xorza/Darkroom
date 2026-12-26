@@ -32,14 +32,14 @@ pub(crate) struct MeshSurface {
     /// it reaches below zero, and photutils clips its maps to the mesh's range likewise. The sky is
     /// not clipped: its extrapolation follows a gradient past the outer tiles.
     pub(super) clip: Option<RangeInclusive<f32>>,
-    pub(super) rows: ScratchPool<RowScratch>,
+    pub(super) rows: ScratchPool<SplineRowScratch>,
 }
 
 impl Shapeless for MeshSurface {}
 
 /// One row's spline in x, with the solve's scratch and the row a reader fills.
 #[derive(Debug, Default)]
-pub(crate) struct RowScratch {
+pub(crate) struct SplineRowScratch {
     nodes: Vec<f32>,
     d2x: Vec<f32>,
     solve: Vec<f32>,
@@ -48,7 +48,7 @@ pub(crate) struct RowScratch {
     solved_y: Option<usize>,
 }
 
-impl Scratch for RowScratch {
+impl Scratch for SplineRowScratch {
     type Shape = usize;
 
     fn build(tiles_x: usize) -> Self {
@@ -118,7 +118,7 @@ impl MeshSurface {
 
     /// Into `scratch`, each tile column's y spline at image row `y` and the x spline's second
     /// derivatives through them; nothing when it holds that row already.
-    fn solve_row(&self, y: usize, scratch: &mut RowScratch) {
+    fn solve_row(&self, y: usize, scratch: &mut SplineRowScratch) {
         if scratch.solved_y == Some(y) {
             return;
         }
@@ -165,7 +165,7 @@ impl MeshSurface {
         })
     }
 
-    fn cubic(&self, interval: Interval, scratch: &RowScratch) -> IntervalCubic {
+    fn cubic(&self, interval: Interval, scratch: &SplineRowScratch) -> IntervalCubic {
         let (tx0, tx1) = (interval.tile, interval.tile + 1);
         let cx0 = self.centers_x[tx0];
         let hx = self.centers_x[tx1] - cx0;
@@ -186,7 +186,7 @@ impl MeshSurface {
     /// Image row `y` into `row`, the frame's width. Past the outer tile centres the end interval's
     /// cubic continues on every side, as SEP extrapolates; holding the edge value would bend a
     /// sky gradient flat.
-    fn row_into(&self, y: usize, row: &mut [f32], scratch: &mut RowScratch) {
+    fn row_into(&self, y: usize, row: &mut [f32], scratch: &mut SplineRowScratch) {
         debug_assert_eq!(row.len(), self.size.width, "a row spans the frame");
         self.solve_row(y, scratch);
         if self.tiles_x() == 1 {
@@ -210,7 +210,7 @@ impl MeshSurface {
     }
 
     /// The value [`Self::row_into`] writes at `pos`.
-    fn at(&self, pos: USizeVec2, scratch: &mut RowScratch) -> f32 {
+    fn at(&self, pos: USizeVec2, scratch: &mut SplineRowScratch) -> f32 {
         self.solve_row(pos.y, scratch);
         let value = if self.tiles_x() == 1 {
             scratch.nodes[0]
@@ -233,7 +233,7 @@ impl MeshSurface {
 #[derive(Debug)]
 pub(crate) struct SurfaceReader<'a> {
     surface: &'a MeshSurface,
-    scratch: Pooled<RowScratch>,
+    scratch: Pooled<SplineRowScratch>,
 }
 
 impl SurfaceReader<'_> {

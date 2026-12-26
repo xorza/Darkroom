@@ -165,7 +165,7 @@ impl Pass<'_> {
         let unit = match scale {
             RejectionScale::CcdModel => least_sigma,
             RejectionScale::Robust => {
-                let residuals = &mut scratch.column;
+                let residuals = &mut scratch.col;
                 residuals.clear();
                 residuals.extend(
                     samples

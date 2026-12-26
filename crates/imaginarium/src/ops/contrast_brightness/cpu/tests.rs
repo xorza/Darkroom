@@ -194,7 +194,7 @@ fn extreme_brightness_saturates_integers_and_moves_floats() {
         .flat_map(|format| Clamp::ALL.iter().map(move |&clamp| (format, clamp)))
     {
         let input = create_test_image(format, USize2::new(4, 2), 0);
-        let affine_max = ChannelAffine::new(ContrastBrightness::default(), format).max;
+        let full_scale = format.sample_type.full_scale();
         for brightness in [1.0f32, -1.0] {
             let mut output = input.clone();
             ContrastBrightness::new(1.0, brightness)
@@ -206,8 +206,8 @@ fn extreme_brightness_saturates_integers_and_moves_floats() {
             let values = channel_values(&input)
                 .into_iter()
                 .zip(channel_values(&output));
-            for (index, (before, after)) in values.enumerate() {
-                if index % channel_count >= color_count {
+            for (idx, (before, after)) in values.enumerate() {
+                if idx % channel_count >= color_count {
                     continue;
                 }
                 let want = match format.sample_type {
@@ -216,12 +216,12 @@ fn extreme_brightness_saturates_integers_and_moves_floats() {
                         Clamp::Black => (before + brightness).max(0.0),
                         Clamp::BlackAndWhite => (before + brightness).clamp(0.0, 1.0),
                     },
-                    SampleType::U8 | SampleType::U16 if brightness > 0.0 => affine_max,
+                    SampleType::U8 | SampleType::U16 if brightness > 0.0 => full_scale,
                     SampleType::U8 | SampleType::U16 => 0.0,
                 };
                 assert_eq!(
                     after, want,
-                    "brightness {brightness}, {clamp:?}, channel {index} of {format}"
+                    "brightness {brightness}, {clamp:?}, channel {idx} of {format}"
                 );
             }
         }

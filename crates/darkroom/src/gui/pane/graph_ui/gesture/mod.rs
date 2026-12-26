@@ -21,7 +21,6 @@ pub(crate) mod new_node_ui;
 pub(crate) mod node_menu_ui;
 pub(crate) mod pan_zoom;
 pub(crate) mod preview_drag;
-pub(crate) mod segments;
 pub(crate) mod selection_ui;
 pub(crate) mod subscription_ui;
 pub(crate) mod tie_ui;

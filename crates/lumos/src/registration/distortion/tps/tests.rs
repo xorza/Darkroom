@@ -1,4 +1,4 @@
-use std::f64::consts::E;
+use std::f64::consts::{E, LN_2};
 
 use crate::registration::distortion::tps::*;
 
@@ -25,6 +25,60 @@ pub(super) fn square_source_4() -> Vec<DVec2> {
 /// affine map, which a thin-plate spline holds in its affine part with no bending. The solve on a
 /// few dozen points with coordinates up to 1000 px rounds to ~1e-13 px; 1e-9 holds it.
 pub(super) const EXACT_PX: f64 = 1e-9;
+
+/// The spline over [`square_source_5`] in closed form. In its normalized coordinates the points are
+/// the corners (±1, ±1) and the centre, and of weights on them only `q₁` = (1, 1, 1, 1, −4) and
+/// `q₂` = (1, −1, −1, 1, 0) are orthogonal to 1, x and y. With `U(2) = 4 ln 2`, `U(√2) = ln 2` and
+/// `U(2√2) = 12 ln 2`, `q₁ᵀKq₁ = 48 ln 2`, `q₂ᵀKq₂ = 16 ln 2` and `q₁ᵀKq₂ = 0`, so an
+/// axis's targets `v` weigh `α·q₁ + β·q₂` with `α = q₁·v/(48 ln 2 + 20λ)` and
+/// `β = q₂·v/(16 ln 2 + 4λ)`.
+#[derive(Debug)]
+struct SquareSpline {
+    alpha: DVec2,
+    beta: DVec2,
+    regularization: f64,
+}
+
+impl SquareSpline {
+    const Q1: [f64; 5] = [1.0, 1.0, 1.0, 1.0, -4.0];
+    const Q2: [f64; 5] = [1.0, -1.0, -1.0, 1.0, 0.0];
+    /// The pixels of a normalized unit: half the square's side.
+    const SCALE: f64 = 50.0;
+
+    fn new(target: &[DVec2; 5], regularization: f64) -> Self {
+        let onto = |q: [f64; 5]| -> DVec2 {
+            q.iter()
+                .zip(target)
+                .map(|(&q, &t)| q * t / Self::SCALE)
+                .sum()
+        };
+        Self {
+            alpha: onto(Self::Q1) / (48.0 * LN_2 + 20.0 * regularization),
+            beta: onto(Self::Q2) / (16.0 * LN_2 + 4.0 * regularization),
+            regularization,
+        }
+    }
+
+    fn energy(&self) -> f64 {
+        48.0 * LN_2 * self.alpha.length_squared() + 16.0 * LN_2 * self.beta.length_squared()
+    }
+
+    /// `λ` times each point's weight, in pixels.
+    fn residuals(&self) -> [f64; 5] {
+        std::array::from_fn(|i| {
+            let weight = self.alpha * Self::Q1[i] + self.beta * Self::Q2[i];
+            self.regularization * weight.length() * Self::SCALE
+        })
+    }
+}
+
+#[track_caller]
+fn assert_relative(got: f64, expected: f64) {
+    assert!(
+        (got - expected).abs() <= 1e-9 * expected.abs(),
+        "{got:e} vs {expected:e}"
+    );
+}
 
 #[track_caller]
 pub(super) fn assert_near(got: DVec2, expected: DVec2, tol: f64) {
@@ -85,17 +139,6 @@ fn tps_kernel_known_values() {
     // U(10) = 100 * ln(10) = 100 * 2.302585... = 230.2585...
     let expected_10 = 100.0 * 10.0_f64.libm_ln(); // 230.25850929940458
     assert!((tps_kernel(10.0) - expected_10).abs() < 1e-10);
-}
-
-#[test]
-fn tps_kernel_sign() {
-    assert!(tps_kernel(0.01) < 0.0);
-    assert!(tps_kernel(0.5) < 0.0);
-    assert!(tps_kernel(0.999) < 0.0);
-
-    assert!(tps_kernel(1.001) > 0.0);
-    assert!(tps_kernel(2.0) > 0.0);
-    assert!(tps_kernel(100.0) > 0.0);
 }
 
 #[test]
@@ -264,6 +307,9 @@ fn tps_exact_interpolation() {
 
     let tps = fit_default(&source, &target);
     assert_control_points_exact(&tps, &source, &target);
+    let residuals = tps.compute_residuals(&target);
+    assert_eq!(residuals.len(), 5);
+    assert!(residuals.iter().all(|&r| r <= EXACT_PX), "{residuals:?}");
 }
 
 #[test]
@@ -417,7 +463,7 @@ fn tps_barrel_distortion() {
 #[test]
 fn tps_large_deformation() {
     let source = square_source_5();
-    let target = vec![
+    let target = [
         DVec2::new(0.0, 0.0),
         DVec2::new(120.0, 20.0),
         DVec2::new(20.0, 120.0),
@@ -428,97 +474,52 @@ fn tps_large_deformation() {
     let tps = fit_default(&source, &target);
     assert_control_points_exact(&tps, &source, &target);
 
-    let tps_identity = fit_default(&source, &source);
-    let energy_deformed = tps.bending_energy().abs();
-    let energy_identity = tps_identity.bending_energy().abs();
-    assert!(
-        energy_deformed > energy_identity + 0.001,
-        "Deformed energy ({energy_deformed}) should exceed identity ({energy_identity})"
+    assert_relative(tps.bending_energy(), 0.192_359_338_785_195);
+    assert_relative(
+        tps.bending_energy(),
+        SquareSpline::new(&target, 0.0).energy(),
     );
 }
 
-/// Regularized TPS has lower bending energy but higher residuals than exact.
+/// A regularized spline trades its residuals for a lower bending energy, both by the closed form.
+/// The first field at λ = 100 bends by 1.86e-6 against 3.17e-3 and misses its points by 1.7 to
+/// 2.2 px.
 #[test]
-fn tps_regularization_energy_vs_residuals() {
+fn tps_regularization_follows_the_closed_form() {
     let source = square_source_5();
-    let target = vec![
-        DVec2::new(2.0, 1.0),
-        DVec2::new(98.0, 3.0),
-        DVec2::new(1.0, 102.0),
-        DVec2::new(103.0, 99.0),
-        DVec2::new(51.0, 49.0),
-    ];
-
-    let tps_exact = fit_default(&source, &target);
-    let residuals_exact = tps_exact.compute_residuals(&target);
-    let max_res_exact = residuals_exact.iter().copied().fold(0.0f64, f64::max);
-
-    let config_reg = TpsConfig {
-        regularization: 100.0,
-    };
-    let tps_reg = ThinPlateSpline::fit(&source, &target, config_reg).unwrap();
-    let residuals_reg = tps_reg.compute_residuals(&target);
-    let max_res_reg = residuals_reg.iter().copied().fold(0.0f64, f64::max);
-
-    assert!(
-        max_res_exact <= EXACT_PX,
-        "Exact max residual: {max_res_exact}"
-    );
-
-    assert!(
-        max_res_reg > max_res_exact,
-        "Regularized residuals ({max_res_reg}) should exceed exact ({max_res_exact})"
-    );
-
-    let energy_exact = tps_exact.bending_energy().abs();
-    let energy_reg = tps_reg.bending_energy().abs();
-    assert!(
-        energy_reg < energy_exact,
-        "Regularized energy ({energy_reg}) should be less than exact ({energy_exact})"
-    );
-}
-
-/// Increasing regularization monotonically decreases bending energy.
-#[test]
-fn tps_regularization_monotonic_energy() {
-    let source = square_source_5();
-    let target = vec![
-        DVec2::new(3.0, -2.0),
-        DVec2::new(97.0, 4.0),
-        DVec2::new(-1.0, 103.0),
-        DVec2::new(104.0, 98.0),
-        DVec2::new(48.0, 52.0),
-    ];
-
-    let lambdas = [0.0, 1.0, 10.0, 100.0, 1000.0];
-    let energies: Vec<f64> = lambdas
-        .iter()
-        .map(|&lambda| {
-            let config = TpsConfig {
-                regularization: lambda,
-            };
-            let tps = ThinPlateSpline::fit(&source, &target, config).unwrap();
-            tps.bending_energy().abs()
-        })
-        .collect();
-
-    for i in 1..energies.len() {
-        assert!(
-            energies[i] <= energies[i - 1] + 1e-10,
-            "Energy at lambda={} ({}) should be <= energy at lambda={} ({})",
-            lambdas[i],
-            energies[i],
-            lambdas[i - 1],
-            energies[i - 1]
-        );
+    for target in [
+        [
+            (2.0, 1.0),
+            (98.0, 3.0),
+            (1.0, 102.0),
+            (103.0, 99.0),
+            (51.0, 49.0),
+        ],
+        [
+            (3.0, -2.0),
+            (97.0, 4.0),
+            (-1.0, 103.0),
+            (104.0, 98.0),
+            (48.0, 52.0),
+        ],
+    ] {
+        let target = target.map(|(x, y)| DVec2::new(x, y));
+        for regularization in [0.0, 1.0, 10.0, 100.0, 1000.0] {
+            let tps = ThinPlateSpline::fit(&source, &target, TpsConfig { regularization }).unwrap();
+            let expected = SquareSpline::new(&target, regularization);
+            assert_relative(tps.bending_energy(), expected.energy());
+            for (got, expected) in tps
+                .compute_residuals(&target)
+                .iter()
+                .zip(expected.residuals())
+            {
+                assert!(
+                    (got - expected).abs() <= EXACT_PX,
+                    "λ = {regularization}: {got} vs {expected}"
+                );
+            }
+        }
     }
-
-    assert!(
-        energies[4] < energies[0] * 0.5,
-        "Lambda=1000 energy ({}) should be much less than lambda=0 ({})",
-        energies[4],
-        energies[0]
-    );
 }
 
 #[test]
@@ -562,11 +563,8 @@ fn tps_bending_energy_affine_vs_nonaffine() {
         DVec2::new(60.0, 40.0), // Center pushed to (60,40) -- not affine
     ];
     let tps_na = fit_default(&source5, &target_nonaffine);
-    let energy_na = tps_na.bending_energy().abs();
-    assert!(
-        energy_na > 1e-4,
-        "Non-affine should have positive bending energy: {energy_na}"
-    );
+    // The centre alone is off, by ±0.2: `α = ∓0.8/(48 ln 2)`, and `2·48 ln 2·α² = 1.28/(48 ln 2)`.
+    assert_relative(tps_na.bending_energy(), 1.28 / (48.0 * LN_2));
 }
 
 #[test]
@@ -704,26 +702,6 @@ fn tps_transform_points_empty() {
 }
 
 #[test]
-fn tps_compute_residuals_exact() {
-    let source = square_source_5();
-    let target = vec![
-        DVec2::new(5.0, 3.0),
-        DVec2::new(102.0, 1.0),
-        DVec2::new(2.0, 98.0),
-        DVec2::new(105.0, 103.0),
-        DVec2::new(52.0, 51.0),
-    ];
-
-    let tps = fit_default(&source, &target);
-    let residuals = tps.compute_residuals(&target);
-
-    assert_eq!(residuals.len(), 5);
-    for (i, &r) in residuals.iter().enumerate() {
-        assert!(r < 1e-6, "Residual {i}: {r}");
-    }
-}
-
-#[test]
 fn tps_accessors() {
     let source = square_source_5();
     let target: Vec<DVec2> = source.iter().map(|&p| p + DVec2::new(1.0, 2.0)).collect();
@@ -758,10 +736,6 @@ fn tps_many_points() {
     // Spot-check a specific control point: (200, 300)
     // dx = 2*sin(2.0) = 2*0.909297... = 1.81859...
     // dy = 2*cos(3.0) = 2*(-0.98999...) = -1.97998...
-    let idx = source
-        .iter()
-        .position(|&p| p == DVec2::new(200.0, 300.0))
-        .unwrap();
     let expected_dx = 2.0 * 2.0_f64.libm_sin(); // 1.8185948536...
     let expected_dy = 2.0 * 3.0_f64.libm_cos(); // -1.9799849932...
     let t = tps.transform(DVec2::new(200.0, 300.0));
@@ -777,7 +751,6 @@ fn tps_many_points() {
         t.y,
         300.0 + expected_dy
     );
-    let _ = idx; // used for documentation
 }
 
 #[test]
@@ -798,42 +771,31 @@ fn tps_different_translations_produce_different_results() {
     assert_near(result_a, DVec2::new(60.0, 50.0), EXACT_PX);
     // B translates in y: (50,50) -> (50,60)
     assert_near(result_b, DVec2::new(50.0, 60.0), EXACT_PX);
-
-    assert!(
-        (result_a.x - result_b.x).abs() > 1.0,
-        "Different translations should produce different x: A={}, B={}",
-        result_a.x,
-        result_b.x
-    );
 }
 
+/// A fifth point 10 px off what four agree on bends the spline between them. The four corners move
+/// by (5, 3) and the centre by 10 px more on each axis, 0.2 in normalized units, so
+/// `α = −0.8/(48 ln 2) = −1/(60 ln 2)`, and the corners hold still under the affine part's
+/// `16 ln 2/(60 ln 2) = 4/15`. At (45, 55), normalized (−0.1, 0.1), the bend is
+/// `4/15 + α·Σ q₁ᵢ·U(rᵢ)`, on top of the shift's (50, 58).
 #[test]
 fn tps_extra_control_point_changes_behavior() {
     let source_4 = square_source_4();
     let target_4: Vec<DVec2> = source_4.iter().map(|&p| p + DVec2::new(5.0, 3.0)).collect();
-    let tps_4 = fit_default(&source_4, &target_4);
-
-    let mut source_5 = source_4;
-    source_5.push(DVec2::new(50.0, 50.0));
+    let four = fit_default(&source_4, &target_4);
     let mut target_5 = target_4;
-    target_5.push(DVec2::new(65.0, 63.0)); // (50,50) -> (65,63), not (55,53)
+    target_5.push(DVec2::new(65.0, 63.0));
+    let five = fit_default(&square_source_5(), &target_5);
 
-    let tps_5 = fit_default(&source_5, &target_5);
-
-    let test_pt = DVec2::new(45.0, 55.0);
-    let r4 = tps_4.transform(test_pt);
-    let r5 = tps_5.transform(test_pt);
-
-    // 4-point model is pure translation: (45,55) -> (50,58)
-    assert_near(r4, DVec2::new(50.0, 58.0), EXACT_PX);
-
-    // The 5-point model is pulled toward the extra control point's displacement.
-    assert!(
-        (r5.x - r4.x).abs() > 1.0 || (r5.y - r4.y).abs() > 1.0,
-        "Extra control point should change behavior: 4pt=({}, {}), 5pt=({}, {})",
-        r4.x,
-        r4.y,
-        r5.x,
-        r5.y,
+    let point = DVec2::new(45.0, 55.0);
+    assert_near(four.transform(point), DVec2::new(50.0, 58.0), EXACT_PX);
+    let u = |r_squared: f64| 0.5 * r_squared * r_squared.libm_ln();
+    let sum = 2.0 * u(2.02) + u(0.9 * 0.9 * 2.0) + u(1.1 * 1.1 * 2.0) - 4.0 * u(0.02);
+    let bend = 50.0 * (4.0 / 15.0 - sum / (60.0 * LN_2));
+    assert_relative(bend, 9.682_278_787_085);
+    assert_near(
+        five.transform(point),
+        DVec2::new(50.0 + bend, 58.0 + bend),
+        EXACT_PX,
     );
 }

@@ -31,36 +31,6 @@ pub enum FitsCubeInterpretation {
     Rgb,
 }
 
-/// How a floating-point FITS image's sample scale is decided.
-///
-/// An integer `BITPIX` fixes what one sample is worth, but `BITPIX = -32` and `-64` declare no
-/// span, so a float HDU is the one input whose scale the header may not settle, and the caller
-/// knows.
-///
-/// The reference readers split three ways: PixInsight assumes `[0, 1]` with a configurable input
-/// range, Siril scans the pixel data, and astropy does not normalize. Scanning is ruled out here:
-/// a divisor read off each frame's own extrema differs frame to frame, which
-/// [`crate::AdmissionError::SampleDomainMismatch`] exists to reject.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub enum FitsFloatScale {
-    /// Decide from `DATAMAX`: a maximum well above unity means the samples are ADU and they are
-    /// divided by the 16-bit full scale; anything else — a `DATAMAX` of about 1, or none at all —
-    /// is taken as already normalized.
-    Auto,
-    /// Take the samples as already normalized, whatever `DATAMAX` says: for a file whose
-    /// `DATAMAX` describes the sensor rather than the samples, or one another program normalized.
-    Normalized {
-        /// What one unit of the samples is worth in the source's own units, as 65535 for a master
-        /// Siril or DeepSkyStacker wrote from 16-bit frames. It relates the file to frames of a
-        /// declared scale; with `None` it relates only to others read as normalized.
-        unit: Option<f64>,
-    },
-    /// Divide by an explicit full scale: what one normalized unit is worth in the file's own units.
-    /// The answer for an ADU frame carrying no `DATAMAX`, which no header rule can identify. A file
-    /// whose samples are normalized already is refused: it takes [`Self::Normalized`].
-    FullScale(f64),
-}
-
 /// The sensor of a file that names no color pattern, as a mono camera's files do: no capture
 /// program writes a keyword that says mono.
 ///
@@ -79,12 +49,13 @@ pub enum UndeclaredCfa {
 
 /// What a FITS `DATAMAX` states.
 ///
-/// The FITS standard (4.0, §4.4.2.5) defines it as "the maximum valid physical value represented
-/// by the array", which is what INDI writes. MaxIm DL and SBIG's extension read it as a saturation
-/// level instead: "pixel values above this level are considered saturated"
-/// ([header definitions](https://cdn.diffractionlimited.com/help/maximdl/FITS_File_Header_Definitions.htm)).
-/// Either way it decides a floating-point HDU's scale under [`FitsFloatScale::Auto`]; a saturation
-/// level is stated unambiguously by `SATURATE`, SExtractor's `SATUR_KEY`, which every load reads.
+/// The FITS standard (4.0, §4.4.2.5) defines it as "the maximum valid physical value represented by
+/// the array", which is what INDI writes. MaxIm DL and SBIG's extension read it as a saturation
+/// level instead: "pixel values above this level are considered saturated" ([header
+/// definitions](https://cdn.diffractionlimited.com/help/maximdl/FITS_File_Header_Definitions.htm)).
+/// Either way it decides a floating-point HDU's scale under
+/// [`FloatScale::Auto`](crate::FloatScale::Auto); a saturation level is stated unambiguously by
+/// `SATURATE`, SExtractor's `SATUR_KEY`, which every load reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum FitsDataMax {
     /// The array's own maximum, the standard's meaning: it flags nothing.
@@ -155,14 +126,11 @@ fn checksum_provenance(report: ChecksumReport) -> FitsChecksumProvenance {
 }
 
 /// FITS-specific selection and validation policy.
-///
-/// Not `Eq`: [`FitsFloatScale::FullScale`] carries an `f64`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FitsLoadConfig {
     pub hdu: FitsHduSelector,
     pub cube: FitsCubeInterpretation,
     pub checksum: FitsChecksumPolicy,
-    pub float_scale: FitsFloatScale,
     /// What `DATAMAX` states: the array's maximum by default.
     pub data_max: FitsDataMax,
     /// The sensor of a file that names no pattern, or a mosaic of no stated phase.
@@ -180,7 +148,6 @@ impl Default for FitsLoadConfig {
             hdu: FitsHduSelector::Auto,
             cube: FitsCubeInterpretation::Reject,
             checksum: FitsChecksumPolicy::VerifyIfPresent,
-            float_scale: FitsFloatScale::Auto,
             data_max: FitsDataMax::DataMaximum,
             undeclared_cfa: UndeclaredCfa::Infer,
             pedestal: Pedestal::Unknown,

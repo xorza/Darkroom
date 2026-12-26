@@ -2,10 +2,10 @@ use crate::color::color_format::ColorFormat;
 use crate::color::sample::Sample;
 use crate::error::{ByteLenError, PlanesError};
 use crate::interleaved::conversion::convert_image;
-use crate::interleaved::image_pixels::{ImagePixels, Stored};
+use crate::interleaved::image_pixels::{ImagePixels, StoredSample};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::planar::planar_image::PlanarImage;
-use common::Buffer2;
+use common::{Buffer2, par};
 use glam::USizeVec2;
 
 use crate::color::pixel_sample::PixelSample;
@@ -46,6 +46,14 @@ impl InterleavedImage {
         }
     }
 
+    /// [`Clone::clone`] over the pool, for an image that is copied whole.
+    #[must_use]
+    pub fn par_clone(&self) -> Self {
+        let mut copy = Self::new_zeroed(self.desc());
+        par::copy_from_slice(copy.bytes_mut(), self.bytes());
+        copy
+    }
+
     /// An image over `bytes`, or why they are not `desc`'s pixels: another byte length. A `u8`
     /// format keeps the allocation.
     pub fn new_with_data(desc: InterleavedDesc, bytes: Vec<u8>) -> Result<Self, ByteLenError> {
@@ -60,8 +68,8 @@ impl InterleavedImage {
         })
     }
 
-    /// An image over typed channel values, `T` being the format's sample type: the allocation
-    /// is kept.
+    /// An image over typed channel values, `T` being the format's sample type. The allocation is
+    /// kept when its capacity is a whole number of pixels.
     ///
     /// # Panics
     /// If `T` is not the format's sample type, or `samples` are not `desc`'s.
@@ -114,8 +122,8 @@ impl InterleavedImage {
     /// Interleaves `N` channel planes into an image of the format they spell.
     ///
     /// # Panics
-    /// Unless the planes share dimensions and hold at least one pixel.
-    fn from_planes<T: Stored<N>, const N: usize>(planes: [&Buffer2<T>; N]) -> Self {
+    /// Unless the planes share a size and hold at least one pixel.
+    fn from_planes<T: StoredSample<N>, const N: usize>(planes: [&Buffer2<T>; N]) -> Self {
         let pixels = Buffer2::interleave(planes);
         assert!(
             pixels.width() > 0 && pixels.height() > 0,
@@ -126,7 +134,7 @@ impl InterleavedImage {
         }
     }
 
-    pub(crate) fn planes<T: Stored<N>, const N: usize>(
+    pub(crate) fn planes<T: StoredSample<N>, const N: usize>(
         &self,
     ) -> Result<[Buffer2<T>; N], PlanesError> {
         T::unwrap(&self.pixels)
@@ -135,7 +143,7 @@ impl InterleavedImage {
     }
 
     /// [`Self::planes`], taking the image: a one-channel image keeps its allocation.
-    pub(crate) fn into_planes<T: Stored<N>, const N: usize>(
+    pub(crate) fn into_planes<T: StoredSample<N>, const N: usize>(
         self,
     ) -> Result<[Buffer2<T>; N], PlanesError> {
         let desc = self.desc();
@@ -172,7 +180,7 @@ fn rgb_planes<T: Sample, const N: usize>(pixels: &Buffer2<[T; N]>) -> PlanarImag
     PlanarImage::new_rgb(pixels.channel_planes::<f32, 3>(T::to_unit))
 }
 
-const fn planes_refused<T: Stored<N>, const N: usize>(desc: InterleavedDesc) -> PlanesError {
+const fn planes_refused<T: StoredSample<N>, const N: usize>(desc: InterleavedDesc) -> PlanesError {
     PlanesError::Mismatch {
         color_format: desc.color_format(),
         plane_count: N,
@@ -213,5 +221,7 @@ macro_rules! planar_conversions {
 
 planar_conversions!(1 u8, 1 u16, 1 f32, 3 u8, 3 u16, 3 f32, 4 u8, 4 u16, 4 f32);
 
+#[cfg(feature = "internals")]
+pub(crate) mod bench;
 #[cfg(test)]
 mod tests;

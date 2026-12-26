@@ -272,6 +272,7 @@ impl Compiler {
                 .inputs
                 .append(func.inputs().iter().map(|func_input| {
                     ExecInput {
+                        port: func_input.id,
                         required: func_input.required,
                         data_type: func_input.data_type,
                         binding: self
@@ -350,10 +351,9 @@ impl Compiler {
     }
 
     /// Settle the dense index space: expand every instance into the nodes of its compound, keep
-    /// each node with a body, and sort them by program id.
-    ///
-    /// Id order rather than `Graph::iter`'s, so the artifact is deterministic. The returned pool
-    /// totals ride along because this pass already holds every declaration the walk will read.
+    /// each node with a body, and lay them out by program id: sorted, as the walk leaves a graph
+    /// before it enters its instances. The returned pool totals ride along because this pass
+    /// already holds every declaration the walk will read.
     fn place_nodes(&mut self, source: Source<'_>) -> PortTotals {
         let Self {
             placed,

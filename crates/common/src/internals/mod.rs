@@ -1,6 +1,12 @@
 //! Test-only helpers, reachable from downstream crates' test targets under the
 //! `internals` feature without entering the released surface.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the one route of a test to what `fs` leaves out"
+)]
+
 #[expect(
     unsafe_code,
     reason = "a `GlobalAlloc` is an `unsafe` trait; the audit counts allocations"
@@ -22,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::fs::temp_dir;
-use crate::{FileSystem, platform};
+use crate::{FileSystem, FolderWatchError, platform};
 
 /// For writing an existing file in place, neither created nor truncated.
 pub fn open_write(path: impl AsRef<Path>) -> io::Result<File> {
@@ -48,6 +54,11 @@ pub fn output_path(name: &str) -> PathBuf {
 pub fn debug_output_path(name: &str) -> Option<PathBuf> {
     env::var_os(DEBUG_OUTPUT_VAR)?;
     Some(output_path(name))
+}
+
+/// Why a system gave no folder watch.
+pub fn folder_watch_error() -> FolderWatchError {
+    FolderWatchError::Create(notify::Error::generic("a test's"))
 }
 
 /// The `idx`-th of 128 file names that are not Unicode, each one unit: a byte on Unix, an

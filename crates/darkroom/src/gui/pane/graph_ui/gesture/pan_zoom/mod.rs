@@ -13,12 +13,15 @@ use palantir::{Rect, Size};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::framing::{Framing, ZoomStep};
+use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::widgets::zoom_range::ZoomRange;
 
-const CANVAS_ZOOM: ZoomRange = ZoomRange { min: 0.1, max: 5.0 };
+const CANVAS_ZOOM: ZoomRange = ZoomRange {
+    min: Viewport::CANVAS_ZOOM_MIN,
+    max: Viewport::CANVAS_ZOOM_MAX,
+};
 
 const FIT_MARGIN: f32 = 40.0;
 
@@ -49,7 +52,7 @@ const SCRUB_DOUBLING_PX: f32 = 200.0;
 /// it would move a 1000 px pane's edge by under a pixel, a press that shows nothing.
 const RUNG_SLACK: f32 = 1e-3;
 
-impl Framing {
+impl ViewFraming {
     /// The `SetViewport` intent this framing implies, or `None` when there's nothing to frame: an
     /// empty selection, nothing to fit, or a step past the ladder's end. `pane` is the size of the
     /// canvas on screen; node extents come from the geometry's cross-frame size cache, positions

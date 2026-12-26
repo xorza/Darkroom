@@ -1,5 +1,5 @@
-//! [`parse`]: the command line, and the [`Command`] it asks for. `crates/darkroom/AGENTS.md`, "The
-//! editor harness", "Flags on one binary".
+//! [`parse`]: the command line, and the [`CliCommand`] it asks for. `crates/darkroom/AGENTS.md`,
+//! "The editor harness", "Flags on one binary".
 //!
 //! Parsed by hand: one optional document and five flags. Refused: `clap`, five crates for that.
 //! A usage error exits with 2, as clap's and the POSIX utilities' do.
@@ -46,7 +46,7 @@ Options:
 ";
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Command {
+pub(crate) enum CliCommand {
     Launch(Launch),
     Help,
     Version,
@@ -128,9 +128,9 @@ struct Flags {
     scale: Option<WindowScale>,
 }
 
-/// The [`Command`] `args`, the command line past the program's name, asks for. A flag's value
+/// The [`CliCommand`] `args`, the command line past the program's name, asks for. A flag's value
 /// follows it or an `=`; after `--`, every argument is the document.
-pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliError> {
+pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliCommand, CliError> {
     let mut args = args.into_iter();
     let mut flags = Flags::default();
     let mut only_documents = false;
@@ -170,11 +170,11 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
             }
             "-h" | "--help" => {
                 bare("--help")?;
-                return Ok(Command::Help);
+                return Ok(CliCommand::Help);
             }
             "-V" | "--version" => {
                 bare("--version")?;
-                return Ok(Command::Version);
+                return Ok(CliCommand::Version);
             }
             "--mcp" => {
                 bare("--mcp")?;
@@ -199,7 +199,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
             _ => return Err(CliError::UnknownFlag(text.to_owned())),
         }
     }
-    flags.launch().map(Command::Launch)
+    flags.launch().map(CliCommand::Launch)
 }
 
 const fn set(flag: &mut bool, name: &'static str) -> Result<(), CliError> {
@@ -319,15 +319,15 @@ mod tests {
     use glam::UVec2;
     use palantir::{DebugOverlayConfig, SystemScale};
 
-    use crate::cli::{CliError, Command, Launch, WindowScale, WindowSize, parse};
+    use crate::cli::{CliCommand, CliError, Launch, WindowScale, WindowSize, parse};
 
-    fn command(args: &[&str]) -> Result<Command, CliError> {
+    fn command(args: &[&str]) -> Result<CliCommand, CliError> {
         parse(args.iter().map(OsString::from))
     }
 
     fn launch(args: &[&str]) -> Result<Launch, CliError> {
         command(args).map(|command| match command {
-            Command::Launch(launch) => launch,
+            CliCommand::Launch(launch) => launch,
             other => panic!("{args:?} asked for {other:?}, no launch"),
         })
     }
@@ -415,8 +415,8 @@ mod tests {
             })
         );
         for (help, version) in [("--help", "--version"), ("-h", "-V")] {
-            assert_eq!(command(&["--mcp", help, "--nope"]), Ok(Command::Help));
-            assert_eq!(command(&[version]), Ok(Command::Version));
+            assert_eq!(command(&["--mcp", help, "--nope"]), Ok(CliCommand::Help));
+            assert_eq!(command(&[version]), Ok(CliCommand::Version));
         }
 
         let requires = |flag, needs| Err(CliError::Requires { flag, needs });

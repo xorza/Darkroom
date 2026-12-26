@@ -3,7 +3,7 @@
 //! reference does, and gathers them.
 
 use common::USize2;
-use simd::{F32_LANES, F32x8, I32x8, Isa, Kernel, Mask, Mask8, U8_LANES};
+use simd::{F32_LANES, F32x8, FullScale, I32x8, Isa, Kernel, Mask, Mask8, U8_LANES};
 
 use crate::color::sample::Sample;
 use crate::interleaved::row_groups;
@@ -83,12 +83,11 @@ fn block_u8<S: Isa, const N: usize>(
     group: usize,
     block: usize,
 ) -> [S::I32; N] {
-    let full_scale = isa.splat_f32(u8::FULL_SCALE_F32);
     let taps = row_map.taps(isa, group * U8_LANES + block * F32_LANES);
     let mixed = u8::mixed::<S, N>(isa, pixels, taps);
     let mut ints = [isa.splat_i32(0); N];
     for (ints, mixed) in ints.iter_mut().zip(mixed) {
-        *ints = isa.round_clamped_f32_to_i32(mixed, full_scale);
+        *ints = isa.round_clamped_f32_to_i32(mixed, FullScale::U8);
     }
     ints
 }
@@ -142,6 +141,9 @@ fn eight_pixels<S: Isa, T: EightPixels, const N: usize, const G: usize>(
     });
 }
 
+/// The alpha of a pixel that has one, mixed first: the color channels take the shares it gives.
+const ALPHA: usize = 3;
+
 /// Gathers taps inline and mixes one channel at a time: closures can leave gathers out of
 /// line and arrays of two-register NEON vectors spill to the stack, both several times
 /// slower.
@@ -168,14 +170,18 @@ impl Gathered for u8 {
         let w01 = isa.gather_u32_le(pixels, taps.idx[2] * stride, taps.valid[2]);
         let w11 = isa.gather_u32_le(pixels, taps.idx[3] * stride, taps.valid[3]);
         let mut mixed = [isa.splat_f32(0.0); N];
-        for (k, mixed) in mixed.iter_mut().enumerate() {
+        let mut fractions = taps.fractions(isa);
+        for k in (0..N).rev() {
             let values = [
                 byte_of(w00, k, byte).to_f32(),
                 byte_of(w10, k, byte).to_f32(),
                 byte_of(w01, k, byte).to_f32(),
                 byte_of(w11, k, byte).to_f32(),
             ];
-            *mixed = taps.mix(values);
+            mixed[k] = fractions.mix(values);
+            if k == ALPHA {
+                fractions = fractions.over_alpha(values);
+            }
         }
         mixed
     }
@@ -190,8 +196,18 @@ impl Gathered for u16 {
         let bottom =
             isa.gather_pair_u16::<N>(pixels, taps.idx[2] * stride, taps.valid[2], taps.valid[3]);
         let mut mixed = [isa.splat_f32(0.0); N];
-        for (k, mixed) in mixed.iter_mut().enumerate() {
-            *mixed = taps.mix([top[k], top[N + k], bottom[k], bottom[N + k]].map(I32x8::to_f32));
+        let mut fractions = taps.fractions(isa);
+        for k in (0..N).rev() {
+            let values = [
+                top[k].to_f32(),
+                top[N + k].to_f32(),
+                bottom[k].to_f32(),
+                bottom[N + k].to_f32(),
+            ];
+            mixed[k] = fractions.mix(values);
+            if k == ALPHA {
+                fractions = fractions.over_alpha(values);
+            }
         }
         mixed
     }
@@ -204,10 +220,9 @@ impl EightPixels for u16 {
         mixed: [S::F32; N],
         out: &mut [Self; G],
     ) {
-        let full_scale = isa.splat_f32(Self::FULL_SCALE_F32);
         let mut ints = [isa.splat_i32(0); N];
         for (ints, mixed) in ints.iter_mut().zip(mixed) {
-            *ints = isa.round_clamped_f32_to_i32(mixed, full_scale);
+            *ints = isa.round_clamped_f32_to_i32(mixed, FullScale::U16);
         }
         isa.store_interleaved_u16::<N, G>(ints, out);
     }
@@ -222,8 +237,13 @@ impl Gathered for f32 {
         let bottom =
             isa.gather_pair_f32::<N>(pixels, taps.idx[2] * stride, taps.valid[2], taps.valid[3]);
         let mut mixed = [isa.splat_f32(0.0); N];
-        for (k, mixed) in mixed.iter_mut().enumerate() {
-            *mixed = taps.mix([top[k], top[N + k], bottom[k], bottom[N + k]]);
+        let mut fractions = taps.fractions(isa);
+        for k in (0..N).rev() {
+            let values = [top[k], top[N + k], bottom[k], bottom[N + k]];
+            mixed[k] = fractions.mix(values);
+            if k == ALPHA {
+                fractions = fractions.over_alpha(values);
+            }
         }
         mixed
     }
@@ -252,7 +272,6 @@ struct RowMap<S: Isa> {
     translation_y: S::F32,
     half: S::F32,
     centres: S::F32,
-    one: S::F32,
     minus_one: S::F32,
     minus_two: S::F32,
     width: S::F32,
@@ -277,7 +296,6 @@ impl<S: Isa> RowMap<S> {
             translation_y: isa.splat_f32(map.translation.y),
             half: isa.splat_f32(0.5),
             centres: isa.load_f32(&[0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]),
-            one: isa.splat_f32(1.0),
             minus_one: isa.splat_f32(-1.0),
             minus_two: isa.splat_f32(-2.0),
             width: isa.splat_f32(width),
@@ -314,16 +332,15 @@ impl<S: Isa> RowMap<S> {
         let y1 = floor_y
             .lanes_gt(self.minus_two)
             .and(floor_y.lanes_lt(self.height_less_one));
-        let column = floor_x.max(self.minus_one).min(self.width).to_i32();
+        let col = floor_x.max(self.minus_one).min(self.width).to_i32();
         let row = floor_y.max(self.minus_one).min(self.height).to_i32();
-        let idx00 = row * self.width_i32 + column;
+        let idx00 = row * self.width_i32 + col;
         let idx01 = idx00 + self.width_i32;
         Taps {
             idx: [idx00, idx00 + self.one_i32, idx01, idx01 + self.one_i32],
             valid: [x0.and(y0), x1.and(y0), x0.and(y1), x1.and(y1)],
             fx: sx - floor_x,
             fy: sy - floor_y,
-            one: self.one,
         }
     }
 }
@@ -337,18 +354,72 @@ struct Taps<S: Isa> {
     valid: [Mask<S>; 4],
     fx: S::F32,
     fy: S::F32,
-    one: S::F32,
 }
 
 impl<S: Isa> Taps<S> {
-    /// The bilinear mix of one channel's four tap values, across then down, each
-    /// `a · (1 − t) + b · t` as the scalar reference's `mix`.
+    #[inline(always)]
+    fn fractions(self, isa: S) -> Fractions<S> {
+        Fractions {
+            top: self.fx,
+            bottom: self.fx,
+            down: self.fy,
+            zero: isa.splat_f32(0.0),
+            one: isa.splat_f32(1.0),
+        }
+    }
+}
+
+/// The share of the second tap of the top pair, of the bottom pair, and of the bottom pair in the
+/// pixel.
+#[derive(Debug, Clone, Copy)]
+struct Fractions<S: Isa> {
+    top: S::F32,
+    bottom: S::F32,
+    down: S::F32,
+    zero: S::F32,
+    one: S::F32,
+}
+
+impl<S: Isa> Fractions<S> {
+    /// The bilinear mix of one channel's four tap values, across then down.
     #[inline(always)]
     fn mix(self, values: [S::F32; 4]) -> S::F32 {
         let [c00, c10, c01, c11] = values;
-        let (rest_x, rest_y) = (self.one - self.fx, self.one - self.fy);
-        let top = c00 * rest_x + c10 * self.fx;
-        let bottom = c01 * rest_x + c11 * self.fx;
-        top * rest_y + bottom * self.fy
+        self.lerp(
+            self.lerp(c00, c10, self.top),
+            self.lerp(c01, c11, self.bottom),
+            self.down,
+        )
+    }
+
+    /// The fractions of the color of the taps whose alphas are `values`, as the scalar reference
+    /// weighs it.
+    #[inline(always)]
+    fn over_alpha(self, values: [S::F32; 4]) -> Self {
+        let [a00, a10, a01, a11] = values;
+        let top = self.lerp(a00, a10, self.top);
+        let bottom = self.lerp(a01, a11, self.bottom);
+        let alpha = self.lerp(top, bottom, self.down);
+        Self {
+            top: self.share(a00, a10, self.top, top),
+            bottom: self.share(a01, a11, self.bottom, bottom),
+            down: self.share(top, bottom, self.down, alpha),
+            ..self
+        }
+    }
+
+    /// `a · (1 − t) + b · t`, as the scalar reference's `mix`.
+    #[inline(always)]
+    fn lerp(self, a: S::F32, b: S::F32, t: S::F32) -> S::F32 {
+        a * (self.one - t) + b * t
+    }
+
+    /// The scalar reference's `share`.
+    #[inline(always)]
+    fn share(self, a: S::F32, b: S::F32, t: S::F32, mixed: S::F32) -> S::F32 {
+        let differ = a.lanes_lt(b).or(a.lanes_gt(b));
+        let weighed = differ.and(mixed.lanes_gt(self.zero));
+        let negative = a.lanes_lt(self.zero).or(b.lanes_lt(self.zero));
+        negative.select(t, weighed.select(b * t / mixed, t))
     }
 }

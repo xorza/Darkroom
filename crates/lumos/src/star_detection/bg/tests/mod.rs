@@ -326,7 +326,7 @@ fn refine_masks_the_stars_and_their_halos_out() {
 }
 
 #[test]
-fn repeated_estimation_and_dimension_reset_preserve_exact_results() {
+fn repeated_estimation_and_size_reset_preserve_exact_results() {
     let pixels = Buffer2::from_fn((96, 64), |at| (3 * at.x + at.y) as f32 / 512.0);
     let config = BgConfig {
         tile_size: 16,

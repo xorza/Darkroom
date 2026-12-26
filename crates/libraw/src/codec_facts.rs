@@ -9,6 +9,8 @@ pub struct CodecFacts<'a> {
     pub floating_point: bool,
     /// Whether a compressed Fuji RAF is lossless.
     pub fuji_lossless: bool,
+    /// The `RawFormat` a Panasonic's maker notes state, 0 where none do.
+    pub panasonic_encoding: i32,
     /// A CR3's coding, when the file has a CR3 track.
     pub crx: Option<CrxCoding>,
 }

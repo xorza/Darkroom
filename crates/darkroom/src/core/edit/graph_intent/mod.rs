@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use scenarium::{
-    BindRejection, Binding, BindingRejection, Boundary, DetachedNode, DetachedNodeParts,
+    BindRejection, Binding, BindingRejection, Boundary, DetachedNode, DetachedNodeParts, Func,
     GhostBinding, GhostSubscription, GhostWiring, Graph as CoreGraph, GraphId, InputPort,
     InputState, Library, Node, NodeId, NodeRemap, Subscription, SubscriptionRejection,
     SubscriptionState, Wiring,
@@ -59,8 +59,9 @@ use crate::core::edit::unwired;
 use crate::core::edit::validate;
 use crate::core::edit::validate::Insertion;
 
-/// World-space offset of duplicated nodes, so copies don't land on their originals.
-const DUPLICATE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
+/// World-space offset of duplicated nodes, so copies don't land on their originals, and the step a
+/// paste takes off a node that stands at its place.
+pub(crate) const DUPLICATE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
 
 /// What the caller wants to change in the document's graph. Forward-only, with no `from` fields:
 /// the previous value is captured at commit time by [`Self::into_step`].
@@ -88,7 +89,9 @@ pub(crate) enum GraphIntent {
     /// Put `with` in place of the node or ghost node `node_id`, under its id, where it was, its
     /// wiring moved through `remap` ([`Graph::replaced`](scenarium::Graph::replaced)): what the
     /// map names stays live where `with` takes it, the rest is kept as ghosts. A wire the map moves
-    /// keeps its route.
+    /// keeps its route. A sink comes in disabled where the replaced node was, so a disabled Save
+    /// replaced by another does not write on the next run; any other node comes in as `with` is,
+    /// as the editor has no switch to enable it by.
     ReplaceNode {
         node_id: NodeId,
         with: Node,
@@ -398,9 +401,9 @@ impl GraphIntent {
                 let Some(from) = NodeEntry::capture(document, graph_id, node_id) else {
                     return Ok(None);
                 };
-                if validate::resolving_node(scope, &with)?.is_none() {
+                let Some(decl) = validate::resolving_node(scope, &with)? else {
                     return Ok(None);
-                }
+                };
                 let held = graph.find(node_id).and_then(Node::boundary);
                 if with.boundary().is_some() || held.is_some() {
                     return Err(EditRefusal::BoundaryNode.into());
@@ -409,6 +412,12 @@ impl GraphIntent {
                     .graphs
                     .admit_replacement(graph_id, node_id, &with)
                     .map_err(EditRefusal::Placement)?;
+                let mut with = with;
+                if decl.func().is_some_and(Func::sink) {
+                    let ghost = || graph.ghost_node(node_id).map(|ghost| &ghost.node);
+                    let replaced = graph.find(node_id).or_else(ghost);
+                    with.disabled = replaced.is_some_and(|node| node.disabled);
+                }
                 let to = from.replaced_by(graph.replaced(scope, node_id, with, &remap));
                 let ties = replaced_ties(view, &from, &to, |wire| wire.remapped(node_id, &remap));
                 GraphStep::Node(Box::new(SetNode::replacement(Change { from, to }, ties)))

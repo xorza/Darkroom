@@ -1,6 +1,6 @@
 use glam::Vec2;
 use palantir::PointerButton;
-use scenarium::{Binding, GraphId, InputPort, PortId};
+use scenarium::{Binding, GraphId, InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
@@ -65,16 +65,16 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
     }
 
     // Now the document drops it for real, and the sweep runs against that document, as in
-    // production. Read off `node_sizes` directly: `node_world_rect` resolves through a
+    // production. Read off `measured` directly: `node_world_rect` resolves through a
     // `NodeCtx`, which a deleted node no longer has.
     h.document_mut().remove_node(GraphId::Main, leaves);
     h.graph_ui.retain_nodes(h.ctx.open.document().graphs.main());
     assert!(
-        !h.graph_ui.geometry().node_sizes.contains_key(&leaves),
+        !h.graph_ui.geometry().measured.contains_key(&leaves),
         "a node the document stopped holding releases its cached size",
     );
     assert!(
-        h.graph_ui.geometry().node_sizes.contains_key(&stays),
+        h.graph_ui.geometry().measured.contains_key(&stays),
         "and its neighbour keeps its own",
     );
     assert!(
@@ -89,6 +89,76 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
         None,
         "an evicted node's ports stop resolving",
     );
+}
+
+/// A node replaced while it is off screen is measured again where it stands: the wire that moved
+/// from its input 1 to input 5 of the new func ends on that port, at the very offset it has once
+/// scrolled in. An edit that leaves its shape keeps what was measured.
+#[test]
+fn a_node_replaced_off_screen_is_measured_again() {
+    use scenarium::{DataType, FuncId, InputDecl, Node, OutputDecl, internals};
+
+    use crate::core::edit::document_queue::DocumentQueue;
+    use crate::core::edit::graph_intent::GraphIntent;
+
+    let func = |inputs: &[(u32, &str)]| {
+        let mut func = internals::stub_func(FuncId::unique(), "node").pure();
+        for &(id, name) in inputs {
+            func = func.input(id, InputDecl::optional(name, DataType::Int));
+        }
+        func.output(1, OutputDecl::new("out", DataType::Int))
+            .build()
+    };
+    let old = func(&[(1, "in")]);
+    let new = func(&[(4, "a much longer name"), (5, "in")]);
+    let mut fixture = DocumentFixture::default();
+    let [from, to] = [0; 2].map(|_| fixture.add(&old));
+    fixture.library.add(new.clone());
+    fixture.wire(
+        OutputPort::new(from, PortId::new(1)),
+        InputPort::new(to, PortId::new(1)),
+    );
+    let mut h = CanvasHarness::new(fixture);
+    let near = h.document().main_view.node_placements[&to].pos;
+    let place = |h: &mut CanvasHarness, pos: Vec2| {
+        let placements = &mut h.document_mut().main_view.node_placements;
+        placements.get_mut(&to).unwrap().pos = pos;
+        h.prime(2);
+    };
+    h.prime(2);
+    let shift = Vec2::new(6000.0, 0.0);
+    place(&mut h, near + shift);
+    let size = |h: &CanvasHarness| h.graph_ui.geometry().measured[&to].size;
+    let before = size(&h);
+
+    // Of the other node alone, so this one's shape holds, and it stays culled.
+    let mut queue = DocumentQueue::default();
+    queue.push_graph(
+        GraphId::Main,
+        GraphIntent::RenameNode {
+            node_id: from,
+            to: "renamed".to_owned(),
+        },
+    );
+    let _ = h.ctx.open.drain_requests(&mut queue, &h.ctx.library);
+    h.prime(1);
+    assert!(!h.graph_ui.geometry().has_unmeasured());
+    assert_eq!(size(&h), before);
+
+    h.ctx.replace(GraphId::Main, to, Node::from(&new));
+    let port = InputPort::new(to, PortId::new(5));
+    let bound = h.document().graphs.main().wiring().binding(port).cloned();
+    assert_eq!(bound, Some(Binding::wire(from, PortId::new(1))));
+    h.prime(2);
+    let port = PortRef::from(port);
+    let culled = center(&h, port).expect("the new port is measured off screen");
+    assert_ne!(size(&h), before);
+    assert!(!h.graph_ui.geometry().has_unmeasured());
+
+    place(&mut h, near);
+    let shown = center(&h, port).unwrap();
+    // Within f32 rounding near 6000.
+    assert!((culled - shift - shown).length() < 1e-3, "{culled} {shown}");
 }
 
 /// A drag frame moves its node in the drain between the input stage and the record, and the ports
@@ -132,12 +202,10 @@ fn a_dragged_nodes_ports_follow_it_in_the_frame_that_moves_it() {
 /// it: that offset outlives the declaration.
 #[test]
 fn a_ghost_wire_ends_on_the_dot_and_not_where_its_port_was() {
-    use scenarium::{
-        DataType, FuncId, GhostBinding, InputDecl, InputState, OutputDecl, OutputPort, internals,
-    };
+    use scenarium::{DataType, FuncId, GhostBinding, InputDecl, InputState, OutputDecl, internals};
 
     use crate::core::document::wire_key::{DataWire, WireKey};
-    use crate::gui::pane::graph_ui::scene::tie_layout::Span;
+    use crate::gui::pane::graph_ui::scene::tie_layout::WireSpan;
     use crate::gui::pane::graph_ui::scene::wire::WireForm;
     use crate::gui::pane::graph_ui::wid;
 
@@ -160,7 +228,8 @@ fn a_ghost_wire_ends_on_the_dot_and_not_where_its_port_was() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
     let form = |h: &CanvasHarness| WireForm::of(h.ctx.graph_ctx(), key);
-    let span = |h: &CanvasHarness| Span::of(h.graph_ui.geometry(), h.ctx.graph_ctx(), key, form(h));
+    let span =
+        |h: &CanvasHarness| WireSpan::of(h.graph_ui.geometry(), h.ctx.graph_ctx(), key, form(h));
     let port = PortRef::from(wire.input);
     assert_eq!(form(&h), WireForm::Live);
     assert_eq!(span(&h).map(|span| span.end), center(&h, port));

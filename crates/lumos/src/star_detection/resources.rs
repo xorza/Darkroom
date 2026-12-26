@@ -22,7 +22,7 @@ use common::USize2;
 /// Reusable planes and stage workspaces for star detection, kept across `detect()` calls so a
 /// frame after the first allocates nothing but the stars it hands back.
 ///
-/// Every plane is leased at the frame's dimensions and goes back to its pool when the lease drops,
+/// Every plane is leased at the frame's size and goes back to its pool when the lease drops,
 /// so a stage keeps its planes in its own structs for as long as later stages read them. Contents
 /// of a leased plane are **unspecified**: overwrite before reading.
 #[derive(Debug, Default)]
@@ -170,10 +170,10 @@ mod tests {
         }
     }
 
-    /// Each kind of plane is leased at the resources' dimensions from a pool of its own, built on
+    /// Each kind of plane is leased at the resources' size from a pool of its own, built on
     /// demand; a dropped lease goes back to its kind's pool only.
     #[test]
-    fn planes_lease_at_the_frame_dimensions_from_one_pool_per_kind() {
+    fn planes_lease_at_the_frame_size_from_one_pool_per_kind() {
         let resources = DetectionResources::new(USize2::new(64, 32));
         assert_eq!(resources.size(), USize2::new(64, 32));
         assert_eq!(resources.buffer_counts(), counts(0, 0));
@@ -193,10 +193,10 @@ mod tests {
         assert_eq!(resources.acquire_bit().words_ptr(), address);
     }
 
-    /// The same dimensions keep every plane, surface and band; new ones drop them, and a plane
+    /// The same size keeps every plane, surface and band; a new one drops them, and a plane
     /// leased before the change is not shelved when it drops after it.
     #[test]
-    fn reshape_drops_the_planes_on_a_change_of_dimensions() {
+    fn reshape_drops_the_planes_on_a_change_of_size() {
         let mut resources = DetectionResources::new(USize2::new(64, 64));
         drop((
             resources.acquire_f32(),

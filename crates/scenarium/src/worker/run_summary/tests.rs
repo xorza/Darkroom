@@ -5,7 +5,7 @@ use crate::identity::program_id::ProgramId;
 use crate::decl::func::func_lambda::internals;
 use crate::exec::error::RunError;
 use crate::exec::report::node_status::NodeExecStatus;
-use crate::identity::NodeId;
+use crate::identity::{NodeId, PortId};
 use crate::runtime::log_entry::LogLevel;
 
 /// Publishing is a move, not a reduction: the rows reach the host in the order and shape the run
@@ -26,7 +26,9 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
             },
             NodeStatus {
                 program_id: missing,
-                status: Some(NodeExecStatus::MissingInputs { ports: vec![1, 3] }),
+                status: Some(NodeExecStatus::MissingInputs {
+                    ports: [1, 3].map(PortId::new).to_vec(),
+                }),
                 ram_bytes: 0,
             },
             NodeStatus {
@@ -55,9 +57,13 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
         cache_ram_bytes: 13,
         ..ExecOutcome::default()
     };
-    let summary = RunSummaryPublisher::default().publish(WorkerActivity::EventLoop, &mut outcome);
+    let looping = WorkerActivity {
+        run: None,
+        event_loop: true,
+    };
+    let summary = RunSummaryPublisher::default().publish(looping, &mut outcome);
 
-    assert_eq!(summary.activity, WorkerActivity::EventLoop);
+    assert_eq!(summary.activity, looping);
     assert_eq!((summary.executed_node_count, summary.cancelled), (2, true));
     assert_eq!(summary.cache_ram_bytes, 13);
     assert_eq!(summary.logs.len(), 1);
@@ -104,15 +110,15 @@ fn a_dropped_summary_is_reused_and_a_held_one_is_left_alone() {
     let mut outcome = ExecOutcome::default();
 
     outcome.nodes.push(row());
-    let first = publisher.publish(WorkerActivity::Idle, &mut outcome);
+    let first = publisher.publish(WorkerActivity::default(), &mut outcome);
     let allocation = Arc::as_ptr(&first);
     drop(first);
     outcome.nodes.push(row());
-    let second = publisher.publish(WorkerActivity::Idle, &mut outcome);
+    let second = publisher.publish(WorkerActivity::default(), &mut outcome);
     assert_eq!(Arc::as_ptr(&second), allocation);
 
     outcome.nodes.extend([row(), row()]);
-    let third = publisher.publish(WorkerActivity::Idle, &mut outcome);
+    let third = publisher.publish(WorkerActivity::default(), &mut outcome);
     assert!(!Arc::ptr_eq(&second, &third));
     assert_eq!((second.nodes.len(), third.nodes.len()), (1, 2));
 }

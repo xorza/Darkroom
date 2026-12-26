@@ -16,6 +16,14 @@ use serde::{Deserialize, Serialize};
 /// - **A change replaces only the run an earlier change started.** Run, Run to Selected Node and a
 ///   fired event go on to their end, as nothing would start them again. Refused: stopping whatever
 ///   runs, by which moving a field during a Run left its Save Image unwritten.
+/// - **In On Change an edit reaches a running event loop, with or without a preview.** What fires
+///   next uses what the canvas shows, as TouchDesigner cooks a node with the changed parameter when
+///   its data is next asked for ([Cook](https://derivative.ca/UserGuide/Cook)). In Manual the loop
+///   keeps its program until a run, as Node-RED restarts nodes on a deploy ([N.
+///   O'Leary](https://discourse.nodered.org/t/does-deploy-stops-currently-running-flows/26157)).
+///   Refused: a loop that keeps its program in On Change while the previews move, which needs two
+///   installed programs; an install at each edit whatever runs, which compiles for nobody and
+///   prunes the store at an open.
 /// - **Only the previews the change reaches run.** A preview whose inputs fold to the digest it
 ///   last showed pulls nothing upstream, as TouchDesigner cooks a requested node only for a
 ///   reason ([cook](https://derivative.ca/UserGuide/Cook)). Refused: darkroom working out what

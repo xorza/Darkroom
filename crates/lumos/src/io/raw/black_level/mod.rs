@@ -10,6 +10,7 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::io::raw;
 use crate::io::raw::error::BlackLevelError;
 use common::USize2;
+use glam::USizeVec2;
 use libraw::{CBLACK_LEN, SensorLayout};
 
 const PATTERN: usize = 6;
@@ -20,6 +21,11 @@ pub(crate) struct LibrawBlack<'a> {
     pub(crate) cblack: &'a [u32; CBLACK_LEN],
     pub(crate) maximum: u32,
     pub(crate) filters: u32,
+    /// Where the visible area starts in the spatial pattern's own coordinates. A DNG counts them
+    /// from its `ActiveArea`, whose origin LibRaw's margin may lie past; LibRaw's other patterns
+    /// from the visible area itself, 0
+    /// ([dng_sdk](https://android.googlesource.com/platform/external/dng_sdk/+/refs/heads/pie-gsi/source/dng_linearization_info.cpp)).
+    pub(crate) pattern_origin: USizeVec2,
     /// A DNG's black levels as its tags state them, before LibRaw rounds them.
     pub(crate) dng: Option<DngLevels<'a>>,
     /// LibRaw's `black_stat`: per-color sums of the masked pixels, then their counts.
@@ -53,6 +59,8 @@ pub(crate) struct BlackLevel {
 #[derive(Debug)]
 struct BlackRepeat {
     size: USize2,
+    /// The cell of the first visible photosite.
+    origin: USizeVec2,
     values: Box<[f64]>,
 }
 
@@ -85,8 +93,23 @@ impl BlackLevel {
         let mut black = f64::from(libraw.black);
         let mut cblack: Vec<f64> = raw[..used].iter().map(|&value| f64::from(value)).collect();
 
-        // The unrounded terms, where LibRaw kept them and they are what it rounded.
-        if let Some(dng) = libraw.dng {
+        // The unrounded terms, where LibRaw kept them and they are what it rounded. A masked-area
+        // black leaves no spatial pattern, and `unpack` moves the least channel mean into `black`
+        // (LibRaw `unpack.cpp`), so each channel's truncated mean is the sum of the two. A DNG may
+        // state masked areas, whose means then stand in place of its levels.
+        let [sums @ .., _, _, _, _] = libraw.masked;
+        let counts = &libraw.masked[4..];
+        let masked_mean = pattern_len == 0
+            && counts.iter().all(|&count| count > 0)
+            && (0..4).all(|c| {
+                u64::from(libraw.black) + u64::from(raw[c]) == u64::from(sums[c] / counts[c])
+            });
+        if masked_mean {
+            black = 0.0;
+            for c in 0..4 {
+                cblack[c] = f64::from(sums[c]) / f64::from(counts[c]);
+            }
+        } else if let Some(dng) = libraw.dng {
             let near = |integer: f64, exact: f32| (integer - f64::from(exact)).abs() < 1.0;
             let terms = (0..4).chain(PATTERN..used);
             if near(black, dng.black) && terms.clone().all(|i| near(cblack[i], dng.cblack[i])) {
@@ -95,25 +118,9 @@ impl BlackLevel {
                     cblack[i] = f64::from(dng.cblack[i]);
                 }
             }
-        } else {
-            // A masked-area black leaves no spatial pattern, and `unpack` moves the least channel
-            // mean into `black` (LibRaw `unpack.cpp`), so each channel's truncated mean is the sum
-            // of the two.
-            let [sums @ .., _, _, _, _] = libraw.masked;
-            let counts = &libraw.masked[4..];
-            let masked_mean = pattern_len == 0
-                && counts.iter().all(|&count| count > 0)
-                && (0..4).all(|c| {
-                    u64::from(libraw.black) + u64::from(raw[c]) == u64::from(sums[c] / counts[c])
-                });
-            if masked_mean {
-                black = 0.0;
-                for c in 0..4 {
-                    cblack[c] = f64::from(sums[c]) / f64::from(counts[c]);
-                }
-            }
         }
 
+        let origin = libraw.pattern_origin;
         let mut pattern = USize2::new(width as usize, height as usize);
         // A 2×2 pattern on a Bayer sensor, or a 1×1 one on X-Trans, is a per-channel level.
         if libraw.filters > 1000 && height.div_ceil(2) == 1 && width.div_ceil(2) == 1 {
@@ -131,8 +138,9 @@ impl BlackLevel {
                 colors[green] = 3;
             }
             for c in 0..4 {
-                let cell = (c / 2) % height as usize * width as usize + c % 2 % width as usize;
-                cblack[colors[c]] += cblack[PATTERN + cell];
+                let (y, x) = (c / 2 + origin.y, c % 2 + origin.x);
+                cblack[colors[c]] +=
+                    cblack[PATTERN + y % pattern.height * pattern.width + x % pattern.width];
             }
             pattern = USize2::new(0, 0);
         } else if libraw.filters <= 1000 && height == 1 && width == 1 {
@@ -160,6 +168,7 @@ impl BlackLevel {
                 .any(|&value| value != 0.0)
                 .then(|| BlackRepeat {
                     size: pattern,
+                    origin: USizeVec2::new(origin.x % pattern.width, origin.y % pattern.height),
                     values: cells.into(),
                 })
         } else {
@@ -208,7 +217,9 @@ impl BlackLevel {
     fn at(&self, channel: usize, x: usize, y: usize) -> f64 {
         self.of_channel(channel)
             + self.repeat.as_ref().map_or(0.0, |repeat| {
-                repeat.values[(y % repeat.size.height) * repeat.size.width + x % repeat.size.width]
+                let BlackRepeat { size, origin, .. } = repeat;
+                repeat.values
+                    [(y + origin.y) % size.height * size.width + (x + origin.x) % size.width]
             })
     }
 

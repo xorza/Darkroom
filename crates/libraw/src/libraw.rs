@@ -6,7 +6,8 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fmt, mem, slice};
 
-use common::CancelToken;
+use common::glam::USizeVec2;
+use common::{CancelToken, USize2};
 
 use crate::capture::Capture;
 use crate::codec_facts::{CodecFacts, CrxCoding};
@@ -15,6 +16,7 @@ use crate::error::{LibrawCode, LibrawError};
 use crate::image_data::{self, ImageData};
 use crate::process_params::ProcessParams;
 use crate::processed_image::ProcessedImage;
+use crate::sensor_data::{self, SensorData};
 use crate::sensor_layout::SensorLayout;
 use crate::{shim, sys};
 
@@ -125,6 +127,20 @@ impl Libraw {
         SensorLayout::of(&self.data().sizes)
     }
 
+    /// Where a DNG's `ActiveArea` starts in the raw buffer, which its black pattern counts from. Of
+    /// no meaning for any other file.
+    pub fn active_origin(&self) -> USizeVec2 {
+        let (mut top, mut left) = (0, 0);
+        // SAFETY: the handle is live, and the outputs are locals the shim writes.
+        unsafe {
+            shim::libraw_lumos_active_origin(self.handle.as_ptr(), &raw mut top, &raw mut left);
+        }
+        USizeVec2::new(
+            usize::try_from(left).unwrap_or(0),
+            usize::try_from(top).unwrap_or(0),
+        )
+    }
+
     pub const fn raw_pitch(&self) -> usize {
         self.data().sizes.raw_pitch as usize
     }
@@ -165,7 +181,7 @@ impl Libraw {
         Capture {
             iso_speed: data.other.iso_speed,
             shutter: data.other.shutter,
-            focal_len: data.other.focal_len,
+            focal_length_mm: data.other.focal_len,
             sensor_temperature: data.makernotes.common.SensorTemperature,
             camera_temperature: data.makernotes.common.CameraTemperature,
         }
@@ -202,11 +218,19 @@ impl Libraw {
             name,
             floating_point,
             fuji_lossless,
+            panasonic_encoding: self.sensor_data().panasonic_encoding,
             crx: crx.then_some(CrxCoding {
                 enc_type,
                 image_levels,
             }),
         }
+    }
+
+    fn sensor_data(&self) -> SensorData {
+        let mut data = SensorData::default();
+        // SAFETY: the handle is live, and `data` is a local of the layout the shim writes.
+        unsafe { shim::libraw_lumos_sensor_data(self.handle.as_ptr(), &raw mut data) };
+        data
     }
 
     /// The camera's clock at capture as ISO 8601 text with no zone, or `None` when the file states
@@ -238,17 +262,34 @@ impl Libraw {
     ///
     /// # Errors
     ///
+    /// [`LibrawError::Truncated`] when the file ends before its sensor data,
     /// [`LibrawError::Unpack`] when LibRaw fails, and [`LibrawError::CorruptData`] when it decoded
     /// past values the format cannot hold, or left tiles out.
     pub fn unpack(&mut self, threads: usize) -> Result<(), LibrawError> {
+        let sizes = &self.data().sizes;
+        let raw = USize2::new(usize::from(sizes.raw_width), usize::from(sizes.raw_height));
+        let stated_end = self.sensor_data().stated_end(self.codec_facts().name, raw);
+        if stated_end.is_some_and(|end| end > self.file.len() as u64) {
+            return Err(LibrawError::Truncated);
+        }
         let threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
-        // SAFETY: the handle is live, and `&mut self` keeps any other call off it.
+        let mut missing = 0;
+        // SAFETY: the handle is live, `&mut self` keeps any other call off it, and `file` holds
+        // `len` bytes, those the handle was opened on.
         let code = unsafe {
             shim::libraw_lumos_set_decode_threads(threads);
-            sys::libraw_unpack(self.handle.as_ptr())
+            shim::libraw_lumos_unpack(
+                self.handle.as_ptr(),
+                self.file.as_ptr().cast(),
+                self.file.len(),
+                &raw mut missing,
+            )
         };
         if let Some(code) = LibrawCode::of(code) {
             return Err(LibrawError::Unpack(code));
+        }
+        if stated_end.is_none() && sensor_data::cut(missing) {
+            return Err(LibrawError::Truncated);
         }
         // SAFETY: the handle is live and unpacked, and `&mut self` keeps any other call off it.
         let readable = unsafe { shim::libraw_lumos_tiles_readable(self.handle.as_ptr()) } != 0;
@@ -448,6 +489,7 @@ mod tests {
     use crate::error::LibrawError;
     use crate::internals::synthetic_dng;
     use crate::libraw::{Hooks, Libraw, record_data_error};
+    use crate::sys;
 
     /// Two 32 × 32 tiles of 1000 and 50000, and one strip of 40000, decode to those values. With the
     /// first two bytes of a stream zeroed, as a copy that stopped leaves them, LibRaw decodes up to
@@ -481,6 +523,54 @@ mod tests {
                 assert!(matches!(unpacked(damaged), Err(LibrawError::CorruptData)));
             }
         }
+    }
+
+    /// A file cut short is refused, though LibRaw reports success for it. A packed dump of 24 × 24
+    /// photosites of 12 bits takes 36 bytes a row, 864 in all: cut by 30 bytes it still holds the
+    /// start of its last row, at 828, the one place LibRaw looks for the end; cut by 24 it is within
+    /// what a decoder may look ahead. A Sony ARW 2 of 64 × 64 takes a byte a photosite, 4096.
+    #[test]
+    fn a_file_cut_short_is_truncated() {
+        const SIDE: u16 = 24;
+        let packed = |cut: usize| {
+            let mut libraw = Libraw::init(vec![0; 864], &CancelToken::never()).unwrap();
+            // SAFETY: the handle is live, and `file` holds the 864 bytes and outlives the handle.
+            let opened = unsafe {
+                sys::libraw_open_bayer(
+                    libraw.handle.as_ptr(),
+                    libraw.file.as_mut_ptr(),
+                    864,
+                    SIDE,
+                    SIDE,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x94,
+                    0,
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(opened, 0);
+            assert_eq!(libraw.codec_facts().name, b"packed_load_raw()");
+            libraw.file.truncate(864 - cut);
+            libraw.unpack(1)
+        };
+        assert!(packed(0).is_ok());
+        assert!(packed(24).is_ok());
+        assert!(matches!(packed(30), Err(LibrawError::Truncated)));
+
+        let sony = |cut: usize| {
+            let mut file = synthetic_dng::sony_arw2(USize2::new(64, 64));
+            file.truncate(file.len() - cut);
+            let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
+            assert_eq!(libraw.codec_facts().name, b"sony_arw2_load_raw()");
+            libraw.unpack(1)
+        };
+        assert!(sony(0).is_ok());
+        assert!(matches!(sony(1024), Err(LibrawError::Truncated)));
     }
 
     /// LibRaw's compressed-Fuji decoder reports a data error from each of its OpenMP threads, so

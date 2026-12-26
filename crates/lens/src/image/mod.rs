@@ -12,7 +12,7 @@ use std::fmt::{Display, Formatter};
 
 use common::USize2;
 use glam::USizeVec2;
-use imaginarium::{ChannelLayout, PixelSample, PlanarDesc, PlanarImage};
+use imaginarium::{ChannelLayout, ColorFormat, PixelSample, PlanarDesc, PlanarImage};
 use lumos::{
     FrameDescError, FrameGain, FrameParts, ImageMetadata, LinearImage, PixelFlags, frame_desc,
 };
@@ -58,7 +58,10 @@ impl Image {
     pub(crate) fn take_interleaved(value: DynamicValue) -> imaginarium::InterleavedImage {
         match value.into_custom::<Self>() {
             Ok(image) => image.into_interleaved(),
-            Err(value) => value.required_custom::<Self>().interleaved().into_owned(),
+            Err(value) => match value.required_custom::<Self>().interleaved() {
+                Cow::Borrowed(image) => image.par_clone(),
+                Cow::Owned(image) => image,
+            },
         }
     }
 
@@ -101,7 +104,10 @@ impl Image {
     fn to_planar(&self) -> Result<LinearImage, FrameDescError> {
         frame_desc_of(self.desc())?;
         Ok(LinearImage::from(FrameParts {
-            samples: self.planar().into_owned(),
+            samples: match self.planar() {
+                Cow::Borrowed(planes) => planes.par_clone(),
+                Cow::Owned(planes) => planes,
+            },
             metadata: self.metadata.clone(),
             flags: self.flags.clone(),
             flat_gain: self.flat_gain.clone(),
@@ -117,6 +123,14 @@ impl Image {
         }
     }
 
+    /// This image in `format`, read where it lies: planes are interleaved a row at a time.
+    pub(crate) fn converted(&self, format: ColorFormat) -> imaginarium::InterleavedImage {
+        match &self.pixels {
+            Pixels::Interleaved(image) => image.convert_to(format),
+            Pixels::Planar(planes) => planes.convert_to(format),
+        }
+    }
+
     /// [`Self::interleaved`]'s planar counterpart; an alpha channel is dropped when deinterleaving.
     pub(crate) fn planar(&self) -> Cow<'_, PlanarImage> {
         match &self.pixels {
@@ -126,14 +140,13 @@ impl Image {
     }
 
     /// The `RGBA_U8` preview of this image at `size` — see [`imaginarium::Preview`] — through
-    /// `stretch`. Auto stretches a planar copy of the whole image, so its statistics are the
-    /// image's own at any `size`, and the card and the viewer agree.
+    /// `stretch`. Auto takes its statistics from the whole image, so they are the image's own at
+    /// any `size`, and the card and the viewer agree, then stretches a row at a time.
     ///
     /// # Errors
     ///
-    /// Under [`DisplayStretch::Auto`] alone: [`DisplayStretchError::Frame`] for an image with a
-    /// side past a `lumos` frame's, and [`DisplayStretchError::Stretch`] for one whose
-    /// background the stretch cannot place.
+    /// Under [`DisplayStretch::Auto`] alone, for an image whose background the stretch cannot
+    /// place.
     pub fn preview_rgba8(
         &self,
         size: USize2,
@@ -146,11 +159,15 @@ impl Image {
                 Pixels::Planar(planes) => preview.planes_to_rgba8(planes),
             }),
             DisplayStretch::Auto => {
-                let mut frame = self.to_planar().map_err(DisplayStretchError::Frame)?;
-                DisplayStretch::AUTO
-                    .apply(&mut frame)
-                    .map_err(DisplayStretchError::Stretch)?;
-                Ok(preview.planes_to_rgba8(&FrameParts::from(frame).samples))
+                let planes = self.planar();
+                let facts = &self.metadata.derived;
+                let curves =
+                    DisplayStretch::AUTO.fit_channels(&planes, self.flags.as_ref(), facts)?;
+                Ok(
+                    preview.mapped_planes_to_rgba8(&planes, |channel, src, out| {
+                        curves.map_row(channel, src, out);
+                    }),
+                )
             }
         }
     }
@@ -179,7 +196,7 @@ fn frame_desc_of(desc: imaginarium::InterleavedDesc) -> Result<PlanarDesc, Frame
 }
 
 /// The planes an image of `format` has, which its flags and flat gain cover: alpha left out.
-fn plane_layout(format: imaginarium::ColorFormat) -> ChannelLayout {
+fn plane_layout(format: ColorFormat) -> ChannelLayout {
     ChannelLayout::try_from(format.without_alpha().channel_count.count())
         .expect("a format without alpha is mono or RGB")
 }

@@ -80,7 +80,7 @@ pub(crate) struct Scene {
 
 /// Where [`Scene::scatter`] puts its sources.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Placement {
+pub(crate) enum StarPlacement {
     /// Uniformly over the frame, `margin` pixels clear of every edge.
     Uniform { margin: f64 },
     /// Most sources in a central Gaussian core, the rest a sparse halo: a crowded cluster.
@@ -93,7 +93,7 @@ pub(crate) struct Scatter {
     pub(crate) count: usize,
     /// Fluxes are drawn **log-uniformly** in this range.
     pub(crate) flux: (f32, f32),
-    pub(crate) placement: Placement,
+    pub(crate) placement: StarPlacement,
     pub(crate) seed: u64,
 }
 
@@ -121,7 +121,7 @@ impl Scene {
         let flux_dist = LogUniformFlux::new(flux);
         let mut rng = Rng::seeded(seed);
         let sources = match placement {
-            Placement::Uniform { margin } => (0..count)
+            StarPlacement::Uniform { margin } => (0..count)
                 .map(|_| {
                     let x = margin + rng.unit_f64() * (size.width as f64 - 2.0 * margin);
                     let y = margin + rng.unit_f64() * (size.height as f64 - 2.0 * margin);
@@ -131,7 +131,7 @@ impl Scene {
                     }
                 })
                 .collect(),
-            Placement::Cluster => {
+            StarPlacement::Cluster => {
                 let (cx, cy) = (size.width as f64 / 2.0, size.height as f64 / 2.0);
                 let core_sigma = size.width.min(size.height) as f64 * 0.12;
                 let core_count = (count as f64 * 0.8) as usize;
@@ -202,7 +202,7 @@ mod tests {
             Scatter {
                 count: 50,
                 flux: (1.0, 100.0),
-                placement: Placement::Uniform { margin: 10.0 },
+                placement: StarPlacement::Uniform { margin: 10.0 },
                 seed: 42,
             },
             bg.clone(),
@@ -219,7 +219,7 @@ mod tests {
             Scatter {
                 count: 50,
                 flux: (1.0, 100.0),
-                placement: Placement::Uniform { margin: 10.0 },
+                placement: StarPlacement::Uniform { margin: 10.0 },
                 seed: 42,
             },
             bg,
@@ -254,7 +254,7 @@ mod tests {
             Scatter {
                 count: 500,
                 flux: (1.0, 10.0),
-                placement: Placement::Cluster,
+                placement: StarPlacement::Cluster,
                 seed: 7,
             },
             BgField::Uniform { level: 0.0 },

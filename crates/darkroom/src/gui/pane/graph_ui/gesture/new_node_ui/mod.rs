@@ -13,14 +13,13 @@ use palantir::widget::domain;
 use palantir::{Ui, WidgetId};
 use scenarium::NodeId;
 
-use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
-use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::canvas::Aim;
 use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{NodePalette, Opening};
@@ -96,21 +95,14 @@ impl NewNodeUi {
         self.menu.is_open()
     }
 
-    /// Opens the palette for `purpose` under the pointer, or at the pane's center when the pointer
-    /// is outside it, as a pick from the menu bar leaves it, or nowhere, as a touch does.
+    /// Opens the palette for `purpose` at the pane's [`Aim`].
     pub(crate) fn open(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, purpose: Purpose) {
-        let resp = ui.response_for(canvas::outer_wid(graph_ctx.graph()));
-        let Some(rect) = resp.rect else {
+        let Some(aim) = Aim::of(ui, graph_ctx) else {
             return;
         };
-        let size = Vec2::new(rect.size.w, rect.size.h);
-        let inside = |local: &Vec2| {
-            local.x >= 0.0 && local.y >= 0.0 && local.x <= size.x && local.y <= size.y
-        };
-        let local = resp.pointer_local.filter(inside).unwrap_or(size * 0.5);
-        self.world_pos = graph_ctx.camera().to_world(local);
+        self.world_pos = aim.world;
         self.purpose = purpose;
-        self.menu.open_at(rect.min + local);
+        self.menu.open_at(aim.window);
         // Fresh open: empty the filter, filter afresh and focus the search field.
         self.search.text.clear();
         self.opening = Opening::Fresh;
@@ -167,7 +159,7 @@ impl NewNodeUi {
                 unreachable!("a palette pick adds a node");
             };
             debug_assert!(
-                picked.compounds.is_empty(),
+                picked.brought.compounds.is_empty(),
                 "a replace lists no library entry"
             );
             stage.out.push_app(AppCommand::ProposeReplace {
@@ -179,9 +171,7 @@ impl NewNodeUi {
         }
         let graph = stage.ctx.graph();
         let mut plan = Plan::default();
-        for compound in picked.compounds {
-            plan.compound(CompoundIntent::Add(Box::new(compound)));
-        }
+        plan.bring(picked.brought);
         plan.graph(graph, iter::once(picked.add).chain(picked.wire));
         stage.out.push_plan(graph, plan);
     }

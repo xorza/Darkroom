@@ -59,9 +59,9 @@ fn with_filters(mut library: Library) -> Library {
 }
 
 /// `blur` 2 in a graph: `src` 1 feeds `x`, `y` holds 0.5, `sink` 3 reads `out`. As `sharpen`
-/// through the proposal: `src` feeds `x` 5 and `sink` reads `out` live, and 0.5 is a ghost on
-/// `y` 2, under `y`'s name and type. As `soften`, which has no `x` and gives 1 to `w`: `x`'s wire
-/// is a ghost on a minted id that `soften` does not give, so no load makes it live on `w`.
+/// through the proposal: `src` feeds `x` 5 and `sink` reads `out` live, and 0.5 is a ghost
+/// under `y`'s name and type. As `soften`, which has no `x` and gives 1 to `w`: `x`'s wire is a
+/// ghost too. Each ghost is off the id its port had, so no load makes it live on another port.
 #[test]
 fn a_replaced_node_keeps_what_the_map_names_and_ghosts_the_rest() {
     let library = with_filters(library());
@@ -94,15 +94,21 @@ fn a_replaced_node_keeps_what_the_map_names_and_ghosts_the_rest() {
             (InputPort::new(n(3), p(1)), Binding::wire(n(2), p(1))),
         ]
     );
+    let ghosts: Vec<_> = record.ghost_wiring().bindings().collect();
+    let [(ghost_y, ghost)] = ghosts[..] else {
+        panic!("one ghost: {ghosts:?}")
+    };
+    assert_eq!(ghost_y.node_id, n(2));
+    assert_ne!(ghost_y.port, p(2));
     assert_eq!(
-        record.ghost_wiring().binding(InputPort::new(n(2), p(2))),
-        Some(&GhostBinding {
+        *ghost,
+        GhostBinding {
             input: Some(SavedPort {
                 name: "y".to_owned(),
                 data_type: DataType::Float,
             }),
             source: GhostSource::Const(ConstValue::Float(0.5)),
-        })
+        }
     );
 
     let remap = NodeRemap::propose(&saved(BLUR), &saved(SOFTEN));
@@ -120,10 +126,10 @@ fn a_replaced_node_keeps_what_the_map_names_and_ghosts_the_rest() {
             .map_or_else(|| panic!("a ghost under {name}"), |(port, _)| port.port)
     };
     assert_ne!(ghost_port("x"), p(1), "x moves off the id soften gives `w`");
-    assert_eq!(
+    assert_ne!(
         ghost_port("y"),
         p(2),
-        "y keeps its id, which soften does not give"
+        "y moves too, as soften may give 2 later"
     );
     assert_eq!(record.ghost_wiring().bindings_on(n(2)).count(), 2);
 }
@@ -216,14 +222,25 @@ fn a_load_moves_a_redirected_funcs_nodes_to_the_func_its_redirects_end_at() {
         Some(&Binding::wire(n(1), p(1))),
         "the ghost node's ghost wire is live again on its new port"
     );
+    let ghosts = |set: &GraphSet| -> Vec<(PortId, Option<SavedPort>)> {
+        set.main()
+            .ghost_wiring()
+            .bindings_on(n(4))
+            .map(|(port, ghost)| (port.port, ghost.input.clone()))
+            .collect()
+    };
+    let y = SavedPort {
+        name: "y".to_owned(),
+        data_type: DataType::Float,
+    };
+    let kept = ghosts(&set);
+    let [(port, input)] = kept.as_slice() else {
+        panic!("one ghost: {kept:?}")
+    };
+    assert_ne!(*port, p(2));
     assert_eq!(
-        main.ghost_wiring()
-            .binding(InputPort::new(n(4), p(2)))
-            .and_then(|ghost| ghost.input.clone()),
-        Some(SavedPort {
-            name: "y".to_owned(),
-            data_type: DataType::Float,
-        }),
+        input.as_ref(),
+        Some(&y),
         "the redirect names `y`, which it does not map"
     );
     set.validate_with(&library).unwrap();
@@ -231,13 +248,70 @@ fn a_load_moves_a_redirected_funcs_nodes_to_the_func_its_redirects_end_at() {
     // With no manifest the ghost node's own saved declaration still names `y`.
     let mut bare = GraphSet::from(graph_before);
     bare.reconcile(&library, &Manifest::default());
+    assert_eq!(ghosts(&bare), kept, "two reads of one file agree");
+}
+
+/// `blur` 1, `y` holding 0.5, replaced by `soften`, whose input 1 is `w`. A later version of
+/// `soften` gains an input 2, `radius`, a `Float` of default 9: a load gives it that default, and
+/// 0.5 stays a ghost named `y`, though `y` was 2 on `blur`.
+#[test]
+fn a_ghost_port_is_never_taken_for_a_port_the_new_func_gains() {
+    let mut library = with_filters(library());
+    let mut graph = Graph::default();
+    graph.insert(n(1), node(&library, BLUR));
+    graph.set_input_binding(
+        InputPort::new(n(1), p(2)),
+        Binding::Const(ConstValue::Float(0.5)),
+    );
+    let saved = |id| NodeDecl::Func(library.by_id(id).unwrap()).saved();
+    let remap = NodeRemap::propose(&saved(BLUR), &saved(SOFTEN));
+    let set = GraphSet::from(graph.clone());
+    let replaced = || {
+        graph.replaced(
+            set.scope(&library, GraphId::Main),
+            n(1),
+            node(&library, SOFTEN),
+            &remap,
+        )
+    };
+    let record = replaced();
+    assert_eq!(record, replaced());
+    graph.detach_node(n(1));
+    graph.attach_node(record);
+    let mut set = GraphSet::from(graph);
+    let manifest = set.manifest(&library);
+
+    library.remove(SOFTEN).unwrap();
+    library.add(
+        internals::stub_func(SOFTEN, "soften")
+            .pure()
+            .input(1, InputDecl::optional("w", DataType::String))
+            .input(
+                2,
+                InputDecl::optional("radius", DataType::Float).default(9.0),
+            )
+            .output(1, OutputDecl::new("out", DataType::Int))
+            .build(),
+    );
+    set.reconcile(&library, &manifest);
+    let main = set.main();
     assert_eq!(
-        bare.main()
-            .ghost_wiring()
-            .binding(InputPort::new(n(4), p(2)))
-            .and_then(|ghost| ghost.input.clone())
-            .map(|saved| saved.name),
-        Some("y".to_owned())
+        main.wiring().binding(InputPort::new(n(1), p(2))),
+        Some(&Binding::Const(ConstValue::Float(9.0)))
+    );
+    let ghosts: Vec<_> = main
+        .ghost_wiring()
+        .bindings_on(n(1))
+        .map(|(_, ghost)| {
+            (
+                ghost.input.as_ref().map(|saved| saved.name.as_str()),
+                ghost.binding(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ghosts,
+        [(Some("y"), Binding::Const(ConstValue::Float(0.5)))]
     );
 }
 
@@ -366,7 +440,10 @@ fn a_moved_node_takes_and_drops_defaults_as_a_load_does() {
         let kept: &[_] = if amount == 0.5 {
             &[]
         } else {
-            &[(p(2), Binding::Const(ConstValue::Float(0.7)))]
+            &[(
+                PortId::moved(p(2), |_| false),
+                Binding::Const(ConstValue::Float(0.7)),
+            )]
         };
         assert_eq!(ghosts, kept);
     }

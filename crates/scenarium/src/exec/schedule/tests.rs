@@ -145,8 +145,33 @@ fn chain_orders_deps_before_consumers_and_schedules_all() {
     );
     p.process_order.push(dropped);
 
+    let past_the_end = NodeIdx::from_idx(prog.program().e_nodes.len());
+    for (order, message) in [
+        (
+            vec![a.node_idx, b.node_idx, c.node_idx, a.node_idx],
+            "execution order contains more entries than the program".to_owned(),
+        ),
+        (
+            vec![a.node_idx, a.node_idx],
+            format!("execution node {:?} appears more than once", a.program_id),
+        ),
+        (
+            vec![a.node_idx, past_the_end],
+            format!("execution order contains an out-of-range node index: {past_the_end:?}"),
+        ),
+    ] {
+        let planned = std::mem::replace(&mut p.process_order, order);
+        let error = p.validate(prog.program()).unwrap_err();
+        assert_eq!(error.to_string(), message);
+        p.process_order = planned;
+    }
+    let unplanned = RunSchedule::default().validate(prog.program());
+    assert_eq!(
+        unplanned.unwrap_err().to_string(),
+        "schedule states spans 0 entries, not the program's 3"
+    );
+
     // A binding target past the last node must not index `seen_in_order` out of range.
-    let past_the_end = NodeIdx::from_idx(prog.program_mut().e_nodes.len());
     let b_input = prog.program()[b.node_idx].inputs.nth(0);
     prog.program_mut().inputs[b_input].binding = ExecBinding::Wire(OutputAddr {
         node_idx: past_the_end,

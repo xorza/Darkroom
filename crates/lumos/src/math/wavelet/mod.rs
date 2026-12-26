@@ -4,13 +4,16 @@
 //! telescopes out of successive smooths.
 //!
 //! `denoise` and `hdr` **stream** [`atrous_smooth`] over a rolling pair of planes and use the
-//! telescoping identity, so the layer pyramid is never materialized.
+//! telescoping identity, so the layer pyramid is never materialized; an image with fills goes
+//! through [`data_smoother::DataSmoother`].
 
 use common::{Buffer2, PerWorker, par};
 use rayon::prelude::*;
 
 use common::USize2;
 use simd::{F32_LANES, F32x8, Isa, Kernel};
+
+pub(crate) mod data_smoother;
 
 /// B3-spline low-pass filter `[1, 4, 6, 4, 1] / 16`.
 const B3: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];

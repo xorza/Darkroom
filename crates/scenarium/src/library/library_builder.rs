@@ -64,8 +64,8 @@ impl LibraryBuilder {
     /// does nothing, so libraries that share it merge.
     ///
     /// # Panics
-    /// If `id` is nil, or another custom type is registered under it: another name, or another
-    /// codec instance.
+    /// If `id` is nil, or another custom type is registered under it: another name, other
+    /// picks, or another codec instance.
     pub fn add_custom_type(&mut self, id: CustomTypeId, custom_type: CustomType) {
         register(&mut self.custom_types, id, custom_type, CustomType::same_as);
     }
@@ -108,8 +108,8 @@ impl LibraryBuilder {
 
     /// The library this composes, checked whole: every redirect from an unregistered func ends
     /// at a registered one within 8 steps, its chain composed once; every type a
-    /// func's port names is registered; every enum default a func declares is a variant of its
-    /// enum.
+    /// func's port names is registered; every named default a func declares is a variant of its
+    /// type.
     ///
     /// # Panics
     /// On the first redirect or func that breaks a rule, naming it: a library is composed by

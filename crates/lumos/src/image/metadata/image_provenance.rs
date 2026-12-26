@@ -123,8 +123,9 @@ pub struct ImageProvenance {
     /// Whether this load path itself clipped samples.
     pub clipped: bool,
     pub demosaic: DemosaicProvenance,
-    /// The source's declared row order; the rows were not reordered to match. See [`RowOrder`].
-    pub row_order: RowOrder,
+    /// The row order the source declares, `None` where it declares none; the rows were not
+    /// reordered to match. See [`RowOrder`].
+    pub row_order: Option<RowOrder>,
 }
 
 #[cfg(test)]

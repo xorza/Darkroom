@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-    /// A fresh empty directory in `parent`. `tag` says what it is for, so a directory a killed
-    /// process left is recognizable.
+    /// A fresh empty directory in `parent`. `tag` says what it is for, which [`temp_dir_tag`] reads
+    /// back from the name. The drop alone removes it: one a killed process made stays until
+    /// something sweeps it.
     ///
     /// # Panics
     ///
@@ -57,6 +58,14 @@ pub(crate) fn candidate(parent: &Path, tag: &str) -> PathBuf {
     );
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
     parent.join(format!("darkroom-{tag}-{}-{sequence}", process::id()))
+}
+
+/// The tag of a folder [`TempDir`] named `name`: `driver` of `darkroom-driver-6014-0`.
+pub fn temp_dir_tag(name: &str) -> Option<&str> {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let (rest, sequence) = name.strip_prefix("darkroom-")?.rsplit_once('-')?;
+    let (tag, process) = rest.rsplit_once('-')?;
+    (is_number(sequence) && is_number(process)).then_some(tag)
 }
 
 /// Make the first of `candidates` nothing occupies, not even a dangling link: a killed process
@@ -140,6 +149,27 @@ mod tests {
             free
         );
         assert!(common_fs::is_dir(&free));
+    }
+
+    /// The tag of a name is what [`candidate`] was given, whole; a name of another form has none.
+    #[test]
+    fn a_tag_reads_back_from_the_name() {
+        for (name, tag) in [
+            ("darkroom-driver-6014-0", Some("driver")),
+            ("darkroom-a-b-1-2", Some("a-b")),
+            (
+                "darkroom-darkroom-driver-quit-12-0",
+                Some("darkroom-driver-quit"),
+            ),
+            ("darkroom-driver-x-0", None),
+            ("darkroom-driver-1-", None),
+            ("darkroom-1-0", None),
+            ("other-driver-1-0", None),
+        ] {
+            assert_eq!(temp_dir_tag(name), tag, "{name}");
+        }
+        let made = candidate(Path::new(""), "a-b");
+        assert_eq!(temp_dir_tag(made.to_str().unwrap()), Some("a-b"));
     }
 
     /// A tag in the portable file-name characters names a directory on every system, and one with

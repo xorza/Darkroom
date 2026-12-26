@@ -4,17 +4,19 @@
 //! file", holds the decision.
 
 use std::fs::File;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::Path;
 
+use common::fs::AtomicFile;
+use serde::{Deserialize, Serialize};
 use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::io::document::error::{DocumentLoadError, DocumentWriteError};
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::bundle::BundledFiles;
-use crate::core::io::document::{MAX_DOCUMENT_BYTES, fits};
+use crate::core::io::document::{MAX_DOCUMENT_BYTES, fits, read_within};
 
 /// How an archive holds an entry written into it.
 pub(super) const DEFLATED: SimpleFileOptions =
@@ -27,9 +29,10 @@ pub(crate) const RON_EXTENSION: &str = "darkroom";
 
 pub(crate) const ZIPPED_EXTENSION: &str = "darkroomz";
 
-/// How a project file holds its document. Its extension names the form a save writes, as `.svg`
-/// and `.svgz` do; a load reads the form its first bytes show, so a misnamed file still opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a project file holds its document. The extension names the form of a new file, as `.svg` and
+/// `.svgz` do; a load reads the form its first bytes show, so a misnamed file still opens, and a
+/// save in place keeps that form: an archive written as text would lose the files it bundles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum DocumentFormat {
     Ron,
     /// A ZIP archive of deflated entries: [`DOCUMENT_ENTRY`], which holds the RON text, and the
@@ -47,8 +50,8 @@ impl DocumentFormat {
         }
     }
 
-    /// The format a file named `path` is saved in: the one its extension names, without regard to
-    /// case, or none for another extension.
+    /// The format a new file named `path` is saved in: the one its extension names, without regard
+    /// to case, or none for another extension.
     pub(crate) fn of_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?;
         Self::ALL
@@ -70,7 +73,7 @@ impl DocumentFormat {
     /// an archive, which a plain text file holds none of.
     pub(super) fn write(
         self,
-        file: &mut File,
+        file: &mut AtomicFile,
         ron: &[u8],
         files: BundledFiles,
         progress: &JobProgress,
@@ -99,14 +102,14 @@ pub(super) fn open_archive(file: File, path: &Path) -> Result<ZipArchive<File>, 
     })
 }
 
-/// The one [`DOCUMENT_ENTRY`] of `archive`, the file at `path`, refusing an archive a writer of
-/// this format would not make: overlapping entries, two of one name, no document entry, or one
+/// The one [`DOCUMENT_ENTRY`] of `archive`, the file `at` this path, refusing an archive a writer
+/// of this format would not make: overlapping entries, two of one name, no document entry, or one
 /// that is no file.
 pub(super) fn unzip(
     archive: &mut ZipArchive<File>,
-    path: &Path,
+    at: &Path,
 ) -> Result<Vec<u8>, DocumentLoadError> {
-    let path = || path.to_path_buf();
+    let path = || at.to_path_buf();
     let overlapping =
         archive
             .has_overlapping_files()
@@ -121,7 +124,7 @@ pub(super) fn unzip(
     if archive.has_duplicate_names() {
         return Err(DocumentLoadError::DuplicateEntries { path: path() });
     }
-    let mut entry = archive
+    let entry = archive
         .by_name(DOCUMENT_ENTRY)
         .map_err(|source| match source {
             ZipError::FileNotFound => DocumentLoadError::NoDocumentEntry { path: path() },
@@ -139,21 +142,5 @@ pub(super) fn unzip(
             size: entry.size(),
         });
     }
-    // Grown as it reads, and one byte past the limit: the size the entry states is the archive's
-    // word, which a reserve would trust with up to the whole limit for a file of a few bytes.
-    let mut ron = Vec::new();
-    (&mut entry)
-        .take(MAX_DOCUMENT_BYTES + 1)
-        .read_to_end(&mut ron)
-        .map_err(|source| DocumentLoadError::Read {
-            path: path(),
-            source,
-        })?;
-    if !fits(ron.len() as u64) {
-        return Err(DocumentLoadError::DocumentTooLarge {
-            path: path(),
-            size: ron.len() as u64,
-        });
-    }
-    Ok(ron)
+    read_within(entry, MAX_DOCUMENT_BYTES, at)
 }

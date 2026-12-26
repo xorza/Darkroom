@@ -76,7 +76,7 @@ fn the_windowed_centroid_converges_and_the_fits_ignore_the_seed() {
     }
 }
 
-/// Review table 11.1: with the window of a FWHM-3 star, stars of FWHM 3, 4.5 and 6 started 0.4 px
+/// With the window of a FWHM-3 star, stars of FWHM 3, 4.5 and 6 started 0.4 px
 /// off their centres come back within 1e-4 px, where ten fixed-point steps left −0.0035, −0.034 and
 /// −0.092 px.
 #[test]

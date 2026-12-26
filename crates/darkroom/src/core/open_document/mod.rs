@@ -31,10 +31,11 @@ use crate::core::edit::error::IntentError;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
 use crate::core::edit::undo_history::UndoHistory;
+use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, Replace, SaveReport};
+use crate::core::io::document::{self, Replace, SaveReport, SaveTarget};
 use crate::core::open_document::load_report::LoadReport;
 use common::{ErrorChain, fs};
 use scenarium::{GraphId, Library, Manifest};
@@ -76,6 +77,9 @@ impl StepSignals {
         }
     }
 }
+
+/// The name of a document never saved.
+pub(crate) const UNTITLED: &str = "Untitled";
 
 #[derive(Debug)]
 pub(crate) struct OpenDocument {
@@ -352,7 +356,10 @@ impl OpenDocument {
 
     /// Open the document at `path`, the files an archive bundles unpacked beside it: a
     /// [`document::load`] and [`Self::from_loaded`].
-    pub(crate) fn load(path: PathBuf, library: &Library) -> Result<Loaded, DocumentLoadError> {
+    pub(crate) fn load(
+        path: PathBuf,
+        library: &Library,
+    ) -> Result<LoadedDocument, DocumentLoadError> {
         let loaded = document::load(&path)?;
         Ok(Self::from_loaded(path, loaded, library))
     }
@@ -361,14 +368,15 @@ impl OpenDocument {
     /// [`ReadDocument::reconciled`]. One that changed something leaves the document dirty.
     pub(crate) fn from_loaded(
         path: PathBuf,
-        loaded: document::Loaded,
+        loaded: document::LoadedFile,
         library: &Library,
-    ) -> Loaded {
-        let document::Loaded {
+    ) -> LoadedDocument {
+        let document::LoadedFile {
             document,
             manifest,
             refused,
             stamp,
+            format,
         } = loaded;
         let (document, reconciled) = document.reconciled(library, &manifest);
         let report = LoadReport {
@@ -377,16 +385,23 @@ impl OpenDocument {
         };
         let open = Self {
             document,
-            file: Some(OpenFile::new(OnDisk { path, stamp })),
+            file: Some(OpenFile::new(OnDisk {
+                path,
+                stamp,
+                format,
+            })),
             dirty: !report.reconciled.repairs.is_empty(),
             ..Self::default()
         };
-        Loaded { open, report }
+        LoadedDocument { open, report }
     }
 
     /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
     /// dirty: its file, if it has one, holds an older version.
-    pub(crate) fn restored(recovered: RecoveryFile<ReadDocument>, library: &Library) -> Loaded {
+    pub(crate) fn restored(
+        recovered: RecoveryFile<ReadDocument>,
+        library: &Library,
+    ) -> LoadedDocument {
         let RecoveryFile {
             on_disk,
             manifest,
@@ -403,12 +418,13 @@ impl OpenDocument {
             dirty: true,
             ..Self::default()
         };
-        Loaded { open, report }
+        LoadedDocument { open, report }
     }
 
-    /// Write the document to `path` in the format its extension names, with `library`'s
-    /// manifest, and adopt it. Clears [`dirty`](Self::dirty) only on success; a file that changed
-    /// since this document last read or wrote it is written over as `overwrite` says.
+    /// Write the document to `path` with `library`'s manifest, and adopt it: its own file in the
+    /// form that file has, another in the one its extension names. Clears [`dirty`](Self::dirty)
+    /// only on success; a file that changed since this document last read or wrote it is written
+    /// over as `overwrite` says.
     pub(crate) fn save_to(
         &mut self,
         library: &Library,
@@ -416,20 +432,26 @@ impl OpenDocument {
         paths: SavedPaths,
         overwrite: Overwrite,
     ) -> Result<SaveReport, DocumentSaveError> {
-        let replace = match (overwrite, self.on_disk()) {
-            (
-                Overwrite::IfUnchanged,
-                Some(OnDisk {
-                    path: opened,
-                    stamp: Some(stamp),
-                }),
-            ) if opened == path => Replace::Unchanged(*stamp),
-            _ => Replace::Any,
+        let target = match self.on_disk() {
+            Some(own) if own.path == path => SaveTarget {
+                path,
+                format: own.format,
+                paths,
+                replace: match (overwrite, own.stamp) {
+                    (Overwrite::IfUnchanged, Some(stamp)) => Replace::Unchanged(stamp),
+                    _ => Replace::Any,
+                },
+            },
+            _ => SaveTarget {
+                paths,
+                ..SaveTarget::new(path)?
+            },
         };
-        let report = document::save(&self.document, library, path, paths, replace)?;
+        let report = document::save(&self.document, library, target)?;
         self.file = Some(OpenFile::new(OnDisk {
             path: path.to_path_buf(),
             stamp: report.stamp,
+            format: target.format,
         }));
         self.dirty = false;
         Ok(report)
@@ -464,13 +486,16 @@ impl OpenFile {
     }
 }
 
-/// Where the file of an open document is, and the version this session read or wrote last.
+/// Where the file of an open document is, its form, and the version this session read or wrote
+/// last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OnDisk {
     pub(crate) path: PathBuf,
     /// `None` where the system states no time, and a save then asks nothing.
     pub(crate) stamp: Option<FileStamp>,
+    /// The form the file has, which a save in place keeps.
+    pub(crate) format: DocumentFormat,
 }
 
 /// What a recovery copy holds of an open document, which is a [`Document`] to write and a
@@ -498,7 +523,7 @@ pub(crate) enum Overwrite {
 /// A document a load opened, and what the load changed. The caller reports the changes after any
 /// `succeeded(Document)` it raises, which would clear the status line.
 #[derive(Debug)]
-pub(crate) struct Loaded {
+pub(crate) struct LoadedDocument {
     pub(crate) open: OpenDocument,
     pub(crate) report: LoadReport,
 }
@@ -559,6 +584,7 @@ pub(crate) mod test_internals {
     use std::path::PathBuf;
 
     use crate::core::document::Document;
+    use crate::core::io::document::document_format::DocumentFormat;
     use crate::core::open_document::{OnDisk, OpenDocument, OpenFile};
 
     impl OpenDocument {
@@ -577,7 +603,12 @@ pub(crate) mod test_internals {
         }
 
         pub(crate) fn set_path(&mut self, path: PathBuf) {
-            self.file = Some(OpenFile::new(OnDisk { path, stamp: None }));
+            let format = DocumentFormat::of_path(&path).unwrap_or(DocumentFormat::Ron);
+            self.file = Some(OpenFile::new(OnDisk {
+                path,
+                stamp: None,
+                format,
+            }));
         }
     }
 }

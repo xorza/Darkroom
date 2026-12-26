@@ -713,9 +713,13 @@ fn the_winsorized_correction_is_the_clamped_gaussian_variance() {
 
 /// A trim drops `⌊p·n/100⌋` from each end, exactly. [5, 1, 3, 2, 4] at 20% drops one each side,
 /// keeping positions 2, 3 and 4. 42% of 150 is 63, where `(0.42)·150` in f32 is 62.99999 and
-/// floors to 62. 49% of 5 drops two each side and leaves one sample, which the driver raises to
-/// the three nearest the median. A share that floors to none drops one from three samples up, 10%
-/// of three or of nine, and a share of 0 none.
+/// floors to 62. A share that floors to none drops one from three samples up, 10% of three or of
+/// nine, and a share of 0 none.
+///
+/// What would leave fewer than the minimum is given back: 49% of 5, 7 and 8 is 2, 3 and 3 a side,
+/// which leave 1, 1 and 2, and with a minimum of 3 one less a side each. Of the 4 and 1 that 49%
+/// and 10% take from 9, leaving 4, a minimum of 6 gets two back from the low end alone, and one of
+/// 8 all five: three from the low end, then one from each, as both drop one.
 #[test]
 fn trim_drops_exact_counts_from_each_end() {
     assert_eq!(
@@ -726,29 +730,42 @@ fn trim_drops_exact_counts_from_each_end() {
         TrimConfig {
             percent: TrimBounds::asymmetric(42.0, 10.0)
         }
-        .counts(150),
+        .counts(150, 3),
         end_counts::EndCounts { low: 63, high: 15 }
     );
     assert_eq!((0.42f32 * 150.0).floor(), 62.0);
-    for (percent, count, expected) in [
-        (20.0, 10, 2),
-        (49.0, 5, 2),
-        (49.0, 3, 1),
-        (12.5, 8, 1),
-        (10.0, 9, 1),
-        (10.0, 3, 1),
-        (10.0, 2, 0),
-        (10.0, 1, 0),
-        (0.0, 9, 0),
+    let counts = |percent, count, minimum| {
+        let end_counts::EndCounts { low, high } = TrimConfig { percent }.counts(count, minimum);
+        (low, high)
+    };
+    for (percent, count, minimum, expected) in [
+        (20.0, 10, 3, 2),
+        (49.0, 5, 1, 2),
+        (49.0, 5, 3, 1),
+        (49.0, 7, 1, 3),
+        (49.0, 7, 3, 2),
+        (49.0, 8, 3, 2),
+        (49.0, 3, 1, 1),
+        (49.0, 3, 3, 0),
+        (49.0, 2, 3, 0),
+        (12.5, 8, 3, 1),
+        (10.0, 9, 3, 1),
+        (10.0, 3, 1, 1),
+        (10.0, 2, 1, 0),
+        (10.0, 1, 1, 0),
+        (0.0, 9, 3, 0),
     ] {
         assert_eq!(
-            TrimConfig {
-                percent: TrimBounds::symmetric(percent)
-            }
-            .counts(count)
-            .low,
+            counts(TrimBounds::symmetric(percent), count, minimum),
+            (expected, expected),
+            "{percent}% of {count}, {minimum} at least"
+        );
+    }
+    for (minimum, expected) in [(4, (4, 1)), (6, (2, 1)), (8, (0, 0))] {
+        assert_eq!(
+            counts(TrimBounds::asymmetric(49.0, 10.0), 9, minimum),
             expected,
-            "{percent}% of {count}"
+            "{minimum} at least"
         );
     }
     assert_eq!(
@@ -759,8 +776,8 @@ fn trim_drops_exact_counts_from_each_end() {
 
 /// Few samples with one hit give the level of the rest, by each method that works on few. Three
 /// take their median, counted as the fallback, where the survivor floor of 3 would average the hit;
-/// under the CCD model, whose σ is 1, three keep two, and four of samples trimmed 10% keep the
-/// three nearest their median. Five trimmed 10% drop one at each end.
+/// under the CCD model, whose σ is 1, three keep two. Four trimmed take their median as well, and
+/// five trimmed 10% drop one at each end.
 #[test]
 fn a_hit_among_few_samples_stays_out_of_the_mean() {
     let ccd = Rejection::SigmaClip(SigmaClipConfig {
@@ -781,12 +798,7 @@ fn a_hit_among_few_samples_stays_out_of_the_mean() {
             false,
             (0, 1),
         ),
-        (
-            Rejection::trim(10.0),
-            &[1.0, 100.0, 1.0, 1.0],
-            false,
-            (0, 1),
-        ),
+        (Rejection::trim(10.0), &[1.0, 100.0, 1.0, 1.0], true, (0, 0)),
         (
             Rejection::trim(10.0),
             &[1.0, 1.0, 1.0, 1.0, 100.0],
@@ -859,42 +871,46 @@ fn a_trims_planes_state_the_trimmed_means_variance() {
     }
 }
 
-/// Over 80 000 pixels of 50 unit Gaussian samples trimmed 10%, both planes state the variance the
-/// means have about 0, within 2%: four of its standard errors, `√(2/80 000)` = 0.5%. The survivors
-/// taken as fixed would state 16% more, and their own scatter 37% less.
+/// Over 80 000 pixels of unit Gaussian samples trimmed, both planes state the variance the means
+/// have about 0: of 50 at 10% within 2%, four of its standard errors, `√(2/80 000)` = 0.5%, where
+/// the survivors taken as fixed would state 16% more and their own scatter 37% less; of 5 at 40%,
+/// where the minimum has each end drop one and not two, within 3%, as the formulas are 1.2% off
+/// there.
 #[test]
 fn a_trimmed_stacks_planes_state_its_realized_variance() {
-    const COUNT: usize = 50;
     const PIXELS: usize = 80_000;
-    let mut rng = Rng::seeded(31);
-    let mut scratch = ScratchBuffers::default();
-    let reduce = mean(Rejection::trim(10.0), SampleQuality::Measured);
-    let [mut realized, mut stated, mut dispersion] = [0.0f64; 3];
-    let mut values = [0.0f32; COUNT];
-    for _ in 0..PIXELS {
-        values.fill_with(|| rng.standard_normal() as f32);
-        let sample = reduce(
-            PixelSamples {
-                values: &mut values,
-                weights: &[1.0; COUNT],
-                noise: Some(NoiseCols {
-                    bg: &[1.0; COUNT],
-                    sky: &[0.0; COUNT],
-                    per_unit: &[0.0; COUNT],
-                }),
-            },
-            &mut scratch,
-        );
-        realized += f64::from(sample.value) * f64::from(sample.value);
-        stated += 1.0 / f64::from(sample.inverse_variance);
-        dispersion += f64::from(sample.dispersion);
-    }
-    for (plane, sum) in [("inverse variance", stated), ("dispersion", dispersion)] {
-        let ratio = sum / realized;
-        assert!(
-            (ratio - 1.0).abs() < 0.02,
-            "{plane} states {ratio} of the realized variance"
-        );
+    for (count, percent, within) in [(50, 10.0, 0.02), (5, 40.0, 0.03)] {
+        let mut rng = Rng::seeded(31);
+        let mut scratch = ScratchBuffers::default();
+        let reduce = mean(Rejection::trim(percent), SampleQuality::Measured);
+        let [mut realized, mut stated, mut dispersion] = [0.0f64; 3];
+        let mut values = vec![0.0f32; count];
+        let (ones, zeros) = (vec![1.0; count], vec![0.0; count]);
+        for _ in 0..PIXELS {
+            values.fill_with(|| rng.standard_normal() as f32);
+            let sample = reduce(
+                PixelSamples {
+                    values: &mut values,
+                    weights: &ones,
+                    noise: Some(NoiseCols {
+                        bg: &ones,
+                        sky: &zeros,
+                        per_unit: &zeros,
+                    }),
+                },
+                &mut scratch,
+            );
+            realized += f64::from(sample.value) * f64::from(sample.value);
+            stated += 1.0 / f64::from(sample.inverse_variance);
+            dispersion += f64::from(sample.dispersion);
+        }
+        for (plane, sum) in [("inverse variance", stated), ("dispersion", dispersion)] {
+            let ratio = sum / realized;
+            assert!(
+                (ratio - 1.0).abs() < within,
+                "{plane} of {count} states {ratio} of the realized variance"
+            );
+        }
     }
 }
 
@@ -1094,8 +1110,8 @@ fn gesd_gaussian_false_positive_rate_matches_alpha() {
 /// - Eight 1s, then 5, 6, 7, with no background: the band about the tied 1s holds them alone,
 ///   eight samples. With a minimum of 9 the driver keeps the eight 1s and the 5, the nearest of the
 ///   rest to the centre 1.
-/// - A trim of 49% of [1, 2, 3, 4, 10] leaves one sample; the three nearest the median 3 are 2, 3
-///   and 4: the 10 (7 off) goes before the 1 (2 off), and then the 1 before the 4 (1 off).
+/// - Of [1, 2, 3, 4, 10], the three nearest the median 3 are 2, 3 and 4: the 10 (7 off) goes before
+///   the 1 (2 off), and then the 1 before the 4 (1 off).
 /// - [1, 2, 3, 4] about 2.5 with a minimum of 3: the 1 and the 4 tie at 1.5 off, so the 4 goes.
 #[test]
 fn the_driver_keeps_the_minimum_nearest_the_centre() {
@@ -1162,7 +1178,7 @@ fn the_driver_keeps_the_minimum_nearest_the_centre() {
     }
 }
 
-/// [`MeanCombine::reducer`] averages the survivors under their own weights. Each expected value is
+/// [`RejectedMean::reducer`] averages the survivors under their own weights. Each expected value is
 /// the weighted mean of survivors derived above, an exact quotient rounded once.
 ///
 /// - No rejection over 1 … 5: 15/5, and with frame 0 weighing 10: (10 + 14)/14.

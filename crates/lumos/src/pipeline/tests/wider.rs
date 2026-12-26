@@ -2,15 +2,17 @@
 //! own masters, and with the worst lights left out.
 
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
-use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::image::error::FrameDescError;
+use crate::memory::budget::Budget;
 use crate::memory::run_plan::RunPlan;
+use crate::pipeline::align_stack_run::AlignStackRun;
 use crate::pipeline::anchor::Anchor;
 use crate::pipeline::drop_reason::{DropReason, FilterMeasure};
 use crate::pipeline::frame_filter::FrameFilter;
 use crate::pipeline::framing::Framing;
 use crate::pipeline::group_masters::GroupMasters;
 use crate::pipeline::light_files::LightFiles;
+use crate::pipeline::light_source::LightSource;
 use crate::pipeline::mosaic_preparation::{MosaicLight, MosaicPreparation};
 use crate::stack_product::StackProduct;
 use crate::stack_product::quality_planes::QualityPlanes;
@@ -38,8 +40,8 @@ fn stack(config: &AlignStackConfig, lights: Vec<LinearImage>) -> AlignStackResul
         .unwrap()
 }
 
-/// Every light at its own scale and one weight, with every plane, so a pixel of the stack is of the
-/// samples there alone, whatever the frame about it.
+/// Every light at its own scale and one weight, with its coverage and weight, so a pixel of the
+/// stack is of the samples there alone, whatever the frame about it.
 fn plain(framing: Framing) -> AlignStackConfig {
     AlignStackConfig {
         reference: Reference::Idx(0),
@@ -153,28 +155,41 @@ fn region(product: &StackProduct, (x, y): (usize, usize), size: USize2) -> Vec<V
     ]
 }
 
-/// The least memory in which the lights of `paths` fit `config`'s run on a master of their own
-/// size, which one of `master` does not fit.
-fn between_tiers(config: &AlignStackConfig, paths: &[PathBuf], master: USize2) -> u64 {
+/// `work` on `config`'s run over the linear lights of `paths`, planned against `memory` for one
+/// worker whatever the machine: what a stage holds grows with them, and which stage holds the most.
+fn planned_in<T>(
+    config: &AlignStackConfig,
+    paths: &[PathBuf],
+    ingest: &IngestConfig,
+    memory: u64,
+    work: impl FnOnce(&AlignStackRun<'_>, LightFiles<'_>) -> T,
+) -> T {
+    const WORKERS: usize = 1;
     let light_paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let mut run = config
+        .begin(paths.len(), ingest, ProgressMonitor::unattended())
+        .unwrap();
+    run.ingest.budget = Budget::of_memory(memory, WORKERS);
+    let files = LightFiles::linear(&light_paths, &run.ingest).unwrap();
+    work(&run, files)
+}
+
+/// The least memory in which the lights of `paths` fit `config`'s run whole on a master of their
+/// own size, which one of `master` does not fit.
+fn between_tiers(config: &AlignStackConfig, paths: &[PathBuf], master: USize2) -> u64 {
+    let ingest = IngestConfig::default();
     let fits = |memory: u64, master: Option<USize2>| {
-        let ingest = IngestConfig {
-            memory_override: Some(memory),
-            ..IngestConfig::default()
-        };
-        let run = config
-            .begin(paths.len(), &ingest, ProgressMonitor::unattended())
-            .unwrap();
-        let files = LightFiles::linear(&light_paths, &run.ingest).unwrap();
-        let shape = files.shape(&run.ingest).unwrap();
-        let own = shape.desc.size();
-        let shape = shape
-            .on_master(master.unwrap_or(own), true)
-            .drizzled(run.drizzle.as_ref())
-            .unwrap();
-        let budget = run.ingest.budget;
-        let stages = shape.found_reference(run.combiner.planned(), budget.workers());
-        RunPlan::of(paths.len(), &stages, budget).resident
+        planned_in(config, paths, &ingest, memory, |run, files| {
+            let shape = files.shape(&run.ingest).unwrap();
+            let own = shape.desc.size();
+            let shape = shape
+                .on_master(master.unwrap_or(own), true)
+                .drizzled(run.drizzle.as_ref())
+                .unwrap();
+            let budget = run.ingest.budget;
+            let stages = shape.found_reference(run.combiner.planned(), budget.workers());
+            RunPlan::of(paths.len(), 0, &stages, budget).is_whole()
+        })
     };
     let (mut under, mut over) = (1, 1 << 40);
     while over - under > 1 {
@@ -192,9 +207,9 @@ fn between_tiers(config: &AlignStackConfig, paths: &[PathBuf], master: USize2) -
 /// Three 160 × 140 lights of one field, the second 10 px to its left and the third 6 px below: the
 /// union is 170 × 146 from 10 px left of the reference on, the common part 150 × 134 from 6 px
 /// below its top, and what each shares with the reference's own frame is the same, bit for bit.
-/// Beyond the reference the union holds the lights that reach there. A run from files gives the
-/// same stack on either tier, and where the larger master alone no longer fits the memory; its
-/// drizzle covers the same frame at twice its scale.
+/// Beyond the reference the union holds the lights that reach there. A run from eight files, the
+/// three lights in turn, gives the same stack on either tier, and where the larger master alone no
+/// longer fits the memory whole; its drizzle covers the same frame at twice its scale.
 #[test]
 fn a_framing_moves_the_frame_and_not_the_stack() {
     let field = star_field(USize2::new(240, 220), 60, 4321).image;
@@ -243,6 +258,8 @@ fn a_framing_moves_the_frame_and_not_the_stack() {
     let scratch = TempDir::new("lumos_framed");
     let paths: Vec<PathBuf> = lights
         .iter()
+        .cycle()
+        .take(8)
         .enumerate()
         .map(|(idx, light)| write_mono_cfa_light(scratch.path(), idx, light))
         .collect();
@@ -252,16 +269,14 @@ fn a_framing_moves_the_frame_and_not_the_stack() {
     };
     let between = between_tiers(&config, &paths, (170, 146).into());
     let mut expected: Option<AlignStackResult> = None;
-    // The lights wait in memory and their warped frames do not, or either tier holds both.
-    for (memory, tiering) in [(u64::MAX, (0, 0)), (1, (3, 3)), (between, (0, 3))] {
-        let ingest = IngestConfig {
-            memory_override: Some(memory),
-            cache_dir: scratch.join("cache"),
-            ..IngestConfig::default()
-        };
-        let result = config
-            .align_stack_paths(&paths, &ingest, ProgressMonitor::unattended())
-            .unwrap();
+    // Every light waits in memory and six of the warped ones do not, as the combine's narrowest
+    // chunk of rows leaves room for two; or either tier holds both.
+    let ingest = IngestConfig::with_cache_dir(scratch.join("cache"));
+    for (memory, tiering) in [(u64::MAX, (0, 0)), (1, (8, 8)), (between, (0, 6))] {
+        let result = planned_in(&config, &paths, &ingest, memory, |run, files| {
+            run.stack(LightSource::Files(Box::new(files)))
+        })
+        .unwrap();
         let report = result.product.report.memory;
         assert_eq!(
             (report.parked_lights, report.spilled_frames),
@@ -311,8 +326,10 @@ fn lights_with_nothing_in_common_have_no_common_frame() {
 }
 
 /// Two nights of two lights each, whose flats differ, the second's dark to half over its left
-/// half: one run calibrates each light by its night's flat, as the lights calibrated beforehand
-/// stack, bit for bit, and its report counts the lights and the floored photosites of both.
+/// half but for three photosites of 0.01 there, 0.013 of its mean of 0.75 and so under the floor of
+/// 0.1: one run calibrates each light by its night's flat, as the lights calibrated beforehand
+/// stack, bit for bit, and its report counts the lights, and the three floored photosites once,
+/// also when both nights share that flat.
 #[test]
 fn each_night_is_calibrated_by_its_own_masters() {
     let scratch = TempDir::new("lumos_nights");
@@ -325,9 +342,14 @@ fn each_night_is_calibrated_by_its_own_masters() {
         .map(|(idx, frame)| write_mono_cfa_light(scratch.path(), idx, frame))
         .collect();
     let masters = [1.0, 0.5].map(|left| {
-        let flat = (0..160 * 160)
+        let mut flat: Vec<f32> = (0..160 * 160)
             .map(|pos| if pos % 160 < 80 { left } else { 1.0 })
             .collect();
+        if left < 1.0 {
+            for (x, y) in [(10, 20), (40, 90), (70, 150)] {
+                flat[y * 160 + x] = 0.01;
+            }
+        }
         CalibrationMasters::from_images(
             CalibrationSet {
                 flat: Some(make_cfa(base.size(), flat, CfaType::Mono)),
@@ -401,11 +423,19 @@ fn each_night_is_calibrated_by_its_own_masters() {
     );
     let report = nights.product.report.calibration.unwrap();
     assert_eq!(report.inferred_mono_lights, 4);
-    let floored: usize = masters
-        .iter()
-        .map(CalibrationMasters::floored_flat_pixels)
-        .sum();
-    assert_eq!(report.floored_flat_pixels, floored as u64);
+    assert_eq!(report.floored_flat_pixels, 3);
+    let shared = run(&[
+        LightGroup {
+            paths: &paths[..2],
+            masters: &masters[1],
+        },
+        LightGroup {
+            paths: &paths[2..],
+            masters: &masters[1],
+        },
+    ]);
+    let report = shared.product.report.calibration.unwrap();
+    assert_eq!(report.floored_flat_pixels, 3);
 
     let error = config
         .calibrate_align_stack_paths(
@@ -423,29 +453,59 @@ fn each_night_is_calibrated_by_its_own_masters() {
     assert!(matches!(error, AlignStackError::NoFrames), "{error:?}");
 }
 
+/// `image` through a box of 7 × 7, a field out of focus.
+fn defocused(image: &LinearImage) -> LinearImage {
+    let (width, height) = (image.width(), image.height());
+    let plane = image.channel(0);
+    let pixels = (0..width * height)
+        .map(|pos| {
+            let (x, y) = (pos % width, pos / width);
+            let mut sum = 0.0;
+            for row in y.saturating_sub(3)..(y + 4).min(height) {
+                for col in x.saturating_sub(3)..(x + 4).min(width) {
+                    sum += plane[(col, row)];
+                }
+            }
+            sum / 49.0
+        })
+        .collect();
+    LinearImage::from_interleaved(image.desc(), pixels)
+}
+
+/// Six lights of six fields, the first out of focus and left out by the filter: nothing registers,
+/// and the error states a registration, not the filter that took one light of them.
+#[test]
+fn lights_that_do_not_register_are_the_reason_whatever_the_filter_took() {
+    let mut lights: Vec<LinearImage> = (0..6)
+        .map(|seed| star_field(USize2::new(256, 256), 40, 900 + seed).image)
+        .collect();
+    lights[0] = defocused(&lights[0]);
+    let error = AlignStackConfig {
+        // Under the spread of six fields, whose star counts differ.
+        filter: Some(FrameFilter {
+            max_score_deviation: Some(1.0),
+            max_eccentricity_deviation: None,
+        }),
+        ..AlignStackConfig::default()
+    }
+    .align_stack_images(
+        lights,
+        &IngestConfig::default(),
+        ProgressMonitor::unattended(),
+    )
+    .unwrap_err();
+    let AlignStackError::AllFramesDropped { count: 5, first } = error else {
+        panic!("{error:?}");
+    };
+    assert!(matches!(*first, DropReason::Unregistered(_)), "{first:?}");
+}
+
 /// Five lights of one field and a sixth out of focus: the filter leaves the sixth out by its star
 /// width, with the value and the limit, and the stack is the one of the other five. Named as the
 /// reference it stays, and without a filter it stacks too.
 #[test]
 fn a_filter_leaves_out_the_light_out_of_focus() {
     let base = base_field();
-    let blur = |image: &LinearImage| {
-        let (width, height) = (image.width(), image.height());
-        let plane = image.channel(0);
-        let pixels = (0..width * height)
-            .map(|pos| {
-                let (x, y) = (pos % width, pos / width);
-                let mut sum = 0.0;
-                for row in y.saturating_sub(3)..(y + 4).min(height) {
-                    for col in x.saturating_sub(3)..(x + 4).min(width) {
-                        sum += plane[(col, row)];
-                    }
-                }
-                sum / 49.0
-            })
-            .collect();
-        LinearImage::from_interleaved(image.desc(), pixels)
-    };
     let mut lights = [
         (0.0, 0.0),
         (3.0, -2.0),
@@ -456,7 +516,7 @@ fn a_filter_leaves_out_the_light_out_of_focus() {
     .map(|(x, y)| shifted(&base, x, y))
     .to_vec();
     let sharp = lights.clone();
-    lights.insert(1, blur(&base));
+    lights.insert(1, defocused(&base));
 
     let filter = Some(FrameFilter::default());
     let filtered = stack(

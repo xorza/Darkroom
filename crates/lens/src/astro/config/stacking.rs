@@ -232,33 +232,13 @@ impl Preset for CombineMethodChoice {
     }
 }
 
-/// Lumos's [`Weighting`], less the manual weights a graph has no frame list to give.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntrospectEnum)]
-#[config(type_id = "a1f9be81-a6f8-44a6-b9c4-7a558e98d1df", name = "Weighting")]
-pub(crate) enum WeightingChoice {
-    Noise,
-    /// Noise weights over each light's star width, for the sharpest stars.
-    PointSource,
-    Equal,
-}
-
-impl From<WeightingChoice> for Weighting {
-    fn from(choice: WeightingChoice) -> Self {
-        match choice {
-            WeightingChoice::Noise => Self::Noise,
-            WeightingChoice::PointSource => Self::PointSource,
-            WeightingChoice::Equal => Self::Equal,
-        }
-    }
-}
-
 /// The frame-combination knobs the editor offers. `sigma` is read only by the two rejecting
 /// methods.
 #[derive(Debug, Clone, Introspect)]
 #[config(type_id = "843bff16-61ec-47db-9a86-64bb53c9c1cc", name = "Combine")]
 pub(crate) struct CombineKnobs {
     #[config(
-        help = "How the lights become one pixel: a mean, with or without outliers left out, or the median."
+        help = "How the lights become one pixel: a mean, with or without outliers left out, or the median. Below 5 lights Sigma Clipped takes the median, below 4 Winsorized does."
     )]
     method: CombineMethodChoice,
     #[config(
@@ -272,7 +252,7 @@ pub(crate) struct CombineKnobs {
     #[config(
         help = "What a light counts for: Noise by how clean it is, Point Source also by how sharp its stars are, Equal the same for each."
     )]
-    weighting: WeightingChoice,
+    weighting: Weighting,
 }
 
 impl Default for CombineKnobs {
@@ -283,7 +263,7 @@ impl Default for CombineKnobs {
             method: CombineMethodChoice::SigmaClipped,
             sigma: StackConfig::LIGHT_SIGMA,
             normalization: StackConfig::light().normalization,
-            weighting: WeightingChoice::Noise,
+            weighting: Weighting::Noise,
         }
     }
 }
@@ -299,7 +279,7 @@ impl From<CombineKnobs> for StackConfig {
         Self {
             combine,
             normalization: knobs.normalization,
-            weighting: knobs.weighting.into(),
+            weighting: knobs.weighting,
             ..Self::light()
         }
     }
@@ -314,7 +294,7 @@ mod tests {
     use lumos::{FwhmMode, StarDetectionConfig};
 
     use crate::astro::config::stacking::{
-        CombineKnobs, CombineMethodChoice, DetectionKnobs, RegistrationKnobs, WeightingChoice,
+        CombineKnobs, CombineMethodChoice, DetectionKnobs, RegistrationKnobs,
     };
 
     /// Distinct values expose swapped fields on the round trip.
@@ -404,7 +384,7 @@ mod tests {
 
         let unscaled = StackConfig::from(CombineKnobs {
             normalization: Normalization::None,
-            weighting: WeightingChoice::Equal,
+            weighting: Weighting::Equal,
             ..CombineKnobs::default()
         });
         assert_eq!(
@@ -412,7 +392,7 @@ mod tests {
             (Normalization::None, Weighting::Equal)
         );
         let sharpest = StackConfig::from(CombineKnobs {
-            weighting: WeightingChoice::PointSource,
+            weighting: Weighting::PointSource,
             ..CombineKnobs::default()
         });
         assert_eq!(sharpest.weighting, Weighting::PointSource);

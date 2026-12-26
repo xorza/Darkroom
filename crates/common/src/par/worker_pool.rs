@@ -1,5 +1,11 @@
 //! [`WorkerPool`]: a pool of a set size, for a test or a bench that compares thread counts.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the pool marks its top-level worker in a thread-local: rayon runs the body, with no \
+              owner to carry the mark"
+)]
+
 use std::cell::Cell;
 
 use rayon::{ThreadPool, ThreadPoolBuilder};

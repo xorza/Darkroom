@@ -87,7 +87,10 @@ async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
             reports.as_slice(),
             [
                 ..,
-                WorkerReport::Activity(WorkerActivity::Idle),
+                WorkerReport::Activity(WorkerActivity {
+                    run: None,
+                    event_loop: false,
+                }),
                 WorkerReport::Ended
             ]
         ),

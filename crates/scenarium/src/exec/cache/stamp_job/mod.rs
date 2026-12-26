@@ -140,7 +140,7 @@ impl StampJob {
         if metadata.is_dir() {
             self.stamp_dir(path, cancel)
         } else {
-            let file = FileIdentity::from_metadata(&metadata).map_err(StampError::io(path))?;
+            let file = FileIdentity::of(path).map_err(StampError::io(path))?;
             Ok(FsPathId::File(file))
         }
     }
@@ -174,7 +174,7 @@ impl StampJob {
     /// **A link to a file is that file; a link to a directory is a leaf.** The walk enters no
     /// link, so one pointing back up the tree cannot keep it from ending, and repointing a link
     /// still moves the identity. The type usually arrives with the directory entry, leaving one
-    /// `stat` per file and none per directory.
+    /// `stat` per file, an open one on Windows, and none per directory.
     ///
     /// Iterative, because a user-chosen directory's depth must not decide the stack size.
     fn collect_files(&mut self, root: &Path, cancel: &CancelToken) -> Result<(), StampError> {
@@ -204,14 +204,12 @@ impl StampJob {
                 // the identity moves.
                 let target = file_type
                     .is_symlink()
-                    .then(|| fs::metadata(entry.path()).ok())
-                    .flatten()
-                    .filter(|target| !target.is_dir());
-                let metadata = match target {
+                    .then(|| linked_file(&entry.path()))
+                    .flatten();
+                let identity = match target {
                     Some(target) => target,
-                    None => fs::entry_metadata(&entry).map_err(failed)?,
+                    None => FileIdentity::of_entry(&entry).map_err(failed)?,
                 };
-                let identity = FileIdentity::from_metadata(&metadata).map_err(failed)?;
                 let start = self.names.len();
                 if !rel_dir.as_os_str().is_empty() {
                     self.names
@@ -229,6 +227,16 @@ impl StampJob {
     }
 }
 
+/// The identity of the file the link `path` ends at; `None` for a folder, or a target that does not
+/// read.
+fn linked_file(path: &Path) -> Option<FileIdentity> {
+    let target = fs::metadata(path).ok()?;
+    if target.is_dir() {
+        return None;
+    }
+    FileIdentity::of(path).ok()
+}
+
 #[cfg(test)]
 pub(super) mod test_internals {
     use common::FileIdentity;
@@ -241,7 +249,6 @@ pub(super) mod test_internals {
             Self::File(FileIdentity {
                 len,
                 mtime_ns,
-                file_id: None,
                 changed_ns: None,
             })
         }

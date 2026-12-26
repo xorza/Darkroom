@@ -84,6 +84,59 @@ fn a_channel_written_is_its_plane() {
     assert_eq!(image.channel(2).pixels(), &[0.0, 0.0, 0.0, 40.0]);
 }
 
+/// The samples of a plane past one copied piece, 65,536 `f32`s, with a NaN of its own bits.
+fn long_plane(offset: f32) -> Buffer2<f32> {
+    let mut samples: Vec<f32> = (0..=65_536)
+        .map(|idx| idx as f32 / 65_536.0 - offset)
+        .collect();
+    samples[7] = f32::from_bits(0x7fc1_2345);
+    Buffer2::new((65_537, 1), samples)
+}
+
+/// A copy over the pool holds the same bits, of one plane and of three.
+#[test]
+fn a_copy_over_the_pool_is_bit_exact() {
+    let bits = |image: &PlanarImage| -> Vec<Vec<u32>> {
+        let planes = image.planes().iter();
+        planes
+            .map(|plane| plane.pixels().iter().map(|v| v.to_bits()).collect())
+            .collect()
+    };
+    for image in [
+        PlanarImage::new_mono(Buffer2::new((1, 1), vec![0.25])),
+        PlanarImage::new_mono(long_plane(0.0)),
+        PlanarImage::new_rgb([0.0, 0.25, 0.5].map(long_plane)),
+    ] {
+        let copy = image.par_clone();
+        assert_eq!(copy.desc(), image.desc());
+        assert_eq!(bits(&copy), bits(&image));
+    }
+}
+
+/// Planes convert to the bytes their interleaved image converts to, in every format, their own
+/// included, at a row that leaves each vector width a part of a group.
+#[test]
+fn planes_convert_as_their_interleaved_image() {
+    let size = USize2::new(37, 3);
+    let plane = |offset: f32| {
+        // From below 0 to past 1, so a narrower format saturates at both ends.
+        Buffer2::from_fn(size, |pos| {
+            (pos.y * size.width + pos.x) as f32 / 90.0 - offset
+        })
+    };
+    for planes in [
+        PlanarImage::new_mono(plane(0.1)),
+        PlanarImage::new_rgb([plane(0.0), plane(0.1), plane(0.2)]),
+    ] {
+        for format in ColorFormat::ALL {
+            let converted = planes.convert_to(format);
+            let expected = InterleavedImage::from(&planes).convert_to(format);
+            assert_eq!(converted.desc(), expected.desc());
+            assert_eq!(converted.bytes(), expected.bytes(), "{format}");
+        }
+    }
+}
+
 /// Planes that are no image are refused with what is wrong: an RGB plane of 1×1 beside a first of
 /// 2×1, and a plane 0 pixels wide.
 #[test]

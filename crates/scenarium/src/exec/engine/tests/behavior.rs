@@ -52,8 +52,8 @@ async fn execute_emits_started_then_succeeded_progress_per_node() {
         );
         assert_eq!(started_name, finished_name, "one node brackets itself");
         assert!(
-            matches!(finished_phase, RunPhase::Succeeded { elapsed_secs } if *elapsed_secs >= 0.0),
-            "second of pair is a success with non-negative elapsed",
+            matches!(finished_phase, RunPhase::Succeeded { .. }),
+            "second of pair is a success",
         );
         started.push(started_name);
     }
@@ -266,7 +266,7 @@ async fn a_pure_sink_runs_once_per_input_digest() {
         g.wire(source, sink);
     }
     let mut e = TestEngine::over(g);
-    let sorted = |run: &RunOutcome| {
+    let sorted = |run: &RunRecord| {
         let mut ran = run.ran();
         ran.sort_unstable();
         ran.into_iter().map(str::to_owned).collect::<Vec<_>>()

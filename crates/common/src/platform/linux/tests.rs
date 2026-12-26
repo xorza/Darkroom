@@ -1,8 +1,13 @@
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::TempDir;
+use crate::fs::{PublicationMode, publish_bytes};
+use crate::platform::linux::ACL;
 use crate::platform::linux::internals::first_on_disk;
 use crate::platform::linux::mount_table::MountTable;
+use crate::platform::linux::test_internals::{attribute, set_attribute};
 use crate::platform::linux::{memory_backed_in, size_in};
 use crate::platform::{FileSystem, UserCache};
 
@@ -96,4 +101,34 @@ fn a_proc_line_states_a_size_in_kib() {
     for absent in ["RssAnon", "Mem", "Threads"] {
         assert_eq!(size_in(text, absent), None, "{absent}");
     }
+}
+
+/// A durable publication keeps the access list `user::rw-, user:1:rw-, group::r--, mask::rw-,
+/// other::r--` byte for byte, so the mode's group bits, the mask, stay with what bounds the group.
+/// As the kernel lays it out: version 2, then a tag, a permission and an id for each entry
+/// (`linux/posix_acl_xattr.h`).
+#[test]
+fn a_durable_publication_keeps_the_access_list() {
+    let mut list = 2_u32.to_le_bytes().to_vec();
+    for (tag, permission, id) in [
+        (0x01_u16, 6_u16, u32::MAX),
+        (0x02, 6, 1),
+        (0x04, 4, u32::MAX),
+        (0x10, 6, u32::MAX),
+        (0x20, 4, u32::MAX),
+    ] {
+        list.extend(tag.to_le_bytes());
+        list.extend(permission.to_le_bytes());
+        list.extend(id.to_le_bytes());
+    }
+    let dir = TempDir::new("common-publication-acl");
+    let path = dir.join("state.bin");
+    fs::write(&path, b"old").unwrap();
+    // Where the file system holds no list, there is none to keep.
+    if !set_attribute(&path, ACL, &list) {
+        return;
+    }
+    publish_bytes(&path, b"new", PublicationMode::Durable).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(attribute(&path, ACL), list);
 }

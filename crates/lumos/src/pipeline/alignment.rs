@@ -67,7 +67,8 @@ impl Alignment {
 
     /// The `lights` against the first of `ranked` that at least half of the other ranked lights
     /// register to; when none does, against the one most did, the earliest of equals. So a stray,
-    /// a light of another field, does not become the stack however sharp it is.
+    /// a light of another field, does not become the stack however sharp it is. A lone light is the
+    /// reference whatever its stars, as nothing registers to it.
     ///
     /// `ranked` holds the place in `lights` of one light at least, best first, and of that light
     /// alone when the caller named it, as [`Self::reference`] holds its place.
@@ -83,6 +84,13 @@ impl Alignment {
         cancel: &CancelToken,
     ) -> Result<Self, AlignStackError> {
         debug_assert!(!ranked.is_empty());
+        if let [_] = lights {
+            return Ok(Self {
+                reference: 0,
+                others: Vec::new(),
+                on_anchor: None,
+            });
+        }
         let mut grouped = vec![false; lights.len()];
         let mut best: Option<(usize, Self)> = None;
         let mut refused = None;
@@ -413,7 +421,7 @@ mod tests {
         let stars = light(1, 0);
         let registrar = Registrar::new(RegistrationConfig::default());
         assert!(matches!(
-            Alignment::found(&of_run(&[stars]), &[0], &registrar, &token),
+            Alignment::found(&of_run(&[stars.clone(), stars]), &[0], &registrar, &token),
             Err(AlignStackError::Cancelled)
         ));
     }

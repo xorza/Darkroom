@@ -12,7 +12,7 @@ pub(crate) struct RunOutcome {
     /// Nodes that failed on their own: the lambda failed, or the node's cached output no longer
     /// loads. Not the nodes that failure stopped.
     pub(crate) failed_count: usize,
-    /// Nodes that never ran because a node before them failed.
+    /// Nodes that never ran because a node before them failed, or one identical to them.
     pub(crate) skipped_count: usize,
     /// Nodes the run could not feed an input.
     pub(crate) missing_count: usize,
@@ -40,7 +40,7 @@ impl RunOutcome {
                     first_missing.get_or_insert(row.program_id);
                 }
                 Some(NodeExecStatus::Errored {
-                    error: RunError::SkippedUpstream,
+                    error: RunError::SkippedUpstream | RunError::SkippedTwin,
                 }) => outcome.skipped_count += 1,
                 Some(NodeExecStatus::Errored { .. }) => {
                     outcome.failed_count += 1;

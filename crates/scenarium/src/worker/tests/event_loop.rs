@@ -1,5 +1,4 @@
 use super::*;
-use crate::internals::test_graph::NodeSpec;
 
 /// The whole loop lifecycle end to end. The second run is the one an event *lambda* drove, as the
 /// bootstrap is already accounted for, so this covers the lambda reaching the worker's execute path
@@ -34,7 +33,7 @@ async fn stopping_a_loop_that_is_not_running_is_a_noop() {
 }
 
 /// A batch triggering both an execution and `StartEventLoop` runs execute once and publishes one
-/// completion. A sink-only graph prepares no event triggers, so the loop never starts, removing
+/// completion. A sink-only graph arms no event, so the loop fires nothing, removing
 /// lambda-driven runs as a confounder while still exercising the rebuild transition.
 #[tokio::test]
 async fn sink_seeds_with_start_event_loop_complete_once() {
@@ -154,8 +153,8 @@ async fn an_event_lambda_panic_ends_the_worker_with_it() {
     assert!(w.worker.send(WorkerMessage::Clear).is_err());
 }
 
-/// A graph op voids the events fired before it, which name the program it replaces: a fire of
-/// `Frame Event` merged with an install of a graph that lacks it runs nothing, where the planner
+/// An install voids an event fired before it whose emitter it drops: a fire of `Frame Event`
+/// merged with an install of a graph that lacks it runs nothing, where the planner
 /// would have looked for an emitter the program does not hold.
 #[tokio::test]
 async fn a_fire_before_an_update_that_drops_its_emitter_runs_nothing() {
@@ -168,6 +167,31 @@ async fn a_fire_before_an_update_that_drops_its_emitter_runs_nothing() {
     w.sync().await;
 }
 
+/// An edit does not take a fired event with it, which nothing would fire again: merged with an
+/// install that keeps its emitter it runs its subscriber once, and with a stop as well, never.
+#[tokio::test]
+async fn an_event_fired_before_an_update_runs_over_the_new_program() {
+    for (stop, runs) in [(false, 1), (true, 0)] {
+        let calls = Calls::default();
+        let mut graph = TestGraph::new();
+        graph.add("source", |node| node.event("tick", on(&Arc::default())));
+        graph.add("subscriber", |node| {
+            let calls = calls.clone();
+            node.sink().observes(move |_| calls.bump())
+        });
+        graph.subscribe("source", 0, "subscriber");
+        let w = TestWorker::over(graph);
+        w.settle([w.update(), WorkerMessage::StartEventLoop]).await;
+        assert_eq!(calls.count(), 0);
+
+        let stop_loop = stop.then_some(WorkerMessage::StopEventLoop);
+        let edit = [w.fire("source", 0), w.update()];
+        w.settle(edit.into_iter().chain(stop_loop)).await;
+        w.sync().await;
+        assert_eq!(calls.count(), runs, "stopped: {stop}");
+    }
+}
+
 /// A batch that stops the loop voids the events fired into it: the loop that fired them is gone.
 #[tokio::test]
 async fn a_stop_voids_the_events_fired_beside_it() {
@@ -178,23 +202,6 @@ async fn a_stop_voids_the_events_fired_beside_it() {
         .await;
 }
 
-/// A node whose body signals `entered` and waits for `release`, counting its calls.
-fn held(spec: NodeSpec, entered: &Arc<Notify>, release: &Arc<Notify>, calls: &Calls) -> NodeSpec {
-    let (entered, release, calls) = (Arc::clone(entered), Arc::clone(release), calls.clone());
-    spec.lambda(async_lambda!(
-        move |_| {
-            entered = Arc::clone(&entered),
-            release = Arc::clone(&release),
-            calls = calls.clone()
-        } => {
-            calls.bump();
-            entered.notify_one();
-            release.notified().await;
-            Ok(())
-        }
-    ))
-}
-
 /// An event that fires at each notify of `tick`.
 fn on(tick: &Arc<Notify>) -> EventLambda {
     let tick = Arc::clone(tick);
@@ -202,12 +209,6 @@ fn on(tick: &Arc<Notify>) -> EventLambda {
         let tick = Arc::clone(&tick);
         async move { tick.notified().await }
     })
-}
-
-async fn entered(notify: &Notify) {
-    timeout(PATIENCE, notify.notified())
-        .await
-        .expect("the body did not run");
 }
 
 /// Ticks `tick` and reads on to the run it fires, which runs `subscriber` alone.
@@ -270,7 +271,10 @@ async fn a_cancel_in_a_rebuild_leaves_the_loop_owed() {
             Behind::Stop => {
                 assert!(matches!(
                     w.drain().as_slice(),
-                    [WorkerReport::Activity(WorkerActivity::Idle)]
+                    [WorkerReport::Activity(WorkerActivity {
+                        run: None,
+                        event_loop: false,
+                    })]
                 ));
             }
         }
@@ -330,8 +334,45 @@ async fn a_clear_merged_with_an_update_ends_the_loop() {
         )
     });
     assert!(
-        matches!(last, Some(WorkerReport::Activity(WorkerActivity::Idle))),
+        matches!(
+            last,
+            Some(WorkerReport::Activity(WorkerActivity {
+                run: None,
+                event_loop: false,
+            }))
+        ),
         "{last:?}"
     );
     w.assert_no_run().await;
+}
+
+/// The loop stays on over a program that arms no event, so the edit that lets its source fire again
+/// is enough: with the source disabled nothing runs at a tick, and enabled the subscriber does.
+#[tokio::test]
+async fn a_loop_that_arms_nothing_stays_on() {
+    let tick = Arc::new(Notify::new());
+    let mut graph = TestGraph::new();
+    graph.add("source", |node| node.event("tick", on(&tick)));
+    graph.add("subscriber", |node| node.sink().observes(|_| {}));
+    graph.subscribe("source", 0, "subscriber");
+    let mut w = TestWorker::over(graph);
+    w.settle([w.update(), WorkerMessage::StartEventLoop]).await;
+
+    w.graph.disable("source");
+    w.settle([w.update()]).await;
+    let last = w.drain().into_iter().rev().find_map(|report| match report {
+        WorkerReport::Activity(activity) => Some(activity),
+        WorkerReport::Completed(summary) => Some(summary.activity),
+        _ => None,
+    });
+    assert_eq!(
+        last,
+        Some(WorkerActivity {
+            run: None,
+            event_loop: true
+        })
+    );
+    w.graph.enable("source");
+    w.settle([w.update()]).await;
+    assert_fires(&mut w, &tick).await;
 }

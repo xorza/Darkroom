@@ -4,4 +4,4 @@ channel = "1.101.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
 # For the lint of the other architecture (`AGENTS.md`, "Verification").
-targets = ["aarch64-unknown-linux-gnu"]
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]

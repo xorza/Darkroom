@@ -17,23 +17,29 @@ pub(crate) mod empty_hint;
 pub(crate) mod gesture;
 pub(crate) mod node_ui;
 pub(crate) mod pane_header;
+pub(crate) mod probe;
 pub(crate) mod scene;
 pub(crate) mod selection;
 pub(crate) mod unsettled_ctx;
 pub(crate) mod wid;
 
+use glam::Vec2;
 use palantir::{Chrome, Configure, EditableLabel, Panel, Sense, SizeSpec, TranslateScale, Ui};
 use scenarium::Graph;
 
 use crate::core::document::graph_revision::GraphRevision;
+use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::gui::command::clip_commands;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::pane::graph_ui::canvas::Aim;
 use crate::gui::pane::graph_ui::canvas_bg::CanvasBg;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{Escape, EscapeScope};
+use crate::gui::pane::graph_ui::canvas_input::{Escape, EscapeScope, PointerClaim};
 use crate::gui::pane::graph_ui::draw::wire::{WireEmphasis, WirePass, WireSet};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
@@ -44,7 +50,7 @@ use crate::gui::pane::graph_ui::pane_header::PaneHeader;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
-use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::selection::Selection;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
@@ -86,6 +92,11 @@ pub(crate) struct GraphUi {
     /// The graph revision the node caches were last swept at; a node leaves only with a step that
     /// moves it.
     swept_at: Option<GraphRevision>,
+    /// The definition revision the last record drew, which the rects of the next input stage are
+    /// laid out from.
+    recorded_at: Option<u64>,
+    /// Whether another pane held the pointer when this one last read its input.
+    others: PointerClaim,
     header: PaneHeader,
 }
 
@@ -124,13 +135,15 @@ impl GraphUi {
         &mut self,
         ui: &mut Ui,
         escape: EscapeScope,
+        others: PointerClaim,
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
         let graph_ctx = stage.ctx;
         self.open_pass(ui.record_frame_idx(), stage.out);
         // One classification for the whole frame; each controller applies it to its own state, and
         // one with nothing in flight does nothing.
-        let input = self.gestures.read_input(ui, graph_ctx, escape);
+        let input = self.gestures.read_input(ui, graph_ctx, escape, others);
+        self.others = others;
         let camera = self
             .gestures
             .camera
@@ -141,7 +154,7 @@ impl GraphUi {
         let unsettled = UnsettledCtx::new(graph_ctx, input);
         self.gestures
             .before_geometry(ui, &mut stage.with(unsettled));
-        self.geometry.rebuild(ui, graph_ctx);
+        self.geometry.rebuild(ui, graph_ctx, self.recorded_at);
         self.gestures.input(
             ui,
             &mut stage.with(CanvasCtx::new(unsettled, &self.geometry)),
@@ -154,14 +167,28 @@ impl GraphUi {
         }
         // Taking the table back `&mut` is what ends the stage above: nothing below may read it.
         self.finish_geometry(ui, stage);
-        self.answer_ask(ui, graph_ctx);
+        self.answer_ask(ui, &mut stage.with(graph_ctx));
     }
 
-    /// Answers a palette or rename a command asked for; a framing is [`Self::finish_geometry`]'s.
-    fn answer_ask(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
+    /// Answers a palette, a rename or a paste a command asked for; a framing is
+    /// [`Self::finish_geometry`]'s.
+    fn answer_ask(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        let graph_ctx = stage.ctx;
         match self.ask {
             Some(PaneAsk::AddNode) => {
                 self.gestures.new_node_ui.open(ui, graph_ctx, Purpose::Add);
+            }
+            Some(PaneAsk::Paste) => {
+                if let Some(aim) = Aim::of(ui, graph_ctx) {
+                    clip_commands::paste(
+                        ui,
+                        graph_ctx.document(),
+                        graph_ctx.graph(),
+                        graph_ctx.library(),
+                        aim.world,
+                        stage.out,
+                    );
+                }
             }
             Some(PaneAsk::Replace(node_id)) => {
                 if graph_ctx.contains(node_id) {
@@ -170,7 +197,12 @@ impl GraphUi {
                 }
             }
             Some(PaneAsk::Rename(node_id)) => {
-                if graph_ctx.contains(node_id) {
+                if let Some(node) = graph_ctx.node(node_id) {
+                    if let Some(to) = self.camera_showing(ui, node) {
+                        stage
+                            .out
+                            .push_graph(graph_ctx.graph(), GraphIntent::SetViewport { to });
+                    }
                     EditableLabel::start_editing(ui, wid::rename(graph_ctx.graph(), node_id));
                 }
             }
@@ -179,13 +211,35 @@ impl GraphUi {
         self.ask = None;
     }
 
+    /// The camera with the title of `node` at the pane's center, at the zoom it has; `None` for one
+    /// in view. A field opens only on a node that records, and a command its node is out of view of
+    /// moves the camera to it, as focusing an element of a page scrolls it into view
+    /// ([`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus)).
+    fn camera_showing(&self, ui: &Ui, node: NodeCtx<'_>) -> Option<Viewport> {
+        let camera = node.graph_ctx.camera();
+        let pane = canvas::size(ui, node.graph_ctx.graph())?;
+        let title = self
+            .geometry
+            .node_world_rect(node.node_id, node.pos)
+            .map_or(node.pos, |rect| {
+                rect.min + Vec2::new(rect.size.w * 0.5, 0.0)
+            });
+        let shown = title * camera.zoom + camera.pan;
+        let inside = shown.cmpge(Vec2::ZERO).all() && shown.cmplt(pane).all();
+        (!inside).then(|| Viewport {
+            pan: pane * 0.5 - title * camera.zoom,
+            zoom: camera.zoom,
+        })
+    }
+
     /// Readies the canvas for a record pass no input stage ran just before (the one past the first
     /// frame's warmup, and a second pass): rebuilds the geometry and lands a framing the last
     /// record raised. Refused: replaying the input stage, which ran each gesture again on a level
     /// read.
     pub(crate) fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.open_pass(ui.record_frame_idx(), stage.out);
-        self.geometry.rebuild(ui, stage.ctx);
+        self.geometry.rebuild(ui, stage.ctx, self.recorded_at);
+        self.gestures.settle(stage.ctx);
         self.finish_geometry(ui, stage);
     }
 
@@ -197,8 +251,8 @@ impl GraphUi {
             self.gestures.reset();
             self.node_ui.reset();
             out.owe_relayout();
-            // A palette or rename asked of a pane that went away is not owed on its return; a
-            // framing is.
+            // A palette, a rename or a paste asked of a pane that went away is not owed on its
+            // return; a framing is.
             if !matches!(self.ask, Some(PaneAsk::Frame(_))) {
                 self.ask = None;
             }
@@ -231,7 +285,17 @@ impl GraphUi {
 
     /// Records one graph pane: its popups, the canvas and the band over it, scoped to `graph_ctx`.
     /// Requests land on the stage in the order raised.
+    ///
+    /// The first record of a definition owes a pass, as the wires it draws end where the last one
+    /// put their ports: this debt gets an edit measured, where the drain's
+    /// ([`Requests::owe_after`]) gets it recorded. So a wire is off its port for one frame at most,
+    /// after an edit a widget raised. Refused: finer facts of an edit, a list each step has to keep
+    /// right.
     pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        let drawn = stage.ctx.open().definition_revision();
+        if self.recorded_at.replace(drawn) != Some(drawn) {
+            stage.out.owe_relayout();
+        }
         self.record_popups(ui, stage);
         // The band records after the canvas, so its pills hit-test above it.
         Panel::zstack()
@@ -256,7 +320,7 @@ impl GraphUi {
         let graph_ctx = stage.ctx;
         let geometry = &self.geometry;
         self.ties.rebuild(graph_ctx.view(), |wire| {
-            Span::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))
+            WireSpan::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))
         });
         let theme = graph_ctx.theme();
         let viewport = graph_ctx.camera();
@@ -264,6 +328,10 @@ impl GraphUi {
         // the committed set. The preview stays out of the document, so no edit is recorded.
         let gestures = &mut self.gestures;
         let held = gestures.held_item();
+        let pointer = match self.others {
+            PointerClaim::Held => PointerClaim::Held,
+            PointerClaim::Free => Gestures::pointer_claim([&*gestures]),
+        };
         let selected = gestures.selection_ui.preview().map_or_else(
             || Selection::Committed(graph_ctx.selected()),
             Selection::swept,
@@ -308,6 +376,7 @@ impl GraphUi {
                             cull,
                             detail: DetailLevel::at(viewport.zoom, theme.font.body),
                             held,
+                            pointer,
                         };
                         gestures.selection_ui.record(ui, draw_ctx);
                         {
@@ -475,7 +544,6 @@ mod tests {
     /// and a click past an open menu closes it.
     #[test]
     fn the_stage_acts_on_a_click_by_where_it_lands() {
-        use glam::Vec2;
         use palantir::PointerButton;
         use scenarium::NodeId;
 
@@ -588,14 +656,14 @@ mod tests {
     fn a_settle_lands_a_framing_once() {
         use crate::core::document::internals::DocumentFixture;
         use crate::core::edit::document_request::DocumentRequest;
-        use crate::gui::frame::framing::Framing;
         use crate::gui::frame::pane_ask::PaneAsk;
+        use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         h.document_mut().main_view.viewport.zoom = 2.0;
         h.prime(2);
-        h.graph_ui.ask(PaneAsk::Frame(Framing::Actual));
+        h.graph_ui.ask(PaneAsk::Frame(ViewFraming::Actual));
 
         let settle = |h: &mut CanvasHarness| {
             let mut out = Requests::default();
@@ -631,8 +699,8 @@ mod tests {
         use palantir::EditableLabel;
 
         use crate::core::document::internals::DocumentFixture;
-        use crate::gui::frame::framing::Framing;
         use crate::gui::frame::pane_ask::PaneAsk;
+        use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
@@ -660,10 +728,11 @@ mod tests {
         let away = h.ui.ui_mut().record_frame_idx();
         for (ask, kept) in [
             (PaneAsk::AddNode, None),
+            (PaneAsk::Paste, None),
             (PaneAsk::Rename(node), None),
             (
-                PaneAsk::Frame(Framing::Fit),
-                Some(PaneAsk::Frame(Framing::Fit)),
+                PaneAsk::Frame(ViewFraming::Fit),
+                Some(PaneAsk::Frame(ViewFraming::Fit)),
             ),
         ] {
             h.graph_ui.ask(ask);
@@ -671,6 +740,76 @@ mod tests {
             h.graph_ui.open_pass(away, &mut Requests::default());
             assert_eq!(h.graph_ui.ask, kept, "{ask:?}");
         }
+    }
+
+    /// Rename of a node out of view brings its title to the pane's center, at the zoom it has, and
+    /// opens its field in the same frame; of a node in view it leaves the camera.
+    #[test]
+    fn a_rename_brings_its_node_into_view() {
+        use crate::core::document::internals::DocumentFixture;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
+
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        let node = h.node(0);
+        h.prime(2);
+        let rect = h.node_world_rect(node).unwrap();
+        let pane = canvas::size(h.ui.ui_mut(), GraphId::Main).unwrap();
+        let title = rect.min + Vec2::new(rect.size.w * 0.5, 0.0);
+        for (from, to) in [
+            (Vec2::ZERO, Vec2::ZERO),
+            (Vec2::new(-6000.0, 0.0), pane * 0.5 - title),
+        ] {
+            h.document_mut().main_view.viewport.pan = from;
+            h.prime(2);
+            h.graph_ui.ask(PaneAsk::Rename(node));
+            h.frame_applied();
+            assert_eq!(
+                h.document().main_view.viewport,
+                Viewport { pan: to, zoom: 1.0 }
+            );
+            assert!(EditableLabel::is_editing(
+                h.ui.ui_mut(),
+                wid::rename(GraphId::Main, node)
+            ));
+            assert!(h.ui.rect(wid::body(GraphId::Main, node)).is_some());
+            h.ui.key(palantir::Key::Enter);
+            h.frame_applied();
+        }
+    }
+
+    /// A paste lands under the pointer, or at the pane's center with the pointer outside it, read
+    /// through the camera: a place `p` of the pane is `(p - pan) / zoom` of the canvas.
+    #[test]
+    fn a_paste_lands_where_the_pane_is_aimed() {
+        use crate::core::clip::Clip;
+        use crate::core::document::internals::DocumentFixture;
+        use crate::core::document::item_id::ItemId;
+        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
+
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        let selection = [ItemId::Node(h.node(0))].into();
+        let clip = Clip::copy(h.document(), GraphId::Main, &h.ctx.library, &selection).unwrap();
+        h.ui.ui_mut().clipboard().set_text(&clip.to_text());
+        h.document_mut().main_view.viewport = Viewport {
+            pan: Vec2::new(10.0, 20.0),
+            zoom: 2.0,
+        };
+        h.prime(2);
+        let pasted = |h: &mut CanvasHarness| -> Vec<Vec2> {
+            h.graph_ui.ask(PaneAsk::Paste);
+            let raised = h.frame();
+            assert_eq!(h.graph_ui.ask, None, "answered once");
+            let added = raised.iter().filter_map(|intent| match intent {
+                GraphIntent::AddNode { pos, .. } => Some(*pos),
+                _ => None,
+            });
+            added.collect()
+        };
+        let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+        let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
+        assert_eq!(pasted(&mut h), [(middle - Vec2::new(10.0, 20.0)) / 2.0]);
+        h.ui.hover(pane.min + Vec2::new(110.0, 220.0));
+        assert_eq!(pasted(&mut h), [Vec2::new(50.0, 100.0)]);
     }
 
     /// The input stage runs only while the pane shows the graph, so the frame stamp tells the

@@ -48,9 +48,13 @@ impl Choice for Framing {}
 
 /// The enum type of a derived enum's name, variant names and labels, both lists in one order.
 pub(crate) fn enum_type(name: &str, variants: &[&str], labels: &[&str]) -> EnumType {
-    let variants = variants.iter().zip(labels);
-    EnumType::new(
-        name,
-        variants.map(|(&name, &label)| EnumVariant::from((name, label))),
-    )
+    EnumType::new(name, self::variants(variants, labels))
+}
+
+/// Each variant name under its label, both lists in one order.
+pub(crate) fn variants(names: &[&str], labels: &[&str]) -> impl Iterator<Item = EnumVariant> {
+    names
+        .iter()
+        .zip(labels)
+        .map(|(&name, &label)| EnumVariant::from((name, label)))
 }

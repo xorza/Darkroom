@@ -7,6 +7,7 @@ use scenarium::{PortId, TriggerPort, internals::test_graph::NodeSpec};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
+use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::port_ref::PortKind;
@@ -480,6 +481,168 @@ fn an_instance_with_an_output_is_cacheable() {
     assert!(!graph_ctx.node(empty).unwrap().cacheable());
 }
 
+/// A ghost instance in a pane shown through a path of the most ids one holds has no path of its
+/// own, and shows no run.
+#[test]
+fn a_ghost_instance_below_the_deepest_path_shows_no_run() {
+    use scenarium::CompoundId;
+
+    use crate::gui::state::run_state::ExecStatus;
+
+    let mut fixture = DocumentFixture::default();
+    let ghost = fixture.add_ghost_node(Node::instance(CompoundId::unique()));
+    let fixture = GraphCtxFixture::over(fixture);
+    let ids: [NodeId; InstancePath::MAX_LEN] = std::array::from_fn(|_| NodeId::unique());
+    let deepest = InstancePath::new(&ids);
+    let node = fixture
+        .graph_ctx()
+        .through_instance(Some(&deepest))
+        .node(ghost)
+        .unwrap();
+    assert!(node.ghost());
+    assert_eq!(node.exec_status(), &ExecStatus::None);
+}
+
+/// A result shows on a node of the func that ran alone. A node of `a`, whose inputs 1 and 2 went
+/// unfed, put out for one of `b`, whose one input is 1 too, reads as not run, and still does once
+/// `b`'s program is installed with no run of it; an undo brings the result back.
+#[test]
+fn a_result_shows_on_a_node_of_the_func_that_ran_alone() {
+    use scenarium::{
+        GraphId, InputDecl, LogEntry, LogLevel, NodeExecStatus, NodeStatus, RunSummary,
+    };
+
+    use crate::gui::state::run_state::ExecStatus;
+
+    let [one, two] = [1, 2].map(PortId::new);
+    let a = internals::stub_func(FuncId::unique(), "a")
+        .input(1, InputDecl::required("x", DataType::Int))
+        .input(2, InputDecl::required("y", DataType::Int))
+        .build();
+    let b = internals::stub_func(FuncId::unique(), "b")
+        .input(1, InputDecl::required("x", DataType::Int))
+        .build();
+    let mut document = DocumentFixture::default();
+    let node_id = document.add(&a);
+    document.library.add(b.clone());
+    let mut fixture = GraphCtxFixture::over(document);
+    let program_id = ProgramId::from(node_id);
+    fixture.complete(RunSummary {
+        nodes: vec![NodeStatus {
+            program_id,
+            status: Some(NodeExecStatus::MissingInputs {
+                ports: vec![one, two],
+            }),
+            ram_bytes: 7,
+        }],
+        logs: vec![LogEntry {
+            program_id,
+            level: LogLevel::Warn,
+            message: "unfed".to_owned(),
+        }],
+        ..RunSummary::default()
+    });
+    let assert_shows = |fixture: &GraphCtxFixture, ran: bool| {
+        let ctx = fixture.graph_ctx();
+        let node = ctx.node(node_id).unwrap();
+        let missing: Vec<bool> = node.inputs().map(InputCtx::missing).collect();
+        if ran {
+            assert_eq!(
+                node.exec_status(),
+                &ExecStatus::MissingInputs(vec![one, two])
+            );
+            assert_eq!(missing, [true, true]);
+        } else {
+            assert_eq!(node.exec_status(), &ExecStatus::None);
+            assert_eq!(missing, [false]);
+        }
+        assert_eq!(node.logs().len(), usize::from(ran));
+        assert_eq!(node.ram_bytes(), if ran { 7 } else { 0 });
+    };
+    assert_shows(&fixture, true);
+    fixture.replace(GraphId::Main, node_id, Node::from(&b));
+    assert_shows(&fixture, false);
+    let _ = fixture.open.undo();
+    assert_shows(&fixture, true);
+    let _ = fixture.open.redo();
+    fixture
+        .run_state
+        .install(fixture.open.document(), &fixture.library, [program_id]);
+    assert_shows(&fixture, false);
+}
+
+/// An instance shows what the nodes inside it came to while the one its status came from still
+/// runs its func: an instance of another compound under its id shows nothing, an undo brings the
+/// result back, a Make Unique keeps it, as the copy holds the same nodes, and another func inside
+/// drops it.
+#[test]
+fn an_instance_shows_the_result_of_the_nodes_it_still_holds() {
+    use std::io;
+
+    use scenarium::{
+        Compound, CompoundId, GraphId, Interface, InvokeError, NodeExecStatus, NodeStatus,
+        RunError, RunSummary,
+    };
+
+    use crate::core::document::internals::insert_compound;
+    use crate::core::edit::document_queue::DocumentQueue;
+    use crate::core::edit::make_unique::MakeUnique;
+    use crate::gui::state::run_state::ExecStatus;
+
+    let mut document = DocumentFixture::default();
+    let [x, y] = [1, 2].map(CompoundId::from_u128);
+    let mut compound = Compound::new("x", Interface::default());
+    let inside = compound.graph.add(document.plain_node());
+    insert_compound(&mut document.document, x, compound);
+    insert_compound(
+        &mut document.document,
+        y,
+        Compound::new("y", Interface::default()),
+    );
+    let instance = document.add_instance(x);
+    let other = internals::stub_func(FuncId::unique(), "other").build();
+    document.library.add(other.clone());
+    let mut fixture = GraphCtxFixture::over(document);
+    fixture.complete(RunSummary {
+        nodes: vec![NodeStatus {
+            program_id: ProgramId::new(&[instance, inside]),
+            status: Some(NodeExecStatus::Errored {
+                error: RunError::Invoke(InvokeError::external(io::Error::other("boom"))),
+            }),
+            ram_bytes: 0,
+        }],
+        ..RunSummary::default()
+    });
+    let assert_shows = |fixture: &GraphCtxFixture, failed: bool| {
+        let ctx = fixture.graph_ctx();
+        let node = ctx.node(instance).unwrap();
+        if failed {
+            assert_eq!(
+                node.exec_status(),
+                &ExecStatus::Errored(Some("boom".to_owned()))
+            );
+            assert_eq!(node.failed_inside(), Some("plain"));
+        } else {
+            assert_eq!(node.exec_status(), &ExecStatus::None);
+            assert_eq!(node.failed_inside(), None);
+        }
+    };
+    assert_shows(&fixture, true);
+    fixture.replace(GraphId::Main, instance, Node::instance(y));
+    assert_shows(&fixture, false);
+    let _ = fixture.open.undo();
+    assert_shows(&fixture, true);
+
+    let MakeUnique { copy, plan } =
+        MakeUnique::plan(fixture.open.document(), GraphId::Main, &[instance]).unwrap();
+    let mut queue = DocumentQueue::default();
+    queue.push_plan(GraphId::Main, plan);
+    let _ = fixture.open.drain_requests(&mut queue, &fixture.library);
+    assert_shows(&fixture, true);
+    fixture.replace(GraphId::Compound(copy), inside, Node::from(&other));
+    assert_shows(&fixture, false);
+}
+
 /// A pane reads each run result through the instance it shows: a node of a compound reads its
 /// program node under the side's `through`, and none when it shows none, when it can seed no run
 /// either; an instance in the main graph reads what its inside came to and seeds no run, as it
@@ -510,7 +673,7 @@ fn run_results_read_through_the_instance_a_pane_shows() {
         status: Some(status),
         ram_bytes: 0,
     };
-    fixture.run_state.complete(RunSummary {
+    fixture.complete(RunSummary {
         nodes: vec![
             row(i1, NodeExecStatus::Executed { elapsed_secs: 1.0 }),
             row(

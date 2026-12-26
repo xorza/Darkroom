@@ -145,9 +145,9 @@ mod tests {
         for count in 1..=12usize {
             let network = SortNetwork::of_count(count);
             for bits in 0..1u32 << count {
-                let mut column: Vec<bool> = (0..count).map(|idx| (bits >> idx) & 1 == 1).collect();
-                exchange(&network, &mut column);
-                assert!(column.is_sorted(), "{count}: {bits:b}");
+                let mut col: Vec<bool> = (0..count).map(|idx| (bits >> idx) & 1 == 1).collect();
+                exchange(&network, &mut col);
+                assert!(col.is_sorted(), "{count}: {bits:b}");
             }
         }
         for (count, comparators) in [(2, 1), (4, 5), (8, 19), (16, 63), (32, 191)] {
@@ -166,8 +166,8 @@ mod tests {
             let whole = SortNetwork::of_count(count);
             let median = MedianNetwork::of_count(count);
             for bits in 0..1u32 << count {
-                let column: Vec<bool> = (0..count).map(|idx| (bits >> idx) & 1 == 1).collect();
-                let (mut sorted, mut middle) = (column.clone(), column);
+                let col: Vec<bool> = (0..count).map(|idx| (bits >> idx) & 1 == 1).collect();
+                let (mut sorted, mut middle) = (col.clone(), col);
                 exchange(&whole, &mut sorted);
                 exchange(&median.network, &mut middle);
                 for rank in MedianNetwork::ranks(count) {
@@ -186,7 +186,7 @@ mod tests {
         for slots in 1..=9usize {
             let network = MedianNetwork::of_count(slots);
             for present in 1..=slots {
-                let mut column: Vec<f32> = (0..slots)
+                let mut col: Vec<f32> = (0..slots)
                     .map(|idx| {
                         if idx < present {
                             (idx + 1) as f32
@@ -197,8 +197,8 @@ mod tests {
                         }
                     })
                     .collect();
-                exchange(&network.network, &mut column);
-                let middle = MedianNetwork::ranks(slots).map(|rank| column[rank]);
+                exchange(&network.network, &mut col);
+                let middle = MedianNetwork::ranks(slots).map(|rank| col[rank]);
                 assert_eq!(
                     network.median(present, middle),
                     (present + 1) as f32 / 2.0,
@@ -208,10 +208,10 @@ mod tests {
         }
     }
 
-    fn exchange<T: PartialOrd>(network: &SortNetwork, column: &mut [T]) {
+    fn exchange<T: PartialOrd>(network: &SortNetwork, col: &mut [T]) {
         for &(low, high) in network.comparators() {
-            if column[low as usize] > column[high as usize] {
-                column.swap(low as usize, high as usize);
+            if col[low as usize] > col[high as usize] {
+                col.swap(low as usize, high as usize);
             }
         }
     }

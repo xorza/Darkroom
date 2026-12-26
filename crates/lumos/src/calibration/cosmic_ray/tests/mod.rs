@@ -28,7 +28,7 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::masked_plane::MaskedPlane;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane};
-use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SkyNoise};
+use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SyntheticSkyNoise};
 use crate::math::statistics;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
@@ -44,7 +44,7 @@ fn reject(image: &mut CfaImage, config: &CosmicRayConfig) -> Result<usize, Cosmi
 fn synthetic_field() -> SkyField {
     let sky = Sky {
         level: 0.05,
-        noise: Some(SkyNoise {
+        noise: Some(SyntheticSkyNoise {
             sigma: 0.003,
             seed: 7,
         }),
@@ -149,39 +149,40 @@ fn clean_field_few_false_positives() {
     assert_eq!(count, 0, "a clean field flags nothing");
 }
 
+/// A spike of A = 0.045 on noise of N = 0.003 has S = 2A / 2N = 15: a `detection_sigma` of 3 flags
+/// it, and at 60 not one pixel is flagged.
 #[test]
-fn sigclip_controls_sensitivity() {
-    // A modest spike (~15σ): a sensitive detection_sigma flags it, a strict one doesn't.
+fn detection_sigma_is_the_contrast_a_spike_is_flagged_at() {
     let SkyField {
         pixels: mut data, ..
     } = synthetic_field();
-    let size = data.size();
-    data[size.idx_of(USizeVec2::new(40, 40))] = 0.05 + 0.045;
-    let sensitive = reject(
-        &mut cfa_from_plane(data.clone(), CfaType::Mono),
-        &CosmicRayConfig {
-            detection_sigma: 3.0,
+    let spike = USizeVec2::new(40, 40);
+    let idx = data.size().idx_of(spike);
+    data[idx] = 0.05 + 0.045;
+    let rejected = |detection_sigma| {
+        let mut image = cfa_from_plane(data.clone(), CfaType::Mono);
+        let config = CosmicRayConfig {
+            detection_sigma,
             ..Default::default()
-        },
-    )
-    .unwrap();
-    let strict = reject(
-        &mut cfa_from_plane(data, CfaType::Mono),
-        &CosmicRayConfig {
-            detection_sigma: 60.0,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+        };
+        let count = reject(&mut image, &config).unwrap();
+        (image, count)
+    };
+    let (sensitive, _) = rejected(3.0);
+    let flags = sensitive.flags().unwrap();
+    assert!(flags.at_pos(spike).intersects(QualityFlags::COSMIC_RAY));
+    let (strict, count) = rejected(60.0);
+    assert_eq!(count, 0);
     assert!(
-        sensitive > strict,
-        "lower detection_sigma must flag more: sensitive={sensitive}, strict={strict}"
+        strict
+            .flags()
+            .is_none_or(|flags| !flags.contains(QualityFlags::COSMIC_RAY))
     );
 }
 
 #[test]
 fn measured_and_stated_gains_both_catch_a_bright_cr() {
-    // Both noise models must flag an obvious bright CR among the stars.
+    // Both noise models must flag an obvious bright CR among the stars, and nothing off it.
     let SkyField {
         pixels: mut data, ..
     } = synthetic_field();
@@ -206,11 +207,7 @@ fn measured_and_stated_gains_both_catch_a_bright_cr() {
             },
         )
         .unwrap();
-        assert!(count >= 1, "bright CR missed");
-        assert!(
-            img.data().pixels()[size.idx_of(cr)] < 0.2,
-            "bright CR not in-painted"
-        );
+        assert_only_grown(&img, &[cr], 1, count);
     }
 }
 
@@ -221,7 +218,7 @@ fn bayer_removes_cosmic_rays_preserves_star() {
     let size = USize2::new(48, 48);
     let sky = Sky {
         level: 0.05,
-        noise: Some(SkyNoise {
+        noise: Some(SyntheticSkyNoise {
             sigma: 0.003,
             seed: 11,
         }),
@@ -719,7 +716,7 @@ fn window_medians_match_the_sorted_window_to_the_bit() {
 fn a_clipped_star_and_its_bleed_are_kept_and_a_saturated_hit_is_not() {
     let sky = Sky {
         level: 0.05,
-        noise: Some(SkyNoise {
+        noise: Some(SyntheticSkyNoise {
             sigma: 0.003,
             seed: 11,
         }),

@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::ops::{AddAssign, Range};
 
-use common::{USize2, par};
+use common::{PerWorker, USize2, par};
 use rayon::prelude::*;
 
 use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
@@ -12,7 +12,7 @@ use crate::ops::preview::Preview;
 use crate::planar::planar_image::PlanarImage;
 
 /// Area-averages `input` to `params`' target size, fused with the conversion to `RGBA_U8`.
-pub(super) fn generate(params: &Preview, input: &InterleavedImage) -> InterleavedImage {
+pub(super) fn generate(params: Preview, input: &InterleavedImage) -> InterleavedImage {
     let target = target(params);
     let format = input.desc().color_format();
     match (format.sample_type, format.channel_count) {
@@ -30,7 +30,7 @@ pub(super) fn generate(params: &Preview, input: &InterleavedImage) -> Interleave
 
 /// [`generate`] of `f32` planes, each footprint's mean of each plane as the `f32` interleaved
 /// path takes it.
-pub(super) fn generate_planar(params: &Preview, input: &PlanarImage) -> InterleavedImage {
+pub(super) fn generate_planar(params: Preview, input: &PlanarImage) -> InterleavedImage {
     let target = target(params);
     let size = input.desc().size();
     match input.channel_count() {
@@ -43,7 +43,28 @@ pub(super) fn generate_planar(params: &Preview, input: &PlanarImage) -> Interlea
     }
 }
 
-fn target(params: &Preview) -> USize2 {
+/// [`generate_planar`] of the planes through `map`, which writes a source row of a channel into the
+/// row beside it.
+pub(super) fn generate_mapped(
+    params: Preview,
+    input: &PlanarImage,
+    map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+) -> InterleavedImage {
+    let target = target(params);
+    let size = input.desc().size();
+    match input.planes() {
+        [mono] => mapped([mono.pixels()], size, target, map),
+        [red, green, blue] => mapped(
+            [red.pixels(), green.pixels(), blue.pixels()],
+            size,
+            target,
+            map,
+        ),
+        planes => unreachable!("planes are mono or RGB, not {}", planes.len()),
+    }
+}
+
+fn target(params: Preview) -> USize2 {
     USize2::new(params.size.width.max(1), params.size.height.max(1))
 }
 
@@ -236,6 +257,54 @@ fn planar<const N: usize>(planes: [&[f32]; N], size: USize2, target: USize2) -> 
         let count = (rows.len() * cols.len()) as f64;
         rgba(sum.map(|sum| f32::to_u8(sum, count)))
     })
+}
+
+/// One worker's share of [`mapped`]: a source row mapped, and the sums of an output row.
+#[derive(Debug)]
+struct MappedRow<const N: usize> {
+    samples: Vec<f32>,
+    sums: Vec<[f64; N]>,
+}
+
+/// [`planar`] over mapped rows. Each footprint adds its samples in the order [`planar`] does, row
+/// by row and then by column, so a map that changes nothing gives the same bytes.
+fn mapped<const N: usize>(
+    planes: [&[f32]; N],
+    size: USize2,
+    target: USize2,
+    map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+) -> InterleavedImage {
+    let mut out = InterleavedImage::new_zeroed(InterleavedDesc::new(target, ColorFormat::RGBA_U8));
+    let cols: Vec<Range<usize>> = (0..target.width)
+        .map(|ox| footprint(ox, size.width, target.width))
+        .collect();
+    let scratch = PerWorker::new(|| MappedRow {
+        samples: vec![0.0; size.width],
+        sums: vec![[0.0; N]; target.width],
+    });
+    par::chunks_mut(out.bytes_mut(), target.width * 4)
+        .enumerate()
+        .for_each(|(oy, out_row)| {
+            let MappedRow { samples, sums } = &mut *scratch.get();
+            sums.fill([0.0; N]);
+            let rows = footprint(oy, size.height, target.height);
+            for sy in rows.clone() {
+                for (channel, plane) in planes.iter().enumerate() {
+                    map(channel, &plane[sy * size.width..][..size.width], samples);
+                    for (sum, cols) in sums.iter_mut().zip(&cols) {
+                        for &value in &samples[cols.clone()] {
+                            sum[channel] += f64::from(value);
+                        }
+                    }
+                }
+            }
+            let pixels = out_row.as_chunks_mut::<4>().0.iter_mut();
+            for ((out, sum), cols) in pixels.zip(sums).zip(&cols) {
+                let count = (rows.len() * cols.len()) as f64;
+                *out = rgba(sum.map(|sum| f32::to_u8(sum, count)));
+            }
+        });
+    out
 }
 
 #[cfg(test)]

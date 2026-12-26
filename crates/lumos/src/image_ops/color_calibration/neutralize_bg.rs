@@ -1,4 +1,4 @@
-//! [`NeutralizeBg`]: each channel's sky shifted to one level, so the sky is neutral grey.
+//! [`NeutralizeBg`]: each channel's sky shifted to one level, so the sky is neutral.
 
 use crate::bg_mesh::mesh_workspace::{
     DEFAULT_SIGMA_CLIP_MAX_ITERATIONS, MedianFilter, MeshParams, MeshWorkspace,
@@ -16,7 +16,7 @@ const TILE_SIZE: usize = 128;
 /// One tile in this many is taken for sky.
 const DARKEST_SHARE: usize = 4;
 
-/// Neutralize the per-channel sky background so it is neutral gray (R=G=B).
+/// Neutralize the per-channel sky background so it is neutral (R=G=B).
 ///
 /// Reads each channel's sky off the image's darkest tiles, then additively shifts every channel to
 /// the darkest channel's level: `IN_x = I_x − BI_x + min(BI_R, BI_G, BI_B)`.

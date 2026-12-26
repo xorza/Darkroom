@@ -8,6 +8,7 @@ use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::graph_ctx::node_shape::NodeShape;
 use crate::gui::node_key::NodeKey;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
@@ -52,21 +53,38 @@ pub(crate) struct CanvasGeometry {
     pub(crate) ghost_triggers: PortLayer<TriggerPort>,
     /// Last measured body size per node, from the pre-transform, unclipped `layout_rect`, kept
     /// across frames like `PortLayer::offsets`: a culled node records no response, yet view-fitting
-    /// and the rubber band must see off-screen nodes. A stale entry is off only across a content
-    /// edit applied while hidden, and self-heals on next record. Read through
+    /// and the rubber band must see off-screen nodes. An entry whose node an edit reshaped while it
+    /// was culled goes, so the node is measured again as a new one is. Refused: recording every
+    /// culled node after an edit, a frame that draws the whole graph. Read through
     /// [`Self::node_world_rect`].
     ///
     /// Only the size is cached, never the position: `NodeCtx::pos` is mirrored pre-record and a
     /// cached corner would be a frame behind.
-    node_sizes: HashMap<NodeId, Size>,
+    measured: HashMap<NodeId, Measured>,
     /// Post-transform, clipped body rect per node, refilled every frame like `PortLayer::live`, for
     /// tests against a raw pointer position. Read through [`Self::node_screen_rect`] and
     /// [`Self::over_any_node`].
     ///
-    /// Not a substitute for `node_sizes`: it is scaled by zoom, cut at the canvas edge, and absent
+    /// Not a substitute for `measured`: it is scaled by zoom, cut at the canvas edge, and absent
     /// exactly for the culled nodes that most need a size.
     node_screen: HashMap<NodeId, Rect>,
     has_unmeasured: bool,
+}
+
+/// A node's body as it was last laid out.
+#[derive(Clone, Copy, Debug)]
+struct Measured {
+    size: Size,
+    /// What it was laid out from; `None` where an edit landed before it was read, so the size is
+    /// good for paint and matches no shape.
+    of: Option<MeasuredOf>,
+}
+
+/// The definitions a node was last measured under, and its shape there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MeasuredOf {
+    definitions: u64,
+    shape: NodeShape,
 }
 
 impl CanvasGeometry {
@@ -79,7 +97,7 @@ impl CanvasGeometry {
     /// today. `None` until the node's first record. By id and place, not a resolved node: the cull
     /// asks for every node and drops most.
     pub(crate) fn node_world_rect(&self, node_id: NodeId, pos: Vec2) -> Option<Rect> {
-        let size = *self.node_sizes.get(&node_id)?;
+        let size = self.measured.get(&node_id)?.size;
         Some(Rect { min: pos, size })
     }
 
@@ -98,7 +116,7 @@ impl CanvasGeometry {
 
     /// Drops every cross-frame entry whose node `keep` rejects.
     ///
-    /// `offsets` and `node_sizes` deliberately outlive the scene, as a graph whose tab is merely
+    /// `offsets` and `measured` deliberately outlive the scene, as a graph whose tab is merely
     /// closed must still resolve its port centers the frame it comes back; deletion is the reason
     /// to evict, since a `NodeId` is never reused. Run beside the preview store's reconcile when
     /// the node set changed.
@@ -109,12 +127,13 @@ impl CanvasGeometry {
         self.ghost_ports.retain_nodes(&keep);
         self.ghost_events.retain_nodes(&keep);
         self.ghost_triggers.retain_nodes(&keep);
-        self.node_sizes.retain(|id, _| keep(*id));
+        self.measured.retain(|id, _| keep(*id));
     }
 
-    /// One walk over every node and port; the body poll is at once the node's cached size and its
-    /// screen rect. Clears and refills the per-frame snapshots whole.
-    pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>) {
+    /// One walk over every node, and over the ports of each that recorded; the body poll is at once
+    /// the node's cached size and its screen rect. Clears and refills the per-frame snapshots
+    /// whole. `laid_out` is the definition revision the rects in `ui` were recorded from.
+    pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, laid_out: Option<u64>) {
         self.ports.begin_frame();
         self.events.begin_frame();
         self.triggers.begin_frame();
@@ -123,20 +142,33 @@ impl CanvasGeometry {
         self.ghost_triggers.begin_frame();
         self.node_screen.clear();
         self.has_unmeasured = false;
-        for n in graph_ctx.nodes() {
-            let body = ui.response_for(wid::body(graph_ctx.graph(), n.node_id));
-            if let Some(r) = body.layout_rect {
-                self.node_sizes.insert(n.node_id, r.size);
-            }
+        let cur = graph_ctx.open().definition_revision();
+        for (&node_id, placement) in &graph_ctx.view().node_placements {
+            let resolve = || NodeCtx::resolve(graph_ctx, node_id, placement.pos);
+            let body = ui.response_for(wid::body(graph_ctx.graph(), node_id));
             if let Some(r) = body.rect {
-                self.node_screen.insert(n.node_id, r);
+                self.node_screen.insert(node_id, r);
             }
-            self.has_unmeasured |= !self.node_sizes.contains_key(&n.node_id);
             // A node that didn't record has no glyph that did either: nothing to measure, and
-            // nothing of it interacts. A culled node costs one lookup, not one per glyph.
-            let Some(node_min) = body.layout_rect.map(|r| r.min) else {
+            // nothing of it interacts. A culled node costs two lookups, not one per glyph, and is
+            // resolved once per edit of a definition.
+            let Some(rect) = body.layout_rect else {
+                self.keep_unchanged(node_id, cur, resolve);
                 continue;
             };
+            let n = resolve();
+            let node_min = rect.min;
+            let before = self.measured.get(&node_id).and_then(|held| held.of);
+            let of = before
+                .filter(|of| laid_out == Some(of.definitions))
+                .or_else(|| {
+                    (laid_out == Some(cur)).then(|| MeasuredOf {
+                        definitions: cur,
+                        shape: NodeShape::of(n),
+                    })
+                });
+            let size = rect.size;
+            self.measured.insert(node_id, Measured { size, of });
             for kind in [PortKind::Input, PortKind::Output] {
                 for port in n.ports(kind) {
                     let r = ui.response_for(wid::port_circle(graph_ctx.graph(), port));
@@ -163,6 +195,32 @@ impl CanvasGeometry {
                 let r = ui.response_for(wid::ghost_event(graph_ctx.graph(), ghost.event));
                 self.ghost_events.record(ghost.event, r, node_min);
             }
+        }
+    }
+
+    /// Hold the size of `node_id`, which did not record, to the definitions `cur`: it goes where
+    /// the node `resolve` gives has another shape than the one measured.
+    fn keep_unchanged<'a>(
+        &mut self,
+        node_id: NodeId,
+        cur: u64,
+        resolve: impl FnOnce() -> NodeCtx<'a>,
+    ) {
+        let kept = self.measured.get_mut(&node_id).is_some_and(|held| {
+            let Some(of) = &mut held.of else {
+                return false;
+            };
+            if of.definitions != cur {
+                if of.shape != NodeShape::of(resolve()) {
+                    return false;
+                }
+                of.definitions = cur;
+            }
+            true
+        });
+        if !kept {
+            self.measured.remove(&node_id);
+            self.has_unmeasured = true;
         }
     }
 
@@ -251,11 +309,11 @@ pub(crate) mod test_internals {
 
     impl CanvasGeometry {
         pub(crate) fn seed_node_size(&mut self, id: NodeId, size: Size) {
-            self.node_sizes.insert(id, size);
+            self.measured.insert(id, Measured { size, of: None });
         }
 
         pub(crate) fn caches_node(&self, id: NodeId) -> bool {
-            self.node_sizes.contains_key(&id)
+            self.measured.contains_key(&id)
         }
     }
 }

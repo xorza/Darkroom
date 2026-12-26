@@ -4,7 +4,7 @@
 //! # Decisions
 //!
 //! - **A port is declared as what it feeds when it is made, then held as that declaration**
-//!   ([`exposed_input`]): the first wire gives the type, the name, the default, the picker and the
+//!   ([`exposed_input`]): the first wire gives the type, the name, the default, the span and the
 //!   need; a collapse reads them off each crossing wire; the inspector changes one on request. As Blender's hollow socket. Refused: a type derived
 //!   from the inner wiring on every edit, where removing the last inner wire breaks wires on
 //!   instances in other graphs; a type picked by hand first, as Unreal's Function Input ([material
@@ -51,7 +51,9 @@ pub(crate) enum PortEdit {
         port: PortId,
         name: String,
     },
-    /// Retype a port: a default its new type does not take goes with the old type.
+    /// Retype a port. An input's default goes over as a run reads it under the new type
+    /// ([`ConstValue::to_kind`]), `Int(3)` as `Float(3.0)`; a default its new type cannot take goes
+    /// with the old type. Refused: clearing it, by which each instance on the default changes.
     Retype {
         side: InterfaceSide,
         port: PortId,
@@ -127,6 +129,8 @@ impl PortEdit {
                     if let Some(input) = ports.inputs.iter_mut().find(|input| input.id == port) {
                         input.data_type = data_type;
                         input.domain = ValueDomain::Any;
+                        let held = input.default_value.take();
+                        input.default_value = held.and_then(|value| value.to_kind(data_type));
                         if !library.admits_default(input) {
                             input.default_value = None;
                         }
@@ -167,10 +171,8 @@ impl PortEdit {
             Self::AddInput { port, decl } => ports.inputs.push(Numbered::new(port, decl)),
             Self::AddOutput { port, decl } => ports.outputs.push(Numbered::new(port, decl)),
             Self::AddEvent { port } => {
-                let held = &events.events;
-                let name = free_name("event", held.len(), |name| {
-                    held.iter().any(|event| event.name == name)
-                });
+                let held = events.events.iter();
+                let name = free_name("event", held.map(|event| event.name.as_str()));
                 events
                     .events
                     .push(Numbered::new(port, EventDecl::new(name)));
@@ -210,9 +212,7 @@ pub(crate) fn exposed_input(data_type: DataType, consumers: &[&InputDecl]) -> In
     decl.required = consumers.iter().any(|consumer| consumer.required);
     decl.const_only = consumers.iter().any(|consumer| consumer.const_only);
     let path = matches!(data_type, DataType::Dir | DataType::File { .. });
-    // "Explicitly unset" is no default of a port another consumer requires.
-    let unset = decl.required && decl.default_value == Some(ConstValue::Null);
-    if path || unset {
+    if path {
         decl.default_value = None;
     }
     decl
@@ -333,8 +333,8 @@ mod tests {
         let to_float = retyped(DataType::Float);
         assert_eq!(
             (to_float.data_type, to_float.default_value),
-            (DataType::Float, None),
-            "a declared float takes a float default alone"
+            (DataType::Float, Some(ConstValue::Float(1.0))),
+            "a scalar goes over as a run reads it"
         );
         let to_string = retyped(DataType::String);
         assert_eq!(
@@ -415,10 +415,10 @@ mod tests {
             .clone()
             .default(ConstValue::FsPath("/data".to_owned()));
         assert_eq!(exposed_input(DataType::Dir, &[&here]), folder);
-        let unset = InputDecl::optional("seed", DataType::Int).default(ConstValue::Null);
+        let seed = InputDecl::optional("seed", DataType::Int);
         let needed = InputDecl::required("seed", DataType::Int);
-        assert_eq!(exposed_input(DataType::Int, &[&unset]), unset);
-        assert_eq!(exposed_input(DataType::Int, &[&unset, &needed]), needed);
+        assert_eq!(exposed_input(DataType::Int, &[&seed]), seed);
+        assert_eq!(exposed_input(DataType::Int, &[&seed, &needed]), needed);
     }
 
     /// A default is an enum's own variant: a retype keeps the one the new enum has too and clears

@@ -210,17 +210,17 @@ fn a_noisy_conformal_fit_is_at_the_least_chi_squared() {
 
     let fit = system.fit_conformal(Scale::Fitted).unwrap();
     let origin = fit.transform.apply(DVec2::ZERO);
-    let column = fit.transform.apply(DVec2::X) - origin;
+    let col = fit.transform.apply(DVec2::X) - origin;
     let least = chi2(&fit);
-    assert!((held(column.x, column.y) / least - 1.0).abs() < 1e-9);
+    assert!((held(col.x, col.y) / least - 1.0).abs() < 1e-9);
     for (da, db) in [(1e-4, 0.0), (-1e-4, 0.0), (0.0, 1e-4), (0.0, -1e-4)] {
-        assert!(held(column.x + da, column.y + db) > least, "({da}, {db})");
+        assert!(held(col.x + da, col.y + db) > least, "({da}, {db})");
     }
 
     let fit = system.fit_conformal(Scale::Unit).unwrap();
     let origin = fit.transform.apply(DVec2::ZERO);
-    let column = fit.transform.apply(DVec2::X) - origin;
-    let angle = column.y.libm_atan2(column.x);
+    let col = fit.transform.apply(DVec2::X) - origin;
+    let angle = col.y.libm_atan2(col.x);
     let least = chi2(&fit);
     for step in [1e-4, -1e-4] {
         let (sin, cos) = (angle + step).libm_sin_cos();

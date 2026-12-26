@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RansacConfig {
     /// Maximum hypotheses to evaluate. Default: 2000.
     pub max_iterations: usize,

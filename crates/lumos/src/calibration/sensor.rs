@@ -1,4 +1,4 @@
-//! [`Sensor`]: the pattern and extent a frame, a master or a defect map is of.
+//! [`Sensor`]: the pattern, row order and extent a frame, a master or a defect map is of.
 
 use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::defect_map::DefectMap;
@@ -6,14 +6,19 @@ use crate::calibration::error::CalibrationError;
 use crate::calibration::master_role::MasterRole;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
+use crate::image::metadata::image_provenance::RowOrder;
 use common::USize2;
 
-/// The sensor a component is of: its CFA pattern, where it states one, and extent.
+/// The sensor a component is of: its CFA pattern and the order its rows are stored in, where it
+/// states them, and extent.
 ///
 /// A defect map states no pattern, and neither does a bias or a dark whose files name none: it is
 /// subtracted by position alone, and a program that drops `BAYERPAT` from a color camera's darks
 /// leaves them looking mono, as they hold no color. A flat is divided by color, so its pattern
 /// counts whoever named it, and so does a light's.
+///
+/// Rows are never reordered, so a master stored from the other end than a light lies upside down
+/// against it. A source that states no order cannot be told either way, and is compared with none.
 ///
 /// Masters combine pixel for pixel by flat index, so every component that meets another must be of
 /// one sensor. Masters come from user-chosen files, so another sensor is bad input to refuse,
@@ -21,6 +26,7 @@ use common::USize2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sensor {
     cfa_type: Option<CfaType>,
+    row_order: Option<RowOrder>,
     size: USize2,
 }
 
@@ -29,6 +35,7 @@ impl Sensor {
     pub(crate) fn of(image: &CfaImage) -> Self {
         Self {
             cfa_type: Some(image.cfa_type()),
+            row_order: image.metadata.derived.row_order(),
             size: image.size(),
         }
     }
@@ -37,6 +44,7 @@ impl Sensor {
         let patternless = role != MasterRole::Flat && master.metadata.derived.pattern_inferred();
         Self {
             cfa_type: (!patternless).then(|| master.cfa_type()),
+            row_order: master.metadata.derived.row_order(),
             size: master.size(),
         }
     }
@@ -49,6 +57,7 @@ impl Sensor {
     pub(super) const fn of_defects(map: &DefectMap) -> Self {
         Self {
             cfa_type: None,
+            row_order: None,
             size: map.size(),
         }
     }
@@ -57,8 +66,8 @@ impl Sensor {
         self.size
     }
 
-    /// The sensor every one of `components` is of, its pattern the first one stated, or `None` when
-    /// there are none. Each is refused as [`Self::admit`] refuses it.
+    /// The sensor every one of `components` is of, its pattern and row order the first ones stated,
+    /// or `None` when there are none. Each is refused as [`Self::admit`] refuses it.
     pub(crate) fn shared(
         components: impl IntoIterator<Item = (CalibrationComponent, Self)>,
     ) -> Result<Option<Self>, CalibrationError> {
@@ -70,6 +79,7 @@ impl Sensor {
                     shared.admit([(component, sensor)])?;
                     Self {
                         cfa_type: shared.cfa_type.or(sensor.cfa_type),
+                        row_order: shared.row_order.or(sensor.row_order),
                         ..shared
                     }
                 }
@@ -78,13 +88,25 @@ impl Sensor {
         Ok(shared)
     }
 
-    /// Refuse the first of `components` that is not of this sensor: of another pattern, where it
-    /// states one, then of another extent.
+    /// Refuse the first of `components` that is not of this sensor: of another row order, then of
+    /// another pattern, where it states one, then of another extent.
     pub(crate) fn admit(
         self,
         components: impl IntoIterator<Item = (CalibrationComponent, Self)>,
     ) -> Result<(), CalibrationError> {
         for (component, sensor) in components {
+            if let (Some(expected), Some(master)) = (self.row_order, sensor.row_order)
+                && master != expected
+            {
+                let CalibrationComponent::Master(component) = component else {
+                    unreachable!("a defect map states no row order")
+                };
+                return Err(CalibrationError::RowOrderMismatch {
+                    component,
+                    expected,
+                    master,
+                });
+            }
             if let (Some(expected), Some(master)) = (self.cfa_type, sensor.cfa_type)
                 && master != expected
             {

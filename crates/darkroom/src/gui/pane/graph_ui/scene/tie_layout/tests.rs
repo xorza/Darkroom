@@ -7,7 +7,7 @@ use crate::core::document::graph_view::GraphView;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout, strand_dir};
+use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan, strand_dir};
 
 /// A data wire of its own, from a fresh node to another.
 fn wire() -> WireKey {
@@ -19,21 +19,21 @@ fn wire() -> WireKey {
 
 /// A view with one tie at `center`, turned by `angle`, through which each of `wires` runs, and
 /// the layout of it with each wire's ends at its span.
-fn tied(center: Vec2, angle: TieAngle, wires: &[(WireKey, Span)]) -> TieLayout {
+fn tied(center: Vec2, angle: TieAngle, wires: &[(WireKey, WireSpan)]) -> TieLayout {
     let tie = TieId::unique();
     let mut view = GraphView::default();
     view.ties.insert(tie, Tie { pos: center, angle });
     for &(wire, _) in wires {
         view.routes.insert(wire, Route::new([tie]));
     }
-    let spans: BTreeMap<WireKey, Span> = wires.iter().copied().collect();
+    let spans: BTreeMap<WireKey, WireSpan> = wires.iter().copied().collect();
     let mut layout = TieLayout::default();
     layout.rebuild(&view, |wire| spans.get(&wire).copied());
     layout
 }
 
-fn span(start: (f32, f32), end: (f32, f32)) -> Span {
-    Span {
+fn span(start: (f32, f32), end: (f32, f32)) -> WireSpan {
+    WireSpan {
         start: Vec2::from(start),
         end: Vec2::from(end),
     }

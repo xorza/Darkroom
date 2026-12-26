@@ -134,8 +134,8 @@ impl ExtractBg {
             BgMode::Subtract => Edit::Shifts,
             BgMode::Divide => Edit::Rescales,
         };
-        for (plane, bg) in image.planes_mut(edit).zip(&bgs) {
-            self.remove_from(plane, bg, fills.as_ref());
+        for (mut plane, bg) in image.planes_mut(edit).zip(&bgs) {
+            self.remove_from(&mut plane, bg, fills.as_ref());
         }
         Ok(())
     }
@@ -204,7 +204,7 @@ impl ExtractBg {
     }
 
     /// Take `bg` out of `plane`, whose `fills` keep their value.
-    fn remove_from(&self, plane: &mut Buffer2<f32>, bg: &FittedBg, fills: Option<&BitBuffer2>) {
+    fn remove_from(&self, plane: &mut [f32], bg: &FittedBg, fills: Option<&BitBuffer2>) {
         let FittedBg { surface, mean } = bg;
         let mean = *mean as f32;
         match self.mode {
@@ -422,12 +422,12 @@ impl Surface {
     /// `remove` each pixel's model from it, but from those `fills` names.
     fn remove(
         &self,
-        plane: &mut Buffer2<f32>,
+        plane: &mut [f32],
         fills: Option<&BitBuffer2>,
         remove: impl Fn(f32, f32) -> f32 + Sync,
     ) {
         let width = self.size.width;
-        par::chunks_mut(plane.pixels_mut(), width)
+        par::chunks_mut(plane, width)
             .enumerate()
             .for_each(|(y, row)| {
                 let coeffs = self.row_coeffs(y);

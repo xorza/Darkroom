@@ -7,7 +7,7 @@ use glam::Vec2;
 use crate::internals::init_tracing;
 use crate::internals::synthetic::bgs::{Gradient, NebulaConfig, Vignette};
 use crate::internals::synthetic::camera::PsfModel;
-use crate::internals::synthetic::scene::{BgField, Placement};
+use crate::internals::synthetic::scene::{BgField, StarPlacement};
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::tests::Scenario;
 use crate::star_detection::tests::pipeline_tests::PipelineCase;
@@ -17,7 +17,7 @@ fn crowded_cluster() {
     init_tracing();
     let frame = Scenario {
         star_count: 150,
-        placement: Placement::Cluster,
+        placement: StarPlacement::Cluster,
         ..Default::default()
     }
     .frame();
@@ -186,7 +186,7 @@ fn nebula_bg() {
             center: Vec2::splat(0.5),
             radius: 0.35,
             amplitude: 0.15,
-            softness: 2.0,
+            falloff: 2.0,
             aspect_ratio: 1.3,
             angle: 0.5,
         }),
@@ -207,7 +207,7 @@ fn edge_stars() {
     init_tracing();
     let frame = Scenario {
         star_count: 30,
-        placement: Placement::Uniform { margin: 5.0 },
+        placement: StarPlacement::Uniform { margin: 5.0 },
         ..Default::default()
     }
     .frame();
@@ -279,7 +279,7 @@ fn combined_challenges() {
     let frame = Scenario {
         star_count: 50,
         flux: (7.0, 200.0),
-        placement: Placement::Cluster,
+        placement: StarPlacement::Cluster,
         psf: Some(PsfModel::Gaussian {
             fwhm: 4.0,
             eccentricity: 0.4,

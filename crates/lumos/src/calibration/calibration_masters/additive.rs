@@ -14,7 +14,8 @@ pub(crate) enum Additive {
     #[default]
     None,
     Bias(CfaImage),
-    /// A dark that still holds the bias, subtracted as it is at its own exposure.
+    /// A dark that still holds the bias, subtracted as it is at its own exposure: the set has no
+    /// bias, or one of another sensor setting than the dark, which leaves the set.
     DarkWithBias(CfaImage),
     /// A dark that lost its bias, with no bias to take beside it.
     Thermal(CfaImage),

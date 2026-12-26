@@ -14,6 +14,14 @@ pub struct NodeRef<'a> {
     pub(super) node: &'a Node,
 }
 
+impl<'a> NodeRef<'a> {
+    /// The node for as long as its graph is borrowed; a borrow through [`Deref`] ends with this
+    /// handle.
+    pub const fn get(self) -> &'a Node {
+        self.node
+    }
+}
+
 impl Deref for NodeRef<'_> {
     type Target = Node;
 

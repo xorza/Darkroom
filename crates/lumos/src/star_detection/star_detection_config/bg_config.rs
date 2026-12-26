@@ -11,7 +11,7 @@ pub(crate) const MIN_TILE_SIZE: usize = 16;
 
 /// A background refined by masking the sources and estimating again: what a crowded field needs,
 /// whose sources lift the single pass's sky.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IterativeRefinement {
     /// Number of refinement iterations, at most 10. Usually 1-2 is sufficient.
     pub iterations: NonZeroUsize,
@@ -45,7 +45,7 @@ impl IterativeRefinement {
 }
 
 /// Configuration for tiled background estimation and optional refinement.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BgConfig {
     /// Width and height of each background-estimation tile in pixels.
     pub tile_size: usize,

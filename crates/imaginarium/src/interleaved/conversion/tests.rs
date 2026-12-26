@@ -5,7 +5,6 @@ use crate::interleaved::conversion::scalar::{self, Luma};
 use crate::interleaved::conversion::vector_conversion::VectorConversion;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::test_internals::create_test_image;
 use common::USize2;
 
 /// `(r·13933 + g·46871 + b·4732) / 65536`, rounded half to even: red 255 → 3 552 915 / 65536
@@ -81,10 +80,13 @@ fn channel_counts_expand_and_reduce() {
 /// Literals, not the code under test: `u8 → u16` is `v · 257`, so 64 → 16448, 128 → 32896,
 /// 200 → 51400; `u16 → u8` rounds `v / 257`, so 32896 → 128 and 32767 → 127.5 − ε → 127;
 /// `f32 → u8` rounds `x · 255`, so 0.5 → 127.5 → 128 (ties to even) and 0.2 → 51; the alpha
-/// a format gains is opaque.
+/// a format gains is opaque. An integer saturates, at zero for −1 and −∞ and at full scale for 1.5,
+/// 255 and ∞, and a float keeps its value into another float format.
 #[test]
 fn whole_images_convert_by_the_rule() {
-    let cases: [(ColorFormat, Vec<u8>, ColorFormat, Vec<u8>); 4] = [
+    let edges = [-1.0f32, -0.0, 1.5, 255.0, f32::INFINITY, f32::NEG_INFINITY];
+    let edge_bytes = bytemuck::cast_slice::<f32, u8>(&edges).to_vec();
+    let cases: [(ColorFormat, Vec<u8>, ColorFormat, Vec<u8>); 7] = [
         (
             ColorFormat::MONO_U8,
             vec![0, 64, 128, 200, 255],
@@ -117,16 +119,37 @@ fn whole_images_convert_by_the_rule() {
             }))
             .to_vec(),
         ),
+        (
+            ColorFormat::MONO_F32,
+            edge_bytes.clone(),
+            ColorFormat::MONO_U8,
+            vec![0, 0, 255, 255, 255, 0],
+        ),
+        (
+            ColorFormat::MONO_F32,
+            edge_bytes.clone(),
+            ColorFormat::MONO_U16,
+            bytemuck::cast_slice(&[0u16, 0, 65535, 65535, 65535, 0]).to_vec(),
+        ),
+        (
+            ColorFormat::MONO_F32,
+            edge_bytes,
+            ColorFormat::RGB_F32,
+            bytemuck::cast_slice(&edges.map(|value| [value; 3])).to_vec(),
+        ),
     ];
     for (from, bytes, to, expected) in cases {
+        let count = bytes.len() / from.byte_len();
+        // Six values as two rows, five as one.
+        let size = if count == 6 {
+            USize2::new(3, 2)
+        } else {
+            USize2::new(count, 1)
+        };
         let image =
-            InterleavedImage::new_with_data(InterleavedDesc::new(USize2::new(5, 1), from), bytes)
-                .unwrap();
+            InterleavedImage::new_with_data(InterleavedDesc::new(size, from), bytes).unwrap();
         let converted = image.convert_to(to);
-        assert_eq!(
-            converted.desc(),
-            InterleavedDesc::new(USize2::new(5, 1), to)
-        );
+        assert_eq!(converted.desc(), InterleavedDesc::new(size, to));
         assert_eq!(converted.bytes(), expected, "{from} -> {to}");
     }
 }
@@ -145,51 +168,6 @@ fn converting_to_the_same_format_copies() {
         assert_eq!(image.convert_to(format).bytes(), bytes, "{format}");
         assert_eq!(image.convert(format).bytes(), bytes, "{format}");
     }
-}
-
-/// One digest per source format captures all destination conversions. Explain any snapshot change.
-/// The pattern includes exact ties, out-of-range floats and infinities. Exclude NaNs because
-/// copying can change their payloads.
-#[test]
-fn conversion_snapshot() {
-    fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
-        for &byte in bytes {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
-        hash
-    }
-
-    let digests = ColorFormat::ALL.map(|from| {
-        let mut source = create_test_image(from, USize2::new(37, 5), 3);
-        if from.sample_type == SampleType::F32 {
-            let edges = [-1.0f32, -0.0, 1.5, 255.0, f32::INFINITY, f32::NEG_INFINITY];
-            let floats: &mut [f32] = bytemuck::cast_slice_mut(source.bytes_mut());
-            for (sample, edge) in floats.iter_mut().step_by(7).zip(edges.iter().cycle()) {
-                *sample = *edge;
-            }
-        }
-        ColorFormat::ALL
-            .into_iter()
-            .filter(|&to| to != from)
-            .fold(0xcbf2_9ce4_8422_2325, |hash, to| {
-                fnv1a(hash, source.convert_to(to).bytes())
-            })
-    });
-    assert_eq!(
-        digests,
-        [
-            0x9ea7_29de_559c_c2c0,
-            0xd7e2_d9e6_0205_c2d6,
-            0x31b8_5564_15cf_3954,
-            0x9663_c6e6_3a09_8633,
-            0xdf72_b5cb_a0c9_3f6e,
-            0xfd40_a1fc_4c65_efab,
-            0x3d90_45ee_858f_9220,
-            0x57f6_0eb1_563a_d39c,
-            0xd127_9c0a_f0fa_1ab8,
-        ],
-        "a conversion snapshot moved: state why, or find the regression"
-    );
 }
 
 /// Every `u8` and every `u16`; for `f32`, the values on both sides of every rounding tie of both

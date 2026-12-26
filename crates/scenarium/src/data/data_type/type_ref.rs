@@ -12,7 +12,7 @@ use crate::data::data_type::file_kind::FileKindId;
 pub enum TypeRef {
     Custom(CustomTypeId),
     Enum(EnumId),
-    /// A file kind, which names a file type in either mode.
+    /// A file kind, which names a file type in any mode.
     FileKind(FileKindId),
 }
 

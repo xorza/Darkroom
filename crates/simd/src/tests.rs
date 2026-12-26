@@ -58,7 +58,10 @@ const WORDS: [[u16; 16]; 2] = [
     ],
 ];
 
-/// f64 lanes that round across ties, below zero, at and past `high`, and NaN.
+/// f32 lanes that round across ties, below zero, about 255, past every full scale, and NaN.
+const ROUNDED_F32: [f32; 8] = [0.5, 1.5, -0.5, f32::NAN, 254.5, 255.4, 1e30, 65534.5];
+
+/// f64 lanes that round across ties, below zero, about both full scales and past them, and NaN.
 const ROUNDED: [[f64; 4]; 2] = [[0.5, 1.5, 2.5, -0.5], [f64::NAN, 254.5, 65535.4, 1e30]];
 
 /// `i32` lanes past the `u16` range both ways, at `i32`'s ends, and beside the luma weights.
@@ -79,6 +82,26 @@ const GATHER_BYTES: [u8; 19] = [
 const TABLE: [f32; 16] = [
     10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0,
 ];
+
+/// Starts of eight elements in a table of twelve: lane 4 reads its last eight, and lane 7 one past
+/// its end.
+const WINDOW_STARTS: [i32; 8] = [0, 1, 2, 3, 4, 0, 1, 5];
+
+/// Offsets of four bytes in a table of twelve: lane 6 reads its last four, and lane 7 one past its
+/// end.
+const WINDOW_OFFSETS: [i32; 8] = [0, 1, 2, 3, 4, 5, 8, 9];
+
+/// The luma weights, whose sums over [`TIED`] land halfway between two bytes.
+const LUMA: [u16; 3] = [13_933, 46_871, 4_732];
+
+/// Three pixels under [`LUMA`]: `252 · 46871 + 73 · 4732 = 185.5 · 2¹⁶` goes to the even 186, and
+/// one more in each channel, 186.5, to the same; white is 255.
+const TIED: [[u8; 3]; 3] = [[0, 252, 73], [1, 253, 74], [255, 255, 255]];
+
+/// Thirty-two pixels of `N` bytes, [`TIED`] in turn, a fourth byte 9.
+fn tied_pixels<const N: usize, const G: usize>() -> [u8; G] {
+    std::array::from_fn(|idx| TIED[idx / N % 3].get(idx % N).copied().unwrap_or(9))
+}
 
 /// What one op produced, every lane widened to f64 (exactly, NaN to NaN).
 #[derive(Debug)]
@@ -119,6 +142,7 @@ impl Kernel for Battery {
             f32s(format!("ln {i}"), isa.ln_f32(va));
             let bounds = isa.load_f32(&[1.0, 0.5, 2.0, f32::INFINITY, 1e-40, 3.0, 1e30, 0.25]);
             f32s(format!("min positive {i}"), va.min_positive(bounds));
+            f32s(format!("spread fourth {i}"), va.spread_fourth());
             f32s(format!("asinh {i}"), isa.asinh_f32(va));
             f32s(format!("exp {i}"), isa.exp_f32(va));
             f32s(format!("exp_m1 {i}"), isa.exp_m1_f32(va));
@@ -225,12 +249,7 @@ impl Kernel for Battery {
         let mut out4 = [0u8; 128];
         isa.append_fourth_u8(rgb, 77, &mut out4);
         scalars.extend(out4.map(|byte| ("append fourth".to_string(), f64::from(byte))));
-        for weights in [
-            [13_933, 46_871, 4_732],
-            [32_767, 0, 32_767],
-            [0, 65_534, 2],
-            [1, 1, 1],
-        ] {
+        for weights in [LUMA, [32_767, 0, 32_767], [0, 65_534, 2], [1, 1, 1]] {
             for (name, sums) in [
                 ("weighted sum3", isa.weighted_sum3_u8(rgb, weights)),
                 (
@@ -242,6 +261,14 @@ impl Kernel for Battery {
                 sums.store(&mut lanes);
                 scalars.extend(lanes.map(|byte| (format!("{name} {weights:?}"), f64::from(byte))));
             }
+        }
+        for sums in [
+            isa.weighted_sum3_u8(&tied_pixels::<3, 96>(), LUMA),
+            isa.weighted_sum3_of4_u8(&tied_pixels::<4, 128>(), LUMA),
+        ] {
+            let mut lanes = [0u8; 32];
+            sums.store(&mut lanes);
+            scalars.extend(lanes.map(|byte| ("weighted tie".to_string(), f64::from(byte))));
         }
         let channels = [
             isa.load_u8(&BYTES),
@@ -278,71 +305,43 @@ impl Kernel for Battery {
             .store(&mut narrowed);
         scalars.extend(narrowed.map(|byte| ("u16 narrow_u8".to_string(), f64::from(byte))));
         let ints = a.widen();
-        let rounded = isa.round_clamped_f64_to_i32(
-            Halves {
-                low: isa.load_f64(&ROUNDED[0]),
-                high: isa.load_f64(&ROUNDED[1]),
-            },
-            isa.splat_f64(65535.0),
-        );
         let loaded = INTS.map(|lanes| isa.load_i32(&lanes));
-        let rounded_f32 = isa.round_clamped_f32_to_i32(
-            isa.load_f32(&[0.5, 1.5, -0.5, f32::NAN, 254.5, 255.4, 1e30, 16_777_215.0]),
-            isa.splat_f32(16_777_216.0),
-        );
-        // The extremes a round meets: both infinities and both zeros, ties at the top, a bound
-        // per lane — lane `i` of the eight is held to lane `i mod 4` of `high` — and a bound at
-        // `i32::MAX`, past which no f64 below it rounds.
-        let rounded_extremes = isa.round_clamped_f64_to_i32(
-            Halves {
-                low: isa.load_f64(&[f64::INFINITY, f64::NEG_INFINITY, -0.0, 0.0]),
-                high: isa.load_f64(&[65535.5, 65534.5, 3.5, 2.5]),
-            },
-            isa.splat_f64(65535.0),
-        );
-        let rounded_per_lane = isa.round_clamped_f64_to_i32(
-            Halves {
-                low: isa.load_f64(&[300.0, 300.0, 300.0, 300.0]),
-                high: isa.load_f64(&[1e9, -5.0, 1.5, 0.5]),
-            },
-            isa.load_f64(&[255.0, 65535.0, 1.0, 2.0e6]),
-        );
-        let rounded_at_max = isa.round_clamped_f64_to_i32(
-            Halves {
-                low: isa.load_f64(&[3e9, 2_147_483_646.5, 2_147_483_647.0, 2_147_483_645.5]),
-                high: isa.load_f64(&[f64::INFINITY, -1.0, 1e300, 2_147_483_647.4]),
-            },
-            isa.splat_f64(f64::from(i32::MAX)),
-        );
-        let rounded_f32_extremes = isa.round_clamped_f32_to_i32(
-            isa.load_f32(&[
-                f32::INFINITY,
-                f32::NEG_INFINITY,
-                -0.0,
-                2.5,
-                3.5,
-                16_777_216.0,
-                -1e30,
-                0.5,
-            ]),
-            isa.splat_f32(16_777_216.0),
-        );
+        let ties = isa.load_f32(&ROUNDED_F32);
+        // The extremes a round meets: both infinities, both zeros, and ties below the top.
+        let extremes = isa.load_f32(&[
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -0.0,
+            2.5,
+            3.5,
+            16_777_216.0,
+            -1e30,
+            0.5,
+        ]);
+        let to_words = isa.round_clamped_f32_to_i32(ties, FullScale::U16);
         for (name, v) in [
             ("u16 widen low", ints.low),
             ("u16 widen high", ints.high),
-            ("round", rounded),
-            ("round extremes", rounded_extremes),
-            ("round per lane", rounded_per_lane),
-            ("round at i32 max", rounded_at_max),
-            ("round f32", rounded_f32),
-            ("round f32 extremes", rounded_f32_extremes),
+            (
+                "round f32 to a byte",
+                isa.round_clamped_f32_to_i32(ties, FullScale::U8),
+            ),
+            ("round f32 to a word", to_words),
+            (
+                "round f32 extremes to a byte",
+                isa.round_clamped_f32_to_i32(extremes, FullScale::U8),
+            ),
+            (
+                "round f32 extremes to a word",
+                isa.round_clamped_f32_to_i32(extremes, FullScale::U16),
+            ),
             ("loaded", loaded[0]),
             ("loaded weights", loaded[1]),
         ] {
             i32s.push((name.to_string(), v));
             f32s(format!("{name} to_f32"), v.to_f32());
         }
-        u16s.push(("i32 narrow_u16".to_string(), ints.high.narrow_u16(rounded)));
+        u16s.push(("i32 narrow_u16".to_string(), ints.high.narrow_u16(to_words)));
         let [x, y] = loaded;
         i32s.push(("i32 add".to_string(), x + y));
         i32s.push(("i32 mul".to_string(), x * y));
@@ -406,6 +405,35 @@ impl Kernel for Battery {
                 isa.gather_u32_le(&[], gather_idx, valid),
             ));
         }
+        // Every lane valid over a window of a longer table, so a read past the window's end is a
+        // wrong value inside the allocation.
+        let every = isa.splat_f32(0.0).lanes_eq(isa.splat_f32(0.0));
+        let starts = isa.load_i32(&WINDOW_STARTS);
+        for (k, sample) in isa
+            .gather_pair_f32::<4>(&TABLE[..12], starts, every, every)
+            .into_iter()
+            .enumerate()
+        {
+            f32s(format!("pair f32 window {k}"), sample);
+        }
+        for (k, sample) in isa
+            .gather_pair_f32::<4>(&TABLE[..7], isa.splat_i32(0), every, every)
+            .into_iter()
+            .enumerate()
+        {
+            f32s(format!("pair f32 short {k}"), sample);
+        }
+        for (k, sample) in isa
+            .gather_pair_u16::<4>(&WORDS[0][..12], starts, every, every)
+            .into_iter()
+            .enumerate()
+        {
+            i32s.push((format!("pair u16 window {k}"), sample));
+        }
+        i32s.push((
+            "gather u32 window".to_string(),
+            isa.gather_u32_le(&GATHER_BYTES[..12], isa.load_i32(&WINDOW_OFFSETS), every),
+        ));
         let [c0, c1, c2] = [&ROWS[0], &ROWS[1], &ROWS[2]].map(|row| isa.load_f32(row));
         let mut rgba = [0.0f32; 32];
         isa.store_interleaved_f32::<4, 32>([c0, c1, c2, isa.splat_f32(-3.5)], &mut rgba);
@@ -454,12 +482,21 @@ impl Kernel for Battery {
                 high: quads[0],
             },
         );
+        // The extremes a round meets: both infinities and both zeros, and ties at the top.
+        let extremes = Halves {
+            low: isa.load_f64(&[f64::INFINITY, f64::NEG_INFINITY, -0.0, 0.0]),
+            high: isa.load_f64(&[65535.5, 65534.5, 3.5, 2.5]),
+        };
         u16s.push((
             "round u16".to_string(),
-            isa.round_clamped_f64_to_u16([ordered, swapped], isa.splat_f64(65535.0)),
+            isa.round_clamped_f64_to_u16([ordered, swapped]),
+        ));
+        u16s.push((
+            "round u16 extremes".to_string(),
+            isa.round_clamped_f64_to_u16([extremes, ordered]),
         ));
         let mut narrowed = [0u8; 32];
-        isa.round_clamped_f64_to_u8([ordered, swapped, swapped, ordered], isa.splat_f64(255.0))
+        isa.round_clamped_f64_to_u8([ordered, swapped, extremes, ordered])
             .store(&mut narrowed);
         scalars.extend(narrowed.map(|byte| ("round u8".to_string(), f64::from(byte))));
         let mut narrowed = [0u8; 32];
@@ -645,6 +682,67 @@ fn gather_reads_only_valid_lanes_inside_the_table() {
         ]
     });
     assert_eq!(samples, expected);
+}
+
+/// A gather stops at its table's end, though the allocation goes on: each table is a window of a
+/// longer array, whose next element a read past the end would give. Lane 4 of the pairs holds the
+/// window's last eight, and lane 7 its last seven and a 0, where the f32s go on with 22 and the
+/// words with 12345. The bytes from offset 9 are three and a 0, where the array goes on with 0x0D.
+/// A table of seven gives its seven, with 17 past it.
+#[test]
+fn a_gather_stops_at_the_end_of_a_window() {
+    let isa = Portable::new();
+    let every = isa.splat_f32(0.0).lanes_eq(isa.splat_f32(0.0));
+    let starts = isa.load_i32(&WINDOW_STARTS);
+    let pairs = isa
+        .gather_pair_f32::<4>(&TABLE[..12], starts, every, every)
+        .map(F32x8::to_array);
+    assert_eq!(
+        pairs.map(|sample| sample[4]),
+        [14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0]
+    );
+    assert_eq!(
+        pairs.map(|sample| sample[7]),
+        [15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 0.0]
+    );
+    let words = isa
+        .gather_pair_u16::<4>(&WORDS[0][..12], starts, every, every)
+        .map(I32x8::to_array);
+    assert_eq!(
+        words.map(|sample| sample[4]),
+        [257, 32767, 32768, 65535, 65280, 65281, 4096, 1000]
+    );
+    assert_eq!(
+        words.map(|sample| sample[7]),
+        [32767, 32768, 65535, 65280, 65281, 4096, 1000, 0]
+    );
+    let bytes = isa
+        .gather_u32_le(&GATHER_BYTES[..12], isa.load_i32(&WINDOW_OFFSETS), every)
+        .to_array();
+    assert_eq!([bytes[6], bytes[7]], [0x0C0B_0A09, 0x000C_0B0A]);
+    let short = isa
+        .gather_pair_f32::<4>(&TABLE[..7], isa.splat_i32(0), every, every)
+        .map(F32x8::to_array);
+    assert_eq!(
+        short.map(|sample| sample[0]),
+        [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 0.0]
+    );
+}
+
+/// A weighted sum halfway between two bytes goes to the even one, of three bytes a pixel and of
+/// four; every tier then matches these through [`Battery`].
+#[test]
+fn a_tied_weighted_sum_goes_to_the_even_byte() {
+    let isa = Portable::new();
+    let expected: [u8; 32] = std::array::from_fn(|pixel| [186, 186, 255][pixel % 3]);
+    for sums in [
+        isa.weighted_sum3_u8(&tied_pixels::<3, 96>(), LUMA),
+        isa.weighted_sum3_of4_u8(&tied_pixels::<4, 128>(), LUMA),
+    ] {
+        let mut lanes = [0u8; 32];
+        sums.store(&mut lanes);
+        assert_eq!(lanes, expected);
+    }
 }
 
 /// The scale divide is the divide, bit for bit, for every integer of `[0, 255]` over 255 and of
@@ -1067,20 +1165,24 @@ fn integer_ops_widen_narrow_and_round_as_specified() {
         low: quads.high,
         high: quads.low,
     };
+    let ties = isa.load_f32(&ROUNDED_F32);
     assert_eq!(
-        isa.round_clamped_f64_to_i32(quads, isa.splat_f64(65535.0))
-            .to_array(),
-        [0, 2, 2, 0, 0, 254, 65535, 65535]
+        isa.round_clamped_f32_to_i32(ties, FullScale::U8).to_array(),
+        [0, 2, 0, 0, 254, 255, 255, 255]
     );
     assert_eq!(
-        isa.round_clamped_f64_to_u16([quads, reversed], isa.splat_f64(65535.0))
+        isa.round_clamped_f32_to_i32(ties, FullScale::U16)
             .to_array(),
+        [0, 2, 0, 0, 254, 255, 65535, 65534]
+    );
+    assert_eq!(
+        isa.round_clamped_f64_to_u16([quads, reversed]).to_array(),
         [
             0, 2, 2, 0, 0, 254, 65535, 65535, 0, 254, 65535, 65535, 0, 2, 2, 0
         ]
     );
     assert_eq!(
-        isa.round_clamped_f64_to_u8([reversed, quads, quads, reversed], isa.splat_f64(255.0))
+        isa.round_clamped_f64_to_u8([reversed, quads, quads, reversed])
             .to_array()[..16],
         [0, 254, 255, 255, 0, 2, 2, 0, 0, 2, 2, 0, 0, 254, 255, 255]
     );

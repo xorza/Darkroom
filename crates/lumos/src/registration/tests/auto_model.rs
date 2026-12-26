@@ -139,7 +139,8 @@ fn a_blend_buys_no_model() {
 /// stars of position σ 0.5 px, an anisotropy of 5e-4 across 2000 px leaves the Euclidean fit about
 /// 0.2 px RMS, `z²` ≈ 0.08 a pair against the affine map's exact fit: 90·0.08 + 3·ln 360 ≈ 25 for
 /// Euclidean, 6·ln 360 ≈ 35 for the affine map, so GRIC takes the simpler. A gate of 0.15 px
-/// refuses it while the affine map passes, and the affine map is the answer.
+/// refuses it while the affine map passes, and the affine map is the answer; a Euclidean model
+/// asked for by name has no other to fall back on and is refused with its RMS.
 #[test]
 fn a_tight_accuracy_gate_is_a_requirement_gric_honours() {
     let ref_stars: Vec<Star> = StarScatter {
@@ -177,12 +178,27 @@ fn a_tight_accuracy_gate_is_a_requirement_gric_honours() {
         "the fixture must leave the Euclidean fit past the strict gate, got {euclidean_rms}"
     );
 
-    let strict = Registrar::new(RegistrationConfig {
+    let strict = RegistrationConfig {
         max_rms_error_px: 0.15,
         ..config
+    };
+    let fixed = Registrar::new(RegistrationConfig {
+        model: TransformModel::Plain(ModelChoice::Fixed(TransformType::Euclidean)),
+        ..strict.clone()
     })
-    .register(&ref_stars, &target)
-    .expect("a tight gate must take the model that meets it, not fail on the one GRIC prefers");
+    .register(&ref_stars, &target);
+    let Err(RegistrationError::AccuracyTooLow {
+        rms_error,
+        max_allowed,
+    }) = fixed
+    else {
+        panic!("a fixed model past the gate is refused, not {fixed:?}");
+    };
+    assert_eq!((rms_error, max_allowed), (euclidean_rms, 0.15));
+
+    let strict = Registrar::new(strict)
+        .register(&ref_stars, &target)
+        .expect("a tight gate must take the model that meets it, not fail on the one GRIC prefers");
     assert_eq!(
         strict.warp().linear().transform_type(),
         TransformType::Affine

@@ -1,7 +1,7 @@
 use crate::calibration::calibration_pass::Saturation;
 use crate::calibration::error::{CalibrationError, MasterMismatch};
 use crate::calibration::master_role::MasterRole;
-use crate::calibration::subtraction::{self, Subtraction};
+use crate::calibration::subtraction::{self, Subtraction, SubtractionTarget};
 use crate::calibration::subtractor::Subtractor;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
@@ -64,7 +64,7 @@ fn each_master_maps_into_the_frame_as_it_stands_when_it_applies() {
             master: &dark,
         },
     ];
-    let subtraction = Subtraction::resolve(&light, subtractors).unwrap();
+    let subtraction = Subtraction::resolve(SubtractionTarget::Light, &light, subtractors).unwrap();
     let bias_term = subtraction.term(MasterRole::Bias).unwrap();
     assert_eq!(bias_term.map, DomainMap::IDENTITY);
     assert!(bias_term.matched.is_none());
@@ -112,11 +112,9 @@ fn a_frame_flags_its_saturation_and_a_master_keeps_its_own() {
         (Saturation::Kept, QualityFlags::default(), false),
     ] {
         let mut taken = frame([0.5, 0.5, 0.96, 0.5], 1.0);
-        Subtraction::resolve(&taken, subtractors).unwrap().apply(
-            &mut taken,
-            imposed.as_ref(),
-            saturation,
-        );
+        Subtraction::resolve(SubtractionTarget::Light, &taken, subtractors)
+            .unwrap()
+            .apply(&mut taken, imposed.as_ref(), saturation);
         let flags = taken.flags().unwrap();
         assert_eq!(flags.at(1), QualityFlags::NO_DATA, "{saturation:?}");
         assert_eq!(flags.at(2), saturated, "{saturation:?}");
@@ -137,6 +135,7 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
     let light = frame([0.5; 4], 2.0);
     let raw_dark = frame([0.0625; 4], 1.0);
     let error = Subtraction::resolve(
+        SubtractionTarget::Light,
         &light,
         [Subtractor {
             role: MasterRole::Dark,
@@ -149,6 +148,7 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
             error,
             CalibrationError::MasterMismatch {
                 component: MasterRole::Dark,
+                target: SubtractionTarget::Light,
                 source: MasterMismatch::Exposure {
                     frame: 2.0,
                     dark: 1.0
@@ -169,6 +169,7 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
         ..domain(4.0, Pedestal::Removed)
     }));
     let error = Subtraction::resolve(
+        SubtractionTarget::Light,
         &light,
         [Subtractor {
             role: MasterRole::Bias,
@@ -181,9 +182,18 @@ fn a_master_that_does_not_fit_the_frame_is_refused_with_its_role() {
             error,
             CalibrationError::SampleDomainMismatch {
                 component: MasterRole::Bias,
+                target: SubtractionTarget::Light,
                 ..
             }
         ),
         "{error:?}"
+    );
+
+    // Taken from a master, the refusal names that one, not a light.
+    let error = subtraction::without_own_bias(MasterRole::FlatDark, light, Some(&bias));
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "bias master was decoded into sample domain 4 ADU, which cannot be converted to the \
+         4 electron of the flat-dark master"
     );
 }

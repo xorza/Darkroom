@@ -112,9 +112,9 @@ fn pairs_weigh_by_their_variance() {
 }
 
 /// Saturated stars take no part on either side, and a blend 2 px off its true place falls out at
-/// the second pass, whose gate is `√χ²₀.₉₉(2)·σ` ≈ 0.04 px for exact pairs of σ 0.01: of 51 stars,
-/// star 3 saturated in the reference, star 7 in the target and star 11 blended, the other 48 match
-/// and the fit is exact.
+/// the second pass, whose gate is `√χ²₀.₉₉₉(2)·σ` ≈ 0.053 px for exact pairs of σ 0.01: of 51
+/// stars, star 3 saturated in the reference, star 7 in the target and star 11 blended, the other 48
+/// match and the fit is exact.
 #[test]
 fn saturated_stars_and_a_blend_take_no_part() {
     let reference_points = StarScatter {
@@ -373,4 +373,62 @@ fn a_floor_the_position_sigma_misses_keeps_the_bright_stars() {
         "{}",
         bright.excess_variance
     );
+}
+
+/// The excess reads the noise whatever the fit took of it: 12 pairs that state a σ of 1e-3 px and
+/// lie 0.1 px off an axis, over 1000 fields. A homography takes 8 of their 24 numbers and a
+/// Euclidean fit 3, so unscaled residuals read 16/24 of the noise against 21/24, a ratio of 0.76
+/// before the gate; scaled, the two agree. The band holds what the median of a dozen pairs is off.
+#[test]
+fn the_excess_variance_is_unbiased_for_the_parameters_fitted() {
+    const FIELDS: u64 = 1000;
+    let mean = |transform_type| {
+        par::into_iter(0..FIELDS)
+            .map(|seed| {
+                let reference = StarScatter {
+                    count: 12,
+                    side: 2000.0,
+                    seed,
+                }
+                .poss();
+                let mut rng = Rng::seeded(5000 + seed);
+                let target: Vec<DVec2> = reference
+                    .iter()
+                    .map(|&p| p + 0.1 * DVec2::new(rng.standard_normal(), rng.standard_normal()))
+                    .collect();
+                FitCatalogs::new(&stars(&reference, 1e-3), &stars(&target, 1e-3))
+                    .fit(
+                        &Transform::identity().into(),
+                        FitModel::Plain(transform_type),
+                        3.0,
+                    )
+                    .unwrap()
+                    .excess_variance
+            })
+            .collect::<Vec<f64>>()
+            .iter()
+            .sum::<f64>()
+            / FIELDS as f64
+    };
+    let ratio = mean(TransformType::Homography) / mean(TransformType::Euclidean);
+    assert!((0.85..1.05).contains(&ratio), "{ratio}");
+}
+
+/// Four pairs are the eight numbers a homography takes, so nothing is left to read a noise from,
+/// whatever they lay off the seed.
+#[test]
+fn a_fit_that_takes_every_number_reads_no_excess() {
+    let reference =
+        [(0.0, 0.0), (1000.0, 0.0), (0.0, 1000.0), (1000.0, 1000.0)].map(|(x, y)| DVec2::new(x, y));
+    let off = [(0.5, 0.0), (0.0, -0.5), (0.3, 0.2), (-0.4, 0.1)].map(|(x, y)| DVec2::new(x, y));
+    let target: Vec<DVec2> = reference.iter().zip(off).map(|(&p, off)| p + off).collect();
+    let fit = FitCatalogs::new(&stars(&reference, 1e-3), &stars(&target, 1e-3))
+        .fit(
+            &Transform::identity().into(),
+            FitModel::Plain(TransformType::Homography),
+            3.0,
+        )
+        .unwrap();
+    assert_eq!(fit.result.matches().len(), 4);
+    assert_eq!(fit.excess_variance, 0.0);
 }

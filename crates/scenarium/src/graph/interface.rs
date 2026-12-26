@@ -27,7 +27,7 @@ use crate::identity::PortId;
 use crate::library::Library;
 
 /// The ports a compound shows, each a declaration under its id. A port keeps the declaration of
-/// the port that made it, so a const-only input, a picker and an enum are exposed as they are and
+/// the port that made it, so a const-only input, a span and an enum are exposed as they are and
 /// no edit inside the compound retypes the wires on its instances.
 ///
 /// Held to the rules a func's ports pass ([`Ports::check`]), apart from an output never being
@@ -185,7 +185,7 @@ impl Interface {
     }
 
     /// The events the `Inputs` node fires: the trigger under [`Self::TRIGGER_EVENT`], or none.
-    pub const fn inputs_node_events(&self) -> &[Numbered<EventDecl>] {
+    pub(crate) const fn inputs_node_events(&self) -> &[Numbered<EventDecl>] {
         self.inputs_node_events.as_slice()
     }
 
@@ -202,7 +202,7 @@ impl Interface {
     }
 
     /// The ports the boundary node on `side` shows, the interface from inside the compound.
-    pub const fn boundary_ports(&self, side: Boundary) -> &Ports {
+    pub(crate) const fn boundary_ports(&self, side: Boundary) -> &Ports {
         match side {
             Boundary::Inputs => &self.inputs_node,
             Boundary::Outputs => &self.outputs_node,

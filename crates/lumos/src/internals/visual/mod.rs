@@ -160,7 +160,7 @@ pub(crate) fn save_linear(image: &LinearImage, name: &str) {
     };
     raster::write_image(
         &path,
-        &InterleavedImage::from(image).convert(ColorFormat::RGB_U8),
+        &image.to_interleaved_samples().convert(ColorFormat::RGB_U8),
     )
     .expect("save png");
     eprintln!("wrote {}", path.display());

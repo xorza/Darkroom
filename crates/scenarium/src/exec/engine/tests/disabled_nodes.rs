@@ -28,8 +28,8 @@ async fn disabled_node_stays_compiled_but_breaks_downstream() {
 }
 
 /// With `mult`'s sum-fed input optional, disabling `sum` no longer breaks the chain: `sum` is
-/// skipped but `get_b -> mult -> print` still runs (mirrors `optional_unbound_does_not_propagate`,
-/// via the disable flag).
+/// skipped but `get_b -> mult -> print` still runs, as an unbound optional input does in
+/// `a_missing_required_input_blocks_its_node_and_every_consumer`.
 #[tokio::test]
 async fn disabled_upstream_with_optional_consumer_still_runs() {
     let mut e = TestEngine::over(TestGraph::sample());

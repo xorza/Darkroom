@@ -11,7 +11,7 @@ use darkroom::DialogAnswer;
 use darkroom::driver::OpenMode;
 use darkroom::driver::action::{Action, Play};
 use darkroom::driver::locator::{EditorTarget, Locator, Side};
-use darkroom::driver::shot::Region;
+use darkroom::driver::shot::EditorRegion;
 use darkroom::driver::state::Detail;
 use glam::Vec2;
 use palantir::Action as PalantirAction;
@@ -34,7 +34,7 @@ pub(crate) struct OpenParams {
     /// The `.darkroom` or `.darkroomz` document to open, absolute or relative to the server's
     /// working directory; absent, a new unsaved document, which File ▸ Save As names.
     pub(crate) project: Option<PathBuf>,
-    /// Copy the project's folder into the session's directory in RAM and open the copy, so
+    /// Copy the project's folder into the session's own temporary directory and open the copy, so
     /// nothing the session does reaches the original. By default the project opens where it is,
     /// as a person's Open does.
     #[serde(default)]
@@ -229,7 +229,7 @@ pub(crate) enum AnswerParam {
 
 /// What a shot pictures.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum RegionParam {
     #[default]
     Window,
@@ -239,6 +239,9 @@ pub(crate) enum RegionParam {
     Node(String),
     /// A rect of the canvas, `[x, y, w, h]` in the coordinates nodes are placed in.
     World([Finite; 4]),
+    /// The match at `index`, from 0, of a region several places have the name of, in the order an
+    /// ambiguity error lists them.
+    Nth { of: Box<Self>, index: usize },
 }
 
 /// A number an `f32` holds. JSON's `1e39` reads as infinity there, which no coordinate is.
@@ -399,7 +402,7 @@ impl From<AnswerParam> for DialogAnswer {
     }
 }
 
-impl From<RegionParam> for Region {
+impl From<RegionParam> for EditorRegion {
     fn from(region: RegionParam) -> Self {
         match region {
             RegionParam::Window => Self::Window,
@@ -409,6 +412,10 @@ impl From<RegionParam> for Region {
                 let [x, y, w, h] = rect.map(|Finite(v)| v);
                 Self::World(Rect::new(x, y, w, h))
             }
+            RegionParam::Nth { of, index } => Self::Nth {
+                of: Box::new(Self::from(*of)),
+                index,
+            },
         }
     }
 }
@@ -437,7 +444,7 @@ mod tests {
     use darkroom::DialogAnswer;
     use darkroom::driver::action::{Action, Play};
     use darkroom::driver::locator::{EditorTarget, Locator, Side};
-    use darkroom::driver::shot::Region;
+    use darkroom::driver::shot::EditorRegion;
     use glam::Vec2;
     use palantir::Action as PalantirAction;
     use palantir::{PointerButton, Rect, ShortcutMods, WheelDelta, ZoomFactor};
@@ -469,6 +476,22 @@ mod tests {
                     node: "Blur".to_owned(),
                     side: Side::Out,
                     port: "0".to_owned(),
+                }),
+            ),
+            (
+                json!({ "port": { "node": "Timer", "side": "event", "port": "Tick" } }),
+                Locator::app(EditorTarget::Port {
+                    node: "Timer".to_owned(),
+                    side: Side::Event,
+                    port: "Tick".to_owned(),
+                }),
+            ),
+            (
+                json!({ "port": { "node": "Print", "side": "trigger", "port": "trigger" } }),
+                Locator::app(EditorTarget::Port {
+                    node: "Print".to_owned(),
+                    side: Side::Trigger,
+                    port: "trigger".to_owned(),
                 }),
             ),
             (
@@ -593,16 +616,29 @@ mod tests {
     #[test]
     fn a_region_reads_as_what_it_pictures() {
         for (written, read) in [
-            (json!("window"), Region::Window),
-            (json!({ "pane": "main" }), Region::Pane("main".to_owned())),
-            (json!({ "node": "Blur" }), Region::Node("Blur".to_owned())),
+            (json!("window"), EditorRegion::Window),
+            (
+                json!({ "pane": "main" }),
+                EditorRegion::Pane("main".to_owned()),
+            ),
+            (
+                json!({ "node": "Blur" }),
+                EditorRegion::Node("Blur".to_owned()),
+            ),
             (
                 json!({ "world": [1.0, 2.0, 3.0, 4.0] }),
-                Region::World(Rect::new(1.0, 2.0, 3.0, 4.0)),
+                EditorRegion::World(Rect::new(1.0, 2.0, 3.0, 4.0)),
+            ),
+            (
+                json!({ "nth": { "of": { "pane": "main" }, "index": 1 } }),
+                EditorRegion::Nth {
+                    of: Box::new(EditorRegion::Pane("main".to_owned())),
+                    index: 1,
+                },
             ),
         ] {
             let param: RegionParam = serde_json::from_value(written).unwrap();
-            assert_eq!(Region::from(param), read);
+            assert_eq!(EditorRegion::from(param), read);
         }
     }
 

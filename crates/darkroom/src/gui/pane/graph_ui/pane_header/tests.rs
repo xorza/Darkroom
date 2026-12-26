@@ -10,7 +10,8 @@ use crate::gui::pane::graph_ui::pane_header::crumbs::{Crumb, CrumbTarget, for_ea
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
 };
-use crate::gui::pane::graph_ui::pane_header::{band_wid, right_wid};
+use crate::gui::pane::graph_ui::pane_header::right_wid;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::theme::Theme;
 
 /// The band floats over the main graph's canvas, which fills the pane from its top, reads
@@ -21,14 +22,16 @@ fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::Command;
     use crate::gui::frame::app_command::AppCommand;
-    use crate::gui::frame::framing::Framing;
     use crate::gui::frame::pane_ask::PaneAsk;
+    use crate::gui::frame::view_framing::ViewFraming;
     use crate::gui::pane::graph_ui::canvas;
-    use crate::gui::pane::graph_ui::pane_header::{MAIN, zoom_control_wid};
+    use crate::gui::pane::graph_ui::pane_header::MAIN;
 
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
     h.prime(2);
-    let band = h.ui.rect(band_wid(GraphId::Main)).expect("the band");
+    let band =
+        h.ui.rect(wid::pane_header(GraphId::Main))
+            .expect("the band");
     let canvas =
         h.ui.rect(canvas::outer_wid(GraphId::Main))
             .expect("the canvas");
@@ -38,7 +41,7 @@ fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
             .iter()
             .any(|widget| widget.text == MAIN)
     );
-    let zoom = h.ui.rect(zoom_control_wid(GraphId::Main)).unwrap();
+    let zoom = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
     assert!(
         h.ui.widgets(Some("100%"))
             .iter()
@@ -61,7 +64,7 @@ fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
             commands[..],
             [AppCommand::Pane {
                 graph: GraphId::Main,
-                ask: PaneAsk::Frame(Framing::Fit)
+                ask: PaneAsk::Frame(ViewFraming::Fit)
             }]
         ),
         "{commands:?}"
@@ -77,11 +80,10 @@ fn a_drag_on_the_zoom_control_zooms_and_holds_its_width() {
 
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::Command;
-    use crate::gui::pane::graph_ui::pane_header::zoom_control_wid;
 
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
     h.prime(2);
-    let control = h.ui.rect(zoom_control_wid(GraphId::Main)).unwrap();
+    let control = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
     let drag = |h: &mut SessionHarness, by: Vec2| {
         let at = control.center();
         h.ui.press(at, PointerButton::Left);
@@ -107,7 +109,7 @@ fn a_drag_on_the_zoom_control_zooms_and_holds_its_width() {
             .iter()
             .any(|widget| widget.text == "50%")
     );
-    let after = h.ui.rect(zoom_control_wid(GraphId::Main)).unwrap();
+    let after = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
     assert_eq!(after.size, control.size);
 }
 
@@ -119,7 +121,6 @@ fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
 
     use crate::core::document::item_id::ItemId;
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::pane::graph_ui::pane_header::zoom_control_wid;
 
     let mut fixture = DocumentFixture::probes(1);
     let node = *fixture
@@ -141,7 +142,10 @@ fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
         let view = &h.session.open.document().main_view;
         (view.viewport, view.selected.contains(&ItemId::Node(node)))
     };
-    let at = h.ui.rect(zoom_control_wid(GraphId::Main)).unwrap().center();
+    let at =
+        h.ui.rect(wid::zoom_control(GraphId::Main))
+            .unwrap()
+            .center();
     h.ui.press(at, PointerButton::Left);
     h.frame();
     h.ui.drag_to(at + Vec2::new(200.0, 0.0));
@@ -191,8 +195,8 @@ fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
     let rects = |h: &SessionHarness| {
         let rect = |id| h.ui.rect(id).expect("recorded");
         [
-            rect(band_wid(graph)),
-            rect(band_wid(graph).with("controls")),
+            rect(wid::pane_header(graph)),
+            rect(wid::pane_header(graph).with("controls")),
             rect(right_wid(graph)),
             rect(library_wid(compound, "lock")),
         ]
@@ -253,7 +257,7 @@ fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
         commands
     };
 
-    let commands = press(&mut h, band_wid(graph).with("run_on_change"));
+    let commands = press(&mut h, wid::pane_header(graph).with("run_on_change"));
     assert!(
         commands
             .iter()

@@ -1,7 +1,9 @@
 //! Per-frame robust statistics, with the white noise measured before any interpolation.
 
 use arrayvec::ArrayVec;
-use common::{Buffer2, par};
+use std::ops::Range;
+
+use common::{Buffer2, USize2, par};
 use imaginarium::PlanarDesc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -100,22 +102,21 @@ impl FrameStats {
                 .collect(),
         };
         let nulls = flags.filter(|flags| flags.contains(QualityFlags::NO_DATA));
-        let median = |channel: usize, color: Option<(Mosaic, usize)>| {
-            SlotSamples {
-                plane: image.channel(channel),
-                color,
-                nulls,
-            }
-            .median()
+        let slot = |channel: usize, color: Option<(Mosaic, usize)>| SlotSamples {
+            plane: image.channel(channel),
+            color,
+            nulls,
         };
         let medians: ArrayVec<f32, 3> = match mosaic {
             Some(mosaic) => par::into_iter(0..mosaic.color_count())
-                .map(|color| median(0, Some((mosaic, color))))
+                .map(|color| slot(0, Some((mosaic, color))).median())
                 .collect::<Vec<f32>>()
                 .into_iter()
                 .collect(),
             None => (0..desc.channel_count())
-                .map(|channel| median(channel, None))
+                .map(|channel| {
+                    slot(channel, None).median_in_bands(bands(desc.size(), par::threads()))
+                })
                 .collect(),
         };
         let sky = match &mosaic_noise {
@@ -136,16 +137,17 @@ impl FrameStats {
 
     /// The most bytes [`Self::measure`] holds beside a frame of `desc` with `threads`
     /// workers: its noise first — a mosaic's by [`MosaicNoiseMeasure`], any other frame's by
-    /// [`NoisePlane`] one channel at a time — then its medians, a mosaic's colors at once or a
-    /// channel at a time.
+    /// [`NoisePlane`] one channel at a time — then its medians, a mosaic's colors at once or the
+    /// [`bands`] of a channel at a time.
     pub(crate) fn heap_bytes(desc: PlanarDesc, mosaic: Option<Mosaic>, threads: usize) -> usize {
         let size = desc.size();
-        let noise = match mosaic {
-            Some(mosaic) => MosaicNoiseMeasure::heap_bytes(size, mosaic),
-            None => mrs_noise::heap_bytes(size, threads),
-        };
-        let slots_at_once = mosaic.as_ref().map_or(1, Mosaic::color_count);
-        noise.max(slots_at_once * SlotSamples::heap_bytes(desc.width()))
+        let row = size.width * size_of::<f32>();
+        if let Some(mosaic) = mosaic {
+            let medians = mosaic.color_count() * (RadixMedian::HISTOGRAM_BYTES + row);
+            return MosaicNoiseMeasure::heap_bytes(size, mosaic).max(medians);
+        }
+        let medians = bands(size, threads) * (RadixMedian::HISTOGRAM_BYTES + row);
+        mrs_noise::heap_bytes(size, threads).max(medians)
     }
 
     /// The white noise of a slot where no flat amplified it, raised to the quantization σ.
@@ -167,6 +169,18 @@ impl FrameStats {
     }
 }
 
+/// The fewest pixels a band of a channel is counted in: fewer take less time than the 65 536 bins
+/// of the histogram each band adds.
+const BAND_PIXELS_MIN: usize = 1 << 18;
+
+/// The bands of rows a channel of `size` is counted in by `threads` workers.
+fn bands(size: USize2, threads: usize) -> usize {
+    (size.pixel_count() / BAND_PIXELS_MIN)
+        .min(threads)
+        .min(size.height)
+        .max(1)
+}
+
 /// The samples of one slot: those of `plane`, or of one color of the mosaic it holds, less the
 /// pixels `nulls` flags to hold no measurement.
 #[derive(Debug, Clone, Copy)]
@@ -181,22 +195,33 @@ impl SlotSamples<'_> {
     /// the slot has no sample: such a frame contributes at none of them so the figure is never read,
     /// but the median of nothing would panic.
     fn median(self) -> f32 {
-        let mut row = Vec::with_capacity(self.plane.width());
-        let mut each_row = |read: &mut dyn FnMut(&mut [f32])| {
-            for y in 0..self.plane.height() {
-                self.read_row(y, &mut row);
-                read(&mut row);
-            }
-        };
+        let rows = 0..self.plane.height();
         let mut histogram = RadixMedian::default();
         let mut high = histogram.high_pass();
-        each_row(&mut |samples| high.add_all(samples));
+        self.each_row(rows.clone(), &mut |samples| high.add_all(samples));
         if high.len() == 0 {
             return 0.0;
         }
         let mut low = high.finish();
-        each_row(&mut |samples| low.add_all(samples));
+        self.each_row(rows, &mut |samples| low.add_all(samples));
         low.median()
+    }
+
+    /// [`Self::median`], the rows counted in `bands` at once.
+    fn median_in_bands(self, bands: usize) -> f32 {
+        let height = self.plane.height();
+        RadixMedian::of_parts(bands, |band, read| {
+            self.each_row(band * height / bands..(band + 1) * height / bands, read);
+        })
+        .unwrap_or(0.0)
+    }
+
+    fn each_row(self, rows: Range<usize>, read: &mut dyn FnMut(&[f32])) {
+        let mut row = Vec::with_capacity(self.plane.width());
+        for y in rows {
+            self.read_row(y, &mut row);
+            read(&row);
+        }
     }
 
     /// Replace `row` with the slot's samples of row `y`, a color's by its columns in turn: a median
@@ -228,11 +253,6 @@ impl SlotSamples<'_> {
                 Some(_) => row.extend(cols.filter(|&x| measured(x)).map(|x| samples[x])),
             }
         }
-    }
-
-    /// What [`Self::median`] holds over a plane `width` wide: its histogram and a row.
-    const fn heap_bytes(width: usize) -> usize {
-        RadixMedian::HISTOGRAM_BYTES + width * size_of::<f32>()
     }
 }
 

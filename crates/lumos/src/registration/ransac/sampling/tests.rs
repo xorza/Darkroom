@@ -92,14 +92,14 @@ fn weighted_sampling_follows_the_weights() {
 
 /// The guided phases draw from the most confident pairs, then the uniform phase from all. Twenty
 /// pairs, confident in reverse index order, give pools of the top 5 (indices 15–19) and the top 10
-/// (10–19); a sample of 2 at confidence 0.995 has phases of
-/// `⌈ln 0.005 / ln (1 − 0.5²)⌉ = ⌈18.42⌉ = 19` iterations, held to the distinct samples a pool
-/// holds: `C(5, 2)` = 10 for the first, 19 of `C(10, 2)` = 45 for the second.
+/// (10–19). For a sample of 2 at confidence 0.995, half of each pool inliers: the first draws one
+/// of 3 inliers with `p = 6/20`, `⌈ln 0.005/ln 0.7⌉ = ⌈14.85⌉`, held to its `C(5, 2)` = 10 distinct
+/// samples; the second of 5 with `p = 20/90`, `⌈ln 0.005/ln(7/9)⌉ = ⌈21.08⌉ = 22`.
 #[test]
 fn guided_phases_draw_from_the_most_confident_pools() {
     let confidences: Vec<f64> = (0..20).map(f64::from).collect();
     let mut sampler = sampler(&confidences, 2);
-    assert_eq!(sampler.guided_iterations(), 29);
+    assert_eq!(sampler.guided_iterations(), 32);
     let mut sample = Vec::new();
     let mut seen_below_ten = false;
     for iteration in 1..=200 {
@@ -107,7 +107,7 @@ fn guided_phases_draw_from_the_most_confident_pools() {
         assert_eq!(sample.len(), 2);
         let floor = match iteration {
             1..=10 => 15,
-            11..=29 => 10,
+            11..=32 => 10,
             _ => 0,
         };
         assert!(

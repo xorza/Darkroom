@@ -90,10 +90,10 @@ fn filter_returns_the_diagnostics_stored_by_the_detector() {
 
 /// FWHM outlier rejection over every case that mattered, as one table.
 ///
-/// Each row pins the surviving fluxes in order; fluxes are distinct and exactly representable.
-/// The reference set is the first `max(len / 2, 5)` stars in the order given, so every fixture is
-/// built brightest-first as production sorts. `max_fwhm` is `median + deviation · max(mad, median ·
-/// 0.1)`; the floor stops an all-identical reference from rejecting everything.
+/// Each row pins the surviving fluxes in order; fluxes are distinct and exactly representable. The
+/// reference set is the first `max(len / 2, 5)` stars in the order given, so every fixture is built
+/// brightest-first as production sorts. `max_fwhm` is `median + deviation · sigma_of_mad(max(mad,
+/// 0.1 · median))`; the floor stops an all-identical reference from rejecting everything.
 #[test]
 fn filter_fwhm_outliers_over_every_case() {
     #[derive(Debug)]

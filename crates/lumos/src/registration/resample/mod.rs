@@ -2,7 +2,8 @@
 
 use arrayvec::ArrayVec;
 use common::{Buffer2, par};
-use imaginarium::{PlanarDesc, PlanarImage};
+use glam::DVec2;
+use imaginarium::{PlanarDesc, PlanarImage, PlaneMut};
 use rayon::iter::Either;
 use rayon::prelude::*;
 
@@ -68,6 +69,8 @@ pub struct WarpResult {
     pub image: LinearImage,
     pub coverage: Buffer2<f32>,
     pub confidence: Buffer2<f32>,
+    /// The pixels of the source one pixel of the image covers, at its middle.
+    pub pixel_area: f64,
 }
 
 /// What a warp works in beside its result: each worker's row scratch and each frame's flag planes.
@@ -156,6 +159,7 @@ impl WarpResult {
             ),
             coverage: Buffer2::new_default(desc.size()),
             confidence: Buffer2::new_default(desc.size()),
+            pixel_area: 1.0,
         }
     }
 
@@ -187,6 +191,7 @@ impl WarpResult {
             image: warped,
             coverage,
             confidence,
+            pixel_area,
         } = self;
         let mut frame_scratch = scratch.frames.acquire();
         // The last frame's flag plane is this frame's, so a worker never holds two.
@@ -236,19 +241,19 @@ impl WarpResult {
                     confidence,
                     flags,
                 });
-            let mut planes: ArrayVec<&mut Buffer2<f32>, 3> =
+            let mut planes: ArrayVec<PlaneMut<'_>, 3> =
                 warped.planes_mut(Edit::KeepsScale).collect();
             match planes.as_mut_slice() {
-                [mono] => par::chunks_mut(mono.pixels_mut(), width)
+                [mono] => par::chunks_mut(mono, width)
                     .zip(quality_rows)
                     .enumerate()
                     .for_each(|(y, (channel, quality))| {
                         let scratch = &mut scratch.rows.acquire();
                         warp_row(scratch, y, &mut [channel], quality);
                     }),
-                [red, green, blue] => par::chunks_mut(red.pixels_mut(), width)
-                    .zip(par::chunks_mut(green.pixels_mut(), width))
-                    .zip(par::chunks_mut(blue.pixels_mut(), width))
+                [red, green, blue] => par::chunks_mut(red, width)
+                    .zip(par::chunks_mut(green, width))
+                    .zip(par::chunks_mut(blue, width))
                     .zip(quality_rows)
                     .enumerate()
                     .for_each(|(y, (((red, green), blue), quality))| {
@@ -262,7 +267,10 @@ impl WarpResult {
             // samples that were there. An interpolated sample mixes source samples, so one
             // sample's quantization step no longer bounds its noise; the nearest pixel is still
             // one. The mosaic's noise, measured before any warp, stays.
-            warped.metadata = image.metadata.clone();
+            let middle = (DVec2::new(size.width as f64, size.height as f64) - 1.0) / 2.0;
+            let step = warp_transform.jacobian(middle);
+            *pixel_area = step.determinant().abs();
+            warped.metadata = image.metadata.on_grid(step);
             if method.interpolates() {
                 warped.metadata.derived.after_resample();
             }
@@ -290,14 +298,20 @@ impl FrameBuffers for WarpResult {
         }
     }
 
+    fn pixel_area(&self) -> f64 {
+        self.pixel_area
+    }
+
     fn into_new(self) -> NewFrame<LinearImage> {
         let Self {
             image,
             coverage,
             confidence,
+            pixel_area,
         } = self;
         NewFrame {
             image,
+            pixel_area,
             quality: FrameQuality::Planes {
                 coverage,
                 confidence,

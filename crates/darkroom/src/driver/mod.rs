@@ -6,8 +6,10 @@
 pub mod action;
 mod backend;
 pub mod error;
+pub mod listed;
 pub mod locator;
 mod offscreen;
+pub mod session_dir;
 pub mod shot;
 pub mod shot_files;
 pub mod state;
@@ -18,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{io, mem};
 
-use common::{ErrorChain, LogRing, TempDir, env, fs};
+use common::{ErrorChain, LogRing, env, fs};
 use glam::UVec2;
 use palantir::SystemScale;
 use serde::Serialize;
@@ -27,10 +29,12 @@ use crate::core::io::document as io_document;
 use crate::driver::action::Action;
 use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
+use crate::driver::listed::Listed;
 use crate::driver::offscreen::Offscreen;
-use crate::driver::shot::{Region, Shot};
+use crate::driver::session_dir::SessionDir;
+use crate::driver::shot::{EditorRegion, Shot};
 use crate::driver::shot_files::ShotFiles;
-use crate::driver::state::{Detail, State, UiList};
+use crate::driver::state::{Detail, State, UiWidget};
 use crate::driver::window_backend::WindowBackend;
 use crate::driver::window_link::WindowLink;
 use std::num::NonZeroU32;
@@ -103,8 +107,8 @@ pub struct SessionConfig {
 #[derive(Debug)]
 pub struct Driver {
     backend: Backend,
-    /// The session's own directory, which is RAM on a tmpfs `/tmp`.
-    session: TempDir,
+    /// Where the copies and the shots go, which is RAM on a tmpfs `/tmp`.
+    session: SessionDir,
     log: LogRing,
     /// The runs asked for that no wait is owed for: a wait saw them over, or the document they were
     /// for is gone.
@@ -120,7 +124,8 @@ pub struct Driver {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActReport {
     pub frames: u32,
-    pub selection: Vec<String>,
+    /// The active graph's selected nodes, at most [`NODE_LIMIT`](state::NODE_LIMIT) of them.
+    pub selection: Listed<String>,
     pub dirty: bool,
     pub focus: Option<String>,
     /// The queued dialog answers no dialog took, dropped as the actions ended.
@@ -149,11 +154,12 @@ impl Driver {
         Self::over(Backend::Window(WindowBackend::new(link)), log)
     }
 
+    /// A launch that does not settle still has a driver: each later call meets what holds it, and
+    /// stops meeting it once it passes. Only an editor that is gone refuses one.
     fn over(backend: Backend, log: LogRing) -> Result<Self, DriverError> {
         let temp = env::temp_dir();
-        let session =
-            TempDir::create_in(&temp, "driver").map_err(|source| io_error(&temp, source))?;
-        let shots = ShotFiles::new(session.join("shots"));
+        let session = SessionDir::create_in(&temp).map_err(|source| io_error(&temp, source))?;
+        let shots = ShotFiles::new(session.path().join("shots"));
         let mut driver = Self {
             backend,
             session,
@@ -165,9 +171,14 @@ impl Driver {
             shots,
         };
         match driver.backend.settle("the launch") {
-            Ok(_) | Err(DriverError::WindowHidden) => Ok(driver),
-            Err(error) => Err(error),
+            Ok(_) | Err(DriverError::WindowHidden) => {}
+            Err(error @ (DriverError::Quit | DriverError::WindowClosed)) => return Err(error),
+            Err(error) => tracing::warn!(
+                "darkroom: the launch did not settle: {}",
+                ErrorChain::new(&error)
+            ),
         }
+        Ok(driver)
     }
 
     /// The directory this session's copies and files live in, removed when the driver drops.
@@ -299,14 +310,26 @@ impl Driver {
     }
 
     /// The visible interactive widgets whose text contains `filter`, at most `limit`.
-    pub fn ui(&mut self, filter: Option<&str>, limit: usize) -> Result<UiList, DriverError> {
-        Ok(UiList::of(&self.backend.widgets(filter)?, limit))
+    pub fn ui(
+        &mut self,
+        filter: Option<&str>,
+        mut limit: usize,
+    ) -> Result<Listed<UiWidget>, DriverError> {
+        let widgets = self.backend.widgets(filter)?;
+        Ok(Listed::first(
+            widgets.iter().map(UiWidget::from),
+            &mut limit,
+        ))
     }
 
     /// A picture of `region` as a later frame paints it, scaled so that its longer side is at
     /// most `max_side` pixels, and written to `shots/<n>-<region>.png` in the session directory,
     /// which keeps the last [`SHOTS_KEPT`](shot_files::SHOTS_KEPT).
-    pub fn shot(&mut self, region: &Region, max_side: NonZeroU32) -> Result<Shot, DriverError> {
+    pub fn shot(
+        &mut self,
+        region: &EditorRegion,
+        max_side: NonZeroU32,
+    ) -> Result<Shot, DriverError> {
         let capture = self.backend.shot(region, max_side);
         // Settles even when the shot fails, so the next call starts from a settled frame.
         self.backend.settle(&format!("the shot of {region:?}"))?;
@@ -405,7 +428,7 @@ impl Driver {
         }
         let files = ProjectFiles::of(folder, COPY_LIMIT)?;
         self.copies += 1;
-        let copy = self.session.join(format!("project-{}", self.copies));
+        let copy = self.session.path().join(format!("project-{}", self.copies));
         if let Err(error) = files.copy(folder, &copy) {
             remove_copy(&copy);
             return Err(error);

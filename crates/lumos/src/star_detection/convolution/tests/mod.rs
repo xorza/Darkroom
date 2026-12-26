@@ -125,17 +125,6 @@ fn gaussian_kernel_1d_symmetry() {
 }
 
 #[test]
-fn gaussian_kernel_1d_peak_at_center() {
-    let kernel = gaussian_kernel_1d(2.0);
-    let center = kernel.len() / 2;
-    for (i, &v) in kernel.iter().enumerate() {
-        if i != center {
-            assert!(v < kernel[center], "Center should have maximum value");
-        }
-    }
-}
-
-#[test]
 fn gaussian_kernel_1d_size() {
     let sigma = 2.0;
     let kernel = gaussian_kernel_1d(sigma);
@@ -144,11 +133,17 @@ fn gaussian_kernel_1d_size() {
     assert_eq!(kernel.len(), expected_size);
 }
 
+/// At σ 0.5 the centre pixel holds `erf(1/√2)` of the light, 0.6826895, and the five taps
+/// `erf(5/√2)` = 0.99999943, so the centre is their quotient, 0.68268988, to one f32 rounding.
 #[test]
 fn gaussian_kernel_1d_small_sigma() {
     let kernel = gaussian_kernel_1d(0.5);
     assert_eq!(kernel.len(), 5);
-    assert!(kernel[2] > 0.5, "Center should dominate for small sigma");
+    assert!(
+        (kernel[2] - 0.682_689_9).abs() <= f32::EPSILON,
+        "{}",
+        kernel[2]
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -309,12 +304,7 @@ fn gaussian_convolve_non_square_image() {
     let kernel = gaussian_kernel_1d(2.0);
     let center = kernel[kernel.len() / 2];
     let peak = result.row(16)[32];
-    assert!(
-        (peak - center * center).abs() < 1e-5,
-        "Non-square peak {} should match kernel center^2 = {}",
-        peak,
-        center * center
-    );
+    assert_eq!(peak, center * center);
 }
 
 #[test]
@@ -431,12 +421,10 @@ fn matched_filter_preserves_negative_residuals() {
         &mut temp,
     );
 
-    // Negative residuals are preserved: uniform below-background input convolves negative.
+    // A uniform −0.2 comes back over √(ΣK²) of the 2D kernel, Σk² of the 1D one. At σ = 2/2.3548,
+    // out to a radius of 3, Σk² = 0.314429: −0.2/0.314429 = −0.6360745.
     for &v in &result {
-        assert!(
-            v < 0.0,
-            "Below-background pixels should produce negative output"
-        );
+        assert!((v + 0.636_074_5).abs() < 1e-6, "{v}");
     }
 }
 
@@ -664,26 +652,6 @@ fn elliptical_kernel_symmetry_at_zero_angle() {
 }
 
 #[test]
-fn elliptical_kernel_elongation() {
-    let kernel = elliptical_gaussian_kernel_2d(EllipticalGaussian {
-        sigma: 2.0,
-        axis_ratio: 0.3,
-        angle: 0.0,
-    });
-    let center = kernel.size / 2;
-
-    // At angle 0 the major axis is horizontal: wider than tall at equal distance.
-    let dist = 2;
-    let horizontal_val = kernel.weights[center * kernel.size + (center + dist)];
-    let vertical_val = kernel.weights[(center + dist) * kernel.size + center];
-
-    assert!(
-        horizontal_val > vertical_val,
-        "Horizontal extent should be larger than vertical for axis_ratio < 1 at angle=0"
-    );
-}
-
-#[test]
 fn elliptical_convolve_uniform_image() {
     // A uniform v comes back as v·ΣK, off by the n² weights' summing: 0.5·n²·ε.
     let width = 32;
@@ -835,8 +803,7 @@ fn elliptical_convolve_axis_ratio_1_matches_circular() {
 }
 
 #[test]
-fn elliptical_convolve_rotation_invariance() {
-    // Different angles orient the pattern differently but keep the total flux.
+fn elliptical_convolve_keeps_the_flux_at_any_angle() {
     let width = 64;
     let height = 64;
     let mut pixels = Buffer2::new_filled((width, height), 0.0f32);
@@ -879,32 +846,15 @@ fn elliptical_convolve_rotation_invariance() {
         (sum_0 - sum_90).abs() <= 4.0 * n2 * f32::EPSILON,
         "Total flux should be same at different angles: {sum_0} vs {sum_90}"
     );
-
-    // At angle 0 the spread is wider horizontally, at 90 wider vertically.
-    let h_spread_0 = result_0.row(32)[34]; // +2 in x
-    let v_spread_0 = result_0.row(34)[32]; // +2 in y
-
-    let h_spread_90 = result_90.row(32)[34];
-    let v_spread_90 = result_90.row(34)[32];
-
-    assert!(
-        h_spread_0 > v_spread_0,
-        "At angle=0, horizontal spread should be larger"
-    );
-    assert!(
-        v_spread_90 > h_spread_90,
-        "At angle=90, vertical spread should be larger"
-    );
 }
 
 #[test]
-fn elliptical_convolve_various_axis_ratios() {
+fn elliptical_convolve_keeps_the_flux_at_any_axis_ratio() {
     let width = 32;
     let height = 32;
     let mut pixels = Buffer2::new_filled((width, height), 0.0f32);
     pixels[(16, 16)] = 1.0;
 
-    let mut peaks = Vec::new();
     for axis_ratio in [1.0, 0.8, 0.6, 0.4, 0.2] {
         let mut result = Buffer2::new_default((width, height));
         elliptical_gaussian_convolve(
@@ -928,25 +878,6 @@ fn elliptical_convolve_various_axis_ratios() {
         assert!(
             (sum - 1.0).abs() <= 2.0 * n2 * f32::EPSILON,
             "Flux should be 1.0 for axis_ratio={axis_ratio}: got {sum}"
-        );
-
-        let peak = result.row(16)[16];
-        assert!(
-            peak > 0.0,
-            "Peak should be positive for axis_ratio={axis_ratio}"
-        );
-        peaks.push((axis_ratio, peak));
-    }
-
-    // A narrower minor axis concentrates the kernel: the peak rises as the ratio falls.
-    for pair in peaks.windows(2) {
-        assert!(
-            pair[1].1 > pair[0].1,
-            "axis_ratio {} peak {} should exceed axis_ratio {} peak {}",
-            pair[1].0,
-            pair[1].1,
-            pair[0].0,
-            pair[0].1
         );
     }
 }

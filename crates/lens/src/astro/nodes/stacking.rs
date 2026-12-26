@@ -1,14 +1,14 @@
 //! The light sets, and their calibration, registration and stacking.
 
 use std::mem;
-use std::path::Path;
 
 use common::ErrorChain;
 use lumos::{
     AlignStackConfig, AlignStackConfigError, AlignStackResult, Anchor, CalibratedLights,
-    CalibrationMasters, CalibrationReport, CosmicRayConfig, DrizzleConfig, DrizzleSampling,
-    DrizzleScale, DropShape, FrameFilter, FrameRegistration, Framing, LightGroup, LinearImage,
-    Pixfrac, ProgressMonitor, QualityPlanes, Reference,
+    CalibrationMasters, CalibrationReport, CombineReport, CosmicRayConfig, DrizzleConfig,
+    DrizzleReport, DrizzleSampling, DrizzleScale, DropShape, FrameFilter, FrameRegistration,
+    Framing, IngestConfig, LightGroup, LinearImage, Pixfrac, ProgressMonitor, QualityPlanes,
+    Reference, StackConfig, WarpConfig,
 };
 use scenarium::async_lambda;
 use scenarium::{
@@ -16,22 +16,34 @@ use scenarium::{
     InvokeResult, LibraryBuilder, OutputDecl, OutputDemand,
 };
 
-use crate::astro::config::full_scale::FullScale;
+use crate::astro::config::fits_full_scale::FitsFullScale;
 use crate::astro::config::preset::Preset;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
+use crate::astro::light_names::LightNames;
 use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet, Night};
 use crate::astro::masters::MASTERS_DATA_TYPE;
 use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
+use crate::blocking;
 use crate::choice::Choice;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
 const LIGHT_SET_FUNC_ID: FuncId = FuncId::literal("63d1035a-dc4a-4ac4-9618-b11fc131767c");
 const STACK_LIGHTS_FUNC_ID: FuncId = FuncId::literal("b02f5c42-7bda-48f6-81dd-81338efbb126");
 
+/// The inputs the lights, their masters and the three presets arrive on.
+const LIGHTS: usize = 0;
+const MASTERS: usize = 1;
+const DETECTION: usize = 2;
+const REGISTRATION: usize = 3;
+const COMBINE: usize = 4;
+
 /// The input the reference frame index arrives on.
 const REFERENCE: usize = 5;
+
+/// The input that says the sensor of files that name no color pattern.
+const SENSOR: usize = 6;
 
 /// The inputs the drizzle's scale and drop size arrive on.
 const DRIZZLE_SCALE: usize = 7;
@@ -86,12 +98,10 @@ fn align_to(image: DynamicValue, idx: &DynamicValue) -> InvokeResult<Option<Line
         return Err(InvokeError::invalid_input(
             ALIGN_TO,
             "unset beside a reference",
-            format_args!("an image"),
+            "an image".to_owned(),
         ));
     }
-    Image::take_planar(image).map(Some).map_err(|error| {
-        InvokeError::invalid_input(ALIGN_TO, "an image with no side past 2^30 px", error)
-    })
+    runtime::take_planes(ALIGN_TO, image).map(Some)
 }
 
 /// The filter that leaves out a light past `limit`, in σ of the lights' spread, by either of its
@@ -141,38 +151,142 @@ fn drizzle(
     }))
 }
 
+/// What the node's inputs ask for but the lights, and the image to align them to.
+#[derive(Debug, PartialEq)]
+struct StackRequest {
+    config: AlignStackConfig,
+    cosmic_ray: Option<CosmicRayConfig>,
+    ingest: IngestConfig,
+}
+
+impl StackRequest {
+    fn of(inputs: &[DynamicValue], demand: &[OutputDemand]) -> InvokeResult<Self> {
+        Ok(Self {
+            config: AlignStackConfig {
+                detection: DetectionPreset::resolve(&inputs[DETECTION]),
+                registration: RegistrationPreset::resolve(&inputs[REGISTRATION]),
+                warp: WarpConfig::default(),
+                stack: StackConfig {
+                    quality: quality(demand),
+                    ..CombineMethodChoice::resolve(&inputs[COMBINE])
+                },
+                drizzle: drizzle(demand, &inputs[DRIZZLE_SCALE], &inputs[DROP_SIZE])?,
+                reference: reference(&inputs[REFERENCE])?,
+                framing: Framing::of(&inputs[FRAMING]),
+                filter: filter(&inputs[QUALITY_LIMIT])?,
+            },
+            cosmic_ray: inputs[COSMIC_RAYS]
+                .required_bool()
+                .then(CosmicRayConfig::default),
+            ingest: SensorChoice::of(&inputs[SENSOR])
+                .ingest(FitsFullScale::of(FULL_SCALE, &inputs[FULL_SCALE])?),
+        })
+    }
+}
+
+/// A line of the run's log.
+#[derive(Debug, PartialEq, Eq)]
+enum Note {
+    Info(String),
+    Warn(String),
+}
+
 /// What the run did to its lights, in one line: how many are in the stack, and which one the
 /// others are aligned to, or that all are to the image `Align To` holds.
-fn summary<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> String {
+fn summary(result: &AlignStackResult, names: &LightNames) -> String {
     let reference = result.reference();
     let aligned_to = match result.lights()[reference].registration {
-        FrameRegistration::Reference { .. } => file_name(&lights[reference]),
-        FrameRegistration::Registered { .. } | FrameRegistration::Dropped(_) => {
-            "the image given".to_owned()
-        }
+        FrameRegistration::Reference { .. } => &names[reference],
+        FrameRegistration::Registered { .. } | FrameRegistration::Dropped(_) => "the image given",
     };
     format!(
         "Stacked {} of {} lights, aligned to {aligned_to}.",
         result.stacked_count(),
-        lights.len(),
+        result.lights().len(),
     )
 }
 
 /// One warning that names each light left out of the stack and why, a light a line; `None` when
 /// every light is in it.
-fn dropped_warning<P: AsRef<Path>>(result: &AlignStackResult, lights: &[P]) -> Option<String> {
+fn dropped_warning(result: &AlignStackResult, names: &LightNames) -> Option<String> {
     let lines: Vec<String> = result
         .lights()
         .iter()
-        .zip(lights)
-        .filter_map(|(outcome, light)| match &outcome.registration {
+        .enumerate()
+        .filter_map(|(idx, outcome)| match &outcome.registration {
             FrameRegistration::Dropped(reason) => {
-                Some(format!("{}: {}", file_name(light), ErrorChain::new(reason)))
+                Some(format!("{}: {}", &names[idx], ErrorChain::new(reason)))
             }
             FrameRegistration::Reference { .. } | FrameRegistration::Registered { .. } => None,
         })
         .collect();
     (!lines.is_empty()).then(|| format!("Left out of the stack:\n{}", lines.join("\n")))
+}
+
+/// What the combine of `count` lights, of `samples` channel samples in all, decided that the person
+/// can act on: the share its rejection took, by which they judge its sigma, and the lights whose
+/// gain came from less than their stars. The stack's flags, trails, thin edges and variance are not
+/// among it: no input of the node moves them, and it has no output for the variance.
+fn combine_notes(report: &CombineReport, count: usize, samples: u64) -> Vec<Note> {
+    let CombineReport {
+        excluded_samples: _,
+        kept_flagged_samples: _,
+        rejected_low,
+        rejected_high,
+        trail_samples: _,
+        small_n_fallback_pixels: _,
+        pixel_gain_frames,
+        assumed_gain_frames,
+        variance_bg_only: _,
+        aperture_variance_ratio: _,
+    } = *report;
+    let mut notes = Vec::new();
+    if rejected_low > 0 || rejected_high > 0 {
+        notes.push(Note::Info(format!(
+            "Rejected {} of the samples as too low and {} as too high.",
+            share(rejected_low, samples),
+            share(rejected_high, samples),
+        )));
+    }
+    if assumed_gain_frames > 0 {
+        notes.push(Note::Warn(format!(
+            "{assumed_gain_frames} of {count} lights taken at the gain their files state, 1 where \
+             they state none, as neither stars nor bright pixels measured theirs."
+        )));
+    }
+    if pixel_gain_frames > 0 {
+        notes.push(Note::Warn(format!(
+            "{pixel_gain_frames} of {count} lights scaled by their bright pixels, which the seeing \
+             moves, as too few stars matched."
+        )));
+    }
+    notes
+}
+
+/// `part` of `whole` in percent to two decimals, one above 0 never as 0.
+fn share(part: u64, whole: u64) -> String {
+    let percent = 100.0 * part as f64 / whole as f64;
+    if part > 0 && percent < 0.005 {
+        "<0.01 %".to_owned()
+    } else {
+        format!("{percent:.2} %")
+    }
+}
+
+/// The warning of what the drizzle could not place. What it left out as an outlier is its job, and
+/// its noise correlation a fact of its drops.
+fn drizzle_warning(report: &DrizzleReport) -> Option<String> {
+    let DrizzleReport {
+        unconverged_points,
+        masked_pixels: _,
+        noise_correlation: _,
+    } = *report;
+    (unconverged_points > 0).then(|| {
+        format!(
+            "{unconverged_points} pixels of the lights left out of the drizzled image, as their \
+             distortion could not be inverted."
+        )
+    })
 }
 
 /// A warning for each thing the calibration of `count` lights could not check, or did in a weaker
@@ -254,13 +368,6 @@ fn inferred_mono(report: &CalibrationReport, count: usize) -> Option<String> {
     })
 }
 
-fn file_name(path: &impl AsRef<Path>) -> String {
-    let path = path.as_ref();
-    path.file_name()
-        .map_or_else(|| path.display(), |name| Path::new(name).display())
-        .to_string()
-}
-
 pub(crate) fn register(library: &mut LibraryBuilder) {
     library.add(
         Func::builder(
@@ -304,33 +411,24 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             async_lambda!(move |Invocation { ctx, inputs, demand, outputs, .. }| {
                 cancel = ctx.cancel_flag(),
                 progress = runtime::step_progress(ctx.steps()),
-                quality = quality(demand),
             } => {
                 debug_assert_eq!(inputs.len(), 15);
                 debug_assert_eq!(outputs.len(), 4);
 
-                let night = Night::of_inputs(mem::take(&mut inputs[0]), &inputs[1]);
+                let night = Night::of_inputs(mem::take(&mut inputs[LIGHTS]), &inputs[MASTERS]);
                 let lights = LightSet::joined(night, &inputs[OTHER_NIGHTS]);
-                let mut stack = CombineMethodChoice::resolve(&inputs[4]);
-                stack.quality = quality;
                 let align_to = align_to(mem::take(&mut inputs[ALIGN_TO]), &inputs[REFERENCE])?;
-                let reference = reference(&inputs[REFERENCE])?;
-                let drizzle = drizzle(demand, &inputs[DRIZZLE_SCALE], &inputs[DROP_SIZE])?;
-                let ingest = SensorChoice::of(&inputs[6])
-                    .ingest(FullScale::of(FULL_SCALE, &inputs[FULL_SCALE])?);
-                let cosmic_ray = inputs[COSMIC_RAYS].required_bool().then(CosmicRayConfig::default);
-                let mut config = AlignStackConfig {
-                    detection: DetectionPreset::resolve(&inputs[2]),
-                    registration: RegistrationPreset::resolve(&inputs[3]),
-                    stack,
-                    reference,
-                    framing: Framing::of(&inputs[FRAMING]),
-                    filter: filter(&inputs[QUALITY_LIMIT])?,
-                    drizzle,
-                    ..AlignStackConfig::default()
-                };
+                let request = StackRequest::of(inputs, demand)?;
+                let StackConfig { combine, quality, .. } = request.config.stack;
+                let paths: Vec<&String> = lights.paths().collect();
+                let names = LightNames::of(&paths);
 
-                let (result, lights) = runtime::run_cancellable(cancel, move |cancel| {
+                let result = blocking::run_cancellable(cancel, move |cancel| {
+                    let StackRequest {
+                        mut config,
+                        cosmic_ray,
+                        ingest,
+                    } = request;
                     // Refused: its stars as a value of their own, a second thing to wire that
                     // nobody can look at.
                     if let Some(image) = align_to {
@@ -355,20 +453,36 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         &ingest,
                         ProgressMonitor::new(progress, cancel),
                     )
-                    .map(|result| (result, lights))
                 })
                 .await?;
 
-                let lights: Vec<&String> = lights.paths().collect();
-                ctx.info(summary(&result, &lights));
-                if let Some(dropped) = dropped_warning(&result, &lights) {
+                ctx.info(summary(&result, &names));
+                if let Some(dropped) = dropped_warning(&result, &names) {
                     ctx.warn(dropped);
                 }
+                let count = result.stacked_count();
+                if let Some(fallback) = runtime::fallback_warning("lights", &combine, count) {
+                    ctx.warn(fallback);
+                }
+                let samples = (result.product.image.desc().sample_count() * count) as u64;
+                for note in combine_notes(&result.product.report.combine, count, samples) {
+                    match note {
+                        Note::Info(line) => ctx.info(line),
+                        Note::Warn(line) => ctx.warn(line),
+                    }
+                }
+                let drizzled = result.drizzled.as_ref();
+                if let Some(report) = drizzled.and_then(|drizzled| drizzled.report.drizzle)
+                    && let Some(unplaced) = drizzle_warning(&report)
+                {
+                    ctx.warn(unplaced);
+                }
                 if let Some(calibration) = &result.product.report.calibration {
-                    if let Some(inferred) = inferred_mono(calibration, lights.len()) {
+                    let count = result.lights().len();
+                    if let Some(inferred) = inferred_mono(calibration, count) {
                         ctx.info(inferred);
                     }
-                    for warning in calibration_warnings(calibration, lights.len()) {
+                    for warning in calibration_warnings(calibration, count) {
                         ctx.warn(warning);
                     }
                 }
@@ -395,7 +509,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .revision(3)
+        .revision(10)
         .description("Calibrates, aligns, and stacks selected light frames into one image.")
         .category("Astro")
         .pure()
@@ -473,7 +587,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                 "Lights with masters of their own, from Light Set nodes, stacked with these.",
             ),
         )
-        .input(15, FullScale::input())
+        .input(15, FitsFullScale::input())
         .output(
             1,
             OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Stacked image."),
@@ -514,16 +628,190 @@ fn masters_input() -> InputDecl {
 mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
     use lumos::{
-        CalibrationReport, DarkComparison, DrizzleConfig, DrizzleSampling, DrizzleScale, DropShape,
-        FrameFilter, LinearImage, Pixfrac, QualityPlanes, Reference, TemperatureSource,
+        AlignStackConfig, BayerPattern, CalibrationReport, Combine, CombineReport, CosmicRayConfig,
+        DarkComparison, DrizzleConfig, DrizzleReport, DrizzleSampling, DrizzleScale, DropShape,
+        FloatScale, FrameFilter, Framing, IngestConfig, LinearImage, Mosaic, Pixfrac,
+        QualityPlanes, Reference, RegistrationConfig, StackConfig, StarDetectionConfig,
+        TemperatureSource, UndeclaredCfa,
     };
-    use scenarium::{DynamicValue, OutputDemand};
-
-    use crate::image::Image;
+    use scenarium::{ConstValue, DynamicValue, OutputDemand};
 
     use crate::astro::nodes::stacking::{
-        align_to, calibration_warnings, drizzle, filter, inferred_mono, quality, reference,
+        COMBINE, COSMIC_RAYS, DETECTION, DRIZZLE_SCALE, DROP_SIZE, FRAMING, FULL_SCALE, Note,
+        QUALITY_LIMIT, REFERENCE, REGISTRATION, SENSOR, StackRequest, align_to,
+        calibration_warnings, combine_notes, drizzle, drizzle_warning, filter, inferred_mono,
+        quality, reference, share,
     };
+    use crate::astro::nodes::{MlModelPaths, astro_library};
+    use crate::image::Image;
+    use crate::image::nodes::image_library;
+    use crate::test_internals::default_inputs;
+
+    /// The inputs a node is placed with ask for the default run, and each input alone at another
+    /// value moves its own field and no other.
+    #[test]
+    fn each_input_reaches_its_own_field_of_the_run() {
+        type Expect<'a> = &'a dyn Fn(&mut StackRequest);
+
+        let mut library = astro_library(&MlModelPaths::default());
+        library.merge(image_library());
+        let library = library.build();
+        let inputs = default_inputs(library.by_name("Stack Lights").unwrap());
+        let demand = [OutputDemand::Produce; 4];
+        let default = || StackRequest {
+            config: AlignStackConfig {
+                stack: StackConfig {
+                    quality: QualityPlanes {
+                        coverage: true,
+                        weight: true,
+                        inverse_variance: false,
+                        dispersion: false,
+                    },
+                    ..StackConfig::light()
+                },
+                drizzle: Some(DrizzleConfig::default()),
+                ..AlignStackConfig::default()
+            },
+            cosmic_ray: None,
+            ingest: IngestConfig::default(),
+        };
+        assert_eq!(StackRequest::of(&inputs, &demand).unwrap(), default());
+
+        let pick = |name: &str| ConstValue::Enum(name.to_owned());
+        let drops = |scale, pixfrac| {
+            Some(DrizzleConfig {
+                sampling: DrizzleSampling::Drops {
+                    shape: DropShape::Square,
+                    scale: DrizzleScale::new(scale),
+                    pixfrac: Pixfrac::new(pixfrac),
+                },
+                ..DrizzleConfig::default()
+            })
+        };
+        let cases: [(usize, ConstValue, Expect<'_>); 11] = [
+            (DETECTION, pick("wide_field"), &|asked| {
+                asked.config.detection = StarDetectionConfig::wide_field();
+            }),
+            (REGISTRATION, pick("precise"), &|asked| {
+                asked.config.registration = RegistrationConfig::precise();
+            }),
+            (COMBINE, pick("median"), &|asked| {
+                asked.config.stack.combine = Combine::Median;
+            }),
+            (REFERENCE, ConstValue::Int(2), &|asked| {
+                asked.config.reference = Reference::Idx(2);
+            }),
+            (SENSOR, pick("rggb"), &|asked| {
+                asked.ingest.decode.fits.undeclared_cfa =
+                    UndeclaredCfa::Pattern(Mosaic::Bayer(BayerPattern::Rggb));
+            }),
+            (DRIZZLE_SCALE, ConstValue::Float(3.0), &|asked| {
+                asked.config.drizzle = drops(3.0, Pixfrac::DEFAULT.get());
+            }),
+            (DROP_SIZE, ConstValue::Float(0.5), &|asked| {
+                asked.config.drizzle = drops(DrizzleScale::DEFAULT.get(), 0.5);
+            }),
+            (COSMIC_RAYS, ConstValue::Bool(true), &|asked| {
+                asked.cosmic_ray = Some(CosmicRayConfig::default());
+            }),
+            (FRAMING, pick("union"), &|asked| {
+                asked.config.framing = Framing::Union;
+            }),
+            (QUALITY_LIMIT, ConstValue::Float(3.0), &|asked| {
+                asked.config.filter = Some(FrameFilter {
+                    max_score_deviation: Some(3.0),
+                    max_eccentricity_deviation: Some(3.0),
+                });
+            }),
+            (FULL_SCALE, ConstValue::Float(65_535.0), &|asked| {
+                asked.ingest.decode.float_scale = FloatScale::FullScale(65_535.0);
+            }),
+        ];
+        for (idx, value, expect) in cases {
+            let mut inputs = inputs.clone();
+            inputs[idx] = value.into();
+            let mut expected = default();
+            expect(&mut expected);
+            assert_ne!(expected, default(), "input {idx}");
+            assert_eq!(
+                StackRequest::of(&inputs, &demand).unwrap(),
+                expected,
+                "input {idx}"
+            );
+        }
+    }
+
+    /// Each fact the person can act on is one line with its count, none where nothing met it. Of
+    /// 10 000 samples, 31 and 52 are 0.31 % and 0.52 %.
+    #[test]
+    fn a_combine_notes_what_its_rejection_took_and_the_gains_it_assumed() {
+        assert_eq!(
+            combine_notes(&CombineReport::default(), 10, 10_000),
+            Vec::<Note>::new()
+        );
+        let unnoted = CombineReport {
+            trail_samples: 3,
+            small_n_fallback_pixels: 4,
+            variance_bg_only: true,
+            ..CombineReport::default()
+        };
+        assert_eq!(combine_notes(&unnoted, 10, 10_000), Vec::<Note>::new());
+        let report = CombineReport {
+            rejected_low: 31,
+            rejected_high: 52,
+            assumed_gain_frames: 2,
+            pixel_gain_frames: 3,
+            ..CombineReport::default()
+        };
+        assert_eq!(
+            combine_notes(&report, 10, 10_000),
+            [
+                Note::Info(
+                    "Rejected 0.31 % of the samples as too low and 0.52 % as too high.".to_owned()
+                ),
+                Note::Warn(
+                    "2 of 10 lights taken at the gain their files state, 1 where they state none, \
+                     as neither stars nor bright pixels measured theirs."
+                        .to_owned()
+                ),
+                Note::Warn(
+                    "3 of 10 lights scaled by their bright pixels, which the seeing moves, as too \
+                     few stars matched."
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    /// 1 of 20 000 is 0.005 %, the least that prints as 0.01; 1 of 20 001 would print as 0.00.
+    #[test]
+    fn a_share_above_none_never_reads_as_none() {
+        assert_eq!(share(0, 20_000), "0.00 %");
+        assert_eq!(share(1, 20_001), "<0.01 %");
+        assert_eq!(share(1, 20_000), "0.01 %");
+        assert_eq!(share(20_000, 20_000), "100.00 %");
+    }
+
+    #[test]
+    fn a_drizzle_warns_of_the_pixels_it_could_not_place() {
+        let placed = DrizzleReport {
+            masked_pixels: 5,
+            noise_correlation: Some(1.5),
+            ..DrizzleReport::default()
+        };
+        assert_eq!(drizzle_warning(&placed), None);
+        assert_eq!(
+            drizzle_warning(&DrizzleReport {
+                unconverged_points: 7,
+                ..placed
+            })
+            .as_deref(),
+            Some(
+                "7 pixels of the lights left out of the drizzled image, as their distortion could \
+                 not be inverted."
+            )
+        );
+    }
 
     /// Each ancillary plane is computed exactly when its output has a reader.
     #[test]

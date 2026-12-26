@@ -38,8 +38,6 @@ pub struct DetectionDiagnostics {
     /// Median eccentricity of the unsaturated stars, `None` when there is none: a round star reads
     /// near 0, and a light whose guiding or optics elongated every star reads high.
     pub median_eccentricity: Option<f32>,
-    /// Median SNR of the unsaturated stars, `None` when there is none.
-    pub median_snr: Option<f32>,
     /// Where the matched filter's FWHM came from.
     pub fwhm: FwhmSource,
 }

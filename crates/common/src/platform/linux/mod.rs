@@ -4,11 +4,13 @@
 
 mod cgroup_memory;
 mod mount_table;
+mod xattrs;
 
-use std::ffi::CString;
-use std::fs::File;
+use std::ffi::{CStr, CString};
+use std::fs::{File, Permissions};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -24,6 +26,36 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
 
 pub(super) fn sync(file: &File) -> io::Result<()> {
     file.sync_all()
+}
+
+/// The access control list of a file, as an attribute.
+const ACL: &CStr = c"system.posix_acl_access";
+
+/// With an ACL, the group bits of the mode are its mask, what a person it names may do at most
+/// ([acl(5)](https://man7.org/linux/man-pages/man5/acl.5.html)). Without it they are the group's
+/// own, so a list that does not carry over takes them away: too little access is seen, too much is
+/// not.
+pub(super) fn carry_metadata(from: &File, to: &File) -> io::Result<()> {
+    let names = match xattrs::names(from) {
+        Err(error) if unix::refuses_metadata(&error) => return Ok(()),
+        names => names?,
+    };
+    for name in names {
+        let is_acl = name.as_c_str() == ACL;
+        if !is_acl && !name.as_bytes().starts_with(b"user.") {
+            continue;
+        }
+        match xattrs::get(from, &name).and_then(|value| xattrs::set(to, &name, &value)) {
+            Err(error) if unix::refuses_metadata(&error) => {
+                if is_acl {
+                    let mode = to.metadata()?.permissions().mode();
+                    to.set_permissions(Permissions::from_mode(mode & !0o070))?;
+                }
+            }
+            carried => carried?,
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn available_memory() -> u64 {
@@ -187,6 +219,35 @@ pub(crate) mod internals {
         let answered = unsafe { libc::mincore(start, map.len(), residency.as_mut_ptr()) } == 0;
         answered
             .then(|| residency.iter().filter(|&&page| page & 1 == 1).count() as f64 / pages as f64)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use std::ffi::CStr;
+    use std::fs::File;
+    use std::path::Path;
+    use std::time::SystemTime;
+
+    use crate::platform::linux::xattrs;
+    use crate::platform::unix;
+
+    pub(crate) const fn set_created(_path: &Path, _time: SystemTime) -> bool {
+        false
+    }
+
+    pub(crate) fn set_attribute(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        match xattrs::set(&File::open(path).unwrap(), name, value) {
+            Err(error) if unix::refuses_metadata(&error) => false,
+            set => {
+                set.unwrap();
+                true
+            }
+        }
+    }
+
+    pub(crate) fn attribute(path: &Path, name: &CStr) -> Vec<u8> {
+        xattrs::get(&File::open(path).unwrap(), name).unwrap()
     }
 }
 

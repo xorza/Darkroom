@@ -26,7 +26,7 @@ impl ThresholdParams {
 
     /// Fill `mask` from a residual, an image whose sky is already subtracted (matched-filtered or
     /// not): bit `i` set where `residual[i] > sigma · max(noise[i], min_noise)`. `residual` and
-    /// `noise` have the mask's dimensions; the mask's row padding is left clear.
+    /// `noise` have the mask's size; the mask's row padding is left clear.
     pub(crate) fn fill_mask(
         self,
         residual: &Buffer2<f32>,

@@ -32,7 +32,7 @@ impl FwhmMode {
 }
 
 /// Configuration for selecting or estimating the matched-filter FWHM.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FwhmConfig {
     /// The matched filter's FWHM, or `None` to threshold the residual without one.
     pub mode: Option<FwhmMode>,

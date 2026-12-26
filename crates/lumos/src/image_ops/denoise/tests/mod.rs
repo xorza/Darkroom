@@ -4,19 +4,21 @@ mod real_data;
 use common::Libm;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
+use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::denoise;
 use crate::image_ops::denoise::{Denoise, Smooths, Threshold};
-use crate::internals::assertions::assert_close;
+use crate::internals::assertions::{assert_close, bits};
 use crate::internals::images::{mono_image, rgb_image};
 use crate::internals::synthetic::metrics::pixel_stats;
 use crate::internals::synthetic::patterns;
-use crate::internals::synthetic::sky_field::SkyNoise;
+use crate::internals::synthetic::sky_field::SyntheticSkyNoise;
 use crate::math::wavelet;
 use common::Rng;
 use common::USize2;
 
-fn noisy(size: USize2, bg: f32, noise: SkyNoise) -> Vec<f32> {
+fn noisy(size: USize2, bg: f32, noise: SyntheticSkyNoise) -> Vec<f32> {
     let mut px = vec![bg; size.pixel_count()];
     patterns::add_gaussian_noise(&mut px, noise.sigma, noise.seed);
     px
@@ -60,11 +62,11 @@ fn the_second_layer_reads_its_own_noise() {
             .sqrt()
     };
     let size = USize2::new(512, 512);
-    let noise = SkyNoise {
+    let noise = SyntheticSkyNoise {
         sigma: 0.01,
         seed: 77,
     };
-    let mut smooths = Smooths::new(size);
+    let mut smooths = Smooths::new(size, None);
     smooths
         .fine
         .pixels_mut()
@@ -116,7 +118,7 @@ fn the_second_layer_reads_its_own_noise() {
 fn denoise_reduces_white_noise_and_preserves_mean() {
     let size = USize2::new(128, 128);
     let (bg, sigma) = (0.5, 0.05);
-    let px = noisy(size, bg, SkyNoise { sigma, seed: 12345 });
+    let px = noisy(size, bg, SyntheticSkyNoise { sigma, seed: 12345 });
     let in_std = pixel_stats(&px).std as f32;
 
     let mut img = mono_image(size, px);
@@ -124,8 +126,10 @@ fn denoise_reduces_white_noise_and_preserves_mean() {
     let out = img.channel(0).to_vec();
 
     let out_std = pixel_stats(&out).std as f32;
+    // The coarse residual of four scales alone holds 0.030 of white noise, and eight seeds leave
+    // 0.053 to 0.073, 0.064 on average, so the bound is five of their deviations above.
     assert!(
-        out_std < 0.6 * in_std,
+        out_std <= 0.1 * in_std,
         "white noise reduced: out_std {out_std} vs in_std {in_std}"
     );
     // What denoising removes is thresholded white noise, zero-mean: over 16 384 pixels its mean is
@@ -140,7 +144,7 @@ fn higher_k_smooths_more() {
     let px = noisy(
         size,
         0.5,
-        SkyNoise {
+        SyntheticSkyNoise {
             sigma: 0.04,
             seed: 7,
         },
@@ -173,7 +177,7 @@ fn strength_zero_is_identity_and_blends_between() {
     let px = noisy(
         size,
         0.5,
-        SkyNoise {
+        SyntheticSkyNoise {
             sigma: 0.05,
             seed: 3,
         },
@@ -236,7 +240,7 @@ fn stars_keep_their_height_and_the_sky_goes_quiet() {
     let mut pixels = noisy(
         size,
         0.05,
-        SkyNoise {
+        SyntheticSkyNoise {
             sigma: SIGMA,
             seed: 21,
         },
@@ -297,7 +301,7 @@ fn correlated_noise_goes_with_the_white() {
     let white = noisy(
         size,
         0.05,
-        SkyNoise {
+        SyntheticSkyNoise {
             sigma: 0.001,
             seed: 13,
         },
@@ -319,6 +323,71 @@ fn correlated_noise_goes_with_the_white() {
         .unwrap();
         let left = pixel_stats(denoised.channel(0)).std / pixel_stats(&pixels).std;
         assert!(left <= bound, "{threshold:?} leaves {left}");
+    }
+}
+
+/// A sky of 0.1 with σ 0.001 beside a border no frame reached comes out as quiet at the border as
+/// elsewhere. The bounds on the rms about 0.1 of the four columns beside it stand over the most
+/// that 24 seeds leave there, 0.32σ, 0.08σ and 0.13σ, as in four columns amid the sky: the hard
+/// rule keeps a stray coefficient of 3σ whole, 0.15σ of these 384 pixels. A border smoothed in as
+/// data leaves 0.75σ to 2.7σ. What the border holds, 0 or 0.9, moves no bit of the data, and it
+/// keeps its own.
+#[test]
+fn a_border_of_fills_leaves_the_sky_beside_it_alone() {
+    const SIGMA: f32 = 0.001;
+    let size = USize2::new(160, 96);
+    let is_fill = |idx: usize| idx % size.width < 64;
+    let fills: Vec<usize> = (0..size.pixel_count())
+        .filter(|&idx| is_fill(idx))
+        .collect();
+    let sky = noisy(
+        size,
+        0.1,
+        SyntheticSkyNoise {
+            sigma: SIGMA,
+            seed: 31,
+        },
+    );
+    let split = |plane: &[f32]| {
+        let at = |fill: bool| -> Vec<f32> {
+            (0..size.pixel_count())
+                .filter(|&idx| is_fill(idx) == fill)
+                .map(|idx| plane[idx])
+                .collect()
+        };
+        (at(true), at(false))
+    };
+    for (threshold, bound) in [
+        (Threshold::Hard, 0.35),
+        (Threshold::Soft, 0.1),
+        (Threshold::Bivariate, 0.15),
+    ] {
+        let run = |fill: f32| {
+            let pixels = (0..size.pixel_count())
+                .map(|idx| if is_fill(idx) { fill } else { sky[idx] })
+                .collect();
+            let mut image = mono_image(size, pixels);
+            image.set_flags(PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &fills));
+            Denoise {
+                threshold,
+                ..Denoise::default()
+            }
+            .apply(&mut image)
+            .unwrap();
+            image.channel(0).pixels().to_vec()
+        };
+        let (black, bright) = (run(0.0), run(0.9));
+        let (black_fills, black_data) = split(&black);
+        let (bright_fills, bright_data) = split(&bright);
+        assert_eq!(bits(&black_fills), vec![0.0f32.to_bits(); fills.len()]);
+        assert_eq!(bits(&bright_fills), vec![0.9f32.to_bits(); fills.len()]);
+        assert_eq!(bits(&black_data), bits(&bright_data), "{threshold:?}");
+        let square: f64 = (0..size.height)
+            .flat_map(|y| (64..68).map(move |x| y * size.width + x))
+            .map(|idx| (f64::from(black[idx]) - 0.1).libm_powi(2))
+            .sum();
+        let rms = (square / (4 * size.height) as f64).sqrt() / f64::from(SIGMA);
+        assert!(rms <= bound, "{threshold:?}: {rms}");
     }
 }
 
@@ -345,7 +414,7 @@ fn denoise_preserves_bright_feature() {
     let mut px = noisy(
         size,
         0.1,
-        SkyNoise {
+        SyntheticSkyNoise {
             sigma: 0.02,
             seed: 808,
         },
@@ -389,7 +458,7 @@ fn denoise_is_per_channel_on_rgb() {
         noisy(
             size,
             0.5,
-            SkyNoise {
+            SyntheticSkyNoise {
                 sigma: 0.03,
                 seed: 2024,
             },
@@ -397,7 +466,7 @@ fn denoise_is_per_channel_on_rgb() {
         noisy(
             size,
             0.5,
-            SkyNoise {
+            SyntheticSkyNoise {
                 sigma: 0.05,
                 seed: 4048,
             },
@@ -405,7 +474,7 @@ fn denoise_is_per_channel_on_rgb() {
         noisy(
             size,
             0.5,
-            SkyNoise {
+            SyntheticSkyNoise {
                 sigma: 0.04,
                 seed: 6072,
             },

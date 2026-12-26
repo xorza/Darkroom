@@ -3,9 +3,10 @@
 use simd::Kernel;
 use std::ops::Range;
 
+use common::USize2;
 use glam::{DVec2, USizeVec2};
 
-use crate::drizzle::accumulator::band_scan::BandScan;
+use crate::drizzle::accumulator::band_scan::{self, BandScan};
 use crate::drizzle::accumulator::drop_quad::DropQuad;
 use crate::drizzle::accumulator::frame_source::{DropOutcome, FrameSource, InputPixel};
 use crate::drizzle::accumulator::gaussian_taps::GaussianTaps;
@@ -137,8 +138,8 @@ pub(super) struct OutputBand<'a> {
     pub(super) rows: Range<usize>,
     pub(super) width: usize,
     pub(super) sums: SumsSpan<'a>,
-    /// Which band this is, and the input pixels every band scans for this frame, this one's and
-    /// the earlier ones', which decide whether a failed inversion is this band's to count.
+    /// Which band this is, and the input pixels every band scans for this frame, which decide
+    /// whether a failed inversion is this band's to count.
     pub(super) idx: usize,
     pub(super) scans: &'a [BandScan],
     pub(super) radial: &'a ScratchPool<RadialScratch>,
@@ -146,7 +147,7 @@ pub(super) struct OutputBand<'a> {
 }
 
 impl OutputBand<'_> {
-    /// Scatter one frame into this band, returning how many input pixels it is the first to scan
+    /// Scatter one frame into this band, returning how many of the input pixels it answers for
     /// could not be inverted through the warp's SIP correction.
     pub(super) fn distribute(&mut self, source: &FrameSource<'_>, plan: KernelPlan) -> usize {
         let unconverged = self.scatter(source, plan);
@@ -160,7 +161,7 @@ impl OutputBand<'_> {
             // directly than taken from it, but where each is an inversion.
             KernelPlan::Square { half_drop } if half_drop == 0.5 || source.inverts() => {
                 let mut lattice = self.lattice.acquire();
-                debug_assert!(lattice.has_shape(source.width()));
+                debug_assert!(lattice.has_shape(source.size().width));
                 self.distribute_square(source, |pixel| {
                     source.quad_of(pixel, || lattice.corners(source, pixel.pos, half_drop))
                 })
@@ -200,12 +201,13 @@ impl OutputBand<'_> {
         }
     }
 
-    /// Walk every input pixel whose drop can reach this band, and return how many of them this band
-    /// is the first to scan and could not invert.
+    /// Walk every input pixel whose drop can reach this band, and return how many of those this
+    /// band answers for did not invert.
     ///
     /// The one place the input is scanned: the kernels differ in the shape they give a drop, not in
-    /// how they find the pixels. A pixel that does not invert is visited by every band whose scan
-    /// reaches its row but counted by the first, so each is counted once.
+    /// how they find the pixels. The first band to scan a pixel answers for it, and for one no band
+    /// scans, as its drop would land off the output if it lands, the band whose share of the input
+    /// rows holds it: each pixel is counted once, the same whatever the bands.
     #[inline]
     fn scan<T>(
         &mut self,
@@ -213,7 +215,7 @@ impl OutputBand<'_> {
         mut drop: impl FnMut(InputPixel) -> DropOutcome<T>,
         mut deposit: impl FnMut(&mut Self, InputPixel, T),
     ) -> usize {
-        let width = source.width();
+        let USize2 { width, height } = source.size();
         let mut unconverged = 0;
         let scan = &self.scans[self.idx];
         for iy in scan.rows() {
@@ -233,6 +235,18 @@ impl OutputBand<'_> {
                                 .any(|scan| scan.contains(pixel.pos)),
                         );
                     }
+                }
+            }
+        }
+        if source.inverts() {
+            let share = |idx: usize| idx * height / self.scans.len();
+            for iy in share(self.idx)..share(self.idx + 1) {
+                for ix in band_scan::unscanned_cols(self.scans, iy, width).flatten() {
+                    let pixel = InputPixel {
+                        pos: USizeVec2::new(ix, iy),
+                        idx: iy * width + ix,
+                    };
+                    unconverged += usize::from(matches!(drop(pixel), DropOutcome::Unconverged));
                 }
             }
         }
@@ -477,7 +491,6 @@ mod tests {
     use crate::registration::distortion::sip::sip_order::SipOrder;
     use crate::registration::transform::Transform;
     use crate::registration::warp_transform::WarpTransform;
-    use common::USize2;
 
     #[derive(Debug)]
     struct LatticeCase {

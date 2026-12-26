@@ -8,13 +8,12 @@ use scenarium::{
 };
 
 use crate::core::preview_func;
-use crate::gui::format;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
+use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeLog, NodeRunState};
 use crate::gui::theme::Theme;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::hover::Hover;
@@ -38,7 +37,7 @@ pub(crate) struct NodeCtx<'a> {
     /// What a graph node declares (a library func, a special node's hardcoded spec, or a
     /// compound's face), or why the load kept a ghost node. A ghost node declares no ports; the
     /// user can still select, move and delete it.
-    declaration: Result<NodeDecl<'a>, DetachReason>,
+    decl: Result<NodeDecl<'a>, DetachReason>,
     run: RunView<'a>,
     /// Whether the pointer is over this node's body: [`Hover::Rest`] until the record pass sets
     /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`. Drives the const
@@ -71,8 +70,8 @@ impl<'a> NodeCtx<'a> {
     ///
     /// If the document holds no `node_id`: the document holds a placement exactly for every graph
     /// node and ghost node.
-    pub(super) fn resolve(graph_ctx: GraphCtx<'a>, node_id: NodeId, pos: Vec2) -> Self {
-        let (node, declaration, ghost_node) = if let Some(node) = graph_ctx.body().find(node_id) {
+    pub(crate) fn resolve(graph_ctx: GraphCtx<'a>, node_id: NodeId, pos: Vec2) -> Self {
+        let (node, decl, ghost_node) = if let Some(node) = graph_ctx.body().find(node_id) {
             (node, Ok(graph_ctx.scope().decl(node)), None)
         } else {
             let ghost = graph_ctx
@@ -82,12 +81,17 @@ impl<'a> NodeCtx<'a> {
             (&ghost.node, Err(ghost.reason), Some(ghost))
         };
         let run_state = graph_ctx.run_state();
-        let program_id = program_id(graph_ctx, node_id, node);
-        let run = match (program_id, node.compound(), graph_ctx.through()) {
-            (Some(id), _, _) => run_state.node(id).map_or(RunView::None, RunView::Node),
-            // An instance shows what the nodes inside it came to.
-            (None, Some(_), Some(path)) => run_state
-                .instance(path.child(node_id))
+        // A ghost node ran nothing: its declaration, whose func gave the result, is gone.
+        let run = match (decl, graph_ctx.through()) {
+            (Ok(NodeDecl::Func(func)), Some(path)) => run_state
+                .node(ProgramId::of(path, node_id), func.id())
+                .map_or(RunView::None, RunView::Node),
+            (Ok(NodeDecl::Instance(_)), Some(path)) => run_state
+                .instance(
+                    graph_ctx.document(),
+                    graph_ctx.library(),
+                    path.child(node_id),
+                )
                 .map_or(RunView::None, RunView::Instance),
             _ => RunView::None,
         };
@@ -97,7 +101,7 @@ impl<'a> NodeCtx<'a> {
             pos,
             node,
             ghost_node,
-            declaration,
+            decl,
             run,
             hover: Hover::Rest,
         }
@@ -126,18 +130,20 @@ impl<'a> NodeCtx<'a> {
         self.graph_ctx.theme()
     }
 
-    /// What the node is called ([`format::node_name`]).
+    /// What the node is called
+    /// ([`Document::node_name`](crate::core::document::Document::node_name)).
     pub(crate) fn name(self) -> &'a str {
-        format::node_name(match self.ghost_node {
-            Some(ghost) => ghost.title(),
-            None => self.graph_ctx.scope().title(self.node),
-        })
+        let NodeAddr { graph, node_id } = self.addr();
+        self.graph_ctx
+            .document()
+            .node_name(self.graph_ctx.library(), graph, node_id)
+            .expect("a context stands on a node its graph holds")
     }
 
     /// The declaration's name, or for a ghost node why the load took it out. Shown by the
     /// inspector pane.
     pub(crate) fn kind_label(self) -> &'a str {
-        match self.declaration {
+        match self.decl {
             Ok(decl) => decl.name(),
             Err(DetachReason::Unresolved(Unresolved::MissingFunc)) => "missing func",
             Err(DetachReason::Unresolved(Unresolved::MissingCompound)) => "missing compound",
@@ -151,7 +157,7 @@ impl<'a> NodeCtx<'a> {
 
     /// The declaration's description; empty for a ghost node or when it has none.
     pub(crate) fn description(self) -> &'a str {
-        self.declaration
+        self.decl
             .ok()
             .and_then(NodeDecl::description)
             .unwrap_or_default()
@@ -159,7 +165,7 @@ impl<'a> NodeCtx<'a> {
 
     /// A ghost node, rendered as a portless error card.
     pub(crate) const fn ghost(self) -> bool {
-        self.declaration.is_err()
+        self.decl.is_err()
     }
 
     /// What a ghost node declared when the load took it out, where a save kept it.
@@ -178,9 +184,9 @@ impl<'a> NodeCtx<'a> {
     /// node's saved inputs, then each input a ghost sits on that neither gives.
     pub(crate) fn ghost_inputs(self) -> impl Iterator<Item = GhostPort<'a>> {
         let (node_id, wiring, saved) = (self.node_id, self.ghost_wiring(), self.saved());
-        let declaration = self.declaration;
+        let decl = self.decl;
         let known = move |port: PortId| {
-            declaration.is_ok_and(|decl| decl.ports().input(port).is_some())
+            decl.is_ok_and(|decl| decl.ports().input(port).is_some())
                 || saved.is_some_and(|saved| saved.input(port).is_some())
         };
         let from_saved = saved
@@ -208,9 +214,9 @@ impl<'a> NodeCtx<'a> {
     /// output, each once however many ghost wires read it.
     pub(crate) fn ghost_outputs(self) -> impl Iterator<Item = GhostPort<'a>> {
         let (node_id, wiring, saved) = (self.node_id, self.ghost_wiring(), self.saved());
-        let declaration = self.declaration;
+        let decl = self.decl;
         let known = move |port: PortId| {
-            declaration.is_ok_and(|decl| decl.ports().output(port).is_some())
+            decl.is_ok_and(|decl| decl.ports().output(port).is_some())
                 || saved.is_some_and(|saved| saved.output(port).is_some())
         };
         let from_saved = saved
@@ -257,9 +263,9 @@ impl<'a> NodeCtx<'a> {
     /// an event, each once however many ghost subscriptions leave it.
     pub(crate) fn ghost_events(self) -> impl Iterator<Item = GhostEvent<'a>> {
         let (node_id, wiring, saved) = (self.node_id, self.ghost_wiring(), self.saved());
-        let declaration = self.declaration;
+        let decl = self.decl;
         let known = move |event: PortId| {
-            declaration.is_ok_and(|decl| decl.event(event).is_some())
+            decl.is_ok_and(|decl| decl.event(event).is_some())
                 || saved.is_some_and(|saved| saved.event(event).is_some())
         };
         let from_saved = saved
@@ -376,8 +382,7 @@ impl<'a> NodeCtx<'a> {
 
     /// Declared, like [`Self::sink`].
     fn triggers(self) -> NodeTriggers<'a> {
-        self.declaration
-            .map_or(NodeTriggers::None, NodeDecl::triggers)
+        self.decl.map_or(NodeTriggers::None, NodeDecl::triggers)
     }
 
     /// Whether the node has its own trigger, on its header: a sink, or an instance whose
@@ -402,7 +407,7 @@ impl<'a> NodeCtx<'a> {
     /// node with no outputs has nothing to store; a ghost node and a boundary node have no cache
     /// mode. An instance caches the values that leave it.
     pub(crate) fn cacheable(self) -> bool {
-        let Ok(decl) = self.declaration else {
+        let Ok(decl) = self.decl else {
             return false;
         };
         self.cache().is_some()
@@ -445,8 +450,8 @@ impl<'a> NodeCtx<'a> {
     }
 
     /// The program node of this node in the instance the pane shows, or `None` when it shows none
-    /// or the node emits none. Derived on each ask, as a path is 129 bytes and the context is
-    /// copied into every port's.
+    /// or the node emits none. Derived on each ask, as a program id is 129 bytes and the
+    /// context is copied into every port's.
     pub(crate) fn program_id(self) -> Option<ProgramId> {
         program_id(self.graph_ctx, self.node_id, self.node)
     }
@@ -474,11 +479,9 @@ impl<'a> NodeCtx<'a> {
             return None;
         };
         let failed = instance.failed()?;
-        let graphs = &self.graph_ctx.document().graphs;
-        let graph = graphs.graph_at(failed.path())?;
-        let node = graphs.graph(graph).find(failed.node_id())?;
-        let scope = graphs.scope(self.graph_ctx.library(), graph);
-        Some(format::node_name(scope.title(node)))
+        let document = self.graph_ctx.document();
+        let graph = document.graphs.graph_at(failed.path())?;
+        document.node_name(self.graph_ctx.library(), graph, failed.node_id())
     }
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.
@@ -489,9 +492,17 @@ impl<'a> NodeCtx<'a> {
         }
     }
 
+    /// What this node logged in the last run; none for an instance.
+    pub(crate) const fn logs(self) -> &'a [NodeLog] {
+        match self.run {
+            RunView::Node(node) => node.logs(),
+            RunView::None | RunView::Instance(_) => &[],
+        }
+    }
+
     /// Input ports in declaration order; none for a ghost node.
     pub(crate) fn inputs(self) -> impl ExactSizeIterator<Item = InputCtx<'a>> {
-        let declared = self.declaration.map_or(&[][..], NodeDecl::inputs);
+        let declared = self.decl.map_or(&[][..], NodeDecl::inputs);
         declared
             .iter()
             .enumerate()
@@ -500,23 +511,23 @@ impl<'a> NodeCtx<'a> {
 
     /// `None` for a ghost node and a node with no body.
     pub(super) fn func(self) -> Option<&'a Func> {
-        self.declaration.ok().and_then(NodeDecl::func)
+        self.decl.ok().and_then(NodeDecl::func)
     }
 
     pub(crate) fn input(self, port: PortId) -> Option<InputCtx<'a>> {
-        let ports = self.declaration.ok()?.ports();
+        let ports = self.decl.ok()?.ports();
         let idx = ports.input_idx(port)?;
         Some(InputCtx::new(self, idx, &ports.inputs[idx]))
     }
 
     pub(crate) fn output(self, port: PortId) -> Option<OutputCtx<'a>> {
-        let ports = self.declaration.ok()?.ports();
+        let ports = self.decl.ok()?.ports();
         let idx = ports.output_idx(port)?;
         Some(OutputCtx::new(self, idx, &ports.outputs[idx]))
     }
 
     pub(crate) fn outputs(self) -> impl ExactSizeIterator<Item = OutputCtx<'a>> {
-        let declared = self.declaration.map_or(&[][..], NodeDecl::outputs);
+        let declared = self.decl.map_or(&[][..], NodeDecl::outputs);
         declared
             .iter()
             .enumerate()
@@ -526,11 +537,11 @@ impl<'a> NodeCtx<'a> {
     /// This node's event (emitter) ports. Events carry no data type, so the declaration is all
     /// the UI needs.
     pub(crate) fn events(self) -> &'a [Numbered<EventDecl>] {
-        self.declaration.map_or(&[], NodeDecl::events)
+        self.decl.map_or(&[], NodeDecl::events)
     }
 
     pub(crate) fn event(self, event: PortId) -> Option<&'a Numbered<EventDecl>> {
-        self.declaration.ok()?.event(event)
+        self.decl.ok()?.event(event)
     }
 
     /// What input `port` reads by, declared or a ghost port, as its row shows it.
@@ -587,8 +598,8 @@ impl<'a> NodeCtx<'a> {
 
     pub(crate) fn port_count(self, kind: PortKind) -> usize {
         match kind {
-            PortKind::Input => self.declaration.map_or(0, |decl| decl.inputs().len()),
-            PortKind::Output => self.declaration.map_or(0, |decl| decl.outputs().len()),
+            PortKind::Input => self.decl.map_or(0, |decl| decl.inputs().len()),
+            PortKind::Output => self.decl.map_or(0, |decl| decl.outputs().len()),
         }
     }
 
@@ -596,7 +607,7 @@ impl<'a> NodeCtx<'a> {
     /// and the wire scans, so scan order and paint order can't drift apart.
     pub(crate) fn ports(self, kind: PortKind) -> impl Iterator<Item = PortRef> {
         let node_id = self.node_id;
-        let (inputs, outputs) = match (self.declaration, kind) {
+        let (inputs, outputs) = match (self.decl, kind) {
             (Err(_), _) => (&[][..], &[][..]),
             (Ok(decl), PortKind::Input) => (decl.inputs(), &[][..]),
             (Ok(decl), PortKind::Output) => (&[][..], decl.outputs()),
@@ -620,9 +631,9 @@ impl<'a> NodeCtx<'a> {
             .map(move |event| EventPort::new(node_id, event.id))
     }
 
-    /// The port indices the last run could not feed, so a port wired to a disabled or
+    /// The ports the last run could not feed, so a port wired to a disabled or
     /// itself-unfed producer counts too.
-    pub(super) fn missing_inputs(self) -> &'a [usize] {
+    pub(super) fn missing_inputs(self) -> &'a [PortId] {
         match self.exec_status() {
             ExecStatus::MissingInputs(ports) => ports,
             _ => &[],

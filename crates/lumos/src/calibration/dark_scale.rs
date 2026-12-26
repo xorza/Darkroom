@@ -15,9 +15,10 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::math::statistics::median_mad::MedianMad;
 
-/// The fewest hot pixels the fit keeps for its standard error to be read at all: the MAD's σ of
-/// `n` residuals is itself off by about `1.17/√n` (its asymptotic efficiency, 37%), a quarter at
-/// 20. The gate on the fit is its precision; this keeps the precision a measurement.
+/// The fewest hot pixels the fit keeps: the σ of its 3σ clip, read from the MAD of `n` residuals,
+/// is itself off by about `1.17/√n` (the MAD's asymptotic efficiency, 37%), so 20 keep it within
+/// about a quarter, `1.17/√20 = 0.26`. The precision that gates the fit against the exposure ratio
+/// is another figure, its sandwich error.
 const MIN_FIT_PIXELS: usize = 20;
 /// The exposure ratio's relative error where the temperature or the exposure was not compared: a
 /// dark of an unknown one can be off by any factor, and a fit known to a third beats a guess.
@@ -174,8 +175,8 @@ impl FitLight<'_> {
         let hot = defects.hot();
         let rings = PerWorker::new(RingReference::default);
         par::iter(defects.brightest_hot())
-            .map(|&position| {
-                let idx = hot.idxs[position];
+            .map(|&pos| {
+                let idx = hot.idxs[pos];
                 if unmeasured(idx) {
                     return None;
                 }
@@ -191,8 +192,7 @@ impl FitLight<'_> {
                 let DarkLight { dark, light } = at(idx);
                 Some(Pair {
                     dark: dark - level.dark,
-                    dark_variance: (f64::from(hot.noise[position]) * self.dark.map.gain)
-                        .libm_powi(2),
+                    dark_variance: (f64::from(hot.noise[pos]) * self.dark.map.gain).libm_powi(2),
                     light: light - level.light,
                 })
             })

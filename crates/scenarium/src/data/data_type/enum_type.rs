@@ -13,8 +13,9 @@ pub struct EnumType {
     variants: Vec<EnumVariant>,
 }
 
-/// One variant of an [`EnumType`]. The label sits here and not on a port, as every port of the
-/// enum shows the same one and a document that exposes a port would keep it.
+/// One variant of an [`EnumType`], or one pick of a [`CustomType`](crate::CustomType). The label
+/// sits here and not on a port, as every port of the type shows the same one and a document that
+/// exposes a port would keep it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumVariant {
     /// What a literal, and so a file, holds.
@@ -64,20 +65,7 @@ impl EnumType {
     }
 
     fn named(name: String, variants: Vec<EnumVariant>) -> Self {
-        for (idx, variant) in variants.iter().enumerate() {
-            let EnumVariant { name, label } = variant;
-            let before = &variants[..idx];
-            assert!(!name.is_empty(), "an enum variant's name is not empty");
-            assert!(!label.is_empty(), "an enum variant's label is not empty");
-            assert!(
-                before.iter().all(|other| other.name != *name),
-                "the enum variant {name:?} is listed twice"
-            );
-            assert!(
-                before.iter().all(|other| other.label != *label),
-                "two enum variants are labelled {label:?}"
-            );
-        }
+        check_variants(&variants);
         Self { name, variants }
     }
 
@@ -88,9 +76,26 @@ impl EnumType {
     pub fn variants(&self) -> &[EnumVariant] {
         &self.variants
     }
+}
 
-    pub(crate) fn has_variant(&self, name: &str) -> bool {
-        self.variants.iter().any(|variant| variant.name == name)
+/// Hold `variants`, an enum's or a custom type's picks, to the rule of a literal, which names one
+/// by its name alone, and of a person, who picks one by its label.
+///
+/// # Panics
+/// On an empty or a repeated name or label.
+pub(super) fn check_variants(variants: &[EnumVariant]) {
+    for (idx, EnumVariant { name, label }) in variants.iter().enumerate() {
+        let before = &variants[..idx];
+        assert!(!name.is_empty(), "a variant's name is not empty");
+        assert!(!label.is_empty(), "a variant's label is not empty");
+        assert!(
+            before.iter().all(|other| other.name != *name),
+            "the variant {name:?} is listed twice"
+        );
+        assert!(
+            before.iter().all(|other| other.label != *label),
+            "two variants are labelled {label:?}"
+        );
     }
 }
 
@@ -98,10 +103,11 @@ impl EnumType {
 mod tests {
     use std::panic;
 
+    use crate::data::data_type::custom_type::CustomType;
     use crate::data::data_type::enum_type::EnumType;
 
     /// An enum keeps its variants in order, each under its label, a bare name's its own; an empty
-    /// or a repeated name or label is refused.
+    /// or a repeated name or label is refused, a custom type's picks' too.
     #[test]
     fn an_enum_refuses_an_empty_or_a_repeated_variant() {
         let pairs = |modes: &EnumType| -> Vec<(String, String)> {
@@ -122,8 +128,6 @@ mod tests {
             pairs(&labelled),
             [pair("fast", "Fast"), pair("exact", "To the Bit")]
         );
-        assert!(labelled.has_variant("exact"));
-        assert!(!labelled.has_variant("To the Bit"), "a label names nothing");
 
         for variants in [
             &[("a", "A"), ("", "B")][..],
@@ -131,10 +135,13 @@ mod tests {
             &[("a", "A"), ("b", "B"), ("a", "C")],
             &[("a", "A"), ("b", "B"), ("c", "A")],
         ] {
-            assert!(
-                panic::catch_unwind(|| EnumType::new("Mode", variants.iter().copied())).is_err(),
-                "{variants:?}"
-            );
+            let refused =
+                |make: &dyn Fn()| panic::catch_unwind(panic::AssertUnwindSafe(make)).is_err();
+            let variants = || variants.iter().copied();
+            assert!(refused(&|| drop(EnumType::new("Mode", variants()))));
+            assert!(refused(&|| drop(
+                CustomType::new("Config").picks(variants())
+            )));
         }
     }
 }

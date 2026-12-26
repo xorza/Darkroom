@@ -218,7 +218,7 @@ impl PaletteRows {
     }
 
     /// Where the row that `listed` was, before a refilter, is now.
-    pub(super) fn position(&self, listed: Listed) -> Option<usize> {
+    pub(super) fn pos(&self, listed: Listed) -> Option<usize> {
         self.rows
             .iter()
             .position(|now| now.row.lists(listed.row) && now.landing == listed.landing)

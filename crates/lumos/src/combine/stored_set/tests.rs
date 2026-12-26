@@ -39,8 +39,8 @@ use crate::ingest::set_facts::SetFacts;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::make_cfa;
 use crate::memory::budget::Budget;
+use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
 use crate::memory::run_plan::RunPlan;
-use crate::memory::stage::{Stage, Units};
 use crate::progress::progress_callback::ProgressCallback;
 use crate::progress::progress_monitor::ProgressMonitor;
 use common::Rng;
@@ -98,6 +98,21 @@ fn stored_frames_of_the_wrong_shape_are_rejected_not_sliced() {
             })
         ),
         "expected a geometry error naming frame 1, got {error:?}"
+    );
+
+    // A mono frame of a color set's pixel count lacks two of its channels.
+    let color = PlanarDesc::new((4, 2), ChannelLayout::Rgb);
+    let error = validate_frames(&[frame(8)], color).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            StackError::Admission(AdmissionError::StoredFrameChannels {
+                idx: 0,
+                expected: 3,
+                actual: 1,
+            })
+        ),
+        "{error:?}"
     );
 
     // A quality plane of the wrong length is caught the same way.
@@ -338,11 +353,12 @@ fn stored_planes_read_their_rows_in_memory_and_on_disk() {
 
     let resident = StoredSet::from_images(vec![image.clone()]);
     let budget = Budget::new(10, 1);
-    let frame = Stage {
+    let frame = MemoryStage {
         kept_bytes: 48,
         held_bytes: 0,
         in_flight_bytes: 0,
         units: Units::Frames,
+        set: FrameSet::Stored,
     };
     let spilled = StoredSet::of_stage(
         vec![
@@ -356,18 +372,21 @@ fn stored_planes_read_their_rows_in_memory_and_on_disk() {
             .unwrap(),
         ],
         0,
-        StorageTier::for_plan(&RunPlan::of(1, &[frame], budget), temp_dir.path()).unwrap(),
+        StorageTier::for_plan(&RunPlan::of(1, 0, &[frame], budget), temp_dir.path()).unwrap(),
         ProgressMonitor::unattended(),
     )
     .unwrap();
     // The plan expects the one 48-byte frame in work, spilled, at its peak, 38 past the budget.
+    let StorageTier::Spilled { combine, .. } = spilled.tier() else {
+        panic!("the frame does not fit");
+    };
     assert_eq!(
-        spilled.tier().combine_budget(),
-        Some(CombineBudget {
+        *combine,
+        CombineBudget {
             other_overcommit: 38,
             planned_peak_bytes: Some(48),
             ..CombineBudget::new(budget)
-        })
+        }
     );
     for set in [&resident, &spilled] {
         let plane = &set.frames()[0].image.channels[0];
@@ -384,19 +403,16 @@ fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
     let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
     let frame = |row_order: Option<RowOrder>| {
         let mut image = LinearImage::from_interleaved(desc, vec![1.0; 4]);
-        image
-            .metadata
-            .derived
-            .set_provenance(row_order.map(|row_order| ImageProvenance {
-                source: SourceProvenance::Raster {
-                    format: RasterFormat::Tiff,
-                    transfer: RasterTransfer::Float,
-                },
-                color: ColorProvenance::Monochrome,
-                clipped: false,
-                demosaic: DemosaicProvenance::None,
-                row_order,
-            }));
+        image.metadata.derived.set_provenance(Some(ImageProvenance {
+            source: SourceProvenance::Raster {
+                format: RasterFormat::Tiff,
+                transfer: RasterTransfer::Float,
+            },
+            color: ColorProvenance::Monochrome,
+            clipped: false,
+            demosaic: DemosaicProvenance::None,
+            row_order,
+        }));
         StackFrame::from(image)
     };
     let stack = |orders: [Option<RowOrder>; 2]| {
@@ -434,8 +450,8 @@ fn stack_images_rejects_frames_whose_rows_run_from_opposite_ends() {
 fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
     type Declared<'a> = Option<(f64, ScaleOrigin, Option<&'a str>)>;
 
-    // A `uint16` FITS is divided by 65535, a `float32` one holding the same ADU by 1. Both present
-    // as `FitsNormalized`, and `Normalization::Global` would absorb the 65535× into its fitted
+    // A `uint16` FITS is divided by 65535, a `float32` one holding the same ADU by 1.
+    // `Normalization::Global` would absorb the 65535× into its fitted
     // gain and hand back a plausible-looking stack. FITS files from anyone but lumos record no
     // pedestal.
     let domain = |scale: f64, origin: ScaleOrigin, unit: Option<&str>| SampleDomain {
@@ -557,6 +573,40 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
         "a unitless first frame must not vouch for two frames that disagree with each other"
     );
 
+    // An assumed scale of 1 relates to a declared one of 1, and that to a declared 65535, but the
+    // two ends do not relate: refused in every order, and admitted without the assumed frame.
+    let scales = [
+        Some((1.0, ScaleOrigin::Declared, None)),
+        Some((1.0, ScaleOrigin::Assumed, None)),
+        Some((65_535.0, ScaleOrigin::Declared, None)),
+    ];
+    for [a, b, c] in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let result = combine(
+            [a, b, c]
+                .map(|at: usize| frame(scales[at]).into())
+                .into_iter()
+                .collect(),
+            &StackConfig::plain(StackConfig::light().combine),
+        );
+        assert!(
+            matches!(
+                result,
+                Err(StackError::Admission(
+                    AdmissionError::SampleDomainMismatch { .. }
+                ))
+            ),
+            "{a} {b} {c}"
+        );
+    }
+    assert!(stack([scales[0], scales[2]]).is_ok());
+
     // Matching domains stack, and so does a set where a frame declares none: "cannot tell" is not
     // a rejection.
     let declared = ScaleOrigin::Declared;
@@ -583,7 +633,7 @@ fn stack_images_rejects_frames_decoded_into_different_sample_domains() {
 }
 
 #[test]
-fn stack_images_dimension_errors() {
+fn stack_images_size_errors() {
     let a =
         LinearImage::from_interleaved(PlanarDesc::new((4, 4), ChannelLayout::Mono), vec![1.0; 16]);
     let b =
@@ -635,7 +685,7 @@ fn stack_images_dimension_errors() {
                     actual: USize2 { width: 2, height: 2 },
                 } if plane == expected_plane
             ),
-            "expected a {expected_plane} dimension error, got {error:?}"
+            "expected a {expected_plane} size error, got {error:?}"
         );
     }
 }

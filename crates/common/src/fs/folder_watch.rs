@@ -30,7 +30,7 @@ use notify::{
 };
 
 use crate::error_chain::ErrorChain;
-use crate::fs::file_identity::FileId;
+use crate::platform::FileId;
 use crate::{platform, thread};
 
 /// The mask lets events the system says it lost through, whatever it holds.
@@ -143,7 +143,7 @@ impl FolderId {
     fn of(path: &Path) -> Option<Self> {
         let observed = platform::observe(path).ok()?;
         observed.metadata.is_dir().then(|| Self {
-            file_id: observed.stated.file_id,
+            file_id: observed.file_id,
             created: observed.metadata.created().ok(),
         })
     }

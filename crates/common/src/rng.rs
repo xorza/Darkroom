@@ -60,15 +60,6 @@ impl Rng {
         (self.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
     }
 
-    /// A value in `[0, 1)`, each of the 2²⁴ multiples of 2⁻²⁴ alike.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "24 bits are exact in an f32, the cast loses nothing"
-    )]
-    pub const fn unit_f32(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 * (1.0 / (1u32 << 24) as f32)
-    }
-
     /// An index in `range`, each alike: Lemire's multiply-and-reject, unbiased, as `rand`'s
     /// uniform integers are ([Lemire](https://arxiv.org/abs/1805.10941)).
     ///
@@ -80,7 +71,7 @@ impl Rng {
         clippy::cast_possible_truncation,
         reason = "the result is below the range's length, a usize"
     )]
-    pub fn index(&mut self, range: Range<usize>) -> usize {
+    pub fn idx(&mut self, range: Range<usize>) -> usize {
         assert!(
             range.start < range.end,
             "an index of the empty range {range:?}"
@@ -105,6 +96,15 @@ pub(crate) mod internals {
     use crate::rng::Rng;
 
     impl Rng {
+        /// A value in `[0, 1)`, each of the 2²⁴ multiples of 2⁻²⁴ alike.
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "24 bits are exact in an f32, the cast loses nothing"
+        )]
+        pub const fn unit_f32(&mut self) -> f32 {
+            (self.next_u64() >> 40) as f32 * (1.0 / (1u32 << 24) as f32)
+        }
+
         /// A draw of a unit normal, by Box-Muller from two draws of [`Self::unit_f64`].
         pub fn standard_normal(&mut self) -> f64 {
             let (u, v) = (1.0 - self.unit_f64(), self.unit_f64());
@@ -115,6 +115,7 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
+    use crate::libm_ext::Libm as _;
     use crate::rng::Rng;
 
     /// From the state `[1, 2, 3, 4]` the stream is xoshiro256**'s reference output, as the
@@ -179,11 +180,11 @@ mod tests {
         let mut rng = Rng::seeded(42);
         let mut seen = [0usize; 4];
         for _ in 0..1000 {
-            let idx = rng.index(3..7);
+            let idx = rng.idx(3..7);
             seen[idx - 3] += 1;
         }
         assert!(seen.iter().all(|&count| count > 150), "{seen:?}");
-        assert_eq!(rng.index(9..10), 9);
+        assert_eq!(rng.idx(9..10), 9);
         assert_ne!(Rng::seeded(1).next_u64(), Rng::seeded(2).next_u64());
         assert_ne!(Rng::from_entropy(), Rng::from_entropy());
     }
@@ -202,8 +203,11 @@ mod tests {
         let mut rng = Rng::seeded(1);
         let draws: Vec<f64> = (0..count).map(|_| rng.standard_normal()).collect();
         let mean = draws.iter().sum::<f64>() / f64::from(count);
-        let variance =
-            draws.iter().map(|draw| (draw - mean).powi(2)).sum::<f64>() / f64::from(count);
+        let variance = draws
+            .iter()
+            .map(|draw| (draw - mean).libm_powi(2))
+            .sum::<f64>()
+            / f64::from(count);
         assert!(mean.abs() < 0.013, "{mean}");
         assert!((variance - 1.0).abs() < 0.018, "{variance}");
     }
@@ -223,7 +227,8 @@ mod tests {
             })
             .collect();
         let mean = medians.iter().sum::<f64>() / f64::from(count);
-        let variance = medians.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / f64::from(count);
+        let variance =
+            medians.iter().map(|m| (m - mean).libm_powi(2)).sum::<f64>() / f64::from(count);
         assert!(
             (10.0 * variance - 1.383).abs() < 0.045,
             "{}",
@@ -234,6 +239,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "an index of the empty range 4..4")]
     fn an_empty_range_is_refused() {
-        Rng::seeded(0).index(4..4);
+        Rng::seeded(0).idx(4..4);
     }
 }

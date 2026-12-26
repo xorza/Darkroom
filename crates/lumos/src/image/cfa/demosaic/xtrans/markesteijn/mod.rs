@@ -36,7 +36,7 @@ use crate::image::cfa::demosaic::tiled::{TileKernel, Tiling};
 use crate::image::cfa::demosaic::xtrans::markesteijn::hex_table::HexTable;
 use crate::image::cfa::demosaic::xtrans::markesteijn::tile::{Tile, TileJob};
 use crate::image::cfa::xtrans_pattern::XTransPattern;
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 use common::USize2;
 
 /// The side of a tile, where its buffers stay in a core's cache. On a mobile AMD CPU (512 KiB of
@@ -66,7 +66,7 @@ impl MarkesteijnPasses {
         }
     }
 
-    const fn directions(self) -> usize {
+    const fn dirs(self) -> usize {
         match self {
             Self::One => 4,
             Self::Three => 8,
@@ -99,8 +99,8 @@ pub(crate) const fn footprint(
     size: USize2,
     passes: MarkesteijnPasses,
     workers: usize,
-) -> Footprint {
-    tiled::footprint(size, Tile::bytes(passes.directions()), workers)
+) -> MemoryFootprint {
+    tiled::footprint(size, Tile::bytes(passes.dirs()), workers)
 }
 
 /// Demosaic an X-Trans frame with `passes` passes, its colors balanced by its gains. Returns
@@ -113,7 +113,7 @@ pub(crate) fn demosaic(
     let hex = HexTable::new(xtrans.pattern());
     let kernel = TileKernel {
         tiling: passes.tiling(),
-        new_tile: || Tile::new(passes.directions()),
+        new_tile: || Tile::new(passes.dirs()),
         // SAFETY: the driver hands each run its own place, the frame tiled without overlap, and an
         // `out` that covers the frame.
         run: |tile: &mut Tile, place, out| unsafe {
@@ -135,7 +135,7 @@ pub(crate) mod test_internals {
     use crate::image::cfa::demosaic::xtrans::markesteijn::tile::Tile;
 
     pub(crate) fn workspace_bytes(passes: MarkesteijnPasses, workers: usize) -> usize {
-        tiled::workspace_bytes(Tile::bytes(passes.directions()), workers)
+        tiled::workspace_bytes(Tile::bytes(passes.dirs()), workers)
     }
 }
 

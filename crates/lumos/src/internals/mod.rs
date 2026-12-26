@@ -15,6 +15,7 @@ mod characterization;
 pub(crate) mod fits;
 pub(crate) mod images;
 pub(crate) mod invariance;
+pub mod metadata;
 #[cfg(test)]
 mod module_order;
 #[cfg(all(test, feature = "real-data"))]

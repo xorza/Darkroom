@@ -112,15 +112,9 @@ impl StarDetector {
             );
         }
 
-        if !stars.is_empty() {
-            let values = &mut resources.values;
-            diagnostics.median_fwhm = median_fwhm(&stars, values);
-            diagnostics.median_eccentricity =
-                median_shape(&stars, values, |star| star.eccentricity);
-            values.clear();
-            values.extend(stars.iter().map(|s| s.snr));
-            diagnostics.median_snr = Some(statistics::median_mut(values));
-        }
+        let values = &mut resources.values;
+        diagnostics.median_fwhm = median_fwhm(&stars, values);
+        diagnostics.median_eccentricity = median_shape(&stars, values, |star| star.eccentricity);
 
         DetectionResult { stars, diagnostics }
     }

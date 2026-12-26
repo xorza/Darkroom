@@ -53,8 +53,8 @@ impl MultiThresholdParams {
         let floor = params.floor;
         debug_assert!(floor > 0.0, "the ladder starts at a positive threshold");
         debug_assert!(
-            params.threshold_count >= 1,
-            "the ladder has at least one step"
+            params.threshold_count >= 2,
+            "the ladder has a level between the floor and the peak"
         );
         let DeblendBuffers {
             pixels,
@@ -98,13 +98,11 @@ impl MultiThresholdParams {
                     .total_cmp(&objects[a as usize].flux_above)
                     .then(a.cmp(&b))
             });
-            let min_sep_sq = params.min_separation * params.min_separation;
             for &star in stars.iter() {
                 let candidate = objects[star as usize].peak;
-                if !peaks
-                    .iter()
-                    .any(|kept: &Pixel| deblend::dist_sq(candidate.pos(), kept.pos()) < min_sep_sq)
-                {
+                if !peaks.iter().any(|kept: &Pixel| {
+                    deblend::too_near(candidate.pos(), kept.pos(), params.min_separation)
+                }) {
                     peaks.push(candidate);
                 }
             }

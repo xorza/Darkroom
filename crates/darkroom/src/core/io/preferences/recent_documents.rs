@@ -29,21 +29,27 @@ impl RecentDocuments {
         self.retain(|listed| listed != path);
     }
 
-    /// This session's list, then the documents of `on_disk` that neither it nor `base`, what the
-    /// session last knew of the file, lists: another editor's, and not one this session forgot.
+    /// The documents this session opened since `base`, what it last knew of the file, then those of
+    /// `on_disk` in its order, without one this session forgot.
     pub(super) fn merged(&self, on_disk: &Self, base: &Self) -> Self {
+        // Each note goes first, so what the session left alone is the longest tail that `base`
+        // holds in the same order.
+        let mut known = base.paths.iter().rev();
+        let alone = self
+            .paths
+            .iter()
+            .rev()
+            .take_while(|&path| known.any(|listed| listed == path))
+            .count();
+        let noted = &self.paths[..self.paths.len() - alone];
+        let forgotten = |path| base.paths.contains(path) && !self.paths.contains(path);
         let theirs = on_disk
             .paths
             .iter()
-            .filter(|path| !self.paths.contains(path) && !base.paths.contains(path));
+            .filter(|&path| !noted.contains(path) && !forgotten(path));
+        let paths = noted.iter().chain(theirs).take(Self::CAP).cloned();
         Self {
-            paths: self
-                .paths
-                .iter()
-                .chain(theirs)
-                .take(Self::CAP)
-                .cloned()
-                .collect(),
+            paths: paths.collect(),
         }
     }
 
@@ -114,16 +120,33 @@ mod tests {
         );
     }
 
-    /// The session's documents come first, then another editor's from the file, `d`; `b`, which the
-    /// session forgot, stays forgotten though the file lists it. The cap cuts the file's.
+    /// What the session opened comes first, then the file's documents in the file's order, another
+    /// editor's `d` ahead of the older `a`; `b`, which the session forgot, stays forgotten though
+    /// the file lists it. The cap cuts the file's.
     #[test]
-    fn a_merge_adds_what_another_editor_opened() {
+    fn a_merge_puts_what_the_session_opened_before_the_file() {
         let recent = |names: &[&str]| RecentDocuments {
             paths: names.iter().map(PathBuf::from).collect(),
         };
-        let (base, session) = (recent(&["a", "b"]), recent(&["c", "a"]));
-        let on_disk = recent(&["d", "b", "a"]);
-        assert_eq!(session.merged(&on_disk, &base), recent(&["c", "a", "d"]));
+        for (base, session, on_disk, merged) in [
+            (
+                &["a", "b"][..],
+                &["c", "a"][..],
+                &["d", "b", "a"][..],
+                &["c", "d", "a"][..],
+            ),
+            (&[], &["a"], &["b"], &["a", "b"]),
+            // `b` noted again is the session's newest, though the file knew it.
+            (&["a", "b"], &["b", "a"], &["d", "a", "b"], &["b", "d", "a"]),
+            // Nothing opened here: the file as another editor left it.
+            (&["a", "b"], &["a", "b"], &["b", "a"], &["b", "a"]),
+        ] {
+            assert_eq!(
+                recent(session).merged(&recent(on_disk), &recent(base)),
+                recent(merged),
+                "{base:?} {session:?} {on_disk:?}"
+            );
+        }
 
         let full = ["0", "1", "2", "3", "4", "5", "6", "7", "8"];
         let merged = recent(&full).merged(&recent(&["x", "y"]), &RecentDocuments::default());

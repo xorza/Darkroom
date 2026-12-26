@@ -1,7 +1,7 @@
 //! [`DisplayStretch`]: how a picture of an image maps its samples to the screen.
 
 use common::IntrospectEnum;
-use lumos::{AutoStretch, ColorMode, FrameDescError, OpError, Stretch, StretchMethod};
+use lumos::{AutoStretch, OpError, StretchMethod};
 
 use crate::choice::Choice;
 
@@ -24,27 +24,19 @@ pub enum DisplayStretch {
 }
 
 impl DisplayStretch {
-    /// The stretch `Auto` applies: lumos's STF, each channel by its own statistics, the mode its
-    /// [`ColorMode::PerChannel`] gives a quick screen preview, which also neutralizes a cast
-    /// background as PixInsight's unlinked AutoSTF does.
-    pub const AUTO: Stretch = Stretch {
-        method: StretchMethod::auto(AutoStretch::Stf),
-        color: ColorMode::PerChannel,
-    };
+    /// The stretch `Auto` applies: lumos's STF, each channel by its own statistics, what
+    /// [`ColorMode::PerChannel`](lumos::ColorMode::PerChannel) gives a quick screen preview, which
+    /// also neutralizes a cast background as PixInsight's unlinked AutoSTF does.
+    pub const AUTO: StretchMethod = StretchMethod::auto(AutoStretch::Stf);
 }
 
 impl Choice for DisplayStretch {}
 
-/// Why an image has no stretched picture.
+/// Why an image has no stretched picture: the stretch found no background to place, every pixel a
+/// fill or of one value, or a median it cannot bring to its target.
 #[derive(Debug, thiserror::Error)]
-pub enum DisplayStretchError {
-    /// A side past what a `lumos` frame holds, which the stretch reads.
-    #[error("the image is no frame the stretch reads")]
-    Frame(#[source] FrameDescError),
-    /// The stretch found no background to place: every pixel a fill, or one flat value.
-    #[error("the auto stretch failed")]
-    Stretch(#[source] OpError),
-}
+#[error("the auto stretch failed")]
+pub struct DisplayStretchError(#[from] OpError);
 
 #[cfg(test)]
 mod tests {

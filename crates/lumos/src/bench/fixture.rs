@@ -14,7 +14,7 @@ pub(crate) fn sky(len: usize, seed: u64) -> Vec<f32> {
     gaussian(len, seed)
         .into_iter()
         .map(|noise| {
-            let star = if rng.index(0..50) == 0 {
+            let star = if rng.idx(0..50) == 0 {
                 rng.unit_f32()
             } else {
                 0.0

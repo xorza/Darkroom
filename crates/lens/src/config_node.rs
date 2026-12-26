@@ -3,20 +3,20 @@
 
 use std::fmt;
 use std::marker::PhantomData;
-use std::mem;
 use std::sync::Arc;
 
-use common::{FieldKind, FieldSpan, FieldValue, Introspect};
+use common::{FieldKind, FieldSpan, FieldValue, Introspect, IntrospectError};
 use scenarium::Invocation;
-use scenarium::InvokeError;
 use scenarium::async_lambda;
 use scenarium::{
     ConstValue, CustomType, CustomTypeId, CustomValue, DataType, DynamicValue, LibraryBuilder,
 };
 use scenarium::{EnumId, FloatSpan, FuncBuilder, InputDecl, IntSpan, OutputDecl};
+use scenarium::{InvokeError, InvokeResult, RefusedValue};
 
 use crate::choice;
-use crate::node_spec::NodeSpec;
+use crate::inputs;
+use crate::node_listing::NodeListing;
 
 /// A config type's wire type id, parsed once at compile time from its `TYPE_ID`.
 const fn wire_type_id<T: Introspect>() -> CustomTypeId {
@@ -45,14 +45,19 @@ pub(crate) const fn config_data_type<T: Introspect>() -> DataType {
 }
 
 impl<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static> ConfigValue<T> {
-    /// Register `T`'s output type for the editor. The caller adds the node under its own category.
-    pub(crate) fn builder(library: &mut LibraryBuilder, spec: NodeSpec) -> FuncBuilder {
-        library.add_custom_type(wire_type_id::<T>(), CustomType::new(T::DISPLAY_NAME));
+    /// Register `T`'s output type as `custom_type`. The caller adds the node under its own
+    /// category.
+    pub(crate) fn builder(
+        library: &mut LibraryBuilder,
+        spec: NodeListing,
+        custom_type: CustomType,
+    ) -> FuncBuilder {
+        library.add_custom_type(wire_type_id::<T>(), custom_type);
         let fields = FieldInputs::<T>::new(library);
         let lambda = async_lambda!(move |Invocation { inputs, outputs, .. }| {
             fields = fields.clone(),
         } => {
-            outputs[0] = DynamicValue::from_custom(Self(fields.build(inputs)?));
+            outputs[0] = DynamicValue::from_custom(Self(fields.build(inputs, 0)?));
             Ok(())
         });
         declare_fields::<T>(spec.builder(lambda).pure())
@@ -60,17 +65,24 @@ impl<T: Introspect + Clone + fmt::Debug + Send + Sync + 'static> ConfigValue<T> 
     }
 }
 
+/// One field as an input reads it.
+#[derive(Clone, Copy, Debug)]
+struct FieldPort {
+    name: &'static str,
+    kind: FieldKind,
+}
+
 /// `T`'s fields as a node's inputs, each starting at its default, and the `T` they hold.
 #[derive(Debug)]
 pub(crate) struct FieldInputs<T> {
-    kinds: Arc<[FieldKind]>,
+    fields: Arc<[FieldPort]>,
     config: PhantomData<fn() -> T>,
 }
 
 impl<T> Clone for FieldInputs<T> {
     fn clone(&self) -> Self {
         Self {
-            kinds: Arc::clone(&self.kinds),
+            fields: Arc::clone(&self.fields),
             config: PhantomData,
         }
     }
@@ -84,21 +96,51 @@ impl<T: Introspect> FieldInputs<T> {
             register_field_enum(library, &field.kind);
         }
         Self {
-            kinds: fields.iter().map(|field| field.kind).collect(),
+            fields: fields
+                .iter()
+                .map(|field| FieldPort {
+                    name: field.name,
+                    kind: field.kind,
+                })
+                .collect(),
             config: PhantomData,
         }
     }
 
-    /// The `T` that `values`, one per field in declaration order, hold, each taken.
-    pub(crate) fn build(&self, values: &mut [DynamicValue]) -> Result<T, InvokeError> {
-        debug_assert_eq!(values.len(), self.kinds.len());
+    /// The `T` that a node's inputs, `held`, from `first_idx` on, one per field in declaration
+    /// order, hold. A value its field's type does not hold is refused as the input it came by.
+    pub(crate) fn build(&self, held: &[DynamicValue], first_idx: usize) -> InvokeResult<T> {
         let values: Vec<FieldValue> = self
-            .kinds
+            .fields
             .iter()
-            .zip(values)
-            .map(|(kind, value)| field_value(kind, mem::take(value)))
+            .zip(&held[first_idx..])
+            .map(|(field, value)| field_value(&field.kind, value))
             .collect();
-        T::from_fields(&values).map_err(InvokeError::external)
+        T::from_fields(&values).map_err(|error| {
+            let (field, expected, actual) = match error {
+                IntrospectError::Integer {
+                    field,
+                    value,
+                    target,
+                } => {
+                    let expected = if target == "usize" {
+                        "a whole number of at least 0"
+                    } else {
+                        "a whole number the field holds"
+                    };
+                    (field, expected, RefusedValue::from(value))
+                }
+                IntrospectError::Float { field, value, .. } => {
+                    (field, inputs::FINITE_F32, RefusedValue::from(value))
+                }
+            };
+            let position = self
+                .fields
+                .iter()
+                .position(|port| port.name == field)
+                .expect("an error names one of the type's own fields");
+            InvokeError::invalid_input(first_idx + position, expected, actual)
+        })
     }
 }
 
@@ -107,20 +149,15 @@ impl<T: Introspect> FieldInputs<T> {
 pub(crate) fn declare_fields<T: Introspect>(builder: FuncBuilder) -> FuncBuilder {
     T::fields().into_iter().fold(builder, |builder, field| {
         let data_type = data_type(&field.kind);
-        let input = if field.required {
-            InputDecl::required(field.label, data_type)
-        } else {
-            InputDecl::optional(field.label, data_type)
-        };
-        let input = input
+        let input = InputDecl::required(field.label, data_type)
             .description(field.help)
-            .default(const_value(&field.default));
+            .default(const_value(field.default));
         builder.input(field_number(field.name), spanned(input, field.span))
     })
 }
 
 /// `input` held to `span`, where its field states one.
-fn spanned(input: InputDecl, span: Option<FieldSpan>) -> InputDecl {
+const fn spanned(input: InputDecl, span: Option<FieldSpan>) -> InputDecl {
     match span {
         None => input,
         Some(FieldSpan::Int { min, max: None }) => input.int_span(IntSpan::at_least(min)),
@@ -152,75 +189,53 @@ fn field_number(name: &str) -> u32 {
 }
 
 /// Maps a field kind to a port type; enum metadata is registered by [`register_field_enum`].
-fn data_type(kind: &FieldKind) -> DataType {
+const fn data_type(kind: &FieldKind) -> DataType {
     match kind {
-        FieldKind::Int(_) => DataType::Int,
-        FieldKind::Float(_) => DataType::Float,
+        FieldKind::Int => DataType::Int,
+        FieldKind::Float => DataType::Float,
         FieldKind::Bool => DataType::Bool,
-        FieldKind::Str => DataType::String,
         FieldKind::Enum { type_id, .. } => DataType::Enum(EnumId::literal(type_id)),
-        // An `Option<T>` port is `T`'s type; optionality is the input's `required` flag.
-        FieldKind::Option(inner) => data_type(inner),
     }
 }
 
-/// Registers the enum types a `kind` references on `library`. `add_enum` takes an identical
+/// Registers the enum type a `kind` names on `library`. `add_enum` takes an identical
 /// registration again and panics on conflicting metadata.
 fn register_field_enum(library: &mut LibraryBuilder, kind: &FieldKind) {
-    match kind {
-        FieldKind::Enum {
-            type_id,
-            display_name,
-            variants,
-            labels,
-        } => {
-            library.add_enum(
-                EnumId::literal(type_id),
-                choice::enum_type(display_name, variants, labels),
-            );
-        }
-        FieldKind::Option(inner) => register_field_enum(library, inner),
-        _ => {}
+    if let FieldKind::Enum {
+        type_id,
+        display_name,
+        variants,
+        labels,
+    } = kind
+    {
+        library.add_enum(
+            EnumId::literal(type_id),
+            choice::enum_type(display_name, variants, labels),
+        );
     }
 }
 
-fn const_value(value: &FieldValue) -> ConstValue {
+fn const_value(value: FieldValue) -> ConstValue {
     match value {
-        FieldValue::Int(n) => ConstValue::Int(
-            i64::try_from(*n)
-                .expect("introspected integer defaults must fit Scenarium's i64 value model"),
-        ),
-        FieldValue::Float(f) => ConstValue::Float(*f),
-        FieldValue::Bool(b) => ConstValue::Bool(*b),
-        FieldValue::Str(s) => ConstValue::String(s.clone()),
-        FieldValue::Enum(v) => ConstValue::Enum(v.clone()),
-        FieldValue::Null => ConstValue::Null,
+        FieldValue::Int(value) => ConstValue::Int(value),
+        FieldValue::Float(value) => ConstValue::Float(value),
+        FieldValue::Bool(value) => ConstValue::Bool(value),
+        FieldValue::Enum(variant) => ConstValue::Enum(variant),
     }
 }
 
-fn field_value(kind: &FieldKind, value: DynamicValue) -> FieldValue {
+fn field_value(kind: &FieldKind, value: &DynamicValue) -> FieldValue {
     match kind {
-        FieldKind::Int(_) => FieldValue::Int(value.required_i64().into()),
-        FieldKind::Float(_) => FieldValue::Float(value.required_f64()),
+        FieldKind::Int => FieldValue::Int(value.required_i64()),
+        FieldKind::Float => FieldValue::Float(value.required_f64()),
         FieldKind::Bool => FieldValue::Bool(value.required_bool()),
-        // Any other value is a misread, which `required_string` names.
-        FieldKind::Str => FieldValue::Str(
-            value
-                .into_string()
-                .unwrap_or_else(|other| other.required_string().to_owned()),
-        ),
         FieldKind::Enum { .. } => FieldValue::Enum(value.required_enum().to_string()),
-        FieldKind::Option(_) if matches!(value, DynamicValue::Unbound) => FieldValue::Null,
-        FieldKind::Option(_) if matches!(value.as_static(), Some(ConstValue::Null)) => {
-            FieldValue::Null
-        }
-        FieldKind::Option(inner) => field_value(inner, value),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use common::{FieldKind, FieldValue, FloatKind, IntegerKind, IntegerValue};
+    use common::{FieldKind, FieldValue};
     use scenarium::{ConstValue, DataType, DynamicValue, EnumId, EnumVariant, LibraryBuilder};
 
     use crate::config_node::{data_type, field_number, field_value, register_field_enum};
@@ -228,15 +243,9 @@ mod tests {
     #[test]
     fn maps_field_kinds_to_port_types() {
         const TYPE_ID: &str = "fc62ecf4-d470-4731-a7a0-9a0bf944f782";
-        assert!(matches!(
-            data_type(&FieldKind::Int(IntegerKind::Usize)),
-            DataType::Int
-        ));
-        assert!(matches!(data_type(&FieldKind::Bool), DataType::Bool));
-        assert!(matches!(
-            data_type(&FieldKind::Option(&FieldKind::Float(FloatKind::F32))),
-            DataType::Float
-        ));
+        assert_eq!(data_type(&FieldKind::Int), DataType::Int);
+        assert_eq!(data_type(&FieldKind::Float), DataType::Float);
+        assert_eq!(data_type(&FieldKind::Bool), DataType::Bool);
         let kind = FieldKind::Enum {
             type_id: TYPE_ID,
             display_name: "Mode",
@@ -296,32 +305,21 @@ mod tests {
 
     #[test]
     fn reads_dynamic_values_by_kind() {
+        let read = |kind, value| field_value(&kind, &DynamicValue::Static(value));
+        assert_eq!(read(FieldKind::Int, ConstValue::Int(5)), FieldValue::Int(5));
         assert_eq!(
-            field_value(
-                &FieldKind::Int(IntegerKind::Usize),
-                DynamicValue::Static(ConstValue::Int(5))
-            ),
-            FieldValue::Int(IntegerValue::Signed(5))
+            read(FieldKind::Float, ConstValue::Float(0.5)),
+            FieldValue::Float(0.5)
         );
         assert_eq!(
-            field_value(
-                &FieldKind::Option(&FieldKind::Int(IntegerKind::U32)),
-                DynamicValue::Static(ConstValue::Int(7))
-            ),
-            FieldValue::Int(IntegerValue::Signed(7))
-        );
-        assert_eq!(
-            field_value(
-                &FieldKind::Option(&FieldKind::Float(FloatKind::F64)),
-                DynamicValue::Unbound
-            ),
-            FieldValue::Null
+            read(FieldKind::Bool, ConstValue::Bool(true)),
+            FieldValue::Bool(true)
         );
     }
 
     #[test]
     #[should_panic(expected = "a required input holds Unbound, not a number")]
     fn rejects_incompatible_required_values() {
-        field_value(&FieldKind::Float(FloatKind::F64), DynamicValue::Unbound);
+        field_value(&FieldKind::Float, &DynamicValue::Unbound);
     }
 }

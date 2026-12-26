@@ -9,11 +9,14 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
+use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput, Escape, EscapeScope};
+use crate::gui::pane::graph_ui::canvas_input::{
+    CanvasGesture, CanvasInput, Escape, EscapeScope, PointerClaim,
+};
 use crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
@@ -50,7 +53,6 @@ pub(crate) struct Gestures {
     pub(crate) tie_ui: TieUi,
     pub(crate) tie_widgets: TieWidgets,
     pub(crate) tie_menu: TieMenuUi,
-    /// A pan drag's latch.
     pub(crate) camera: CameraGesture,
     /// The frame's edges, kept so each frame reuses the capacity: at most three a button.
     actions: Vec<PointerAction>,
@@ -143,6 +145,31 @@ impl Gestures {
             || tie_widgets.in_flight()
     }
 
+    /// What an Esc acts on over `panes`, every pane in view.
+    pub(crate) fn escape_scope<'a>(panes: impl IntoIterator<Item = &'a Self>) -> EscapeScope {
+        if panes.into_iter().any(Self::in_flight) {
+            EscapeScope::Gestures
+        } else {
+            EscapeScope::Selection
+        }
+    }
+
+    /// Whether a gesture of one of `panes` holds the pointer.
+    pub(crate) fn pointer_claim<'a>(panes: impl IntoIterator<Item = &'a Self>) -> PointerClaim {
+        if panes.into_iter().any(Self::pointer_held) {
+            PointerClaim::Held
+        } else {
+            PointerClaim::Free
+        }
+    }
+
+    /// Whether a press or a click may act: a second button starts nothing beside a gesture that
+    /// holds the pointer, in this pane or another, as Pointer Events fire no second `pointerdown`
+    /// for a chorded button ([Pointer Events 3](https://www.w3.org/TR/pointerevents3/)).
+    const fn may_act(&self, input: CanvasInput) -> bool {
+        matches!(input.others, PointerClaim::Free) && !self.pointer_held()
+    }
+
     /// The item whose widget holds the pointer for the gesture in flight, of which there is at most
     /// one. The canvas records it wherever the camera goes: palantir ends the press of a widget
     /// that left the cascade, which every gesture reads as its release.
@@ -164,6 +191,7 @@ impl Gestures {
         ui: &mut Ui,
         graph_ctx: GraphCtx<'_>,
         scope: EscapeScope,
+        others: PointerClaim,
     ) -> CanvasInput {
         let cancel = ui.key_pressed(Key::Escape);
         let plain = ui.shortcut_pressed(Key::Escape);
@@ -177,7 +205,14 @@ impl Gestures {
         CanvasInput {
             gesture: CanvasGesture::classify(&canvas, ui.modifiers()),
             escape,
+            others,
         }
+    }
+
+    /// Drops what an edit since the input stage took the start of.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
+        self.wire_ui.settle(graph_ctx);
+        self.subscription_ui.settle(graph_ctx);
     }
 
     pub(crate) fn before_geometry(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
@@ -192,27 +227,28 @@ impl Gestures {
         stage: &mut Stage<'_, CanvasCtx<'_>>,
         ties: &TieLayout,
     ) {
+        let input = stage.ctx.input();
         // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
         // centers; `preview_drag::modifier_held` keeps them disjoint.
-        if !self.pointer_held()
+        if self.may_act(input)
             && let Some(start) = preview_drag::start(ui, stage.ctx)
         {
             self.group_drag
                 .latch(start, stage.ctx.graph_ctx(), ui, stage.out);
         }
-        if !self.pointer_held() {
+        if self.may_act(input) {
             self.wire_ui.latch(ui, stage.ctx.geometry());
         }
         let dropped = self.wire_ui.input(ui, stage);
-        if !self.pointer_held() {
+        if self.may_act(input) {
             self.subscription_ui.latch(stage.ctx.geometry());
         }
         self.subscription_ui.input(ui, stage);
-        let latching = stage.ctx.gesture().filter(|_| !self.pointer_held());
+        let latching = input.gesture.filter(|_| self.may_act(input));
         self.selection_ui.input(ui, stage, latching);
         self.breaker_ui.input(ui, stage, latching);
         self.tie_ui.input(ui, stage, latching);
-        let added = stage.ctx.gesture() == Some(CanvasGesture::NewNode);
+        let added = latching == Some(CanvasGesture::NewNode);
         if let Some(purpose) = dropped
             .map(Purpose::Wire)
             .or_else(|| added.then_some(Purpose::Add))
@@ -229,8 +265,8 @@ impl Gestures {
         self.actions = actions;
     }
 
-    /// Acts on `action` when it is the canvas's: a click on the bare canvas, and a click or, with
-    /// no other gesture held, a drag's latch on a node's handle, a tie or its knob.
+    /// Acts on `action` when it is the canvas's and no gesture holds the pointer: a click on the
+    /// bare canvas, and a click or a drag's latch on a node's handle, a tie or its knob.
     fn act_on(
         &mut self,
         ui: &mut Ui,
@@ -238,7 +274,7 @@ impl Gestures {
         stage: &mut Stage<'_, CanvasCtx<'_>>,
         ties: &TieLayout,
     ) {
-        if action.edge == PointerEdge::DragStarted && self.pointer_held() {
+        if !self.may_act(stage.ctx.input()) {
             return;
         }
         let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
@@ -257,7 +293,7 @@ impl Gestures {
             .keys()
             .find(|&&tie| wid::tie_knob(graph, tie) == action.id)
         {
-            self.tie_widgets.act_on_knob(ui, tie, action, stage);
+            self.tie_widgets.act_on_knob(ui, tie, action, stage, ties);
             return;
         }
         let handles =
@@ -309,10 +345,11 @@ impl Gestures {
             (PointerEdge::DragStarted, PointerButton::Left)
                 if !EditableLabel::is_editing(ui, action.id) =>
             {
-                let node = graph_ctx
-                    .node(node)
-                    .expect("the placements list the context's own nodes");
-                let start = group_drag::node_grab(node, action.id);
+                let start = DragStart {
+                    item: ItemId::Node(node),
+                    pos: graph_ctx.view().node_placements[&node].pos,
+                };
+                let start = group_drag::grab(graph_ctx, start, action.id);
                 self.group_drag.latch(start, graph_ctx, ui, stage.out);
             }
             _ => {}
@@ -342,7 +379,11 @@ impl Gestures {
                     .extend_graph(stage.ctx.graph_ctx().graph(), opened);
             }
             (PointerEdge::DragStarted, PointerButton::Left) => {
-                let start = tie_widget::grab(graph_ctx, tie, action.id);
+                let start = DragStart {
+                    item: ItemId::Tie(tie),
+                    pos: graph_ctx.view().ties[&tie].pos,
+                };
+                let start = group_drag::grab(graph_ctx, start, action.id);
                 self.group_drag.latch(start, graph_ctx, ui, stage.out);
             }
             _ => {}
@@ -375,6 +416,7 @@ mod tests {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tie::TieId;
+    use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::preview_func;
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
@@ -410,17 +452,55 @@ mod tests {
         Held { h, node, tie }
     }
 
-    /// A second button latches no gesture beside the one held: the right button's cut across a wire
-    /// does nothing while the left holds a node, and starts once the node is let go.
+    /// A second button starts nothing beside the gesture held: the right button's cut across a
+    /// wire, its click on bare canvas, on another node, on a tie and on a port do nothing while the
+    /// left holds a node. The cut starts once the node is let go, and so does the port's menu.
     #[test]
     fn one_gesture_holds_the_pointer_at_a_time() {
-        let Held { mut h, node, .. } = fixture();
+        let Held { mut h, node, tie } = fixture();
+        let menu = |h: &CanvasHarness| h.ui.widgets(Some("Clear binding")).len();
         let from = h.node_center(node);
+        let other = *h
+            .document()
+            .main_view
+            .node_placements
+            .keys()
+            .find(|&&other| other != node)
+            .unwrap();
+        let port = h.port_center(PortRef::input(other, PortId::new(1)));
+        let clicked = [
+            h.screen(Vec2::new(300.0, 700.0)),
+            h.node_center(other),
+            h.ui.rect(wid::tie_tile(GraphId::Main, tie, 0))
+                .unwrap()
+                .center(),
+            port,
+        ];
         h.ui.press(from, PointerButton::Left);
         h.frame();
         h.ui.drag_to(from + Vec2::new(0.0, 300.0));
         h.frame();
         assert!(h.graph_ui.gestures.group_drag.in_flight());
+        for at in clicked {
+            h.advance_past_double_click();
+            h.ui.press(at, PointerButton::Right);
+            h.frame();
+            h.ui.release(PointerButton::Right);
+            let raised = h.frame();
+            assert!(
+                raised
+                    .iter()
+                    .all(|intent| matches!(intent, GraphIntent::MoveSelection { .. })),
+                "{at:?}: {raised:?}"
+            );
+            h.frame();
+            let gestures = &h.graph_ui.gestures;
+            assert!(!gestures.new_node_ui.in_flight(), "{at:?}");
+            assert!(!gestures.node_menu.in_flight(), "{at:?}");
+            assert!(!gestures.tie_menu.in_flight(), "{at:?}");
+            assert_eq!(menu(&h), 0, "{at:?}");
+            assert!(gestures.group_drag.in_flight(), "{at:?}");
+        }
         let stroke = |h: &mut CanvasHarness| {
             let at = h.screen(Vec2::new(300.0, 700.0));
             h.ui.press(at, PointerButton::Right);
@@ -436,6 +516,12 @@ mod tests {
         h.prime(3);
         assert!(!h.graph_ui.gestures.group_drag.in_flight());
         assert!(stroke(&mut h));
+        h.ui.release(PointerButton::Right);
+        h.prime(3);
+        h.advance_past_double_click();
+        h.ui.right_click(port);
+        h.prime(2);
+        assert_eq!(menu(&h), 1, "the port's menu opens again");
     }
 
     /// A gesture goes on while the camera carries the item that holds it out of view: the item

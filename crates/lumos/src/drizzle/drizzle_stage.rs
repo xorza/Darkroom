@@ -1,5 +1,7 @@
 //! [`DrizzleStage`]: the drizzle after a stack, of the frames the stack was made of.
 
+use glam::{DMat2, DVec2};
+
 use crate::combine::combined::FrameTerms;
 use crate::combine::effective_gain::EffectiveGain;
 use crate::drizzle::accumulator::Drizzler;
@@ -10,7 +12,7 @@ use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::gated_product::GatedProduct;
-use crate::drizzle::outlier_mask::{MaskScratch, OutlierMask};
+use crate::drizzle::outlier_mask::{MaskScratch, MaskedFrame, OutlierMask};
 use crate::drizzle::stack_rejection::StackRejection;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::frame::{Frame, Samples};
@@ -75,9 +77,12 @@ impl<'a> DrizzleStage<'a> {
     /// Drizzle `frame`, which the stack took on `terms`.
     pub(crate) fn add(&mut self, frame: &DrizzleFrame<Frame<impl Samples>>, terms: &FrameTerms) {
         let mask = OutlierMask::of(
-            frame,
+            &MaskedFrame {
+                frame,
+                idx: self.frame_count,
+                terms,
+            },
             &self.spec.stack.image,
-            terms,
             self.spec.rejection.as_ref(),
             &mut self.masks,
         );
@@ -124,10 +129,11 @@ impl<'a> DrizzleStage<'a> {
             weight_kind,
         }
         .of(sums.into_planes(frame_count));
-        product.image.metadata = stack.image.metadata.clone();
+        let scale = config.sampling.scale();
+        let step = DMat2::from_diagonal(DVec2::splat(1.0 / scale));
+        product.image.metadata = stack.image.metadata.on_grid(step);
         // The image keeps the sky's brightness, so each of the `scale²` pixels an input pixel
         // becomes reads its light whole and holds that share of its electrons.
-        let scale = config.sampling.scale();
         product.image.metadata.state_stack_gain(
             effective_gain
                 .electrons_per_unit()

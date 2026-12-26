@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use common::internals::folder_watch_error;
 use common::{TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, Func, FuncId,
@@ -14,13 +15,15 @@ use crate::core::document::internals::{
     DocumentFixture, add_instance, holding, insert_compound, library_file,
 };
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
-use crate::core::edit::bring_in::{Carried, Entered};
+use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
 use crate::core::edit::compound_intent::{CompoundIntent, Update};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::error::EditRefusal;
+use crate::core::edit::plan::Plan;
 use crate::core::io::document;
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::error::DocumentLoadError;
 use crate::core::io::document::internals::save;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{OpenDocument, Overwrite};
@@ -88,8 +91,14 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     );
     let carried = library.carried(&library.entries()[0]);
     assert_eq!(carried.len(), 1);
+    let entered = Entered::parse(
+        carried,
+        CarriedFrom::Library,
+        &Library::default(),
+        &Manifest::default(),
+    );
     assert_eq!(
-        carried[0].library,
+        entered.library_digest(id),
         Some(DefinitionDigest::of(&files[0].1.graphs, id)),
         "a place remembers the digest it copied"
     );
@@ -214,7 +223,8 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     let mut open = OpenDocument::over(document);
     let mut queue = DocumentQueue::default();
     queue.push_compound(CompoundIntent::Update(Box::new(shared.update(&entry))));
-    let _ = open.drain_requests(&mut queue, &library);
+    let facts = open.drain_requests(&mut queue, &library);
+    assert_eq!(facts.entered_ghosts, 1);
     let updated = open.document();
     let held = &updated.graphs.compound(id).unwrap().graph;
     assert!(held.find(inside).is_none());
@@ -357,8 +367,13 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     );
 
     let entry = shared.entry(still).unwrap();
-    let placed = Entered::parse(shared.carried(entry), &library, shared.manifest(entry))
-        .bring_into(&Document::default(), [still]);
+    let placed = Entered::parse(
+        shared.carried(entry),
+        CarriedFrom::Library,
+        &library,
+        shared.manifest(entry),
+    )
+    .bring_into(&Document::default(), [still]);
     assert!(
         placed.compounds.iter().all(|new| new.side.locked),
         "the author's lock travels with the copy"
@@ -416,13 +431,31 @@ fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
         Some("1 bundled file(s) of the library were not unpacked")
     );
     assert_eq!(problems_line(&[]), None);
+    let unwatched = || ScanProblem::Unwatched(folder_watch_error());
+    let not_watched = "the library folder is not watched: its files are read at launch alone";
+    assert_eq!(problems_line(&[unwatched()]).as_deref(), Some(not_watched));
 
     fs::write(dir.join("broken.darkroom"), b"no document").unwrap();
     let broken = dir.join("broken.darkroom");
+    // What macOS writes beside `a.darkroomz` on a share: hidden, so no library file.
+    fs::write(dir.join("._a.darkroomz"), b"no document").unwrap();
     assert_eq!(
         problems_line(scan(dir.path()).problems()),
         Some(format!(
             "the library file {} did not load; 1 bundled file(s) of the library were not unpacked",
+            broken.display()
+        ))
+    );
+    let unread = || ScanProblem::File {
+        path: broken.clone(),
+        error: DocumentLoadError::NoDocumentEntry {
+            path: broken.clone(),
+        },
+    };
+    assert_eq!(
+        problems_line(&[unwatched(), unread()]),
+        Some(format!(
+            "the library file {} did not load; {not_watched}",
             broken.display()
         ))
     );
@@ -445,14 +478,17 @@ fn standing(document: &Document, id: CompoundId, shared: &SharedLibrary) -> Sync
 
 fn place(document: &mut Document, id: CompoundId, shared: &SharedLibrary, library: &Library) {
     let entry = shared.entry(id).unwrap();
-    let brought = Entered::parse(shared.carried(entry), library, shared.manifest(entry))
-        .bring_into(document, [id]);
+    let brought = Entered::parse(
+        shared.carried(entry),
+        CarriedFrom::Library,
+        library,
+        shared.manifest(entry),
+    )
+    .bring_into(document, [id]);
     assert_eq!(brought.id(id), id);
-    for new in brought.compounds {
-        CompoundIntent::Add(Box::new(new))
-            .commit(document, library, &mut Vec::new())
-            .unwrap();
-    }
+    let mut plan = Plan::default();
+    plan.bring(brought);
+    plan.commit(document, library, &mut Vec::new()).unwrap();
 }
 
 fn follow(document: &mut Document, shared: &SharedLibrary, library: &Library) -> usize {
@@ -692,13 +728,13 @@ fn a_follower_goes_on_following_once_what_it_places_was_shared_alone() {
 #[test]
 fn an_update_past_a_bound_is_refused_whole() {
     let library = Library::default();
-    let ids: Vec<CompoundId> = (1..=9).map(CompoundId::from_u128).collect();
-    // The main graph places 1, each of 1 to 7 the next, and 8 holds nothing: 8 instances deep, the
-    // most. An update of 8 that places 9 makes them 9.
+    let ids: Vec<CompoundId> = (1..=8).map(CompoundId::from_u128).collect();
+    // The main graph places 1, each of 1 to 6 the next, and 7 holds nothing: 8 graphs deep, the
+    // most. An update of 7 that places 8 makes them 9.
     let mut fixture = DocumentFixture::default();
-    for at in (0..8).rev() {
+    for at in (0..7).rev() {
         let mut compound = Compound::new(format!("level {}", at + 1), Interface::default());
-        if at < 7 {
+        if at < 6 {
             compound.graph.add(Node::instance(ids[at + 1]));
         }
         insert_compound(&mut fixture.document, ids[at], compound);
@@ -706,17 +742,13 @@ fn an_update_past_a_bound_is_refused_whole() {
     let _ = fixture.add_instance(ids[0]);
     let before = fixture.document.clone();
     let mut open = OpenDocument::over(fixture.document);
-    let digest = DefinitionDigest::of(&before.graphs, ids[7]);
     let update = {
-        let mut compound = Compound::new("level 8, moved", Interface::default());
-        compound.graph.add(Node::instance(ids[8]));
-        let deeper = Compound::new("level 9", Interface::default());
-        let carried = vec![
-            carry(ids[8], deeper, digest.clone()),
-            carry(ids[7], compound, digest),
-        ];
+        let mut compound = Compound::new("level 7, moved", Interface::default());
+        compound.graph.add(Node::instance(ids[7]));
+        let deeper = Compound::new("level 8", Interface::default());
+        let carried = vec![carry(ids[7], deeper), carry(ids[6], compound)];
         Update {
-            id: ids[7],
+            id: ids[6],
             carried,
             manifest: Manifest::default(),
         }
@@ -735,12 +767,11 @@ fn an_update_past_a_bound_is_refused_whole() {
     );
 }
 
-fn carry(id: CompoundId, compound: Compound, library: DefinitionDigest) -> Carried {
+fn carry(id: CompoundId, compound: Compound) -> Carried {
     Carried {
         id,
         view: GraphView::new(&compound.graph),
         compound,
-        library: Some(library),
         locked: false,
     }
 }
@@ -826,6 +857,33 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
     written.graphs.validate_with(&newer.1).unwrap();
 }
 
+/// A publish counts what it repaired in the library file: a node of a func this library lacks, kept
+/// as a ghost node; the next, into a file that holds it as one, repairs nothing.
+#[test]
+fn a_publish_counts_the_repairs_it_made_to_the_file() {
+    let dir = TempDir::new("darkroom-library-publish-repairs");
+    let id = CompoundId::from_u128(1);
+    let func = gainer(&[]);
+    let mut theirs = Library::default();
+    theirs.add(func.clone());
+    let named = |name: &str| Compound::new(name, Interface::default());
+    let mut file = library_file(id, named("Denoise"));
+    let node = file.graphs.main_mut().add(Node::from(&func));
+    file.main_view
+        .node_placements
+        .insert(node, NodePlacement::default());
+    save(&file, &theirs, &dir.join("lib.darkroom"));
+    for (name, repairs) in [("Denoise, mine", 1), ("Denoise, again", 0)] {
+        let published = publish(
+            &holding(id, named(name)),
+            id,
+            &scan(dir.path()),
+            &Library::default(),
+        );
+        assert_eq!(published.unwrap().repairs, repairs, "{name}");
+    }
+}
+
 /// What a scan has not seen survives a publish: a compound shared beside the published one since.
 /// The published one itself changed since is another question than the one asked, so nothing is
 /// written; nor is it where the file would nest past the bound.
@@ -865,10 +923,10 @@ fn a_publish_merges_into_the_file_as_it_is_now() {
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 
-    // The file's main graph places 1 as the last of 8 levels; the author's 1 places 3 in it.
+    // The file's main graph is the first of 8 levels and 1 the last; the author's 1 places 3 in it.
     let mut deep = library_file(id, named("last"));
     let mut inner = id;
-    for at in 11..18 {
+    for at in 11..17 {
         let mut outer = named("level");
         outer.graph.add(Node::instance(inner));
         inner = CompoundId::from_u128(at);
@@ -1040,8 +1098,9 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         let path = folder.join(name);
         let old = library_file(outer, Compound::new("Old", Interface::default()));
         save(&old, &library, &path);
-        let Published { digests, report } =
-            publish(document, outer, &scan(&folder), &library).unwrap();
+        let Published {
+            digests, report, ..
+        } = publish(document, outer, &scan(&folder), &library).unwrap();
         assert_eq!(report.missing, []);
 
         let scanned = scan(&folder);

@@ -1,7 +1,8 @@
 use super::*;
+use crate::worker::activity::RunKind;
 
 /// A run's progress reaches the host as it happens: the install first, then
-/// the switch to `Executing`, then the node's start and its success, and only
+/// the switch to a run, then the node's start and its success, and only
 /// then the completion.
 #[tokio::test]
 async fn node_patches_stream_before_completion() {
@@ -33,7 +34,7 @@ async fn node_patches_stream_before_completion() {
                 );
                 installed = true;
             }
-            WorkerReport::Activity(WorkerActivity::Executing) => {
+            WorkerReport::Activity(WorkerActivity { run: Some(_), .. }) => {
                 assert!(installed, "execution started before installation");
                 assert!(!exec_started, "execution started more than once");
                 exec_started = true;
@@ -50,7 +51,7 @@ async fn node_patches_stream_before_completion() {
             }
             WorkerReport::Completed(summary) => {
                 assert!(installed, "completion arrived before installation");
-                assert_eq!(summary.activity, WorkerActivity::Idle);
+                assert_eq!(summary.activity, WorkerActivity::default());
                 assert_eq!(started, 1, "one start before completion");
                 assert_eq!(node_finished, 1, "one success before completion");
                 break;
@@ -201,8 +202,12 @@ async fn activity_is_reported_absolutely_and_in_order() {
 
     w.settle([w.update(), WorkerMessage::StartEventLoop]).await;
 
+    let looping = |run| WorkerActivity {
+        run,
+        event_loop: true,
+    };
     let mut activities = Vec::new();
-    while activities.last() != Some(&WorkerActivity::EventLoop) {
+    while activities.last() != Some(&looping(None)) {
         let activity = w.activity().await;
         if activities.last() != Some(&activity) {
             activities.push(activity);
@@ -210,13 +215,44 @@ async fn activity_is_reported_absolutely_and_in_order() {
     }
     assert_eq!(
         activities,
-        [
-            WorkerActivity::ExecutingEventLoop,
-            WorkerActivity::EventLoop
-        ],
+        [looping(Some(RunKind::Unasked)), looping(None)],
         "the loop is on from its start, its sources' first run included"
     );
 
     w.settle([WorkerMessage::StopEventLoop]).await;
-    while w.activity().await != WorkerActivity::Idle {}
+    while w.activity().await != WorkerActivity::default() {}
+}
+
+/// A run says whether a person asked for it: sinks and nodes are asked for, also beside a refresh;
+/// a refresh, a loop's sources and a fired event start by themselves.
+#[tokio::test]
+async fn a_run_says_who_asked_for_it() {
+    let mut w = TestWorker::frames();
+    w.settle([w.update()]).await;
+    let program_ids = vec![w.id("Print")];
+    let nodes = || WorkerMessage::RunNodes {
+        program_ids: program_ids.clone(),
+    };
+    let refresh = || WorkerMessage::RefreshNodes {
+        program_ids: program_ids.clone(),
+    };
+    let fire = w.fire("Frame Event", 0);
+    for (batch, kind, event_loop) in [
+        (vec![TestWorker::sinks()], RunKind::Asked, false),
+        (vec![nodes()], RunKind::Asked, false),
+        (vec![refresh()], RunKind::Unasked, false),
+        (vec![TestWorker::sinks(), refresh()], RunKind::Asked, false),
+        (vec![fire], RunKind::Unasked, false),
+        (vec![WorkerMessage::StartEventLoop], RunKind::Unasked, true),
+    ] {
+        w.drain();
+        let label = format!("{batch:?}");
+        w.settle(batch).await;
+        let run = Some(kind);
+        assert_eq!(
+            w.activity().await,
+            WorkerActivity { run, event_loop },
+            "{label}"
+        );
+    }
 }

@@ -5,7 +5,6 @@ pub(crate) mod additive;
 
 use std::path::Path;
 
-use arrayvec::ArrayVec;
 use common::CancelToken;
 
 use crate::calibration::bundle;
@@ -25,7 +24,7 @@ use crate::calibration::master_build::{MasterBuild, MastersConfig};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::PreparedFlat;
 use crate::calibration::sensor::Sensor;
-use crate::calibration::subtraction::{self, Subtraction, Term};
+use crate::calibration::subtraction::{self, Subtraction, SubtractionTarget, Term};
 use crate::calibration::subtractor::Subtractor;
 use crate::error::Cancelled;
 use crate::frame::capture_conditions::{SensorSetting, SettingsCompared};
@@ -79,13 +78,13 @@ impl CalibrationMasters {
         bundle::save(path.as_ref(), self)
     }
 
-    /// Stack every role of `frames` into its master under the role's preset, read as `ingest`
-    /// says, and assemble the set ([`Self::from_images`]) at `config`'s defect σ: the bias and the
+    /// Stack every role of `frames` into its master under the role's preset, read as `ingest` says,
+    /// and assemble the set ([`Self::from_images`]) at `config`'s defect σ: the bias and the
     /// flat-dark first, then the flats, then the dark. Each flat loses its additive parts before
     /// normalization, as PixInsight and Siril calibrate flats: the bias, and the flat-dark's dark
-    /// signal scaled to the flat's exposure. A role with no frames has no master. `config`'s cache
-    /// is read before a role is stacked and written after, under the
-    /// [`MasterKey`](crate::MasterKey) of its frames.
+    /// signal scaled to the flat's exposure, or a flat-dark of another setting than the bias whole.
+    /// A role with no frames has no master. `config`'s cache is read before a role is stacked and
+    /// written after, under the [`MasterKey`](crate::MasterKey) of its frames.
     ///
     /// # Errors
     ///
@@ -142,6 +141,13 @@ impl CalibrationMasters {
             .expect("the masters of a set are of one sensor")
             .expect("a defect map comes with the master it was detected on");
         Some(map.summary(&sensor.pattern()))
+    }
+
+    /// Whether the dark still holds its bias, so it fits lights of its own exposure alone: the set
+    /// was built without a bias, or its bias was read at another gain, ISO, offset or binning than
+    /// the dark, and served the flat alone.
+    pub const fn dark_holds_bias(&self) -> bool {
+        self.additive.dark_holds_bias()
     }
 
     /// What the flat-dark was compared to the flat on, as a light's [`CalibrationOutcome::dark`]
@@ -216,11 +222,13 @@ impl CalibrationMasters {
     /// Create `CalibrationMasters` from pre-built CFA images.
     ///
     /// Each master's record of what calibration removed says what it still holds. With a bias in
-    /// the set, the dark and the flat-dark lose their bias, keeping the dark signal alone, which
-    /// scales with exposure. The flat then loses what it still holds of the two additive parts,
+    /// the set, the dark and the flat-dark of its sensor setting lose their bias, keeping the dark
+    /// signal alone, which scales with exposure. One of another setting keeps its bias: such a dark
+    /// is taken from the lights whole, without the bias ([`Self::dark_holds_bias`]), and such a
+    /// flat-dark from the flat. The flat then loses what it still holds of the two additive parts,
     /// matched to its exposure and temperature. A flat stacked by [`Self::build`] already lost
     /// them, and what its stack did not compare stays on it ([`Self::flat_dark`]). Cold pixels are
-    /// detected on that flat, hot pixels on the dark without its bias.
+    /// detected on that flat, hot pixels on the dark as the lights lose it.
     ///
     /// # Errors
     ///
@@ -256,40 +264,34 @@ impl CalibrationMasters {
         } = images;
         let flat_dark = flat_dark
             .map(|flat_dark| {
-                subtraction::without_bias(MasterRole::FlatDark, flat_dark, bias.as_ref())
+                subtraction::without_own_bias(MasterRole::FlatDark, flat_dark, bias.as_ref())
             })
             .transpose()?;
         let subtracted_flat = flat
             .map(|mut flat| -> Result<CfaImage, CalibrationError> {
                 let lost = flat.metadata.derived.calibration();
+                let removes = |master| {
+                    let role = MasterRole::FlatDark;
+                    Subtractor { role, master }.removes()
+                };
                 // A flat stacked by `build` lost the flat-dark's part already.
                 let flat_dark = flat_dark
                     .as_ref()
-                    .map(|master| Subtractor {
-                        role: MasterRole::FlatDark,
-                        master,
-                    })
-                    .filter(|flat_dark| !lost.contains(flat_dark.removes()));
-                if flat_dark.is_some_and(|flat_dark| flat_dark.removes().overlaps(lost)) {
+                    .filter(|&flat_dark| !lost.contains(removes(flat_dark)));
+                if flat_dark.is_some_and(|flat_dark| removes(flat_dark).overlaps(lost)) {
                     return Err(CalibrationError::UnusableFlatDark);
                 }
-                // The bias, unless the flat lost it or the flat-dark removes it.
-                let bias =
-                    if lost.bias || flat_dark.is_some_and(|flat_dark| flat_dark.removes().bias) {
-                        None
-                    } else if let Some(master) = &bias {
-                        Some(Subtractor {
-                            role: MasterRole::Bias,
-                            master,
-                        })
-                    } else if holds_offset(&flat) {
-                        return Err(CalibrationError::FlatWithoutSubtractor);
-                    } else {
-                        None
-                    };
-                let subtractors: ArrayVec<Subtractor<'_>, 2> =
-                    [bias, flat_dark].into_iter().flatten().collect();
-                Subtraction::resolve(&flat, subtractors.iter().copied())?.apply(
+                let bias = bias.as_ref().filter(|_| !lost.bias);
+                let subtractors = subtraction::flat_subtractors(bias, flat_dark);
+                let offset_lost = lost.bias
+                    || subtractors
+                        .iter()
+                        .any(|subtractor| subtractor.removes().bias);
+                if !offset_lost && holds_offset(&flat) {
+                    return Err(CalibrationError::FlatWithoutSubtractor);
+                }
+                let target = SubtractionTarget::Master(MasterRole::Flat);
+                Subtraction::resolve(target, &flat, subtractors.iter().copied())?.apply(
                     &mut flat,
                     subtraction::unmeasured(&subtractors).as_ref(),
                     Saturation::Kept,
@@ -298,11 +300,16 @@ impl CalibrationMasters {
             })
             .transpose()?;
 
-        // The dark lights are calibrated with, bias removed, so a pixel only the bias sets apart is
-        // no hot pixel and the dark-scale fit sees no bias pattern.
+        // The dark lights are calibrated with, its bias removed where the set can, so a pixel only
+        // the bias sets apart is no hot pixel and the dark-scale fit sees no bias pattern.
         let dark = dark
-            .map(|dark| subtraction::without_bias(MasterRole::Dark, dark, bias.as_ref()))
+            .map(|dark| subtraction::without_own_bias(MasterRole::Dark, dark, bias.as_ref()))
             .transpose()?;
+        // A dark that keeps its bias takes the offset out of a light alone.
+        let bias = bias.filter(|_| {
+            dark.as_ref()
+                .is_none_or(|dark| dark.metadata.derived.calibration().bias)
+        });
         // Hot pixels from the dark, cold pixels from the subtracted flat. Must precede the floor.
         let defect_map = if dark.is_some() || subtracted_flat.is_some() {
             let sensor = sensor.expect("a present master gives the set its sensor");
@@ -368,7 +375,7 @@ impl CalibrationMasters {
         }
         self.validate_against_light(image)?;
         let mut outcome = CalibrationOutcome::default();
-        let dark_holds_bias = self.additive.dark_holds_bias();
+        let dark_holds_bias = self.dark_holds_bias();
         let bias = self.additive.bias();
         if self.flat.is_some() && bias.is_none() && !dark_holds_bias && holds_offset(image) {
             return Err(CalibrationError::LightWithoutSubtractor);
@@ -386,7 +393,11 @@ impl CalibrationMasters {
                 master,
             }),
         ];
-        let subtraction = Subtraction::resolve(image, subtractors.into_iter().flatten())?;
+        let subtraction = Subtraction::resolve(
+            SubtractionTarget::Light,
+            image,
+            subtractors.into_iter().flatten(),
+        )?;
         outcome.settings_compared = subtraction.settings == SettingsCompared::All;
         outcome.pattern_inferred = image.metadata.derived.pattern_inferred();
         outcome.patternless_master = image.cfa_type() != CfaType::Mono
@@ -525,6 +536,7 @@ impl CalibrationMasters {
             {
                 return Err(CalibrationError::SampleDomainMismatch {
                     component: role,
+                    target: SubtractionTarget::Light,
                     frame: light_domain.clone(),
                     master: master_domain.clone(),
                 });

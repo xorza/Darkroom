@@ -151,7 +151,7 @@ impl ExecFrame<'_, '_> {
 
     /// Serves a twin: takes each output it demands from its leader ([`RunSchedule::twin_of`]) as
     /// a consumer reads a wire, so the leader's values release on the same last-read bookkeeping.
-    /// A leader that failed leaves the twin skipped as errored upstream.
+    /// A leader that failed leaves the twin skipped, as it would fail alike.
     ///
     /// Reported as served from cache, as the twin ran nothing. A twin whose own mode saves to disk
     /// owes its blob as a computed value does.
@@ -182,7 +182,7 @@ impl ExecFrame<'_, '_> {
         }
         if failed {
             self.scratch.clear();
-            self.mark_skipped(node_idx, RunError::SkippedUpstream);
+            self.mark_skipped(node_idx, RunError::SkippedTwin);
             return;
         }
         let slot = self.cache.slot_mut(node_idx);
@@ -240,17 +240,19 @@ impl ExecFrame<'_, '_> {
             }
             // A path that would not read denies this node a cache key, not the ability to run: its
             // stamp stays `Stamp::Deferred`, so it runs uncached. Only the lambda knows what the
-            // path was for. This arm must not stay quiet, or a node that asked to be cached and
-            // never is goes unseen.
+            // path was for. A node about to run must not stay quiet, or one that asked to be cached
+            // and never is goes unseen.
             Err(error) => {
-                self.ctx.log_node(
-                    program.program_ids[node_idx],
-                    LogLevel::Warn,
-                    format!(
-                        "running uncached, a declared path could not be identified: {}",
-                        ErrorChain::new(&error)
-                    ),
-                );
+                if !self.has_errored_dependency(node_idx) {
+                    self.ctx.log_node(
+                        program.program_ids[node_idx],
+                        LogLevel::Warn,
+                        format!(
+                            "running uncached, a declared path could not be identified: {}",
+                            ErrorChain::new(&error)
+                        ),
+                    );
+                }
                 return true;
             }
         }
@@ -424,7 +426,7 @@ impl ExecFrame<'_, '_> {
     }
 
     /// Drops `node_idx` from this run: clears any stale cached output and records `error`,
-    /// [`RunError::SkippedUpstream`] or [`RunError::CacheLoadFailed`].
+    /// [`RunError::SkippedUpstream`], [`RunError::SkippedTwin`] or [`RunError::CacheLoadFailed`].
     fn mark_skipped(&mut self, node_idx: NodeIdx, error: RunError) {
         self.cache.slot_mut(node_idx).clear_output();
         self.node_outcomes[node_idx] = NodeOutcome::Skipped { error };
@@ -456,8 +458,8 @@ impl ExecFrame<'_, '_> {
     }
 
     /// The refusal of the first input of `node_idx` whose value its declared type cannot read,
-    /// among those [`Self::collect_inputs`] resolved: a path input holding a
-    /// [`PathForm::Foreign`] path, or an integer one a float with no integer.
+    /// among those [`Self::collect_inputs`] resolved: a path input holding a [`PathForm::Foreign`]
+    /// path, a required one of one file no path, or an integer one a float with no integer.
     fn refused_input(&self, node_idx: NodeIdx) -> Option<RunError> {
         let declared = &self.program.inputs[self.program[node_idx].inputs];
         let name = |idx| self.program.input_name(node_idx, idx).to_owned();
@@ -476,8 +478,16 @@ impl ExecFrame<'_, '_> {
                     _ => None,
                 },
                 data_type if data_type.is_path() => {
-                    let path = value
-                        .as_fs_paths()?
+                    let paths = value.as_fs_paths()?;
+                    let is_file = matches!(data_type, DataType::File { .. });
+                    if let [path] = paths
+                        && input.required
+                        && is_file
+                        && PathForm::of(path) == PathForm::Unset
+                    {
+                        return Some(RunError::UnsetPath { input: name(idx) });
+                    }
+                    let path = paths
                         .iter()
                         .find(|path| PathForm::of(path) == PathForm::Foreign)?;
                     Some(RunError::ForeignPath {

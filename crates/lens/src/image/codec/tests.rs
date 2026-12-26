@@ -1,10 +1,11 @@
 use std::any::Any;
 use std::borrow::Cow;
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
 use std::sync::Arc;
 
 use common::{Buffer2, ErrorChain, SerdeFormat, USize2};
 use imaginarium::{ChannelLayout, ColorFormat, InterleavedDesc, InterleavedImage, PlanarDesc};
+use lumos::internals::metadata;
 use lumos::{FlatGain, FrameGain, ImageMetadata, LinearImage, PixelFlags};
 use scenarium::{CustomValue, CustomValueCodec, Library, RamCounter};
 
@@ -209,7 +210,7 @@ fn a_planar_image_round_trips_whole() {
         PlanarDesc::new((2, 1), ChannelLayout::Mono),
         [vec![0.5, 1.0]],
     );
-    mono.metadata = named("NGC 7000");
+    mono.metadata = metadata::full();
     mono.set_flags(PixelFlags::from_bytes(Buffer2::new((2, 1), vec![0, 5])));
     mono.set_flat_gain(Some(FrameGain::Own(Box::new(gain()))));
     let mono = Image::from(mono);
@@ -231,7 +232,8 @@ fn a_planar_image_round_trips_whole() {
         panic!("the plane came back interleaved");
     };
     assert_eq!(mono.channel(0).pixels(), &[0.5, 1.0]);
-    assert_eq!(decoded.metadata.header.object.as_deref(), Some("NGC 7000"));
+    let ron = |metadata: &ImageMetadata| SerdeFormat::Ron.serialize(metadata).unwrap();
+    assert_eq!(ron(&decoded.metadata), ron(&metadata::full()));
     assert_eq!(
         decoded.flags.as_ref().map(PixelFlags::bytes),
         Some(&[0, 5][..])
@@ -243,6 +245,35 @@ fn a_planar_image_round_trips_whole() {
             .map(|gain| SerdeFormat::Ron.serialize(&**gain).unwrap()),
         Some(SerdeFormat::Ron.serialize(&gain()).unwrap())
     );
+}
+
+/// A plane crosses to the stream 256 KiB at a time: the 4 MiB of a 1024 × 1024 mono plane in 16
+/// writes, after the header's and the record's.
+#[test]
+fn a_plane_is_written_in_large_pieces() {
+    #[derive(Debug, Default)]
+    struct WriteLens(Vec<usize>);
+
+    impl Write for WriteLens {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.len());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let desc = PlanarDesc::new((1024, 1024), ChannelLayout::Mono);
+    let image = Image::from(LinearImage::from_planar_channels(
+        desc,
+        [vec![0.5; 1024 * 1024]],
+    ));
+    let mut lens = WriteLens::default();
+    ImageCodec.encode(&image, &mut lens).unwrap();
+    assert_eq!(lens.0.len(), 2 + 16);
+    assert_eq!(lens.0[2..], [256 * 1024; 16]);
 }
 
 /// Each malformed payload is refused by the guard meant for it.
@@ -344,21 +375,23 @@ fn decode_rejects_short_unknown_and_mismatched_payloads() {
 }
 
 /// Bitcode is not self-describing, so a record from another layout would decode into plausible
-/// nonsense. A change of the layout fails this until the pin moves with a bump of `VERSION`.
+/// nonsense. A change of the layout fails this until the pin moves with a bump of `VERSION`;
+/// a change of the fixture moves the pin alone.
 #[test]
 fn record_layout_is_pinned() {
     let bytes = SerdeFormat::Bitcode
         .serialize(&ImageRecord {
             order: SampleOrder::Planar,
-            metadata: Cow::Owned(named("M31")),
+            metadata: Cow::Owned(metadata::full()),
             flat_gain: Some(Cow::Owned(gain())),
             flagged: true,
         })
         .unwrap();
     assert_eq!(
         &blake3::hash(&bytes).to_hex()[..16],
-        "1fd96874222c1050",
-        "the record layout moved: bump VERSION and set this pin to the digest"
+        "289e7481d598f989",
+        "the record layout moved: bump VERSION and set this pin to the digest, or the pin alone \
+         where `metadata::full` changed"
     );
 }
 

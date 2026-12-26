@@ -11,9 +11,10 @@ use crate::io::load_ctx::LoadCtx;
 
 /// What a cached frame's planes were decoded from and by.
 ///
-/// Cache file names come from the source's canonical path and this key, which a commit records
-/// too: the same file, decoder, version and options give the same planes, while another HDU, null
-/// policy, float scale or X-Trans pass count decodes others from the same bytes.
+/// A commit records it, and a reuse asks for it whole: the same file, decoder, version and options
+/// give the same planes, while another HDU, null policy, float scale or X-Trans pass count decodes
+/// others from the same bytes. The decoder and the options name the files too
+/// ([`FrameSpill::cached`](crate::frame_store::decode_cache::frame_spill::FrameSpill::cached)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CacheKey {
     pub(crate) source: FileIdentity,

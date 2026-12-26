@@ -340,7 +340,7 @@ fn bicubic_lanes<S: Isa>(isa: S, x: S::F32) -> S::F32 {
 fn frame_stretch(warp: &WarpTransform, extent: &WarpExtent) -> f32 {
     let WarpExtent {
         sizes: WarpSizes { source, output },
-        columns,
+        cols,
         rows,
     } = extent;
     let largest =
@@ -351,7 +351,7 @@ fn frame_stretch(warp: &WarpTransform, extent: &WarpExtent) -> f32 {
                 .filter(|y| rows.contains(y))
                 .flat_map(|y| {
                     grid::nodes(output.width, STRETCH_GRID)
-                        .filter(|x| columns.contains(x))
+                        .filter(|x| cols.contains(x))
                         .map(move |x| DVec2::new(x as f64, y as f64))
                 })
                 .filter(|&p| SourcePos::within(warp.apply(p), *source).is_some())

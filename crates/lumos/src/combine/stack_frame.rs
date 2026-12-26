@@ -23,6 +23,8 @@ pub struct StackFrame {
     pub(crate) image: LinearImage,
     pub(crate) quality: FrameQuality<Buffer2<f32>>,
     pub(crate) admitted: Admitted,
+    /// The pixels of its source one of its own covers.
+    pub(crate) pixel_area: f64,
 }
 
 impl StackFrame {
@@ -31,6 +33,7 @@ impl StackFrame {
         Self {
             admitted: Admitted::measure(source),
             image: warped.image,
+            pixel_area: warped.pixel_area,
             quality: FrameQuality::Planes {
                 coverage: warped.coverage,
                 confidence: warped.confidence,
@@ -47,6 +50,7 @@ impl From<LinearImage> for StackFrame {
             image,
             quality,
             admitted,
+            pixel_area: 1.0,
         }
     }
 }

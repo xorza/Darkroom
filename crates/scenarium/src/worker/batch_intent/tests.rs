@@ -2,7 +2,7 @@ use super::*;
 
 use tokio::sync::oneshot;
 
-use crate::identity::NodeId;
+use crate::identity::{FuncId, NodeId};
 
 use crate::exec::compile::Compiler;
 use crate::graph::graph_set::GraphSet;
@@ -170,8 +170,9 @@ fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
     let kept = ProgramId::from(NodeId::from_u128(1));
     let deleted = ProgramId::from(NodeId::from_u128(2));
     let after = ProgramId::from(NodeId::from_u128(3));
-    let both = Arc::new(CompiledGraph::bare([kept, deleted]));
-    let without_deleted = Arc::new(CompiledGraph::bare([kept]));
+    let func = FuncId::from_u128(1);
+    let both = Arc::new(CompiledGraph::bare([(kept, func), (deleted, func)]));
+    let without_deleted = Arc::new(CompiledGraph::bare([(kept, func)]));
     let update = |compiled: &Arc<CompiledGraph>| WorkerMessage::Update {
         compiled: Arc::clone(compiled),
     };
@@ -211,10 +212,9 @@ fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
     );
 }
 
-/// A fired event names the program its loop was armed over, so a graph op voids every event
-/// fired before it, and one fired after it stays.
+/// A clear voids every event fired before it; an `Update` keeps them for the install to judge.
 #[test]
-fn batch_intent_graph_op_voids_the_events_fired_before_it() {
+fn batch_intent_clear_voids_the_events_fired_before_it() {
     let event = |event_idx| ProgramEvent {
         program_id: ProgramId::from(NodeId::from_u128(1)),
         event_idx,
@@ -226,13 +226,15 @@ fn batch_intent_graph_op_voids_the_events_fired_before_it() {
         compiled: empty_compiled(),
     };
 
-    assert_eq!(batch_intent([fire(0), update()]).seeds.events, []);
+    assert_eq!(batch_intent([fire(0), update()]).seeds.events, [event(0)]);
     assert_eq!(
         batch_intent([fire(0), WorkerMessage::Clear]).seeds.events,
         []
     );
     assert_eq!(
-        batch_intent([fire(0), update(), fire(1)]).seeds.events,
+        batch_intent([fire(0), WorkerMessage::Clear, update(), fire(1)])
+            .seeds
+            .events,
         [event(1)]
     );
 }

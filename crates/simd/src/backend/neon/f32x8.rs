@@ -153,6 +153,16 @@ impl F32x8 for NeonF32 {
     }
 
     #[inline(always)]
+    fn spread_fourth(self) -> Self {
+        unsafe {
+            Self {
+                low: vdupq_laneq_f32::<3>(self.low),
+                high: vdupq_laneq_f32::<3>(self.high),
+            }
+        }
+    }
+
+    #[inline(always)]
     fn floor(self) -> Self {
         unsafe {
             Self {

@@ -3,9 +3,10 @@
 //! one is offered, and `open` for a URL.
 
 use std::ffi::{CStr, CString};
-use std::fs::File;
+use std::fs::{File, FileTimes};
 use std::mem::MaybeUninit;
 use std::os::fd::AsRawFd as _;
+use std::os::macos::fs::FileTimesExt as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -45,6 +46,33 @@ pub(super) fn sync(file: &File) -> io::Result<()> {
     }
 }
 
+/// Refused: `COPYFILE_STAT`, which copies the modification time too; `exchangedata`, which APFS
+/// does not support; `replaceItemAtURL`, which needs the Objective-C runtime for the same result.
+pub(super) fn carry_metadata(from: &File, to: &File) -> io::Result<()> {
+    // Apart, so an ACL the file system refuses does not cost the attributes.
+    for what in [libc::COPYFILE_ACL, libc::COPYFILE_XATTR] {
+        // SAFETY: the descriptors are the two files', open while they are borrowed, and a null
+        // state is one the call makes for itself.
+        let answer =
+            unsafe { libc::fcopyfile(from.as_raw_fd(), to.as_raw_fd(), ptr::null_mut(), what) };
+        if answer != 0 {
+            pass_over_refusal(Err(io::Error::last_os_error()))?;
+        }
+    }
+    // A file system that states no creation time has none to carry.
+    let Ok(created) = from.metadata()?.created() else {
+        return Ok(());
+    };
+    pass_over_refusal(to.set_times(FileTimes::new().set_created(created)))
+}
+
+fn pass_over_refusal(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if unix::refuses_metadata(&error) => Ok(()),
+        carried => carried,
+    }
+}
+
 /// An SMB share answers `ENOTSUP`, a WebDAV one `ENOTTY`.
 fn refuses_full_sync(error: &io::Error) -> bool {
     matches!(
@@ -64,8 +92,54 @@ unsafe extern "C" {
     ) -> libc::kern_return_t;
 }
 
-/// The host's active, inactive and free pages, as XNU counts its [available
-/// memory](https://github.com/apple-oss-distributions/xnu/blob/main/doc/vm/memorystatus_notify.md).
+/// `kern.memorystatus_vm_pressure_level`: 1, 2 and 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pressure {
+    Normal,
+    Warning,
+    Critical,
+}
+
+fn pressure() -> Pressure {
+    let mut level: libc::c_int = 0;
+    let mut len = size_of_val(&level);
+    // SAFETY: the name is a nul-terminated string, `level` a local of the size `len` states, which
+    // the call fills, and no new value is set.
+    let answer = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &raw mut len,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    assert_eq!(answer, 0, "sysctl gave no memory pressure level");
+    assert_eq!(len, size_of_val(&level), "a pressure level is an int");
+    match level {
+        1 => Pressure::Normal,
+        2 => Pressure::Warning,
+        4 => Pressure::Critical,
+        _ => panic!("an unknown memory pressure level {level}"),
+    }
+}
+
+/// The pages the system can hand out without taking any from a program: the free, the file-backed
+/// and the purgeable ones, XNU's own [available page
+/// count](https://github.com/apple-oss-distributions/xnu/blob/main/doc/vm/memorystatus_notify.md)
+/// but for the secluded ones, near Linux's `MemAvailable`. Under pressure the file-backed ones do
+/// not count: XNU keeps a floor under the file cache and compresses programs' pages first
+/// ([`vm_pageout.c`](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_pageout.c)),
+/// so the sum alone would not fall in time. Refused: active and inactive pages, which hold what
+/// programs use.
+const fn reclaimable_pages(counts: &libc::vm_statistics64, pressure: Pressure) -> u64 {
+    let unused = counts.free_count as u64 + counts.purgeable_count as u64;
+    match pressure {
+        Pressure::Normal => unused + counts.external_page_count as u64,
+        Pressure::Warning | Pressure::Critical => unused,
+    }
+}
+
 pub(super) fn available_memory() -> u64 {
     let mut counts = MaybeUninit::<libc::vm_statistics64>::uninit();
     let mut len = libc::HOST_VM_INFO64_COUNT;
@@ -93,9 +167,7 @@ pub(super) fn available_memory() -> u64 {
     );
     // SAFETY: `host_statistics64` returned success, so it filled `counts`.
     let counts = unsafe { counts.assume_init() };
-    let pages = u64::from(counts.active_count)
-        + u64::from(counts.inactive_count)
-        + u64::from(counts.free_count);
+    let pages = reclaimable_pages(&counts, pressure());
     // SAFETY: `vm_kernel_page_size` is set by the system before the program starts and never
     // written after.
     pages * unsafe { vm_kernel_page_size } as u64
@@ -262,12 +334,70 @@ pub(crate) mod internals {
 }
 
 #[cfg(test)]
+pub(crate) mod test_internals {
+    use std::ffi::CStr;
+    use std::fs::{File, FileTimes};
+    use std::io;
+    use std::os::fd::AsRawFd as _;
+    use std::os::macos::fs::FileTimesExt as _;
+    use std::path::Path;
+    use std::time::SystemTime;
+
+    pub(crate) fn set_created(path: &Path, time: SystemTime) -> bool {
+        File::open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_created(time))
+            .unwrap();
+        true
+    }
+
+    pub(crate) fn set_attribute(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        let file = File::open(path).unwrap();
+        // SAFETY: the name is nul-terminated, and `value` holds the length stated.
+        let answer = unsafe {
+            libc::fsetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(answer, 0, "{}", io::Error::last_os_error());
+        true
+    }
+
+    pub(crate) fn attribute(path: &Path, name: &CStr) -> Vec<u8> {
+        let file = File::open(path).unwrap();
+        let mut value = vec![0; 256];
+        // SAFETY: the name is nul-terminated, and `value` holds the length stated.
+        let len = unsafe {
+            libc::fgetxattr(
+                file.as_raw_fd(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        let len = usize::try_from(len).unwrap_or_else(|_| panic!("{}", io::Error::last_os_error()));
+        value.truncate(len);
+        value
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::ffi::OsString;
     use std::io;
+    use std::mem::MaybeUninit;
     use std::path::{Path, PathBuf};
 
-    use crate::platform::macos::{memory_backed_type, refuses_full_sync};
+    use crate::platform::macos::{
+        Pressure, memory_backed_type, reclaimable_pages, refuses_full_sync,
+    };
     use crate::platform::{FileSystem, UserCache};
 
     #[test]
@@ -282,6 +412,26 @@ mod tests {
         ] {
             let error = io::Error::from_raw_os_error(code);
             assert_eq!(refuses_full_sync(&error), refuses, "{error}");
+        }
+    }
+
+    /// Memory in use is not available: of 500 active, 300 inactive, 50 free, 200 file-backed and 10
+    /// purgeable pages, 50 + 200 + 10 are, and 50 + 10 under pressure.
+    #[test]
+    fn available_memory_leaves_out_what_programs_use() {
+        // SAFETY: a struct of integers, for which zeros are a value.
+        let mut counts = unsafe { MaybeUninit::<libc::vm_statistics64>::zeroed().assume_init() };
+        counts.active_count = 500;
+        counts.inactive_count = 300;
+        counts.free_count = 50;
+        counts.external_page_count = 200;
+        counts.purgeable_count = 10;
+        for (pressure, pages) in [
+            (Pressure::Normal, 260),
+            (Pressure::Warning, 60),
+            (Pressure::Critical, 60),
+        ] {
+            assert_eq!(reclaimable_pages(&counts, pressure), pages, "{pressure:?}");
         }
     }
 

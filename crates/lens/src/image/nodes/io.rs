@@ -6,14 +6,15 @@ use std::io::BufReader;
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use common::{SystemMemory, fs, task};
+use common::{SystemMemory, fs};
 use imaginarium::{JpegQuality, RasterFormat, SUPPORTED_EXTENSIONS};
 use scenarium::{
     ConstValue, DataType, DynamicValue, FileKind, FileKindId, FileMode, IntSpan, InvokeError,
-    LibraryBuilder,
+    InvokeResult, LibraryBuilder,
 };
 use scenarium::{Func, InputDecl, OutputDecl};
 
+use crate::blocking;
 use crate::image::format::{AS_IS, CONVERSION_FORMAT_DATATYPE, ConversionFormat};
 use crate::image::nodes::error::RasterFileError;
 use crate::image::{IMAGE_DATA_TYPE, Image};
@@ -41,14 +42,14 @@ fn read(path: &Path) -> Result<imaginarium::InterleavedImage, RasterFileError> {
     Ok(format.decode(BufReader::new(fs::open(path)?), SystemMemory::total())?)
 }
 
-/// `image` written to `path` in the format its extension names, published durably: a reader sees
-/// the old file or the new one.
+/// `image` written to `path` in `format`, published durably: a reader sees the old file or the new
+/// one.
 fn save(
     image: &imaginarium::InterleavedImage,
+    format: RasterFormat,
     quality: JpegQuality,
     path: &Path,
 ) -> Result<(), RasterFileError> {
-    let format = raster_format(path)?;
     fs::publish(path, fs::PublicationMode::Durable, |file| {
         Ok(format.encode(image, quality, file)?)
     })
@@ -59,6 +60,13 @@ fn raster_format(path: &Path) -> Result<RasterFormat, RasterFileError> {
     RasterFormat::from_path(path).ok_or_else(|| RasterFileError::Extension {
         path: path.to_path_buf(),
     })
+}
+
+/// The quality in Save Image's input 3, read for a JPEG alone: the other formats have none.
+fn jpeg_quality(value: &DynamicValue) -> InvokeResult<JpegQuality> {
+    let quality = value.required_i64();
+    JpegQuality::checked(quality)
+        .map_err(|_refused| InvokeError::invalid_input(3, "a JPEG quality from 1 to 100", quality))
 }
 
 fn register_load(library: &mut LibraryBuilder) {
@@ -72,10 +80,7 @@ fn register_load(library: &mut LibraryBuilder) {
                 debug_assert_eq!(inputs.len(), 1);
                 debug_assert_eq!(outputs.len(), 1);
                 let path = PathBuf::from(inputs[0].required_fs_path());
-                let image = task::run_blocking(move || read(&path))
-                    .await
-                    .map_err(|task::Shutdown| InvokeError::Cancelled)?
-                    .map_err(InvokeError::external)?;
+                let image = blocking::run(move || read(&path)).await?;
                 outputs[0] = DynamicValue::from_custom(Image::from(image));
                 Ok(())
             }),
@@ -83,7 +88,7 @@ fn register_load(library: &mut LibraryBuilder) {
         .description("Loads an image from a file on disk, turned the way the file says it is seen.")
         .category("Image")
         .pure()
-        .revision(1)
+        .revision(2)
         .input(
             1,
             InputDecl::required("Path", image_file(FileMode::Open))
@@ -106,23 +111,24 @@ fn register_save(library: &mut LibraryBuilder) {
                         inputs[1]
                             .required_fs_path(),
                     );
+                    let file_format = raster_format(&path).map_err(InvokeError::external)?;
                     let format = inputs[2].required_enum_as::<ConversionFormat>();
-                    let quality = JpegQuality::checked(inputs[3].required_i64())
-                        .map_err(InvokeError::external)?;
-                    // Read where it lies: an interleaved image is not copied, a planar one is
-                    // interleaved once.
-                    task::run_blocking(move || {
+                    let quality = match file_format {
+                        RasterFormat::Jpeg => jpeg_quality(&inputs[3])?,
+                        RasterFormat::Png | RasterFormat::Tiff => JpegQuality::default(),
+                    };
+                    // Read where it lies: a conversion copies no image first, and only planes saved
+                    // as they are get interleaved whole.
+                    blocking::run(move || {
                         let image = value.required_custom::<Image>();
-                        let pixels = image.interleaved();
-                        match format.target(pixels.desc().color_format()) {
-                            Some(target) => save(&pixels.convert_to(target), quality, &path),
-                            None => save(&pixels, quality, &path),
+                        match format.target(image.desc().color_format()) {
+                            Some(target) => {
+                                save(&image.converted(target), file_format, quality, &path)
+                            }
+                            None => save(&image.interleaved(), file_format, quality, &path),
                         }
                     })
                     .await
-                    .map_err(|task::Shutdown| InvokeError::Cancelled)?
-                    .map_err(InvokeError::external)?;
-                    Ok(())
                 }))
             .description("Writes an image to a file on disk.")
             .category("Image")

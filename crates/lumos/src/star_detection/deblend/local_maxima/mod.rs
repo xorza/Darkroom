@@ -98,7 +98,6 @@ impl LocalMaximaParams {
         occupied.clear();
         occupied.resize(pixels.pixels.len(), false);
         let reach = min_separation.saturating_sub(1);
-        let min_sep_sq = min_separation.saturating_mul(min_separation);
         // Every kept peak lies in the box, so a separation past the component costs its pixels.
         let bbox = component.bbox();
         for &candidate in maxima.iter() {
@@ -111,7 +110,7 @@ impl LocalMaximaParams {
                 window(pos.x, bbox.min.x, bbox.max.x).any(|x| {
                     let near = USizeVec2::new(x, y);
                     pixels.idx_of(near).is_some_and(|idx| occupied[idx])
-                        && deblend::dist_sq(pos, near) < min_sep_sq
+                        && deblend::too_near(pos, near, min_separation)
                 })
             });
             if !crowded {

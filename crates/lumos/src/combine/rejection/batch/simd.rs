@@ -12,16 +12,16 @@ use crate::combine::rejection::end_counts::EndCounts;
 use crate::combine::rejection::sigma_bounds::SigmaBounds;
 use crate::combine::sample_lanes::{self, LANES, Lanes, NoiseLanes};
 
-/// Run `network` over `columns`.
+/// Run `network` over `cols`.
 #[inline(always)]
-fn exchange<S: Isa>(isa: S, network: &SortNetwork, columns: &mut [Lanes]) {
-    debug_assert_eq!(columns.len(), network.count());
+fn exchange<S: Isa>(isa: S, network: &SortNetwork, cols: &mut [Lanes]) {
+    debug_assert_eq!(cols.len(), network.count());
     for &(low, high) in network.comparators() {
         let (low, high) = (low as usize, high as usize);
-        let a = isa.load_f32(&columns[low]);
-        let b = isa.load_f32(&columns[high]);
-        a.min(b).store(&mut columns[low]);
-        a.max(b).store(&mut columns[high]);
+        let a = isa.load_f32(&cols[low]);
+        let b = isa.load_f32(&cols[high]);
+        a.min(b).store(&mut cols[low]);
+        a.max(b).store(&mut cols[high]);
     }
 }
 
@@ -52,10 +52,10 @@ impl Kernel for Middles<'_> {
     }
 }
 
-/// Sort each column of `columns`.
+/// Sort each column of `cols`.
 #[derive(Debug)]
 pub(super) struct Sort<'a> {
-    pub(super) columns: &'a mut [Lanes],
+    pub(super) cols: &'a mut [Lanes],
     pub(super) network: &'a SortNetwork,
 }
 
@@ -64,7 +64,7 @@ impl Kernel for Sort<'_> {
 
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
-        exchange(isa, self.network, self.columns);
+        exchange(isa, self.network, self.cols);
     }
 }
 

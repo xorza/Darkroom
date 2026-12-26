@@ -6,7 +6,7 @@ use crate::calibration::calibration_pass::Saturation;
 use crate::calibration::error::{CalibrationError, SubtractionError};
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::sensor::Sensor;
-use crate::calibration::subtraction::{self, Subtraction};
+use crate::calibration::subtraction::{self, Subtraction, SubtractionTarget};
 use crate::calibration::subtractor::Subtractor;
 use crate::combine::stored_set::frame_step::FrameStep;
 use crate::image::cfa::cfa_image::CfaImage;
@@ -22,6 +22,8 @@ use crate::image::metadata::calibration_state::CalibrationState;
 /// the same [`Subtraction`].
 #[derive(Debug, Clone)]
 pub(crate) struct MasterSubtraction<'a> {
+    /// The role of the frames the masters are taken from.
+    target: MasterRole,
     subtractors: ArrayVec<Subtractor<'a>, 2>,
     imposed: Option<PixelFlags>,
 }
@@ -60,6 +62,7 @@ impl<'a> MasterSubtraction<'a> {
             return Ok(None);
         }
         Ok(Some(Self {
+            target,
             subtractors: subtractors.iter().copied().collect(),
             imposed: subtraction::unmeasured(subtractors),
         }))
@@ -93,7 +96,8 @@ impl FrameStep<CfaImage> for MasterSubtraction<'_> {
                 subtractor: twice.role,
             });
         }
-        Subtraction::resolve(frame, self.subtractors.iter().copied())
+        let target = SubtractionTarget::Master(self.target);
+        Subtraction::resolve(target, frame, self.subtractors.iter().copied())
             .map_err(unfit)?
             .apply(frame, self.imposed.as_ref(), Saturation::Detect);
         Ok(())

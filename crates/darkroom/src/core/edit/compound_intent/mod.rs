@@ -21,14 +21,13 @@ use std::collections::BTreeMap;
 
 use scenarium::{
     Compound, CompoundId, Graph, GraphId, InputPort, Interface, Library, Manifest, RefusedFate,
-    TypeNames,
 };
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::document::sync_state::{DefinitionDigest, Synced};
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::bring_in::{Carried, Entered};
+use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered, Taken};
 use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::step::change::Change;
 use crate::core::edit::step::set_compound::SetCompound;
@@ -105,10 +104,8 @@ pub(crate) struct NewCompound {
     /// The digest of the library definition it is a copy of, which its side records as synced once
     /// the document holds it.
     pub(crate) library: Option<DefinitionDigest>,
-    /// The names its file gave its types, which the set learns
-    /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)); none for one made
-    /// here.
-    pub(crate) type_names: TypeNames,
+    /// How many nodes, bindings and subscriptions of it entering made ghosts; 0 for one made here.
+    pub(crate) ghosted: usize,
 }
 
 impl CompoundIntent {
@@ -135,16 +132,16 @@ impl CompoundIntent {
                     compound,
                     side,
                     library: copied,
-                    type_names,
+                    ghosted,
                 } = *new;
                 assert!(
                     document.graphs.compound(id).is_none(),
                     "a new compound takes a fresh id"
                 );
-                // A cache of what files said, outside the undo (`TypeNames`).
-                document.graphs.learn_type_names(&type_names, library);
-                UndoStep::Compound(Box::new(SetCompound::insertion(id, compound, side)))
-                    .land(document, steps);
+                UndoStep::Compound(Box::new(SetCompound::insertion(
+                    id, compound, side, ghosted,
+                )))
+                .land(document, steps);
                 let Some(copied) = copied else {
                     return Ok(());
                 };
@@ -221,8 +218,12 @@ impl CompoundIntent {
                 }
                 // Parsed against this library with the definitions it places: a node of a func
                 // this build lacks becomes a ghost node.
-                let mut entered = Entered::parse(carried, library, &manifest);
-                let definition = entered.take(id);
+                let mut entered = Entered::parse(carried, CarriedFrom::Library, library, &manifest);
+                let copied = entered.library_digest(id);
+                let Taken {
+                    definition,
+                    ghosted,
+                } = entered.take(id);
                 let mut compound = definition.compound;
                 let placed = compound.graph.iter().filter_map(|node| node.compound());
                 let brought = entered.bring_into(document, placed);
@@ -241,7 +242,10 @@ impl CompoundIntent {
                     .graphs
                     .admit_definitions(definitions)
                     .map_err(EditRefusal::Update)?;
-                document.graphs.learn_type_names(manifest.types(), library);
+                // A cache of what files said, outside the undo (`TypeNames`).
+                document
+                    .graphs
+                    .learn_type_names(&brought.type_names, library);
                 for new in brought.compounds {
                     Self::Add(Box::new(new)).commit(document, library, steps)?;
                 }
@@ -270,9 +274,10 @@ impl CompoundIntent {
                         from: side.view.clone(),
                         to: view,
                     },
+                    ghosted,
                 };
                 UndoStep::Definition(Box::new(definition_step)).land(document, steps);
-                if let Some(copied) = definition.library {
+                if let Some(copied) = copied {
                     synced(document, id, copied).land(document, steps);
                 }
                 if let Some(last) = last {

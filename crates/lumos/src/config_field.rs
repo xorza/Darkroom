@@ -20,11 +20,11 @@ impl ConfigField {
         }
     }
 
-    /// [`Self::new`] for a count, which has no lossless conversion to `f64`; see [`exact`].
-    pub(crate) fn count(field: &'static str, count: usize) -> Self {
+    /// [`Self::new`] for a count, which has no lossless conversion to `f64`; see [`stated`].
+    pub(crate) const fn count(field: &'static str, count: usize) -> Self {
         Self {
             field,
-            value: exact(count),
+            value: stated(count),
         }
     }
 
@@ -82,14 +82,13 @@ impl ConfigField {
         bound: usize,
         accepted: bool,
     ) -> Result<(), InvalidConfigField> {
-        self.must_be_against(expected, exact(bound), accepted)
+        self.must_be_against(expected, stated(bound), accepted)
     }
 }
 
-/// A config count as `f64`. A count a configuration states stays far below 2^53, past which `f64`
-/// skips integers, so the conversion is exact.
-fn exact(count: usize) -> f64 {
-    debug_assert!(count <= 1 << 53, "a config count is exact in f64: {count}");
+/// A config count as the `f64` a message states, rounded past 2^53, where `f64` skips integers. The
+/// verdict is the caller's, taken on the count itself.
+const fn stated(count: usize) -> f64 {
     count as f64
 }
 
@@ -115,6 +114,12 @@ mod tests {
             counted.to_string(),
             "tile_size must be between 16 and 256, got 300"
         );
+
+        // The least count f64 does not hold is refused as any other, its value rounded to even.
+        let huge = ConfigField::count("tiles", (1 << 53) + 1)
+            .must_be("at most 64", false)
+            .unwrap_err();
+        assert_eq!(huge.value, 2.0 * (1u64 << 52) as f64);
 
         let against = ConfigField::new("max_area", 3u32)
             .must_be_against("at least min_area", 5u32, false)

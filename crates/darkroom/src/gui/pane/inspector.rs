@@ -13,18 +13,14 @@
 //!   fields, which left a 16 px field as the one place a value changed; a second set of
 //!   editors, which would drift from the node's.
 
-use std::collections::BTreeSet;
-
 use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
     Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
-use scenarium::{DataType, GraphId, LogLevel, NodeAddr, NodeId};
+use scenarium::{DataType, GraphId, LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
-use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
-use crate::gui::format;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
 use crate::gui::frame::requests::Requests;
@@ -32,7 +28,7 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::Field;
+use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::header;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
@@ -78,27 +74,15 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: Ins
 fn inspected(ctx: GraphCtx<'_>, target: InspectTarget) -> Option<NodeCtx<'_>> {
     let node_id = match target {
         InspectTarget::Node { addr, .. } => addr.node_id,
-        InspectTarget::Selection => only_node(ctx.selected())?,
+        InspectTarget::Selection => ctx.view().only_selected_node()?,
     };
     ctx.node(node_id)
-}
-
-/// The one node `selected` holds, ties aside, or `None` for none or several.
-fn only_node(selected: &BTreeSet<ItemId>) -> Option<NodeId> {
-    let mut nodes = selected.iter().filter_map(|item| match *item {
-        ItemId::Node(node_id) => Some(node_id),
-        ItemId::Tie(_) => None,
-    });
-    let node_id = nodes.next()?;
-    nodes.next().is_none().then_some(node_id)
 }
 
 fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
     let node = stage.ctx;
     let theme = node.theme();
-    let logs = node
-        .program_id()
-        .map_or(&[][..], |id| node.graph_ctx.run_state().logs(id));
+    let logs = node.logs();
     let error = error_message(node.exec_status());
     let base = inspector_wid(target, node.addr());
     Panel::vstack()
@@ -248,6 +232,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             graphs: &document.graphs,
             compound,
             shared: document.sides[&compound].shared,
+            has_library_folder: node.graph_ctx.shared().has_folder(),
             read_only: document.read_only(GraphId::Compound(compound)),
         };
         interface_card::show(ui, card, stage.out);
@@ -487,20 +472,18 @@ impl InspectedPort<'_> {
 fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: WidgetId) {
     let theme = input.node().theme();
     let muted = support::muted_text(ui, theme, theme.font.body);
-    let field = Field {
+    let field = ConstField {
         theme: &theme.const_editor.rest,
-        id: wid.with("editor"),
+        wid: wid.with("editor"),
     };
     let value = match InputField::of(input) {
         InputField::Const(value) => Some(value),
         InputField::Empty => None,
         InputField::Wired(source) => {
-            let graphs = &input.node().graph_ctx.document().graphs;
-            let scope = graphs.scope(input.library(), input.graph());
-            let producer = graphs
-                .graph(input.graph())
-                .find(source.node_id)
-                .map_or("", |node| format::node_name(scope.title(node)));
+            let document = input.node().graph_ctx.document();
+            let producer = document
+                .node_name(input.library(), input.graph(), source.node_id)
+                .expect("a wire's source is a node its graph holds");
             Text::new(fmt!(ui, "\u{2190} {producer}"))
                 .id(wid)
                 .style(&muted)
@@ -530,14 +513,40 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
 }
 
 #[cfg(test)]
+pub(crate) mod test_internals {
+    use palantir::WidgetId;
+    use scenarium::{GraphId, InputPort, NodeAddr};
+
+    use crate::core::document::inspect_target::InspectTarget;
+    use crate::gui::pane::inspector::{inspector_wid, port_wid};
+    use crate::gui::port_ref::PortRef;
+
+    /// The row of `port`, an input of the selected node of the main graph.
+    pub(crate) fn input_wid(port: InputPort) -> WidgetId {
+        let node = NodeAddr::new(GraphId::Main, port.node_id);
+        port_wid(
+            inspector_wid(InspectTarget::Selection, node),
+            PortRef::from(port),
+        )
+    }
+
+    /// The field that edits the constant of `port`, in [`input_wid`]'s row.
+    pub(crate) fn input_editor(port: InputPort) -> WidgetId {
+        input_wid(port).with("value").with("editor")
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use palantir::ColorScheme;
-    use scenarium::{InputPort, PortId};
+    use scenarium::{InputPort, NodeId, PortId};
 
     use crate::core::document::internals::DocumentFixture;
+    use crate::core::document::item_id::ItemId;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::app::session::test_internals::SessionHarness;
+    use crate::gui::state::run_state::SkipCause;
 
     /// The base of the selection's tab while it shows `node` of the main graph.
     fn selection_wid(node: NodeId) -> WidgetId {
@@ -545,8 +554,7 @@ mod tests {
     }
 
     fn input_wid(node: NodeId) -> WidgetId {
-        let port = InputPort::new(node, PortId::new(1));
-        port_wid(selection_wid(node), PortRef::from(port))
+        test_internals::input_wid(InputPort::new(node, PortId::new(1)))
     }
 
     /// Two inspectors side by side on one node share no widget id: on a func's node, and on an
@@ -898,29 +906,10 @@ mod tests {
             (ExecStatus::MissingInputs(Vec::new()), None),
             (ExecStatus::Errored(None), None),
             (failed, Some("no light frames")),
-            (ExecStatus::Skipped, None),
+            (ExecStatus::Skipped(SkipCause::Upstream), None),
         ];
         for (status, message) in &cases {
             assert_eq!(error_message(status), *message, "{status:?}");
         }
-    }
-
-    /// The selection's inspector shows its one node, ties aside; none or several nodes show the
-    /// hint.
-    #[test]
-    fn the_selection_inspector_shows_the_one_selected_node() {
-        use crate::core::document::tie::TieId;
-
-        let [a, b] = [NodeId::unique(), NodeId::unique()];
-        let tie = TieId::unique();
-        let set = |items: &[ItemId]| items.iter().copied().collect::<BTreeSet<_>>();
-        assert_eq!(only_node(&set(&[])), None);
-        assert_eq!(only_node(&set(&[ItemId::Node(a)])), Some(a));
-        assert_eq!(
-            only_node(&set(&[ItemId::Node(a), ItemId::Tie(tie)])),
-            Some(a)
-        );
-        assert_eq!(only_node(&set(&[ItemId::Node(a), ItemId::Node(b)])), None);
-        assert_eq!(only_node(&set(&[ItemId::Tie(tie)])), None);
     }
 }

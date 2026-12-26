@@ -494,4 +494,8 @@
             NaN,
         ]),
     ),
+    (
+        label: "mosaic metadata",
+        value: Digest("b769edaf8d2a142193e8b8a3aeb9baf5b0e9189558d1a30de916d2dc50624516"),
+    ),
 ])

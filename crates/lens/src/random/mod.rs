@@ -4,10 +4,22 @@ use scenarium::Invocation;
 use scenarium::async_lambda;
 use scenarium::{DataType, Func, InputDecl, LibraryBuilder, OutputDecl};
 
+use crate::inputs;
+
 const RANDOM_FUNC_ID: FuncId = FuncId::literal("01897928-66cd-52cb-abeb-a5bfd7f3763e");
 
+/// The point `unit` of the way from `min`, which it reaches, to `max`, which it does not: the mix
+/// can round to `max`, so it is held one float short. A mix rather than `min + (max − min) · unit`,
+/// whose span overflows for bounds each finite. Equal bounds are their one value.
 fn scale_random(unit: f64, min: f64, max: f64) -> f64 {
-    min + (max - min) * unit
+    let mixed = min * (1.0 - unit) + max * unit;
+    if min == max {
+        min
+    } else if min < max {
+        mixed.clamp(min, max.next_down())
+    } else {
+        mixed.clamp(max.next_up(), min)
+    }
 }
 
 fn random_func() -> Func {
@@ -22,9 +34,9 @@ fn random_func() -> Func {
                             }| {
             debug_assert_eq!(inputs.len(), 2);
             debug_assert_eq!(outputs.len(), 1);
+            let min = inputs::finite_f64(inputs, 0)?;
+            let max = inputs::finite_f64(inputs, 1)?;
             let rng = cache.get_or_insert_with(Rng::from_entropy);
-            let min = inputs[0].required_f64();
-            let max = inputs[1].required_f64();
             outputs[0] = scale_random(rng.unit_f64(), min, max).into();
             Ok(())
         }),

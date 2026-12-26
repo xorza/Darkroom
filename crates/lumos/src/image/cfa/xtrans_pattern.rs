@@ -12,8 +12,9 @@ use glam::USizeVec2;
 ///
 /// Only a layout the demosaic can work on exists: every value is a color, the counts are 8 red,
 /// 20 green and 8 blue, every green has as many red as blue neighbours, the greens repeat every
-/// three rows and columns, and their 3×3 cell holds the solitary green Markesteijn's hexagons are
-/// built around. Deserializing checks the same.
+/// three rows and columns, their 3×3 cell holds the solitary green Markesteijn's hexagons are built
+/// around, and red and blue trade places three rows on and three columns on. Deserializing checks
+/// the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct XTransPattern {
     colors: [[CfaColor; 6]; 6],
@@ -134,6 +135,21 @@ impl XTransPattern {
         }
         if hexagons(&rows).is_none() {
             return Err(XTransPatternError::Hexagons);
+        }
+        let mut row = 0;
+        while row < 6 {
+            let mut col = 0;
+            while col < 6 {
+                let value = rows[row][col];
+                if value != 1 {
+                    let other = 2 - value;
+                    if rows[row][(col + 3) % 6] != other || rows[(row + 3) % 6][col] != other {
+                        return Err(XTransPatternError::ColorSwap { row, col });
+                    }
+                }
+                col += 1;
+            }
+            row += 1;
         }
         let mut colors = [[CfaColor::Green; 6]; 6];
         let mut row = 0;

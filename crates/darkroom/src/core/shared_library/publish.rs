@@ -42,7 +42,7 @@ use crate::core::document::reconciled::Reconciled;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, Loaded, Replace, SaveReport};
+use crate::core::io::document::{self, LoadedFile, Replace, SaveReport, SaveTarget};
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
 
 /// A publish of `document`'s compound of `entry`'s id into the library file that holds `entry`, over
@@ -61,6 +61,8 @@ pub(crate) struct Published {
     /// with that one, so writing it here is no share of it.
     pub(crate) digests: BTreeMap<CompoundId, DefinitionDigest>,
     pub(crate) report: SaveReport,
+    /// How many repairs made the file one this library holds, which the write keeps.
+    pub(crate) repairs: usize,
 }
 
 /// Why a publish wrote nothing.
@@ -147,11 +149,16 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
             path: path.to_path_buf(),
         });
     }
-    let replace = loaded.stamp.map_or(Replace::Any, Replace::Unchanged);
-    let mut file = merged(loaded, document, id, library)?;
+    let target = SaveTarget {
+        path,
+        format: loaded.format,
+        paths: SavedPaths::Relative,
+        replace: loaded.stamp.map_or(Replace::Any, Replace::Unchanged),
+    };
+    let Merged { mut file, repairs } = merged(loaded, document, id, library)?;
 
     let mut next = file.clone();
-    document::read_back(&mut next, path)?;
+    document::read_back(&mut next, path, target.format)?;
     let mut digests: BTreeMap<CompoundId, DefinitionDigest> = document
         .graphs
         .placed_first(id)
@@ -173,26 +180,37 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
         let side = file.sides.get_mut(&placed).expect("the merge gave it one");
         side.synced = Some(Synced { library, local });
     }
-    let report = document::save(&file, library, path, SavedPaths::Relative, replace)?;
-    Ok(Published { digests, report })
+    let report = document::save(&file, library, target)?;
+    Ok(Published {
+        digests,
+        report,
+        repairs,
+    })
+}
+
+/// A library file with a definition merged in, and the repairs made to it.
+#[derive(Debug)]
+struct Merged {
+    file: Document,
+    repairs: usize,
 }
 
 /// `file` with `document`'s compound `id` and each one it places in place of the definitions it
 /// holds under their ids, or beside them, `id` marked shared. `document` is reconciled against
 /// `library`.
 fn merged(
-    file: Loaded,
+    file: LoadedFile,
     document: &Document,
     id: CompoundId,
     library: &Library,
-) -> Result<Document, PlacementRejection> {
-    let Loaded {
+) -> Result<Merged, PlacementRejection> {
+    let LoadedFile {
         document: file,
         manifest,
         ..
     } = file;
     let (mut file, reconciled) = file.reconciled(library, &manifest);
-    log_repairs(&reconciled);
+    let mut repairs = log_repairs(&reconciled);
 
     let placed = document.graphs.placed_first(id);
     let definitions: BTreeMap<CompoundId, &Graph> = placed
@@ -226,8 +244,8 @@ fn merged(
     }
     // Every port is as this library has it, so none counts as gained and each ghost keeps its name.
     let manifest = file.graphs.manifest(library);
-    log_repairs(&file.reconcile(library, &manifest));
-    Ok(file)
+    repairs += log_repairs(&file.reconcile(library, &manifest));
+    Ok(Merged { file, repairs })
 }
 
 /// The digest of compound `id` in `document`, or `None` when it holds none.
@@ -243,8 +261,10 @@ fn definition(document: &Document, id: CompoundId) -> CompoundRef<'_> {
         .expect("a placed compound is held")
 }
 
-fn log_repairs(reconciled: &Reconciled) {
+/// Log each repair of `reconciled`, and count them.
+fn log_repairs(reconciled: &Reconciled) -> usize {
     for repair in &reconciled.repairs {
-        tracing::info!(target: "darkroom::library", "publishing: {repair}");
+        tracing::warn!(target: "darkroom::library", "publishing: {repair}");
     }
+    reconciled.repairs.len()
 }

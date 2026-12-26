@@ -406,3 +406,64 @@ async fn flush_skips_a_value_stale_for_the_current_digest() {
     e.flush(["mult"]).await;
     assert_eq!(e.blob("mult"), blob_a, "the per-node flush skips it too");
 }
+
+/// A new store holds none of the old one's blobs, so each value is owed again: attaching writes
+/// nothing, the next run writes the value it serves from RAM, and a fresh engine over the new
+/// store serves it from there.
+#[tokio::test]
+async fn a_new_store_is_owed_every_value() {
+    let (first, second) = (TempDir::new("store-a"), TempDir::new("store-b"));
+    let calls = Calls::default();
+    let mut g = TestGraph::new();
+    g.add("src", |n| {
+        n.counted(3i64, &calls).cache(CacheMode {
+            ram: Keep::Always,
+            disk: true,
+        })
+    });
+    g.add("sink", |n| n.sink().input(DataType::Int));
+    g.wire("src", "sink");
+    let mut e = TestEngine::over(g).with_disk_store(first.path());
+    e.run_sinks().await;
+    assert_eq!((first.entry_count(), calls.count()), (1, 1));
+
+    e.attach_disk_store(second.path());
+    assert_eq!(second.entry_count(), 0);
+    e.run_sinks().await;
+    assert_eq!((second.entry_count(), calls.count()), (1, 1));
+
+    let mut e = e.reopen();
+    let run = e.run_sinks().await;
+    assert_eq!(run.cached(), ["src"]);
+    assert_eq!(calls.count(), 1);
+}
+
+/// A store is pruned to the nodes that save to it: a node whose disk bit is off loses its blob,
+/// and its neighbor's still serves.
+#[tokio::test]
+async fn a_prune_frees_the_blob_of_a_node_that_no_longer_saves() {
+    let dir = TempDir::new("prune-bit");
+    let calls = Calls::default();
+    let mut g = TestGraph::new();
+    for (name, sink) in [("a", "sink_a"), ("b", "sink_b")] {
+        g.add(name, |n| {
+            n.counted(3i64, &calls).cache(CacheMode {
+                ram: Keep::Never,
+                disk: true,
+            })
+        });
+        g.add(sink, |n| n.sink().input(DataType::Int));
+        g.wire(name, sink);
+    }
+    let mut e = TestEngine::over(g).with_disk_store(dir.path());
+    e.run_sinks().await;
+    assert_eq!((dir.entry_count(), calls.count()), (2, 2));
+
+    e.edit(|g| g.cache("a", CacheMode::NEVER));
+    let mut e = e.reopen();
+    assert!(e.engine.prune_store().await.is_empty());
+    assert_eq!(dir.entry_count(), 1);
+    let run = e.run_sinks().await;
+    assert_eq!(run.cached(), ["b"]);
+    assert_eq!(calls.count(), 3, "`a` alone ran again");
+}

@@ -22,7 +22,8 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
-use crate::gui::pane::graph_ui::canvas_input::EscapeScope;
+use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
+use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
@@ -236,24 +237,24 @@ impl CanvasHarness {
         let mut runs: Vec<WidgetId> = Vec::new();
         let mut y = anchor.y;
         while y < anchor.y + PROBE_DEPTH {
-            if let Some(id) = self.ui.hit_at(Vec2::new(anchor.x + PROBE_INSET, y))
-                && runs.last() != Some(&id)
+            if let Some(wid) = self.ui.hit_at(Vec2::new(anchor.x + PROBE_INSET, y))
+                && runs.last() != Some(&wid)
             {
-                runs.push(id);
+                runs.push(wid);
             }
             y += PROBE_STEP;
         }
-        let sightings = |id: &WidgetId| runs.iter().filter(|other| *other == id).count();
+        let sightings = |wid: &WidgetId| runs.iter().filter(|other| *other == wid).count();
         let panel = *runs
             .iter()
-            .max_by_key(|id| sightings(id))
+            .max_by_key(|wid| sightings(wid))
             .expect("the sweep crossed the open menu");
-        let first = runs.iter().position(|id| *id == panel).unwrap();
-        let last = runs.iter().rposition(|id| *id == panel).unwrap();
+        let first = runs.iter().position(|wid| *wid == panel).unwrap();
+        let last = runs.iter().rposition(|wid| *wid == panel).unwrap();
         runs[first..last]
             .iter()
             .copied()
-            .filter(|id| *id != panel)
+            .filter(|wid| *wid != panel)
             .collect()
     }
 
@@ -366,10 +367,11 @@ impl App for CanvasFrame<'_> {
         let ctx = self.ctx.graph_ctx_on(recorder.display());
         let out = if recorder.record_pass() == RecordPass::First {
             self.out = Requests::default();
-            let escape = EscapeScope::over([&self.graph_ui.gestures]);
+            let escape = Gestures::escape_scope([&self.graph_ui.gestures]);
             self.graph_ui.input(
                 recorder,
                 escape,
+                PointerClaim::Free,
                 &mut Stage {
                     ctx,
                     out: &mut self.out,

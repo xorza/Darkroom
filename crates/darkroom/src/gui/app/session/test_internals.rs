@@ -11,7 +11,7 @@
 
 use glam::UVec2;
 use palantir::{App, ColorScheme, Harness, Ui, WindowToken};
-use scenarium::{GraphId, Library};
+use scenarium::{GraphId, Library, RunSummary};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -23,6 +23,7 @@ use crate::core::wake;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::held_ask::HeldAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
@@ -80,6 +81,17 @@ impl App for SessionFrame<'_> {
                 },
             },
         );
+        for ask in self.requests.take_held() {
+            let HeldAsk::Chord(command) = ask else {
+                panic!("a session holds chords alone: {ask:?}");
+            };
+            let mut stage = Stage {
+                ctx,
+                out: &mut *self.requests,
+            };
+            self.session.raise(ui, command, &mut stage);
+            self.requests.owe_relayout();
+        }
         self.commands
             .extend(iter::from_fn(|| self.requests.pop_app()));
         self.requests.spend_relayout(ui);
@@ -104,6 +116,8 @@ pub(crate) struct SessionHarness {
     pub(crate) status_message: Option<StatusMessage<'static>>,
     /// `App`'s in production; a test seeds it as a widget does.
     pub(crate) requests: Requests,
+    /// Whether the last [`Self::frame`] asked for another.
+    pub(crate) repaint_requested: bool,
 }
 
 impl Session {
@@ -135,7 +149,14 @@ impl SessionHarness {
             process_memory: 0,
             status_message: None,
             requests: Requests::default(),
+            repaint_requested: false,
         }
+    }
+
+    /// Take in `summary` as the completed run of the document's nodes it names.
+    pub(crate) fn complete(&mut self, summary: RunSummary) {
+        self.run_state
+            .complete(self.session.open.document(), &self.library, summary);
     }
 
     pub(crate) fn apply(&mut self, intent: GraphIntent) {
@@ -168,6 +189,7 @@ impl SessionHarness {
             process_memory,
             status_message,
             requests,
+            repaint_requested,
         } = self;
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
         // the document and the window's caches. The rest of the sync drains a `RuntimeHost` this
@@ -186,8 +208,18 @@ impl SessionHarness {
             requests,
             commands: Vec::new(),
         };
-        ui.frame_app(&mut frame);
+        *repaint_requested = ui.frame_app(&mut frame).repaint_requested;
         frame.commands
+    }
+
+    /// A frame, then the one that answers what it asked of a pane, handed over as `App` does.
+    pub(crate) fn frame_answered(&mut self) {
+        for command in self.frame() {
+            if let AppCommand::Pane { graph, ask } = command {
+                self.session.ask_pane(graph, ask);
+            }
+        }
+        self.frame();
     }
 
     /// `n` frames whose commands are discarded, as `Harness::prime`. Two is the minimum before

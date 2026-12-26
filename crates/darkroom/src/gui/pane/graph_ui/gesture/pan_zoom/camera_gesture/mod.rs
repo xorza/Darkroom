@@ -11,8 +11,8 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
-use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::widgets::pan_drag;
 use crate::gui::widgets::zoom_range::ScrollFrame;
 
@@ -22,11 +22,37 @@ use crate::gui::widgets::zoom_range::ScrollFrame;
 /// "Undo", "The camera is outside the undo history".
 #[derive(Debug, Default)]
 pub(crate) struct CameraGesture {
-    held: Option<Held>,
+    held: Option<HeldDrag>,
 }
 
-/// A held drag, with the camera it leaves on Esc: where it latched, moved by what was scrolled and
-/// zoomed since.
+/// A drag, and the stored camera its last frame left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeldDrag {
+    drag: Held,
+    left: Viewport,
+}
+
+impl HeldDrag {
+    /// The drag once something but it moved the camera to `now`, as a zoom command, a framing or a
+    /// rename does: a pan goes on from there, and a zoom drag ends, as scaling its anchor jumps
+    /// where the drag had run past the range's end. Compared with what the drag left, so any mover
+    /// counts; exact, as the document stores the camera it is given.
+    fn follow(self, now: Viewport) -> Option<Self> {
+        if now == self.left {
+            return Some(self);
+        }
+        match self.drag {
+            Held::Pan(anchor) => Some(Self {
+                drag: Held::Pan(anchor + now.pan - self.left.pan),
+                left: now,
+            }),
+            Held::Zoom(_) => None,
+        }
+    }
+}
+
+/// What is dragged, with the camera it leaves on Esc: where it latched, moved by what was scrolled
+/// and zoomed since.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Held {
     /// A pan, which gives back the pan alone.
@@ -50,7 +76,7 @@ impl CameraGesture {
     /// camera, and returns the stored camera the frame leaves. Four sources, which add up in one
     /// frame:
     ///
-    /// - **Middle-button drag** (`Sense::DRAG` + `Ui::drag_delta_by`): pan, `anchor + delta` from
+    /// - **Middle-button drag**: pan, `anchor + delta` from
     ///   the latch until release. Left-drag stays with rubber-band selection.
     /// - **A drag of the zoom control**, zooming about the pane's center ([`pan_zoom::scrub_target`]).
     /// - **Scroll** (`Sense::SCROLL`): a wheel or a touchpad swipe pans, and either zooms about
@@ -64,6 +90,7 @@ impl CameraGesture {
         // The stored camera, not the landed one the canvas draws: the input folds onto the exact
         // pan, so a zoom keeps its pivot under the pointer.
         let viewport = ctx.graph_ctx().view().viewport;
+        self.held = self.held.and_then(|held| held.follow(viewport));
         if ctx.cancelled()
             && let Some(back) = self.cancel(viewport)
         {
@@ -75,24 +102,22 @@ impl CameraGesture {
         }
         let graph = ctx.graph_ctx().graph();
         let resp = ui.response_for(canvas::outer_wid(graph));
-        let zoom_drag = ui
-            .response_for(pane_header::zoom_control_wid(graph))
-            .left
-            .drag;
+        let zoom_drag = ui.response_for(wid::zoom_control(graph)).left.drag;
         let mut v = viewport;
         // The pan latch comes from the central classification; continuation, scroll and pinch read
         // the response directly. Each latches on its start alone, so one Esc ended stays ended.
+        let mut held = self.held.map(|held| held.drag);
         if ctx.input().gesture == Some(CanvasGesture::Pan) {
-            self.held = Some(Held::Pan(viewport.pan));
+            held = Some(Held::Pan(viewport.pan));
         } else if zoom_drag.started() {
-            self.held = Some(Held::Zoom(viewport));
+            held = Some(Held::Zoom(viewport));
         }
         let scroll = |v: &mut Viewport| {
             pan_zoom::CANVAS_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
         };
         let pan = resp.middle.drag.delta();
         let zoom = zoom_drag.delta().zip(canvas::size(ui, graph));
-        match (&mut self.held, pan, zoom) {
+        match (&mut held, pan, zoom) {
             (Some(Held::Pan(anchor)), Some(delta), _) => {
                 pan_drag::fold(anchor, delta, &mut v, scroll);
             }
@@ -100,7 +125,7 @@ impl CameraGesture {
                 v = fold_zoom(anchor, travel, pane, scroll);
             }
             _ => {
-                self.held = None;
+                held = None;
                 scroll(&mut v);
             }
         }
@@ -109,19 +134,20 @@ impl CameraGesture {
         // four-digit pan would swamp.
         let unchanged =
             v.pan.approximately_eq(viewport.pan) && v.zoom.approximately_eq(viewport.zoom);
-        if unchanged {
-            return viewport;
+        let left = if unchanged { viewport } else { v };
+        self.held = held.map(|drag| HeldDrag { drag, left });
+        if !unchanged {
+            stage
+                .out
+                .push_graph(graph, GraphIntent::SetViewport { to: v });
         }
-        stage
-            .out
-            .push_graph(graph, GraphIntent::SetViewport { to: v });
-        v
+        left
     }
 
     /// Drops the drag in flight and takes back its travel from `viewport`, as Esc does, keeping
     /// what was scrolled and zoomed meanwhile; `None` with none in flight.
     fn cancel(&mut self, viewport: Viewport) -> Option<Viewport> {
-        Some(match self.held.take()? {
+        Some(match self.held.take()?.drag {
             Held::Pan(pan) => Viewport { pan, ..viewport },
             Held::Zoom(back) => back,
         })

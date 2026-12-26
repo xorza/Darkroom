@@ -4,9 +4,12 @@
 //! histogram with a clip limit, and bilinearly blend the per-tile mappings. Runs on the combined
 //! intensity and scales channels by `f(I)/I` so hue is preserved.
 
-use common::{Buffer2, Introspect, par};
+use std::array;
+
+use common::{Buffer2, Introspect, USize2, par};
 use rayon::prelude::*;
 
+use crate::bg_mesh::nearest_ring::NearestRing;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::intensity::Intensity;
@@ -14,6 +17,10 @@ use crate::image::linear_image::LinearImage;
 use crate::image_ops::error::OpError;
 
 const BIN_COUNT: usize = 256;
+
+/// The pixels a tile is asked for, 4 a bin, so that the cumulative fraction of its clipped
+/// histogram is meaningful.
+const TILE_PIXELS_MIN: usize = 4 * BIN_COUNT;
 
 /// Local contrast enhancement of a *stretched* (display-domain) image in place via CLAHE.
 #[derive(Debug, Clone, Copy, Introspect)]
@@ -55,31 +62,32 @@ impl LocalContrast {
     /// Enhance the local contrast of `image` in place.
     ///
     /// # Errors
-    /// [`OpError::Config`] on out-of-range parameters.
+    /// [`OpError::Config`] on out-of-range parameters; [`OpError::NoData`] when no tile holds the
+    /// data to measure it by.
     pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
         self.validate()?;
         if self.strength == 0.0 {
             return Ok(());
         }
-        image.remap_intensity(|intensity| self.map(intensity));
+        let mapped = self.map(image.intensity())?;
+        image.set_intensity(&mapped);
         Ok(())
     }
 
     /// The CLAHE mapping on the combined intensity plane.
     #[expect(clippy::cast_sign_loss, reason = "a square root is non-negative")]
-    fn map(&self, intensity: Intensity<'_>) -> Buffer2<f32> {
+    fn map(&self, intensity: Intensity<'_>) -> Result<Buffer2<f32>, OpError> {
         let size = intensity.size();
-        // Keep each tile at least ~4·BIN_COUNT pixels so the clipped-histogram CDF is meaningful;
-        // a no-op on a real megapixel frame.
+        // A no-op on a real megapixel frame.
         let max_tiles =
-            ((size.pixel_count() as f64 / (4 * BIN_COUNT) as f64).sqrt() as usize).max(1);
+            ((size.pixel_count() as f64 / TILE_PIXELS_MIN as f64).sqrt() as usize).max(1);
         let tiles = self.tiles.min(max_tiles);
         let grid = TileGrid {
             cols: TileAxis::new(size.width, tiles),
             rows: TileAxis::new(size.height, tiles),
         };
-        let luts = grid.luts(intensity, self.clip_limit);
-        grid.apply(intensity, &luts, self.strength)
+        let luts = grid.luts(intensity, self.clip_limit)?;
+        Ok(grid.apply(intensity, &luts, self.strength))
     }
 
     fn validate(&self) -> Result<(), InvalidConfigField> {
@@ -182,15 +190,26 @@ struct TileGrid {
 }
 
 impl TileGrid {
+    /// Each tile's mapping, from its data alone. A tile is measured from [`TILE_PIXELS_MIN`] data
+    /// pixels, or from half of its own where that is fewer, which serves an image of one small
+    /// tile. Another takes the mean, node by node, of the mappings on its [`NearestRing`], as
+    /// SExtractor fills a bad mesh from its neighbours. Refused: the identity for it, which blends
+    /// into the data beside it; a blend over the measured tiles alone, a branch at every pixel.
+    ///
+    /// # Errors
+    /// [`OpError::NoData`] when no tile is measured.
     #[expect(
         clippy::cast_sign_loss,
         reason = "the clip limit is at least 1 by construction"
     )]
-    fn luts(&self, intensity: Intensity<'_>, clip_limit: f32) -> Vec<TileLut> {
+    fn luts(&self, intensity: Intensity<'_>, clip_limit: f32) -> Result<Vec<TileLut>, OpError> {
         let width = intensity.size().width;
         let Self { cols, rows } = self;
-        let mut luts = vec![[0.0f32; BIN_COUNT + 1]; cols.tiles() * rows.tiles()];
-        par::iter_mut(&mut luts).enumerate().for_each(|(idx, lut)| {
+        let size = USize2::new(cols.tiles(), rows.tiles());
+        let mut luts = vec![[0.0f32; BIN_COUNT + 1]; size.pixel_count()];
+        let mut measured = vec![false; luts.len()];
+        let tiles = par::iter_mut(&mut luts).zip(par::iter_mut(&mut measured));
+        tiles.enumerate().for_each(|(idx, (lut, measured))| {
             let (tx, ty) = (idx % cols.tiles(), idx / cols.tiles());
             let (x0, x1) = (cols.bounds[tx], cols.bounds[tx + 1]);
             let mut hist = [0u32; BIN_COUNT];
@@ -202,11 +221,9 @@ impl TileGrid {
                 }
             }
             let count: u32 = hist.iter().sum();
-            // A tile of fills alone has no distribution to equalize, and keeps every level.
-            if count == 0 {
-                for (b, level) in lut.iter_mut().enumerate() {
-                    *level = b as f32 / BIN_COUNT as f32;
-                }
+            let pixels = (x1 - x0) * (rows.bounds[ty + 1] - rows.bounds[ty]);
+            *measured = count as usize >= TILE_PIXELS_MIN.min(pixels.div_ceil(2));
+            if !*measured {
                 return;
             }
             let clip = (clip_limit * count as f32 / BIN_COUNT as f32).max(1.0) as u32;
@@ -219,7 +236,19 @@ impl TileGrid {
                 lut[b + 1] = cum as f32 / total as f32;
             }
         });
-        luts
+        if !measured.contains(&true) {
+            return Err(OpError::NoData);
+        }
+        if measured.contains(&false) {
+            let nearest = NearestRing::new(size, &measured);
+            for idx in (0..measured.len()).filter(|&idx| !measured[idx]) {
+                let ring = nearest.tiles(idx);
+                luts[idx] = array::from_fn(|node| {
+                    ring.iter().map(|&tile| luts[tile][node]).sum::<f32>() / ring.len() as f32
+                });
+            }
+        }
+        Ok(luts)
     }
 
     /// Map each pixel's intensity through the bilinearly interpolated four-tile mapping, blended

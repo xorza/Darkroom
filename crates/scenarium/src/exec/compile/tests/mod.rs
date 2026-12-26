@@ -112,8 +112,8 @@ fn dense_order_is_id_order() {
     let func = fixture.library.by_name("src").unwrap().clone();
 
     let mut graph = Graph::default();
-    let authored: Vec<NodeId> = (0..8u128).map(|i| NodeId::from_u128(8 - i)).collect();
-    for &node_id in &authored {
+    let authored = (0..8u128).map(|i| NodeId::from_u128(8 - i));
+    for node_id in authored {
         graph.insert(node_id, Node::from(&func));
     }
     let compiled = Compiler::default().compile(&GraphSet::from(graph), &fixture.library);
@@ -123,8 +123,8 @@ fn dense_order_is_id_order() {
         .map(|id| ProgramId::from(NodeId::from_u128(id)))
         .collect();
     assert_eq!(program_ids, expected, "nodes are adopted in id order");
-    for node_id in authored {
-        assert!(compiled.contains(ProgramId::from(node_id)));
+    for (idx, program_id) in expected.into_iter().enumerate() {
+        assert_eq!(compiled.node(program_id), Some(NodeIdx::from_idx(idx)));
     }
 }
 
@@ -302,36 +302,6 @@ fn wired_pair(out_ty: DataType, in_ty: DataType) -> TestGraph {
     let mut g = pair(out_ty, in_ty);
     g.wire("producer", "consumer");
     g
-}
-
-/// Every authored node becomes one execution node carrying its own id, in id order, as
-/// `Graph::iter` is a `HashMap` walk whose order must not reach the artifact.
-#[test]
-fn places_one_node_per_authored_node_in_id_order() {
-    let g = pair(DataType::Int, DataType::Int);
-    let compiled = g.compile();
-
-    assert_eq!(compiled.program.e_nodes.len(), 2);
-    let mut expected = vec![
-        ProgramId::from(g.id("producer")),
-        ProgramId::from(g.id("consumer")),
-    ];
-    expected.sort();
-    assert_eq!(
-        compiled
-            .program
-            .program_ids
-            .iter()
-            .copied()
-            .collect::<Vec<_>>(),
-        expected
-    );
-    for (pos, node_id) in expected.iter().enumerate() {
-        assert_eq!(
-            compiled.program.node(*node_id).unwrap(),
-            NodeIdx::from_idx(pos)
-        );
-    }
 }
 
 /// A node's port runs come from its func's arity, packed in placement order.
@@ -543,13 +513,58 @@ fn drops_subscriptions_that_cannot_fire() {
     );
 }
 
+/// An event fired over one program stands over the next while its emitter does, with the same func,
+/// and something there hears it.
+#[test]
+fn a_fired_event_stands_over_a_program_that_would_fire_it_too() {
+    type Edit = fn(&mut TestGraph);
+    let build = |edit: Edit| {
+        let mut g = TestGraph::new();
+        g.add("emitter", |n| {
+            n.event("e0", internals::stub_event())
+                .event("e1", internals::stub_event())
+        });
+        g.add("subscriber", NodeSpec::sink);
+        g.add("bystander", NodeSpec::sink);
+        g.subscribe("emitter", 1, "subscriber");
+        edit(&mut g);
+        g
+    };
+    let before = build(|_| {});
+    let [e0, e1] = [0, 1].map(|event_idx| before.event("emitter", event_idx));
+    let prev = before.program();
+    let edits: [(&str, Edit, bool); 7] = [
+        ("nothing", |_| {}, true),
+        ("another node", |g| drop(g.remove("bystander")), true),
+        ("the emitter", |g| drop(g.remove("emitter")), false),
+        (
+            "its func",
+            |g| g.edit_func("emitter", |f| f.revision = 1),
+            false,
+        ),
+        ("its switch", |g| g.disable("emitter"), false),
+        ("the subscriber", |g| drop(g.remove("subscriber")), false),
+        (
+            "the subscription",
+            |g| g.unsubscribe("emitter", 1, "subscriber"),
+            false,
+        ),
+    ];
+    for (edited, edit, keeps) in edits {
+        let next = build(edit).program();
+        assert_eq!(next.keeps_event(&prev, e1), keeps, "{edited}");
+        assert!(!next.keeps_event(&prev, e0), "nothing hears it: {edited}");
+        assert!(!next.keeps_event(&CompiledGraph::default(), e1), "{edited}");
+    }
+}
+
 /// The program nodes inside a path are one run of the sorted ids, nested instances included; the
 /// main graph's path holds them all.
 #[test]
 fn the_nodes_within_a_path_are_the_ids_that_begin_with_it() {
-    use crate::identity::NodeId;
     use crate::identity::instance_path::InstancePath;
     use crate::identity::program_id::ProgramId;
+    use crate::identity::{FuncId, NodeId};
 
     let n = NodeId::from_u128;
     let id = |ids: &[u128]| ProgramId::new(&ids.iter().copied().map(n).collect::<Vec<_>>());
@@ -561,7 +576,7 @@ fn the_nodes_within_a_path_are_the_ids_that_begin_with_it() {
         id(&[3, 4]),
         id(&[9]),
     ];
-    let program = CompiledGraph::bare(all);
+    let program = CompiledGraph::bare(all.map(|id| (id, FuncId::from_u128(1))));
     let within = |path: &[u128]| {
         let path = InstancePath::new(&path.iter().copied().map(n).collect::<Vec<_>>());
         program.program_ids_within(path).collect::<Vec<_>>()

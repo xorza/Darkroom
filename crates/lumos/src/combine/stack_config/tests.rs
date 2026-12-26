@@ -40,12 +40,11 @@ fn small_n_falls_back_below_min_frames() {
 }
 
 /// Every method preset's rejection and small-stack fallback, and nothing else: the policy around
-/// it is the role's. Sigma clip falls back to the median below 5 frames, GESD below 15, Winsorized
-/// and trim, which clip once about every sample or measure no spread, below 4, and a clip by the
-/// CCD model, which estimates nothing, never.
+/// it is the role's. Sigma clip and trim fall back to the median below 5 frames, GESD below 15,
+/// Winsorized, which clips once about every sample, below 4, and a clip by the CCD model, which
+/// estimates nothing, never.
 #[test]
 fn method_presets_set_the_method_alone() {
-    let of_three = Some(SmallN::median_below(4));
     let ccd = Rejection::SigmaClip(SigmaClipConfig {
         scale: RejectionScale::CcdModel,
         ..SigmaClipConfig::DEFAULT
@@ -62,9 +61,14 @@ fn method_presets_set_the_method_alone() {
             "winsorized",
             Combine::winsorized(2.0),
             Rejection::winsorized(2.0),
-            of_three,
+            Some(SmallN::median_below(4)),
         ),
-        ("trim", Combine::trim(15.0), Rejection::trim(15.0), of_three),
+        (
+            "trim",
+            Combine::trim(15.0),
+            Rejection::trim(15.0),
+            Some(SmallN::median_below(5)),
+        ),
         (
             "gesd",
             Combine::gesd(),

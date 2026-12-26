@@ -43,13 +43,13 @@ impl DetachedNode {
         }
         if let Some((port, _)) = wiring
             .bindings()
-            .find(|(port, binding)| !binding.touches(*port, node_id))
+            .find(|(port, binding)| !binding.touches(*port, |id| id == node_id))
         {
             return Err(DetachedNodeError::ForeignBinding { port });
         }
         if let Some(subscription) = wiring
             .subscriptions()
-            .find(|subscription| !subscription.touches(node_id))
+            .find(|subscription| !subscription.touches(|id| id == node_id))
         {
             return Err(DetachedNodeError::ForeignSubscription { subscription });
         }

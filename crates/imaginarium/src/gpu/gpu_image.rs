@@ -1,8 +1,8 @@
 use std::iter;
 use std::sync::mpsc;
 
-use crate::error::GpuError;
 use crate::gpu::Gpu;
+use crate::gpu::error::GpuError;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
@@ -10,6 +10,9 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 /// padding or stride; shaders address it per `u32` word. Only the buffer's total size is
 /// rounded up to a multiple of 4 (`COPY_BUFFER_ALIGNMENT`); the trailing bytes are never
 /// read back.
+///
+/// # Panics
+/// A transfer or an op on it panics inside `wgpu` when the device is lost or its memory runs out.
 #[derive(Debug)]
 pub struct GpuImage {
     buffer: wgpu::Buffer,
@@ -179,7 +182,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::color::color_format::ColorFormat;
+    use crate::gpu::error::GpuError;
     use crate::gpu::gpu_image::GpuImage;
+    use crate::interleaved::interleaved_desc::InterleavedDesc;
     use crate::test_internals::create_test_image;
     use crate::test_internals::gpu::test_gpu;
 
@@ -192,6 +197,23 @@ mod tests {
         fn drop(&mut self) {
             self.0.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// 16385 × 16384 pixels of 16 B are 4 295 229 440 B, more than the 4 294 967 295 any device
+    /// binds: refused by name before a buffer is made.
+    #[test]
+    fn an_image_no_device_binds_is_refused() {
+        let gpu = test_gpu();
+        let desc = InterleavedDesc::new(USize2::new(16_385, 16_384), ColorFormat::RGBA_F32);
+        let max = gpu.max_buffer_byte_len();
+        assert!(matches!(
+            GpuImage::new_empty(gpu, desc),
+            Err(GpuError::BufferTooLarge {
+                desc: refused,
+                byte_len: 4_295_229_440,
+                max: at_most,
+            }) if refused == desc && at_most == max
+        ));
     }
 
     /// Every format, at a width whose packed size is not a whole number of words, comes

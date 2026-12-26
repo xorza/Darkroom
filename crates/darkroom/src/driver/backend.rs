@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::{AgentWindow, InspectedWidget, PlayError, Ui};
+use palantir::{AgentWindow, InspectedWidget, PlayError, TextEdit, Ui};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
 use crate::driver::offscreen::Offscreen;
-use crate::driver::shot::{Capture, Region};
+use crate::driver::shot::{EditorRegion, ShotCapture};
 use crate::driver::window_backend::WindowBackend;
 use crate::gui::app::{App, UnsavedEdits};
 
@@ -29,8 +29,8 @@ pub(crate) enum Backend {
 }
 
 impl Backend {
-    /// Refuse to go on once the editor quit, as File ▸ Quit and Ctrl+Q do, or its window closed
-    /// otherwise: the session ends with it.
+    /// Refuse to go on once the editor quit, or its window is gone otherwise: the session ends with
+    /// it.
     pub(crate) fn running(&self) -> Result<(), DriverError> {
         let (quit, open) = match self {
             Self::Offscreen(offscreen) => (offscreen.app().quit_flag(), true),
@@ -70,12 +70,12 @@ impl Backend {
     /// window's thread ends the process, as any panic there does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&mut App, &Ui) -> R + Send + 'static,
+        f: impl FnOnce(&mut App, &mut Ui) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {
-            Self::Offscreen(offscreen) => offscreen.session().query(|app, ui| f(app, ui)),
-            Self::Window(window) => window.remote().query(|app, ui| f(app, ui)),
+            Self::Offscreen(offscreen) => offscreen.session().query(f),
+            Self::Window(window) => window.remote().query(f),
         };
         self.answer("the query", answered)
     }
@@ -175,12 +175,16 @@ impl Backend {
     /// Open `document`, an absolute path, or a new document for none, in place of the open one, as
     /// File ▸ Open and File ▸ New do; the runs asked for before it, read where it opens, as a later
     /// frame asks for its own. Unsaved edits are refused in the window, which a person may have
-    /// made, and discarded offscreen, where only the driver did.
+    /// made, a value typed in a field and not entered among them, and discarded offscreen, where
+    /// only the driver did.
     pub(crate) fn open(&mut self, document: Option<PathBuf>) -> Result<u64, DriverError> {
         let unsaved = match self {
             Self::Offscreen(_) => UnsavedEdits::Discard,
             Self::Window(_) => UnsavedEdits::Refuse,
         };
+        if unsaved == UnsavedEdits::Refuse && self.with_app(|_, ui| TextEdit::request_commit(ui))? {
+            self.settle("the commit of the open edit")?;
+        }
         let opened = self.with_app(move |app, _| {
             match &document {
                 Some(document) => app.open_driven(document, unsaved),
@@ -194,15 +198,15 @@ impl Backend {
     /// A capture of `region`, as a later frame paints it.
     pub(crate) fn shot(
         &mut self,
-        region: &Region,
+        region: &EditorRegion,
         max_side: NonZeroU32,
-    ) -> Result<Capture, DriverError> {
+    ) -> Result<ShotCapture, DriverError> {
         self.running()?;
         let captured = match self {
             Self::Offscreen(offscreen) => {
-                Capture::take(&mut offscreen.painting_session()?, region, max_side)
+                ShotCapture::take(&mut offscreen.painting_session()?, region, max_side)
             }
-            Self::Window(window) => Capture::take(window.remote(), region, max_side),
+            Self::Window(window) => ShotCapture::take(window.remote(), region, max_side),
         };
         self.running()?;
         captured

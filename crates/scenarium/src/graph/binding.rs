@@ -17,9 +17,9 @@ impl Binding {
         Self::Wire(OutputPort::new(node_id, port))
     }
 
-    /// Whether this binding, on `port`, lands on `node_id` or reads from it.
-    pub(crate) fn touches(&self, port: InputPort, node_id: NodeId) -> bool {
-        port.node_id == node_id || matches!(self, Self::Wire(src) if src.node_id == node_id)
+    /// Whether this binding, on `port`, lands on a node `touches` names or reads from one.
+    pub(crate) fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
+        touches(port.node_id) || matches!(self, Self::Wire(output) if touches(output.node_id))
     }
 }
 

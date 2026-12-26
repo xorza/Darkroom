@@ -28,7 +28,7 @@ pub(crate) enum NodeKind {
         compound: CompoundId,
         cache: CacheMode,
     },
-    /// One of a compound's two boundary nodes, which show its interface from inside.
+    /// One of the boundary nodes, which show a compound's interface from inside.
     Boundary(Boundary),
 }
 
@@ -40,7 +40,7 @@ pub(crate) enum BodySource {
     Special(SpecialNode),
 }
 
-/// Which of a compound's two boundary nodes.
+/// Which kind of boundary node.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum Boundary {
     /// The node whose outputs are the interface's inputs.

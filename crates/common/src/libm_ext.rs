@@ -240,6 +240,7 @@ impl_libm!(
 mod tests {
     use crate::libm_ext::{Libm, LibmVec2};
     use glam::Vec2;
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, LN_2, LOG10_2, SQRT_2};
 
     /// Squares, by hand: each power is the product of the squares its exponent's bits name, and a
     /// negative one its inverse, and a power of nothing is 1, as `powi` gives even for a NaN.
@@ -283,7 +284,7 @@ mod tests {
         assert_eq!(8.0_f64.libm_log2(), 3.0);
         assert_eq!(1000.0_f32.libm_log10(), 3.0);
         assert_eq!(1000.0_f64.libm_log(10.0), 3.0);
-        assert_eq!(2.0_f64.powi(29).libm_log(2.0), 29.0);
+        assert_eq!(2.0_f64.libm_powi(29).libm_log(2.0), 29.0);
         assert_eq!(2.0_f64.libm_log(3.0), 0.630_929_753_571_457_5);
         assert_eq!(2.0_f32.libm_powf(3.0), 8.0);
         assert_eq!(27.0_f64.libm_cbrt(), 3.0);
@@ -292,6 +293,57 @@ mod tests {
         assert_eq!(0.0_f32.libm_erfc(), 1.0);
         assert_eq!(0.0_f32.libm_erf(), 0.0);
         assert_eq!(0.0_f64.libm_erfc(), 1.0);
+    }
+
+    /// Each function at 0.5, where no two agree, in each width: the values above, 0 and 1, are
+    /// ones several functions share.
+    #[test]
+    fn each_method_reaches_the_function_it_names() {
+        macro_rules! check {
+            ($float:ty) => {
+                let half: $float = 0.5;
+                let (sin, cos) = half.libm_sin_cos();
+                for (name, value, expected) in [
+                    ("sin", half.libm_sin(), 0.479_425_539),
+                    ("cos", half.libm_cos(), 0.877_582_562),
+                    ("sin of both", sin, 0.479_425_539),
+                    ("cos of both", cos, 0.877_582_562),
+                    ("tan", half.libm_tan(), 0.546_302_490),
+                    ("asin", half.libm_asin(), FRAC_PI_6),
+                    ("acos", half.libm_acos(), FRAC_PI_3),
+                    ("atan", half.libm_atan(), 0.463_647_609),
+                    ("atan2", half.libm_atan2(2.0), 0.244_978_663),
+                    ("sinh", half.libm_sinh(), 0.521_095_305),
+                    ("cosh", half.libm_cosh(), 1.127_625_965),
+                    ("tanh", half.libm_tanh(), 0.462_117_157),
+                    ("asinh", half.libm_asinh(), 0.481_211_825),
+                    (
+                        "acosh of 2",
+                        <$float>::from(2_u8).libm_acosh(),
+                        1.316_957_897,
+                    ),
+                    ("atanh", half.libm_atanh(), 0.549_306_144),
+                    ("exp", half.libm_exp(), 1.648_721_271),
+                    ("exp2", half.libm_exp2(), SQRT_2),
+                    ("exp_m1", half.libm_exp_m1(), 0.648_721_271),
+                    ("ln", half.libm_ln(), -LN_2),
+                    ("ln_1p", half.libm_ln_1p(), 0.405_465_108),
+                    ("log2", half.libm_log2(), -1.0),
+                    ("log10", half.libm_log10(), -LOG10_2),
+                    ("log 3", half.libm_log(3.0), -0.630_929_754),
+                    ("powf", half.libm_powf(3.0), 0.125),
+                    ("cbrt", half.libm_cbrt(), 0.793_700_526),
+                    ("hypot", half.libm_hypot(2.0), 2.061_552_813),
+                    ("erf", half.libm_erf(), 0.520_499_878),
+                    ("erfc", half.libm_erfc(), 0.479_500_122),
+                ] {
+                    let off = (f64::from(value) - expected).abs();
+                    assert!(off < 1e-6, "{name} of {}: {value}", stringify!($float));
+                }
+            };
+        }
+        check!(f32);
+        check!(f64);
     }
 
     /// The unit vector at a quarter turn, and one between, whose parts are its sine and cosine.

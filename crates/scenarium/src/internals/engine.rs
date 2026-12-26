@@ -25,6 +25,7 @@ use crate::exec::report::run_reporter::test_internals::{CollectingReporter, Disc
 use crate::exec::report::run_reporter::{RunPhase, RunReporter};
 use crate::exec::schedule::NodeState;
 use crate::exec::seeds::RunSeeds;
+use crate::identity::PortId;
 use crate::identity::program_id::ProgramId;
 use crate::internals::test_graph::TestGraph;
 use crate::worker::run_summary::RunSummary;
@@ -109,7 +110,7 @@ impl TestEngine {
     pub(crate) async fn run_nodes<'n>(
         &mut self,
         names: impl IntoIterator<Item = &'n str>,
-    ) -> RunOutcome {
+    ) -> RunRecord {
         let program_ids = names.into_iter().map(|name| self.id(name)).collect();
         self.run(RunSeeds::nodes(program_ids)).await
     }
@@ -118,13 +119,13 @@ impl TestEngine {
     pub(crate) async fn run_events(
         &mut self,
         events: impl IntoIterator<Item = ProgramEvent>,
-    ) -> RunOutcome {
+    ) -> RunRecord {
         self.run(RunSeeds::events(events.into_iter().collect()))
             .await
     }
 
     /// Initialize every node owning a subscribed event, as the event loop's bootstrap run does.
-    pub(crate) async fn run_event_sources(&mut self) -> RunOutcome {
+    pub(crate) async fn run_event_sources(&mut self) -> RunRecord {
         self.run(RunSeeds {
             event_sources: true,
             ..Default::default()
@@ -132,17 +133,17 @@ impl TestEngine {
         .await
     }
 
-    pub(crate) async fn run_sinks(&mut self) -> RunOutcome {
+    pub(crate) async fn run_sinks(&mut self) -> RunRecord {
         self.run(RunSeeds::sinks()).await
     }
 
     /// The general form. Panics if the run is refused, as for a seed naming no node;
     /// [`try_run`](Self::try_run) is for a test whose subject that is.
-    pub(crate) async fn run(&mut self, seeds: RunSeeds) -> RunOutcome {
+    pub(crate) async fn run(&mut self, seeds: RunSeeds) -> RunRecord {
         self.try_run(seeds).await.expect("the run completes")
     }
 
-    pub(crate) async fn try_run(&mut self, seeds: RunSeeds) -> ExecResult<RunOutcome> {
+    pub(crate) async fn try_run(&mut self, seeds: RunSeeds) -> ExecResult<RunRecord> {
         self.try_run_cancellable(seeds, CancelToken::never()).await
     }
 
@@ -203,7 +204,7 @@ impl TestEngine {
         &mut self,
         seeds: RunSeeds,
         cancel: CancelToken,
-    ) -> RunOutcome {
+    ) -> RunRecord {
         self.try_run_cancellable(seeds, cancel)
             .await
             .expect("the run completes")
@@ -213,7 +214,7 @@ impl TestEngine {
         &mut self,
         seeds: RunSeeds,
         cancel: CancelToken,
-    ) -> ExecResult<RunOutcome> {
+    ) -> ExecResult<RunRecord> {
         self.execute_with(&mut DiscardedReports, seeds, cancel)
             .await
     }
@@ -224,7 +225,7 @@ impl TestEngine {
         reporter: &mut dyn RunReporter,
         seeds: RunSeeds,
         cancel: CancelToken,
-    ) -> ExecResult<RunOutcome> {
+    ) -> ExecResult<RunRecord> {
         let Self {
             graph,
             engine,
@@ -241,7 +242,7 @@ impl TestEngine {
                 outcome,
             )
             .await?;
-        Ok(RunOutcome::snapshot(graph, engine, outcome))
+        Ok(RunRecord::snapshot(graph, engine, outcome))
     }
 
     pub(crate) async fn plan_sinks(&mut self) -> PlanOutcome {
@@ -309,12 +310,12 @@ impl TestEngine {
 
 #[derive(Debug)]
 pub(crate) struct ReportedRun {
-    pub(crate) run: RunOutcome,
+    pub(crate) run: RunRecord,
     pub(crate) progress: Vec<(String, RunPhase)>,
 }
 
 #[derive(Debug)]
-pub(crate) struct RunOutcome {
+pub(crate) struct RunRecord {
     /// Names that invoked their lambda and succeeded, in schedule order (deps before consumers).
     ran: Vec<String>,
     row_names: Vec<String>,
@@ -326,7 +327,7 @@ pub(crate) struct RunOutcome {
     pub(crate) cache_ram_bytes: usize,
 }
 
-impl RunOutcome {
+impl RunRecord {
     /// Takes the outcome's rows, which the next run clears anyway.
     fn snapshot(graph: &TestGraph, engine: &ExecEngine, outcome: &mut ExecOutcome) -> Self {
         let names = NameMap::of(graph);
@@ -430,7 +431,7 @@ impl RunOutcome {
         }
     }
 
-    pub(crate) fn missing_ports(&self, name: &str) -> &[usize] {
+    pub(crate) fn missing_ports(&self, name: &str) -> &[PortId] {
         match self.status(name) {
             Some(NodeExecStatus::MissingInputs { ports }) => ports,
             _ => &[],
@@ -528,7 +529,7 @@ impl PlanOutcome {
             )
     }
 
-    /// Sorted by name — see [`RunOutcome::cached`] for why.
+    /// Sorted by name — see [`RunRecord::cached`] for why.
     fn where_state(&self, matches: impl Fn(NodeState) -> bool) -> Vec<&str> {
         sorted_names(
             self.states

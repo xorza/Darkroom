@@ -91,10 +91,16 @@ impl CaptureCondition {
         }
     }
 
+    /// The range the values `set` states lie in, `None` where it states none.
+    ///
+    /// # Errors
+    ///
+    /// The first frame, in index order, whose value does not agree with the earlier one at the far
+    /// end of the range.
     pub(super) fn check_agreement(
         self,
         set: impl IntoIterator<Item = CaptureConditions>,
-    ) -> Result<(), ConditionMismatch> {
+    ) -> Result<Option<StatedRange>, ConditionMismatch> {
         let mut range: Option<StatedRange> = None;
         for (idx, conditions) in set.into_iter().enumerate() {
             let Some(value) = self.of(conditions) else {
@@ -121,27 +127,29 @@ impl CaptureCondition {
             }
             range.include(idx, value);
         }
-        Ok(())
+        Ok(range)
     }
 
+    /// The mean of the values, where every frame of `set` states one and they agree. Taken over
+    /// their distance from the least, so equal values share themselves and not a rounded sum.
     pub(super) fn shared(
         self,
         set: impl IntoIterator<Item = CaptureConditions> + Clone,
     ) -> Option<f64> {
-        self.check_agreement(set.clone()).ok()?;
-        let mut sum = 0.0;
+        let low = self.check_agreement(set.clone()).ok()??.low;
+        let mut above = 0.0;
         let mut count = 0usize;
         for conditions in set {
-            sum += self.of(conditions)?;
+            above += self.of(conditions)? - low;
             count += 1;
         }
-        (count > 0).then_some(sum / count as f64)
+        Some(low + above / count as f64)
     }
 }
 
 /// The least and the greatest value a set stated so far, with the frames that stated them.
 #[derive(Debug)]
-struct StatedRange {
+pub(super) struct StatedRange {
     low: f64,
     low_idx: usize,
     high: f64,

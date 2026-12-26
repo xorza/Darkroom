@@ -4,7 +4,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use crate::data::codec::CustomValueCodec;
-use crate::data::codec::error::CodecError;
+use crate::data::codec::error::ValueCodecError;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::custom_type::{CustomType, CustomTypeId};
 use crate::data::data_type::enum_type::{EnumId, EnumType};
@@ -28,7 +28,11 @@ impl CustomValueCodec for StubCodec {
         0
     }
 
-    fn encode(&self, _value: &dyn CustomValue, _writer: &mut dyn Write) -> Result<(), CodecError> {
+    fn encode(
+        &self,
+        _value: &dyn CustomValue,
+        _writer: &mut dyn Write,
+    ) -> Result<(), ValueCodecError> {
         unreachable!()
     }
 
@@ -36,7 +40,7 @@ impl CustomValueCodec for StubCodec {
         &self,
         _reader: &mut dyn Read,
         _byte_len: u64,
-    ) -> Result<Arc<dyn CustomValue>, CodecError> {
+    ) -> Result<Arc<dyn CustomValue>, ValueCodecError> {
         unreachable!()
     }
 }
@@ -83,8 +87,8 @@ fn registration_rejects_duplicate_ids_without_replacing_entries() {
 }
 
 /// An identical type registers again as a no-op, which is what lets two libraries sharing a
-/// type merge; any difference — name, variants, extensions or codec instance — is a conflict.
-/// The built library holds the codec of each custom type that has one, and no other.
+/// type merge; any difference — name, variants, picks, extensions or codec instance — is a
+/// conflict. The built library holds the codec of each custom type that has one, and no other.
 #[test]
 fn an_identical_type_registers_again_and_a_conflict_panics() {
     let codec: Arc<dyn CustomValueCodec> = Arc::new(StubCodec);
@@ -120,6 +124,9 @@ fn an_identical_type_registers_again_and_a_conflict_panics() {
 
     let plain = CustomTypeId::unique();
     builder.add_custom_type(plain, CustomType::new("Plain"));
+    assert!(refused(|| {
+        builder.add_custom_type(plain, CustomType::new("Plain").picks(["a"]));
+    }));
     let library = builder.build();
     assert_eq!(library.type_count(), 4);
     assert!(library.codecs().get(blob).is_some());
@@ -416,21 +423,23 @@ fn a_type_the_library_lacks_is_kept_and_shown_as_unknown() {
 }
 
 /// An input starts with its declared default, else the start of its domain: the number of a span
-/// nearest to 0, a picker's first, and with neither its type's: an enum's first variant, an empty
-/// text for `Any`, a scalar's zero; none for a custom type or an enum the library lacks. Each is
+/// nearest to 0, and with neither its type's: an enum's first variant, a custom type's first pick, an
+/// empty text for `Any`, a scalar's zero; none for a type the library lacks or that has none. Each is
 /// one the input admits. Whether it takes a constant at all answers the same, without building one.
 #[test]
 fn an_input_defaults_to_its_declared_value_else_its_domains_start() {
-    use crate::data::data_type::custom_type::CustomTypeId;
+    use crate::data::data_type::custom_type::{CustomType, CustomTypeId};
     use crate::data::data_type::enum_type::{EnumId, EnumType};
     use crate::decl::value_domain::ValueDomain;
     use crate::decl::value_domain::float_span::FloatSpan;
     use crate::decl::value_domain::int_span::IntSpan;
-    use crate::decl::value_domain::value_variant::ValueVariant;
 
     let mut library = Library::default();
     let mode = EnumId::from_u128(1);
     library.add_enum(mode, EnumType::new("Mode", ["Fast", "Fine"]));
+    let [config, plain, lacked] = [3, 4, 5].map(CustomTypeId::from_u128);
+    library.add_custom_type(config, CustomType::new("Config").picks(["b", "a"]));
+    library.add_custom_type(plain, CustomType::new("Plain"));
     let input = |data_type: DataType| InputDecl::optional("x", data_type);
     let declared = InputDecl {
         default_value: Some(ConstValue::Int(5)),
@@ -439,14 +448,6 @@ fn an_input_defaults_to_its_declared_value_else_its_domains_start() {
     let within = |data_type: DataType, domain: ValueDomain| InputDecl {
         domain,
         ..input(data_type)
-    };
-    let picker = |values: Vec<ConstValue>| {
-        ValueDomain::Variants(
-            values
-                .into_iter()
-                .map(|value| ValueVariant::new("a choice", value))
-                .collect(),
-        )
     };
     let floats = |min, max| {
         within(
@@ -462,19 +463,11 @@ fn an_input_defaults_to_its_declared_value_else_its_domains_start() {
         (ints(2, 5), Some(ConstValue::Int(2))),
         (ints(-9, -3), Some(ConstValue::Int(-3))),
         (
-            within(
-                DataType::Int,
-                picker(vec![ConstValue::Int(1), ConstValue::Int(2)]),
-            ),
-            Some(ConstValue::Int(1)),
+            input(DataType::Custom(config)),
+            Some(ConstValue::Enum("b".into())),
         ),
-        (
-            within(
-                DataType::Custom(CustomTypeId::from_u128(3)),
-                picker(vec![ConstValue::String("b".into())]),
-            ),
-            Some(ConstValue::String("b".into())),
-        ),
+        (input(DataType::Custom(plain)), None),
+        (input(DataType::Custom(lacked)), None),
         (
             input(DataType::Enum(mode)),
             Some(ConstValue::Enum("Fast".into())),
@@ -486,7 +479,6 @@ fn an_input_defaults_to_its_declared_value_else_its_domains_start() {
         ),
         (input(DataType::Int), Some(ConstValue::Int(0))),
         (input(DataType::Float), Some(ConstValue::Float(0.0))),
-        (input(DataType::Custom(CustomTypeId::from_u128(3))), None),
     ];
     for (port, expected) in cases {
         assert_eq!(

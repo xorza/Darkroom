@@ -17,7 +17,7 @@ use palantir::{
     Align, Button, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel, Sense,
     SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
 };
-use scenarium::GraphId;
+use scenarium::{GraphId, RunKind};
 
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::menu::{RUN_MENU, Unavailable, ZOOM_MENU};
@@ -26,6 +26,7 @@ use crate::gui::format::percent::Percent;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::library_actions::LibraryActions;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::{pill, support};
@@ -45,19 +46,19 @@ impl PaneHeader {
         // takes what the band leaves it as of last frame's layout, where the pane's name gives way
         // first and the pill clips what still runs past it. Refused: both in one row, which
         // shares a shortfall among its children and squeezes the zoom too.
-        let last_w = |id: WidgetId| ui.response_for(id).layout_rect.map(|rect| rect.size.w);
-        let controls_w_max = last_w(band_wid(graph)).map_or(f32::INFINITY, |band_w| {
+        let last_w = |wid: WidgetId| ui.response_for(wid).layout_rect.map(|rect| rect.size.w);
+        let controls_w_max = last_w(wid::pane_header(graph)).map_or(f32::INFINITY, |band_w| {
             let right_w = last_w(right_wid(graph)).unwrap_or(0.0);
             (band_w - 3.0 * margin - right_w).max(0.0)
         });
         // A band with no sense of its own: between the pills a press reaches the canvas.
         Panel::zstack()
-            .id(band_wid(graph))
+            .id(wid::pane_header(graph))
             .size(SizeSpec::FILL_W)
             .padding(Spacing::new(margin, margin, margin, 0.0))
             .show(ui, |ui| {
                 let controls = Panel::hstack()
-                    .id(band_wid(graph).with("controls"))
+                    .id(wid::pane_header(graph).with("controls"))
                     .align(Align::TOP_LEFT)
                     .child_align(VAlign::Center);
                 pill::dress(controls, theme)
@@ -66,7 +67,7 @@ impl PaneHeader {
                     .show(ui, |ui| {
                         run_controls(ui, stage);
                         Panel::hstack()
-                            .id(band_wid(graph).with("path"))
+                            .id(wid::pane_header(graph).with("path"))
                             .padding(Spacing::xy(theme.space.xs, 0.0))
                             .gap(theme.space.sm)
                             .child_align(VAlign::Center)
@@ -90,7 +91,7 @@ impl PaneHeader {
                     .show(ui, |ui| {
                         if let GraphId::Compound(compound) = graph {
                             let actions = Panel::hstack()
-                                .id(band_wid(graph).with("actions"))
+                                .id(wid::pane_header(graph).with("actions"))
                                 .child_align(VAlign::Center);
                             pill::dress(actions, theme).show(ui, |ui| {
                                 self.library.show(ui, stage, compound);
@@ -105,21 +106,28 @@ impl PaneHeader {
 
 pub(crate) const MAIN: &str = "Main";
 
-/// The run chip, the event loop's and Run on Change's: Run while idle, Cancel Run while a run is
-/// in flight.
+/// The run chip, the event loop's and Run on Change's.
+///
+/// **The run chip is Cancel Run, and lit, only for a run a person asked for.** While a refresh or
+/// an event runs it is Run, unlit, and a press takes the refresh back and runs; Cancel Run stays in
+/// the menu, and the running node shows its own timer. ComfyUI's Run stays pressable too, and turns
+/// to Stop only in its continuous mode
+/// ([ComfyQueueButton.vue](https://github.com/Comfy-Org/ComfyUI_frontend/blob/main/src/platform/queue/components/run/ComfyQueueButton.vue)).
+/// Refused: Run but lit, as a lit chip means "press to cancel"; Cancel Run for any run, by which
+/// the chip and its chord differ. Cost: the chip does not show a long refresh.
 fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
     let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
     let activity = graph_ctx.run_state().activity();
-    let running = activity.is_executing();
-    let run = if running {
+    let asked = activity.run == Some(RunKind::Asked);
+    let run = if asked {
         Command::CancelRun
     } else {
         Command::Run
     };
     // Run alone idles with a status-colored glyph; the event loop's sits muted beside it.
     if Chip::command(run_chip_wid(graph), run)
-        .selected(running)
+        .selected(asked)
         .idle_glyph(theme.status.success)
         .ink(theme.status.busy)
         .show_icon(ui, theme, Icon::Run)
@@ -129,8 +137,8 @@ fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     Menu::context(&ui.response_for(run_chip_wid(graph))).show(ui, |ui| {
         menu::record(ui, RUN_MENU, graph_ctx, out, Unavailable::Greyed);
     });
-    if Chip::command(band_wid(graph).with("events"), Command::ToggleEvents)
-        .selected(activity.event_loop_active())
+    if Chip::command(events_chip_wid(graph), Command::ToggleEvents)
+        .selected(activity.event_loop)
         .ink(theme.status.busy)
         .show_icon(ui, theme, Icon::RunEvents)
     {
@@ -138,7 +146,7 @@ fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     }
     // A preference, not a run in flight: the accent's on state, as a toggle's.
     if Chip::command(
-        band_wid(graph).with("run_on_change"),
+        wid::pane_header(graph).with("run_on_change"),
         Command::ToggleRunOnChange,
     )
     .selected(graph_ctx.run_mode() == RunMode::OnChange)
@@ -155,7 +163,7 @@ fn run_controls(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
 fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
     let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
     let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
-    let wid = zoom_control_wid(graph);
+    let wid = wid::zoom_control(graph);
     let style = TextStyle {
         family: FontFamily::MONO,
         ..ui.theme().text
@@ -195,24 +203,20 @@ fn zoom_control(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
 /// glyphs, and the percent sign is measured with them, as it need not advance as a figure does.
 const WIDEST_ZOOM: &str = "500%";
 
-fn band_wid(graph: GraphId) -> WidgetId {
-    WidgetId::from_hash(("darkroom.graph.pane_header", graph))
-}
-
 fn right_wid(graph: GraphId) -> WidgetId {
-    band_wid(graph).with("right")
+    wid::pane_header(graph).with("right")
 }
 
 fn zoom_pill_wid(graph: GraphId) -> WidgetId {
-    band_wid(graph).with("zoom_pill")
+    wid::pane_header(graph).with("zoom_pill")
+}
+
+pub(crate) fn events_chip_wid(graph: GraphId) -> WidgetId {
+    wid::pane_header(graph).with("events")
 }
 
 pub(crate) fn run_chip_wid(graph: GraphId) -> WidgetId {
-    band_wid(graph).with("run")
-}
-
-pub(crate) fn zoom_control_wid(graph: GraphId) -> WidgetId {
-    band_wid(graph).with("zoom")
+    wid::pane_header(graph).with("run")
 }
 
 #[cfg(test)]

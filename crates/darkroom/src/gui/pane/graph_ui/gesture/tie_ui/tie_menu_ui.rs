@@ -111,7 +111,11 @@ impl TieMenuUi {
                 let Some(band) = ties.band(tie) else {
                     return;
                 };
-                angle(TieAngle::Pinned(knob_angle(band.axis, AngleSnap::Free)))
+                angle(TieAngle::Pinned(knob_angle(
+                    band.axis,
+                    0.0,
+                    AngleSnap::Free,
+                )))
             }
             MenuChoice::Free => angle(TieAngle::Auto),
             MenuChoice::Remove => GraphIntent::RemoveTie { tie },

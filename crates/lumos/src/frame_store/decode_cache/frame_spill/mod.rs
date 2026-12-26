@@ -37,7 +37,7 @@ use common::USize2;
 /// `sidecar_layout_is_pinned`. Bitcode is not self-describing, so a file of another layout decodes
 /// into plausible nonsense. [`SIDECAR_FORMAT`] derives from this pin, so a layout change also
 /// changes the tag every commit carries.
-const SIDECAR_PIN: &str = "910329a711097475";
+const SIDECAR_PIN: &str = "9567829916f91ad5";
 
 /// The tag every commit carries.
 const SIDECAR_FORMAT: u64 = fnv1a::fingerprint(&[SIDECAR_PIN.as_bytes()]);
@@ -57,13 +57,14 @@ pub(crate) struct FrameSpill<'a> {
 
 impl<'a> FrameSpill<'a> {
     /// The files a kept cache holds for `canonical_source` decoded under `key`, named by an FNV-1a
-    /// hash of the source and the whole key, so decodes that would give other planes never share a
-    /// name. A hash clash is told apart by the commit, which records the path and key and is
-    /// checked before a byte is reused: a clash rebuilds the frame.
+    /// hash of the source's path, the decoder and the options: decodes one folder uses beside each
+    /// other. The commit records the whole key and is checked before a byte is reused, so a source
+    /// changed since, a decoder of another version or a hash clash rebuilds the frame, over the
+    /// files it replaces: a cache holds one frame of each, and not one for every state it was in.
     pub(crate) fn cached(dir: &'a Path, canonical_source: &'a Path, key: CacheKey) -> Self {
         let key_bytes = SerdeFormat::Bitcode
-            .serialize(&key)
-            .expect("a cache key of plain data always serializes");
+            .serialize(&(key.decoder, key.options))
+            .expect("plain data always serializes");
         let hash = fnv1a::hash(fnv1a::OFFSET, b"lumos-frame-cache\0");
         let hash = fnv1a::hash(hash, &key_bytes);
         let hash = fnv1a::hash(hash, canonical_source.as_os_str().as_encoded_bytes());

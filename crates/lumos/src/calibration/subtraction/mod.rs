@@ -1,6 +1,8 @@
 //! [`Subtraction`]: the additive masters taken from one frame, resolved against it, then removed
 //! in one pass.
 
+use std::fmt;
+
 use arrayvec::ArrayVec;
 
 use crate::calibration::calibration_pass::{CalibrationPass, Saturation, Subtracted};
@@ -14,6 +16,23 @@ use crate::frame::capture_conditions::{CaptureConditions, SensorSetting, Setting
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::metadata::sample_domain::{DomainMap, SampleDomain};
+
+/// What a master is taken from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtractionTarget {
+    Light,
+    /// A master of the role, or each of the frames it is stacked from.
+    Master(MasterRole),
+}
+
+impl fmt::Display for SubtractionTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Light => f.write_str("the light"),
+            Self::Master(role) => write!(f, "the {role} master"),
+        }
+    }
+}
 
 /// The additive masters taken from one frame, in order, resolved against it: each one's map into
 /// the frame's domain as it stands when that master applies (a bias moves the pedestal the next map
@@ -54,7 +73,7 @@ impl<'a> Term<'a> {
 }
 
 impl<'a> Subtraction<'a> {
-    /// `subtractors`, in order, resolved against `frame`.
+    /// `subtractors`, in order, resolved against `frame`, a `target`.
     ///
     /// # Errors
     ///
@@ -62,6 +81,7 @@ impl<'a> Subtraction<'a> {
     /// holds dark signal was taken at another exposure it cannot be scaled from, or a master's
     /// domain cannot be expressed in the frame's.
     pub(crate) fn resolve(
+        target: SubtractionTarget,
         frame: &CfaImage,
         subtractors: impl IntoIterator<Item = Subtractor<'a>>,
     ) -> Result<Self, CalibrationError> {
@@ -77,6 +97,7 @@ impl<'a> Subtraction<'a> {
                 .compare(SensorSetting::of(&master.metadata))
                 .map_err(|source| CalibrationError::MasterMismatch {
                     component: subtractor.role,
+                    target,
                     source: source.into(),
                 })?;
             if compared == SettingsCompared::Partly {
@@ -94,9 +115,10 @@ impl<'a> Subtraction<'a> {
                 .transpose()
                 .map_err(|source| CalibrationError::MasterMismatch {
                     component: subtractor.role,
+                    target,
                     source,
                 })?;
-            let map = subtractor.map_into(domain.as_ref())?;
+            let map = subtractor.map_into(target, domain.as_ref())?;
             if let (Some(domain), Some(master)) = (&mut domain, master.metadata.derived.domain()) {
                 domain.pedestal = domain.after_subtracting(master);
             }
@@ -150,12 +172,14 @@ impl<'a> Subtraction<'a> {
     }
 }
 
-/// `master`, in its `role`, without `bias`, when there is one and the master still holds it.
+/// `master`, in its `role`, without `bias`, when there is one of its own sensor setting and the
+/// master still holds it. A bias read at another setting holds another offset, so the master then
+/// keeps its own.
 ///
 /// # Errors
 ///
 /// The bias is of another sensor than the master, or [`Subtraction::resolve`] refuses it.
-pub(super) fn without_bias(
+pub(crate) fn without_own_bias(
     role: MasterRole,
     mut master: CfaImage,
     bias: Option<&CfaImage>,
@@ -167,17 +191,35 @@ pub(super) fn without_bias(
             MasterRole::Bias.into(),
             Sensor::of_master(MasterRole::Bias, bias),
         )])?;
+        let of_its_setting = SensorSetting::of(&master.metadata)
+            .compare(SensorSetting::of(&bias.metadata))
+            .is_ok();
+        if !of_its_setting {
+            return Ok(master);
+        }
         let subtractors = [Subtractor {
             role: MasterRole::Bias,
             master: bias,
         }];
-        Subtraction::resolve(&master, subtractors)?.apply(
+        Subtraction::resolve(SubtractionTarget::Master(role), &master, subtractors)?.apply(
             &mut master,
             unmeasured(&subtractors).as_ref(),
             Saturation::Kept,
         );
     }
     Ok(master)
+}
+
+/// What a flat loses: its flat-dark, and the bias unless that flat-dark still holds it.
+pub(crate) fn flat_subtractors<'a>(
+    bias: Option<&'a CfaImage>,
+    flat_dark: Option<&'a CfaImage>,
+) -> ArrayVec<Subtractor<'a>, 2> {
+    let of = |role, master: Option<&'a CfaImage>| master.map(|master| Subtractor { role, master });
+    let flat_dark = of(MasterRole::FlatDark, flat_dark);
+    let bias = of(MasterRole::Bias, bias)
+        .filter(|_| !flat_dark.is_some_and(|flat_dark| flat_dark.removes().bias));
+    [bias, flat_dark].into_iter().flatten().collect()
 }
 
 /// `NO_DATA` wherever one of `subtractors` holds no measurement — a fill, or a saturated bound —

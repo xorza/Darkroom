@@ -46,14 +46,14 @@ fn samplings() -> [(&'static str, DrizzleSampling); 6] {
 
 /// How the frame lies on the output: a dither alone; a dither and field rotation; 45° and 90°
 /// turns, where the turbo kernel's axis-aligned drops are worst and exact; and the registration's
-/// warp through a lens, with its SIP correction.
+/// warp through a lens, with its SIP correction, as registered and turned by as much again.
 #[derive(Debug, Clone, Copy)]
 enum Geometry {
     Turned { name: &'static str, degrees: f64 },
-    Sip,
+    Sip { name: &'static str, degrees: f64 },
 }
 
-const GEOMETRIES: [Geometry; 5] = [
+const GEOMETRIES: [Geometry; 7] = [
     Geometry::Turned {
         name: "aligned",
         degrees: 0.0,
@@ -70,28 +70,43 @@ const GEOMETRIES: [Geometry; 5] = [
         name: "90deg",
         degrees: 90.0,
     },
-    Geometry::Sip,
+    Geometry::Sip {
+        name: "sip",
+        degrees: 0.0,
+    },
+    Geometry::Sip {
+        name: "sip_10deg",
+        degrees: 10.0,
+    },
+    Geometry::Sip {
+        name: "sip_90deg",
+        degrees: 90.0,
+    },
 ];
 
 impl Geometry {
     const fn name(self) -> &'static str {
         match self {
-            Self::Turned { name, .. } => name,
-            Self::Sip => "sip",
+            Self::Turned { name, .. } | Self::Sip { name, .. } => name,
         }
     }
 
     /// The warp from the output's reference frame to the frame: a dither of (0.37, −0.29) px, then
     /// the turn about the frame's centre.
     fn warp(self) -> WarpTransform {
+        let centre = DVec2::new(FRAME.width as f64, FRAME.height as f64) / 2.0;
+        let turn = |degrees: f64| Transform::rotation_around(centre, degrees.to_radians());
         match self {
             Self::Turned { degrees, .. } => {
-                let centre = DVec2::new(FRAME.width as f64, FRAME.height as f64) / 2.0;
-                let placement = Transform::translation(DVec2::new(0.37, -0.29))
-                    .compose(&Transform::rotation_around(centre, degrees.to_radians()));
+                let placement =
+                    Transform::translation(DVec2::new(0.37, -0.29)).compose(&turn(degrees));
                 WarpTransform::from(placement.inverse())
             }
-            Self::Sip => Pair::typical().sip_warp(),
+            Self::Sip { degrees, .. } => {
+                let warp = Pair::typical().sip_warp();
+                let sip = warp.sip().expect("the pair fits a correction").clone();
+                WarpTransform::with_sip(turn(degrees).compose(&warp.linear()), sip)
+            }
         }
     }
 }

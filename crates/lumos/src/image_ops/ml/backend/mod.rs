@@ -15,6 +15,7 @@ use imaginarium::PlanarDesc;
 use ort::session::Session;
 use ort::value::TensorRef;
 
+use crate::bit_buffer2::BitBuffer2;
 use crate::error::Cancelled;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::derived_facts::Edit;
@@ -90,7 +91,7 @@ impl OnnxModel {
 }
 
 /// Where a run reads its tiles and writes its blend: one image's planes read and then
-/// overwritten, or another image's planes of the input's dimensions.
+/// overwritten, or another image's planes of the input's size.
 #[derive(Debug)]
 enum Planes<'a> {
     InPlace(&'a mut LinearImage),
@@ -117,8 +118,9 @@ impl Planes<'_> {
 }
 
 /// Run `infer` over `planes`' input in 512² tiles at `stride` (NHWC `[0,1]` in, NHWC out),
-/// blending the overlaps into its output's planes; metadata and flags stay. Mono is replicated to
-/// RGB for the model, then averaged back. Expects a display-domain `[0, 1]` master.
+/// blending the overlaps into its output's planes; metadata and flags stay, and so does what the
+/// output holds at the input's fills. Mono is replicated to RGB for the model, then averaged back.
+/// Expects a display-domain `[0, 1]` master.
 ///
 /// Tiles run a row at a time, and every row above the next tile row's start is then final, so the
 /// blend gathers in a band of [`WINDOW`] rows and writes each final row as the tile row ends,
@@ -143,6 +145,7 @@ fn run_tiles(
     if size.width < WINDOW || size.height < WINDOW {
         return Err(MlError::TooSmall(size));
     }
+    let fills = planes.input().fills();
     let mut blend = TileBlend::new(desc);
     let mut input = vec![0.0f32; WINDOW * WINDOW * 3];
     let mut output = vec![0.0f32; WINDOW * WINDOW * 3];
@@ -157,7 +160,7 @@ fn run_tiles(
             blend.add(&output, tile);
         }
         let final_rows = ys.get(row + 1).copied().unwrap_or(size.height);
-        blend.write_rows(planes.output(), final_rows);
+        blend.write_rows(planes.output(), final_rows, fills.as_ref());
     }
     Ok(())
 }
@@ -261,9 +264,10 @@ impl TileBlend {
         }
     }
 
-    /// Write the normalized blend of every row above `end` not yet written over `image`'s rows
-    /// and clear their band rows. A mono frame takes the mean of the model's three channels.
-    fn write_rows(&mut self, image: &mut LinearImage, end: usize) {
+    /// Write the normalized blend of every row above `end` not yet written over `image`'s rows, but
+    /// at `fills`, and clear their band rows. A mono frame takes the mean of the model's three
+    /// channels.
+    fn write_rows(&mut self, image: &mut LinearImage, end: usize, fills: Option<&BitBuffer2>) {
         let Self {
             desc,
             channels,
@@ -273,15 +277,19 @@ impl TileBlend {
         } = self;
         debug_assert_eq!(image.desc(), *desc);
         let width = desc.width();
+        let is_fill = |idx: usize| fills.is_some_and(|fills| fills.get(idx));
         for y in *written..end {
             let band = y % WINDOW * width..(y % WINDOW + 1) * width;
             let weight = &mut weight[band.clone()];
             if desc.is_rgb() {
                 for (c, channel) in channels.iter_mut().enumerate() {
                     let sums = &mut channel[band.clone()];
-                    let row = image.channel_mut(c, Edit::KeepsScale).row_mut(y);
-                    for ((out, &sum), &wt) in row.iter_mut().zip(&*sums).zip(&*weight) {
-                        *out = (sum / wt).clamp(0.0, 1.0);
+                    let mut plane = image.channel_mut(c, Edit::KeepsScale);
+                    let row = plane.row_mut(y).iter_mut().zip(&*sums).zip(&*weight);
+                    for (x, ((out, &sum), &wt)) in row.enumerate() {
+                        if !is_fill(y * width + x) {
+                            *out = (sum / wt).clamp(0.0, 1.0);
+                        }
                     }
                     sums.fill(0.0);
                 }
@@ -289,9 +297,11 @@ impl TileBlend {
                 let [red, green, blue] = channels
                     .each_mut()
                     .map(|channel| &mut channel[band.clone()]);
-                let row = image.channel_mut(0, Edit::KeepsScale).row_mut(y);
-                for (i, out) in row.iter_mut().enumerate() {
-                    *out = ((red[i] + green[i] + blue[i]) / (3.0 * weight[i])).clamp(0.0, 1.0);
+                let mut plane = image.channel_mut(0, Edit::KeepsScale);
+                for (x, out) in plane.row_mut(y).iter_mut().enumerate() {
+                    if !is_fill(y * width + x) {
+                        *out = ((red[x] + green[x] + blue[x]) / (3.0 * weight[x])).clamp(0.0, 1.0);
+                    }
                 }
                 for sums in [red, green, blue] {
                     sums.fill(0.0);

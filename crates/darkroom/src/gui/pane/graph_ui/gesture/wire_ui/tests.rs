@@ -49,9 +49,9 @@ fn the_snap_type_check_reads_the_input_against_the_output_from_either_end() {
 }
 
 /// Undo runs before the canvas input stage, so the node a wire grew out of can vanish mid-drag.
-/// The gesture has to let go: until then `GraphCtx::port_type` reports the start as untyped, which
-/// `scan_snap_target` reads as "compatible with anything", so a stranded wire would snap onto
-/// ports it should never accept. Held over the other node's input, its release binds nothing.
+/// The gesture has to let go: `GraphCtx::data_type` panics for a port the graph does not hold, and
+/// the preview asks it of the start every frame. Held over the other node's input, its release
+/// binds nothing.
 #[test]
 fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     use palantir::PointerButton;
@@ -167,7 +167,7 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
 
     // The same gesture backwards, with the document holding the edge that release just described:
     // consumer.out0 → producer.in0 would close the loop, so the wire must not snap and the release
-    // must commit nothing. The filter answers that off `Document::graph_for`.
+    // must commit nothing. The filter answers that off `Graph::admit_bind`.
     h.document_mut().graphs.main_mut().set_input_binding(
         InputPort::new(consumer, PortId::new(1)),
         Binding::wire(producer, PortId::new(1)),
@@ -185,4 +185,26 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
         refused.is_empty(),
         "a drop that would close a cycle never snaps, so it binds nothing: {refused:?}"
     );
+}
+
+/// A pass past the frame's input drops a wire whose start its node declares no more: the plain func
+/// has inputs 1 and 2 and output 1, and no port 9 on either side.
+#[test]
+fn a_settle_drops_a_wire_off_an_undeclared_port() {
+    let mut fixture = DocumentFixture::default();
+    let node = fixture.node_at(glam::Vec2::ZERO);
+    let ctx = GraphCtxFixture::over(fixture);
+    let held = |from| {
+        let mut wire_ui = WireUi {
+            state: Some(GlyphDrag::new(from)),
+        };
+        wire_ui.settle(ctx.graph_ctx());
+        wire_ui.in_flight()
+    };
+    let port = PortId::new;
+    assert!(held(PortRef::input(node, port(2))));
+    assert!(held(PortRef::output(node, port(1))));
+    assert!(!held(PortRef::input(node, port(9))));
+    assert!(!held(PortRef::output(node, port(9))));
+    assert!(!held(PortRef::output(NodeId::from_u128(9), port(1))));
 }

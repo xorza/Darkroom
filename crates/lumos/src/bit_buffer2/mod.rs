@@ -50,7 +50,7 @@ impl BitLayout {
             .expect("BitBuffer2 row stride overflow");
         size.width
             .checked_mul(size.height)
-            .expect("BitBuffer2 dimensions overflow");
+            .expect("BitBuffer2 size overflow");
         let total_bits = stride
             .checked_mul(size.height)
             .expect("BitBuffer2 storage size overflow");

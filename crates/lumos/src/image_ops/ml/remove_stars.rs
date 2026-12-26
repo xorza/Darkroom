@@ -5,7 +5,6 @@
 //! in `[0, 1]`.
 
 use common::{CancelToken, par};
-use imaginarium::PlanarImage;
 use rayon::prelude::*;
 
 use crate::image::SAMPLES_PER_BLOCK;
@@ -51,16 +50,7 @@ impl RemoveStars {
         mut image: LinearImage,
         cancel: &CancelToken,
     ) -> Result<StarRemovalResult, MlError> {
-        let desc = image.desc();
-        let mut starless = LinearImage::new(
-            PlanarImage::from_planar_channels(
-                desc,
-                (0..desc.channel_count()).map(|_| vec![0.0; desc.pixel_count()]),
-            ),
-            image.flags().cloned(),
-            image.metadata.clone(),
-        );
-        starless.set_flat_gain(image.flat_gain().cloned());
+        let mut starless = image.clone();
         self.model.run_into(&image, &mut starless, cancel)?;
         build_stars(&mut image, &starless);
         Ok(StarRemovalResult {
@@ -74,9 +64,9 @@ impl RemoveStars {
 /// the layer that screens back over the starless image to reconstruct the original. In place, as
 /// each output sample depends only on the same-index input samples.
 fn build_stars(image: &mut LinearImage, starless: &LinearImage) {
-    for (channel, plane) in image.planes_mut(Edit::Rescales).enumerate() {
+    for (channel, mut plane) in image.planes_mut(Edit::Rescales).enumerate() {
         let sless = starless.channel(channel).pixels();
-        par::chunks_mut(plane.pixels_mut(), SAMPLES_PER_BLOCK)
+        par::chunks_mut(&mut plane, SAMPLES_PER_BLOCK)
             .zip(par::chunks(sless, SAMPLES_PER_BLOCK))
             .for_each(|(out, s)| {
                 for (out, &s) in out.iter_mut().zip(s) {

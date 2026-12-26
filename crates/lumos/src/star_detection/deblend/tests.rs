@@ -1,7 +1,7 @@
 //! Tests of the shared component data, and comparisons of `local_maxima` with
 //! `multi_threshold`.
 
-use glam::Vec2;
+use glam::{USizeVec2, Vec2};
 
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::star_detection::deblend::component::Component;
@@ -9,7 +9,7 @@ use crate::star_detection::deblend::deblend_buffers::DeblendBuffers;
 use crate::star_detection::deblend::local_maxima::LocalMaximaParams;
 use crate::star_detection::deblend::region::Region;
 use crate::star_detection::deblend::test_internals::{
-    Ladder, TestComponent, deblend_multi_threshold_test, make_test_component, separated_pair,
+    Ladder, TestComponent, deblend_multi_threshold_test, make_test_component,
 };
 use crate::star_detection::star_detection_config::extraction_config::{Deblend, ExtractionConfig};
 use common::USize2;
@@ -33,48 +33,57 @@ fn local_maxima_regions(component: &Component<'_>) -> Vec<Region> {
     regions
 }
 
+/// Both deblenders give each star of a component its own region, peaked at its centre and the
+/// brightest first, and their areas are the component's. Stars of one brightness take one area
+/// each.
 #[test]
-fn local_vs_multi_threshold_single_star() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(100, 100),
-        &[SyntheticStar::new(
-            Vec2::new(50.0, 50.0),
-            1.0,
-            StarProfile::gaussian(3.0),
-        )],
-    );
-
-    let local_result = local_maxima_regions(&Component::new(&data, &pixels, &labels));
-
-    let mt_result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(local_result.len(), 1);
-    assert_eq!(mt_result.len(), 1);
-
-    assert!((local_result[0].peak.x as i32 - mt_result[0].peak.x as i32).abs() <= 1);
-    assert!((local_result[0].peak.y as i32 - mt_result[0].peak.y as i32).abs() <= 1);
-}
-
-#[test]
-fn local_vs_multi_threshold_two_stars() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = separated_pair(0.8);
-
-    let local_result = local_maxima_regions(&Component::new(&data, &pixels, &labels));
-
-    let mt_result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(local_result.len(), 2, "Local maxima should find 2 stars");
-    assert_eq!(mt_result.len(), 2, "Multi-threshold should find 2 stars");
+fn both_deblenders_find_each_star() {
+    let wide = USize2::new(150, 100);
+    let square = USize2::new(100, 100);
+    for (size, sigma, stars) in [
+        (square, 3.0, &[(50, 50, 1.0)][..]),
+        (square, 2.5, &[(30, 50, 1.0), (70, 50, 0.8)]),
+        (square, 2.5, &[(30, 50, 1.0), (70, 50, 1.0)]),
+        (wide, 2.5, &[(30, 50, 1.0), (75, 50, 0.9), (120, 50, 0.8)]),
+        (square, 2.5, &[(50, 30, 1.0), (50, 70, 0.8)]),
+        (square, 2.5, &[(30, 30, 1.0), (70, 70, 0.8)]),
+    ] {
+        let rendered: Vec<SyntheticStar> = stars
+            .iter()
+            .map(|&(x, y, amplitude)| {
+                let centre = USizeVec2::new(x, y).as_vec2();
+                SyntheticStar::new(centre, amplitude, StarProfile::gaussian(sigma))
+            })
+            .collect();
+        let TestComponent {
+            pixels,
+            labels,
+            data,
+        } = make_test_component(size, &rendered);
+        let component = Component::new(&data, &pixels, &labels);
+        let expected: Vec<USizeVec2> = stars
+            .iter()
+            .map(|&(x, y, _)| USizeVec2::new(x, y))
+            .collect();
+        for (name, regions) in [
+            ("local maxima", local_maxima_regions(&component)),
+            (
+                "multi-threshold",
+                deblend_multi_threshold_test(&component, Ladder::STANDARD),
+            ),
+        ] {
+            let peaks: Vec<USizeVec2> = regions.iter().map(|region| region.peak).collect();
+            assert_eq!(peaks, expected, "{name}: {stars:?}");
+            let areas: Vec<usize> = regions.iter().map(|region| region.area).collect();
+            assert_eq!(areas.iter().sum::<usize>(), data.area, "{name}: {stars:?}");
+            if stars.iter().all(|&(_, _, amplitude)| amplitude == 1.0) {
+                assert!(
+                    areas.iter().all(|&area| area == areas[0]),
+                    "{name}: {areas:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -71,22 +71,65 @@ fn degenerate_samples() {
     }
 }
 
-/// `N = ⌈ln(1 − p) / ln(1 − wⁿ)⌉`, and 1 at `w` = 0 or 1, where it is undefined, within the cap:
-/// 1000 here, and 40 in the last row, where 688 would otherwise run.
+/// `⌈ln(1 − confidence)/ln(1 − p)⌉`, `p` the chance that a sample of distinct pairs is all inliers,
+/// within the cap: 1000 here, and 40 in the last row.
 #[test]
 fn adaptive_iterations_hand_values() {
-    assert_eq!(adaptive_iterations(0.1, 2, 0.999, 40), 40, "capped");
-    for (w, n, p, expected, derivation) in [
-        (0.0, 2, 0.99, 1, "no inliers"),
-        (1.0, 2, 0.99, 1, "all inliers"),
-        (0.9, 2, 0.99, 3, "ln 0.01 / ln 0.19 = 2.773"),
-        (0.3, 2, 0.99, 49, "ln 0.01 / ln 0.91 = 48.83"),
-        (0.5, 2, 0.999, 25, "ln 0.001 / ln 0.75 = 24.01"),
-        (0.9, 2, 0.999, 5, "ln 0.001 / ln 0.19 = 4.16"),
-        (0.1, 2, 0.999, 688, "ln 0.001 / ln 0.99 = 687.3"),
-        (0.5, 3, 0.999, 52, "ln 0.001 / ln 0.875 = 51.73"),
-        (0.5, 4, 0.999, 108, "ln 0.001 / ln 0.9375 = 107.03"),
+    for (inliers, pairs, sample, confidence, cap, expected, derivation) in [
+        (10, 10, 2, 0.99, 1000, 1, "every pair an inlier"),
+        (9, 10, 2, 0.99, 1000, 3, "p = 72/90: ln 0.01/ln 0.2 = 2.861"),
+        (
+            3,
+            10,
+            2,
+            0.99,
+            1000,
+            67,
+            "p = 6/90: ln 0.01/ln(14/15) = 66.75",
+        ),
+        (
+            5,
+            10,
+            2,
+            0.999,
+            1000,
+            28,
+            "p = 20/90: ln 0.001/ln(7/9) = 27.49",
+        ),
+        (
+            10,
+            100,
+            2,
+            0.999,
+            1000,
+            757,
+            "p = 90/9900: ln 0.001/ln(109/110) = 756.4",
+        ),
+        (
+            5,
+            10,
+            3,
+            0.999,
+            1000,
+            80,
+            "p = 60/720: ln 0.001/ln(11/12) = 79.39",
+        ),
+        (
+            5,
+            10,
+            4,
+            0.995,
+            1000,
+            220,
+            "p = 120/5040: ln 0.005/ln(41/42) = 219.87",
+        ),
+        (1, 10, 2, 0.99, 1000, 1000, "fewer inliers than a sample"),
+        (10, 100, 2, 0.999, 40, 40, "757 capped"),
     ] {
-        assert_eq!(adaptive_iterations(w, n, p, 1000), expected, "{derivation}");
+        assert_eq!(
+            adaptive_iterations(inliers, pairs, sample, confidence, cap),
+            expected,
+            "{derivation}"
+        );
     }
 }

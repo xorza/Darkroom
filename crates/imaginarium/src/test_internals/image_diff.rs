@@ -8,7 +8,8 @@ use crate::color::sample::Sample;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
 /// Largest channel difference in `f64`, normalized for integers and absolute for floats;
-/// subtracting in `f64` avoids rounding an `f32` difference first.
+/// subtracting in `f64` avoids rounding an `f32` difference first. Equal samples and two NaNs
+/// differ by nothing, a NaN beside a number by infinity.
 ///
 /// # Panics
 /// Unless the descriptors match.
@@ -32,7 +33,17 @@ where
     let b: &[T] = bytemuck::cast_slice(b);
     par::iter(a)
         .zip(b)
-        .map(|(&a, &b)| (a.into() - b.into()).abs() / scale)
+        .map(|(&a, &b)| {
+            let (a, b): (f64, f64) = (a.into(), b.into());
+            let difference = (a - b).abs() / scale;
+            if a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()) {
+                0.0
+            } else if difference.is_nan() {
+                f64::INFINITY
+            } else {
+                difference
+            }
+        })
         .reduce(|| 0.0, f64::max)
 }
 
@@ -71,4 +82,37 @@ pub(crate) fn assert_matches_cpu(gpu: &InterleavedImage, cpu: &InterleavedImage,
         difference <= tolerance,
         "{label}: GPU and CPU differ by {difference}, more than {tolerance}"
     );
+}
+
+mod tests {
+    use common::USize2;
+
+    use crate::color::color_format::ColorFormat;
+    use crate::interleaved::interleaved_desc::InterleavedDesc;
+    use crate::interleaved::interleaved_image::InterleavedImage;
+    use crate::test_internals::image_diff::max_pixel_diff;
+
+    #[test]
+    fn a_nan_beside_a_number_is_a_difference() {
+        let pixel = |value: f32| {
+            InterleavedImage::new_with_data(
+                InterleavedDesc::new(USize2::new(1, 1), ColorFormat::MONO_F32),
+                value.to_ne_bytes().to_vec(),
+            )
+            .unwrap()
+        };
+        for (first, second, difference) in [
+            (f32::NAN, 0.5, f64::INFINITY),
+            (0.5, f32::NAN, f64::INFINITY),
+            (f32::NAN, f32::NAN, 0.0),
+            (f32::INFINITY, f32::INFINITY, 0.0),
+            (0.75, 0.5, 0.25),
+        ] {
+            assert_eq!(
+                max_pixel_diff(&pixel(first), &pixel(second)),
+                difference,
+                "{first} {second}"
+            );
+        }
+    }
 }

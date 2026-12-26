@@ -10,7 +10,7 @@ use criterion::{BenchmarkId, Criterion};
 use common::USize2;
 use common::bench::{self, Kind, Scale};
 
-use crate::bench::fixture::{self, Backend, Backends, Variant};
+use crate::bench::fixture::{self, Backends, BenchBackend, Variant};
 use crate::bench::scene::{self, FRAME};
 use crate::color::color_format::ColorFormat;
 #[cfg(feature = "wgpu")]
@@ -40,7 +40,10 @@ pub(crate) fn atomic(c: &mut Criterion) {
         let bytes = FRAME.width * format.byte_len();
         group.throughput(fixture::throughput(FRAME.width, format.byte_len()));
         for variant in Variant::all(Some(kernel)) {
-            let id = BenchmarkId::new(Backend::Cpu.case(variant.id()), fixture::format_id(format));
+            let id = BenchmarkId::new(
+                BenchBackend::Cpu.case(variant.id()),
+                fixture::format_id(format),
+            );
             group.bench_function(id, |b| {
                 let row = source
                     .get_or_insert_with(|| scene::sky(format, USize2::new(FRAME.width, 1), 1));
@@ -76,9 +79,9 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
         group.throughput(fixture::throughput(FRAME.pixel_count(), format.byte_len()));
         for backend in backends.all() {
             match backend {
-                Backend::Cpu => Scale::Millis,
+                BenchBackend::Cpu => Scale::Millis,
                 #[cfg(feature = "wgpu")]
-                Backend::Gpu => Scale::Slow {
+                BenchBackend::Gpu => Scale::Slow {
                     iteration: GPU_ITERATION,
                 },
             }
@@ -87,13 +90,13 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
             group.bench_function(id, |b| {
                 let frame = source.get_or_insert_with(|| scene::sky(format, FRAME, 1));
                 match backend {
-                    Backend::Cpu => b.iter_batched_ref(
+                    BenchBackend::Cpu => b.iter_batched_ref(
                         || frame.clone(),
                         |frame| OP.apply_cpu(black_box(frame)),
                         bench::fresh_copies(bytes),
                     ),
                     #[cfg(feature = "wgpu")]
-                    Backend::Gpu => {
+                    BenchBackend::Gpu => {
                         let gpu = backends.gpu();
                         b.iter_with_large_drop(|| {
                             let mut image = GpuImage::from_image(gpu, frame).unwrap();

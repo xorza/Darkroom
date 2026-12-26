@@ -18,6 +18,7 @@ use crate::frame_store::decode_cache::DecodeCache;
 use crate::frame_store::decode_cache::cache_key::CacheKey;
 use crate::frame_store::decode_cache::cached_source::CachedSource;
 use crate::frame_store::decode_cache::frame_spill::FrameSpill;
+use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_scratch::RunScratch;
 use crate::frame_store::stored_frame::StoredFrame;
 use crate::frame_store::stored_gain::StoredGain;
@@ -131,6 +132,21 @@ fn runs_scratch_privately_beside_a_shared_decode_cache() {
     assert_eq!(
         kept.path().parent(),
         Some(fs::canonicalize(root.path()).unwrap().as_path())
+    );
+}
+
+/// A scratch whose directory went away fails by that directory, whichever step of a file failed.
+#[test]
+fn a_scratch_with_no_directory_names_it() {
+    let root = TempDir::new("frame_store_gone");
+    let dir = root.join("scratch");
+    let scratch = RunScratch::create(&dir).unwrap();
+    let dir = fs::canonicalize(&dir).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    let error = scratch.store(&[1.0f32]).unwrap_err();
+    assert!(
+        matches!(&error, FrameStoreError::Scratch { dir: named, .. } if *named == dir),
+        "{error:?}"
     );
 }
 
@@ -400,11 +416,44 @@ fn a_published_plane_maps_back_what_its_writer_wrote() {
     assert_eq!(named.chunk(0..12), &[7.0; 12]);
 }
 
-/// A cached frame's files are named by its source and its whole key: the same pair always finds
-/// the same files, and another path, decoder, decode version or options never does. Every file of
-/// one frame hangs off one stem.
+/// A frame kept of a source that changed since takes the place of the one before: one plane file,
+/// which the next run reuses, and nothing of the source as it was.
 #[test]
-fn spill_names_are_stable_per_source_and_key_and_share_one_stem() {
+fn a_changed_source_replaces_its_kept_frame() {
+    let dir = TempDir::new("frame_store_replaced");
+    let cache = DecodeCache::open(dir.path()).unwrap();
+    let path = dir.join("light");
+    let desc = PlanarDesc::new((2, 2), ChannelLayout::Mono);
+    let keep = |content: &[u8], level: f32| {
+        fs::write(&path, content).unwrap();
+        let source = CachedSource::of(&path, DecoderKind::Linear, &LoadCtx::default()).unwrap();
+        let image = LinearImage::from_interleaved(desc, vec![level; 4]);
+        cache
+            .keep(&source, &image, Admitted::measure(&image))
+            .unwrap();
+        source
+    };
+    let before = keep(b"one", 1.0);
+    let after = keep(b"other", 2.0);
+    let planes = fs::read_dir(cache.path())
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_str().unwrap().ends_with("_c0.bin")
+        })
+        .count();
+    assert_eq!(planes, 1);
+    assert!(reuse(&cache, &before).is_none());
+    let kept = reuse(&cache, &after).unwrap();
+    assert_eq!(kept.image.channels[0].chunk(0..4), [2.0; 4]);
+}
+
+/// A cached frame's files are named by its source, its decoder and its options: another path,
+/// decoder or options has files of its own, and another state of the source, decode version or
+/// sample limit the same ones, whose commit tells them apart. Every file of one frame hangs off one
+/// stem.
+#[test]
+fn spill_names_are_stable_per_source_and_decode_and_share_one_stem() {
     let path = Path::new("/test/deterministic.fits");
     let cache_dir = Path::new("/cache");
     let key = |decoder| {
@@ -412,7 +461,6 @@ fn spill_names_are_stable_per_source_and_key_and_share_one_stem() {
             FileIdentity {
                 len: 16,
                 mtime_ns: 1,
-                file_id: None,
                 changed_ns: None,
             },
             decoder,
@@ -446,28 +494,32 @@ fn spill_names_are_stable_per_source_and_key_and_share_one_stem() {
             cache_dir,
             path,
             CacheKey {
-                decode_version: linear.decode_version ^ 1,
-                ..linear
-            },
-        ),
-        FrameSpill::cached(
-            cache_dir,
-            path,
-            CacheKey {
                 options: linear.options ^ 1,
-                ..linear
-            },
-        ),
-        FrameSpill::cached(
-            cache_dir,
-            path,
-            CacheKey {
-                sample_limit: linear.sample_limit + 1,
                 ..linear
             },
         ),
     ] {
         assert_ne!(other.channel_path(0), channel);
+    }
+    for replaced in [
+        CacheKey {
+            source: FileIdentity {
+                len: 17,
+                ..linear.source
+            },
+            ..linear
+        },
+        CacheKey {
+            decode_version: linear.decode_version ^ 1,
+            ..linear
+        },
+        CacheKey {
+            sample_limit: linear.sample_limit + 1,
+            ..linear
+        },
+    ] {
+        let spill = FrameSpill::cached(cache_dir, path, replaced);
+        assert_eq!(spill.channel_path(0), channel);
     }
     assert_eq!(
         hashed.flags_path(),

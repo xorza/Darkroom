@@ -14,7 +14,7 @@ use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::fits_transfer_provenance::FitsTransferProvenance;
 use crate::image::metadata::image_provenance::SourceProvenance;
-use crate::io::error::{ImageError, LoadError};
+use crate::io::error::{ImageError, LoadError, ScaleRefusal};
 use crate::io::fits::decode::fits_file::FitsFile;
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::load_ctx::LoadCtx;
@@ -136,4 +136,12 @@ pub(crate) fn fits_refusal(error: impl FitsFailure) -> FitsRefusal {
     error
         .refusal()
         .unwrap_or_else(|| panic!("expected an unsupported-FITS refusal, got {shown}"))
+}
+
+/// Why the scale of a FITS file's samples was refused; panics on any other error.
+pub(crate) fn scale_refusal(error: FitsLoadError) -> ScaleRefusal {
+    match error {
+        FitsLoadError::Scale(refusal) => refusal,
+        other => panic!("expected a scale refusal, got {other:?}"),
+    }
 }

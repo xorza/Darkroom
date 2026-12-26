@@ -11,6 +11,7 @@ use scenarium::{FloatSpan, Func, InputDecl, OutputDecl};
 use crate::choice::Choice;
 use crate::image::format::{CONVERSION_FORMAT_DATATYPE, ConversionFormat};
 use crate::image::{IMAGE_DATA_TYPE, Image};
+use crate::inputs;
 use std::mem;
 
 const BRIGHTNESS_CONTRAST_FUNC_ID: FuncId = FuncId::literal("ebe9a4d0-2cb1-4354-b66e-8e7bee7cb860");
@@ -35,10 +36,10 @@ fn register_brightness(library: &mut LibraryBuilder) {
                                 }| {
                 debug_assert_eq!(inputs.len(), 4);
                 debug_assert_eq!(outputs.len(), 1);
-                let value = mem::take(&mut inputs[0]);
-                let brightness = inputs[1].required_f64() as f32;
-                let contrast = inputs[2].required_f64() as f32;
+                let brightness = inputs::finite_f32(inputs, 1)?;
+                let contrast = inputs::finite_f32(inputs, 2)?;
                 let clamp = Clamp::of(&inputs[3]);
+                let value = mem::take(&mut inputs[0]);
                 let image = adjust_image(
                     ContrastBrightness::new(contrast, brightness).clamp(clamp),
                     value,
@@ -50,6 +51,7 @@ fn register_brightness(library: &mut LibraryBuilder) {
         .description("Adjusts the brightness and contrast of an image.")
         .category("Image")
         .pure()
+        .revision(1)
         .input(
             1,
             InputDecl::required("Image", IMAGE_DATA_TYPE).description("Image to adjust."),
@@ -100,7 +102,7 @@ fn register_convert(library: &mut LibraryBuilder) {
                     let image = value.required_custom::<Image>();
                     format
                         .target(image.desc().color_format())
-                        .map(|target| image.interleaved().convert_to(target))
+                        .map(|target| image.converted(target))
                 };
                 outputs[0] = match converted {
                     Some(image) => DynamicValue::from_custom(Image::from(image)),
@@ -143,7 +145,7 @@ fn register_blend(library: &mut LibraryBuilder) {
                 let source = inputs[0].required_custom::<Image>();
                 let destination = inputs[1].required_custom::<Image>();
                 let mode = BlendMode::of(&inputs[2]);
-                let alpha = inputs[3].required_f64() as f32;
+                let alpha = inputs[3].required_f64();
                 let clamp = Clamp::of(&inputs[4]);
                 // Past [0, 1] the mix extrapolates beyond both images.
                 if !(0.0..=1.0).contains(&alpha) {
@@ -155,11 +157,11 @@ fn register_blend(library: &mut LibraryBuilder) {
                     return Err(InvokeError::invalid_input(
                         1,
                         "an image with the source's size and format",
-                        destination.desc(),
+                        format!("{}, not {}", destination.desc(), source.desc()),
                     ));
                 }
                 let mut blended = Image::take_interleaved(mem::take(&mut inputs[1]));
-                Blend::new(mode, alpha).clamp(clamp).apply_cpu(
+                Blend::new(mode, alpha as f32).clamp(clamp).apply_cpu(
                     &inputs[0].required_custom::<Image>().interleaved(),
                     &mut blended,
                 );
@@ -167,13 +169,15 @@ fn register_blend(library: &mut LibraryBuilder) {
                 Ok(())
             }),
         )
-        .description("Blends two images using the selected blend mode.")
+        .description("Lays one image over another using the selected blend mode.")
         .category("Image")
         .pure()
+        .revision(1)
         .input(
             1,
-            InputDecl::required("Source", IMAGE_DATA_TYPE)
-                .description("Top image (the blend source)."),
+            InputDecl::required("Source", IMAGE_DATA_TYPE).description(
+                "Top image (the blend source). Its clear parts leave the Destination as it is.",
+            ),
         )
         .input(
             2,
@@ -216,27 +220,29 @@ fn register_transform(library: &mut LibraryBuilder) {
                 debug_assert_eq!(inputs.len(), 6);
                 debug_assert_eq!(outputs.len(), 1);
                 let image = inputs[0].required_custom::<Image>();
-                let scalar = |idx: usize| inputs[idx].required_f64() as f32;
+                let scalar = |idx: usize| inputs::finite_f32(inputs, idx);
                 let center = Vec2::new(
                     image.desc().size().width as f32 / 2.0,
                     image.desc().size().height as f32 / 2.0,
                 );
-                let scale = Vec2::new(scalar(1), scalar(2));
+                let scale = Vec2::new(scalar(1)?, scalar(2)?);
                 let warp = AffineWarp::new()
                     .scale_around(scale, center)
-                    .rotate_around(scalar(3), center)
-                    .translate(Vec2::new(scalar(4), scalar(5)));
+                    .rotate_around(scalar(3)?, center)
+                    .translate(Vec2::new(scalar(4)?, scalar(5)?));
                 if !warp.is_invertible() {
-                    // The input at fault: one that is no number, else a scale of zero, else a scale
-                    // whose inverse no `f32` holds.
-                    let idx = (1..6)
-                        .find(|&idx| !scalar(idx).is_finite())
-                        .or_else(|| (1..3).find(|&idx| scalar(idx) == 0.0))
-                        .unwrap_or(1);
+                    // The scale farther from 1 is at fault, zero the farthest.
+                    let [x, y] = [1, 2].map(|idx| inputs[idx].required_f64());
+                    let distance = |scale: f64| scale.abs().max(scale.abs().recip());
+                    let (idx, scale) = if distance(x) >= distance(y) {
+                        (1, x)
+                    } else {
+                        (2, y)
+                    };
                     return Err(InvokeError::invalid_input(
                         idx,
                         "a value that makes an invertible transform",
-                        scalar(idx),
+                        scale,
                     ));
                 }
                 let mut output = imaginarium::InterleavedImage::new_zeroed(image.desc());
@@ -248,7 +254,7 @@ fn register_transform(library: &mut LibraryBuilder) {
         .description("Scales, then rotates, then translates an image.")
         .category("Image")
         .pure()
-        .revision(1)
+        .revision(2)
         .input(
             1,
             InputDecl::required("Image", IMAGE_DATA_TYPE).description("Image to transform."),
@@ -296,7 +302,7 @@ fn register_transform(library: &mut LibraryBuilder) {
 }
 
 fn adjust_image(op: ContrastBrightness, value: DynamicValue) -> Image {
-    // Works in place: only a value still shared with other consumers is copied first.
+    // Works in place: a value is copied first when its node keeps it, as the default mode does.
     let mut image = Image::take_interleaved(value);
     op.apply_cpu(&mut image);
     Image::from(image)

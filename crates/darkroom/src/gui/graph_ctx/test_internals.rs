@@ -3,10 +3,12 @@
 
 use palantir::ColorScheme;
 use palantir::Display;
-use scenarium::{GraphId, Library, NodeId};
+use scenarium::{GraphId, Library, Node, NodeId, ProgramId, RunPhase, RunSummary};
 
 use crate::core::document::internals::{self, DocumentFixture};
 use crate::core::document::item_id::ItemId;
+use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
@@ -65,6 +67,28 @@ impl GraphCtxFixture {
     /// The `i`th node in placement order, as [`DocumentFixture::node`].
     pub(crate) fn node(&self, i: usize) -> NodeId {
         internals::nth_in_paint_order(&self.open.document().main_view, i)
+    }
+
+    /// Take in `summary` as the completed run of the document's nodes it names.
+    pub(crate) fn complete(&mut self, summary: RunSummary) {
+        self.run_state
+            .complete(self.open.document(), &self.library, summary);
+    }
+
+    /// Take in `phase` as the worker's report on `node`.
+    pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
+        self.run_state
+            .progress(self.open.document(), &self.library, node, phase);
+    }
+
+    /// Put `with` in place of `node_id` of `graph`, as the Replace dialog does.
+    pub(crate) fn replace(&mut self, graph: GraphId, node_id: NodeId, with: Node) {
+        let document = self.open.document();
+        let plan = ReplacePlan::propose(document, graph, &self.library, node_id, with)
+            .expect("the graph holds the node and resolves the new one");
+        let mut queue = DocumentQueue::default();
+        queue.push_graph(graph, plan.intent());
+        let _ = self.open.drain_requests(&mut queue, &self.library);
     }
 
     /// [`Self::graph_ctx_on`] the default display, for a test that reads the context outside a

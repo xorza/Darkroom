@@ -1,9 +1,5 @@
 # Open issues
 
-- **A lumos test fails on a machine with 32 threads.**
-  `pipeline::tests::wider::a_framing_moves_the_frame_and_not_the_stack` panics in `between_tiers`
-  (`crates/lumos/src/pipeline/tests/wider.rs`) with "the larger master needs more" on every run.
-  The same binary passes when held to 4, 8 or 16 of the threads, as CI's machines are smaller.
 - **Selected text in a node's number editor is hard to read in the dark theme.** `ConstEditorTheme`
   (`crates/darkroom/src/gui/theme/const_editor_theme.rs`) gives the number editor the text field's selection wash, which
   is computed for the text field's fill, while the focused number editor lies on a lighter one.

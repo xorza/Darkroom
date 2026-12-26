@@ -52,7 +52,17 @@ fn sample_nearest(point: vec2<f32>) -> vec4<f32> {
     return read_pixel(i32(floor(point.x)), i32(floor(point.y)));
 }
 
-// The mix of the four pixels whose centres surround the point.
+// The share of the color beside `b`, the CPU's: weighed by the alphas `a` and `b`, which `t` mixes
+// to `mixed`, and `t` itself where they are equal or one weighs nothing.
+fn share(a: f32, b: f32, t: f32, mixed: f32) -> f32 {
+    if a != b && a >= 0.0 && b >= 0.0 && mixed > 0.0 {
+        return b * t / mixed;
+    }
+    return t;
+}
+
+// The mix of the four pixels whose centres surround the point; of four channels, the color in the
+// shares the alphas give.
 fn sample_bilinear(point: vec2<f32>) -> vec4<f32> {
     let pos = point - vec2<f32>(0.5, 0.5);
     let x0 = i32(floor(pos.x));
@@ -60,9 +70,22 @@ fn sample_bilinear(point: vec2<f32>) -> vec4<f32> {
     let fx = pos.x - f32(x0);
     let fy = pos.y - f32(y0);
 
-    let c0 = mix(read_pixel(x0, y0), read_pixel(x0 + 1, y0), fx);
-    let c1 = mix(read_pixel(x0, y0 + 1), read_pixel(x0 + 1, y0 + 1), fx);
-    return mix(c0, c1, fy);
+    let c00 = read_pixel(x0, y0);
+    let c10 = read_pixel(x0 + 1, y0);
+    let c01 = read_pixel(x0, y0 + 1);
+    let c11 = read_pixel(x0 + 1, y0 + 1);
+    if params.channel_count < 4u {
+        return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+    }
+    let top = mix(c00.a, c10.a, fx);
+    let bottom = mix(c01.a, c11.a, fx);
+    let alpha = mix(top, bottom, fy);
+    let color = mix(
+        mix(c00.rgb, c10.rgb, share(c00.a, c10.a, fx, top)),
+        mix(c01.rgb, c11.rgb, share(c01.a, c11.a, fx, bottom)),
+        share(top, bottom, fy, alpha),
+    );
+    return vec4<f32>(color, alpha);
 }
 
 @compute @workgroup_size(256)

@@ -18,6 +18,12 @@
 //! second pool does not isolate either: a worker that waits on another pool still runs its own
 //! pool's jobs.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the one route to rayon's pool"
+)]
+
 pub(super) mod per_worker;
 #[cfg(feature = "internals")]
 pub(super) mod worker_pool;
@@ -29,8 +35,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::ThreadPoolBuilder;
 use rayon::iter::{
-    IntoParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelDrainRange,
-    ParallelExtend,
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
+    IntoParallelRefMutIterator, ParallelDrainRange, ParallelExtend, ParallelIterator,
 };
 use rayon::slice::{
     Chunks, ChunksExact, ChunksExactMut, ChunksMut, Iter, IterMut, ParallelSlice, ParallelSliceMut,
@@ -38,6 +44,11 @@ use rayon::slice::{
 use rayon::vec::Drain;
 
 use crate::thread;
+
+/// The bytes a worker copies at once in [`copy_from_slice`]: a copy gains nothing from larger pieces
+/// ([coreutils' measurements](https://github.com/coreutils/coreutils/blob/master/src/ioblksize.h)),
+/// and an image is still many times the workers' count.
+const COPY_PIECE_BYTES: usize = 256 * 1024;
 
 /// Start the global rayon pool at program startup, with one `par-{idx}` worker per core as counted
 /// by rayon. Tests and benches let rayon start unnamed workers lazily.
@@ -111,6 +122,18 @@ pub fn drain<T: Send>(items: &mut Vec<T>, range: impl RangeBounds<usize>) -> Dra
 pub fn extend<T: Send>(target: &mut Vec<T>, items: impl IntoParallelIterator<Item = T>) {
     enter();
     target.par_extend(items);
+}
+
+/// `target.copy_from_slice(source)` over the pool, a piece of at most 256 KiB at a time.
+///
+/// # Panics
+/// When the slices differ in length.
+pub fn copy_from_slice<T: Copy + Send + Sync>(target: &mut [T], source: &[T]) {
+    assert_eq!(target.len(), source.len(), "a copy between two lengths");
+    let piece = COPY_PIECE_BYTES / size_of::<T>().max(1);
+    chunks_mut(target, piece.max(1))
+        .zip(chunks(source, piece.max(1)))
+        .for_each(|(target, source)| target.copy_from_slice(source));
 }
 
 /// Run `job` over `0..len` with up to `slots.len()` jobs in flight. Results retain index order.

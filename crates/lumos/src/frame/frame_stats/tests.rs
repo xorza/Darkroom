@@ -3,17 +3,19 @@ use std::sync::Arc;
 use common::Buffer2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
-use crate::frame::frame_stats::FrameStats;
+use crate::frame::frame_stats::{FrameStats, SlotSamples, bands};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::FlatGain;
 use crate::image::flat_gain::frame_gain::FrameGain;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::cfa::make_cfa;
+use crate::math::statistics;
 use crate::noise::ccd_noise::CcdNoise;
 use common::Rng;
 use common::USize2;
@@ -162,6 +164,59 @@ fn frame_statistics_are_a_median_per_channel() {
     ];
     for (image, expected) in cases {
         assert_eq!(FrameStats::measure(&image).medians.as_slice(), expected);
+    }
+}
+
+/// A channel is counted in a band of rows a worker, each of 2¹⁸ pixels at least, and the median is
+/// that of a selection bit for bit, whichever the count. A plane of 1024 × 1023 holds three such
+/// bands, one short of a fourth, and 1023 rows split evenly into 3 and not into 7.
+#[test]
+fn a_channel_is_counted_in_bands_of_rows() {
+    let size = USize2::new(1024, 1023);
+    assert_eq!(bands(size, 8), 3);
+    assert_eq!(bands(size, 2), 2);
+    assert_eq!(bands(USize2::new(1024, 1024), 8), 4);
+    assert_eq!(bands(USize2::new(3, 3), 8), 1);
+    assert_eq!(bands(USize2::new(1 << 20, 2), 8), 2);
+
+    let mut rng = Rng::seeded(SEED);
+    let samples: Vec<f32> = (0..size.pixel_count())
+        .map(|_| (0.1 + 0.01 * rng.standard_normal()) as f32)
+        .collect();
+    let plane = Buffer2::new(size, samples.clone());
+    let nulls = PixelFlags::from_fn(size, |idx| {
+        QualityFlags::from_byte(QualityFlags::NO_DATA.byte() * u8::from(idx % 5 == 0))
+    });
+    for nulls in [None, nulls.as_ref()] {
+        let mut measured: Vec<f32> = samples
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| nulls.is_none() || idx % 5 != 0)
+            .map(|(_, &sample)| sample)
+            .collect();
+        let expected = statistics::median_mut(&mut measured);
+        let slot = SlotSamples {
+            plane: &plane,
+            color: None,
+            nulls,
+        };
+        for bands in [1, 3, 7] {
+            assert_eq!(slot.median_in_bands(bands), expected, "{bands} bands");
+        }
+        assert_eq!(slot.median(), expected);
+    }
+}
+
+/// A frame of 3 × 3 pixels holds little but the histograms of its medians, 262 144 B each with a
+/// row of 12 B, 262 156 B: its one band's, and as a mosaic one for each of its three colors, 786
+/// 468 B.
+#[test]
+fn a_small_frame_s_measure_holds_the_histograms_of_its_medians() {
+    let small = PlanarDesc::new((3, 3), ChannelLayout::Mono);
+    let rggb = Mosaic::Bayer(BayerPattern::Rggb);
+    for threads in [1, 8] {
+        assert_eq!(FrameStats::heap_bytes(small, None, threads), 262_156);
+        assert_eq!(FrameStats::heap_bytes(small, Some(rggb), threads), 786_468);
     }
 }
 

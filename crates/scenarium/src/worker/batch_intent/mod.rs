@@ -6,6 +6,7 @@ use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::program_event::ProgramEvent;
 use crate::exec::seeds::RunSeeds;
 use crate::identity::program_id::ProgramId;
+use crate::worker::activity::RunKind;
 use crate::worker::protocol::WorkerMessage;
 
 #[derive(Debug)]
@@ -15,7 +16,8 @@ pub(crate) enum LoopCommand {
 }
 
 /// One wake's messages reduced to what the worker will do, one slot per kind, so a burst of
-/// edits installs once.
+/// edits installs once. What would not merge comes in batches of its own, as
+/// [`Mailbox`](crate::worker::mailbox::Mailbox) says.
 ///
 /// **The graph op, a clear and an install, is the batch's frame of reference.** Reducing to slots
 /// loses arrival order, so the apply order is a standing rule, stated by
@@ -56,24 +58,22 @@ impl BatchIntent {
         match msg {
             // A graph op supersedes the node seeds named before it, which asked about the program
             // it replaces, so one its program lacks is void. A seed named after the last graph op
-            // still fails the run when absent. The events fired before it go whole: each names
-            // the program the loop it came from was armed over.
+            // still fails the run when absent. The events fired before it wait for the install
+            // ([`Self::push_event`]).
             WorkerMessage::Update { compiled } => {
                 self.seeds
                     .program_ids
                     .retain(|&program_id| compiled.contains(program_id));
                 self.refresh
                     .retain(|&program_id| compiled.contains(program_id));
-                self.seeds.events.clear();
                 self.install = Some(compiled);
             }
             WorkerMessage::Clear => {
-                self.void_runs();
-                self.install = None;
-                self.cleared = true;
                 // A loop belongs to the program it was armed over, and an `Update` merged after
                 // this one would read as an edit of that program.
-                self.loop_request = Some(LoopCommand::Stop);
+                self.wind_down();
+                self.install = None;
+                self.cleared = true;
             }
             WorkerMessage::EvictCache { program_ids } => {
                 unique::extend(&mut self.evict_cache, program_ids);
@@ -107,11 +107,13 @@ impl BatchIntent {
 
     /// Merge an event the running loop fired, once however often it fires.
     ///
-    /// **A fired event lives no longer than the loop that fired it**, which armed it over the
-    /// program then installed: a graph op merged after it voids it ([`push`](Self::push)), a
-    /// batch that stops or rebuilds the loop voids its own ([`void_events`](Self::void_events)),
-    /// and once that loop's tasks are joined, so none fires again, the worker voids what they
-    /// left in the mailbox. So every event the planner reads names the installed program.
+    /// **A fired event lives as long as its emitter, not as the loop's tasks**, since nothing
+    /// repeats it: a stop, a clear and a cancel void it, and an install keeps it while the loop over
+    /// the new program would fire it too
+    /// ([`keeps_event`](crate::exec::compile::compiled_graph::CompiledGraph::keeps_event)). Both
+    /// reach the batch taken and the mailbox once the loop's tasks are joined, so none fires again,
+    /// and every event the planner reads names the installed program. Refused: event tasks that
+    /// outlive a rebuild, as the source runs again and may replace the state they wait on.
     pub(crate) fn push_event(&mut self, event: ProgramEvent) {
         unique::extend(&mut self.seeds.events, [event]);
     }
@@ -119,6 +121,23 @@ impl BatchIntent {
     /// Forget the fired events, as the loop that fired them stops.
     pub(crate) fn void_events(&mut self) {
         self.seeds.events.clear();
+    }
+
+    /// Keep of the fired events those `keep` answers for.
+    pub(crate) fn retain_events(&mut self, mut keep: impl FnMut(ProgramEvent) -> bool) {
+        self.seeds.events.retain(|&event| keep(event));
+    }
+
+    /// Forget what it would run and stop its loop, as before a clear or a shutdown. What a person
+    /// asked of the program and its cache stays.
+    pub(crate) fn wind_down(&mut self) {
+        self.void_runs();
+        self.loop_request = Some(LoopCommand::Stop);
+    }
+
+    /// Whether it holds an eviction or a flush, which is about its own program and store.
+    pub(crate) const fn owes_cache_work(&self) -> bool {
+        self.flush_all_caches || !self.evict_cache.is_empty() || !self.flush_cache.is_empty()
     }
 
     /// Forget every run the batch asks for, as a cancel does. Everything else stays: a graph op,
@@ -139,6 +158,15 @@ impl BatchIntent {
         !self.refresh.is_empty()
             && self.seeds.is_empty()
             && !matches!(self.loop_request, Some(LoopCommand::Start))
+    }
+
+    /// Who asked for its run, read before the refresh joins the seeds.
+    pub(crate) const fn run_kind(&self) -> RunKind {
+        if self.seeds.sinks || !self.seeds.program_ids.is_empty() {
+            RunKind::Asked
+        } else {
+            RunKind::Unasked
+        }
     }
 
     /// Whether the batch asks the worker for nothing.

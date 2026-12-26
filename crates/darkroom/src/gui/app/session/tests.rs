@@ -2,8 +2,10 @@ use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
 use palantir::App as _;
 use palantir::Harness;
-use palantir::{DockOperation, Key, Locator, Modifiers};
-use scenarium::{Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId};
+use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton};
+use scenarium::{
+    Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
+};
 use std::iter;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +29,7 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
@@ -320,6 +323,57 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
     );
 }
 
+/// A refresh or an event that starts under a press on the run chip leaves it Run, and a run asked
+/// for makes it Cancel Run.
+#[test]
+fn the_run_chip_cancels_only_a_run_asked_for() {
+    let mut test = SessionHarness::new(DocumentFixture::probes(1));
+    test.prime(2);
+    let chip = pane_header::run_chip_wid(GraphId::Main);
+    let at = test.ui.rect(chip).unwrap().center();
+    for (kind, expected) in [
+        (RunKind::Unasked, RunCommand::Once),
+        (RunKind::Asked, RunCommand::Cancel),
+    ] {
+        test.run_state.set_activity(WorkerActivity::default());
+        test.ui.press(at, PointerButton::Left);
+        test.frame();
+        test.run_state.set_activity(WorkerActivity {
+            run: Some(kind),
+            event_loop: false,
+        });
+        test.ui.release(PointerButton::Left);
+        let commands = test.frame();
+        assert!(
+            matches!(commands[..], [AppCommand::Run(command)] if command == expected),
+            "{kind:?}: {commands:?}"
+        );
+    }
+}
+
+/// The event loop's chip starts it, and once the worker says it is on, stops it.
+#[test]
+fn the_event_loop_chip_starts_and_stops_it() {
+    let mut test = SessionHarness::new(DocumentFixture::probes(1));
+    let chip = pane_header::events_chip_wid(GraphId::Main);
+    for (event_loop, expected) in [
+        (false, RunCommand::StartEvents),
+        (true, RunCommand::StopEvents),
+    ] {
+        test.run_state.set_activity(WorkerActivity {
+            run: None,
+            event_loop,
+        });
+        test.prime(2);
+        test.ui.click(chip);
+        let commands = test.frame();
+        assert!(
+            matches!(commands[..], [AppCommand::Run(command)] if command == expected),
+            "on: {event_loop}: {commands:?}"
+        );
+    }
+}
+
 /// A right-click on the run chip opens its menu, whose Run on Change switches the start's On
 /// Change to Manual.
 #[test]
@@ -378,6 +432,63 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
         test.session.main_window.image_viewers.is_empty(),
         "closing the tab drops its navigation state"
     );
+}
+
+/// A wire's ends sit on their ports the frame after an edit that resizes its node: the double click
+/// that clears a wired input owes the frame that measures the card, which owes none more; an edit
+/// made outside a pass is measured by the frame that draws it.
+#[test]
+fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
+    use scenarium::{DataType, FuncId, InputDecl, OutputDecl, internals};
+
+    use crate::gui::pane::graph_ui::canvas;
+    use crate::gui::port_ref::PortRef;
+
+    let port = PortId::new(1);
+    let func = internals::stub_func(FuncId::unique(), "node")
+        .pure()
+        .input(1, InputDecl::optional("in", DataType::Float))
+        .output(1, OutputDecl::new("out", DataType::Float))
+        .build();
+    let mut settled = Vec::new();
+    for clicked in [true, false] {
+        let mut fixture = DocumentFixture::default();
+        let [from, node, to] = [0; 3].map(|_| fixture.add(&func));
+        fixture.wire(OutputPort::new(from, port), InputPort::new(node, port));
+        fixture.wire(OutputPort::new(node, port), InputPort::new(to, port));
+        let input = InputPort::new(node, port);
+        let output = PortRef::output(node, port);
+        let mut h = SessionHarness::new(fixture);
+        // Where the output's anchor is, less where its circle shows, at zoom 1.
+        let off = |h: &SessionHarness| {
+            let view = &h.session.open.document().main_view;
+            assert_eq!(view.viewport.zoom, 1.0);
+            let center = h.session.geometry().ports.center(view, output).unwrap();
+            let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap().min;
+            let circle = h.ui.rect(wid::port_circle(GraphId::Main, output)).unwrap();
+            (circle.center() - canvas - view.viewport.pan - center).length()
+        };
+        h.prime(3);
+        assert!(!h.repaint_requested);
+        assert!(off(&h) < 1e-3);
+
+        if clicked {
+            h.ui.double_click(wid::port_circle(GraphId::Main, PortRef::from(input)));
+            h.frame();
+            assert!(h.repaint_requested, "the card is not measured yet");
+        } else {
+            h.apply(GraphIntent::set_input(input, None));
+        }
+        h.frame();
+        let wiring = h.session.open.document().graphs.main().wiring();
+        assert_eq!(wiring.binding(input), None);
+        assert!(off(&h) < 1e-3, "clicked {clicked}: {}", off(&h));
+        assert!(!h.requests.owes_relayout());
+        h.frame();
+        assert!(!h.repaint_requested, "clicked {clicked}");
+        settled.push(h.ui.rect(wid::port_circle(GraphId::Main, output)));
+    }
+    assert_eq!(settled[0], settled[1]);
 }
 
 /// Every route an edit takes owes what it strands, and spending clears it: a rename strands the
@@ -562,6 +673,56 @@ fn an_esc_acts_in_one_pane() {
     assert_eq!(esc(true), [1, 1]);
 }
 
+/// One gesture holds the pointer across the panes in view: with a node held in the left one, the
+/// right button cuts nothing in the other and opens no port menu there, and one undo puts the node
+/// back.
+#[test]
+fn a_held_gesture_holds_the_pointer_in_every_pane() {
+    use palantir::PointerButton;
+
+    use crate::gui::port_ref::PortRef;
+
+    let TwoPanes {
+        mut test,
+        left,
+        right,
+        shared,
+    } = two_panes();
+    let place = |test: &SessionHarness| {
+        test.session.open.document().view(left).node_placements[&shared].pos
+    };
+    let start = place(&test);
+    let footer = test.ui.rect(wid::footer(left, shared)).unwrap().center();
+    let port = wid::port_circle(right, PortRef::input(shared, PortId::new(1)));
+    let port = test.ui.rect(port).unwrap().center();
+    let pane = test.ui.rect(canvas::outer_wid(right)).unwrap();
+    let bare = pane.max() - Vec2::splat(100.0);
+
+    test.ui.press(footer, PointerButton::Left);
+    test.frame();
+    test.ui.drag_to(footer + Vec2::new(40.0, 0.0));
+    test.frame();
+    assert_ne!(place(&test), start, "premise: the node is held");
+    test.ui.press(bare, PointerButton::Right);
+    test.frame();
+    test.ui.drag_to(bare + Vec2::new(40.0, 0.0));
+    test.frame();
+    let breaker = &test.session.main_window.graph_panes[&right]
+        .gestures
+        .breaker_ui;
+    assert!(!breaker.in_flight());
+    test.ui.release(PointerButton::Right);
+    test.frame();
+    test.ui.right_click(port);
+    test.prime(2);
+    assert!(test.ui.widgets(Some("Clear binding")).is_empty());
+    test.ui.release(PointerButton::Left);
+    test.prime(2);
+    assert_ne!(place(&test), start);
+    assert!(test.undo());
+    assert_eq!(place(&test), start);
+}
+
 /// A wire from a node's output dropped on the `Outputs` node of its compound's pane gives the
 /// interface an output of that port's name and type, wired from it, as one history entry.
 #[test]
@@ -631,8 +792,9 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
 }
 
 /// A wire from a node's input dropped on the `Inputs` node gives the interface that input's
-/// declaration, the constant it held its default, and each instance placed before holds it, so it
-/// runs as it did. A held path is no default, and one undo takes it all back.
+/// declaration, the constant it held its default as the input's kind of scalar, and each instance
+/// placed before holds it, so it runs as it did. A held path is no default, and one undo takes it
+/// all back.
 #[test]
 fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
     use palantir::PointerButton;
@@ -653,6 +815,7 @@ fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
     for (input, held, exposed) in [
         (&gain, None, gain.clone()),
         (&gain, Some(2.0.into()), gain.clone().default(2.0)),
+        (&gain, Some(3.into()), gain.clone().default(3.0)),
         (&folder, Some(path), folder.clone()),
     ] {
         let func = internals::stub_func(FuncId::unique(), "amplify")
@@ -872,7 +1035,7 @@ fn copy_and_paste_go_through_the_clipboard() {
         "the clipboard holds a clip"
     );
     test.ui.key(Command::Paste.chord_keys());
-    test.frame();
+    test.frame_answered();
     test.drain();
     let document = test.session.open.document();
     let instances = document
@@ -945,6 +1108,27 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     assert!(!editing(&test));
     assert_eq!(name(&test), "Denoise", "Escape keeps the name");
+
+    // Locked, the open editor closes and neither route opens one.
+    let lock = |test: &mut SessionHarness, locked| {
+        let document = test.session.open.document_mut();
+        document.sides.get_mut(&id).unwrap().locked = locked;
+        test.prime(2);
+    };
+    test.ui.double_click("Denoise");
+    test.prime(2);
+    assert!(editing(&test));
+    lock(&mut test, true);
+    assert!(!editing(&test));
+    test.ui.double_click("Denoise");
+    test.prime(2);
+    assert!(!editing(&test), "a locked compound's double click");
+    test.ui.right_click("Denoise");
+    test.prime(2);
+    test.ui.click("Rename");
+    test.prime(2);
+    assert!(!editing(&test), "a locked compound's menu item");
+    assert_eq!(name(&test), "Denoise");
 }
 
 /// Remove Unused takes a compound out, undo puts it back and redo takes it out again: no tab shows

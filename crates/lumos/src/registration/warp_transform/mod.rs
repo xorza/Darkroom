@@ -1,8 +1,8 @@
 //! [`WarpTransform`]: a transform and its distortion, as a warp applies them, and the inverse it
 //! hands out.
 
-pub(crate) mod footprint;
 pub(crate) mod inverse_warp;
+pub(crate) mod warp_footprint;
 
 use glam::{DMat2, DVec2, IVec2};
 

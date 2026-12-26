@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::path_use::PathUse;
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 use crate::core::io::document::resources::hashed_copy::CopyError;
 use crate::core::io::document::resources::resource_name::ResourceName;

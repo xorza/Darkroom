@@ -195,6 +195,31 @@ fn each_entry_point_runs_its_rayon_counterpart_and_a_pool_counts_its_own_workers
     assert_eq!(par::threads(), rayon::current_num_threads());
 }
 
+/// Every element crosses whatever the piece it falls in: none, one, a whole piece of 256 KiB, and
+/// one element past it, in elements of one byte and of twelve, which do not divide the piece.
+#[test]
+fn a_slice_is_copied_whole_across_its_pieces() {
+    const PIECE: usize = 256 * 1024;
+    for len in [0, 1, PIECE, PIECE + 1] {
+        let source: Vec<u8> = (0..len).map(|idx| (idx % 251) as u8).collect();
+        let mut target = vec![255; len];
+        par::copy_from_slice(&mut target, &source);
+        assert_eq!(target, source, "{len}");
+    }
+    let source: Vec<[u32; 3]> = (0..=PIECE as u32 / 12)
+        .map(|idx| [idx, idx + 1, idx + 2])
+        .collect();
+    let mut target = vec![[0; 3]; source.len()];
+    par::copy_from_slice(&mut target, &source);
+    assert_eq!(target, source);
+}
+
+#[test]
+#[should_panic(expected = "a copy between two lengths")]
+fn a_copy_between_two_lengths_panics() {
+    par::copy_from_slice(&mut [0; 2], &[1; 3]);
+}
+
 #[test]
 fn per_worker_makes_one_slot_for_each_worker_and_each_body_takes_its_own() {
     const WORKERS: usize = 4;

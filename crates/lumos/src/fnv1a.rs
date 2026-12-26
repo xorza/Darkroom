@@ -16,8 +16,7 @@ pub(crate) const fn hash(mut state: u64, bytes: &[u8]) -> u64 {
 }
 
 /// FNV-1a over `pins`, each followed by a `0xff`, which no UTF-8 text holds, so no two lists of
-/// text hash as one concatenation. A version derived from pinned text rather than a number bumped
-/// by hand.
+/// text hash as one concatenation.
 pub(crate) const fn fingerprint(pins: &[&[u8]]) -> u64 {
     let mut state = OFFSET;
     let mut pin = 0;

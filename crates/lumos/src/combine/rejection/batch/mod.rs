@@ -267,7 +267,7 @@ impl BatchClip {
             }
             RejectionScale::Robust => {
                 Sort {
-                    columns: residuals,
+                    cols: residuals,
                     network: &self.sort,
                 }
                 .dispatch();

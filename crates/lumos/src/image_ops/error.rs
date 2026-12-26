@@ -35,8 +35,12 @@ pub enum OpError {
     /// A color image was to take its camera's white balance, and its header states none.
     #[error("the image states no camera white balance")]
     NoCameraBalance,
+    /// Every pixel an auto stretch measured holds `value`, a color image's the mean of its channels'
+    /// own, so there is no background to tell from the rest.
+    #[error("the measured pixels all hold one value, {value}, and show no background to stretch")]
+    Flat { value: f32 },
     /// An auto stretch cannot map the measured background onto its target: the median sits at or
-    /// below zero, or the curve's range does not reach the target from it.
+    /// below zero or at white, or the curve's range does not reach the target from it.
     #[error("{method} cannot map a background median of {median} to the target {target}")]
     UnreachableBg {
         method: AutoStretch,

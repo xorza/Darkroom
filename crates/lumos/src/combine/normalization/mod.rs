@@ -17,6 +17,7 @@ mod bg_fit;
 pub(crate) mod common_domain;
 pub(crate) mod fit_scratch;
 pub(crate) mod fit_side;
+pub(crate) mod measured_gain;
 pub(crate) mod norm_fit;
 pub(crate) mod pair_fit;
 pub(crate) mod planned_pair;

@@ -101,9 +101,8 @@ impl Frame<MosaicPlane> {
     /// Replace every null with the median of its same-color neighbours.
     ///
     /// The demosaic reads a neighbourhood, so whatever sits under a null reaches output pixels the
-    /// mask does not cover. The resampler normalizes by the weight of the taps that hold data
-    /// (`resample::flagged_sources`), but an adaptive kernel like RCD or Markesteijn has no such
-    /// weights. A same-color neighbour median spreads a plausible value where the decoder's
+    /// mask does not cover, and an adaptive kernel like RCD or Markesteijn has no weights to leave
+    /// it out by. A same-color neighbour median spreads a plausible value where the decoder's
     /// frame-median fill would spread one with no local meaning.
     ///
     /// The same repair a `DefectMap` applies to hot and cold pixels, through the same neighbour

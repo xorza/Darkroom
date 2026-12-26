@@ -1,7 +1,7 @@
 use common::{IntrospectEnum, USize2};
 use simd::{IsaTier, U8_LANES};
 
-use crate::color::color_format::{ColorFormat, SampleType};
+use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::blend::cpu;
@@ -67,12 +67,9 @@ fn blend_mode_formulas() {
         .unwrap()
     };
     for (mode, clamp, alpha, src, dst, want) in rows {
-        let formula = hold(mode.blend(src, dst, alpha), clamp.low(), clamp.high(1.0));
-        let output = blend(
-            Blend::new(mode, alpha).clamp(clamp),
-            &pixel(src),
-            &pixel(dst),
-        );
+        let params = Blend::new(mode, alpha).clamp(clamp);
+        let formula = params.color(src, dst);
+        let output = blend(params, &pixel(src), &pixel(dst));
         let image = f32::from_ne_bytes(output.bytes().try_into().unwrap());
         for got in [formula, image] {
             assert!(
@@ -90,11 +87,10 @@ fn blending_a_value_over_itself_keeps_it() {
     let bytes: Vec<u8> = (0..=u8::MAX).collect();
     let words: Vec<u16> = (0..=u16::MAX).collect();
     for (format, width, data) in [
-        (ColorFormat::RGBA_U8, 64, bytes.clone()),
         (ColorFormat::MONO_U8, 256, bytes),
         (
-            ColorFormat::RGBA_U16,
-            16384,
+            ColorFormat::MONO_U16,
+            65536,
             bytemuck::cast_slice(&words).to_vec(),
         ),
     ] {
@@ -112,13 +108,17 @@ fn blending_a_value_over_itself_keeps_it() {
     }
 }
 
-/// In every format, `Normal` at alpha 0 is the destination and at alpha 1 the source, exactly:
-/// `blended · 0 + dst · 1` is `dst`, and the integer formats round-trip their `/ max` and `· max`
-/// without loss.
+/// In every format, `Normal` at alpha 0 is the destination and at alpha 1 an opaque source,
+/// exactly: `blended · 0 + dst · 1` is `dst`, and the integer formats round-trip their `/ max` and
+/// `· max` without loss.
 #[test]
 fn alpha_zero_returns_dst_and_alpha_one_returns_src() {
     for format in ColorFormat::ALL {
-        let src = create_test_image(format, USize2::new(8, 4), 0);
+        let without_alpha = ColorFormat::new(ChannelCount::Rgb, format.sample_type);
+        let mut src = create_test_image(format, USize2::new(8, 4), 0);
+        if format.has_alpha() {
+            src = src.convert_to(without_alpha).convert_to(format);
+        }
         let dst = create_test_image(format, USize2::new(8, 4), 100);
         for (alpha, expected) in [(0.0, &dst), (1.0, &src)] {
             let output = blend(Blend::new(BlendMode::Normal, alpha), &src, &dst);
@@ -126,6 +126,117 @@ fn alpha_zero_returns_dst_and_alpha_one_returns_src() {
                 pixels_equal(expected, &output),
                 "alpha {alpha}, {format}: off by {}",
                 max_pixel_diff(expected, &output)
+            );
+        }
+    }
+}
+
+/// A source laid over a destination by hand, in the formats the values fit:
+///
+/// - A clear source leaves the destination, whatever its hidden color, and a clear destination
+///   takes the source as it is, whatever the mode.
+/// - Two clear pixels stay clear.
+/// - Multiply of white at ½ over black at ½ covers ½ + ½ · ½ = ¾. The backdrop is half there, so
+///   the blended color is ½ · 1 + ½ · (1 · 0) = ½, and it takes ½ / ¾ = ⅔ of the result: ⅓.
+/// - The blend's alpha scales the source's: Normal white at ½ and an alpha of ½ is ¼ over opaque
+///   black.
+/// - An alpha is not held: 2 over a clear pixel stays 2, and the color past white is held at 1.
+///
+/// The largest error is a division and two products from values f32 holds exactly, inside 1e-6.
+#[test]
+fn a_source_lies_over_by_its_alpha() {
+    let pixel = |values: [f32; 4]| {
+        InterleavedImage::new_with_data(
+            InterleavedDesc::new(USize2::new(1, 1), ColorFormat::RGBA_F32),
+            bytemuck::cast_slice(&values).to_vec(),
+        )
+        .unwrap()
+    };
+    let third = 1.0 / 3.0;
+    for (mode, alpha, src, dst, want) in [
+        (BlendMode::Normal, 1.0, [0.0; 4], [1.0; 4], [1.0; 4]),
+        (
+            BlendMode::Subtract,
+            1.0,
+            [0.7, 0.8, 0.9, 0.0],
+            [0.1, 0.2, 0.3, 0.6],
+            [0.1, 0.2, 0.3, 0.6],
+        ),
+        (
+            BlendMode::Multiply,
+            1.0,
+            [0.25, 0.5, 0.75, 0.5],
+            [0.0; 4],
+            [0.25, 0.5, 0.75, 0.5],
+        ),
+        (
+            BlendMode::Add,
+            1.0,
+            [0.5, 0.5, 0.5, 0.0],
+            [0.25, 0.25, 0.25, 0.0],
+            [0.25, 0.25, 0.25, 0.0],
+        ),
+        (
+            BlendMode::Multiply,
+            1.0,
+            [1.0, 1.0, 1.0, 0.5],
+            [0.0, 0.0, 0.0, 0.5],
+            [third, third, third, 0.75],
+        ),
+        (
+            BlendMode::Normal,
+            0.5,
+            [1.0, 1.0, 1.0, 0.5],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.25, 0.25, 0.25, 1.0],
+        ),
+        (
+            BlendMode::Normal,
+            1.0,
+            [2.0, 0.5, 0.0, 2.0],
+            [0.0; 4],
+            [1.0, 0.5, 0.0, 2.0],
+        ),
+    ] {
+        let params = Blend::new(mode, alpha).clamp(Clamp::BlackAndWhite);
+        let output = blend(params, &pixel(src), &pixel(dst));
+        let output: &[f32] = bytemuck::cast_slice(output.bytes());
+        for (got, want) in output.iter().zip(want) {
+            assert!(
+                (got - want).abs() < 1e-6,
+                "{mode:?} {src:?} over {dst:?}: {output:?}"
+            );
+        }
+    }
+
+    let clear = InterleavedImage::new_zeroed(InterleavedDesc::new(
+        USize2::new(3, 1),
+        ColorFormat::RGBA_U8,
+    ));
+    let mut white = clear.clone();
+    white.bytes_mut().fill(255);
+    let output = blend(Blend::default(), &clear, &white);
+    assert_eq!(output.bytes(), white.bytes());
+}
+
+/// Two opaque layers blend to the bits of the same layers without an alpha, and stay opaque.
+#[test]
+fn opaque_layers_blend_as_ones_without_alpha() {
+    for sample_type in [SampleType::U8, SampleType::U16, SampleType::F32] {
+        let rgb = ColorFormat::new(ChannelCount::Rgb, sample_type);
+        let rgba = ColorFormat::new(ChannelCount::Rgba, sample_type);
+        let [src, dst] = [0, 100].map(|seed| create_test_image(rgb, USize2::new(37, 5), seed));
+        for (&mode, alpha) in BlendMode::ALL
+            .iter()
+            .flat_map(|mode| [0.0, 0.35, 1.0].map(|alpha| (mode, alpha)))
+        {
+            let params = Blend::new(mode, alpha).clamp(Clamp::None);
+            let expected = blend(params, &src, &dst).convert_to(rgba);
+            let output = blend(params, &src.convert_to(rgba), &dst.convert_to(rgba));
+            assert_eq!(
+                output.bytes(),
+                expected.bytes(),
+                "{rgba} {mode:?} alpha {alpha}"
             );
         }
     }
@@ -227,7 +338,9 @@ fn the_hold_keeps_nan_and_negative_zero() {
             "{clamp:?}"
         );
     }
-    let zero = BlendMode::Subtract.blend(0.0, -0.0, 1.0);
+    let zero = Blend::new(BlendMode::Subtract, 1.0)
+        .clamp(Clamp::None)
+        .color(0.0, -0.0);
     assert_eq!(zero.to_bits(), (-0.0f32).to_bits());
     let black = Clamp::Black;
     assert_eq!(

@@ -7,7 +7,7 @@ use std::fmt::Debug;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use crate::data::codec::error::CodecError;
+use crate::data::codec::error::ValueCodecError;
 use crate::data::data_type::custom_type::CustomTypeId;
 use crate::data::dynamic_value::CustomValue;
 
@@ -21,14 +21,18 @@ pub trait CustomValueCodec: Send + Sync + Debug {
     /// bytes must not be decoded by the current implementation.
     fn version(&self) -> u32;
 
-    fn encode(&self, value: &dyn CustomValue, writer: &mut dyn Write) -> Result<(), CodecError>;
+    fn encode(
+        &self,
+        value: &dyn CustomValue,
+        writer: &mut dyn Write,
+    ) -> Result<(), ValueCodecError>;
 
     /// Read the value back from exactly `byte_len` bytes of `reader`.
     fn decode(
         &self,
         reader: &mut dyn Read,
         byte_len: u64,
-    ) -> Result<Arc<dyn CustomValue>, CodecError>;
+    ) -> Result<Arc<dyn CustomValue>, ValueCodecError>;
 }
 
 /// The disk codecs by type: kept by the [`Library`](crate::library::Library) as types register,

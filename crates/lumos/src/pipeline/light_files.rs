@@ -8,7 +8,7 @@ use crate::calibration::cosmic_ray;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::frame::frame_stats::FrameStats;
 use crate::frame_store::run_storage::RunStorage;
-use crate::frame_store::storage_tier::StorageTier;
+use crate::frame_store::set_tier::FrameHome;
 use crate::ingest::file_set::{FileSet, FilesPeek};
 use crate::ingest::ingest_run::IngestRun;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
@@ -154,14 +154,14 @@ impl<'a> LightFiles<'a> {
 
     /// Load light `idx` and make it ready: a mosaic calibrated by the masters, cleaned of cosmic
     /// rays when asked, and demosaiced, which the decode cache keeps no planes of; a linear image
-    /// as it decodes, with its planes where the cache keeps them. A mosaic waits in the tier of
-    /// `drizzled` too, where the run drizzles it.
+    /// as it decodes, with its planes where the cache keeps them. A mosaic waits at `drizzled`
+    /// too, where the run drizzles it.
     pub(super) fn prepare(
         &self,
         idx: usize,
         ctx: &LoadCtx,
         cosmic_ray: &mut CosmicRayDetector,
-        drizzled: Option<&StorageTier>,
+        drizzled: Option<FrameHome<'_>>,
     ) -> Result<PreparedLight, AlignStackError> {
         match self {
             Self::Calibrate { files, mosaic } => mosaic.prepare(

@@ -17,7 +17,7 @@ pub use builtin::math_library::math_library;
 pub use builtin::system_library::system_library;
 pub use builtin::worker_events_library::{FRAME_EVENT_FUNC_ID, worker_events_library};
 pub use data::codec::CustomValueCodec;
-pub use data::codec::error::CodecError;
+pub use data::codec::error::ValueCodecError;
 pub use data::const_value::ConstValue;
 pub use data::data_type::custom_type::{CustomType, CustomTypeId};
 pub use data::data_type::enum_type::{EnumId, EnumType, EnumVariant};
@@ -34,6 +34,7 @@ pub use decl::func::func_builder::FuncBuilder;
 pub use decl::func::func_lambda::{
     AsyncLambda, AsyncLambdaFn, FuncLambda, Invocation, OutputDemand,
 };
+pub use decl::func::refused_value::RefusedValue;
 pub use decl::func::{Func, FuncBehavior};
 pub use decl::port_map::{NodeRemap, PortMap, PortMapError};
 pub use decl::ports::error::{BindingRejection, PortList, PortsError};
@@ -43,7 +44,6 @@ pub use decl::value_domain::ValueDomain;
 pub use decl::value_domain::float_span::FloatSpan;
 pub use decl::value_domain::int_span::IntSpan;
 pub use decl::value_domain::span_error::SpanError;
-pub use decl::value_domain::value_variant::ValueVariant;
 pub use exec::cache::disk_store::DiskStore;
 pub use exec::cache::disk_store::error::{
     CodecFormatError, FrameError, PruneError, RemovalError, StoreError,
@@ -103,7 +103,7 @@ pub use runtime::log_entry::{LogEntry, LogLevel};
 pub use runtime::node_step::{NodeStep, StepReporter};
 pub use runtime::shared_any_state::SharedAnyState;
 pub use worker::Worker;
-pub use worker::activity::WorkerActivity;
+pub use worker::activity::{RunKind, WorkerActivity};
 pub use worker::error::{ExitError, WorkerError, WorkerExited};
 pub use worker::protocol::{WorkerMessage, WorkerReport};
 pub use worker::run_summary::RunSummary;

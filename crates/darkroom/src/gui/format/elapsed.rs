@@ -13,8 +13,8 @@ use crate::gui::format;
 pub(crate) struct Elapsed(f64);
 
 impl Elapsed {
-    /// Compact run-time label from `secs`: `s` / `ms` / `µs` / `ns` at the scale that keeps 2–3
-    /// significant digits, and `<1ns` for a time above 0 that would print as `0ns`, so a run that
+    /// Compact run-time label from `secs`: `s` and `ms` with decimals, `µs` and `ns` whole, and
+    /// `<1ns` for a time above 0 that would print as `0ns`, so a run that
     /// took time never reads as none.
     ///
     /// Stays within 7 characters up to `999999s` (decimals drop past `999.99s`), which is what

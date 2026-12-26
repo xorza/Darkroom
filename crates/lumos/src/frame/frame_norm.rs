@@ -194,7 +194,8 @@ pub(crate) enum GainSource {
     Stars,
     /// Its pixels, for a frame with too few matched stars or no registration.
     Pixels,
-    /// Nothing measured it in some slot: 1.
+    /// Nothing measured it in any slot: the gain the two frames' domains state, 1 where one states
+    /// none.
     Assumed,
 }
 

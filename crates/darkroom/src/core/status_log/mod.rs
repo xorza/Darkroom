@@ -31,8 +31,10 @@ pub(crate) enum StatusFamily {
     Follow,
     /// Publishing a compound of the document to the library folder.
     Publish,
-    /// Packing resources and exporting a compound, off the frame.
+    /// A file job: a pack, an export, or an archive that unpacks.
     Job,
+    /// Writing this session's recovery copy and reading those of crashed ones.
+    Recovery,
 }
 
 impl StatusFamily {
@@ -45,7 +47,9 @@ impl StatusFamily {
             | Self::Edit
             | Self::Follow
             | Self::Publish => true,
-            Self::Preferences | Self::View | Self::LibraryScan | Self::Job => false,
+            Self::Preferences | Self::View | Self::LibraryScan | Self::Job | Self::Recovery => {
+                false
+            }
         }
     }
 }

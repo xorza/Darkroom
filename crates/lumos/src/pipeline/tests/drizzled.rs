@@ -1,6 +1,5 @@
 //! A registered run that drizzles its lights after their stack.
 
-use crate::drizzle::drizzle_config::DrizzleConfig;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::drizzle_sampling::{DrizzleSampling, DrizzleScale, DropShape, Pixfrac};
 use crate::drizzle::registered_pass::RegisteredPass;
@@ -9,10 +8,9 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::internals::images::mono_image;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::stack_product::StackProduct;
 use crate::stack_product::quality_planes::QualityPlanes;
-use common::Rng;
 
 use super::*;
 
@@ -97,7 +95,7 @@ impl MosaicLights {
         let scatter = Scatter {
             count,
             flux: (0.5, 4.0),
-            placement: Placement::Uniform { margin: 14.0 },
+            placement: StarPlacement::Uniform { margin: 14.0 },
             seed: 5,
         };
         Self {

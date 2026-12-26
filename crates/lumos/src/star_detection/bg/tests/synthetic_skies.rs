@@ -79,7 +79,7 @@ fn rendered_skies_are_recovered() {
                 center: Vec2::splat(0.5),
                 radius: 0.3,
                 amplitude: 0.3,
-                softness: 2.0,
+                falloff: 2.0,
                 aspect_ratio: 1.2,
                 angle: 0.3,
             }),

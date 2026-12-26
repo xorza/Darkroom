@@ -8,7 +8,7 @@ use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusMessage;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::pane::graph_ui::wid;
-use scenarium::ProgramId;
+use scenarium::{PortId, ProgramId};
 
 /// The memory clause leads with the process, then what the cache holds; no footprint leaves no
 /// clause, even with a populated cache.
@@ -205,15 +205,17 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
         cancelled,
         nodes: vec![NodeStatus {
             program_id: ProgramId::from(cause),
-            status: Some(NodeExecStatus::MissingInputs { ports: vec![0] }),
+            status: Some(NodeExecStatus::MissingInputs {
+                ports: vec![PortId::new(1)],
+            }),
             ram_bytes: 0,
         }],
         ..RunSummary::default()
     };
-    h.run_state.complete(missing(true));
+    h.complete(missing(true));
     h.prime(2);
     assert!(h.ui.rect(cause_link_wid()).is_none(), "cancelled");
-    h.run_state.complete(missing(false));
+    h.complete(missing(false));
     h.prime(2);
     let document = h.session.open.document();
     assert_eq!(document.active(), GraphId::Compound(id));
@@ -237,7 +239,7 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
             commands[..],
             [AppCommand::Pane {
                 graph: GraphId::Main,
-                ask: PaneAsk::Frame(Framing::Selection)
+                ask: PaneAsk::Frame(ViewFraming::Selection)
             }]
         ),
         "{commands:?}"
@@ -271,7 +273,7 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
         .map(|node| node.node_id)
         .collect();
     let cause = ids[1];
-    h.run_state.complete(RunSummary {
+    h.complete(RunSummary {
         nodes: vec![
             NodeStatus {
                 program_id: ProgramId::from(ids[0]),
@@ -308,7 +310,7 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
             commands[..],
             [AppCommand::Pane {
                 graph: GraphId::Main,
-                ask: PaneAsk::Frame(Framing::Selection)
+                ask: PaneAsk::Frame(ViewFraming::Selection)
             }]
         ),
         "{commands:?}"
@@ -321,7 +323,7 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
 
     let before = h.session.open.document().main_view.viewport;
     h.session
-        .ask_pane(GraphId::Main, PaneAsk::Frame(Framing::Selection));
+        .ask_pane(GraphId::Main, PaneAsk::Frame(ViewFraming::Selection));
     h.frame();
     h.drain();
     assert_ne!(
@@ -352,7 +354,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
     let instance = fixture.add_instance(id);
     let mut h = SessionHarness::new(fixture);
     let path = InstancePath::new(&[instance]);
-    h.run_state.complete(RunSummary {
+    h.complete(RunSummary {
         nodes: vec![NodeStatus {
             program_id: ProgramId::of(path, inside),
             status: Some(NodeExecStatus::Errored {
@@ -375,7 +377,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
             commands[..],
             [AppCommand::Pane {
                 graph: framed,
-                ask: PaneAsk::Frame(Framing::Selection)
+                ask: PaneAsk::Frame(ViewFraming::Selection)
             }] if framed == graph
         ),
         "{commands:?}"
@@ -391,7 +393,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
 
     // The pane was not on screen, so the ask waits for its size and its nodes'.
     h.session
-        .ask_pane(graph, PaneAsk::Frame(Framing::Selection));
+        .ask_pane(graph, PaneAsk::Frame(ViewFraming::Selection));
     for _ in 0..3 {
         h.frame();
         h.drain();

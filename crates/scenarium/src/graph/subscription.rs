@@ -31,9 +31,8 @@ impl Subscription {
         }
     }
 
-    /// Whether this edge touches `node_id` from either end;
     /// [`Binding::touches`](crate::graph::binding::Binding::touches) for an event edge.
-    pub(crate) fn touches(&self, node_id: NodeId) -> bool {
-        self.event.node_id == node_id || self.trigger.node_id == node_id
+    pub(crate) fn touches(&self, touches: impl Fn(NodeId) -> bool) -> bool {
+        touches(self.event.node_id) || touches(self.trigger.node_id)
     }
 }

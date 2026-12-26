@@ -30,7 +30,7 @@ use crate::internals::synthetic::fixtures::{
     STAR_FIELD_FLUX, STAR_FIELD_FWHM, STAR_FIELD_MARGIN, STAR_FIELD_SKY, star_field,
 };
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 use crate::star_detection::star_detector::StarDetector;
 use common::USize2;
@@ -106,7 +106,7 @@ pub(super) struct Scenario {
     /// Sensor full well in electrons; lower deepens shot noise.
     pub(super) full_well_e: f32,
     pub(super) read_noise_e: f32,
-    pub(super) placement: Placement,
+    pub(super) placement: StarPlacement,
     pub(super) cosmic_rays: usize,
     pub(super) bayer: bool,
     pub(super) seed: u64,
@@ -127,7 +127,7 @@ impl Default for Scenario {
             },
             full_well_e: camera.full_well_e,
             read_noise_e: camera.read_noise_e,
-            placement: Placement::Uniform {
+            placement: StarPlacement::Uniform {
                 margin: STAR_FIELD_MARGIN,
             },
             cosmic_rays: 0,

@@ -6,10 +6,10 @@ use common::par;
 use imaginarium::PlanarImage;
 
 use crate::combine::frame_read::frame_gate::FrameGate;
+use crate::combine::measured_set::band_medians::BandMedians;
 use crate::combine::measured_set::chunk_gather::ChunkGather;
 use crate::combine::measured_set::chunk_reducer::ChunkReducer;
 use crate::combine::measured_set::combine_scratch::CombineScratch;
-use crate::combine::measured_set::median_rows::MedianRows;
 use crate::combine::measured_set::output_planes::{OutputPlanes, QualityRows};
 use crate::combine::measured_set::row_tallies::RowTallies;
 use crate::combine::measured_set::trail_masks::TrailMasks;
@@ -34,7 +34,7 @@ pub(super) struct CombinePass<'a> {
     /// scratch outlives any single loop.
     scratch: ScratchPool<CombineScratch>,
     /// For a clip that knows the image's structure.
-    medians: Option<MedianRows>,
+    medians: Option<BandMedians>,
     chunks: Vec<Range<usize>>,
     /// What each chunk counted when it was last reduced.
     tallies: Vec<RowTallies>,
@@ -88,7 +88,7 @@ impl<'a> CombinePass<'a> {
             scratch: ScratchPool::new(frame_count),
             medians: set
                 .reads_structure(combine)
-                .then(|| MedianRows::new(chunk_rows, desc.width(), par::threads())),
+                .then(|| BandMedians::new(chunk_rows, desc.width(), par::threads())),
             tallies: vec![RowTallies::default(); chunks.len()],
             chunks,
             pixels: PlanarImage::new_zeroed(desc),

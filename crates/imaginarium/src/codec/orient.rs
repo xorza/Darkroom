@@ -73,8 +73,8 @@ fn quarter_turn<const N: usize>(
         for left in (0..width).step_by(TURN_BLOCK) {
             for y in top..height.min(top + TURN_BLOCK) {
                 for x in left..width.min(left + TURN_BLOCK) {
-                    let [column, row] = place(x, y);
-                    to[row * height + column] = from[y * width + x];
+                    let [col, row] = place(x, y);
+                    to[row * height + col] = from[y * width + x];
                 }
             }
         }

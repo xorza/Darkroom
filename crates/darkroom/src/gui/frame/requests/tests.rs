@@ -67,7 +67,7 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
     );
 }
 
-/// A debt comes from a direct owe, or from an edit that strands the geometry and from no other, and
+/// A debt comes from a direct owe, or from an edit of a definition and from no other, and
 /// a spend asks one pass and clears it, however many levels owed it: 1 record for no debt and a
 /// move's facts, 2 for a debt, and 1 again past the spend. A run is owed by an open or an edit of
 /// what a run reads alone, once however many owed it, apart from the relayout.
@@ -92,7 +92,6 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
 
     out.owe_relayout();
     out.owe_after(EditFacts {
-        renamed: true,
         definition: true,
         ..EditFacts::NONE
     });
@@ -105,7 +104,6 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
 
     let program = EditFacts {
         program: true,
-        definition: true,
         ..EditFacts::NONE
     };
     out.owe_after(program);
@@ -119,4 +117,26 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
     assert!(!out.owes_relayout(), "an open owes no relayout");
     assert!(out.take_run(), "an open and an edit owe one run");
     assert!(!out.take_run(), "taken");
+}
+
+/// Ghosts made of what a paste, a place or an update brought in raise one warning that counts them;
+/// an undo and a redo, which owe alone, raise none.
+#[test]
+fn a_landed_edit_warns_of_the_ghosts_it_brought_in() {
+    let mut out = Requests::default();
+    let facts = EditFacts {
+        entered_ghosts: 2,
+        ..EditFacts::NONE
+    };
+    out.owe_after(facts);
+    assert!(out.pop_app().is_none());
+    out.land(facts | EditFacts::NONE);
+    let Some(AppCommand::Warn(line)) = out.pop_app() else {
+        panic!("a warning is raised");
+    };
+    assert_eq!(
+        line,
+        "the definitions brought in hold 2 node(s), wire(s) or value(s) kept as ghosts"
+    );
+    assert!(out.pop_app().is_none());
 }

@@ -98,6 +98,10 @@ impl<T: Pod> StoredPlane<T> {
         }
     }
 
+    pub(crate) const fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped { .. })
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             Self::Memory(buffer) => bytemuck::cast_slice(buffer.pixels()),

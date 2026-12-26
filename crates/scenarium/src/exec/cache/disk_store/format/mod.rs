@@ -447,7 +447,6 @@ fn read_desc(reader: &mut impl Read) -> FormatResult<OutputDesc> {
 
 fn write_static(writer: &mut impl Write, value: &ConstValue) -> io::Result<()> {
     match value {
-        ConstValue::Null => writer.write_all(&[0]),
         ConstValue::Float(value) => {
             writer.write_all(&[1])?;
             writer.write_all(&value.to_bits().to_le_bytes())
@@ -483,10 +482,6 @@ fn write_strings(writer: &mut impl Write, tag: u8, values: &[String]) -> io::Res
 fn read_static(reader: &mut impl Read, payload_len: u64) -> FormatResult<ConstValue> {
     let tag = read_u8(reader)?;
     match tag {
-        0 => {
-            require_payload_len(payload_len, 1)?;
-            Ok(ConstValue::Null)
-        }
         1 => {
             require_payload_len(payload_len, 9)?;
             Ok(ConstValue::Float(f64::from_bits(read_u64(reader)?)))

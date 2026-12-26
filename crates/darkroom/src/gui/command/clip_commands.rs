@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
+use glam::Vec2;
 use palantir::Ui;
 use scenarium::{GraphId, Library};
 
-use crate::core::clip::{Clip, PASTE_OFFSET};
+use crate::core::clip::Clip;
 use crate::core::document::Document;
 use crate::core::document::item_id::ItemId;
 use crate::gui::frame::app_command::AppCommand;
@@ -29,13 +30,15 @@ pub(crate) fn copy(
     clip.items()
 }
 
-/// Queue a paste of the clipboard's clip into `graph`; nothing when the clipboard holds no clip
-/// or cannot be read, and a warning naming why for a clip that does not fit the document.
+/// Queue a paste of the clipboard's clip into `graph`, centered on `at` ([`Clip::paste`]); nothing
+/// when the clipboard holds no clip or cannot be read, and a warning naming why for a clip that does
+/// not fit the document.
 pub(crate) fn paste(
     ui: &Ui,
     document: &Document,
     graph: GraphId,
     library: &Library,
+    at: Vec2,
     out: &mut Requests,
 ) {
     let Ok(Some(text)) = ui.clipboard().text() else {
@@ -44,7 +47,7 @@ pub(crate) fn paste(
     let Some(clip) = Clip::parse(&text) else {
         return;
     };
-    match clip.paste(document, graph, library, PASTE_OFFSET) {
+    match clip.paste(document, graph, library, at) {
         Ok(plan) => out.push_plan(graph, plan),
         Err(error) => out.push_app(AppCommand::Warn(ErrorChain::new(&error).to_string())),
     }

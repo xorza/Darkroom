@@ -41,16 +41,6 @@ impl<T> Buffer2<T> {
     }
 
     #[inline]
-    pub fn get(&self, x: usize, y: usize) -> &T {
-        &self[(x, y)]
-    }
-
-    #[inline]
-    pub fn get_mut(&mut self, x: usize, y: usize) -> &mut T {
-        &mut self[(x, y)]
-    }
-
-    #[inline]
     pub fn row(&self, y: usize) -> &[T] {
         &self.pixels[y * self.size.width..][..self.size.width]
     }
@@ -140,7 +130,7 @@ impl<T: Copy + Send + Sync, const N: usize> Buffer2<[T; N]> {
     pub fn interleave(planes: [&Buffer2<T>; N]) -> Self {
         let size = planes[0].size;
         for plane in planes {
-            assert_eq!(plane.size, size, "all channel planes must share dimensions");
+            assert_eq!(plane.size, size, "all channel planes must share a size");
         }
         let pixels = par::into_iter(0..size.pixel_count())
             .map(|i| planes.map(|plane| plane.pixels[i]))
@@ -322,13 +312,6 @@ impl<T> IntoIterator for Buffer2<T> {
     }
 }
 
-impl<T> From<Buffer2<T>> for Vec<T> {
-    #[inline]
-    fn from(buffer: Buffer2<T>) -> Self {
-        buffer.pixels
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::buffer2::Buffer2;
@@ -341,11 +324,11 @@ mod tests {
         assert_eq!(buf.size(), USize2::new(3, 2));
         assert_eq!((buf.width(), buf.height(), buf.len()), (3, 2, 6));
         // y · width + x: (2, 1) → 5, (0, 1) → 3.
-        assert_eq!(*buf.get(2, 1), 60);
+        assert_eq!(buf[(2, 1)], 60);
         assert_eq!(buf[(0, 1)], 40);
         assert_eq!(buf[USizeVec2::new(0, 1)], 40);
         assert_eq!(buf.row(1), &[40, 50, 60]);
-        *buf.get_mut(1, 0) = 99;
+        buf[(1, 0)] = 99;
         buf.row_mut(1)[2] = 7;
         assert_eq!(buf.pixels(), &[10, 99, 30, 40, 50, 7]);
     }
@@ -358,7 +341,7 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "grid pixel count must fit in usize")]
-    fn overflowing_dimensions_are_refused() {
+    fn an_overflowing_size_is_refused() {
         Buffer2::<u8>::new_default((usize::MAX, 2));
     }
 
@@ -383,10 +366,10 @@ mod tests {
     /// order. An empty side calls it never.
     #[test]
     fn from_fn_takes_each_position_in_row_major_order() {
-        let positions = Buffer2::from_fn((3, 2), |at| 10 * at.y + at.x);
-        assert_eq!((positions.width(), positions.height()), (3, 2));
-        assert_eq!(positions.pixels(), [0, 1, 2, 10, 11, 12]);
-        assert_eq!(*positions.get(2, 1), 12);
+        let poss = Buffer2::from_fn((3, 2), |at| 10 * at.y + at.x);
+        assert_eq!((poss.width(), poss.height()), (3, 2));
+        assert_eq!(poss.pixels(), [0, 1, 2, 10, 11, 12]);
+        assert_eq!(poss[(2, 1)], 12);
         let mut next = 0;
         let order = Buffer2::from_fn((3, 2), |_| {
             next += 1;
@@ -442,15 +425,15 @@ mod tests {
         assert_eq!([red.pixels(), green.pixels()], [&[10, 40], &[20, 50]]);
         assert_eq!(interleaved.into_planes(), planes);
 
-        let grey = Buffer2::new((3, 1), vec![[7.0f32], [8.0], [9.0]]);
-        let pointer = grey.pixels().as_ptr().cast::<f32>();
-        let [plane] = grey.into_planes();
+        let mono = Buffer2::new((3, 1), vec![[7.0f32], [8.0], [9.0]]);
+        let pointer = mono.pixels().as_ptr().cast::<f32>();
+        let [plane] = mono.into_planes();
         assert_eq!(plane, Buffer2::new((3, 1), vec![7.0, 8.0, 9.0]));
         assert_eq!(plane.pixels().as_ptr(), pointer);
     }
 
     #[test]
-    #[should_panic(expected = "all channel planes must share dimensions")]
+    #[should_panic(expected = "all channel planes must share a size")]
     fn interleave_rejects_mismatched_planes() {
         let planes = [
             Buffer2::new((2, 1), vec![1.0f32, 2.0]),

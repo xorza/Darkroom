@@ -8,6 +8,7 @@ use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::pipeline::align_stack_result::{AlignStackResult, LightOutcome};
 use crate::pipeline::align_stack_run::AlignStackRun;
+use crate::pipeline::drop_reason::DropReason;
 use crate::pipeline::error::AlignStackError;
 use crate::pipeline::frame_registrar::{Parked, ParkedLight};
 use crate::pipeline::frame_registration::FrameRegistration;
@@ -85,16 +86,19 @@ impl RegisteredSet<'_> {
         // Only the reference survived: every other light dropped. A lone reference input is fine;
         // nothing aligned out of more than one input is an error.
         if frames.len() <= 1 && total > 1 {
+            // A filter leaves out a share of the lights alone, so the ones that did not register
+            // are the reason.
             let first = lights
                 .into_iter()
-                .find_map(|light| match light.registration {
-                    FrameRegistration::Dropped(reason) => Some(Box::new(reason)),
+                .filter_map(|light| match light.registration {
+                    FrameRegistration::Dropped(reason) => Some(reason),
                     _ => None,
                 })
+                .min_by_key(|reason| !matches!(reason, DropReason::Unregistered(_)))
                 .expect("every light but the reference was dropped");
             return Err(AlignStackError::AllFramesDropped {
                 count: total - 1,
-                first,
+                first: Box::new(first),
             });
         }
 

@@ -303,3 +303,33 @@ async fn debounce_collapses_burst_into_one_fire() {
     handle.await.unwrap();
     assert_eq!(start.elapsed(), Duration::from_millis(250));
 }
+
+/// A loop stopped inside the quiet window leaves the change to the next: with no pulse of its own,
+/// that one fires a whole window after it starts, and once.
+#[tokio::test(start_paused = true)]
+async fn a_loop_stopped_in_the_quiet_window_leaves_the_change_to_the_next() {
+    let debounce = Duration::from_millis(200);
+    let dir = TempDir::new("lens-watch");
+    let lib = fs_watch_library().build();
+    let func = lib.by_name("Watch Directory").unwrap();
+    let event_state = SharedAnyState::default();
+    let ws = WatchState::new(dir.path(), WatchDepth::Folder, debounce).unwrap();
+    let signal = Arc::clone(&ws.signal);
+    event_state.lock().set(ws);
+    let lambda = &func.event_lambdas()[0];
+
+    let mut fires = lambda.fires(event_state.clone());
+    let stopped = tokio::spawn(async move { fires.next().await });
+    signal.notify_one();
+    sleep(Duration::from_millis(50)).await;
+    stopped.abort();
+    assert!(stopped.await.unwrap_err().is_cancelled());
+
+    let restarted = Instant::now();
+    let mut fires = lambda.fires(event_state);
+    fires.next().await;
+    assert_eq!(restarted.elapsed(), debounce);
+    timeout(Duration::from_secs(10), fires.next())
+        .await
+        .expect_err("one change is one fire");
+}

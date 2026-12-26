@@ -57,8 +57,6 @@ pub(super) struct UnpackedRaw {
     /// (Sony cRAW, Nikon lossy NEF) maps codes through a curve whose steps grow to several ADU in
     /// the highlights, so one ADU is not the quantization step.
     linear_curve: bool,
-    /// The decoder LibRaw chose: a lossy codec (Canon's C-RAW, Fuji's lossy RAF) quantizes past one
-    /// ADU without passing its codes through the curve.
     decoder: RawDecoder,
 }
 
@@ -93,6 +91,12 @@ impl UnpackedRaw {
         );
 
         let color = libraw.color();
+        // LibRaw moves the margin of a DNG only past its `ActiveArea`'s origin.
+        let pattern_origin = if idata.dng_version == 0 {
+            USizeVec2::ZERO
+        } else {
+            layout.margin.saturating_sub(libraw.active_origin())
+        };
         // The exact level, from the unrounded values LibRaw keeps where they round to its own;
         // `exact` false is LibRaw's integers alone, which its own processing subtracts.
         let black = |exact: bool| {
@@ -101,6 +105,7 @@ impl UnpackedRaw {
                 cblack: color.cblack,
                 maximum: color.maximum,
                 filters: visible_filters,
+                pattern_origin,
                 dng: (exact && idata.dng_version != 0).then_some(DngLevels {
                     black: color.dng_black,
                     cblack: color.dng_cblack,
@@ -122,7 +127,8 @@ impl UnpackedRaw {
             camera_temp: temperature(capture.camera_temperature),
             instrument: instrument(&idata.make, &idata.model),
             date_local: libraw.camera_clock(),
-            focal_length: (capture.focal_len > 0.0).then_some(f64::from(capture.focal_len)),
+            focal_length: (capture.focal_length_mm > 0.0)
+                .then_some(f64::from(capture.focal_length_mm)),
             camera_white_balance: raw::camera_white_balance(
                 cfa_type,
                 color.cam_mul,
@@ -190,7 +196,7 @@ impl UnpackedRaw {
                     color,
                     clipped,
                     demosaic,
-                    row_order: RowOrder::TopDown,
+                    row_order: Some(RowOrder::TopDown),
                 })
                 .build(),
         }
@@ -228,7 +234,7 @@ impl UnpackedRaw {
     /// One ADU's uniform-error σ in the normalized domain, or `None` when a compressed curve or a
     /// lossy codec makes the step vary or exceed one ADU.
     fn quantization_sigma(&self) -> Option<f32> {
-        (self.linear_curve && !self.decoder.lossy())
+        (self.linear_curve && self.decoder != RawDecoder::Lossy)
             .then(|| (f64::from(QUANTIZATION_SIGMA_PER_STEP) / self.black_level.span()) as f32)
     }
 
@@ -365,12 +371,17 @@ const LINEAR_MAX_MARGIN: f64 = 0.005;
 
 /// The raw value at which a channel of black `black` saturates, black included.
 ///
-/// Where the maker notes state the channel's linear limit, `linear_max`, the sensor clips there,
-/// [`LINEAR_MAX_MARGIN`] below it. Only a limit above black and within `maximum` counts: LibRaw
-/// rescales several makers' values itself, and one outside those bounds was read at the wrong
-/// scale and would flag every sample or none. Elsewhere `maximum` overstates many sensors' clip
-/// (LibRaw's own processing allows down to 75% of it), so the level is [`SATURATION_FRACTION`] of
-/// the way from black to it.
+/// Where LibRaw has the channel's linear limit, `linear_max`, the sensor clips there,
+/// [`LINEAR_MAX_MARGIN`] below it: the maker notes state it, or a DNG's `LinearResponseLimit`, or,
+/// for a Nikon that states none, LibRaw takes `maximum / 1.07`. That guess stays: a D700 clips at
+/// 15500 of 16383
+/// ([camconst.json](https://github.com/Beep6581/RawTherapee/blob/dev/rtengine/camconst.json)), under
+/// the fraction below. Cost: a body that clips at its maximum flags its top 7%. Refused: a table of
+/// measured levels per camera, a data set to keep for one flag. Only a limit above black and within
+/// `maximum` counts: LibRaw rescales several makers' values itself, and one outside those bounds was
+/// read at the wrong scale and would flag every sample or none. Elsewhere `maximum` overstates many
+/// sensors' clip (LibRaw's own processing allows down to 75% of it), so the level is
+/// [`SATURATION_FRACTION`] of the way from black to it.
 pub(super) fn saturation_level(black: f64, linear_max: u32, maximum: u32) -> f64 {
     let limit = f64::from(linear_max);
     if black < limit && linear_max <= maximum {

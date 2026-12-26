@@ -54,6 +54,37 @@ fn byte_vectors_are_reused_where_the_layout_allows() {
     }
 }
 
+/// Samples whose capacity is no whole number of pixels, 4 for one of 3, are copied once.
+#[test]
+fn samples_of_a_part_pixel_capacity_are_taken() {
+    let mut samples = Vec::with_capacity(4);
+    samples.extend([1_u8, 2, 3]);
+    assert_eq!(samples.capacity(), 4);
+    let desc = InterleavedDesc::new(USize2::new(1, 1), ColorFormat::RGB_U8);
+    let image = InterleavedImage::from_samples(desc, samples);
+    assert_eq!(image.bytes(), &[1, 2, 3]);
+}
+
+/// A copy over the pool holds the same bytes, in an allocation of its own: one pixel, and
+/// a mono `u8` image of one copied piece, 256 KiB, and a byte. The bytes run through every
+/// pattern, a float's NaNs among them.
+#[test]
+fn a_copy_over_the_pool_is_bit_exact() {
+    for format in ColorFormat::ALL {
+        for size in [USize2::new(1, 1), USize2::new(256 * 1024 + 1, 1)] {
+            let desc = InterleavedDesc::new(size, format);
+            let bytes: Vec<u8> = (0..desc.byte_len())
+                .map(|idx| if idx % 11 < 4 { 255 } else { (idx % 251) as u8 })
+                .collect();
+            let image = InterleavedImage::new_with_data(desc, bytes).unwrap();
+            let copy = image.par_clone();
+            assert_eq!(copy.desc(), desc);
+            assert_eq!(copy.bytes(), image.bytes(), "{desc}");
+            assert_ne!(copy.bytes().as_ptr(), image.bytes().as_ptr());
+        }
+    }
+}
+
 #[test]
 fn convert_to_the_same_format_keeps_the_allocation() {
     let image = create_test_image(ColorFormat::RGBA_U16, USize2::new(3, 2), 0);

@@ -313,6 +313,41 @@ fn a_stated_linear_limit_sets_the_saturation_level_within_its_bounds() {
             "linear_max {linear_max}"
         );
     }
+    // A Nikon that states no limit: 16383 / 1.07 = 15311, black 1008.
+    assert_eq!(
+        saturation_level(1008.0, 15_311, 16_383),
+        15_311.0 - 0.005 * 14_303.0
+    );
+}
+
+/// What the identify stage refuses, and what a header read refuses past it.
+#[test]
+fn a_decoder_is_refused_at_identify_or_by_a_header_read() {
+    assert!(matches!(
+        admitted(true, RawDecoder::Other),
+        Err(RawError::SuperCcd)
+    ));
+    assert!(matches!(
+        admitted(false, RawDecoder::PhaseOne),
+        Err(RawError::PhaseOne)
+    ));
+    assert!(matches!(
+        admitted(false, RawDecoder::FloatingPoint),
+        Err(RawError::FloatingPoint)
+    ));
+    for decoder in [
+        RawDecoder::Lossy,
+        RawDecoder::FiltersAtDecode,
+        RawDecoder::Other,
+    ] {
+        assert_eq!(admitted(false, decoder).unwrap(), decoder);
+    }
+    assert!(matches!(
+        header_readable(RawDecoder::FiltersAtDecode),
+        Err(RawError::MosaicSetAtDecode)
+    ));
+    assert!(header_readable(RawDecoder::Lossy).is_ok());
+    assert!(header_readable(RawDecoder::Other).is_ok());
 }
 
 /// The raw values settle two flags at decode. LibRaw's `open_bayer` stands in for a camera file:

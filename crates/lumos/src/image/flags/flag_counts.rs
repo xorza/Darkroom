@@ -76,6 +76,16 @@ impl FlagCounts {
         self
     }
 
+    /// These counts without `part`, a share of them.
+    pub(crate) const fn less(mut self, part: Self) -> Self {
+        let mut bit = 0;
+        while bit < self.0.len() {
+            self.0[bit] -= part.0[bit];
+            bit += 1;
+        }
+        self
+    }
+
     /// The counts of `bytes`, each a pixel's flags, tallied in parallel spans.
     pub(crate) fn of(bytes: &[u8]) -> Self {
         par::chunks(bytes, 1 << 16)

@@ -18,7 +18,7 @@ use crate::internals::synthetic::artifacts::CosmicRays;
 use crate::internals::synthetic::bgs::{Gradient, Vignette};
 use crate::internals::synthetic::camera::{Camera, SensorDefects};
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::registration::transform::Transform;
 use common::Rng;
 use common::USize2;
@@ -30,7 +30,7 @@ pub(crate) const FRAME: USize2 = USize2::new(6000, 4000);
 const WHITE_BALANCE: [f32; 4] = [2.13, 1.0, 1.71, 1.0];
 
 /// What each color's filter passes, in [`CfaType::slot_at`]'s slots: the inverse of
-/// [`WHITE_BALANCE`], so the balanced demosaic gives grey back for grey.
+/// [`WHITE_BALANCE`], so the balanced demosaic gives a neutral back for a neutral.
 const FILTER_GAIN: [f32; 3] = [1.0 / 2.13, 1.0, 1.0 / 1.71];
 
 /// The sky of every field, `level` times the first exposure's: a gradient, as light pollution
@@ -121,8 +121,8 @@ impl Field {
     pub(crate) fn scene(self, size: USize2) -> Scene {
         let (stars, seed) = (at_density(self.stars(), size), self.seed());
         let placement = match self {
-            Self::Sparse | Self::Typical => Placement::Uniform { margin: 16.0 },
-            Self::Dense => Placement::Cluster,
+            Self::Sparse | Self::Typical => StarPlacement::Uniform { margin: 16.0 },
+            Self::Dense => StarPlacement::Cluster,
         };
         Scene::scatter(
             size,

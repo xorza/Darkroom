@@ -436,7 +436,7 @@ impl GraphLoad<'_> {
         };
         let wanted_subscription = |subscription: Subscription| match which {
             Restore::All => true,
-            Restore::Touching(node_id) => subscription.touches(node_id),
+            Restore::Touching(node_id) => subscription.touches(|id| id == node_id),
         };
         let bindings: Vec<InputPort> = graph
             .ghost_wiring

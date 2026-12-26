@@ -18,7 +18,7 @@ use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::error::ExecError;
 use crate::identity::program_id::ProgramId;
-use crate::internals::engine::RunOutcome;
+use crate::internals::engine::RunRecord;
 use crate::internals::test_graph::TestGraph;
 use crate::worker::Worker;
 use crate::worker::activity::WorkerActivity;
@@ -186,11 +186,11 @@ impl TestWorker {
     }
 
     /// The next finished run, or the error that ended it.
-    pub(crate) async fn finished(&mut self) -> Result<RunOutcome, ExecError> {
+    pub(crate) async fn finished(&mut self) -> Result<RunRecord, ExecError> {
         loop {
             match self.report().await {
                 WorkerReport::Completed(summary) => {
-                    return Ok(RunOutcome::published(&self.graph, summary));
+                    return Ok(RunRecord::published(&self.graph, summary));
                 }
                 WorkerReport::Error(WorkerError::Exec { error }) => return Err(error),
                 WorkerReport::Ended => panic!("the worker ended with no run finished"),
@@ -210,7 +210,7 @@ impl TestWorker {
     }
 
     /// [`finished`](Self::finished), for the runs a test expects to succeed.
-    pub(crate) async fn run(&mut self) -> RunOutcome {
+    pub(crate) async fn run(&mut self) -> RunRecord {
         self.finished().await.expect("the run succeeds")
     }
 

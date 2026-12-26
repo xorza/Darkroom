@@ -15,6 +15,14 @@ use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::WireKey;
 
+/// The farthest a loaded position lies from the origin on an axis: 2²⁴, past which an `f32` no
+/// longer holds each whole pixel. Far under it the canvas's arithmetic overflows nothing.
+const POS_MAX: f32 = 16_777_216.0;
+
+fn is_reachable(pos: Vec2) -> bool {
+    pos.x.abs() <= POS_MAX && pos.y.abs() <= POS_MAX
+}
+
 /// Where one node body sits and how far forward it paints.
 ///
 /// Stacking is a value, not an entry's position in an ordered map, so [`GraphView`] derives its
@@ -85,6 +93,13 @@ impl GraphView {
         out.sort_unstable_by_key(|node| (node.placement.z, node.node_id));
     }
 
+    /// The one node the selection holds, ties aside, or `None` for none or several.
+    pub(crate) fn only_selected_node(&self) -> Option<NodeId> {
+        let mut nodes = self.selected.iter().filter_map(|item| item.node());
+        let node_id = nodes.next()?;
+        nodes.next().is_none().then_some(node_id)
+    }
+
     /// The depth that puts a node in front of every other: one past the maximum, so a raise never
     /// renumbers its neighbours.
     pub(crate) fn front_z(&self) -> u32 {
@@ -112,10 +127,10 @@ impl GraphView {
     }
 
     /// Make this view one of `held`, handing `push` each change: reset a bad viewport, drop stale
-    /// placements, reset non-finite positions, place unplaced nodes at the origin, repair the ties,
-    /// and drop stale selection entries. Afterwards [`Self::validate`] holds.
+    /// placements, reset positions no canvas reaches, place unplaced nodes at the origin, repair
+    /// the ties, and drop stale selection entries. Afterwards [`Self::validate`] holds.
     pub(crate) fn repair(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
-        if !self.viewport.is_valid() {
+        if !self.viewport.is_valid() || !is_reachable(self.viewport.pan) {
             self.viewport = Viewport::default();
             push(ViewRepair::ViewportReset);
         }
@@ -128,7 +143,7 @@ impl GraphView {
             kept
         });
         for (&node_id, placement) in placements.iter_mut() {
-            if !placement.pos.is_finite() {
+            if !is_reachable(placement.pos) {
                 placement.pos = Vec2::ZERO;
                 push(ViewRepair::PosReset { node_id });
             }
@@ -157,7 +172,7 @@ impl GraphView {
     }
 
     /// Drop each route to a wire the graph does not hold, each step to no tie or repeated, and each
-    /// empty route; then drop each tie no route names, reset non-finite ties to the origin, and
+    /// empty route; then drop each tie no route names, reset ties no canvas reaches to the origin, and
     /// free each pinned angle outside `[0, 360)`.
     fn repair_ties(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
         let Self { ties, routes, .. } = self;
@@ -191,7 +206,7 @@ impl GraphView {
                 push(ViewRepair::TieDropped { tie });
                 return false;
             }
-            if !placed.pos.is_finite() {
+            if !is_reachable(placed.pos) {
                 placed.pos = Vec2::ZERO;
                 push(ViewRepair::TiePosReset { tie });
             }
@@ -314,6 +329,26 @@ mod tests {
         &'a dyn Fn(&mut GraphView),
         GraphViewValidationError,
     );
+
+    /// One node selected, with ties or without, is the only one; none and two give none.
+    #[test]
+    fn the_only_selected_node_leaves_ties_aside() {
+        let [a, b] = [NodeId::unique(), NodeId::unique()].map(ItemId::Node);
+        let tie = ItemId::Tie(TieId::unique());
+        for (selected, expected) in [
+            (vec![], None),
+            (vec![a], a.node()),
+            (vec![a, tie], a.node()),
+            (vec![a, b], None),
+            (vec![tie], None),
+        ] {
+            let view = GraphView {
+                selected: selected.iter().copied().collect(),
+                ..GraphView::default()
+            };
+            assert_eq!(view.only_selected_node(), expected, "{selected:?}");
+        }
+    }
 
     /// A tie on a data wire and an event wire, selected, passes; each rule broken alone fails
     /// with its own case. A pinned angle passes at 0 and just under 360, and fails at 360 and NaN.

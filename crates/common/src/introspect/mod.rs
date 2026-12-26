@@ -1,8 +1,9 @@
 //! Generic struct introspection.
 //!
-//! Describe a struct's fields (name, label, help, [`FieldKind`], [`FieldSpan`], default, required)
-//! and rebuild it from neutral [`FieldValue`]s, coupled to no GUI toolkit or value model: a consumer maps
-//! [`FieldDesc`] to its own widgets and reads edited values back as `FieldValue`s.
+//! Describe a struct's fields (name, label, help, [`FieldKind`], [`FieldSpan`], default) and
+//! rebuild it from neutral [`FieldValue`]s, coupled to no GUI toolkit or value model: a consumer
+//! maps [`FieldDesc`] to its own widgets and reads edited values back as `FieldValue`s. A field is
+//! a number, a `bool` or an enum.
 //!
 //! With Common's `introspect-derive` feature, derive with `#[derive(Introspect)]`. Enum-typed
 //! fields implement [`IntrospectEnum`] (variant list and string round-trip), derived with
@@ -35,150 +36,19 @@
 //! # Ok::<(), common::IntrospectError>(())
 //! ```
 
-use std::fmt;
-use std::fmt::Display;
-use std::fmt::Formatter;
-use std::num::TryFromIntError;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IntegerKind {
-    I8,
-    I16,
-    I32,
-    I64,
-    I128,
-    Isize,
-    U8,
-    U16,
-    U32,
-    U64,
-    U128,
-    Usize,
-}
-
-impl Display for IntegerKind {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.type_name())
-    }
-}
-
-impl IntegerKind {
-    const fn type_name(self) -> &'static str {
-        match self {
-            Self::I8 => "i8",
-            Self::I16 => "i16",
-            Self::I32 => "i32",
-            Self::I64 => "i64",
-            Self::I128 => "i128",
-            Self::Isize => "isize",
-            Self::U8 => "u8",
-            Self::U16 => "u16",
-            Self::U32 => "u32",
-            Self::U64 => "u64",
-            Self::U128 => "u128",
-            Self::Usize => "usize",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FloatKind {
-    F32,
-    F64,
-}
-
-impl Display for FloatKind {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.type_name())
-    }
-}
-
-impl FloatKind {
-    const fn type_name(self) -> &'static str {
-        match self {
-            Self::F32 => "f32",
-            Self::F64 => "f64",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IntegerValue {
-    Signed(i128),
-    Unsigned(u128),
-}
-
-impl Display for IntegerValue {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Signed(value) => value.fmt(f),
-            Self::Unsigned(value) => value.fmt(f),
-        }
-    }
-}
-
-macro_rules! impl_integer_value {
-    (signed: $($ty:ty),+ $(,)?) => {
-        $(
-            impl From<$ty> for IntegerValue {
-                fn from(value: $ty) -> Self {
-                    Self::Signed(i128::try_from(value).expect("i128 holds every signed primitive"))
-                }
-            }
-
-            impl TryFrom<IntegerValue> for $ty {
-                type Error = TryFromIntError;
-
-                fn try_from(value: IntegerValue) -> Result<Self, Self::Error> {
-                    Ok(match value {
-                        IntegerValue::Signed(value) => Self::try_from(value)?,
-                        IntegerValue::Unsigned(value) => Self::try_from(value)?,
-                    })
-                }
-            }
-        )+
-    };
-    (unsigned: $($ty:ty),+ $(,)?) => {
-        $(
-            impl From<$ty> for IntegerValue {
-                fn from(value: $ty) -> Self {
-                    Self::Unsigned(u128::try_from(value).expect("u128 holds every unsigned primitive"))
-                }
-            }
-
-            impl TryFrom<IntegerValue> for $ty {
-                type Error = TryFromIntError;
-
-                fn try_from(value: IntegerValue) -> Result<Self, Self::Error> {
-                    Ok(match value {
-                        IntegerValue::Signed(value) => Self::try_from(value)?,
-                        IntegerValue::Unsigned(value) => Self::try_from(value)?,
-                    })
-                }
-            }
-        )+
-    };
-}
-
-impl_integer_value!(signed: i8, i16, i32, i64, i128, isize);
-impl_integer_value!(unsigned: u8, u16, u32, u64, u128, usize);
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldValue {
-    Int(IntegerValue),
+    Int(i64),
     Float(f64),
     Bool(bool),
-    Str(String),
     Enum(String),
-    Null,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
-    Int(IntegerKind),
-    Float(FloatKind),
+    Int,
+    Float,
     Bool,
-    Str,
     Enum {
         /// Stable UUID identity, independent of Rust and display names.
         type_id: &'static str,
@@ -187,8 +57,6 @@ pub enum FieldKind {
         /// The variants' labels for a person, one per variant.
         labels: &'static [&'static str],
     },
-    /// An optional field of the inner kind (not required).
-    Option(&'static Self),
 }
 
 /// The closed ends a number of a field lies between; no `max` leaves the upper end open.
@@ -198,74 +66,30 @@ pub enum FieldSpan {
     Float { min: f64, max: Option<f64> },
 }
 
-/// A numeric field value that cannot be represented by its declared Rust type.
+/// A numeric field value that cannot be represented by its declared Rust type, `target`.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 pub enum IntrospectError {
     #[error("field `{field}` value {value} cannot be represented as {target}")]
     Integer {
         field: &'static str,
-        value: IntegerValue,
-        target: IntegerKind,
+        value: i64,
+        target: &'static str,
     },
     #[error("field `{field}` value {value} cannot be represented as {target}")]
     Float {
         field: &'static str,
         value: f64,
-        target: FloatKind,
+        target: &'static str,
     },
 }
 
 #[doc(hidden)]
-pub trait IntrospectInteger:
-    Copy + Into<IntegerValue> + TryFrom<IntegerValue, Error = TryFromIntError>
-{
-    const KIND: IntegerKind;
-
-    fn from_field_value(field: &'static str, value: IntegerValue) -> Result<Self, IntrospectError> {
-        Self::try_from(value).map_err(|_| IntrospectError::Integer {
-            field,
-            value,
-            target: Self::KIND,
-        })
-    }
-}
-
-macro_rules! impl_introspect_integer {
-    ($($ty:ty => $kind:ident),+ $(,)?) => {
-        $(
-            impl IntrospectInteger for $ty {
-                const KIND: IntegerKind = IntegerKind::$kind;
-            }
-        )+
-    };
-}
-
-impl_introspect_integer!(
-    i8 => I8,
-    i16 => I16,
-    i32 => I32,
-    i64 => I64,
-    i128 => I128,
-    isize => Isize,
-    u8 => U8,
-    u16 => U16,
-    u32 => U32,
-    u64 => U64,
-    u128 => U128,
-    usize => Usize,
-);
-
-#[doc(hidden)]
 pub trait IntrospectFloat: Copy {
-    const KIND: FloatKind;
-
     fn into_field_value(self) -> f64;
     fn from_field_value(field: &'static str, value: f64) -> Result<Self, IntrospectError>;
 }
 
 impl IntrospectFloat for f32 {
-    const KIND: FloatKind = FloatKind::F32;
-
     fn into_field_value(self) -> f64 {
         f64::from(self)
     }
@@ -277,15 +101,13 @@ impl IntrospectFloat for f32 {
             Err(IntrospectError::Float {
                 field,
                 value,
-                target: Self::KIND,
+                target: "f32",
             })
         }
     }
 }
 
 impl IntrospectFloat for f64 {
-    const KIND: FloatKind = FloatKind::F64;
-
     fn into_field_value(self) -> f64 {
         self
     }
@@ -306,7 +128,6 @@ pub struct FieldDesc {
     /// The ends of a number the type alone does not state.
     pub span: Option<FieldSpan>,
     pub default: FieldValue,
-    pub required: bool,
 }
 
 /// Derive `Introspect` with a stable `#[config(type_id = "…")]` UUID. Saved documents and wire data
@@ -317,8 +138,11 @@ pub trait Introspect: Default {
     const DISPLAY_NAME: &'static str;
 
     fn fields() -> Vec<FieldDesc>;
-    /// Rebuild from per-field values in declaration order. A missing or mismatched value falls
-    /// back to the field's `Default`; a numeric value outside its field type is an error.
+    /// Rebuild from per-field values in declaration order. A number outside its field's type is an
+    /// error; every other value a caller hands over is one its input admitted.
+    ///
+    /// # Panics
+    /// Unless `values` holds one value of its kind for each field, in field order.
     fn from_fields(values: &[FieldValue]) -> Result<Self, IntrospectError>;
 }
 

@@ -9,7 +9,7 @@ use scenarium::{
     Binding, CacheMode, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
     GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, Keep, Library,
     Manifest, Node, NodeId, NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection,
-    PortId, Ports, Subscription, SubscriptionState, TypeNames,
+    PortId, Ports, Subscription, SubscriptionState,
 };
 
 use crate::core::clip::Clip;
@@ -221,7 +221,6 @@ impl Scene {
             id,
             compound,
             view,
-            library: Some(DefinitionDigest::of(&self.document().graphs, id)),
             locked: false,
         };
         CompoundIntent::Update(Box::new(Update {
@@ -399,7 +398,7 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
             compound: new,
             side,
             library: Some(DefinitionDigest::of(&document.graphs, HELD)),
-            type_names: TypeNames::default(),
+            ghosted: 0,
         })),
         CompoundIntent::Remove { id: UNUSED },
         CompoundIntent::SetInterface {

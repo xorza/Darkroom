@@ -66,8 +66,8 @@ fn a_pixel_is_its_row_bit_for_bit() {
         let plane = surface.plane();
         let mut reader = surface.reader();
         let rows = (0..70).flat_map(|y| (0..100).map(move |x| (x, y)));
-        let columns = (0..100).flat_map(|x| (0..70).map(move |y| (x, y)));
-        for (x, y) in rows.chain(columns) {
+        let cols = (0..100).flat_map(|x| (0..70).map(move |y| (x, y)));
+        for (x, y) in rows.chain(cols) {
             assert_eq!(
                 reader.at(USizeVec2::new(x, y)).to_bits(),
                 plane[(x, y)].to_bits(),

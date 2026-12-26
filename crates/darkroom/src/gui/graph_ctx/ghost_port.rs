@@ -8,7 +8,7 @@ use scenarium::{DataType, EventPort, GhostBinding, PortId, TriggerPort};
 use crate::gui::port_ref::PortRef;
 
 /// What a port reads by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PortLabel<'a> {
     Named(&'a str),
     /// Neither a declaration nor a save names it.

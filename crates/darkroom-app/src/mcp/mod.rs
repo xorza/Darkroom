@@ -16,7 +16,7 @@ use std::sync::mpsc;
 
 use common::{ErrorChain, LogRing, thread as threads};
 use darkroom::RunConfig;
-use darkroom::driver::{DisplayKind, Driver, SessionConfig};
+use darkroom::driver::{DisplayKind, Driver, SessionConfig, session_dir};
 use glam::UVec2;
 use palantir::SystemScale;
 
@@ -38,24 +38,24 @@ pub(crate) fn serve_headless(
         size,
         scale,
     };
+    sweep();
     let ends = ServerEnds::new();
-    let started = SessionThread::start(
+    let session = SessionThread::start(
         move || session_thread::launch(config, log, document.as_deref()),
         ends.sender.clone(),
     );
-    let session = match started {
-        Ok(started) => started,
-        Err(error) => {
-            tracing::error!("darkroom: {}", ErrorChain::new(&error));
-            return ExitCode::FAILURE;
-        }
-    };
     match Connection::stdio().serve(session.tasks(), ends, ServeUntil::SessionOrClient) {
         ServerEnd::ClientLeft
         | ServerEnd::WindowClosed
         | ServerEnd::Session(Ended::Quit | Ended::Closed) => ExitCode::SUCCESS,
-        ServerEnd::Session(Ended::Panic(_)) => ExitCode::FAILURE,
+        ServerEnd::NotStarted | ServerEnd::Session(Ended::Panic(_)) => ExitCode::FAILURE,
     }
+}
+
+/// Clear what killed sessions left, on a thread of its own, as one can be 20,000 files. The process
+/// does not wait for it: a removal cut off is a later start's to finish.
+fn sweep() {
+    threads::spawn("mcp-sweep", session_dir::sweep_left);
 }
 
 /// Run the editor's window `config` describes on this, the main thread, and serve it from another
@@ -64,29 +64,23 @@ pub(crate) fn serve_headless(
 /// not start or that ends tells each call why. The process ends once the last answers are written, or
 /// past [`LAST_ANSWERS_WAIT`].
 pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
+    sweep();
     let (sessions, session) = mpsc::sync_channel(1);
     let ends = ServerEnds::new();
     let window = ends.sender.clone();
     // Nothing is sent: the server's end disconnects it.
     let (serving, served) = mpsc::sync_channel::<Infallible>(0);
     let run = darkroom::run_driven(config, move |link| {
-        // Detached: the process ends with the window whatever the server is doing. The session comes
-        // back here to end first, and outlives the client, as the window can show a copy it holds.
+        let session = SessionThread::start(move || Driver::window(link, log), ends.sender.clone());
+        let tasks = session.tasks().clone();
+        // The session comes back past the run, to end before the process, and outlives the client,
+        // as the window can show a copy it holds.
+        sessions
+            .send(session)
+            .expect("the main thread takes the session once the window is gone");
+        // Detached: the process ends with the window whatever the server is doing.
         threads::spawn("mcp-server", move || {
             let _serving = serving;
-            let started =
-                SessionThread::start(move || Driver::window(link, log), ends.sender.clone());
-            let session = started.unwrap_or_else(|error| {
-                tracing::error!(
-                    "darkroom: the MCP session did not start: {}",
-                    ErrorChain::new(&error)
-                );
-                SessionThread::not_started(&error)
-            });
-            let tasks = session.tasks().clone();
-            sessions
-                .send(session)
-                .expect("the main thread takes the session once the window is gone");
             let end = Connection::stdio().serve(&tasks, ends, ServeUntil::ClientOrWindow);
             if matches!(end, ServerEnd::ClientLeft) {
                 tracing::info!("darkroom: the MCP client left; the window stays");
@@ -94,7 +88,7 @@ pub(crate) fn serve_window(config: RunConfig, log: LogRing) -> ExitCode {
         });
     });
     // The window is gone. Its session ends before the process, so its directory goes with it; a
-    // server thread that panicked dropped the sender.
+    // window that did not open made none.
     if let Ok(session) = session.recv() {
         session
             .tasks()

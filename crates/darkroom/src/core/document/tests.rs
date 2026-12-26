@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use scenarium::{DataType, EventPort, InputDecl, Interface, Numbered, OutputPort, PortId, Ports};
+use scenarium::{
+    Binding, DataType, EventPort, InputDecl, Interface, Numbered, OutputPort, PortId, Ports,
+};
 
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
@@ -155,7 +157,11 @@ fn the_active_preview_goes_with_its_node() {
     assert_eq!(document.active_preview, None);
     // A file that names one is cleared at load.
     document.active_preview = Some(ProgramId::from(plain));
-    assert!(document.validate().is_err());
+    let stale = DocumentValidationError::StaleActivePreview {
+        program_id: ProgramId::from(plain),
+    };
+    let error = document.validate().unwrap_err();
+    assert_eq!(error.to_string(), stale.to_string());
     let report = document.reconcile(&DocumentFixture::sample().library, &Manifest::default());
     assert_eq!(document.active_preview, None);
     assert!(
@@ -167,6 +173,149 @@ fn the_active_preview_goes_with_its_node() {
         "{:?}",
         report.repairs
     );
+}
+
+/// Each rule that ties the sides, the panes and the graphs together, broken alone on a document of
+/// one placed compound, is named.
+#[test]
+fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
+    type Case<'a> = (&'a dyn Fn(&mut Document), DocumentValidationError);
+    let [id, absent] = [1, 2].map(CompoundId::from_u128);
+    let mut fixture = DocumentFixture::default();
+    let compound = Compound::new("placed", Interface::default());
+    insert_compound(&mut fixture.document, id, compound);
+    let _ = fixture.add_instance(id);
+    let valid = fixture.document;
+    valid.validate().unwrap();
+    let nowhere = InstancePath::new(&[NodeId::from_u128(9)]);
+    let missing = TabRef::Graph(GraphId::Compound(absent));
+    let cases: [Case<'_>; 4] = [
+        (
+            &|document| {
+                document.sides.remove(&id);
+            },
+            DocumentValidationError::SideMismatch { compound: id },
+        ),
+        (
+            &|document| document.sides.get_mut(&id).unwrap().through = Some(nowhere),
+            DocumentValidationError::StaleThrough {
+                compound: id,
+                path: nowhere,
+            },
+        ),
+        (
+            &|document| document.active = GraphId::Compound(id),
+            DocumentValidationError::ActiveMissing {
+                graph: GraphId::Compound(id),
+            },
+        ),
+        (
+            &|document| {
+                let open = DockOperation::OpenTab { tab: missing };
+                document.layout.apply(open);
+            },
+            DocumentValidationError::MissingTab { tab: missing },
+        ),
+    ];
+    for (corrupt, expected) in cases {
+        let mut document = valid.clone();
+        corrupt(&mut document);
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+    }
+}
+
+/// A preview inside a compound, its Display wired from the compound's own input, is shown under the
+/// stretch its instance binds, and under the default through an instance that binds none.
+#[test]
+fn a_preview_takes_its_stretch_from_the_instance_it_is_shown_through() {
+    let mut fixture = DocumentFixture::default();
+    let func = preview_func::func(Arc::default());
+    fixture.library.add(func.clone());
+    let display = func
+        .inputs()
+        .iter()
+        .find(|input| input.id == preview_func::DISPLAY_PORT)
+        .unwrap();
+    let port = PortId::new(7);
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(port, display.port.clone())],
+        outputs: vec![],
+    });
+    let mut compound = Compound::new("shown", interface);
+    let inputs_node = compound.graph.inputs_node();
+    let preview = compound.graph.add(Node::from(&func));
+    compound.graph.set_input_binding(
+        InputPort::new(preview, preview_func::DISPLAY_PORT),
+        Binding::wire(inputs_node, port),
+    );
+    let id = CompoundId::from_u128(1);
+    insert_compound(&mut fixture.document, id, compound);
+    let [auto, unbound] = [(); 2].map(|()| fixture.add_instance(id));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    let main = document.graphs.main_mut();
+    main.set_input_binding(
+        InputPort::new(auto, port),
+        Binding::Const(ConstValue::Enum("auto".to_owned())),
+    );
+    main.set_input_binding(InputPort::new(unbound, port), None);
+    document.graphs.validate_with(&library).unwrap();
+    let stretch =
+        |instance| document.preview_stretch(ProgramId::of(InstancePath::new(&[instance]), preview));
+    assert_eq!(stretch(auto), DisplayStretch::Auto);
+    assert_eq!(stretch(unbound), DisplayStretch::Linear);
+}
+
+/// A camera or a position whose arithmetic overflows is reset at a load: a zoom under the canvas's
+/// range, a pan, a node or a tie past 2²⁴. The range's ends and 2²⁴ itself stay.
+#[test]
+fn a_load_resets_what_no_canvas_reaches() {
+    let camera = |pan: f32, zoom: f32| Viewport {
+        pan: Vec2::new(pan, 0.0),
+        zoom,
+    };
+    let loaded = |viewport: Viewport, x: f32| {
+        let mut fixture = DocumentFixture::default();
+        let node_id = fixture.node_at(Vec2::new(x, 0.0));
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        document.main_view.viewport = viewport;
+        let report = document.reconcile(&library, &Manifest::default());
+        let repairs: Vec<ViewRepair> = report
+            .repairs
+            .into_iter()
+            .map(|repair| match repair {
+                DocumentRepair::View { repair, .. } => repair,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let view = &document.main_view;
+        let pos = view.node_placements[&node_id].pos;
+        (node_id, repairs, view.viewport, pos.x)
+    };
+    for (viewport, kept) in [
+        (camera(0.0, 1e-38), false),
+        (camera(1e38, 1.0), false),
+        (camera(16_777_216.0, 0.1), true),
+        (camera(0.0, 5.0), true),
+    ] {
+        let (_, repairs, held, _) = loaded(viewport, 0.0);
+        if kept {
+            assert_eq!((repairs, held), (vec![], viewport));
+        } else {
+            let reset = vec![ViewRepair::ViewportReset];
+            assert_eq!((repairs, held), (reset, Viewport::default()));
+        }
+    }
+    let (node_id, repairs, _, x) = loaded(Viewport::default(), 1e38);
+    assert_eq!((repairs, x), (vec![ViewRepair::PosReset { node_id }], 0.0));
+    let (_, repairs, _, x) = loaded(Viewport::default(), 16_777_216.0);
+    assert_eq!((repairs, x), (vec![], 16_777_216.0));
 }
 
 /// A sidebar opened where the main graph's pane is not the dock's root is sized as one opened at
@@ -361,8 +510,8 @@ fn reconcile_repairs_the_view_and_the_layout() {
 /// The load repairs the ties and the routes, in order, and reports each repair. Routes go in wire
 /// order: on `w1 = a.1 → b.1`, through `[t1, ghost, t1]`, the step to no tie and the repeat go;
 /// the route keyed by `a.1 → b.2`, a wire the graph does not hold, goes; on `w3 = a.1 → b.3`,
-/// through `[ghost]`, the step goes and the empty route with it. Then ties in id order: `t1` at
-/// NaN moves to the origin, `t2` pinned to 400° turns itself, `t3`, which no route names, goes,
+/// through `[ghost]`, the step goes and the empty route with it. Then ties in id order: `t1` past
+/// 2²⁴ moves to the origin, `t2` pinned to 400° turns itself, `t3`, which no route names, goes,
 /// and so does `t4`, which only the dropped route named. Last, the selected `t3` leaves the
 /// selection.
 #[test]
@@ -389,7 +538,7 @@ fn reconcile_repairs_the_ties() {
     let [t1, t2, t3, t4, ghost] = [1, 2, 3, 4, 5].map(TieId::from_u128);
     let view = &mut document.main_view;
     for (tie, pos, angle) in [
-        (t1, Vec2::new(f32::NAN, 0.0), TieAngle::Auto),
+        (t1, Vec2::new(0.0, -1e38), TieAngle::Auto),
         (t2, Vec2::ZERO, TieAngle::Pinned(400.0)),
         (t3, Vec2::ZERO, TieAngle::Auto),
         (t4, Vec2::ZERO, TieAngle::Pinned(90.0)),
@@ -870,4 +1019,29 @@ fn run_on_change_runs_the_previews_that_are_not_disabled() {
         [runs(shown), runs(off), runs(probe), runs(NodeId::unique())],
         [true, false, false, false]
     );
+}
+
+/// A node's name stands as it is; a cleared one, a ghost node nothing saved a name for included,
+/// reads "Unnamed"; and a node the graph lacks has none.
+#[test]
+fn a_cleared_node_name_reads_unnamed() {
+    let mut fixture = DocumentFixture::default();
+    let [named, cleared, plain] = [0.0, 1.0, 2.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+    let main = fixture.document.graphs.main_mut();
+    main.find_mut(named).unwrap().name = Some("Blur".to_owned());
+    main.find_mut(cleared).unwrap().name = Some(String::new());
+    let nameless = fixture.add_ghost_node(DocumentFixture::missing_node());
+    for (node_id, expected) in [
+        (named, Some("Blur")),
+        (cleared, Some("Unnamed")),
+        (plain, Some("plain")),
+        (nameless, Some("Unnamed")),
+        (NodeId::unique(), None),
+    ] {
+        let document = &fixture.document;
+        assert_eq!(
+            document.node_name(&fixture.library, GraphId::Main, node_id),
+            expected
+        );
+    }
 }

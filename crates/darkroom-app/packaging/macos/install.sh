@@ -8,8 +8,8 @@
 # Undo:       lsregister -u <bundle> && rm -rf <bundle>
 set -euo pipefail
 
-# The absolute path of the program $1 names, a path relative to the caller or a name on PATH.
-# (`readlink -f` is GNU, hence cd/pwd.)
+# The absolute path of the program $1 names, a path relative to the caller or a name on PATH; a link
+# stays one, which outlives an upgrade of what it names.
 resolve() {
   local bin dir
   bin=$(command -v -- "$1") && dir=$(cd "$(dirname "$bin")" && pwd) &&
@@ -24,6 +24,8 @@ if [ -n "${DARKROOM_BIN:-}" ]; then
 else
   BIN=$(resolve darkroom || true)
 fi
+# Read against the caller's folder, which the `cd` leaves.
+case "${APP_DIR:-/}" in /*) ;; *) APP_DIR=$PWD/$APP_DIR ;; esac
 cd "$(dirname "$0")"
 
 # APP_ID and UTIS must match Info.plist — nothing else ties the two together.
@@ -56,6 +58,17 @@ VERSION=$("$BIN" --version | awk 'NR==1{print $NF}') || VERSION=
 if [ -e "$APP" ]; then
   found=$(plutil -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist" 2>/dev/null || true)
   [ "$found" = "$APP_ID" ] || { echo "error: $APP exists and is '${found:-unknown}', not $APP_ID" >&2; exit 1; }
+  # A program inside the bundle goes with it, and the new one would link to itself. The first path
+  # finds a link into the bundle, the second the bundle's own link.
+  inside="$(readlink -f "$APP")/"
+  for real in "$(readlink -f "$BIN")" "$(cd -P "$(dirname "$BIN")" && pwd -P)/"; do
+    case "$real" in
+      "$inside"*)
+        echo "error: $BIN is this bundle's own program; name another with DARKROOM_BIN" >&2
+        exit 1
+        ;;
+    esac
+  done
   rm -rf "$APP"
 fi
 

@@ -53,7 +53,7 @@ impl<R: Read + Seek> FitsFile<R> {
     }
 
     /// What the image is as a linear frame, from its header and a compressed image's tile index
-    /// alone: the dimensions it decodes to and what its decode holds beside them, by the same
+    /// alone: the size it decodes to and what its decode holds beside them, by the same
     /// selection, cube reading and limits [`Self::linear`] applies, without reading a sample. A
     /// header that declares a mosaic is refused, as the load refuses it.
     pub(crate) fn linear_peek(self) -> Result<Peek<Self>, FitsLoadError> {
@@ -89,17 +89,19 @@ impl<R: Read + Seek> FitsFile<R> {
         self.read(ctx, Checksum::Judged, gains)?.into_cfa(cfa)
     }
 
-    /// The image for display: a mosaic demosaiced.
+    /// The image for display: a mosaic demosaiced, and a plane whose file names no pattern refused
+    /// where its pixels show one, as [`Self::cfa`] refuses it.
     pub(crate) fn preview(self, ctx: &LoadCtx) -> Result<LinearImage, FitsLoadError> {
-        let Some(mosaic) = self.selected.mosaic() else {
-            return self
-                .read(ctx, Checksum::Judged, &SharedGains::default())?
-                .into_linear();
-        };
-        let cfa = self
-            .read(ctx, Checksum::Judged, &SharedGains::default())?
-            .into_cfa(mosaic)?;
-        Ok(ctx.demosaic_preview(cfa)?)
+        let mosaic = self.selected.mosaic();
+        let inferred = self.selected.infers_mono();
+        let decoded = self.read(ctx, Checksum::Judged, &SharedGains::default())?;
+        if let Some(mosaic) = mosaic {
+            return Ok(ctx.demosaic_preview(decoded.into_cfa(mosaic)?)?);
+        }
+        if inferred {
+            decoded.refuse_mosaic()?;
+        }
+        decoded.into_linear()
     }
 
     fn refuse_mosaic(&self) -> Result<(), FitsLoadError> {

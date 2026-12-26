@@ -105,4 +105,39 @@ mod tests {
             );
         }
     }
+
+    /// The even factors again, from the joint density of the middle two order statistics `x < y`,
+    /// `∝ Φ(x)^(k−1) (1 − Φ(y))^(k−1) φ(x) φ(y)` with `k = n/2`, as the mean of `((x + y)/2)²` over
+    /// it, divided by the same sum of 1 for the constant. Of each `y` the moments of every `x`
+    /// below are running sums, half of the cell on the diagonal in them, so 8000 steps over ±8σ
+    /// give two integrals in one walk.
+    #[test]
+    fn the_even_factors_are_the_variance_of_the_middle_two_order_statistics_mean() {
+        let steps = 8_000;
+        let h = 16.0 / f64::from(steps);
+        for k in 2..=16u8 {
+            let n = 2 * k;
+            let power = i32::from(k) - 1;
+            let (mut mass, mut square) = (0.0, 0.0);
+            // The sums of 1, `x` and `x²` over the cells below, by the density of `x`.
+            let mut below = [0.0f64; 3];
+            for step in 0..=steps {
+                let at = -8.0 + f64::from(step) * h;
+                let lower = normal::cdf(at).libm_powi(power) * normal::pdf(at);
+                let upper = normal::cdf(-at).libm_powi(power) * normal::pdf(at);
+                let cell = [lower, lower * at, lower * at * at];
+                let [ones, firsts, seconds]: [f64; 3] =
+                    std::array::from_fn(|moment| below[moment] + 0.5 * cell[moment]);
+                mass += upper * ones;
+                square += upper * (seconds + 2.0 * at * firsts + at * at * ones) / 4.0;
+                below = std::array::from_fn(|moment| below[moment] + cell[moment]);
+            }
+            let factor = f64::from(n) * square / mass;
+            let stated = median_variance_factor(n.into());
+            assert!(
+                (factor - stated).abs() < 1e-5,
+                "{n}: {factor} against {stated}"
+            );
+        }
+    }
 }

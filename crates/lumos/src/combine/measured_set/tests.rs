@@ -27,7 +27,7 @@ use crate::image::metadata::bg_split::BgSplit;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
-use crate::memory::stage::{Stage, Units};
+use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
 use crate::registration::resample::warp_config::{InterpolationMethod, WarpConfig};
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
@@ -150,11 +150,12 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     // scratch for the three frames on each worker of the pool, 1301 B (see the drizzle shape's
     // test).
     let scratch = par::threads() * 1301;
-    let stage = |input: usize, output: usize| Stage {
+    let stage = |input: usize, output: usize| MemoryStage {
         kept_bytes: 0,
         held_bytes: output * 2 + scratch,
         in_flight_bytes: 2 * input * 2,
         units: Units::Rows(1),
+        set: FrameSet::Read,
     };
 
     // Inputs: 3 frames × 3 channels, a chunk of each read for every channel, plus the coverage +
@@ -182,7 +183,7 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     let flat = stage(13 * 4, 3 * 4 + 1);
     assert_eq!(
         around,
-        Stage {
+        MemoryStage {
             held_bytes: flat.held_bytes + 2 * (2 * 13 * 4 * 2) + 6 * 8,
             ..flat
         }
@@ -196,7 +197,7 @@ fn the_combine_stage_counts_active_inputs_and_full_outputs() {
     };
     assert_eq!(
         measured.combine_stage(growing, QualityPlanes::IMAGE_ONLY),
-        Stage {
+        MemoryStage {
             held_bytes: around.held_bytes + 3 * 8 + 4 * 16,
             ..around
         }
@@ -386,7 +387,7 @@ fn light_and_calibration_frames_combine_through_one_engine() {
         [linear, mosaic]
     };
     for measured in sets(&[1.0, 3.0, 2.0]) {
-        assert_eq!(measured.set.tier().combine_budget(), None);
+        assert!(!measured.set.tier().spills());
         let median = measured.process_chunked(request(Combine::Median, QualityPlanes::IMAGE_ONLY));
         assert_eq!(median.pixels.channel(0).pixels(), &[2.0; 4]);
     }
@@ -694,7 +695,7 @@ fn a_bound_the_reduction_sets_aside_flags_nothing() {
             .collect();
         let config = StackConfig::plain(method);
         let product = combine(frames, &config).unwrap();
-        let context = format!("{method:?} of {saturated}");
+        let ctx = format!("{method:?} of {saturated}");
         assert_close!(product.image.channel(0)[0], value, 1e-3);
         assert_eq!(
             product
@@ -702,10 +703,10 @@ fn a_bound_the_reduction_sets_aside_flags_nothing() {
                 .flags()
                 .is_some_and(|flags| flags.at(0).intersects(QualityFlags::SATURATED)),
             flagged,
-            "{context}"
+            "{ctx}"
         );
         if matches!(method, Combine::RejectedMean { .. }) {
-            assert_eq!(product.report.combine.rejected_high, 1, "{context}");
+            assert_eq!(product.report.combine.rejected_high, 1, "{ctx}");
         }
     }
 }

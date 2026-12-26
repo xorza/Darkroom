@@ -36,7 +36,6 @@ impl Reversible for SetNodeName {
 
     fn facts(&self) -> EditFacts {
         EditFacts {
-            renamed: true,
             definition: true,
             ..EditFacts::NONE
         }

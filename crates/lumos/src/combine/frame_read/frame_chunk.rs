@@ -5,11 +5,14 @@ use std::mem;
 use std::ops::Range;
 
 use arrayvec::ArrayVec;
-use common::{Buffer2, thread};
+use bytemuck::Pod;
+use common::{Buffer2, CancelToken, thread};
 
+use crate::error::Cancelled;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::frame_buffers::FrameBuffers;
 use crate::frame_store::stored_frame::StoredFrame;
+use crate::frame_store::stored_plane::StoredPlane;
 use crate::image::flags::pixel_flags::PixelFlags;
 
 /// One frame over one chunk of pixels: every channel, its quality planes and its flags, each the
@@ -57,14 +60,14 @@ impl<'a> FrameChunk<'a> {
 }
 
 /// The threads a chunk is read on, so a solid-state disk has more than one read in flight. Measured
-/// on `bench_spilled_mean_40`, cold, on an NVMe disk with 16 threads: 208 ms with 2, 194 with 4,
+/// on a cold spilled mean of 40 frames, on an NVMe disk with 16 threads: 208 ms with 2, 194 with 4,
 /// 198 with 8, against 235 reading through the maps.
 const READERS: usize = 4;
 
-/// Every frame's planes over one chunk, copied out of their maps into buffers kept from chunk to
-/// chunk: the bytes a spilled combine reads, held where its budget counts them rather than in the
-/// page cache, and read front to back once per plane, so the cache needs no more than its
-/// readahead.
+/// The planes over one chunk of every frame on the disk, copied out of their maps into buffers kept
+/// from chunk to chunk: the bytes a spilled combine reads, held where its budget counts them rather
+/// than in the page cache, and read front to back once per plane, so the cache needs no more than
+/// its readahead.
 ///
 /// One buffer of samples and one of flag bytes, each plane `stride` long: a frame's channels and
 /// then its quality planes in [`FrameQuality::present`] order take consecutive planes of the
@@ -76,26 +79,29 @@ pub(crate) struct ChunkCopy {
     frames: Vec<FramePlanes>,
     /// The pixels a plane has room for: the largest chunk.
     stride: usize,
-    /// The pixels the last [`Self::fill`] copied into each plane.
-    len: usize,
+    /// The pixels of each frame the last [`Self::fill`] copied.
+    range: Range<usize>,
 }
 
-/// Where one frame's planes lie in a [`ChunkCopy`]: its planes of samples, and its plane of flag
-/// bytes when it carries flags.
+/// Where the planes of the frame at `frame` of its set lie in a [`ChunkCopy`]: its planes of
+/// samples, and its plane of flag bytes when it carries flags.
 #[derive(Debug, Clone)]
 struct FramePlanes {
+    frame: usize,
     samples: Range<usize>,
     flags: Option<usize>,
 }
 
 impl ChunkCopy {
-    /// Buffers for `frames`' planes, each sized for a chunk of `pixels` and filled by
-    /// [`Self::fill`].
+    /// Buffers for the planes of those of `frames` on the disk, each sized for a chunk of `pixels`
+    /// and filled by [`Self::fill`].
     pub(crate) fn new(frames: &[StoredFrame], pixels: usize) -> Self {
         let (mut sample_planes, mut flag_planes) = (0, 0);
         let frames: Vec<FramePlanes> = frames
             .iter()
-            .map(|frame| {
+            .enumerate()
+            .filter(|(_, frame)| frame.is_mapped())
+            .map(|(idx, frame)| {
                 let start = sample_planes;
                 sample_planes += frame.image.channels.len() + frame.quality.present().count();
                 let flags = frame.flags().map(|_| {
@@ -103,6 +109,7 @@ impl ChunkCopy {
                     flag_planes - 1
                 });
                 FramePlanes {
+                    frame: idx,
                     samples: start..sample_planes,
                     flags,
                 }
@@ -113,24 +120,31 @@ impl ChunkCopy {
             flags: vec![0; flag_planes * pixels],
             frames,
             stride: pixels,
-            len: 0,
+            range: 0..0,
         }
     }
 
-    /// Copy `frames`' pixels `range` into the buffers, plane by plane, on [`READERS`] threads of
-    /// its own, each taking a run of the frames and the disjoint run of planes they own.
-    pub(crate) fn fill(&mut self, frames: &[StoredFrame], range: Range<usize>) {
-        debug_assert_eq!(frames.len(), self.frames.len());
+    /// Copy the pixels `range` of those of `frames` on the disk into the buffers, plane by plane,
+    /// on [`READERS`] threads of its own, each taking a run of the frames and the disjoint run of
+    /// planes they own.
+    ///
+    /// # Errors
+    ///
+    /// `cancel` was set: the planes then hold part of the chunk.
+    pub(crate) fn fill(
+        &mut self,
+        frames: &[StoredFrame],
+        range: Range<usize>,
+        cancel: &CancelToken,
+    ) -> Result<(), Cancelled> {
         debug_assert!(range.len() <= self.stride, "a chunk fits its planes");
-        self.len = range.len();
+        self.range = range.clone();
         let stride = self.stride;
-        let per_reader = frames.len().div_ceil(READERS).max(1);
+        let per_reader = self.frames.len().div_ceil(READERS).max(1);
         let (mut samples, mut flags) = (self.samples.as_mut_slice(), self.flags.as_mut_slice());
         thread::scope(|scope| {
-            for (frames, planes) in frames
-                .chunks(per_reader)
-                .zip(self.frames.chunks(per_reader))
-            {
+            let mut readers = ArrayVec::<_, READERS>::new();
+            for planes in self.frames.chunks(per_reader) {
                 let sample_planes = planes
                     .iter()
                     .map(|planes| planes.samples.len())
@@ -145,22 +159,27 @@ impl ChunkCopy {
                 let (own_flags, rest) = mem::take(&mut flags).split_at_mut(flag_planes * stride);
                 flags = rest;
                 let range = range.clone();
-                scope.spawn("lumos-reader", move || {
-                    Self::fill_frames(frames, own_samples, own_flags, stride, range);
-                });
+                readers.push(scope.spawn("lumos-reader", move || {
+                    let frames = planes.iter().map(|planes| &frames[planes.frame]);
+                    Self::fill_frames(frames, own_samples, own_flags, stride, &range, cancel)
+                }));
             }
-        });
+            readers
+                .into_iter()
+                .try_for_each(|reader| reader.join().expect("a chunk reader does not panic"))
+        })
     }
 
     /// Copy each of `frames`' planes over `range` into the next plane of `samples` or `flags`,
     /// `stride` apart.
-    fn fill_frames(
-        frames: &[StoredFrame],
+    fn fill_frames<'f>(
+        frames: impl Iterator<Item = &'f StoredFrame>,
         samples: &mut [f32],
         flags: &mut [u8],
         stride: usize,
-        range: Range<usize>,
-    ) {
+        range: &Range<usize>,
+        cancel: &CancelToken,
+    ) -> Result<(), Cancelled> {
         let mut sample_planes = samples.chunks_mut(stride);
         let mut flag_planes = flags.chunks_mut(stride);
         for frame in frames {
@@ -169,28 +188,38 @@ impl ChunkCopy {
                 let buffer = sample_planes
                     .next()
                     .expect("a plane for every sample plane");
-                buffer[..range.len()].copy_from_slice(plane.chunk(range.clone()));
+                copy_polled(plane, range, buffer, cancel)?;
             }
             if let Some(plane) = frame.flags() {
                 let buffer = flag_planes.next().expect("a plane for every flag plane");
-                buffer[..range.len()].copy_from_slice(plane.chunk(range.clone()));
+                copy_polled(plane, range, buffer, cancel)?;
             }
         }
+        Ok(())
     }
 
-    /// Into `out`, cleared first, each frame's chunk as the last [`Self::fill`] left it, shaped
-    /// as `frames` are.
-    pub(crate) fn views_into<'a>(&'a self, frames: &[StoredFrame], out: &mut Vec<FrameChunk<'a>>) {
+    /// Into `out`, cleared first, each of `frames`' chunk of the pixels the last [`Self::fill`]
+    /// read: in the buffers of one on the disk, in its planes of one in memory.
+    pub(crate) fn views_into<'a>(
+        &'a self,
+        frames: &'a [StoredFrame],
+        out: &mut Vec<FrameChunk<'a>>,
+    ) {
         let Self {
             samples,
             flags,
             stride,
-            len,
-            ..
+            range,
+            frames: copied,
         } = self;
-        let plane = |idx: usize| &samples[idx * stride..][..*len];
+        let len = range.len();
+        let plane = |idx: usize| &samples[idx * stride..][..len];
+        let mut copied = copied.iter().peekable();
         out.clear();
-        out.extend(frames.iter().zip(&self.frames).map(|(frame, planes)| {
+        out.extend(frames.iter().enumerate().map(|(idx, frame)| {
+            let Some(planes) = copied.next_if(|planes| planes.frame == idx) else {
+                return FrameChunk::borrowed(frame, range.clone());
+            };
             let channels = frame.image.channels.len();
             let mut quality = planes.samples.start + channels..planes.samples.end;
             FrameChunk {
@@ -205,18 +234,38 @@ impl ChunkCopy {
                         ))
                     })
                     .unwrap_or_else(|never| match never {}),
-                flags: planes.flags.map(|idx| &flags[idx * stride..][..*len]),
+                flags: planes.flags.map(|idx| &flags[idx * stride..][..len]),
             }
         }));
     }
 }
 
+/// Copy `plane`'s pixels `range` to the start of `buffer`, polling `cancel` before each run of
+/// [`CancelToken::POLL_CHUNK`]: a cold disk pages in a whole plane's chunk for seconds.
+fn copy_polled<T: Pod>(
+    plane: &StoredPlane<T>,
+    range: &Range<usize>,
+    buffer: &mut [T],
+    cancel: &CancelToken,
+) -> Result<(), Cancelled> {
+    let source = plane.chunk(range.clone());
+    for (into, from) in buffer[..range.len()]
+        .chunks_mut(CancelToken::POLL_CHUNK)
+        .zip(source.chunks(CancelToken::POLL_CHUNK))
+    {
+        Cancelled::check(cancel)?;
+        into.copy_from_slice(from);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use common::{Buffer2, TempDir};
+    use common::{Buffer2, CancelToken, TempDir};
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::combine::frame_read::frame_chunk::{ChunkCopy, FrameChunk};
+    use crate::error::Cancelled;
     use crate::frame::admitted::Admitted;
     use crate::frame::frame_quality::FrameQuality;
     use crate::frame_store::run_scratch::RunScratch;
@@ -225,9 +274,10 @@ mod tests {
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
 
-    /// A copied chunk reads what the planes hold there, plane for plane, for a frame with warp
-    /// planes and flags, spilled and resident alike: six pixels of three channels, the chunk pixels 2
-    /// to 5, then the last pixel alone.
+    /// A chunk reads what the planes hold there, plane for plane, for a frame with warp planes and
+    /// flags, the one on the disk copied and the ones in memory before and after it read where they
+    /// lie: six pixels of three channels, the chunk pixels 2 to 5, then the last pixel alone. The
+    /// buffers hold the one frame's five planes and its flags, three pixels of each.
     #[test]
     fn a_copied_chunk_reads_as_the_planes_do() {
         let dir = TempDir::new("frame_chunk_copy");
@@ -248,7 +298,9 @@ mod tests {
             confidence: Buffer2::new((6, 1), ramp(0.25)),
         };
         let stats = Admitted::measure(&image);
+        let resident = || StoredFrame::from_memory(image.clone(), warped.clone(), stats.clone());
         let frames = vec![
+            resident(),
             FrameWrite {
                 image: &image,
                 quality: warped.as_ref(),
@@ -257,14 +309,27 @@ mod tests {
             }
             .write(&scratch)
             .unwrap(),
-            StoredFrame::from_memory(image.clone(), warped, stats),
+            resident(),
         ];
         let mut copy = ChunkCopy::new(&frames, 3);
-        copy.fill(&frames, 2..5);
+        assert_eq!((copy.samples.len(), copy.flags.len()), (5 * 3, 3));
+        // A token set before the read copies nothing.
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        assert_eq!(copy.fill(&frames, 2..5, &cancelled), Err(Cancelled));
+        assert!(copy.samples.iter().all(|&sample| sample == 0.0));
+        assert!(copy.flags.iter().all(|&flags| flags == 0));
+
+        let running = CancelToken::new();
+        copy.fill(&frames, 2..5, &running).unwrap();
         let mut views = Vec::new();
         copy.views_into(&frames, &mut views);
         for (frame, copied) in frames.iter().zip(views) {
             let borrowed = FrameChunk::borrowed(frame, 2..5);
+            assert_eq!(
+                copied.channels[0].as_ptr() != borrowed.channels[0].as_ptr(),
+                frame.is_mapped()
+            );
             assert_eq!(copied.channels, borrowed.channels);
             assert_eq!(copied.flags, borrowed.flags);
             assert_eq!(
@@ -283,7 +348,7 @@ mod tests {
         }
 
         // The last chunk is shorter than the planes' room, one pixel: each plane reads it alone.
-        copy.fill(&frames, 5..6);
+        copy.fill(&frames, 5..6, &running).unwrap();
         let mut last = Vec::new();
         copy.views_into(&frames, &mut last);
         for (frame, copied) in frames.iter().zip(&last) {

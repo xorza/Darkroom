@@ -23,9 +23,11 @@ use crate::decl::func::event_lambda::EventLambda;
 use crate::decl::func::func_lambda::FuncLambda;
 use crate::decl::func::func_signature::FuncRef;
 use crate::exec::idx::{EventIdx, InputIdx, NodeIdx, OutputAddr, OutputIdx, SubscriberIdx};
+use crate::exec::program_event::ProgramEvent;
 use crate::graph::node::special::SpecialNode;
 use crate::identity::instance_path::InstancePath;
 use crate::identity::program_id::ProgramId;
+use crate::identity::{FuncId, PortId};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) enum ExecBinding {
@@ -37,6 +39,8 @@ pub(crate) enum ExecBinding {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExecInput {
+    /// The id the declaration gives the port, by which a report names it.
+    pub(crate) port: PortId,
     pub(crate) required: bool,
     /// The type the port declares. Of a path one, a bound value's filesystem referent contributes to
     /// this input's digest, and a run refuses a value this system cannot read as written; of an
@@ -69,11 +73,9 @@ pub(crate) struct ExecNode {
     /// node, or any node downstream of one, is `None`.
     pub(crate) behavior: FuncBehavior,
 
-    /// The authoring node's cache mode. Its two bits
-    /// ([`caches_in_ram`](crate::decl::cache_mode::CacheMode::caches_in_ram) /
-    /// [`persists_to_disk`](crate::decl::cache_mode::CacheMode::persists_to_disk)) gate RAM
-    /// retention and the disk load/store; disk is honored only when the node has a content digest
-    /// and a disk root is configured.
+    /// The authoring node's cache mode: [`CacheMode::caches_in_ram`] gates RAM retention and
+    /// [`CacheMode::disk`] the disk load/store; disk is honored only when the node has a content
+    /// digest and a disk root is configured.
     pub(crate) cache: CacheMode,
 
     /// `Some` for a built-in [`SpecialNode`] (lowered from a
@@ -168,6 +170,12 @@ impl CompiledGraph {
         self.node(program_id).is_some()
     }
 
+    /// The func `program_id` runs, a built-in's included; `None` where [`Self::contains`] is false.
+    pub fn func_id(&self, program_id: ProgramId) -> Option<FuncId> {
+        self.node(program_id)
+            .map(|node_idx| self[node_idx].func_ref.id())
+    }
+
     /// Each program node inside the instances `path` names, nested instances included, in id
     /// order: one contiguous run of the sorted ids, as every id beginning with the path sorts
     /// after it and before any id past it.
@@ -181,9 +189,20 @@ impl CompiledGraph {
 
     /// Whether any program node persists its value to disk.
     pub fn persists_to_disk(&self) -> bool {
-        self.e_nodes
-            .iter()
-            .any(|e_node| e_node.cache.persists_to_disk())
+        self.e_nodes.iter().any(|e_node| e_node.cache.disk)
+    }
+
+    /// Whether `event`, fired over `prev`, is one a loop over this program would fire too: both hold
+    /// the emitter, with one `func_ref`, as a replaced node keeps its id, and here the event has a
+    /// subscriber, which one of a disabled emitter has not.
+    pub(crate) fn keeps_event(&self, prev: &Self, event: ProgramEvent) -> bool {
+        let emitters = self.node(event.program_id).zip(prev.node(event.program_id));
+        emitters.is_some_and(|(here, there)| {
+            self[here].func_ref == prev[there].func_ref
+                && self.events[self[here].events]
+                    .get(event.event_idx)
+                    .is_some_and(|e_event| !e_event.subscribers.is_empty())
+        })
     }
 
     /// Move `col`, aligned to `prev`, onto this program's dense node space, pairing entries by
@@ -288,14 +307,18 @@ pub(crate) mod internals {
             node_idx
         }
 
-        /// A program of portless nodes under `program_ids`, sorted on the way in like the real
-        /// walk.
-        pub fn bare(program_ids: impl IntoIterator<Item = ProgramId>) -> Self {
-            let mut program_ids: Vec<ProgramId> = program_ids.into_iter().collect();
-            program_ids.sort_unstable();
+        /// A program of portless `nodes`, each with the func it runs, sorted on the way in like
+        /// the real walk.
+        pub fn bare(nodes: impl IntoIterator<Item = (ProgramId, FuncId)>) -> Self {
+            let mut nodes: Vec<(ProgramId, FuncId)> = nodes.into_iter().collect();
+            nodes.sort_unstable();
             let mut compiled = Self::default();
-            for program_id in program_ids {
-                compiled.push(program_id, ExecNode::bare());
+            for (program_id, func_id) in nodes {
+                let e_node = ExecNode {
+                    func_ref: portless_func_ref(func_id),
+                    ..ExecNode::bare()
+                };
+                compiled.push(program_id, e_node);
             }
             compiled
         }

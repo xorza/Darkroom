@@ -1,7 +1,6 @@
 #[cfg(feature = "real-data")]
 mod real_data;
 
-use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image_ops::stretch::test_internals::ToneCurve;
 use crate::image_ops::stretch::*;
@@ -195,23 +194,23 @@ fn auto_stretches_report_an_unreachable_background() {
         (0.999_99, 1.0, &[AutoStretch::Asinh]),
     ] {
         for &method in both {
-            let context = format!("{method}: median {median}, sigma {sigma}");
+            let ctx = format!("{method}: median {median}, sigma {sigma}");
             match (Bg { median, sigma }).auto_curve(method, 1.5, 0.2) {
                 // A median 1e-5 from white leaves the MTF's denominator 1.25e-5, and each of the
                 // four roundings beside 1, 6e-8, is 0.5 % of it.
                 Ok(curve) => {
-                    assert!(!failing.contains(&method), "{context}");
-                    assert_close!(curve.eval(median), 0.2, 0.02 * 0.2, "{context}");
+                    assert!(!failing.contains(&method), "{ctx}");
+                    assert_close!(curve.eval(median), 0.2, 0.02 * 0.2, "{ctx}");
                 }
                 Err(error) => {
-                    assert!(failing.contains(&method), "{context}");
+                    assert!(failing.contains(&method), "{ctx}");
                     assert!(
                         matches!(
                             error,
                             OpError::UnreachableBg { method: named, median: reported, .. }
                                 if reported == median && named == method
                         ),
-                        "{context}"
+                        "{ctx}"
                     );
                 }
             }
@@ -393,7 +392,8 @@ fn ghs_matches_an_f64_reference_through_both_limits() {
         0.5,
         2.0,
     ] {
-        for d in [0.5f32, 5.0, 12.0] {
+        // The last two are strengths of 5 and 10, the widest offered.
+        for d in [0.5f32, 5.0, 12.0, 147.413_16, 22_025.465] {
             for (sp, lp, hp) in [(0.3f32, 0.0f32, 1.0f32), (0.4, 0.15, 0.85)] {
                 let shape = GhsShape { d, b, sp, lp, hp };
                 let curve = GhsCurve::new(shape).unwrap();
@@ -471,11 +471,11 @@ fn ghs_identity_when_d_zero() {
     assert!(GhsCurve::new(shape).is_none());
     let method = StretchMethod::Ghs {
         black_point: 0.0,
-        d: 0.0,
-        b: 1.0,
-        sp: 0.3,
-        lp: 0.1,
-        hp: 0.9,
+        strength: 0.0,
+        local_intensity: 1.0,
+        symmetry_point: 0.3,
+        shadow_protection: 0.1,
+        highlight_protection: 0.9,
     };
     let curve = Curve::of(method, || {
         unreachable!("an explicit curve measures nothing")
@@ -586,31 +586,23 @@ fn ghs_clamps_out_of_range_input() {
     assert_eq!(c.eval(-2.0), 0.0, "negative input clamps to black");
 }
 
+/// The strength is `ln(D + 1)`: `ln 3` is a D of 2, whose curve at `b = 0`, `sp = lp = 0`, `hp = 1`
+/// takes 0.5 to `0.632121/0.864665 = 0.731059`.
 #[test]
-fn ghs_d_controls_strength() {
-    // With the symmetry point at the faint-signal level, stronger d lifts signal above sp higher.
-    let weak = GhsCurve::new(GhsShape {
-        d: 1.0,
-        b: 0.0,
-        sp: 0.1,
-        lp: 0.0,
-        hp: 1.0,
+fn ghs_strength_is_the_log_of_the_stretch_factor() {
+    let method = StretchMethod::Ghs {
+        black_point: 0.0,
+        strength: 3.0f32.libm_ln(),
+        local_intensity: 0.0,
+        symmetry_point: 0.0,
+        shadow_protection: 0.0,
+        highlight_protection: 1.0,
+    };
+    let curve = Curve::of(method, || {
+        unreachable!("an explicit curve measures nothing")
     })
-    .unwrap()
-    .eval(0.2);
-    let strong = GhsCurve::new(GhsShape {
-        d: 6.0,
-        b: 0.0,
-        sp: 0.1,
-        lp: 0.0,
-        hp: 1.0,
-    })
-    .unwrap()
-    .eval(0.2);
-    assert!(
-        strong > weak,
-        "stronger d lifts signal above sp more ({strong} > {weak})"
-    );
+    .unwrap();
+    assert_close!(curve.eval(0.5), 0.731_059, 16.0 * f32::EPSILON);
 }
 
 #[test]
@@ -621,11 +613,11 @@ fn ghs_end_to_end_lifts_the_background() {
     Stretch {
         method: StretchMethod::Ghs {
             black_point: 0.0,
-            d: 5.0,
-            b: 0.0,
-            sp: 0.1,
-            lp: 0.0,
-            hp: 1.0,
+            strength: 1.791_759,
+            local_intensity: 0.0,
+            symmetry_point: 0.1,
+            shadow_protection: 0.0,
+            highlight_protection: 1.0,
         },
         color: ColorMode::ColorPreserving,
     }
@@ -646,11 +638,11 @@ fn color_preserving_keeps_channel_ratio_and_caps_highlights() {
     let cfg = Stretch {
         method: StretchMethod::Ghs {
             black_point: 0.0,
-            d: 20.0,
-            b: -1.0,
-            sp: 0.0,
-            lp: 0.0,
-            hp: 1.0,
+            strength: 3.044_522,
+            local_intensity: -1.0,
+            symmetry_point: 0.0,
+            shadow_protection: 0.0,
+            highlight_protection: 1.0,
         },
         color: ColorMode::ColorPreserving,
     };
@@ -700,8 +692,8 @@ fn per_channel_neutralizes_color_preserving_keeps_it() {
         lr[0],
         lg[0]
     );
-    // Per-channel maps each channel's own median — pixel 0 in both — onto the target: neutral
-    // grey, to a few f32 roundings (16ε).
+    // Per-channel maps each channel's own median — pixel 0 in both — onto the target: a
+    // neutral, to a few f32 roundings (16ε).
     for (channel, value) in [("red", ur[0]), ("green", ug[0])] {
         assert!(
             (value - 0.25).abs() <= 16.0 * f32::EPSILON * 0.25,
@@ -757,10 +749,9 @@ fn subsampled_intensity_is_the_intensity_plane_subsampled() {
     let size = USize2::new(2_000_001, 1);
     let mut image = mono_image(size, (0..size.pixel_count()).map(|i| i as f32).collect());
     image.set_flags(PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &[0]));
-    let values = image.statistic_values(0);
+    let values = image.intensity().statistic_values();
     assert_eq!(values.len(), 1_000_000);
     assert_eq!(values[..3], [1.0, 3.0, 5.0]);
-    assert_eq!(image.intensity().statistic_values(), values);
 }
 
 /// An image of fills alone has nothing for an auto stretch to measure.
@@ -785,7 +776,7 @@ fn default_config_is_color_preserving_auto_asinh() {
 /// Faint Hα, (0.055, 0.05, 0.05) on a sky of 0.05, keeps its hue: the ratio is formed after the
 /// black point, so with the black point on the sky what is left is pure red, and green and blue
 /// come out 0 exactly. Formed with the sky in it, the same pixel comes out at 0.055 : 0.05, near
-/// grey.
+/// a neutral.
 #[test]
 fn faint_h_alpha_keeps_its_hue() {
     let stretch = |black_point: f32| {
@@ -793,11 +784,11 @@ fn faint_h_alpha_keeps_its_hue() {
         Stretch {
             method: StretchMethod::Ghs {
                 black_point,
-                d: 100.0,
-                b: -1.0,
-                sp: 0.0,
-                lp: 0.0,
-                hp: 1.0,
+                strength: 4.615_121,
+                local_intensity: -1.0,
+                symmetry_point: 0.0,
+                shadow_protection: 0.0,
+                highlight_protection: 1.0,
             },
             color: ColorMode::ColorPreserving,
         }
@@ -900,11 +891,11 @@ fn a_nan_sample_is_black_on_every_curve() {
     Stretch {
         method: StretchMethod::Ghs {
             black_point: 0.0,
-            d: 3.0,
-            b: 1.0,
-            sp: 0.5,
-            lp: 0.2,
-            hp: 0.8,
+            strength: 1.386_294,
+            local_intensity: 1.0,
+            symmetry_point: 0.5,
+            shadow_protection: 0.2,
+            highlight_protection: 0.8,
         },
         color: ColorMode::ColorPreserving,
     }
@@ -912,5 +903,44 @@ fn a_nan_sample_is_black_on_every_curve() {
     .unwrap();
     for channel in 0..3 {
         assert_eq!(image.channel(channel).pixels(), &[0.0], "channel {channel}");
+    }
+}
+
+/// Over half the samples at one value give a MAD of 0, and an auto stretch still places them on its
+/// target: 60 of 0.08 beside 20 of 0.07 and 20 of 0.6. The spread they lack is the image's
+/// quantization σ where it states one, else 0.001. One value throughout is flat and refused, and a
+/// flat channel beside two that are not leaves a color stretch its background.
+#[test]
+fn a_background_without_a_measured_spread_is_still_placed() {
+    let size = USize2::new(10, 10);
+    let plane: Vec<f32> = [(60, 0.08), (20, 0.07), (20, 0.6)]
+        .into_iter()
+        .flat_map(|(count, value)| iter::repeat_n(value, count))
+        .collect();
+    let sigma_of = |image: &LinearImage, channel: usize| {
+        let facts = &image.metadata.derived;
+        let bg = Bg::of_channel(image.samples(), channel, image.flags(), facts);
+        bg.unwrap().sigma
+    };
+    let mut image = mono_image(size, plane.clone());
+    assert_eq!(sigma_of(&image, 0), 0.001);
+    image.metadata.derived.set_quantization_sigma(Some(3e-4));
+    assert_eq!(sigma_of(&image, 0), 3e-4);
+    for stretch in [Stretch::auto_stf(), Stretch::auto_asinh()] {
+        let mut image = mono_image(size, plane.clone());
+        stretch.apply(&mut image).unwrap();
+        assert_close!(image.channel(0).pixels()[0], 0.25, 1e-5);
+
+        let mut flat = mono_image(size, vec![0.08; 100]);
+        match stretch.apply(&mut flat) {
+            Err(OpError::Flat { value }) => assert_eq!(value, 0.08),
+            other => panic!("{other:?}"),
+        }
+
+        let mut color = rgb_image(size, [plane.clone(), plane.clone(), vec![0.0; 100]]);
+        assert_eq!(sigma_of(&color, 2), 0.0);
+        stretch.apply(&mut color).unwrap();
+        assert!(color.channel(0).pixels()[0] > 0.0);
+        assert_eq!(color.channel(2).pixels()[0], 0.0);
     }
 }

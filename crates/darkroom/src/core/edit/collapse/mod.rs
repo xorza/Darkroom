@@ -15,6 +15,10 @@
 //! - **An expand joins what crosses the boundary**: a wire through it is live when both its legs
 //!   are, else a ghost, so a constant an inner input refuses stays as a ghost. Refused: dropping
 //!   it and counting the loss.
+//! - **A disabled instance hands on nothing that only passes through it**, as the compile reads it:
+//!   its consumer keeps the declared default, as when the instance is deleted. A wire from a node
+//!   that was inside stays, as that node is placed disabled. Refused: a ghost, which the next load
+//!   makes live again.
 //! - **A collapse keeps the nodes' ids** inside the new definition; an expand mints fresh ones,
 //!   as its nodes join a graph that may hold them already.
 //! - **Collapse and Expand are inverses**, as Blender's Make Group and Ungroup and ComfyUI's
@@ -28,7 +32,7 @@ use scenarium::{
     Binding, Boundary, Compound, CompoundId, EventPort, GhostBinding, GhostSource,
     GhostSubscription, Graph as CoreGraph, GraphId, InputDecl, InputPort, InputState, Interface,
     Library, Node, NodeId, Numbered, OutputDecl, OutputPort, PortId, Ports, SavedEvent,
-    Subscription, SubscriptionState, TriggerPort, TypeNames, Wiring,
+    Subscription, SubscriptionState, TriggerPort, Wiring,
 };
 use thiserror::Error;
 
@@ -37,6 +41,7 @@ use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::wire_key::WireKey;
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
+use crate::core::edit::fragment;
 use crate::core::edit::fragment::{Fragment, Remapped};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
@@ -95,23 +100,16 @@ pub(crate) fn collapse(
     selection: &BTreeSet<ItemId>,
 ) -> Option<Result<Plan, CollapseRefusal>> {
     let held = document.graphs.graph(graph);
-    let inside: BTreeSet<NodeId> = selection
-        .iter()
-        .filter_map(|item| item.node())
-        .filter(|&node_id| {
-            held.find(node_id)
-                .is_some_and(|node| node.boundary().is_none())
-        })
-        .collect();
+    let inside: BTreeSet<NodeId> = fragment::movable(held, selection).collect();
     if inside.is_empty() {
         return None;
     }
     let scope = document.graphs.scope(library, graph);
-    let name = |node_id: NodeId| match held.ghost_node(node_id) {
-        Some(ghost) => ghost.title().to_owned(),
-        None => scope
-            .title(held.find(node_id).expect("a crossing names a held node"))
-            .to_owned(),
+    let name = |node_id: NodeId| {
+        document
+            .node_name(library, graph, node_id)
+            .expect("a crossing names a held node")
+            .to_owned()
     };
     // The end outside of an edge with one end in the selection.
     let outside_end = |[from, to]: [NodeId; 2]| match (inside.contains(&from), inside.contains(&to))
@@ -319,7 +317,7 @@ pub(crate) fn collapse(
         compound,
         side,
         library: None,
-        type_names: TypeNames::default(),
+        ghosted: 0,
     })));
     plan.graph(GraphId::Compound(id), inside_intents);
     plan.graph(graph, outside);
@@ -329,7 +327,8 @@ pub(crate) fn collapse(
 /// Put the nodes of `instance`'s compound back in `graph` in its place, under fresh ids, each
 /// disabled where the instance is. A wire or a subscription through the compound's boundary joins
 /// its two legs, the outer one on the instance and the inner one on a boundary node
-/// ([`Expansion`]). The boundary nodes, the ghost nodes and the definition stay.
+/// ([`Expansion`]); a disabled instance hands on nothing that only passes through it, as the compile
+/// reads it. The boundary nodes, the ghost nodes and the definition stay.
 ///
 /// # Panics
 /// If `graph` holds no instance `instance`.
@@ -370,6 +369,7 @@ pub(crate) fn expand(
         instance,
         inner,
         fresh,
+        disabled: node.disabled,
     };
     let mut plan = Plan::default();
     plan.graph(graph, [GraphIntent::RemoveNode { node_id: instance }]);
@@ -393,6 +393,8 @@ struct Expansion<'a> {
     instance: NodeId,
     inner: &'a CoreGraph,
     fresh: HashMap<NodeId, NodeId>,
+    /// The instance is, so nothing passes through it.
+    disabled: bool,
 }
 
 /// One end of a subscription through the boundary: the port it names after the expand, whether the
@@ -436,6 +438,13 @@ impl Expansion<'_> {
                 (Crossed::In(_), Some(output)) if output.node_id == self.instance => {
                     legs_live &= matches!(state, InputState::Live(_));
                     at = Crossed::Out(output.port);
+                }
+                (Crossed::Out(_), source)
+                    if self.disabled
+                        && !source
+                            .is_some_and(|output| self.fresh.contains_key(&output.node_id)) =>
+                {
+                    return InputState::Unbound;
                 }
                 (Crossed::Out(_), Some(output)) if self.is_inputs(output.node_id) => {
                     legs_live &= matches!(state, InputState::Live(_));
@@ -506,7 +515,8 @@ impl Expansion<'_> {
     }
 
     /// Each emitter outside of the instance's trigger with each trigger inside that hears it, and
-    /// each emitter inside of an interface event with each trigger outside that hears it.
+    /// each emitter inside of an interface event with each trigger outside that hears it. One that
+    /// passes straight through a disabled instance joins nothing.
     fn joined_subscriptions(&self) -> Vec<GraphIntent> {
         let outputs = self.inner.outputs_node();
         let mut joined: BTreeMap<Subscription, SubscriptionState> = BTreeMap::new();
@@ -514,8 +524,8 @@ impl Expansion<'_> {
             let Subscription { event, trigger } = inside;
             let enters = self.is_inputs(event.node_id);
             let leaves = trigger.node_id == outputs;
-            if !enters && !leaves {
-                // The fragment holds it.
+            // The fragment holds one that stays inside.
+            if (!enters && !leaves) || (enters && leaves && self.disabled) {
                 continue;
             }
             let emitters: Vec<End<'_, EventPort>> = if enters {

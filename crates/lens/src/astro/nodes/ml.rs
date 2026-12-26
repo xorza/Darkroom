@@ -11,6 +11,7 @@ use scenarium::{
 };
 
 use crate::astro::nodes::{MlModelPaths, runtime};
+use crate::blocking;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
 const DENOISE_FUNC_ID: FuncId = FuncId::literal("ace786f9-8a02-4ed1-93a0-ad67bf0680f8");
@@ -36,7 +37,7 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 1);
                 let path = PathBuf::from(inputs[1].required_fs_path());
-                let mut image = runtime::take_planes(mem::take(&mut inputs[0]))?;
+                let mut image = runtime::take_planes(0, mem::take(&mut inputs[0]))?;
                 let output = run_model(state, path, denoise, move |model: &mut MlDenoise| {
                     model.apply(&mut image, &cancel).map(|()| image)
                 })
@@ -45,7 +46,7 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
                 Ok(())
             }),
         )
-        .revision(1)
+        .revision(2)
         .description("Denoises a stretched image with an ONNX model (DeepSNR).")
         .category("Astro")
         .pure()
@@ -71,7 +72,7 @@ fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 2);
                 let path = PathBuf::from(inputs[1].required_fs_path());
-                let mut image = runtime::take_planes(mem::take(&mut inputs[0]))?;
+                let mut image = runtime::take_planes(0, mem::take(&mut inputs[0]))?;
                 if need_stars {
                     let result = run_model(state, path, star_removal, move |model: &mut RemoveStars| {
                         model.split(image, &cancel)
@@ -89,7 +90,7 @@ fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>
                 Ok(())
             }),
         )
-        .revision(1)
+        .revision(2)
         .description(
             "Splits a stretched image into starless and stars with a StarNet ONNX model.",
         )
@@ -166,7 +167,7 @@ where
     R: Send + 'static,
 {
     let kept = state.take();
-    let (result, kept) = runtime::run_blocking_op(move || {
+    let (result, kept) = blocking::run(move || {
         let mut kept = KeptModel::current(kept, path, load)?;
         let result = op(&mut kept.model);
         Ok::<_, ModelError>((result, kept))

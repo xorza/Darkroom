@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::mem;
 
 use common::ErrorChain;
-use palantir::{DockOperation, Ui};
+use palantir::{DockOperation, TextEdit, Ui};
 use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
 
 use crate::core::document::tab_ref::TabRef;
@@ -15,6 +15,7 @@ use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::held_ask::HeldAsk;
 
 /// A frame's requests, in the order they were raised.
 ///
@@ -37,6 +38,9 @@ use crate::gui::frame::app_command::AppCommand;
 pub(crate) struct Requests {
     document: DocumentQueue,
     app: VecDeque<AppCommand>,
+    /// What waits for the open edit, from the input stage to the end of the same pass's record; at
+    /// most a landed archive, a handed-over document, a close request and the frame's chords.
+    held: Vec<HeldAsk>,
     /// Whether anything stranded the canvas's cross-frame geometry since the last spend.
     relayout_owed: bool,
     /// Whether a document opened or an edit changed what a run reads since the last spend; Run on
@@ -134,6 +138,22 @@ impl Requests {
         self.app.pop_front()
     }
 
+    /// Hold `ask` for [`Self::take_held`] until the field being edited has handed over its text,
+    /// which it does as it next records, its edit going on. Handed back where no field is edited.
+    pub(crate) fn hold(&mut self, ui: &mut Ui, ask: HeldAsk) -> Option<HeldAsk> {
+        if TextEdit::request_commit(ui) {
+            self.held.push(ask);
+            None
+        } else {
+            Some(ask)
+        }
+    }
+
+    /// Take what waited, in the order asked: once the pass's record has drained its edits.
+    pub(crate) fn take_held(&mut self) -> Vec<HeldAsk> {
+        mem::take(&mut self.held)
+    }
+
     /// Owe a relayout: something remeasured, so the cached geometry read next frame would be stale.
     pub(crate) const fn owe_relayout(&mut self) {
         self.relayout_owed = true;
@@ -156,12 +176,19 @@ impl Requests {
                 facts.ghosted
             )));
         }
+        if facts.entered_ghosts > 0 {
+            self.push_app(AppCommand::Warn(format!(
+                "the definitions brought in hold {} node(s), wire(s) or value(s) kept as ghosts",
+                facts.entered_ghosts
+            )));
+        }
     }
 
-    /// Owe what the edit that reported `facts` strands: a relayout if it strands the geometry,
-    /// a run if it changed what a run reads; and note that it landed.
+    /// Owe what the edit that reported `facts` strands: a relayout if it changed a definition,
+    /// which all that sizes a node is part of, a run if it changed what a run reads; and note that
+    /// it landed. A move owes neither, as a drag lands one each frame.
     pub(crate) const fn owe_after(&mut self, facts: EditFacts) {
-        self.relayout_owed |= facts.strands_geometry();
+        self.relayout_owed |= facts.definition;
         self.run_owed |= facts.program;
         self.edit_landed |= facts.committed && facts.refused.is_none();
     }
@@ -195,6 +222,12 @@ impl Requests {
     /// Whether no tier holds a request: so between two record passes, as each drains its own.
     pub(crate) const fn is_empty(&self) -> bool {
         self.document.is_empty() && self.app.is_empty()
+    }
+
+    /// Whether nothing waits for an open edit: so at the head of every pass, as the one that held
+    /// an ask released it.
+    pub(crate) const fn holds_none(&self) -> bool {
+        self.held.is_empty()
     }
 }
 

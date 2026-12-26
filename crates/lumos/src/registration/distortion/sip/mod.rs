@@ -19,12 +19,12 @@
 //!
 //! # Coefficient counts by order
 //!
-//! | Order | Terms per axis | Description |
-//! |-------|---------------|-------------|
-//! | 2     | 3             | Barrel/pincushion (u², uv, v²) |
-//! | 3     | 7             | + mustache distortion |
-//! | 4     | 12            | + higher-order |
-//! | 5     | 18            | Full SIP (HST-level) |
+//! | Order | Terms per axis |
+//! |-------|----------------|
+//! | 2     | 3              |
+//! | 3     | 7              |
+//! | 4     | 12             |
+//! | 5     | 18             |
 
 pub(crate) mod sip_order;
 
@@ -213,6 +213,22 @@ impl SipPolynomial {
             order,
             coefficients,
         }
+    }
+
+    /// The most the correction moves any point of the box from `min` to `max`, along each axis:
+    /// `Σ|c|·|u|ᵖ·|v|ᵠ` at the box's farthest offsets from the reference point, which bounds each
+    /// monomial over it.
+    pub(crate) fn reach_over(&self, min: DVec2, max: DVec2) -> DVec2 {
+        let [min, max] = [min, max].map(|corner| self.norm.normalize(corner).abs());
+        let powers = MonomialPowers::at(min.max(max));
+        let reach = self
+            .order
+            .terms()
+            .iter()
+            .zip(self.coeffs_u.iter().zip(&self.coeffs_v))
+            .map(|(&(p, q), (&u, &v))| DVec2::new(u.abs(), v.abs()) * (powers.u[p] * powers.v[q]))
+            .sum();
+        self.norm.denormalize_delta(reach)
     }
 
     fn correction_at(&self, p: DVec2) -> DVec2 {

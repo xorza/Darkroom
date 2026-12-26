@@ -93,6 +93,11 @@ impl F32x8 for Avx2F32 {
     }
 
     #[inline(always)]
+    fn spread_fourth(self) -> Self {
+        Self(unsafe { _mm256_permute_ps::<0xFF>(self.0) })
+    }
+
+    #[inline(always)]
     fn floor(self) -> Self {
         Self(unsafe { _mm256_floor_ps(self.0) })
     }

@@ -1,8 +1,5 @@
 //! [`PixelSample`]: one pixel's channels, in the type its image stores them in.
 
-use std::fmt;
-use std::fmt::{Display, Formatter};
-
 /// One pixel's channels in its image's own sample type: [`ColorFormat`]'s nine products as
 /// values, so none is invalid.
 ///
@@ -40,61 +37,9 @@ impl<T: Copy> Channels<T> {
     }
 }
 
-/// The places an `f32` sample is written to: a 16-bit frame's step, `1 / 65535`, is `0.0000153`,
-/// so five places tell apart what a `u16` source told apart to within one step.
-const F32_PLACES: usize = 5;
-
-/// Each channel in stored order, space-separated: an integer as stored, an `f32` to five
-/// places.
-impl Display for PixelSample {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        fn join<T>(
-            f: &mut Formatter<'_>,
-            values: &[T],
-            write: impl Fn(&mut Formatter<'_>, &T) -> fmt::Result,
-        ) -> fmt::Result {
-            for (idx, value) in values.iter().enumerate() {
-                if idx > 0 {
-                    f.write_str(" ")?;
-                }
-                write(f, value)?;
-            }
-            Ok(())
-        }
-        match self {
-            Self::U8(channels) => join(f, channels.as_slice(), |f, v| write!(f, "{v}")),
-            Self::U16(channels) => join(f, channels.as_slice(), |f, v| write!(f, "{v}")),
-            Self::F32(channels) => {
-                join(f, channels.as_slice(), |f, v| write!(f, "{v:.F32_PLACES$}"))
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::color::pixel_sample::{Channels, PixelSample};
-
-    /// An integer reads as stored, an `f32` to five places; a NaN reads as one.
-    #[test]
-    fn a_sample_writes_each_channel_in_its_own_type() {
-        let cases = [
-            (PixelSample::U8(Channels::Mono(255)), "255"),
-            (
-                PixelSample::U16(Channels::Rgb([0, 257, 65535])),
-                "0 257 65535",
-            ),
-            // 0.031_27 is 0.031269999… in f32, which rounds back to five places.
-            (PixelSample::F32(Channels::Mono(0.031_27)), "0.03127"),
-            (
-                PixelSample::F32(Channels::Rgba([1.0, -0.5, 1.0e-6, f32::NAN])),
-                "1.00000 -0.50000 0.00000 NaN",
-            ),
-        ];
-        for (sample, text) in cases {
-            assert_eq!(sample.to_string(), text);
-        }
-    }
+    use crate::color::pixel_sample::Channels;
 
     #[test]
     fn channels_come_from_one_three_or_four_values() {

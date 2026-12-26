@@ -92,12 +92,13 @@ fn cancelled_token_bails_the_demosaic() {
     assert!(rcd::demosaic(&bayer, &CancelToken::never()).is_ok());
 }
 
+/// Three tiles each way, so the parallel run hands them to more than one worker.
 #[test]
 fn parallel_rcd_matches_single_thread_bit_for_bit() {
     let size = if cfg!(miri) {
         USize2::new(20, 20)
     } else {
-        USize2::new(96, 80)
+        USize2::new(240, 238)
     };
     let data = Buffer2::from_fn(size, |at| {
         let idx = at.y * size.width + at.x;
@@ -131,11 +132,11 @@ fn mosaic(
     Buffer2::from_fn(size, |at| scene(at, pattern.color_at(at).idx()))
 }
 
-/// A constant color per channel (uniform grey and two distinct (R, G, B)) through every phase comes
-/// back as itself at every pixel, the interpolated border included, and each native sample
+/// A constant color per channel (uniform neutral and two distinct (R, G, B)) through every phase
+/// comes back as itself at every pixel, the interpolated border included, and each native sample
 /// exactly. The ratio correction is level-free, so it comes back to a few f32 roundings of each
-/// step: 2⁻²¹ of the value, eight units in the last place. The border averages equal neighbours
-/// and is exact up to rounding.
+/// step: 2⁻²¹ of the value, eight units in the last place. The border averages equal neighbours and
+/// is exact up to rounding.
 #[test]
 fn constant_color_reconstructs_on_every_phase() {
     let size = USize2::new(40, 36);

@@ -612,11 +612,9 @@ fn a_flat_topped_source_keeps_its_region_between_fainter_peaks() {
         poss(&maxima(&component, 3, 0.5)),
         [(10, 10), (4, 11), (18, 11)]
     );
-    let regions = deblended(&component, 3, 0.5);
-    assert_eq!(regions.len(), 3);
-    let top = regions
+    let regions: Vec<_> = deblended(&component, 3, 0.5)
         .iter()
-        .find(|region| region.peak == USizeVec2::new(10, 10))
-        .expect("the flat top is a region of its own");
-    assert!(top.area >= 4, "{}", top.area);
+        .map(|region| (region.peak.x, region.peak.y, region.area))
+        .collect();
+    assert_eq!(regions, [(10, 10, 34), (4, 11, 28), (18, 11, 38)]);
 }

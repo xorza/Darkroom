@@ -16,6 +16,7 @@ use fits_well::image::Bitpix;
 use fits_well::io::{HduKind, StreamReader};
 use fits_well::table::{Builder as TableBuilder, ColumnData, Table, WriteColumn};
 use fits_well::{FitsReader, FitsWriter};
+use imaginarium::ChannelLayout;
 
 use crate::calibration::bundle::error::{BundleError, DefectTableError};
 use crate::calibration::calibration_component::CalibrationComponent;
@@ -27,6 +28,7 @@ use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::PreparedFlat;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::flat_gain::shared_gains::SharedGains;
+use crate::image::frame_desc;
 use crate::image::metadata::fits_checksum_provenance::{FitsChecksumProvenance, FitsChecksumState};
 use crate::io::error::WriteError;
 use crate::io::fits::cfa::{self, CfaFitsHduMetadata};
@@ -362,8 +364,8 @@ fn encode_defect_map(map: &DefectMap) -> Result<EncodedDefectMap, WriteError> {
     Ok(EncodedDefectMap { table, header })
 }
 
-/// The sensor extent the table states; `None` when an extent is missing, not positive, or the two
-/// overflow.
+/// The sensor extent the table states; `None` when an extent is missing, not positive, or no
+/// frame's.
 fn read_defect_size(header: &Header) -> Result<Option<USize2>, BundleError> {
     let extent = |name: &str| -> Result<Option<usize>, BundleError> {
         Ok(header
@@ -374,9 +376,10 @@ fn read_defect_size(header: &Header) -> Result<Option<USize2>, BundleError> {
     let (Some(width), Some(height)) = (extent("LUMWID")?, extent("LUMHEI")?) else {
         return Ok(None);
     };
-    Ok(width
-        .checked_mul(height)
-        .map(|_| USize2::new(width, height)))
+    let size = USize2::new(width, height);
+    Ok(frame_desc::checked(size, ChannelLayout::Mono)
+        .is_ok()
+        .then_some(size))
 }
 
 #[cfg(test)]

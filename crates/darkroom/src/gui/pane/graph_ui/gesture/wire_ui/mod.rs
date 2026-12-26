@@ -52,6 +52,21 @@ impl WireUi {
         });
     }
 
+    /// Drops the wire when its node no longer declares the port it starts from.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
+        self.state = self.state.take().filter(|drag| {
+            let PortRef {
+                node_id,
+                kind,
+                port,
+            } = drag.from;
+            graph_ctx.node(node_id).is_some_and(|node| match kind {
+                PortKind::Input => node.input(port).is_some(),
+                PortKind::Output => node.output(port).is_some(),
+            })
+        });
+    }
+
     /// Drives the in-flight wire: tracks the snap target, and resolves on the button's release.
     ///
     /// While the wire is held, every port is rescanned each frame for the topmost opposite-kind port
@@ -218,14 +233,15 @@ fn exposed_on_boundary(ui: &mut Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Optio
             let input = decl.ports().input(start.port)?;
             let port = PortId::mint(|id| interface.ports().input(id).is_some());
             let mut exposed = port_edit::exposed_input(input.data_type, &[input]);
-            // What the input held is the port's default, so each instance goes on as it ran. A path
-            // is this machine's.
+            // What the input held is the port's default, as a run reads it, so each instance goes on
+            // as it ran. A path is this machine's.
             if let Some(Binding::Const(value)) = body
                 .wiring()
                 .binding(InputPort::new(start.node_id, start.port))
                 && value.as_fs_paths().is_none()
+                && let Some(value) = value.to_kind(input.data_type)
             {
-                let holding = exposed.clone().default(value.clone());
+                let holding = exposed.clone().default(value);
                 if graph_ctx.library().admits_default(&holding) {
                     exposed = holding;
                 }

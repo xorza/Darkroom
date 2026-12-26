@@ -2,11 +2,12 @@
 //! preview node published. One [`RunState`] per [`App`], updated as worker reports arrive.
 //!
 //! **Two halves with different owners.** `nodes` and `previews` belong to the open document and die
-//! with it ([`RunState::clear`]). `compiled`, `activity` and `cache_ram_bytes` describe the *worker* and
-//! are written only by what it reports: an in-flight run still reports against the program the
-//! worker acknowledged. A document swap asks the worker to drop its program and cache, and the
-//! `Cleared` acknowledgement resets them. Of the first half, `previews` is swept per node once a
-//! frame and `nodes` only wholesale; see the `nodes` field.
+//! with it ([`RunState::clear`]). `compiled`, `activity` and `cache_ram_bytes` describe the
+//! *worker* and are written only by what it reports: an in-flight run still reports against the
+//! program the worker acknowledged. A document swap asks the worker to drop its program and cache,
+//! and the `Cleared` acknowledgement resets `compiled` and `cache_ram_bytes`; `activity` moves by
+//! its own reports. Of the first half, `previews` is swept per node once a frame and `nodes` only
+//! wholesale; see the `nodes` field.
 //!
 //! Node statuses are keyed by program id, which every report names and the worker-confirmed
 //! [`CompiledGraph`] holds; an id this install never emitted is a protocol violation, not a node to
@@ -21,9 +22,14 @@
 //!
 //! # Decisions
 //!
+//! - **A result shows only where the node that gave it still runs the same func.** Each row holds
+//!   the func that ran, and a reader names the func the node runs now, so a node put in place of
+//!   another under its id, or an instance in place of another, reads as not run, and an undo brings
+//!   the result back. Refused: dropping rows on an edit, which loses them to an undo.
 //! - **An instance shows the worst status inside it and the time summed**, and its footer names
-//!   the node that failed ([`InstanceRunState`]). Each report is folded into the instances above
-//!   it when it lands, not read off the graph each frame.
+//!   the node that failed ([`InstanceRunState`]), while the node that status came from still runs
+//!   its func. Each report is folded into the instances above it when it lands, not read off the
+//!   graph each frame.
 
 pub(crate) mod run_outcome;
 
@@ -48,20 +54,33 @@ use scenarium::NodeExecStatus;
 use scenarium::NodeStep;
 use scenarium::RunError;
 use scenarium::WorkerActivity;
-use scenarium::{InstancePath, ProgramId};
+use scenarium::{FuncId, InstancePath, Library, PortId, ProgramId};
 use scenarium::{RunPhase, RunSummary};
 use scenarium::{WorkerError, WorkerReport};
 
 use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::state::run_state::run_outcome::RunOutcome;
 
-/// A report row can only name a node of the compiled graph the worker acknowledged; a miss is a
+/// The row of `program_id` as a run of `compiled` writes it: a fresh one where none is, or where
+/// the last one is of another func.
+///
+/// A report can only name a node of the compiled graph the worker acknowledged; a miss is a
 /// protocol violation.
-fn assert_reported(compiled: &CompiledGraph, program_id: ProgramId) {
-    debug_assert!(
-        compiled.contains(program_id),
-        "worker report identity must belong to the acknowledged compiled graph"
-    );
+fn reported<'a>(
+    nodes: &'a mut BTreeMap<ProgramId, NodeRunState>,
+    compiled: &CompiledGraph,
+    program_id: ProgramId,
+) -> &'a mut NodeRunState {
+    let func = compiled
+        .func_id(program_id)
+        .expect("a worker report names a node of the acknowledged compiled graph");
+    let node = nodes
+        .entry(program_id)
+        .or_insert_with(|| NodeRunState::new(func));
+    if node.func != func {
+        *node = NodeRunState::new(func);
+    }
+    node
 }
 
 /// Per-node execution outcome of the last run, with its detail, so the two cannot disagree.
@@ -78,14 +97,23 @@ pub(crate) enum ExecStatus {
         since: Instant,
         step: Option<NodeStep>,
     },
-    /// The input ports the run could not satisfy, by index on the node, including a port bound
-    /// to a disabled or missing producer.
-    MissingInputs(Vec<usize>),
+    /// The input ports the run could not satisfy, including a port bound to a disabled or missing
+    /// producer.
+    MissingInputs(Vec<PortId>),
     /// The failure's message; `None` while only live progress has reported it.
     Errored(Option<String>),
-    /// Never ran: a node before it failed. Apart from `Errored` so only the node that failed reads
+    /// Never ran, as another node failed. Apart from `Errored` so only the node that failed reads
     /// as the cause.
-    Skipped,
+    Skipped(SkipCause),
+}
+
+/// The node whose failure left another without a result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkipCause {
+    /// A node it reads from failed.
+    Upstream,
+    /// An identical node, whose result it would have taken, failed.
+    Twin,
 }
 
 impl ExecStatus {
@@ -97,15 +125,17 @@ impl ExecStatus {
             Self::Executed(_) => 2,
             Self::Running { .. } => 3,
             Self::MissingInputs(_) => 4,
-            Self::Skipped => 5,
+            Self::Skipped(_) => 5,
             Self::Errored(_) => 6,
         }
     }
 }
 
 /// Everything the editor knows about one node from the last run.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct NodeRunState {
+    /// The func that ran: the result is of no other.
+    func: FuncId,
     status: ExecStatus,
     logs: Vec<NodeLog>,
     /// RAM this node's cached output holds after the last run; zero unless it retains a value.
@@ -113,6 +143,19 @@ pub(crate) struct NodeRunState {
 }
 
 impl NodeRunState {
+    const fn new(func: FuncId) -> Self {
+        Self {
+            func,
+            status: ExecStatus::None,
+            logs: Vec::new(),
+            ram_bytes: 0,
+        }
+    }
+
+    pub(crate) const fn logs(&self) -> &[NodeLog] {
+        self.logs.as_slice()
+    }
+
     pub(crate) const fn status(&self) -> &ExecStatus {
         &self.status
     }
@@ -122,53 +165,73 @@ impl NodeRunState {
     }
 }
 
+/// Where a fold's status came from: a node and the func it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RanNode {
+    program_id: ProgramId,
+    func: FuncId,
+}
+
 /// What the nodes inside one instance came to in the last run: the status that asks most for a look
 /// by [`ExecStatus::severity`], `Executed` carrying their total time and `Running` the earliest
-/// start with its step, and the first node that failed. As a collapsed group's row sums its children
-/// in a profiler.
-#[derive(Default, Debug, PartialEq)]
+/// start with its step, and the node it came from, the first of its kind in program order. As a
+/// collapsed group's row sums its children in a profiler.
+#[derive(Debug, PartialEq)]
 pub(crate) struct InstanceRunState {
     status: ExecStatus,
     executed_secs: f64,
-    failed: Option<ProgramId>,
+    from: RanNode,
 }
 
 impl InstanceRunState {
+    /// What an instance came to whose first node with a row is `program_id`.
+    fn new(program_id: ProgramId, node: &NodeRunState) -> Self {
+        let mut instance = Self {
+            status: ExecStatus::None,
+            executed_secs: 0.0,
+            from: RanNode {
+                program_id,
+                func: node.func,
+            },
+        };
+        instance.absorb(program_id, node);
+        instance
+    }
+
     pub(crate) const fn status(&self) -> &ExecStatus {
         &self.status
     }
 
     /// The first node inside, in program order, the last run failed.
     pub(crate) const fn failed(&self) -> Option<ProgramId> {
-        self.failed
+        match self.status {
+            ExecStatus::Errored(_) => Some(self.from.program_id),
+            _ => None,
+        }
     }
 
-    /// Fold in `node`, the status of `program_id` inside this instance, which follows every node
+    /// Fold in `node`, the row of `program_id` inside this instance, which follows every node
     /// folded so far in program order.
-    fn absorb(&mut self, program_id: ProgramId, node: &ExecStatus) {
-        if let ExecStatus::Executed(secs) = node {
+    fn absorb(&mut self, program_id: ProgramId, node: &NodeRunState) {
+        let status = &node.status;
+        if let ExecStatus::Executed(secs) = status {
             self.executed_secs += secs;
         }
-        if let ExecStatus::Errored(_) = node
-            && self.failed.is_none()
-        {
-            self.failed = Some(program_id);
-        }
-        match (&self.status, node) {
+        let started_earlier = matches!(
+            (&self.status, status),
             (ExecStatus::Running { since: open, .. }, ExecStatus::Running { since, .. })
-                if since < open =>
-            {
-                self.status = node.clone();
-            }
-            _ if node.severity() > self.status.severity() => {
-                // An instance's missing inputs are its inner nodes', which name none of its own
-                // ports.
-                self.status = match node {
-                    ExecStatus::MissingInputs(_) => ExecStatus::MissingInputs(Vec::new()),
-                    other => other.clone(),
-                };
-            }
-            _ => {}
+                if since < open
+        );
+        if started_earlier || status.severity() > self.status.severity() {
+            // An instance's missing inputs are its inner nodes', which name none of its own ports.
+            self.status = match status {
+                ExecStatus::MissingInputs(_) => ExecStatus::MissingInputs(Vec::new()),
+                other => other.clone(),
+            };
+            self.from = RanNode {
+                program_id,
+                func: node.func,
+            };
         }
         if let ExecStatus::Executed(_) = self.status {
             self.status = ExecStatus::Executed(self.executed_secs);
@@ -192,10 +255,11 @@ pub(crate) struct RunState {
     /// 1. **Going stale on an edit is what these mean.** A status says what the last run said, not
     ///    what the graph would do now. Sweeping on delete would make delete-then-undo the one edit
     ///    that discards results.
-    /// 2. **Nothing reads a dead entry.** Every reader is a node widget.
+    /// 2. **Nothing reads a dead entry.** Every reader is a node widget, and one whose node runs
+    ///    another func than the entry's reads none.
     /// 3. **The memory is small and bounded:** an enum, a short `Vec<NodeLog>` and two strings per
-    ///    node, reset at the next completed run. The swept caches release textures up to 8192²
-    ///    RGBA8.
+    ///    node, reset at the next completed run. The swept caches release textures as
+    ///    large as the device takes.
     ///
     /// Ordered by program id, so the nodes inside one instance are one run of it.
     nodes: BTreeMap<ProgramId, NodeRunState>,
@@ -301,17 +365,20 @@ impl RunState {
         for path in self.stale_instances.drain(..) {
             let instance = path.instance().expect("a stale path names an instance");
             let parent = path.parent().expect("a stale path names an instance");
-            let mut folded = InstanceRunState::default();
             // Ordered by program id, the nodes inside an instance follow its own id in one run.
-            let inside = self
+            let mut inside = self
                 .nodes
                 .range((
                     Bound::Excluded(ProgramId::of(parent, instance)),
                     Bound::Unbounded,
                 ))
                 .take_while(|(id, _)| id.ids().starts_with(path.ids()));
+            let (&first, node) = inside
+                .next()
+                .expect("a stale instance holds the node whose row made it stale");
+            let mut folded = InstanceRunState::new(first, node);
             for (&program_id, node) in inside {
-                folded.absorb(program_id, &node.status);
+                folded.absorb(program_id, node);
             }
             self.instances.insert(path, folded);
         }
@@ -332,6 +399,10 @@ impl RunState {
                 self.compiled = None;
                 self.cache_ram_bytes = 0;
                 self.clear();
+                // Every report of the program that went came ahead of this one, so a failure that
+                // stands is that program's.
+                status.succeeded(StatusFamily::Cache);
+                status.succeeded(StatusFamily::Run);
             }
             WorkerReport::Evicted {
                 program_ids,
@@ -361,30 +432,30 @@ impl RunState {
         }
     }
 
-    pub(crate) fn exec_status(&self, id: ProgramId) -> &ExecStatus {
-        self.node(id)
-            .map_or(&ExecStatus::None, NodeRunState::status)
+    /// Everything the last run said of `id`, where it ran `func`.
+    pub(crate) fn node(&self, id: ProgramId, func: FuncId) -> Option<&NodeRunState> {
+        self.nodes.get(&id).filter(|node| node.func == func)
     }
 
-    /// Everything the last run said about `id`, or `None`; one lookup for a reader that asks
-    /// several things.
-    pub(crate) fn node(&self, id: ProgramId) -> Option<&NodeRunState> {
-        self.nodes.get(&id)
-    }
-
-    pub(crate) fn instance(&self, path: InstancePath) -> Option<&InstanceRunState> {
-        self.instances.get(&path)
-    }
-
-    pub(crate) fn logs(&self, id: ProgramId) -> &[NodeLog] {
-        self.nodes.get(&id).map_or(&[], |n| n.logs.as_slice())
+    /// What the nodes inside `path` came to, while the node that status came from still runs the
+    /// func it ran.
+    pub(crate) fn instance(
+        &self,
+        document: &Document,
+        library: &Library,
+        path: InstancePath,
+    ) -> Option<&InstanceRunState> {
+        self.instances.get(&path).filter(|instance| {
+            let RanNode { program_id, func } = instance.from;
+            document.program_func(library, program_id) == Some(func)
+        })
     }
 
     /// Live progress: overwrite the node's status with the newest one, so `Running` is replaced by
     /// the finish that follows. A step changes a running node alone: the work of a cancelled lambda
     /// can report one after its node, its run or its program ended.
     fn apply_progress(&mut self, program_id: ProgramId, phase: RunPhase) {
-        let reported = match phase {
+        let status = match phase {
             RunPhase::Working(step) => {
                 self.apply_step(program_id, step);
                 return;
@@ -400,8 +471,7 @@ impl RunState {
             .compiled
             .as_ref()
             .expect("worker reported node progress before installing a compiled graph");
-        assert_reported(compiled, program_id);
-        self.nodes.entry(program_id).or_default().status = reported;
+        reported(&mut self.nodes, compiled, program_id).status = status;
         self.mark_instances_stale(program_id);
     }
 
@@ -409,9 +479,9 @@ impl RunState {
         let installed = self
             .compiled
             .as_ref()
-            .is_some_and(|compiled| compiled.contains(program_id));
-        if installed
-            && let Some(node) = self.nodes.get_mut(&program_id)
+            .and_then(|compiled| compiled.func_id(program_id));
+        if let Some(node) = self.nodes.get_mut(&program_id)
+            && installed == Some(node.func)
             && let ExecStatus::Running { step, .. } = &mut node.status
         {
             *step = Some(reported);
@@ -439,8 +509,8 @@ impl RunState {
             while !path.is_main() {
                 self.instances
                     .entry(path)
-                    .or_default()
-                    .absorb(program_id, &node.status);
+                    .and_modify(|instance| instance.absorb(program_id, node))
+                    .or_insert_with(|| InstanceRunState::new(program_id, node));
                 path = path
                     .parent()
                     .expect("a path past the main graph has a parent");
@@ -461,10 +531,13 @@ impl RunState {
             node.ram_bytes = 0;
         }
         for node in &update.nodes {
-            assert_reported(compiled, node.program_id);
-            let program_id = node.program_id;
+            if node.status.is_none() && node.ram_bytes == 0 {
+                continue;
+            }
+            let row = reported(&mut self.nodes, compiled, node.program_id);
+            row.ram_bytes = node.ram_bytes;
             if let Some(status) = &node.status {
-                let status = match status {
+                row.status = match status {
                     NodeExecStatus::Cached => ExecStatus::Cached,
                     NodeExecStatus::Executed { elapsed_secs } => {
                         ExecStatus::Executed(*elapsed_secs)
@@ -474,22 +547,18 @@ impl RunState {
                     }
                     NodeExecStatus::Errored {
                         error: RunError::SkippedUpstream,
-                    } => ExecStatus::Skipped,
+                    } => ExecStatus::Skipped(SkipCause::Upstream),
+                    NodeExecStatus::Errored {
+                        error: RunError::SkippedTwin,
+                    } => ExecStatus::Skipped(SkipCause::Twin),
                     NodeExecStatus::Errored { error } => {
                         ExecStatus::Errored(Some(ErrorChain::new(error).to_string()))
                     }
                 };
-                self.nodes.entry(program_id).or_default().status = status;
-            }
-            if node.ram_bytes > 0 {
-                self.nodes.entry(program_id).or_default().ram_bytes = node.ram_bytes;
             }
         }
         for entry in &update.logs {
-            assert_reported(compiled, entry.program_id);
-            self.nodes
-                .entry(entry.program_id)
-                .or_default()
+            reported(&mut self.nodes, compiled, entry.program_id)
                 .logs
                 .push(NodeLog {
                     level: entry.level,
@@ -560,15 +629,51 @@ impl RunState {
 
 #[cfg(test)]
 pub(crate) mod test_internals {
+    use crate::core::document::Document;
     use crate::core::status_log::StatusLog;
     use crate::gui::state::run_state::RunState;
-    use scenarium::{CompiledGraph, ProgramId, RunPhase, RunSummary, WorkerReport};
+    use scenarium::{
+        CompiledGraph, Library, ProgramId, RunPhase, RunSummary, WorkerActivity, WorkerReport,
+    };
     use std::sync::Arc;
 
     impl RunState {
+        pub(crate) const fn set_activity(&mut self, activity: WorkerActivity) {
+            self.activity = activity;
+        }
+
+        /// Take in the install of a program of exactly `nodes`, each running what it runs in
+        /// `document`.
+        pub(crate) fn install(
+            &mut self,
+            document: &Document,
+            library: &Library,
+            nodes: impl IntoIterator<Item = ProgramId>,
+        ) {
+            let nodes = nodes.into_iter().map(|id| {
+                let func = document
+                    .program_func(library, id)
+                    .expect("a program holds nodes with a body alone");
+                (id, func)
+            });
+            self.apply_report(
+                WorkerReport::Installed {
+                    compiled: Arc::new(CompiledGraph::bare(nodes)),
+                    cache_ram_bytes: 0,
+                },
+                &mut StatusLog::default(),
+            );
+        }
+
         /// Take in `phase` as the worker's report on `node`, of a program of that node alone.
-        pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
-            self.compiled = Some(Arc::new(CompiledGraph::bare([node])));
+        pub(crate) fn progress(
+            &mut self,
+            document: &Document,
+            library: &Library,
+            node: ProgramId,
+            phase: RunPhase,
+        ) {
+            self.install(document, library, [node]);
             self.apply_report(
                 WorkerReport::Progress {
                     program_id: node,
@@ -579,9 +684,14 @@ pub(crate) mod test_internals {
         }
 
         /// Take in `summary` as the worker's completed run of a program of exactly its rows' nodes.
-        pub(crate) fn complete(&mut self, summary: RunSummary) {
+        pub(crate) fn complete(
+            &mut self,
+            document: &Document,
+            library: &Library,
+            summary: RunSummary,
+        ) {
             let nodes = summary.nodes.iter().map(|row| row.program_id);
-            self.compiled = Some(Arc::new(CompiledGraph::bare(nodes)));
+            self.install(document, library, nodes);
             self.apply_report(
                 WorkerReport::Completed(Arc::new(summary)),
                 &mut StatusLog::default(),

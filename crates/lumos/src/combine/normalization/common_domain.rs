@@ -227,19 +227,9 @@ mod tests {
         for pixels in [1024 * 1024usize, 6144 * 6144] {
             let mask = CommonDomain::full_mask(pixels);
             let packed = BitBuffer2::heap_bytes(mask.size());
-            let unpacked = pixels * size_of::<bool>();
             assert_eq!(CommonDomain::heap_bytes(pixels), packed, "{pixels} px");
-
-            // Rows pad to 128 bits, so a single-row mask carries at most 15 bytes of slack.
-            assert!(
-                packed >= pixels / 8 && packed <= pixels / 8 + 16,
-                "{pixels} px: {packed} B is not one bit per pixel (+padding)"
-            );
-            assert_eq!(
-                unpacked / packed,
-                8,
-                "{pixels} px: packing should be 8x, got {unpacked} B unpacked vs {packed} B packed"
-            );
+            // Rows pad to 128 bits, which both counts are a multiple of.
+            assert_eq!(packed, pixels / 8, "{pixels} px");
         }
 
         // 1000 pixels end 40 bits into their last word, and the 24 bits past them are clear, so a

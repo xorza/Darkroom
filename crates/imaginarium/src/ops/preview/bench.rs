@@ -8,7 +8,7 @@ use criterion::{BenchmarkId, Criterion};
 use common::USize2;
 use common::bench::{Kind, Scale};
 
-use crate::bench::fixture::{self, Backend};
+use crate::bench::fixture::{self, BenchBackend};
 use crate::bench::scene::{self, FRAME};
 use crate::color::color_format::ColorFormat;
 use crate::ops::preview::Preview;
@@ -30,7 +30,7 @@ pub(crate) fn integration(c: &mut Criterion) {
         group.throughput(fixture::throughput(pixels, format.byte_len()));
         let mut source = None;
         group.bench_function(
-            BenchmarkId::new(Backend::Cpu.id(), fixture::format_id(format)),
+            BenchmarkId::new(BenchBackend::Cpu.id(), fixture::format_id(format)),
             |b| {
                 let frame = source.get_or_insert_with(|| scene::sky(format, FRAME, 1));
                 b.iter_with_large_drop(|| preview.to_rgba8(black_box(frame)));

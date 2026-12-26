@@ -2,8 +2,10 @@
 //! frames' scatter.
 
 use common::par;
+use glam::USizeVec2;
 use rayon::prelude::*;
 
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::drizzle::blot_rejection::BlotRejection;
 use crate::image::quality_map::QualityMap;
 use crate::stack_product::StackProduct;
@@ -16,26 +18,33 @@ pub(crate) struct StackRejection {
     /// from frame to frame, or whose photons no gain counts. `None` for a median, which measures
     /// neither.
     scatter: Option<QualityMap>,
+    /// The samples the stack left out on a grown trail.
+    pub(crate) trails: Option<TrailMasks>,
 }
 
 impl StackRejection {
-    /// `bands` against `stack`, whose frames scatter by `dispersion`.
+    /// `bands` against `stack`, whose frames scatter by `dispersion` and left out `trails`.
     pub(crate) fn against(
         bands: BlotRejection,
         stack: &StackProduct,
         dispersion: Option<QualityMap>,
+        trails: Option<TrailMasks>,
     ) -> Self {
         let planes = dispersion.zip(stack.inverse_variance.as_ref());
         let scatter = planes.map(|(mut ratios, inverse_variance)| {
             for channel in 0..stack.image.channel_count() {
-                par::iter_mut(ratios.channel_mut(channel).pixels_mut())
+                par::iter_mut(&mut ratios.channel_mut(channel))
                     .zip(par::iter(inverse_variance.channel(channel).pixels()))
                     // Too few frames to scatter leave a NaN, which `max` reads as 1.
                     .for_each(|(value, &inverse)| *value = (*value * inverse).max(1.0));
             }
             ratios
         });
-        Self { bands, scatter }
+        Self {
+            bands,
+            scatter,
+            trails,
+        }
     }
 
     /// The scatter at `idx` of the stack in `channel`.
@@ -44,6 +53,14 @@ impl StackRejection {
         self.scatter
             .as_ref()
             .map_or(1.0, |scatter| scatter.channel(channel)[idx])
+    }
+
+    /// Whether the stack left out what `frame` holds at its pixel `at` as part of a trail.
+    #[inline]
+    pub(crate) fn on_trail(&self, frame: usize, at: USizeVec2) -> bool {
+        self.trails
+            .as_ref()
+            .is_some_and(|trails| trails.marked(frame, at.y, &[at.x]) == [true])
     }
 }
 
@@ -58,6 +75,7 @@ mod test_internals {
             Self {
                 bands,
                 scatter: None,
+                trails: None,
             }
         }
     }

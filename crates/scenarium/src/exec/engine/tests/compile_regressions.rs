@@ -6,7 +6,6 @@ use crate::decl::ports::OutputDecl;
 use crate::decl::ports::{InputDecl, Numbered};
 use crate::exec::compile::compiled_graph::ExecBinding;
 use crate::graph::manifest::Manifest;
-use crate::identity::PortId;
 
 /// The output pool is range-addressed: when a consumer precedes its producer in insertion order,
 /// lowering claims the producer's index early while ranges are assigned in emit order, so an
@@ -142,7 +141,7 @@ async fn a_detached_producer_leaves_its_consumer_missing_an_input() {
     let run = e.run_sinks().await;
     assert_eq!(
         run.missing_ports("sum"),
-        [0],
+        [PortId::new(1)],
         "the input `get_a` fed is missing on that exact port"
     );
 }

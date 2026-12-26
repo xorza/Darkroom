@@ -2,19 +2,12 @@
 
 use libraw::CodecFacts;
 
-/// The decoder LibRaw chose for a file at identify, with the facts of its codec lumos needs.
+/// The decoder LibRaw chose for a file at identify, as far as lumos treats decoders apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RawDecoder {
-    /// Canon's CR3 codec: lossless, or with `lossy` its wavelet C-RAW, whose quantization steps
-    /// are many ADU and whose codes never pass through LibRaw's `curve`.
-    Crx {
-        lossy: bool,
-    },
-    /// Fuji's compressed RAF: lossless, or with `lossy` quantized through its own tables, never
-    /// through `curve`.
-    FujiCompressed {
-        lossy: bool,
-    },
+    /// A codec that quantizes past one ADU, by steps LibRaw's `curve` does not state: Canon's
+    /// wavelet C-RAW, Fuji's lossy RAF, Panasonic's but its packed one, Samsung's third.
+    Lossy,
     /// A Phase One IIQ: LibRaw subtracts its black and per-row and per-column corrections only in
     /// its own processing.
     PhaseOne,
@@ -22,7 +15,7 @@ pub(super) enum RawDecoder {
     /// negatives to 0 and truncating the rest.
     FloatingPoint,
     /// A decoder that settles the mosaic's `filters` while decoding, after the identify a header
-    /// read stops at: the Raspberry Pi and Nokia sensor dumps, and Pentax's 4-shot.
+    /// read stops at: the Nokia sensor dumps.
     FiltersAtDecode,
     Other,
 }
@@ -34,34 +27,21 @@ impl RawDecoder {
         if facts.floating_point {
             return Self::FloatingPoint;
         }
-        match facts.name {
-            b"crxLoadRaw()" => Self::Crx {
-                lossy: facts
-                    .crx
-                    .is_none_or(|coding| coding.enc_type == 3 || coding.image_levels > 0),
-            },
-            b"fuji_compressed_load_raw()" => Self::FujiCompressed {
-                lossy: !facts.fuji_lossless,
-            },
+        let lossy = match facts.name {
+            b"crxLoadRaw()" => facts
+                .crx
+                .is_none_or(|coding| coding.enc_type == 3 || coding.image_levels > 0),
+            b"fuji_compressed_load_raw()" => !facts.fuji_lossless,
+            // `RawFormat` 5 packs the samples whole.
+            b"panasonic_load_raw()" => facts.panasonic_encoding != 5,
+            b"panasonicC6_load_raw()" | b"panasonicC8_load_raw()" | b"samsung3_load_raw()" => true,
             b"phase_one_load_raw()" | b"phase_one_load_raw_c()" | b"phase_one_load_raw_s()" => {
-                Self::PhaseOne
+                return Self::PhaseOne;
             }
-            b"rpi_load_raw8"
-            | b"rpi_load_raw12"
-            | b"rpi_load_raw14"
-            | b"rpi_load_raw16"
-            | b"nokia_load_raw()"
-            | b"pentax_4shot_load_raw()" => Self::FiltersAtDecode,
-            _ => Self::Other,
-        }
-    }
-
-    /// Whether the codec quantizes past one ADU.
-    pub(super) const fn lossy(self) -> bool {
-        matches!(
-            self,
-            Self::Crx { lossy: true } | Self::FujiCompressed { lossy: true }
-        )
+            b"nokia_load_raw()" => return Self::FiltersAtDecode,
+            _ => false,
+        };
+        if lossy { Self::Lossy } else { Self::Other }
     }
 }
 

@@ -13,7 +13,8 @@ pub struct ColorData<'a> {
     pub cblack: &'a [u32; CBLACK_LEN],
     /// The white level in ADU.
     pub maximum: u32,
-    /// Each channel's linear limit the maker notes state, `0` where they state none.
+    /// Each channel's linear limit, `0` where LibRaw has none: what the maker notes state, a DNG's
+    /// `LinearResponseLimit`, or `maximum / 1.07` for a Nikon that states none.
     pub linear_max: [u32; 4],
     /// The camera's as-shot white balance multipliers, `[R, G1, B, G2]`.
     pub cam_mul: [f32; 4],

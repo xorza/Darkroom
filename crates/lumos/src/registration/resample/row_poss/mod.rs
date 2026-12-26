@@ -29,7 +29,7 @@ impl RowPoss {
     pub(super) fn fill(&mut self, y: usize, transform: &WarpTransform, extent: &WarpExtent) {
         let WarpExtent {
             sizes: WarpSizes { source, output },
-            columns,
+            cols,
             rows,
         } = extent;
         let source = *source;
@@ -41,9 +41,9 @@ impl RowPoss {
         if let Some(sip) = transform.sip() {
             if rows.contains(&y) {
                 let row = sip.row(y_on_reference);
-                self.poss.resize(columns.start, None);
+                self.poss.resize(cols.start, None);
                 self.poss.extend(
-                    on_reference(columns.clone(), left).map(|x| {
+                    on_reference(cols.clone(), left).map(|x| {
                         SourcePos::within(transform.linear().apply(row.correct(x)), source)
                     }),
                 );
@@ -93,15 +93,15 @@ impl RowPoss {
     }
 }
 
-/// `columns` of an output whose first is `left` of the reference, there: counted in integers, so
+/// `cols` of an output whose first is `left` of the reference, there: counted in integers, so
 /// the origin costs a pixel nothing.
 #[expect(
     clippy::cast_possible_wrap,
     reason = "an image's columns are far below i64::MAX"
 )]
-fn on_reference(columns: Range<usize>, left: i64) -> impl ExactSizeIterator<Item = f64> {
-    let first = columns.start as i64 + left;
-    (0..columns.len()).map(move |x| (first + x as i64) as f64)
+fn on_reference(cols: Range<usize>, left: i64) -> impl ExactSizeIterator<Item = f64> {
+    let first = cols.start as i64 + left;
+    (0..cols.len()).map(move |x| (first + x as i64) as f64)
 }
 
 #[cfg(feature = "internals")]

@@ -4,7 +4,7 @@ use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 
 /// Configuration for final star-quality filtering and duplicate removal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FilterConfig {
     pub min_snr: f32,
     /// The least the eccentricity cut can be, whatever the frame: 0.866 is an axis ratio of ½.

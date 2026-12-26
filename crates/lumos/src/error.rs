@@ -18,7 +18,7 @@ pub struct InvalidConfigField {
     /// The accepted range as prose, completing "`<field>` must be …": `"finite and positive"`,
     /// `"between 16 and 256"`.
     pub expected: &'static str,
-    /// The rejected value. Integer fields widen into it exactly: counts stay far below 2^53.
+    /// The rejected value, for the message: a count past 2^53 is rounded.
     pub value: f64,
     /// The other operand when `expected` names a second field rather than a constant bound.
     pub bound: Option<f64>,

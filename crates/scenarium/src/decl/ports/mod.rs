@@ -3,7 +3,7 @@
 //!
 //! A func's ports and a compound's interface are both a `Ports`, held to one rule
 //! ([`Ports::check`]), so a port exposed on an interface keeps what made it: a const-only input,
-//! a picker, an enum.
+//! a span, an enum.
 //!
 //! # Decisions
 //!
@@ -28,13 +28,11 @@ use std::ops::{Deref, DerefMut};
 use serde::{Deserialize, Serialize};
 
 use crate::data::const_value::ConstValue;
-use crate::data::data_type::enum_type::EnumId;
 use crate::data::data_type::{DataType, Strictness};
 use crate::decl::ports::error::{PortList, PortsError};
 use crate::decl::value_domain::ValueDomain;
 use crate::decl::value_domain::float_span::FloatSpan;
 use crate::decl::value_domain::int_span::IntSpan;
-use crate::decl::value_domain::value_variant::ValueVariant;
 use crate::identity::PortId;
 
 pub(crate) mod error;
@@ -125,49 +123,37 @@ impl InputDecl {
 
     /// The constants the input admits; see [`ValueDomain`].
     #[must_use]
-    pub fn domain(mut self, domain: ValueDomain) -> Self {
+    pub const fn domain(mut self, domain: ValueDomain) -> Self {
         self.domain = domain;
         self
     }
 
     #[must_use]
-    pub fn variants(self, variants: Vec<ValueVariant>) -> Self {
-        self.domain(ValueDomain::Variants(variants))
-    }
-
-    #[must_use]
-    pub fn int_span(self, span: IntSpan) -> Self {
+    pub const fn int_span(self, span: IntSpan) -> Self {
         self.domain(ValueDomain::Int(span))
     }
 
     #[must_use]
-    pub fn float_span(self, span: FloatSpan) -> Self {
+    pub const fn float_span(self, span: FloatSpan) -> Self {
         self.domain(ValueDomain::Float(span))
     }
 
     /// Whether `value` may sit on this input as a `Const`: the whole const gate, at declaration
     /// and at compile time. Ahead of [`DataType::accepts_const`] it applies:
     ///
-    /// - the **domain**: a picker takes exactly one of the values it offers, whatever its declared
-    ///   type says, and a span refuses a number outside it, read as the func reads it;
-    /// - `Null` is "explicitly unset", so it fits an optional port and no required one (lens's
-    ///   config machinery authors it on `Option`-field inputs and reads it back as `None`).
+    /// - a float that is not finite is refused, whatever the input: no editor holds one, and no
+    ///   func states what it means;
+    /// - the **domain**: a span refuses a number outside it, read as the func reads it.
     pub(crate) fn accepts_const(
         &self,
         value: &ConstValue,
         strictness: Strictness,
-        enum_variant: impl FnOnce(EnumId, &str) -> bool,
+        variant: impl FnOnce(DataType, &str) -> bool,
     ) -> bool {
-        match (&self.domain, self.domain.admits(value)) {
-            (ValueDomain::Variants(_), Some(admitted)) => return admitted,
-            (_, Some(false)) => return false,
-            _ => {}
+        if matches!(value, ConstValue::Float(float) if !float.is_finite()) {
+            return false;
         }
-        if matches!(value, ConstValue::Null) {
-            return !self.required;
-        }
-        self.data_type
-            .accepts_const(value, strictness, enum_variant)
+        self.domain.admits(value) && self.data_type.accepts_const(value, strictness, variant)
     }
 }
 
@@ -235,8 +221,9 @@ impl Ports {
     /// Hold these ports to the rules every declaration passes: each id is unique among the ports
     /// of its side, each type names its registered entry under a set id, each domain fits its
     /// input's type, and each default fits its input. Exact kinds for a scalar default, as nobody
-    /// chose a coercion here; an enum default need only be an enum literal, as the variants are
-    /// the library's, which [`LibraryBuilder::build`](crate::LibraryBuilder::build) holds it to.
+    /// chose a coercion here; an enum's or a custom type's default need only be an enum literal, as
+    /// the variants are the library's, which
+    /// [`LibraryBuilder::build`](crate::LibraryBuilder::build) holds it to.
     pub fn check(&self) -> Result<(), PortsError> {
         check_ids(self.inputs.iter().map(|input| input.id), PortList::Inputs)?;
         check_ids(

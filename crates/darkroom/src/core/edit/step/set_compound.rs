@@ -19,6 +19,8 @@ pub(crate) struct SetCompound {
     compound: Compound,
     side: CompoundSide,
     edit: EntryEdit,
+    /// How many ghosts entering the document made of it; 0 for a removal.
+    ghosted: usize,
 }
 
 /// Which way a [`SetCompound`] moves its compound when it applies.
@@ -38,13 +40,20 @@ impl EntryEdit {
 }
 
 impl SetCompound {
-    /// Put `compound` into the document under `id`, with `side`.
-    pub(crate) const fn insertion(id: CompoundId, compound: Compound, side: CompoundSide) -> Self {
+    /// Put `compound` into the document under `id`, with `side`, `ghosted` of what it held kept as
+    /// ghosts.
+    pub(crate) const fn insertion(
+        id: CompoundId,
+        compound: Compound,
+        side: CompoundSide,
+        ghosted: usize,
+    ) -> Self {
         Self {
             id,
             compound,
             side,
             edit: EntryEdit::Insertion,
+            ghosted,
         }
     }
 
@@ -62,6 +71,7 @@ impl SetCompound {
                 .into(),
             side: document.sides[&id].clone(),
             edit: EntryEdit::Removal,
+            ghosted: 0,
         }
     }
 
@@ -88,6 +98,7 @@ impl SetCompound {
     pub(super) const fn facts(&self) -> EditFacts {
         EditFacts {
             node_set: true,
+            entered_ghosts: self.ghosted,
             touched: Touched::Graph(GraphId::Compound(self.id)),
             program: true,
             definition: true,

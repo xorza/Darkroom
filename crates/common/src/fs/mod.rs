@@ -2,6 +2,12 @@
 //! calls of `std::fs` and `std::path::Path` under their own names, atomic same-directory
 //! publication, and the identity a cache keyed on a file compares.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the one route to the file system"
+)]
+
 pub(crate) mod file_identity;
 pub(crate) mod file_lock;
 pub(crate) mod folder_watch;
@@ -13,6 +19,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use crate::platform;
 
@@ -23,6 +30,10 @@ const NAME_BYTES_MAX: usize = 255;
 /// The links a path is followed through, as many as Linux follows
 /// ([path_resolution(7)](https://man7.org/linux/man-pages/man7/path_resolution.7.html)).
 const LINKS_MAX: usize = 40;
+
+/// Longer than any one write takes, so a temporary this old is one a killed process left, never a
+/// write in progress.
+const STALE_TEMPORARY: Duration = Duration::from_hours(24);
 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     fs::read(path)
@@ -155,26 +166,11 @@ struct Publication {
 }
 
 impl Publication {
-    fn commit(mut self, file: File) -> io::Result<()> {
-        // `seal` closes the handle on every path, before a failure drops `self` and removes the
-        // temporary: Windows refuses to remove an open file.
-        self.seal(file)?;
-        platform::replace(&self.temporary, &self.destination, self.mode)?;
-        if self.mode == PublicationMode::Durable {
-            let parent = self
-                .destination
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            platform::sync_parent(parent)?;
-        }
-        self.temporary.clear();
-        Ok(())
-    }
-
+    /// Takes the file, so it is closed on every path, before a failure drops `self` and removes the
+    /// temporary: Windows refuses to remove an open file.
     fn seal(&self, mut file: File) -> io::Result<()> {
         file.flush()?;
-        prepare_destination(&file, &self.destination)?;
+        prepare_destination(&file, &self.destination, self.mode)?;
         if self.mode == PublicationMode::Durable {
             platform::sync(&file)?;
         }
@@ -232,9 +228,17 @@ impl AtomicFile {
         }
     }
 
-    pub fn commit(self) -> io::Result<()> {
+    /// The file whole, with what its destination held beside its bytes, and closed; if durable, on
+    /// disk. The destination still stands: a caller looks at it once more before
+    /// [`SealedFile::replace`], as the sync is the slow part.
+    pub fn seal(self) -> io::Result<SealedFile> {
         let Self { file, publication } = self;
-        publication.commit(file)
+        publication.seal(file)?;
+        Ok(SealedFile { publication })
+    }
+
+    pub fn commit(self) -> io::Result<()> {
+        self.seal()?.replace()
     }
 
     /// Commit under `destination`, in the same file system, in place of the one the file was made
@@ -242,6 +246,36 @@ impl AtomicFile {
     pub fn commit_as(mut self, destination: impl AsRef<Path>) -> io::Result<()> {
         self.publication.destination = link_target(destination.as_ref())?;
         self.commit()
+    }
+}
+
+/// An [`AtomicFile`] whole and closed, not yet under its name. Dropping it removes the temporary
+/// and keeps the destination.
+#[derive(Debug)]
+pub struct SealedFile {
+    publication: Publication,
+}
+
+impl SealedFile {
+    /// Put the file in its destination's place, in one step.
+    pub fn replace(mut self) -> io::Result<()> {
+        let publication = &mut self.publication;
+        platform::replace(
+            &publication.temporary,
+            &publication.destination,
+            publication.mode,
+        )?;
+        // Under its name now, so nothing is left to remove.
+        publication.temporary.clear();
+        if publication.mode == PublicationMode::Durable {
+            let parent = publication
+                .destination
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            platform::sync_parent(parent)?;
+        }
+        Ok(())
     }
 }
 
@@ -268,6 +302,20 @@ pub fn temporary_destination(name: &str) -> Option<&str> {
     let (rest, sequence) = name.strip_suffix(".tmp")?.rsplit_once('.')?;
     let (destination, process) = rest.rsplit_once('.')?;
     (is_number(sequence) && is_number(process) && !destination.is_empty()).then_some(destination)
+}
+
+/// Whether `entry` is a temporary of [`AtomicFile`] that a killed process left, over a day before
+/// `now`. One whose age cannot be read is not.
+pub fn is_stale_temporary(entry: &DirEntry, now: SystemTime) -> bool {
+    let name = entry.file_name();
+    name.to_str().and_then(temporary_destination).is_some()
+        && entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| {
+                now.duration_since(modified)
+                    .is_ok_and(|age| age > STALE_TEMPORARY)
+            })
 }
 
 /// The file `path` names: itself, or what a chain of links ends at, which need not exist.
@@ -333,16 +381,30 @@ pub fn publish<E: From<io::Error>>(
     Ok(file.commit()?)
 }
 
-fn prepare_destination(file: &File, destination: &Path) -> io::Result<()> {
-    match fs::metadata(destination) {
-        Ok(metadata) if metadata.is_file() => {
-            drop(OpenOptions::new().write(true).open(destination)?);
-            file.set_permissions(metadata.permissions())
-        }
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+/// Refuse a destination this process may not write, and give `file` its mode and, if durable, what
+/// else it holds ([`platform::carry_metadata`]). The mode is set only where it differs: a file
+/// system that sets none refuses the call, whatever the mode.
+fn prepare_destination(file: &File, destination: &Path, mode: PublicationMode) -> io::Result<()> {
+    let metadata = match fs::metadata(destination) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    drop(OpenOptions::new().write(true).open(destination)?);
+    let permissions = metadata.permissions();
+    if file.metadata()?.permissions() != permissions {
+        file.set_permissions(permissions)?;
     }
+    if mode == PublicationMode::Durable {
+        match File::open(destination) {
+            Ok(from) => platform::carry_metadata(&from, file)?,
+            // One this process may write and not read keeps its mode alone.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

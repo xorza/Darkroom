@@ -1,13 +1,15 @@
 //! Astro path types and image loading.
 
-use lumos::{CFA_EXTENSIONS, DecodeConfig, LoadCtx, PREVIEW_IMAGE_EXTENSIONS};
+use lumos::{CFA_EXTENSIONS, LoadCtx, PREVIEW_IMAGE_EXTENSIONS};
 use scenarium::{
     DataType, DynamicValue, FileKind, FileKindId, FileMode, Func, FuncId, InputDecl, Invocation,
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
-use crate::astro::config::full_scale::FullScale;
-use crate::astro::nodes::runtime;
+use crate::astro::config::fits_full_scale::FitsFullScale;
+use crate::astro::config::sensor::SensorChoice;
+use crate::blocking;
+use crate::choice::Choice;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 
 const LOAD_ASTRO_IMAGE_FUNC_ID: FuncId = FuncId::literal("fbcc8899-efc3-40e0-a6fd-8743f86edbd3");
@@ -49,13 +51,12 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             async_lambda!(move |Invocation { ctx, inputs, outputs, .. }| {
                 cancel = ctx.cancel_flag(),
             } => {
-                debug_assert_eq!(inputs.len(), 2);
+                debug_assert_eq!(inputs.len(), 3);
                 debug_assert_eq!(outputs.len(), 1);
 
                 let path = inputs[0].required_fs_path().to_owned();
-                let mut decode = DecodeConfig::default();
-                decode.fits.float_scale = FullScale::of(1, &inputs[1])?.into();
-                let image = runtime::run_cancellable(cancel, move |cancel| {
+                let decode = SensorChoice::of(&inputs[2]).decode(FitsFullScale::of(1, &inputs[1])?);
+                let image = blocking::run_cancellable(cancel, move |cancel| {
                     let ctx = LoadCtx::new(decode, cancel);
                     ctx.preview(&path)
                 })
@@ -68,13 +69,14 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         .description("Loads a FITS/RAW/standard astronomical image.")
         .category("Astro")
         .pure()
-        .revision(2)
+        .revision(6)
         .input(
             1,
             InputDecl::required("Path", astro_image_path_type())
                 .description("FITS, camera-RAW, or standard image file to load."),
         )
-        .input(2, FullScale::input())
+        .input(2, FitsFullScale::input())
+        .input(3, SensorChoice::input(SensorChoice::DESCRIPTION))
         .output(
             1,
             OutputDecl::new("Image", IMAGE_DATA_TYPE).description("Decoded frame."),

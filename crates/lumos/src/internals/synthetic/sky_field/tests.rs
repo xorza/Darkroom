@@ -1,4 +1,4 @@
-use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SkyNoise};
+use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SyntheticSkyNoise};
 use common::USize2;
 use glam::{USizeVec2, Vec2};
 
@@ -44,7 +44,7 @@ fn centres_round_to_the_nearest_pixel() {
 fn noise_is_deterministic_and_clamping_is_opt_in() {
     let noisy = Sky {
         level: 0.1,
-        noise: Some(SkyNoise {
+        noise: Some(SyntheticSkyNoise {
             sigma: 0.05,
             seed: 7,
         }),

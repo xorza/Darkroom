@@ -1,6 +1,12 @@
 //! Named threads for diagnostics and profiling. Like `std::thread::spawn`, startup failure panics.
 //! The message identifies the thread.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the one route to starting a thread"
+)]
+
 use std::thread::{self, Builder, JoinHandle, ScopedJoinHandle};
 
 /// The longest name every system keeps whole: Linux cuts one at 15 bytes
@@ -30,18 +36,18 @@ pub fn spawn<T: Send + 'static>(
         .unwrap_or_else(|error| panic!("the OS starts thread {name}: {error}"))
 }
 
-/// `body` with a [`Scope`] its threads borrow from; every thread spawned in it is joined before
-/// this returns, as `std::thread::scope` does.
-pub fn scope<'env, T>(body: impl for<'scope> FnOnce(&Scope<'scope, 'env>) -> T) -> T {
-    thread::scope(|inner| body(&Scope { inner }))
+/// `body` with a [`SpawnScope`] its threads borrow from; every thread spawned in it is joined
+/// before this returns, as `std::thread::scope` does.
+pub fn scope<'env, T>(body: impl for<'scope> FnOnce(&SpawnScope<'scope, 'env>) -> T) -> T {
+    thread::scope(|inner| body(&SpawnScope { inner }))
 }
 
 #[derive(Debug)]
-pub struct Scope<'scope, 'env> {
+pub struct SpawnScope<'scope, 'env> {
     inner: &'scope thread::Scope<'scope, 'env>,
 }
 
-impl<'scope> Scope<'scope, '_> {
+impl<'scope> SpawnScope<'scope, '_> {
     pub fn spawn<T: Send + 'scope>(
         &self,
         name: impl Into<String>,

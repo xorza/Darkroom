@@ -36,14 +36,14 @@ impl PhaseLevels {
         let mut samples = Vec::new();
         let mut medians = [0.0; 4];
         let mut sigma = 0.0;
-        for (position, median) in medians.iter_mut().enumerate() {
+        for (pos, median) in medians.iter_mut().enumerate() {
             samples.clear();
             for y in (0..plane.height() / 2).step_by(step) {
-                let row = (2 * y + position / 2) * width;
+                let row = (2 * y + pos / 2) * width;
                 samples.extend(
                     (0..width / 2)
                         .step_by(step)
-                        .map(|x| row + 2 * x + position % 2)
+                        .map(|x| row + 2 * x + pos % 2)
                         .filter(|&idx| measured(idx))
                         .map(|idx| pixels[idx]),
                 );

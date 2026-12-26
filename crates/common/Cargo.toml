@@ -8,7 +8,7 @@ exclude = ["AGENTS.md", "CLAUDE.md"]
 bitcode = { workspace = true, features = ["serde", "std"] }
 common-derive = { workspace = true, optional = true }
 criterion = { workspace = true, optional = true, features = ["cargo_bench_support"] }
-glam = { workspace = true, features = ["serde", "std", "usize"] }
+glam = { workspace = true, features = ["std", "usize"] }
 libm = { workspace = true }
 log = { workspace = true }
 memmap2 = { workspace = true }

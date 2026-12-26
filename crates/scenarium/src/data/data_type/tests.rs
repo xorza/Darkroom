@@ -106,12 +106,12 @@ fn a_file_wires_by_its_kind_of_value_and_the_callers_answer() {
     assert_eq!(asked, [(PNG, IMAGE), (PNG, IMAGE), (PNG, IMAGE)]);
 }
 
-/// The two strictnesses diverge only in the two documented arms, scalars and enums; every other
-/// arm agrees, which lets one table serve both gates.
+/// The two strictnesses diverge only in the two documented arms, scalars and named variants; every
+/// other arm agrees, which lets one table serve both gates.
 #[test]
 fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
     let mode = EnumId::from_u128(0x5ca1_ab1e);
-    let known = |_: EnumId, name: &str| name == "fast";
+    let known = |_: DataType, name: &str| name == "fast";
     let declared =
         |ty: DataType, v: &ConstValue| ty.accepts_const(v, Strictness::Declared, |_, _| true);
     let authored = |ty: DataType, v: &ConstValue| ty.accepts_const(v, Strictness::Authored, known);
@@ -155,25 +155,17 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
         assert!(authored(DataType::Bool, &value), "{value}");
     }
 
-    // Enums: membership is the registry's answer, so only the authored gate asks it.
-    let enum_ty = DataType::Enum(mode);
-    let unregistered = ConstValue::Enum("slothful".into());
-    let registered = ConstValue::Enum("fast".into());
+    // Enums and custom types: membership is the registry's answer, so only the authored gate asks
+    // it.
+    let custom = DataType::Custom(CustomTypeId::from_u128(1));
+    for named in [DataType::Enum(mode), custom] {
+        let pick = |name: &str| ConstValue::Enum(name.to_owned());
+        assert!(declared(named, &pick("slothful")));
+        assert!(!authored(named, &pick("slothful")));
+        assert!(declared(named, &pick("fast")) && authored(named, &pick("fast")));
+    }
     assert!(
-        declared(enum_ty, &unregistered),
-        "no registry exists at declaration time"
-    );
-    assert!(
-        !authored(enum_ty, &unregistered),
-        "an authored literal must name a variant"
-    );
-    assert_ne!(
-        declared(enum_ty, &unregistered),
-        authored(enum_ty, &unregistered)
-    );
-    assert!(declared(enum_ty, &registered) && authored(enum_ty, &registered));
-    assert!(
-        !declared(enum_ty, &ConstValue::Int(0)),
+        !declared(DataType::Enum(mode), &ConstValue::Int(0)),
         "an enum port takes enum literals only"
     );
 
@@ -217,7 +209,8 @@ fn strictness_changes_the_scalar_and_enum_arms_and_nothing_else() {
 }
 
 /// An output holds what a read of it as declared takes: the scalar class, a constant of its kind,
-/// a custom value of its type, a null only as `Any`, and nothing written as nothing yet.
+/// a custom value of its type and no pick in its place, and nothing written as nothing yet. An
+/// infinity a func computed is a float, though no constant is one.
 #[test]
 fn an_output_holds_what_a_read_of_it_as_declared_takes() {
     use std::sync::Arc;
@@ -227,10 +220,12 @@ fn an_output_holds_what_a_read_of_it_as_declared_takes() {
 
     let blob = DynamicValue::Custom(Arc::new(Blob(Vec::new())));
     let int = DynamicValue::from(1i64);
+    let infinity = DynamicValue::from(f64::INFINITY);
     let text = DynamicValue::Static(ConstValue::String("t".into()));
-    let null = DynamicValue::Static(ConstValue::Null);
+    let pick = DynamicValue::Static(ConstValue::Enum("a".into()));
     let cases = [
         (DataType::Float, &int, true),
+        (DataType::Float, &infinity, true),
         (DataType::Float, &text, false),
         (DataType::String, &text, true),
         (DataType::Custom(BLOB_TYPE), &blob, true),
@@ -238,8 +233,9 @@ fn an_output_holds_what_a_read_of_it_as_declared_takes() {
         (DataType::Custom(CustomTypeId::from_u128(9)), &blob, false),
         (DataType::Int, &blob, false),
         (DataType::Any, &blob, true),
-        (DataType::Any, &null, true),
-        (DataType::Int, &null, false),
+        (DataType::Any, &pick, true),
+        (DataType::Enum(EnumId::from_u128(1)), &pick, true),
+        (DataType::Custom(BLOB_TYPE), &pick, false),
         (DataType::Int, &DynamicValue::Unbound, true),
     ];
     for (data_type, value, held) in cases {

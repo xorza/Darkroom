@@ -90,9 +90,13 @@ impl Tiering {
     }
 }
 
-/// With the reference found, every light is prepared and parked before any registers: on disk when
-/// the set does not fit, and read back to be warped. The budget holds every stage's smallest step,
-/// so the run reports no excess and keeps to the budget itself.
+/// With the reference found, every light is prepared and parked before any registers: on disk those
+/// that do not fit, and read back to be warped. The budget holds every stage's smallest step, so
+/// the run reports no excess and keeps to the budget itself.
+///
+/// Of its 3 538 944 B, two workers' detectors leave room for two of the lights. A warped one holds
+/// 21 B a pixel and its gain, 557 772 B; the combine its output, 41 B a pixel, and 64 rows of four
+/// frames twice, 1 049 600 + 1 720 320 B, which leaves one of them.
 #[test]
 fn a_spilled_run_that_finds_its_reference_stays_within_its_budget() {
     alone(|| {
@@ -109,8 +113,8 @@ fn a_spilled_run_that_finds_its_reference_stays_within_its_budget() {
         assert_eq!(
             Tiering::of(&report),
             Tiering {
-                parked_lights: LIGHTS as u64,
-                spilled_frames: LIGHTS as u64,
+                parked_lights: 2,
+                spilled_frames: 3,
                 overcommit_bytes: 0,
             }
         );
@@ -148,7 +152,8 @@ fn a_spilled_run_with_a_named_reference_stays_within_its_budget() {
 }
 
 /// A box around every light is larger than a light, and it takes the reference warped onto it too:
-/// each is known once the lights are registered, and the run keeps to its budget still.
+/// each is known once the lights are registered, and the run keeps to its budget still. No larger
+/// frame stays beside the combine's smallest chunk of them.
 #[test]
 fn a_run_framed_around_its_lights_stays_within_its_budget() {
     let config = AlignStackConfig {
@@ -156,9 +161,9 @@ fn a_run_framed_around_its_lights_stays_within_its_budget() {
         ..AlignStackConfig::default()
     };
     alone(|| {
-        for (label, budget, spilled) in [
-            ("union, spilled", SPILLED, LIGHTS as u64),
-            ("union, resident", Budget::mib(48), 0),
+        for (label, budget, parked, spilled) in [
+            ("union, spilled", SPILLED, 2, LIGHTS as u64),
+            ("union, resident", Budget::mib(48), 0, 0),
         ] {
             let report = Mosaics {
                 label,
@@ -173,7 +178,7 @@ fn a_run_framed_around_its_lights_stays_within_its_budget() {
             assert_eq!(
                 Tiering::of(&report),
                 Tiering {
-                    parked_lights: spilled,
+                    parked_lights: parked,
                     spilled_frames: spilled,
                     overcommit_bytes: 0,
                 }
@@ -184,7 +189,8 @@ fn a_run_framed_around_its_lights_stays_within_its_budget() {
 
 /// A run that drizzles its mosaics keeps each beside its light, on the disk where it spills, and
 /// holds the sums of an output twice a light's side beside the stack: the largest step of the run,
-/// and more than the budgets above.
+/// and more than the budgets above. A budget with no room for a mosaic beside it still keeps every
+/// light until its warp.
 #[test]
 fn a_run_that_drizzles_stays_within_its_budget() {
     let config = AlignStackConfig {
@@ -209,7 +215,7 @@ fn a_run_that_drizzles_stays_within_its_budget() {
             assert_eq!(
                 Tiering::of(&report),
                 Tiering {
-                    parked_lights: spilled,
+                    parked_lights: 0,
                     spilled_frames: spilled,
                     overcommit_bytes: 0,
                 }
@@ -218,8 +224,9 @@ fn a_run_that_drizzles_stays_within_its_budget() {
     });
 }
 
-/// The cosmic-ray pass over each mosaic holds its masks and its scratch beside the mosaic: two
-/// lights of 128², the pass being slow to test on more.
+/// The cosmic-ray pass over each mosaic holds its masks and its scratch beside the mosaic, the
+/// largest step of the run: two lights of 128², the pass being slow to test on more, wait on the
+/// disk, and their warped frames fit whole beside every later step.
 #[test]
 fn a_spilled_run_cleaned_of_cosmic_rays_stays_within_its_budget() {
     alone(|| {
@@ -237,7 +244,7 @@ fn a_spilled_run_cleaned_of_cosmic_rays_stays_within_its_budget() {
             Tiering::of(&report),
             Tiering {
                 parked_lights: 2,
-                spilled_frames: 2,
+                spilled_frames: 0,
                 overcommit_bytes: 0,
             }
         );
@@ -299,7 +306,7 @@ fn a_flat_divided_run_stays_within_its_budget() {
         let masters = flat::masters(SIDE);
         for (label, budget, spilled) in [
             ("flat, resident", Budget::mib(32), 0),
-            ("flat, spilled", SPILLED, LIGHTS as u64),
+            ("flat, spilled", SPILLED, 3),
         ] {
             let report = Mosaics {
                 label,

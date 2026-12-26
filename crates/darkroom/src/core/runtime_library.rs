@@ -1,6 +1,5 @@
 //! The ephemeral runtime registry shared by every frontend.
 
-use std::path::{self, PathBuf};
 use std::sync::Arc;
 
 use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
@@ -47,16 +46,6 @@ impl RuntimeLibrary {
 }
 
 fn compose(model_paths: &MlModelPaths, outbox: &Arc<WorkerOutbox>) -> ScenariumLibrary {
-    // A model path binds into each new node as its default, and a document holds absolute paths,
-    // so a relative one is taken against the working directory, where a run would have read it.
-    let absolute = |path: &Option<PathBuf>| {
-        path.as_ref()
-            .map(|path| path::absolute(path).unwrap_or_else(|_| path.clone()))
-    };
-    let model_paths = MlModelPaths {
-        denoise: absolute(&model_paths.denoise),
-        star_removal: absolute(&model_paths.star_removal),
-    };
     let mut library = LibraryBuilder::default();
     preview_func::register(&mut library, Arc::clone(outbox));
     library.merge(math_library());
@@ -65,7 +54,7 @@ fn compose(model_paths: &MlModelPaths, outbox: &Arc<WorkerOutbox>) -> ScenariumL
     library.merge(fs_watch_library());
     library.merge(random_library());
     library.merge(image_library());
-    library.merge(astro_library(&model_paths));
+    library.merge(astro_library(model_paths));
     library.build()
 }
 
@@ -87,7 +76,7 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{self, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
@@ -169,8 +158,8 @@ mod tests {
         assert_eq!(broken, Vec::<&str>::new());
     }
 
-    /// Every constant an input starts with is one the input takes, its span and its picker
-    /// included, so setting it is no edit the document refuses: held to what a graph admits, for
+    /// Every constant an input starts with is one the input takes, its span and its type's
+    /// picks included, so setting it is no edit the document refuses: held to what a graph admits, for
     /// each input of the library.
     #[test]
     fn every_input_takes_the_constant_it_starts_with() {
@@ -203,10 +192,9 @@ mod tests {
     }
 
     /// No input of the library declares a model path default: a new ML node starts at the empty
-    /// path its pick button fills. A model set by a relative path binds into a new node absolute,
-    /// taken against the working directory.
+    /// path its pick button fills. One set in the preferences binds into a new node.
     #[test]
-    fn a_model_path_default_is_absolute_and_an_unset_one_is_none() {
+    fn a_set_model_path_is_a_default_and_an_unset_one_is_none() {
         let path_defaults = |paths: &MlModelPaths| -> Vec<PathBuf> {
             let library = compose(paths, &Arc::default());
             library
@@ -225,11 +213,11 @@ mod tests {
             path_defaults(&MlModelPaths::default()),
             Vec::<PathBuf>::new()
         );
-        let denoise = PathBuf::from("denoise.onnx");
+        let denoise = PathBuf::from("/models/denoise.onnx");
         let paths = MlModelPaths {
             denoise: Some(denoise.clone()),
             star_removal: None,
         };
-        assert_eq!(path_defaults(&paths), [path::absolute(&denoise).unwrap()]);
+        assert_eq!(path_defaults(&paths), [denoise]);
     }
 }

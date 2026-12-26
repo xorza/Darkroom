@@ -1,11 +1,11 @@
 mod drizzled;
 mod wider;
 
-use common::MutexExt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use common::{CancelToken, ErrorChain, TempDir, fs};
+use common::{CancelToken, ErrorChain, MutexExt, Rng, TempDir, fs};
 use fits_well::image::{Image as FitsImage, Scaling};
 use glam::{DVec2, IVec2};
 use imaginarium::{ChannelLayout, PlanarDesc};
@@ -23,13 +23,17 @@ use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_config::combine::Combine;
 use crate::combine::stack_config::small_n::SmallN;
 use crate::combine::stack_config::weighting::Weighting;
+use crate::drizzle::drizzle_config::DrizzleConfig;
+use crate::error::InvalidConfigField;
 use crate::frame_store::decode_cache::DecodeCache;
+use crate::frame_store::error::FrameStoreError;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::cfa::per_color::PerColor;
 use crate::image::error::FrameDescMismatch;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::derived_facts::Edit;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::ingest::error::AdmissionError;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::bits;
@@ -38,8 +42,9 @@ use crate::internals::fits::{rewrite_fits, write_fits};
 use crate::internals::synthetic::fixtures::star_field;
 use crate::io::decoder::linear_decoder::LinearDecoder;
 use crate::io::fits::cfa;
-use crate::io::fits::fits_load_config::{FitsCubeInterpretation, FitsFloatScale};
+use crate::io::fits::fits_load_config::FitsCubeInterpretation;
 use crate::io::load_ctx::LoadCtx;
+use crate::io::sample_scale::FloatScale;
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
 use crate::pipeline::calibrated_lights::{CalibratedLights, LightGroup};
@@ -159,8 +164,7 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         (0, 0)
     );
 
-    // The pipeline's own stages reach the callback. Counters come off shared atomics, so the
-    // reports arrive in any order; sort before comparing.
+    // The pipeline's own stages reach the callback.
     let reports = reports.lock_unpoisoned();
     // In arrival order: the parallel stages report through one counter, so each count arrives once
     // and in order.
@@ -203,7 +207,7 @@ fn aligns_shifted_frames_into_a_sharp_stack() {
         .map(|s| (s.pos - ref_pos).length())
         .fold(f64::MAX, f64::min);
     assert!(
-        nearest < 0.5,
+        nearest < 0.05,
         "reference's brightest star not aligned in the stack: nearest {nearest:.3} px"
     );
 }
@@ -288,7 +292,7 @@ fn stacked_master_inherits_reference_frame_metadata() {
 }
 
 #[test]
-fn mismatched_frame_dimensions_are_rejected_before_registration() {
+fn mismatched_frame_sizes_are_rejected_before_registration() {
     // `warp` reprojects into the source frame's own grid, so a frame from another sensor would
     // reach the combine as a differently-sized plane. The guard sits ahead of registration; frame 1
     // is the first mismatch even though frame 2 also differs.
@@ -316,7 +320,7 @@ fn mismatched_frame_dimensions_are_rejected_before_registration() {
         actual,
     })) = error
     else {
-        panic!("expected a dimension mismatch, got {error:?}");
+        panic!("expected a size mismatch, got {error:?}");
     };
     assert_eq!(idx, 1);
     assert_eq!(expected, PlanarDesc::new((256, 256), ChannelLayout::Mono));
@@ -526,6 +530,55 @@ fn a_sharper_stray_is_not_the_reference() {
     assert_eq!(result.dropped().collect::<Vec<_>>(), vec![1]);
 }
 
+/// Three lights that would register, of no stated unit, of `Jy/beam` and of `count/s`: the set is
+/// refused by the two that disagree, before any light is registered.
+#[test]
+fn a_set_of_two_units_is_refused_before_a_warp() {
+    let base = base_field();
+    let mut frames = vec![
+        base.clone(),
+        shifted(&base, 4.0, -3.0),
+        shifted(&base, -2.0, 5.0),
+    ];
+    for (frame, unit) in frames
+        .iter_mut()
+        .zip([None, Some("Jy/beam"), Some("count/s")])
+    {
+        frame.metadata.derived.set_domain(Some(SampleDomain {
+            scale: 1.0,
+            origin: ScaleOrigin::Declared,
+            pedestal: Pedestal::Removed,
+            unit: unit.map(str::to_owned),
+        }));
+    }
+    let registering = Arc::new(Mutex::new(false));
+    let progress = ProgressCallback::new({
+        let registering = Arc::clone(&registering);
+        move |progress| {
+            *registering.lock_unpoisoned() |= progress.stage == StackingStage::Registering;
+        }
+    });
+    let error = AlignStackConfig::default()
+        .align_stack_images(
+            frames,
+            &IngestConfig::default(),
+            ProgressMonitor::new(progress, CancelToken::never()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            AlignStackError::Admission(AdmissionError::SampleDomainMismatch {
+                idx: 2,
+                reference_idx: 1,
+                ..
+            })
+        ),
+        "{error:?}"
+    );
+    assert!(!*registering.lock_unpoisoned());
+}
+
 /// A combine error names the input light, not its place among the survivors. Of four lights the
 /// third, a near-blank, fails to register, and the fourth, the field shifted and lowered by 0.5,
 /// has a negative median that a multiplicative normalization cannot divide by: input 3.
@@ -603,8 +656,7 @@ fn public_input_errors() {
     };
     assert_eq!((invalid.field, invalid.value), ("sigma_threshold", 0.0));
 
-    // Checked at entry, before any frame is worked: a weight count that does not match the
-    // lights, a cosmic-ray config the detector cannot run, and a light with a non-finite sample.
+    // A light with a non-finite sample is refused as it is taken in, before its stars are found.
     let desc = PlanarDesc::new((4, 4), ChannelLayout::Mono);
     let flat = || LinearImage::from_interleaved(desc, vec![0.1; 16]);
     let run = |lights: Vec<LinearImage>, config: &AlignStackConfig| {
@@ -658,7 +710,7 @@ fn write_mono_cfa_light(dir: &Path, idx: usize, image: &LinearImage) -> PathBuf 
     path
 }
 
-/// The RAW front end checks each light as it decodes: a light whose dimensions differ from the
+/// The RAW front end checks each light as it decodes: a light whose size differs from the
 /// first light's header is refused at its own index, an invalid cosmic-ray config before any light
 /// decodes, and parametric cosmic-ray noise on a light whose decoder recorded no ADC step — a float
 /// FITS — names that light. So does a calibration that refuses one light: a 10 s dark that still
@@ -695,14 +747,22 @@ fn the_raw_front_end_checks_each_light_at_decode() {
             .unwrap_err()
     };
 
-    let error = run(&paths, None);
+    let AlignStackError::Light {
+        path,
+        against: None,
+        source,
+    } = run(&paths, None)
+    else {
+        panic!("expected the third light's file");
+    };
+    assert_eq!(path, paths[2]);
     let AlignStackError::Admission(AdmissionError::FrameDesc(FrameDescMismatch {
         idx,
         expected,
         actual,
-    })) = error
+    })) = *source
     else {
-        panic!("expected a dimension mismatch, got {error:?}");
+        panic!("expected a size mismatch, got {source:?}");
     };
     assert_eq!(
         (idx, expected, actual),
@@ -839,7 +899,7 @@ impl LinearLights {
         config.registration.ransac.seed = 0x5EED_0F5E;
         let mut ingest = IngestConfig::default();
         ingest.decode.fits.cube = FitsCubeInterpretation::Rgb;
-        ingest.decode.fits.float_scale = FitsFloatScale::Normalized { unit: None };
+        ingest.decode.float_scale = FloatScale::Normalized { unit: None };
         let ctx = LoadCtx::new(ingest.decode.clone(), CancelToken::never());
         Self {
             base,
@@ -905,6 +965,97 @@ fn kept_lights_are_read_back_by_the_next_run() {
         bits(run().product.image.channel(0).pixels()),
         "the edited kept lights are read back"
     );
+}
+
+/// A run stopped at the first report of any of its stages, spilled and with a drizzle, is
+/// cancelled: no later stage reports, and its cache folder keeps no file.
+#[test]
+fn a_run_stops_at_the_stage_it_is_cancelled_in() {
+    use StackingStage::{Combining, Drizzling, Preparing, Registering};
+    const ORDER: [StackingStage; 4] = [Preparing, Registering, Combining, Drizzling];
+    let scratch = TempDir::new("lumos_cancelled");
+    let lights = LinearLights::write(&scratch);
+    for (reference, stopped_in) in [
+        (Reference::Auto, Preparing),
+        (Reference::Auto, Registering),
+        (Reference::Auto, Combining),
+        (Reference::Auto, Drizzling),
+        (Reference::Idx(0), Preparing),
+    ] {
+        let name = format!("{reference:?} in {stopped_in:?}");
+        let config = AlignStackConfig {
+            reference,
+            drizzle: Some(DrizzleConfig::default()),
+            ..lights.config.clone()
+        };
+        let ingest = Tier::Spill.ingest(&scratch, &lights.ingest);
+        let cancel = CancelToken::new();
+        let reported = Arc::new(Mutex::new(Vec::new()));
+        let progress = ProgressCallback::new({
+            let (cancel, reported) = (cancel.clone(), Arc::clone(&reported));
+            move |progress: StackingProgress| {
+                reported.lock_unpoisoned().push(progress.stage);
+                if progress.stage == stopped_in {
+                    cancel.cancel();
+                }
+            }
+        });
+        let error = config
+            .align_stack_paths(
+                &lights.paths,
+                &ingest,
+                ProgressMonitor::new(progress, cancel),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, AlignStackError::Cancelled),
+            "{name}: {error:?}"
+        );
+        let place = |stage| ORDER.iter().position(|&known| known == stage).unwrap();
+        let last = reported
+            .lock_unpoisoned()
+            .iter()
+            .map(|&stage| place(stage))
+            .max();
+        assert_eq!(last, Some(place(stopped_in)), "{name}");
+        let left = fs::read_dir(&ingest.cache_dir).map_or(0, Iterator::count);
+        assert_eq!(left, 0, "{name}");
+    }
+}
+
+/// A light of its own is the stack, with no star to register by: held, and from a file with it
+/// named as the reference, its samples are the master's, bit for bit.
+#[test]
+fn a_lone_light_needs_no_stars() {
+    let scratch = TempDir::new("lumos_lone");
+    let mut rng = Rng::seeded(7);
+    let desc = PlanarDesc::new((64, 64), ChannelLayout::Mono);
+    let noise = (0..64 * 64)
+        .map(|_| 0.1 + 0.001 * rng.standard_normal() as f32)
+        .collect();
+    let light = LinearImage::from_interleaved(desc, noise);
+    let config = AlignStackConfig {
+        stack: StackConfig::plain(Combine::Mean),
+        reference: Reference::Idx(0),
+        ..AlignStackConfig::default()
+    };
+    let ingest = IngestConfig::default();
+    let path = write_mono_cfa_light(scratch.path(), 0, &light);
+    let found = AlignStackConfig {
+        reference: Reference::Auto,
+        ..config.clone()
+    };
+    for result in [
+        found.align_stack_images(vec![light.clone()], &ingest, ProgressMonitor::unattended()),
+        config.align_stack_paths(&[path], &ingest, ProgressMonitor::unattended()),
+    ] {
+        let result = result.unwrap();
+        assert_eq!((result.stacked_count(), result.reference()), (1, 0));
+        assert_eq!(
+            bits(result.product.image.channel(0).pixels()),
+            bits(light.channel(0).pixels())
+        );
+    }
 }
 
 /// Where a run keeps its frames.
@@ -1188,7 +1339,7 @@ impl MosaicFiles {
             .map(|(idx, mut frame)| {
                 if idx == 1 || idx == 3 {
                     let width = frame.width();
-                    let pixels = frame.channel_mut(0, Edit::KeepsScale).pixels_mut();
+                    let pixels = frame.channel_mut(0, Edit::KeepsScale).into_pixels();
                     for y in 10..18 {
                         pixels[y * width + 20..y * width + 30].fill(f32::NAN);
                     }
@@ -1476,5 +1627,32 @@ fn combine_failures_arrive_on_one_path() {
     assert!(matches!(
         AlignStackError::from(StackError::NoCommonCoverage { idx: 1 }),
         AlignStackError::Stack(StackError::NoCommonCoverage { idx: 1 })
+    ));
+    assert!(matches!(
+        AlignStackError::from(StackError::FrameStore(FrameStoreError::CreateDir {
+            path: PathBuf::from("cache"),
+            source: ErrorKind::PermissionDenied.into(),
+        })),
+        AlignStackError::FrameStore(FrameStoreError::CreateDir { .. })
+    ));
+    assert!(matches!(
+        AlignStackError::from(StackError::Admission(AdmissionError::StoredFrameChannels {
+            idx: 1,
+            expected: 3,
+            actual: 1,
+        })),
+        AlignStackError::Admission(AdmissionError::StoredFrameChannels { idx: 1, .. })
+    ));
+    assert!(matches!(
+        AlignStackError::from(StackError::Config(InvalidConfigField {
+            field: "min_survivors",
+            expected: "at least 1",
+            value: 0.0,
+            bound: None,
+        })),
+        AlignStackError::Config(AlignStackConfigError::Stack(InvalidConfigField {
+            field: "min_survivors",
+            ..
+        }))
     ));
 }

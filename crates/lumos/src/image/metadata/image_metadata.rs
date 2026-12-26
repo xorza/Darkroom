@@ -1,5 +1,6 @@
 //! [`ImageMetadata`]: what every image product carries besides its pixels.
 
+use glam::{DMat2, DVec2};
 use serde::{Deserialize, Serialize};
 
 use crate::image::metadata::derived_facts::DerivedFacts;
@@ -41,6 +42,25 @@ impl ImageMetadata {
         Some((electrons * domain.scale) as f32)
     }
 
+    /// This metadata on another grid, `step` how far one pixel there goes along each axis in the
+    /// pixels here: the pixel size is that grid's, a side stated for x alone or for y alone taken
+    /// for both.
+    pub(crate) fn on_grid(&self, step: DMat2) -> Self {
+        let mut metadata = self.clone();
+        let header = &mut metadata.header;
+        let sides = (header.pixel_size_x, header.pixel_size_y);
+        if let Some(size) = sides
+            .0
+            .or(sides.1)
+            .zip(sides.1.or(sides.0))
+            .map(|(x, y)| DVec2::new(x, y))
+        {
+            header.pixel_size_x = sides.0.map(|_| (step.x_axis * size).length());
+            header.pixel_size_y = sides.1.map(|_| (step.y_axis * size).length());
+        }
+        metadata
+    }
+
     /// State the gain of a stack that holds `electrons` a unit of these samples, for
     /// [`Self::electrons_per_unit`] to read.
     pub(crate) fn state_stack_gain(&mut self, electrons: Option<f64>) {
@@ -54,6 +74,8 @@ impl ImageMetadata {
 
 #[cfg(test)]
 mod tests {
+    use glam::{DMat2, DVec2};
+
     use crate::image::metadata::derived_facts::DerivedFacts;
     use crate::image::metadata::image_metadata::ImageMetadata;
     use crate::image::metadata::observation_header::ObservationHeader;
@@ -133,6 +155,34 @@ mod tests {
             assert_eq!(metadata.electrons_per_unit(), Some(838_848.0), "{unit}");
             metadata.state_stack_gain(None);
             assert_eq!(metadata.electrons_per_unit(), None, "{unit}");
+        }
+    }
+
+    /// A pixel of the new grid is as long as its step over the old one's. The same grid keeps 3.76;
+    /// a quarter turn swaps sides of 2 and 4; pixels half as far apart measure half, and a side the
+    /// source did not state stays unstated.
+    #[test]
+    fn a_new_grid_restates_the_pixel_size() {
+        let quarter = DMat2::from_cols(DVec2::new(0.0, 1.0), DVec2::new(-1.0, 0.0));
+        let half = DMat2::from_diagonal(DVec2::splat(0.5));
+        for (sides, step, expected) in [
+            (
+                (Some(3.76), Some(3.76)),
+                DMat2::IDENTITY,
+                (Some(3.76), Some(3.76)),
+            ),
+            ((Some(2.0), Some(4.0)), quarter, (Some(4.0), Some(2.0))),
+            ((Some(3.76), None), half, (Some(1.88), None)),
+            ((None, None), half, (None, None)),
+        ] {
+            let mut metadata = ImageMetadata::default();
+            (metadata.header.pixel_size_x, metadata.header.pixel_size_y) = sides;
+            let header = metadata.on_grid(step).header;
+            assert_eq!(
+                (header.pixel_size_x, header.pixel_size_y),
+                expected,
+                "{sides:?}"
+            );
         }
     }
 

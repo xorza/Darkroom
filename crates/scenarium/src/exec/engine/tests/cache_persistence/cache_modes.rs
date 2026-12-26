@@ -133,14 +133,14 @@ async fn assert_mode_behavior(mode: CacheMode) {
     // A blob exists iff the mode persists to disk.
     assert_eq!(
         dir.entry_count() > 0,
-        mode.persists_to_disk(),
-        "{mode:?}: a blob exists iff persists_to_disk()"
+        mode.disk,
+        "{mode:?}: a blob exists iff the mode saves to disk"
     );
 
     // Reopen with empty RAM over the same store: only a disk-backed mode survives.
     let mut e = e.reopen();
     let reopen = e.run_sinks().await;
-    if mode.persists_to_disk() {
+    if mode.disk {
         assert_eq!(
             reopen.cached(),
             ["mult"],
@@ -165,7 +165,7 @@ async fn assert_mode_behavior(mode: CacheMode) {
     }
 }
 
-/// The five cache modes produce five distinct reuse, retention and persistence behaviors.
+/// The four cache modes produce four distinct reuse, retention and persistence behaviors.
 #[tokio::test]
 async fn cache_mode_matrix() {
     for mode in [

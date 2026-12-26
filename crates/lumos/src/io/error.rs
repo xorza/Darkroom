@@ -1,5 +1,6 @@
 use common::USize2;
-use imaginarium::RasterFormat;
+use fits_well::FitsError;
+use imaginarium::{CodecError, RasterFormat};
 use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,8 +8,9 @@ use thiserror::Error;
 
 use crate::error::Cancelled;
 use crate::image::frame_desc::MAX_SIDE;
+use crate::io::allocation::Unallocatable;
 use crate::io::fits::error::FitsLoadError;
-use crate::io::null_policy::NullSamples;
+use crate::io::null_policy::{NullSamples, ResolveError};
 use crate::io::raw::error::RawError;
 
 /// A load of the file at `path` that failed, for `kind`.
@@ -30,8 +32,9 @@ impl ImageError {
 }
 
 /// Why a load failed: one case per decoder, each keeping its own error, and the outcomes a caller
-/// tells apart whichever decoder met them — a cancel, a refusal as scientific input, nulls the
-/// policy refuses — each one case alone, never inside a decoder's.
+/// tells apart whichever decoder met them — a cancel, a file that cannot be read, a refusal as
+/// scientific input, samples of another scale than was said, nulls the policy refuses, memory the
+/// system does — each one case alone, never inside a decoder's.
 #[derive(Debug, Error)]
 pub enum LoadError {
     #[error("cancelled")]
@@ -42,7 +45,11 @@ pub enum LoadError {
     #[error("refused as scientific input")]
     Refused(#[from] ScientificRefusal),
     #[error(transparent)]
+    Scale(ScaleRefusal),
+    #[error(transparent)]
     NullSamples(NullSamples),
+    #[error(transparent)]
+    Unallocatable(Unallocatable),
     #[error("failed to read the file")]
     Io(#[source] io::Error),
     #[error("failed to decode the FITS file")]
@@ -63,8 +70,13 @@ impl From<FitsLoadError> for LoadError {
     fn from(source: FitsLoadError) -> Self {
         match source {
             FitsLoadError::Cancelled => Self::Cancelled,
+            FitsLoadError::Io(source) | FitsLoadError::Fits(FitsError::Io(source)) => {
+                Self::Io(source)
+            }
             FitsLoadError::Scientific(reason) => Self::Refused(reason),
+            FitsLoadError::Scale(refusal) => Self::Scale(refusal),
             FitsLoadError::NullSamples(nulls) => Self::NullSamples(nulls),
+            FitsLoadError::Unallocatable(refused) => Self::Unallocatable(refused),
             source => Self::Fits(source),
         }
     }
@@ -74,8 +86,11 @@ impl From<RasterLoadError> for LoadError {
     fn from(source: RasterLoadError) -> Self {
         match source {
             RasterLoadError::Cancelled => Self::Cancelled,
+            RasterLoadError::Io(source) => Self::Io(source),
             RasterLoadError::Refused(reason) => Self::Refused(reason),
+            RasterLoadError::Scale(refusal) => Self::Scale(refusal),
             RasterLoadError::NullSamples(nulls) => Self::NullSamples(nulls),
+            RasterLoadError::Unallocatable(refused) => Self::Unallocatable(refused),
             source => Self::Raster(source),
         }
     }
@@ -98,15 +113,37 @@ pub enum RasterLoadError {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
-    Codec(#[from] imaginarium::CodecError),
+    Codec(CodecError),
     #[error(transparent)]
     Refused(ScientificRefusal),
     #[error("raster is {0}, which has a side past {max} px", max = MAX_SIDE)]
     SideTooLong(USize2),
     #[error(transparent)]
-    NullSamples(#[from] NullSamples),
+    Scale(#[from] ScaleRefusal),
+    #[error(transparent)]
+    NullSamples(NullSamples),
+    #[error(transparent)]
+    Unallocatable(Unallocatable),
     #[error("cancelled")]
     Cancelled,
+}
+
+impl From<CodecError> for RasterLoadError {
+    fn from(source: CodecError) -> Self {
+        match source {
+            CodecError::Unallocatable { stated } => Self::Unallocatable(Unallocatable { stated }),
+            source => Self::Codec(source),
+        }
+    }
+}
+
+impl From<ResolveError> for RasterLoadError {
+    fn from(source: ResolveError) -> Self {
+        match source {
+            ResolveError::NullSamples(nulls) => Self::NullSamples(nulls),
+            ResolveError::Unallocatable(refused) => Self::Unallocatable(refused),
+        }
+    }
 }
 
 impl From<Cancelled> for RasterLoadError {
@@ -123,10 +160,10 @@ pub enum WriteError {
     Io(#[from] io::Error),
     /// fits-well refused a keyword, an image or a table it was asked to encode.
     #[error("failed to encode FITS data")]
-    Fits(#[source] fits_well::FitsError),
+    Fits(#[source] FitsError),
     /// imaginarium could not encode or write the raster format the path names.
     #[error("failed to write the raster image")]
-    Raster(#[from] imaginarium::CodecError),
+    Raster(#[from] CodecError),
     /// No raster format has the extension of the path.
     #[error("no raster format has the extension of '{}'", path.display())]
     RasterExtension { path: PathBuf },
@@ -134,13 +171,37 @@ pub enum WriteError {
 
 /// fits-well's own I/O failure is an I/O failure here too, so a caller finds every one in
 /// [`WriteError::Io`].
-impl From<fits_well::FitsError> for WriteError {
-    fn from(source: fits_well::FitsError) -> Self {
+impl From<FitsError> for WriteError {
+    fn from(source: FitsError) -> Self {
         match source {
-            fits_well::FitsError::Io(source) => Self::Io(source),
+            FitsError::Io(source) => Self::Io(source),
             source => Self::Fits(source),
         }
     }
+}
+
+/// Why floating-point samples are refused for their scale: one case per refusal a caller can tell
+/// apart.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+pub enum ScaleRefusal {
+    /// The samples reach `maximum`, past a normalized image's, with no scale declared.
+    #[error(
+        "floating-point samples reach {maximum}, and the file does not state their full scale; set \
+         Full Scale (65535 for 16-bit data)"
+    )]
+    Undeclared { maximum: f32 },
+    /// The file's `DATAMAX` states `data_max`, past a normalized image's, over samples that reach
+    /// only `maximum`, so it describes the sensor and not the samples.
+    #[error(
+        "floating-point samples reach only {maximum}, where the file's DATAMAX states {data_max}; \
+         set Full Scale (65535 for 16-bit data)"
+    )]
+    DataMax { maximum: f32, data_max: f64 },
+    /// A full scale, [`FloatScale::FullScale`](crate::FloatScale::FullScale) or the unit of
+    /// normalized samples, that is not finite and past
+    /// [`FloatScale::NORMALIZED_MAX`](crate::FloatScale::NORMALIZED_MAX).
+    #[error("a floating-point full scale of {scale} is not a finite number above 10")]
+    FullScale { scale: f64 },
 }
 
 /// Why an image is refused as scientific input: one case per refusal a caller can tell apart.

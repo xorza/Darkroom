@@ -1218,6 +1218,10 @@ fn invalid_viewports_are_dropped_before_mutation() {
         },
         Viewport {
             pan: Vec2::ZERO,
+            zoom: 0.05,
+        },
+        Viewport {
+            pan: Vec2::ZERO,
             zoom: f32::NAN,
         },
         Viewport {
@@ -2728,6 +2732,51 @@ fn a_read_only_compound_takes_edits_of_its_view_alone() {
         assert_eq!(commit(intent), expected, "{what}");
     }
     assert_eq!(document.graphs, graphs);
+}
+
+/// A sink put in place of a disabled node, a ghost node included, is disabled as that one was; a
+/// node that is no sink comes in enabled, as nothing could enable it.
+#[test]
+fn a_replace_by_a_sink_keeps_the_disabled_flag() {
+    let [old, sink] =
+        ["old", "sink"].map(|name| internals::stub_func(FuncId::unique(), name).sink().build());
+    let pass = internals::stub_func(FuncId::unique(), "pass").build();
+    for (ghost, disabled, with, expected) in [
+        (false, true, &sink, true),
+        (false, false, &sink, false),
+        (false, true, &pass, false),
+        (true, true, &sink, true),
+        (true, false, &sink, false),
+    ] {
+        let mut fixture = DocumentFixture::default();
+        fixture.library.add(sink.clone());
+        fixture.library.add(pass.clone());
+        let node_id = if ghost {
+            let mut missing = DocumentFixture::missing_node();
+            missing.disabled = disabled;
+            fixture.add_ghost_node(missing)
+        } else {
+            let node_id = fixture.add(&old);
+            let main = fixture.document.graphs.main_mut();
+            main.find_mut(node_id).unwrap().disabled = disabled;
+            node_id
+        };
+        let DocumentFixture {
+            mut document,
+            library,
+        } = fixture;
+        replace(node_id, Node::from(with))
+            .commit_one(&mut document, &library)
+            .unwrap()
+            .unwrap();
+        let placed = document.graphs.main().find(node_id).unwrap();
+        assert_eq!(
+            placed.disabled,
+            expected,
+            "{:?} for a node, a ghost: {ghost}, disabled: {disabled}",
+            with.name()
+        );
+    }
 }
 
 /// A replace is one step, and each wire the map moves keeps its route: one on the same port number,

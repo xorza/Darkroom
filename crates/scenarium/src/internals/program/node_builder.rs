@@ -83,11 +83,7 @@ impl<'a> NodeBuilder<'a> {
     /// A required input reading `binding` — [`ExecBinding::None`] for the
     /// unbound case the planner verdicts `MissingInputs`.
     pub(crate) fn required(self, binding: ExecBinding) -> Self {
-        self.push_input(ExecInput {
-            required: true,
-            data_type: DataType::Any,
-            binding,
-        })
+        self.push_input(true, DataType::Any, binding)
     }
 
     /// An optional input carrying a literal.
@@ -97,15 +93,18 @@ impl<'a> NodeBuilder<'a> {
 
     /// An optional input declared `data_type`, for what a run reads off the declaration.
     pub(crate) fn typed_input(self, data_type: DataType, binding: ExecBinding) -> Self {
-        self.push_input(ExecInput {
-            required: false,
-            data_type,
-            binding,
-        })
+        self.push_input(false, data_type, binding)
     }
 
-    fn push_input(mut self, input: ExecInput) -> Self {
-        self.inputs.push(input);
+    /// One more input, its port numbered from 1 as a func's builder numbers them.
+    fn push_input(mut self, required: bool, data_type: DataType, binding: ExecBinding) -> Self {
+        let number = u32::try_from(self.inputs.len() + 1).expect("a fixture has few inputs");
+        self.inputs.push(ExecInput {
+            port: PortId::new(number),
+            required,
+            data_type,
+            binding,
+        });
         self
     }
 

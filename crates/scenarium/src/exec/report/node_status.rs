@@ -1,6 +1,7 @@
 //! [`NodeStatus`]: one node's whole result for one run, and its [`NodeExecStatus`].
 
 use crate::exec::error::RunError;
+use crate::identity::PortId;
 use crate::identity::program_id::ProgramId;
 
 /// What one node did this run, as published to the host.
@@ -11,9 +12,9 @@ pub enum NodeExecStatus {
     Executed {
         elapsed_secs: f64,
     },
-    /// The input ports, by index on the node, the run could not satisfy. Never empty.
+    /// The input ports the run could not satisfy, in their declared order. Never empty.
     MissingInputs {
-        ports: Vec<usize>,
+        ports: Vec<PortId>,
     },
     /// The lambda ran and failed, or the node never ran at all: an errored dependency, or a cached
     /// output that no longer loads.

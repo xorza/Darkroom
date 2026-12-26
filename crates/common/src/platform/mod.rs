@@ -1,6 +1,12 @@
 //! Portable file, memory and system services. A missing capability returns a documented `None`,
 //! so callers need no platform branches.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the one route to a system's own calls"
+)]
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -26,14 +32,13 @@ use windows as files;
 compile_error!("common runs on Linux, macOS and Windows");
 
 use std::ffi::OsString;
-use std::fs::{File, Metadata};
+use std::fs::{DirEntry, File, Metadata};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use memmap2::Mmap;
 
 use crate::fs::PublicationMode;
-use crate::fs::file_identity::FileId;
 
 /// A file one run writes once and reads back through a map, deleted while it is open: on Unix it
 /// is unlinked as soon as it is created and lives on in its map; on Windows it is deleted when
@@ -222,16 +227,21 @@ impl FileSystem {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Stated {
-    pub(crate) file_id: Option<FileId>,
-    pub(crate) changed_ns: Option<i128>,
+/// A file's id on its system while it is mounted: the device and inode on Unix, the volume serial
+/// number and the 128-bit file id on Windows. Never persisted, as a remount can give the device
+/// another number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileId {
+    pub(crate) volume: u64,
+    pub(crate) file: u128,
 }
 
+/// What one look at a file states: its metadata, and what Windows' metadata does not hold.
 #[derive(Debug)]
 pub(crate) struct Observed {
     pub(crate) metadata: Metadata,
-    pub(crate) stated: Stated,
+    pub(crate) file_id: Option<FileId>,
+    pub(crate) changed_ns: Option<i128>,
 }
 
 /// Replace `destination` with `source` in one step: a reader sees the old file or the new one.
@@ -268,6 +278,21 @@ pub(crate) fn sync(file: &File) -> io::Result<()> {
     os::sync(file)
 }
 
+/// Give `to` what `from` holds beside its bytes and its mode, as far as its file system takes it
+/// and this process may: the extended attributes, the ACL and the creation time on macOS; the
+/// `user.*` attributes and the ACL on Linux, which sets no creation time; the creation time alone
+/// on Windows, where the file takes its folder's inherited access rules and loses its named
+/// streams. What is refused is passed over. The modification time is never touched: a conflict on
+/// disk is told by it.
+///
+/// As Apple's `replaceItemAtURL` and Vim keep them. Refused: the mode alone, as Qt's `QSaveFile`
+/// ([source](https://github.com/qt/qtbase/blob/dev/src/corelib/io/qsavefile.cpp)), which takes a
+/// file's Finder tags and the people an ACL lets in from it with each save; writing in place, which
+/// a crash leaves half done.
+pub(crate) fn carry_metadata(from: &File, to: &File) -> io::Result<()> {
+    os::carry_metadata(from, to)
+}
+
 /// The renames in `parent` on their disk, as far as the system offers: the published file is in
 /// place already, so a folder that cannot be opened or synced is no failed save. An error of the
 /// disk itself stays one.
@@ -282,13 +307,14 @@ pub(crate) fn sync_parent(parent: &Path) -> io::Result<()> {
     files::sync_parent(parent)
 }
 
-/// What `metadata` states beside length and modification time; Windows' metadata does not hold it.
-pub(crate) fn stated(metadata: &Metadata) -> Stated {
-    files::stated(metadata)
-}
-
+/// The file `path` names, following a link.
 pub(crate) fn observe(path: &Path) -> io::Result<Observed> {
     files::observe(path)
+}
+
+/// `entry` itself: a link is not followed.
+pub(crate) fn observe_entry(entry: &DirEntry) -> io::Result<Observed> {
+    files::observe_entry(entry)
 }
 
 #[cfg(feature = "internals")]
@@ -409,17 +435,28 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 pub(crate) mod test_internals {
+    use std::ffi::CStr;
     use std::fs::Permissions;
     use std::path::Path;
+    use std::time::SystemTime;
 
-    use crate::platform::files;
+    use crate::platform::{files, os};
 
-    /// Whether `Metadata` holds what [`Stated`] carries, which [`FileIdentity::from_metadata`]
-    /// reads.
-    ///
-    /// [`Stated`]: crate::platform::Stated
-    /// [`FileIdentity::from_metadata`]: crate::FileIdentity::from_metadata
-    pub(crate) const METADATA_HOLDS_STATED: bool = files::test_internals::METADATA_HOLDS_STATED;
+    /// Whether `path` was given the creation time `time`: never on Linux, which has no call for it.
+    pub(crate) fn set_created(path: &Path, time: SystemTime) -> bool {
+        os::test_internals::set_created(path, time)
+    }
+
+    /// Whether `path` was given the extended attribute `name`: never on Windows, nor on a file
+    /// system that holds none.
+    pub(crate) fn set_attribute(path: &Path, name: &CStr, value: &[u8]) -> bool {
+        os::test_internals::set_attribute(path, name, value)
+    }
+
+    /// The extended attribute `name` of `path`.
+    pub(crate) fn attribute(path: &Path, name: &CStr) -> Vec<u8> {
+        os::test_internals::attribute(path, name)
+    }
 
     /// Permissions on `path` that a writable file holds and a new one does not take, and the
     /// permissions it then has; `None` where a writable file holds no others, as on Windows.

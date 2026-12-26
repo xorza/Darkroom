@@ -22,6 +22,7 @@ use crate::image::intensity::Intensity;
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::error::OpError;
 use crate::image_ops::hdr::simd::{CompressFactor, LogIntensity};
+use crate::math::wavelet::data_smoother::DataSmoother;
 use crate::math::{sum, wavelet};
 
 /// The least intensity the log base reads: one 16-bit display step. The floor bounds the factor a
@@ -74,7 +75,8 @@ impl Hdr {
         if image.intensity().fill_count() == image.pixel_count() {
             return Err(OpError::NoData);
         }
-        image.remap_intensity(|intensity| self.compress(intensity));
+        let mapped = self.compress(image.intensity());
+        image.set_intensity(&mapped);
         Ok(())
     }
 
@@ -90,8 +92,7 @@ impl Hdr {
     /// full planes at 92 MiB each on a 24 MP master).
     ///
     /// A fill has no log, and one read as black would brighten the data beside it, so a frame with
-    /// fills is smoothed by normalized convolution (Knutsson and Westin, CVPR 1993): the data and
-    /// its mask alike, and the one over the other. A fill keeps its value.
+    /// fills is smoothed over its data alone ([`DataSmoother`]). A fill keeps its value.
     fn compress(&self, intensity: Intensity<'_>) -> Buffer2<f32> {
         let size = intensity.size();
         let scales = self.scales.min(wavelet::max_scales(size));
@@ -154,33 +155,12 @@ fn smooth_data(
     scales: usize,
     intensity: Intensity<'_>,
 ) -> f32 {
-    let mut weight = Buffer2::new_filled(intensity.size(), 1.0);
-    let each_with_weight = |plane: &mut Buffer2<f32>,
-                            weight: &mut Buffer2<f32>,
-                            each: fn(&mut f32, &mut f32, bool)| {
-        par::chunks_mut(plane.pixels_mut(), SAMPLES_PER_BLOCK)
-            .zip(par::chunks_mut(weight.pixels_mut(), SAMPLES_PER_BLOCK))
-            .enumerate()
-            .for_each(|(block, (plane, weight))| {
-                let idxs = block * SAMPLES_PER_BLOCK..;
-                for ((value, weight), idx) in plane.iter_mut().zip(weight).zip(idxs) {
-                    each(value, weight, intensity.is_fill(idx));
-                }
-            });
-    };
-    each_with_weight(plane, &mut weight, |value, weight, fill| {
-        if fill {
-            (*value, *weight) = (0.0, 0.0);
-        }
-    });
-    smooth(plane, scratch, scales);
-    smooth(&mut weight, scratch, scales);
-    // A pixel's own share keeps the weight at data over 0.
-    each_with_weight(plane, &mut weight, |value, weight, fill| {
-        if !fill {
-            *value /= *weight;
-        }
-    });
+    let mut data = DataSmoother::new(intensity.size(), |idx| intensity.is_fill(idx));
+    data.zero_fills(plane);
+    for scale in 0..scales {
+        data.smooth(plane, scratch, 1 << scale);
+        mem::swap(plane, scratch);
+    }
     let mean = data_mean(plane.pixels(), intensity);
     par::iter_mut(plane.pixels_mut())
         .enumerate()

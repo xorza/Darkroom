@@ -1,24 +1,27 @@
-//! [`StorageTier`]: where a run keeps its frames, decided once from its memory plan.
+//! [`StorageTier`]: where a run may keep its frames, decided once from its memory plan.
 
 use std::path::Path;
 
-use crate::frame::admitted::Admitted;
 use crate::frame_store::error::FrameStoreError;
-use crate::frame_store::frame_buffers::{FrameBuffers, NewFrame};
 use crate::frame_store::run_scratch::RunScratch;
-use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
 use crate::memory::budget::Budget;
 use crate::memory::run_plan::RunPlan;
 
-/// Where a whole run keeps its frames: every one resident, or every one through the frame store's
-/// memory maps. Chosen once from the run's [`RunPlan`] and read by every stage that stores a frame
-/// or sizes a combine chunk, so none can disagree.
+/// Where a whole run keeps its frames: every one in memory, or each where its place in its set
+/// says ([`SetTier`](crate::frame_store::set_tier::SetTier)), in memory or through the frame
+/// store's memory maps. Chosen once from the run's [`RunPlan`] and read by every stage that stores
+/// a frame or sizes a combine chunk, so none can disagree.
 #[derive(Debug)]
 pub(crate) enum StorageTier {
-    /// Every plane in RAM: the combine walks whole planes and needs no budget. `planned_peak_bytes`
-    /// is the peak the run's plan expects; `None` for frames handed over with no plan.
-    Resident { planned_peak_bytes: Option<u64> },
-    /// Planes in `scratch`, memory-mapped back and read in row chunks `combine` budgets.
+    /// Every plane in RAM: the combine walks whole planes and needs no budget. `overcommit_bytes`
+    /// is what the run holds past its budget anyway, where every frame is its caller's, and
+    /// `planned_peak_bytes` the peak its plan expects; `None` for frames handed over with no plan.
+    Resident {
+        overcommit_bytes: u64,
+        planned_peak_bytes: Option<u64>,
+    },
+    /// Planes in `scratch`, memory-mapped back, of the frames past those in memory, and read in row
+    /// chunks `combine` budgets.
     Spilled {
         scratch: RunScratch,
         combine: CombineBudget,
@@ -26,30 +29,26 @@ pub(crate) enum StorageTier {
 }
 
 /// What a spilled combine plans its rows against: the run's budget, the bytes the run holds beside
-/// the combine for its whole pass, and the most the run's other stages hold past the budget, which
-/// the run reports with the combine's own, as it reports the peak its plan expects.
+/// the combine for its whole pass, those it holds of each frame in memory, and the most the run's
+/// other stages hold past the budget, which the run reports with the combine's own, as it reports
+/// the peak its plan expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CombineBudget {
     pub(crate) budget: Budget,
     pub(crate) beside_bytes: usize,
+    pub(crate) frame_bytes: usize,
     pub(crate) other_overcommit: u64,
     pub(crate) planned_peak_bytes: Option<u64>,
 }
 
-/// A frame a tier stored, and the buffers it came in when the tier wrote them rather than moved
-/// them in, for their producer to fill again.
-#[derive(Debug)]
-pub(crate) struct Stored<B> {
-    pub(crate) frame: StoredFrame,
-    pub(crate) returned: Option<B>,
-}
-
 impl CombineBudget {
-    /// `budget` alone, nothing beside the combine, nothing past the budget beside it, and no plan.
+    /// `budget` alone: nothing beside the combine, no frame in memory, nothing past the budget and
+    /// no plan.
     pub(crate) const fn new(budget: Budget) -> Self {
         Self {
             budget,
             beside_bytes: 0,
+            frame_bytes: 0,
             other_overcommit: 0,
             planned_peak_bytes: None,
         }
@@ -59,11 +58,12 @@ impl CombineBudget {
 impl StorageTier {
     /// Every plane in RAM, for frames handed over with no plan.
     pub(crate) const UNPLANNED: Self = Self::Resident {
+        overcommit_bytes: 0,
         planned_peak_bytes: None,
     };
 
-    /// Resident when `plan` keeps the run in memory; spilled to a scratch under `cache_dir`
-    /// otherwise, its combine budgeted against the plan's budget. The disk is checked by
+    /// Resident when `plan` keeps every frame in memory; else with a scratch under `cache_dir` for
+    /// the rest, its combine budgeted against the plan's budget. The disk is checked by
     /// [`RunStorage::tier`](crate::frame_store::run_storage::RunStorage::tier), which knows
     /// everything else the run writes there.
     ///
@@ -71,11 +71,6 @@ impl StorageTier {
     ///
     /// The scratch cannot be made.
     pub(crate) fn for_plan(plan: &RunPlan, cache_dir: &Path) -> Result<Self, FrameStoreError> {
-        if plan.resident {
-            return Ok(Self::Resident {
-                planned_peak_bytes: Some(plan.peak_bytes),
-            });
-        }
         let other_overcommit = plan.other_overcommit;
         if other_overcommit > 0 {
             tracing::warn!(
@@ -83,9 +78,16 @@ impl StorageTier {
                 "the smallest step of a stage does not fit the memory budget"
             );
         }
+        if plan.is_whole() {
+            return Ok(Self::Resident {
+                overcommit_bytes: other_overcommit,
+                planned_peak_bytes: Some(plan.peak_bytes),
+            });
+        }
         Ok(Self::Spilled {
             scratch: RunScratch::create(cache_dir)?,
             combine: CombineBudget {
+                frame_bytes: plan.combined_bytes,
                 other_overcommit,
                 planned_peak_bytes: Some(plan.peak_bytes),
                 ..CombineBudget::new(plan.budget)
@@ -95,7 +97,9 @@ impl StorageTier {
 
     pub(crate) const fn planned_peak_bytes(&self) -> Option<u64> {
         match self {
-            Self::Resident { planned_peak_bytes } => *planned_peak_bytes,
+            Self::Resident {
+                planned_peak_bytes, ..
+            } => *planned_peak_bytes,
             Self::Spilled { combine, .. } => combine.planned_peak_bytes,
         }
     }
@@ -117,47 +121,5 @@ impl StorageTier {
             combine.beside_bytes = bytes;
         }
         self
-    }
-
-    /// What a spilled combine plans its rows against; `None` for a resident one, which reads its
-    /// frames where they lie.
-    pub(crate) const fn combine_budget(&self) -> Option<CombineBudget> {
-        match self {
-            Self::Resident { .. } => None,
-            Self::Spilled { combine, .. } => Some(*combine),
-        }
-    }
-
-    /// Keep one frame of a set of `set`, as its admission found it: moved in whole on the
-    /// resident tier, written to the scratch and mapped back on the spilled one, which hands its
-    /// buffers back.
-    pub(crate) fn store<B: FrameBuffers>(
-        &self,
-        buffers: B,
-        admitted: Admitted,
-        set: SetKind,
-    ) -> Result<Stored<B>, FrameStoreError> {
-        match self {
-            Self::Resident { .. } => {
-                let NewFrame { image, quality } = buffers.into_new();
-                Ok(Stored {
-                    frame: StoredFrame::from_memory(image, quality, admitted),
-                    returned: None,
-                })
-            }
-            Self::Spilled { scratch, .. } => {
-                let frame = FrameWrite {
-                    image: buffers.image(),
-                    quality: buffers.quality(),
-                    set,
-                    admitted,
-                }
-                .write(scratch)?;
-                Ok(Stored {
-                    frame,
-                    returned: Some(buffers),
-                })
-            }
-        }
     }
 }

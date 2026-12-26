@@ -67,7 +67,8 @@ pub struct StackConfig {
     /// The fewest samples a pixel keeps when the combine leaves samples out, at least 1. A flagged
     /// sample (saturated, repaired, cosmic ray, defect, flat floor) is left out only while this
     /// many unflagged samples remain at its pixel. Rejection never leaves fewer: a pass that would
-    /// keep fewer keeps this many nearest its centre. PixInsight keeps 3, Siril 4.
+    /// keep fewer keeps this many nearest its centre, and a trim drops less at both ends.
+    /// PixInsight keeps 3, Siril 4.
     pub min_survivors: usize,
 }
 
@@ -125,7 +126,7 @@ impl StackConfig {
     ///
     /// # Errors
     ///
-    /// No paths, an invalid configuration, a failed load, mismatched dimensions, a non-finite
+    /// No paths, an invalid configuration, a failed load, mismatched sizes, a non-finite
     /// decoded sample, or a failed cache directory creation for disk-backed storage.
     ///
     /// # Examples
@@ -182,7 +183,7 @@ impl StackConfig {
     /// without remeasuring noise after interpolation.
     ///
     /// Returns an error when the configuration is invalid, an image contains a non-finite sample,
-    /// image/quality-plane dimensions differ, or normalization is requested for registered frames
+    /// image/quality-plane sizes differ, or normalization is requested for registered frames
     /// with no common valid support.
     pub fn stack_images(
         &self,

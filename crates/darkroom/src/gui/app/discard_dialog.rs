@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use palantir::{Checkbox, Configure, Ui, WidgetId};
 
+use crate::gui::app::awaited::Unpacked;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
-use crate::gui::app::opening::Unpacked;
 use crate::gui::theme::Theme;
 
 const NAME: &str = "discard";
@@ -35,8 +35,8 @@ impl DiscardPrompt {
         };
         // The checkbox's own id keys its state, so the row is swept once the dialog closes and the
         // next open starts unchecked.
-        let dont_ask_id = dont_ask_wid();
-        ui.with_state::<DontAskAgain, _>(dont_ask_id, |ui, DontAskAgain(dont_ask_again)| {
+        let dont_ask_wid = dont_ask_wid();
+        ui.with_state::<DontAskAgain, _>(dont_ask_wid, |ui, DontAskAgain(dont_ask_again)| {
             let choice = ConfirmDialog {
                 name: NAME,
                 title,
@@ -66,7 +66,7 @@ impl DiscardPrompt {
                 |_| {},
                 |ui| {
                     Checkbox::new(&mut *dont_ask_again)
-                        .id(dont_ask_id)
+                        .id(dont_ask_wid)
                         .label("Don't ask again")
                         .show(ui);
                 },

@@ -13,14 +13,14 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use common::fs;
+use common::fs::{self, AtomicFile};
 use zip::result::ZipError;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::core::document::Document;
 use crate::core::io::document::document_format;
 use crate::core::io::document::error::{DocumentSaveError, DocumentWriteError};
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::MAX_RESOURCE_BYTES;
 use crate::core::io::document::resources::hashed_copy::{CopyError, copy_hashed};
 use crate::core::io::document::resources::resource_name::{ResourceName, archive_of};
@@ -47,7 +47,7 @@ enum ResourceSource {
     /// An entry of an archive, by its place in [`BundledFiles::archives`].
     Archived {
         archive: usize,
-        index: usize,
+        idx: usize,
     },
     File(PathBuf),
 }
@@ -174,8 +174,8 @@ impl Archives {
             archive
         };
         Ok(archive.and_then(|archive| {
-            let index = self.open[archive].index_for_name(name.as_str())?;
-            Some(ResourceSource::Archived { archive, index })
+            let idx = self.open[archive].index_for_name(name.as_str())?;
+            Some(ResourceSource::Archived { archive, idx })
         }))
     }
 }
@@ -218,7 +218,7 @@ impl BundledFiles {
     /// replace a file that is open.
     pub(crate) fn write_into(
         mut self,
-        archive: &mut ZipWriter<&mut File>,
+        archive: &mut ZipWriter<&mut AtomicFile>,
         progress: &JobProgress,
     ) -> Result<(), DocumentWriteError> {
         progress.begin(self.entries.len());
@@ -226,8 +226,8 @@ impl BundledFiles {
             match source {
                 ResourceSource::Archived {
                     archive: source,
-                    index,
-                } => archive.raw_copy_file(self.archives[source].by_index_raw(index)?)?,
+                    idx,
+                } => archive.raw_copy_file(self.archives[source].by_index_raw(idx)?)?,
                 ResourceSource::File(path) => {
                     let unreadable =
                         |path: PathBuf| move |source| DocumentWriteError::Resource { path, source };

@@ -18,7 +18,7 @@ use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
 use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::link::Link;
@@ -45,6 +45,8 @@ pub(crate) struct InterfaceCard<'a> {
     pub(crate) graphs: &'a GraphSet,
     pub(crate) compound: CompoundId,
     pub(crate) shared: bool,
+    /// Whether the preferences name a library folder.
+    pub(crate) has_library_folder: bool,
     pub(crate) read_only: Option<ReadOnly>,
 }
 
@@ -56,6 +58,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
         graphs,
         compound,
         shared,
+        has_library_folder,
         read_only,
     } = card;
     let interface = &graphs
@@ -75,12 +78,17 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                 .style(&support::caption_text(ui, theme))
                 .show(ui);
             let mut marked = shared;
-            if Checkbox::new(&mut marked)
+            let checkbox = Checkbox::new(&mut marked)
                 .id(shared_wid(wid))
-                .label("Shared in the library")
-                .show(ui)
-                .changed
-            {
+                .label("Share through the library folder")
+                .show(ui);
+            let tooltip = if has_library_folder {
+                "Listed once this document is saved in the library folder"
+            } else {
+                "No library folder is set in Preferences"
+            };
+            support::tooltip_after(ui, &checkbox.response, Some(tooltip));
+            if checkbox.changed {
                 out.push_compound(CompoundIntent::SetShared {
                     id: compound,
                     shared: marked,
@@ -418,9 +426,9 @@ impl PortRow<'_> {
                     match &input.default_value {
                         Some(value) => {
                             let editor = ConstEditor {
-                                field: Field {
+                                field: ConstField {
                                     theme: field,
-                                    id: wid("default"),
+                                    wid: wid("default"),
                                 },
                                 library,
                                 value,

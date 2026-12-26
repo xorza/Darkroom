@@ -2,7 +2,7 @@
 mod real_data;
 mod synthetic;
 
-use std::io::Cursor;
+use std::io::{self, Cursor};
 
 use common::{CancelToken, TempDir, USize2, fs};
 use fits_well::image::SampleType;
@@ -14,30 +14,33 @@ use imaginarium::{
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::image_provenance::{ColorProvenance, ImageProvenance};
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::assertions::assert_close;
+use crate::io::allocation::Unallocatable;
 use crate::io::decode_config::DecodeConfig;
 use crate::io::decoder::Decoder;
 use crate::io::decoder::cfa_decoder::CfaDecoder;
 use crate::io::decoder::linear_decoder::LinearDecoder;
-use crate::io::error::{ImageError, LoadError, RasterLoadError, ScientificRefusal, WriteError};
+use crate::io::error::{
+    ImageError, LoadError, RasterLoadError, ScaleRefusal, ScientificRefusal, WriteError,
+};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::{NullPolicy, NullSamples};
 use crate::io::raster;
+use crate::io::sample_scale::FloatScale;
 use glam::USizeVec2;
 
+/// A file that is not there is one that cannot be read, whichever decoder its name picks.
 #[test]
-fn convert_fits_to_imaginarium_image() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/test_resources/full_example.fits"
-    );
-    let astro = LoadCtx::default().linear(path).unwrap();
-    let image: InterleavedImage = astro.into();
-
-    let desc = image.desc();
-    assert_eq!(desc.size().width, 100);
-    assert_eq!(desc.size().height, 100);
-    assert_eq!(desc.color_format(), ColorFormat::MONO_F32);
+fn a_missing_file_is_an_io_error() {
+    let dir = TempDir::new("lumos-missing-file");
+    for name in ["none.fits", "none.tiff", "none.dng"] {
+        let error = LoadCtx::default().preview(dir.join(name)).unwrap_err();
+        assert!(
+            matches!(&error.kind, LoadError::Io(source) if source.kind() == io::ErrorKind::NotFound),
+            "{name}: {error:?}"
+        );
+    }
 }
 
 #[test]
@@ -64,13 +67,23 @@ fn load_full_example_fits() {
     assert_eq!(pixel, (152.0 / 4_294_967_295.0_f64) as f32);
     assert_close!(f64::from(pixel) * physical_scale, 152.0, 1e-5, "{pixel}");
 
+    let interleaved = image.to_interleaved_samples();
+    assert_eq!(
+        interleaved.desc(),
+        InterleavedDesc::new(USize2::new(100, 100), ColorFormat::MONO_F32)
+    );
+    assert_eq!(
+        interleaved.bytes(),
+        bytemuck::cast_slice::<f32, u8>(image.channel(0).pixels())
+    );
+
     assert!(image.metadata.header.filter.is_none());
     assert!(image.metadata.header.gain.is_none());
     assert!(image.metadata.header.ccd_temp.is_none());
     assert!(image.metadata.header.image_type.is_none());
 }
 
-/// A TIFF written of an image reloads with the same dimensions and the same f32 samples, mono and
+/// A TIFF written of an image reloads with the same size and the same f32 samples, mono and
 /// color.
 #[test]
 fn saved_tiff_round_trips_its_samples() {
@@ -91,7 +104,7 @@ fn saved_tiff_round_trips_its_samples() {
         ),
     ] {
         let loaded = raster::linear(
-            tiff(&InterleavedImage::from(&image)),
+            tiff(&image.to_interleaved_samples()),
             RasterFormat::Tiff,
             &LoadCtx::default(),
         )
@@ -171,6 +184,109 @@ fn a_float_tiffs_nulls_follow_the_load_policy() {
             }))
         ));
     }
+}
+
+/// A float TIFF takes its scale as a float FITS does. Samples of 500 and 65535 are no normalized
+/// image's: refused with no scale said, and divided by one of 65535, which the domain declares. One
+/// of 0.25 and 1 loads as it stands, and a full scale gives it its unit. A preview is by the same
+/// rule.
+#[test]
+fn a_float_tiff_in_adu_takes_a_declared_scale() {
+    let file = |samples: [f32; 2]| {
+        let image = InterleavedImage::new_with_data(
+            InterleavedDesc::new(USize2::new(2, 1), ColorFormat::MONO_F32),
+            bytemuck::cast_slice(&samples).to_vec(),
+        )
+        .unwrap();
+        tiff(&image)
+    };
+    let declared = SampleDomain {
+        scale: 65_535.0,
+        origin: ScaleOrigin::Declared,
+        pedestal: Pedestal::Unknown,
+        unit: None,
+    };
+    let assumed = SampleDomain {
+        scale: 1.0,
+        origin: ScaleOrigin::Assumed,
+        ..declared.clone()
+    };
+    let full_scale = FloatScale::FullScale(65_535.0);
+    for load in [raster::linear, raster::preview] {
+        let load = |samples, float_scale| {
+            let decode = DecodeConfig {
+                float_scale,
+                ..DecodeConfig::default()
+            };
+            load(
+                file(samples),
+                RasterFormat::Tiff,
+                &LoadCtx::new(decode, CancelToken::never()),
+            )
+        };
+        let refused = load([500.0, 65_535.0], FloatScale::Auto).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                RasterLoadError::Scale(ScaleRefusal::Undeclared { maximum: 65_535.0 })
+            ),
+            "{refused:?}"
+        );
+        for (samples, scale, expected, domain) in [
+            (
+                [500.0, 65_535.0],
+                full_scale,
+                [(500.0f64 / 65_535.0) as f32, 1.0],
+                &declared,
+            ),
+            ([0.25, 1.0], FloatScale::Auto, [0.25, 1.0], &assumed),
+            ([0.25, 1.0], full_scale, [0.25, 1.0], &declared),
+        ] {
+            let image = load(samples, scale).unwrap();
+            assert_eq!(image.channel(0).pixels(), expected, "{scale:?}");
+            assert_eq!(image.metadata.derived.domain(), Some(domain), "{scale:?}");
+        }
+    }
+}
+
+/// A TIFF of a few bytes that states 2³⁰ × 2³⁰ mono `u8` pixels fails its load, one case whichever
+/// decoder met it, and does not stop the process: 2⁶⁰ bytes are more than any system gives.
+#[test]
+fn a_raster_the_system_has_no_memory_for_fails_its_load() {
+    const SHORT: u16 = 3;
+    const LONG: u16 = 4;
+    let entries: [(u16, u16, u32); 8] = [
+        (256, LONG, 1 << 30),
+        (257, LONG, 1 << 30),
+        (258, SHORT, 8),
+        (259, SHORT, 1),
+        (262, SHORT, 1),
+        (273, LONG, 0),
+        (278, LONG, 1 << 30),
+        (279, LONG, 1),
+    ];
+    let mut file = b"II*\0\x08\0\0\0".to_vec();
+    file.extend((entries.len() as u16).to_le_bytes());
+    for (tag, kind, value) in entries {
+        file.extend(tag.to_le_bytes());
+        file.extend(kind.to_le_bytes());
+        file.extend(1_u32.to_le_bytes());
+        file.extend(value.to_le_bytes());
+    }
+    file.extend([0; 4]);
+
+    let dir = TempDir::new("lumos-io-huge");
+    let path = dir.join("huge.tiff");
+    fs::write(&path, &file).unwrap();
+    let error = LoadCtx::default().preview(&path).unwrap_err();
+    assert_eq!(error.path, path);
+    assert!(
+        matches!(
+            error.kind,
+            LoadError::Unallocatable(Unallocatable { stated }) if stated == 1 << 60
+        ),
+        "{error:?}"
+    );
 }
 
 fn tiff(image: &InterleavedImage) -> Cursor<Vec<u8>> {
@@ -302,21 +418,4 @@ fn save_invalid_extension() {
         "{result:?}"
     );
     assert!(!fs::exists(&output_path));
-}
-
-#[test]
-fn rgb_image_creation_and_operations() {
-    let image = LinearImage::from_interleaved(
-        PlanarDesc::new((2, 2), ChannelLayout::Rgb),
-        vec![
-            10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0,
-        ],
-    );
-
-    assert_eq!(image.width(), 2);
-    assert_eq!(image.height(), 2);
-    assert_eq!(image.channel_count(), 3);
-    assert!(!image.is_mono());
-    assert_eq!(image.pixel_count(), 4);
-    assert_eq!(image.sample_count(), 12);
 }

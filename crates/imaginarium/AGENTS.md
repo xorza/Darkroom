@@ -42,7 +42,7 @@ reads rasters through its codecs.
 - **A JPEG decodes through `zune-jpeg` itself, and a cut one is refused**, as
   [Pillow](https://pillow.readthedocs.io/en/stable/reference/ImageFile.html) refuses it by
   default; one that lacks its end marker alone holds the whole picture and reads. Refused:
-  `image`'s own decoder over the same crate, which fills the missing rows with gray and offers no
+  `image`'s own decoder over the same crate, which fills the missing rows with a neutral and offers no
   way to tell.
 - **A JPEG's quality is stated by who saves it**, and `JpegQuality::default()` is 85,
   [GIMP's](https://docs.gimp.org/3.2/en/file-jpeg-export.html) default. Refused: a raster format
@@ -56,3 +56,28 @@ reads rasters through its codecs.
 - **Nearest takes the pixel whose area holds the point**, the rule of a GPU's texture unit. Refused:
   rounding a centre-based position to even, under which a half-pixel shift doubles some pixels and
   drops others.
+- **A resample weighs color by alpha**: it mixes what a pixel covers, not what a clear one hides, as
+  `Preview` does and
+  [GEGL's transform](https://raw.githubusercontent.com/GNOME/gegl/master/operations/transform/transform-core.c)
+  samples premultiplied. The weight is folded into the bilinear fractions, three divides a pixel, so a
+  footprint of equal alphas keeps the bits of an image without one. Refused: premultiplied storage
+  crate-wide, which loses the color of integer pixels at low alpha; `Σ w·a·c / Σ w·a`, a divide a
+  channel, which rounds an opaque pixel differently from the RGB kernel.
+- **A blend lays its source over the destination, by the source's transparency**: clear parts leave
+  the destination, and the result covers what either does, by the
+  [W3C](https://www.w3.org/TR/compositing-1/)'s formula and as
+  [GIMP](https://raw.githubusercontent.com/GNOME/gimp/master/app/operations/layer-modes/gimpoperationlayermode-composite.c)
+  composites by default. Refused: a cross-fade by the one alpha input, as Nuke's
+  [Dissolve](https://learn.foundry.com/nuke/content/reference_guide/merge_nodes/dissolve.html), under
+  which nothing lays a cut-out over a picture.
+- **A TIFF layout the decoder misreads is refused, not repaired**: extra samples under a predictor,
+  or in tiles that reach past the image's right edge.
+  [image-tiff](https://raw.githubusercontent.com/image-rs/image-tiff/main/CHANGES.md) lists the tiles
+  as fixed in 0.12.0 and nothing of the predictor: on that upgrade the clause of the tiles goes, and
+  the other stays until a test shows it read right. Refused: a fork, or a decoder of our own.
+- **A decoder's limits come from the file**: a TIFF's chunk is never larger than the file that holds
+  it, and `image`'s own 512 MiB bounds what a PNG holds beside its pixels. Refused: no limits, under
+  which a few bytes ask for any memory; a fixed cap on the pixels, which refuses a large mosaic the
+  machine holds.
+- **A lost GPU and exhausted GPU memory panic**, stated on `Gpu` and `GpuImage`, until a shipped
+  caller exists.

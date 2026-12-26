@@ -24,8 +24,8 @@ use std::ops::Index;
 use std::sync::Arc;
 
 use common::CancelToken;
-use hashbrown::HashMap;
 use hashbrown::hash_map::Entry;
+use hashbrown::{HashMap, HashSet};
 
 use crate::containers::col::{Col, Idx};
 use crate::data::dynamic_value::DynamicValue;
@@ -149,11 +149,12 @@ impl RuntimeCache {
     }
 
     /// Attach the store this cache persists to and serves from. Call between runs: every reuse
-    /// verdict already given came from the previous store. A failed write is owed again.
+    /// verdict already given came from the previous store. Every blob is owed again, and the next
+    /// run that serves a value writes it; the attach itself writes nothing.
     pub(crate) fn set_disk_store(&mut self, disk_store: DiskStore) {
         self.disk_store = disk_store;
         for slot in self.slots.iter_mut() {
-            slot.reconsider_blob();
+            slot.forget_blob();
         }
     }
 
@@ -162,7 +163,9 @@ impl RuntimeCache {
         self.paths.clear();
     }
 
-    /// Drop `seeds` and everything downstream of them from RAM and disk.
+    /// Drop the values of `seeds` and everything downstream of them from RAM and disk, wherever a
+    /// node of the same digest holds them: the next run would serve a seed from such a twin. A
+    /// node no run of this session stamped has no digest to match.
     ///
     /// The whole cone, since a surviving consumer would reuse and prune its producers. A seed
     /// absent from the program is skipped.
@@ -171,12 +174,21 @@ impl RuntimeCache {
         program: &CompiledGraph,
         seeds: impl IntoIterator<Item = ProgramId>,
     ) -> CacheEviction {
-        let downstream = self.cone.of(
-            program,
-            seeds
-                .into_iter()
-                .filter_map(|program_id| program.node(program_id)),
+        let mut seeds: Vec<NodeIdx> = seeds
+            .into_iter()
+            .filter_map(|program_id| program.node(program_id))
+            .collect();
+        let digests: HashSet<Digest> = seeds
+            .iter()
+            .flat_map(|&node_idx| self.slots[node_idx].digests())
+            .collect();
+        seeds.extend(
+            self.slots
+                .iter_indexed()
+                .filter(|(_, slot)| slot.digests().any(|digest| digests.contains(&digest)))
+                .map(|(node_idx, _)| node_idx),
         );
+        let downstream = self.cone.of(program, seeds);
         let removals = self
             .disk_store
             .remove_nodes(
@@ -204,11 +216,17 @@ impl RuntimeCache {
         eviction
     }
 
-    /// Remove the blobs no node of `program` names, and what writes left behind; see
+    /// Remove the blobs no disk-backed node of `program` names, and what writes left behind; see
     /// [`DiskStore::prune`].
     pub(crate) async fn prune_store(&self, program: &CompiledGraph) -> Vec<PruneError> {
         self.disk_store
-            .prune(program.program_ids.iter().copied())
+            .prune(
+                program
+                    .e_nodes
+                    .iter_indexed()
+                    .filter(|(_, e_node)| e_node.cache.disk)
+                    .map(|(node_idx, _)| program.program_ids[node_idx]),
+            )
             .await
     }
 
@@ -572,7 +590,7 @@ impl RuntimeCache {
 
     /// The blob a disk-backed node with a digest reads and writes.
     fn blob_target(&self, program: &CompiledGraph, node_idx: NodeIdx) -> Option<BlobTarget> {
-        if !program[node_idx].cache.persists_to_disk() {
+        if !program[node_idx].cache.disk {
             return None;
         }
         let digest = self.slots[node_idx].stamp().digest()?;
@@ -585,7 +603,7 @@ impl RuntimeCache {
     /// node with no key never reuses.
     ///
     /// RAM reuse trusts residency ([`is_resident_hit`](Self::is_resident_hit)): a content digest
-    /// attests the value produced under it. Disk reuse is gated on `persists_to_disk` (in
+    /// attests the value produced under it. Disk reuse is gated on `CacheMode::disk` (in
     /// [`blob_target`](Self::blob_target)) and answered from the blob header alone.
     pub(crate) async fn probe_reuse(
         &self,
@@ -777,8 +795,8 @@ impl RuntimeCache {
     }
 
     /// Release resident values that cannot be a future RAM hit under the installed program. Called
-    /// on install and after each run, so cache-mode downgrades, impure outputs and superseded
-    /// snapshots do not hold RAM until another execution.
+    /// on install, after each sweep and after each run, so cache-mode downgrades, impure outputs
+    /// and superseded snapshots do not hold RAM until another execution.
     pub(crate) fn release_dead_outputs(&mut self, program: &CompiledGraph) {
         for (node_idx, e_node) in program.e_nodes.iter_indexed() {
             let Some(resident_len) = self.slots[node_idx].output_values().map(<[_]>::len) else {

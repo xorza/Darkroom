@@ -30,19 +30,15 @@ bytemuck = { workspace = true, features = ["derive", "extern_crate_std", "min_co
 common = { workspace = true, features = ["introspect-derive"] }
 criterion = { workspace = true, optional = true, features = ["cargo_bench_support"] }
 glam = { workspace = true, features = ["bytemuck", "std", "u32", "usize"] }
-image = { workspace = true, features = ["jpeg", "png", "tiff"] }
+image = { workspace = true, features = ["jpeg", "png"] }
 pollster = { workspace = true, optional = true }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 simd = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
-tiff = { workspace = true, features = ["deflate", "fax", "jpeg", "lzw"] }
+tiff = { workspace = true, features = ["deflate", "jpeg", "lzw"] }
+wgpu = { workspace = true, optional = true, features = ["metal", "std", "vulkan", "wgsl"] }
 zune-jpeg = { workspace = true, features = ["neon", "std", "x86"] }
-
-[dependencies.wgpu]
-features = ["metal", "std", "vulkan", "wgsl"]
-optional = true
-workspace = true
 
 [dev-dependencies]
 common = { workspace = true, features = ["internals"] }

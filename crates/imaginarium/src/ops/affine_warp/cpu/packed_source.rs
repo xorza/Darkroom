@@ -55,7 +55,7 @@ impl<'a, T: Sample> PackedSource<'a, T> {
     }
 
     /// The mix of the four pixels whose centres surround `point`, a pixel's centre lying ½ past
-    /// its corner.
+    /// its corner; of four channels, the color in the shares the alphas give ([`share`]).
     #[inline]
     pub(super) fn bilinear<const N: usize>(self, point: Vec2) -> [f32; 4] {
         let pos = point - 0.5;
@@ -73,14 +73,39 @@ impl<'a, T: Sample> PackedSource<'a, T> {
         let c01 = self.read::<N>(x0, y1);
         let c11 = self.read::<N>(x1, y1);
 
-        let c0 = mix(c00, c10, fx);
-        let c1 = mix(c01, c11, fx);
-        mix(c0, c1, fy)
+        let mixed = |[top, bottom, down]: [f32; 3]| -> [f32; 4] {
+            array::from_fn(|i| mix(mix(c00[i], c10[i], top), mix(c01[i], c11[i], bottom), down))
+        };
+        if N < 4 {
+            return mixed([fx, fx, fy]);
+        }
+        let [a00, a10, a01, a11] = [c00[3], c10[3], c01[3], c11[3]];
+        let (top, bottom) = (mix(a00, a10, fx), mix(a01, a11, fx));
+        let alpha = mix(top, bottom, fy);
+        let [red, green, blue, _] = mixed([
+            share(a00, a10, fx, top),
+            share(a01, a11, fx, bottom),
+            share(top, bottom, fy, alpha),
+        ]);
+        [red, green, blue, alpha]
     }
 }
 
-/// `mix(a, b, t) = a * (1 - t) + b * t`, per channel — matching WGSL `mix`.
+/// `mix(a, b, t) = a * (1 - t) + b * t`, matching WGSL `mix`.
 #[inline]
-fn mix(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    array::from_fn(|i| a[i] * (1.0 - t) + b[i] * t)
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a * (1.0 - t) + b * t
+}
+
+/// The share of the color beside `b` where the color beside `a` takes the rest, both weighed by
+/// their alphas, which `t` mixes to `mixed`. Alphas that are equal keep `t` to the bit, so an
+/// opaque image mixes as one of no alpha; a negative or NaN one weighs nothing, and neither does a
+/// mix that has no alpha.
+#[inline]
+fn share(a: f32, b: f32, t: f32, mixed: f32) -> f32 {
+    if a != b && a >= 0.0 && b >= 0.0 && mixed > 0.0 {
+        b * t / mixed
+    } else {
+        t
+    }
 }

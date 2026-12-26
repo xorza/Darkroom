@@ -1,7 +1,9 @@
 //! Apply [`ChannelAffine`] in place to packed rows. Alpha lanes use the identity transform. Round
 //! multiplication and addition separately to match the scalar reference.
 
-use simd::{F32_LANES, F32x8, I32_LANES, I32x8, Isa, Kernel, U8_LANES, U8x32, U16_LANES, U16x16};
+use simd::{
+    F32_LANES, F32x8, FullScale, I32_LANES, I32x8, Isa, Kernel, U8_LANES, U8x32, U16_LANES, U16x16,
+};
 
 use crate::color::sample::Sample;
 use crate::interleaved::row_groups;
@@ -39,10 +41,10 @@ impl Kernel for AffineRow<'_, u8> {
         row_groups::in_place::<u8, U8_LANES>(self.row, |bytes| {
             let (octets, _) = bytes.as_chunks::<I32_LANES>();
             let ints = [
-                lanes.rounded(isa, isa.load_u8_as_i32(&octets[0]).to_f32()),
-                lanes.rounded(isa, isa.load_u8_as_i32(&octets[1]).to_f32()),
-                lanes.rounded(isa, isa.load_u8_as_i32(&octets[2]).to_f32()),
-                lanes.rounded(isa, isa.load_u8_as_i32(&octets[3]).to_f32()),
+                lanes.rounded(isa, isa.load_u8_as_i32(&octets[0]).to_f32(), FullScale::U8),
+                lanes.rounded(isa, isa.load_u8_as_i32(&octets[1]).to_f32(), FullScale::U8),
+                lanes.rounded(isa, isa.load_u8_as_i32(&octets[2]).to_f32(), FullScale::U8),
+                lanes.rounded(isa, isa.load_u8_as_i32(&octets[3]).to_f32(), FullScale::U8),
             ];
             isa.narrow_i32_to_u8(ints).store(bytes);
         });
@@ -57,8 +59,8 @@ impl Kernel for AffineRow<'_, u16> {
         let lanes = Lanes::new(isa, self.affine, self.alpha);
         row_groups::in_place::<u16, U16_LANES>(self.row, |words| {
             let ints = isa.load_u16(words).widen();
-            let low = lanes.rounded(isa, ints.low.to_f32());
-            let high = lanes.rounded(isa, ints.high.to_f32());
+            let low = lanes.rounded(isa, ints.low.to_f32(), FullScale::U16);
+            let high = lanes.rounded(isa, ints.high.to_f32(), FullScale::U16);
             low.narrow_u16(high).store(words);
         });
     }
@@ -85,12 +87,9 @@ impl Kernel for AffineRow<'_, f32> {
 struct Lanes<F: F32x8> {
     scale: F,
     offset: F,
-    /// `max` in every lane: the integer kernels' round bound, an integer as the round takes it,
-    /// which leaves an alpha lane's sample as it is.
-    max: F,
     /// The clamp's bounds, `∓∞` in an alpha lane, `high` so positive in every lane, as
     /// [`F32x8::min_positive`] asks. The integer kernels leave them be: the round
-    /// saturates to `[0, max]`, which holds every bound's result.
+    /// saturates to the full scale, which holds every bound's result.
     low: F,
     high: F,
 }
@@ -101,7 +100,6 @@ impl<F: F32x8> Lanes<F> {
         let ChannelAffine {
             scale,
             offset,
-            max,
             low,
             high,
         } = affine;
@@ -114,7 +112,6 @@ impl<F: F32x8> Lanes<F> {
         Self {
             scale: lanes(scale, 1.0),
             offset: lanes(offset, -0.0),
-            max: isa.splat_f32(max),
             low: lanes(low, f32::NEG_INFINITY),
             high: lanes(high, f32::INFINITY),
         }
@@ -132,10 +129,10 @@ impl<F: F32x8> Lanes<F> {
         self.low.max(values).min_positive(self.high)
     }
 
-    /// [`Self::affine`] of `values`, clamped to `[0, max]` and rounded, as an integer kernel stores
-    /// it.
+    /// [`Self::affine`] of `values`, clamped to `[0, scale]` and rounded, as an integer kernel
+    /// stores it: an alpha lane's sample stays as it is.
     #[inline(always)]
-    fn rounded<S: Isa<F32 = F>>(self, isa: S, values: F) -> S::I32 {
-        isa.round_clamped_f32_to_i32(self.affine(values), self.max)
+    fn rounded<S: Isa<F32 = F>>(self, isa: S, values: F, scale: FullScale) -> S::I32 {
+        isa.round_clamped_f32_to_i32(self.affine(values), scale)
     }
 }

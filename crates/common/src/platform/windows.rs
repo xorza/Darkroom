@@ -2,10 +2,10 @@
 //! omits them.
 
 use std::ffi::c_void;
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{DirEntry, File, FileTimes, OpenOptions};
 use std::mem::offset_of;
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{FileTimesExt as _, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::{env, io};
@@ -13,10 +13,11 @@ use std::{env, io};
 use memmap2::Mmap;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, WIN32_ERROR};
 use windows::Win32::Storage::FileSystem::{
-    DELETE, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_WRITE_THROUGH, FILE_ID_INFO,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_RENAME_INFO, FileBasicInfo, FileIdInfo, FileRenameInfoEx,
-    GetDiskFreeSpaceExW, GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileInformationByHandle,
+    DELETE, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FLAG_WRITE_THROUGH, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
+    FILE_RENAME_INFO, FileBasicInfo, FileIdInfo, FileRenameInfoEx, GetDiskFreeSpaceExW,
+    GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    SetFileInformationByHandle,
 };
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
@@ -38,8 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{Error, HSTRING, w};
 
 use crate::fs::PublicationMode;
-use crate::fs::file_identity::FileId;
-use crate::platform::{Observed, Stated};
+use crate::platform::{FileId, Observed};
 
 /// Join the console of the terminal that started this GUI binary, as Alacritty does, so `--help`,
 /// logs and a panic's message reach it. A parent that handed a pipe, as an MCP client does, keeps
@@ -75,6 +75,24 @@ pub(super) fn open_url(url: &str, on_failure: impl FnOnce(io::Error) + Send + 's
         on_failure(io::Error::other(format!(
             "the shell did not open {url}: ShellExecuteW returned {code}"
         )));
+    }
+}
+
+/// Refused for now: the access rules, which need a further feature of the `windows` crate.
+pub(super) fn carry_metadata(from: &File, to: &File) -> io::Result<()> {
+    let Ok(created) = from.metadata()?.created() else {
+        return Ok(());
+    };
+    match to.set_times(FileTimes::new().set_created(created)) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(())
+        }
+        carried => carried,
     }
 }
 
@@ -360,31 +378,33 @@ pub(super) const fn sync_parent(_parent: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Nothing: the id and the change time come from the handle, not `Metadata`.
-pub(super) fn stated(_metadata: &Metadata) -> Stated {
-    Stated::default()
+pub(super) fn observe(path: &Path) -> io::Result<Observed> {
+    observe_opened(path, FILE_FLAG_BACKUP_SEMANTICS)
 }
 
-/// The file opened for its attributes alone, so a file another process holds open for writing
-/// still answers.
-pub(super) fn observe(path: &Path) -> io::Result<Observed> {
+pub(super) fn observe_entry(entry: &DirEntry) -> io::Result<Observed> {
+    observe_opened(
+        &entry.path(),
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+}
+
+/// `Metadata` holds neither the file id nor the change time, so the open file is asked for both. It
+/// is opened for its attributes alone, so a file another process holds open for writing still
+/// answers, and `FILE_FLAG_BACKUP_SEMANTICS` lets it be a folder.
+fn observe_opened(path: &Path, flags: FILE_FLAGS_AND_ATTRIBUTES) -> io::Result<Observed> {
     let file = OpenOptions::new()
         .access_mode(0)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .custom_flags(flags.0)
         .open(path)?;
-    let metadata = file.metadata()?;
-    let file_id = query::<FILE_ID_INFO>(&file, FileIdInfo).map(|info| FileId {
-        volume: info.VolumeSerialNumber,
-        file: u128::from_le_bytes(info.FileId.Identifier),
-    });
-    let changed_ns = query::<FILE_BASIC_INFO>(&file, FileBasicInfo)
-        .map(|info| i128::from(info.ChangeTime - UNIX_EPOCH_TICKS) * 100);
     Ok(Observed {
-        metadata,
-        stated: Stated {
-            file_id,
-            changed_ns,
-        },
+        metadata: file.metadata()?,
+        file_id: query::<FILE_ID_INFO>(&file, FileIdInfo).map(|info| FileId {
+            volume: info.VolumeSerialNumber,
+            file: u128::from_le_bytes(info.FileId.Identifier),
+        }),
+        changed_ns: query::<FILE_BASIC_INFO>(&file, FileBasicInfo)
+            .map(|info| i128::from(info.ChangeTime - UNIX_EPOCH_TICKS) * 100),
     })
 }
 
@@ -534,10 +554,29 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 pub(crate) mod test_internals {
-    use std::fs::Permissions;
+    use std::ffi::CStr;
+    use std::fs::{FileTimes, OpenOptions, Permissions};
+    use std::os::windows::fs::FileTimesExt as _;
     use std::path::Path;
+    use std::time::SystemTime;
 
-    pub(crate) const METADATA_HOLDS_STATED: bool = false;
+    pub(crate) fn set_created(path: &Path, time: SystemTime) -> bool {
+        OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_created(time))
+            .unwrap();
+        true
+    }
+
+    pub(crate) const fn set_attribute(_path: &Path, _name: &CStr, _value: &[u8]) -> bool {
+        false
+    }
+
+    pub(crate) fn attribute(_path: &Path, _name: &CStr) -> Vec<u8> {
+        unreachable!("no attribute was set")
+    }
 
     /// `None`: `Permissions` is the read-only flag alone here, and a publication refuses a
     /// read-only destination.

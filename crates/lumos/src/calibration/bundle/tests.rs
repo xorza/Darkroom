@@ -320,6 +320,81 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
         refused(&mut |idx, _, _| !(1..=3).contains(&idx)),
         BundleError::Calibration(CalibrationError::DefectsWithoutMaster)
     ));
+    let edited = |hdu: usize, edit: &dyn Fn(&mut Header)| {
+        refused(&mut |idx, header, _| {
+            if idx == hdu {
+                edit(header);
+            }
+            true
+        })
+    };
+    let without = |hdu: usize, key: &'static str| {
+        edited(hdu, &|header| {
+            header.remove(key).unwrap();
+        })
+    };
+    let reshaped = |key: &'static str, form: &'static str, row_bytes: usize| {
+        refused(&mut |idx, header, data| {
+            if idx == 5 {
+                header.set(key, form).unwrap();
+                header.set("NAXIS1", row_bytes as i64).unwrap();
+                data.resize(3 * row_bytes, 0);
+            }
+            true
+        })
+    };
+    assert!(matches!(
+        set(4, "EXTNAME", "MASTER_FLAT_DARK"),
+        BundleError::FlatDark
+    ));
+    assert!(matches!(
+        without(0, VERSION_KEYWORD.as_str()),
+        BundleError::MissingVersion
+    ));
+    assert!(matches!(
+        without(4, "EXTNAME"),
+        BundleError::MissingExtname { hdu: 4 }
+    ));
+    assert!(matches!(
+        edited(4, &|header| {
+            header.set("BITPIX", 32).unwrap();
+        }),
+        BundleError::MasterEncoding {
+            role: MasterRole::Bias
+        }
+    ));
+    for (error, expected) in [
+        (
+            edited(5, &|header| {
+                header.set(VERSION_KEYWORD, 4).unwrap();
+            }),
+            DefectTableError::Format,
+        ),
+        (without(5, "LUMWID"), DefectTableError::Extent),
+        // An extent no frame has, its area within a `usize`.
+        (
+            edited(5, &|header| {
+                header
+                    .set("LUMWID", 1_i64 << 62)
+                    .unwrap()
+                    .set("LUMHEI", 1)
+                    .unwrap();
+            }),
+            DefectTableError::Extent,
+        ),
+        (
+            set(5, "TTYPE1", "SORT"),
+            DefectTableError::Col { col: "KIND" },
+        ),
+        // Two values a row in one column, or none, in rows of the width that makes.
+        (reshaped("TFORM3", "2E", 21), DefectTableError::ColLen),
+        (reshaped("TFORM4", "0E", 13), DefectTableError::ColLen),
+    ] {
+        assert!(
+            matches!(error, BundleError::DefectTable(found) if found == expected),
+            "{expected:?}: {error:?}"
+        );
+    }
     let table = |at: usize, bytes: &[u8]| {
         refused(&mut |idx, _, data| {
             if idx == 5 {

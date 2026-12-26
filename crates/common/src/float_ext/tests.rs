@@ -26,7 +26,6 @@ fn small_magnitudes_are_not_all_equal() {
     // A thousandfold difference. The tolerance at 1e-9 is 2^-20 * 1e-9
     // ≈ 9.5e-16, against a difference of 9.99e-10.
     assert!(!1e-9_f32.approximately_eq(1e-12));
-    assert!(!1e-9_f64.approximately_eq(1e-12));
     // Same-value still holds down there: 4 ULP above 1e-9 is half the
     // tolerance away from it.
     let four_ulp = 1e-9_f32 * (1.0 + 4.0 * f32::EPSILON);
@@ -41,33 +40,20 @@ fn zero_is_a_value_not_a_neighbourhood() {
     // exactly is a different value.
     assert!(!0.0_f32.approximately_eq(f32::MIN_POSITIVE));
     assert!(!0.0_f32.approximately_eq(1e-30));
-    assert!(!0.0_f64.approximately_eq(1e-300));
 }
 
 #[test]
-fn each_width_uses_its_own_epsilon() {
-    // An f32-scaled tolerance is ~1e-6; f64's own is 8 * 2^-52 ≈ 1.8e-15, so
-    // a gap of 1e-9 is six orders of magnitude too wide to pass.
-    assert!(!1.0_f64.approximately_eq(1.0 + 1e-9));
-    // Stated in ULP the two widths agree, which the shared impl exists to guarantee.
+fn the_tolerance_is_eight_ulps() {
     for ulps in [1u8, 4, 8] {
         assert!(
             1.0_f32.approximately_eq(1.0 + f32::from(ulps) * f32::EPSILON),
-            "{ulps} ULP is within the f32 tolerance of 8"
-        );
-        assert!(
-            1.0_f64.approximately_eq(1.0 + f64::from(ulps) * f64::EPSILON),
-            "{ulps} ULP is within the f64 tolerance of 8"
+            "{ulps} ULP is within the tolerance of 8"
         );
     }
     for ulps in [16u8, 64] {
         assert!(
             !1.0_f32.approximately_eq(1.0 + f32::from(ulps) * f32::EPSILON),
-            "{ulps} ULP is past the f32 tolerance of 8"
-        );
-        assert!(
-            !1.0_f64.approximately_eq(1.0 + f64::from(ulps) * f64::EPSILON),
-            "{ulps} ULP is past the f64 tolerance of 8"
+            "{ulps} ULP is past the tolerance of 8"
         );
     }
 }
@@ -77,7 +63,6 @@ fn nan_and_infinity() {
     assert!(!f32::NAN.approximately_eq(f32::NAN));
     assert!(!f32::NAN.approximately_eq(0.0));
     assert!(!0.0_f32.approximately_eq(f32::NAN));
-    assert!(!f64::NAN.approximately_eq(f64::NAN));
     // Only the exact-equality branch answers for infinities: the scaled tolerance is infinite
     // there, and `INF <= INF` would equal an infinity to every finite value.
     assert!(f32::INFINITY.approximately_eq(f32::INFINITY));

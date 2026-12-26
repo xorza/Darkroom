@@ -141,7 +141,8 @@ fn read_bayerpat(stated: &str) -> Result<Bayerpat, FitsLoadError> {
 }
 
 /// Where a pattern given in `BAYERPAT`'s convention lies on the rows as stored: it describes the
-/// image top-down, and starts `XBAYROFF` and `YBAYROFF` photosites into it.
+/// image top-down, which is as stored where the file states no order, and starts `XBAYROFF` and
+/// `YBAYROFF` photosites into it.
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     order: RowOrder,
@@ -153,7 +154,7 @@ struct Placement {
 impl Placement {
     fn read(header: &Header, height: usize) -> Result<Self, FitsLoadError> {
         Ok(Self {
-            order: read_row_order(header)?,
+            order: read_row_order(header)?.unwrap_or(RowOrder::TopDown),
             height,
             x_offset: header.get_integer("XBAYROFF")?.unwrap_or(0),
             y_offset: header.get_integer("YBAYROFF")?.unwrap_or(0),

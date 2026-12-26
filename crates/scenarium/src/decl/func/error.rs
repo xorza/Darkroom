@@ -7,8 +7,8 @@
 use thiserror::Error;
 
 use std::error;
-use std::fmt;
 
+use crate::decl::func::refused_value::RefusedValue;
 use crate::decl::ports::error::PortsError;
 use crate::identity::FuncId;
 
@@ -41,7 +41,7 @@ pub enum InvokeError {
     InvalidInput {
         idx: usize,
         expected: &'static str,
-        actual: String,
+        actual: RefusedValue,
     },
     /// The lambda bailed because the run was cancelled. The executor maps this to
     /// [`RunError::Cancelled`](crate::RunError), not a node failure: the node's output is dropped
@@ -55,11 +55,15 @@ impl InvokeError {
         Self::External(Box::new(error))
     }
 
-    pub fn invalid_input(idx: usize, expected: &'static str, actual: impl fmt::Debug) -> Self {
+    pub fn invalid_input(
+        idx: usize,
+        expected: &'static str,
+        actual: impl Into<RefusedValue>,
+    ) -> Self {
         Self::InvalidInput {
             idx,
             expected,
-            actual: format!("{actual:?}"),
+            actual: actual.into(),
         }
     }
 }

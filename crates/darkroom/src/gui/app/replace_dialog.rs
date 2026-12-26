@@ -5,7 +5,6 @@ use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId,
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
-use crate::gui::format;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
@@ -36,8 +35,7 @@ impl ReplaceDialog {
         let plan = &self.plan;
         let title = ui.fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
-            format::node_name(&plan.from_name),
-            plan.to_name
+            plan.from_name, plan.to_name
         ));
         let note = if plan.ports.is_empty() {
             "The node saved no ports to move."
@@ -136,18 +134,16 @@ mod tests {
         })
     }
 
-    /// The title names the node by its title, and a ghost node nothing saved a name for "Unnamed".
+    /// The title names the replaced node, then the new one.
     #[test]
     fn the_title_names_the_node_it_replaces() {
         let theme = Theme::new(ColorScheme::Dark);
-        for (from_name, shown) in [("Denoise", "Denoise"), ("", "Unnamed")] {
-            let dialog = replacing(from_name);
-            let mut h = Harness::new(UVec2::new(900, 700));
-            h.prime(2, |ui| {
-                dialog.record(ui, &theme);
-            });
-            let title = format!("Replace \u{201c}{shown}\u{201d} with Median");
-            assert!(!h.widgets(Some(&title)).is_empty(), "{title}");
-        }
+        let dialog = replacing("Denoise");
+        let mut h = Harness::new(UVec2::new(900, 700));
+        h.prime(2, |ui| {
+            dialog.record(ui, &theme);
+        });
+        let title = "Replace \u{201c}Denoise\u{201d} with Median";
+        assert!(!h.widgets(Some(title)).is_empty(), "{title}");
     }
 }

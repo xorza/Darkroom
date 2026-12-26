@@ -3,12 +3,9 @@
 //! Shift+RMB-drag", holds the decision. The ties themselves, their targets and knobs, are
 //! [`tie_widget`].
 
-pub(crate) mod tie_line;
 pub(crate) mod tie_menu_ui;
-pub(crate) mod tie_probe;
 pub(crate) mod tie_widget;
 
-use glam::Vec2;
 use palantir::{LineCap, Shape, Stroke, Ui};
 
 use crate::core::document::item_id::ItemId;
@@ -20,11 +17,12 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
-use crate::gui::pane::graph_ui::draw::tie::band::{BandInk, BandLook};
+use crate::gui::pane::graph_ui::draw::tie::band::{BandAxes, BandInk, BandLook};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::button_stroke::{ButtonStroke, StrokeStep};
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_line::{TieLine, WireCrossing};
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::probe::tie_line::{TieLine, WireCrossing};
+use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::scene::tie_layout;
 
 /// The tie line in flight, as [`BreakerUi`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi)
 /// holds the breaker: the stroke holds the latched button, and the crossing buffers outlive the
@@ -89,7 +87,7 @@ impl TieUi {
         if !self.stroke.in_flight() {
             return;
         }
-        if let Some(preview) = self.line.preview() {
+        if let Some(preview) = preview(&self.line) {
             preview.paint(
                 ui,
                 theme,
@@ -107,6 +105,21 @@ impl TieUi {
     }
 }
 
+/// The band a release would put, when the line crosses wires and no tie: at the mean of the
+/// crossings, turned to the crossed strands as [`TieLayout`](tie_layout::TieLayout) will turn it.
+fn preview(line: &TieLine) -> Option<BandAxes> {
+    if !line.ties.is_empty() {
+        return None;
+    }
+    let center = line.center()?;
+    let dir = tie_layout::strand_dir(line.wires.iter().map(|crossing| crossing.dir));
+    Some(BandAxes::new(
+        center,
+        dir,
+        u32::try_from(line.wires.len()).expect("a line crosses fewer than 2^32 wires"),
+    ))
+}
+
 /// What a released `line` ties, selecting the tie: the wires it crossed join the first tie it
 /// crossed, less those it holds already, or tie into a new one at the mean of their crossings. A
 /// line across nothing ties nothing.
@@ -121,46 +134,36 @@ fn release(line: &TieLine, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
         .iter()
         .min_by(|a, b| a.along.total_cmp(&b.along))
         .map(|crossing| crossing.tie);
-    let tie = match target {
-        Some(tie) => {
-            let wires: Vec<RouteInsert> = line
-                .wires
-                .iter()
-                .filter(|crossing| {
-                    !view
-                        .routes
-                        .get(&crossing.wire)
-                        .is_some_and(|route| route.contains(tie))
-                })
-                .map(insert)
-                .collect();
-            if wires.is_empty() {
-                return;
-            }
-            out.push_graph(graph, GraphIntent::JoinTie { tie, wires });
-            tie
+    let tie = if let Some(tie) = target {
+        let wires: Vec<RouteInsert> = line
+            .wires
+            .iter()
+            .filter(|crossing| {
+                !view
+                    .routes
+                    .get(&crossing.wire)
+                    .is_some_and(|route| route.contains(tie))
+            })
+            .map(insert)
+            .collect();
+        if wires.is_empty() {
+            return;
         }
-        None if line.wires.is_empty() => return,
-        None => {
-            let tie = TieId::unique();
-            // The first crossing plus the mean offset from it: a plain sum of the points rounds
-            // (three of one x is not exactly 3x), setting the tie a hair off the line.
-            let first = line.wires[0].point;
-            let offset: Vec2 = line
-                .wires
-                .iter()
-                .map(|crossing| crossing.point - first)
-                .sum();
-            out.push_graph(
-                graph,
-                GraphIntent::TieWires {
-                    tie,
-                    pos: first + offset / line.wires.len() as f32,
-                    wires: line.wires.iter().map(insert).collect(),
-                },
-            );
-            tie
-        }
+        out.push_graph(graph, GraphIntent::JoinTie { tie, wires });
+        tie
+    } else if let Some(pos) = line.center() {
+        let tie = TieId::unique();
+        out.push_graph(
+            graph,
+            GraphIntent::TieWires {
+                tie,
+                pos,
+                wires: line.wires.iter().map(insert).collect(),
+            },
+        );
+        tie
+    } else {
+        return;
     };
     out.push_graph(
         graph,

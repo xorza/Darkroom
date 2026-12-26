@@ -1,6 +1,7 @@
 use std::io::Write as _;
 use std::sync::Arc;
 
+use common::internals::non_unicode_name;
 use common::internals::with_unknown_field::{UNKNOWN_FIELD, WithUnknownField};
 use common::{DeserializeError, TempDir};
 use glam::Vec2;
@@ -124,7 +125,7 @@ fn document_extension_is_required_case_insensitively() {
     let dir = TempDir::new("darkroom-document-extension");
     let wrong = dir.join("wrong.json");
     assert!(matches!(
-        document::save(&document, &Library::default(), &wrong, SavedPaths::Relative, Replace::Any).unwrap_err(),
+        SaveTarget::new(&wrong).unwrap_err(),
         DocumentSaveError::InvalidExtension { path } if path == wrong
     ));
     assert!(
@@ -207,6 +208,17 @@ fn load_rejects_malformed_documents_and_archives() {
         DocumentLoadError::DuplicateEntries { path } if path == twice
     ));
 
+    let linked = dir.join("linked.darkroomz");
+    let mut archive = ZipWriter::new(fs::create(&linked).unwrap());
+    archive
+        .add_symlink(DOCUMENT_ENTRY, "other.ron", SimpleFileOptions::default())
+        .unwrap();
+    archive.finish().unwrap();
+    assert!(matches!(
+        load(&linked).unwrap_err(),
+        DocumentLoadError::NonFileDocumentEntry { path } if path == linked
+    ));
+
     let zipped_malformed = dir.join("zipped-malformed.darkroomz");
     write_test_archive(&zipped_malformed, DOCUMENT_ENTRY, b"{");
     assert!(matches!(
@@ -267,6 +279,62 @@ fn write_test_archive(path: &Path, name: &str, contents: &[u8]) {
 fn document_size_limit_rejects_the_first_byte_over_the_boundary() {
     assert!(fits(MAX_DOCUMENT_BYTES));
     assert!(!fits(MAX_DOCUMENT_BYTES + 1));
+    let path = Path::new("scene.darkroom");
+    assert_eq!(read_within(&b"12345678"[..], 8, path).unwrap(), b"12345678");
+    assert!(matches!(
+        read_within(&b"1234567890"[..], 8, path).unwrap_err(),
+        DocumentLoadError::DocumentTooLarge { size: 9, .. }
+    ));
+}
+
+/// A relative path in a folder whose name is no Unicode has no form memory can hold, so the load
+/// fails; a document of none loads.
+#[test]
+fn a_folder_that_is_no_unicode_refuses_relative_paths() {
+    let dir = TempDir::new("darkroom-document-folder");
+    let folder = dir.join(non_unicode_name(0));
+    // A system that takes no such name has none to refuse.
+    if fs::create_dir(&folder).is_err() {
+        return;
+    }
+    let path = folder.join("scene.darkroom");
+    test_internals::write_unchecked(&Document::default(), &path);
+    load(&path).unwrap();
+    let (fixture, _) = paths_document("a.tiff", &[], "", "");
+    test_internals::write_unchecked(&fixture.document, &path);
+    assert!(matches!(
+        load(&path).unwrap_err(),
+        DocumentLoadError::NonUnicodeFolder { path: named } if named == path
+    ));
+}
+
+/// A path is written relative only where a load reads it back as the same file.
+/// `resources/<digest>/` beside an archive is a folder a person made, whose file an archive would
+/// read as an entry of its own: it stays absolute there, and is relative in plain text, which has
+/// no entries. On Unix a folder may be called `C:`, and what lies in it reads as another system's
+/// path.
+#[test]
+fn a_path_whose_relative_form_reads_as_another_stays_absolute() {
+    let dir = TempDir::new("darkroom-document-ambiguous");
+    let digest = "ab".repeat(32);
+    let entry = dir.join("resources").join(&digest).join("a.fits");
+    let drive = dir.join("C:").join("x.fits");
+    let [entry, drive] = [entry, drive].map(|path| path.display().to_string());
+    let (DocumentFixture { document, library }, nodes) = paths_document(&entry, &[&drive], "", "");
+
+    let zipped = dir.join("scene.darkroomz");
+    save(&document, &library, &zipped);
+    let loaded = load(&zipped).unwrap();
+    assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
+    assert_eq!(loaded.document.document, document);
+
+    let plain = dir.join("scene.darkroom");
+    save(&document, &library, &plain);
+    assert_eq!(
+        stored(&plain, nodes),
+        [&format!("resources/{digest}/a.fits"), &drive, "", "", ""]
+    );
+    assert_eq!(load(&plain).unwrap().document.document, document);
 }
 
 /// A document of path inputs: a Load Image node at `one`, a Stack Lights node at `many`, an
@@ -435,14 +503,11 @@ fn paths_inside_the_folder_are_saved_relative_and_move_with_it() {
     );
 
     let absolute = first.join("absolute.darkroom");
-    document::save(
-        &document,
-        &library,
-        &absolute,
-        SavedPaths::Absolute,
-        Replace::Any,
-    )
-    .unwrap();
+    let target = SaveTarget {
+        paths: SavedPaths::Absolute,
+        ..SaveTarget::new(&absolute).unwrap()
+    };
+    document::save(&document, &library, target).unwrap();
     assert_eq!(stored(&absolute, nodes), paths_of(&document, nodes));
 
     let below = first.join("below").join("scene.darkroom");

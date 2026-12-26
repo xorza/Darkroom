@@ -4,6 +4,7 @@ use std::path::{self, PathBuf};
 use common::{TempDir, fs};
 
 use crate::core::io::document::document_format::DocumentFormat;
+use crate::gui::dialogs::dialog_start::DialogStart;
 use crate::gui::dialogs::{
     DialogAnswer, DialogFallback, Dialogs, FileType, NativeDialogFlag, SavedFile,
     normalize_file_selection,
@@ -96,6 +97,7 @@ fn file_selection_is_sorted_deduplicated_and_nonempty() {
 fn queued_answers_go_to_the_asks_in_order_before_the_fallback() {
     // As a native dialog answers: absolute, so `/p` on Windows takes the working drive.
     let abs = |path: &str| path::absolute(path).unwrap();
+    let start = &DialogStart::default();
     let mut dialogs = Dialogs::new(DialogFallback::Refuse);
     for answer in [
         DialogAnswer::Path(PathBuf::from("/p/scene.darkroom")),
@@ -111,25 +113,25 @@ fn queued_answers_go_to_the_asks_in_order_before_the_fallback() {
         dialogs.queue(answer);
     }
     assert_eq!(
-        dialogs.project_open_path(None),
+        dialogs.project_open_path(start),
         Some(abs("/p/scene.darkroom"))
     );
     assert_eq!(
-        dialogs.save_path(SavedFile::project(DocumentFormat::Ron), None),
+        dialogs.save_path(SavedFile::project(DocumentFormat::Ron), start),
         Some(abs("/p/copy.darkroom"))
     );
     assert_eq!(
-        dialogs.existing_files(&["fit"]),
+        dialogs.existing_files(&["fit"], start),
         Some(vec![abs("/d/a.fit"), abs("/d/b.fit")])
     );
-    assert_eq!(dialogs.new_file(&[]), None, "cancelled");
+    assert_eq!(dialogs.new_file(&[], start), None, "cancelled");
     assert_eq!(
-        dialogs.existing_file(&["fit"]),
+        dialogs.existing_file(&["fit"], start),
         None,
         "a list for a one-file ask"
     );
-    assert_eq!(dialogs.dir(), Some(abs("/d")));
-    let relative = dialogs.existing_file(&["fit"]).unwrap();
+    assert_eq!(dialogs.dir(start), Some(abs("/d")));
+    let relative = dialogs.existing_file(&["fit"], start).unwrap();
     assert!(relative.is_absolute(), "{}", relative.display());
     assert_eq!(
         relative,
@@ -137,20 +139,24 @@ fn queued_answers_go_to_the_asks_in_order_before_the_fallback() {
         "taken against the working directory"
     );
     assert_eq!(
-        dialogs.new_file(&["png"]),
+        dialogs.new_file(&["png"], start),
         Some(abs("/o/out.png")),
         "one extension is added"
     );
     assert_eq!(
-        dialogs.new_file(&["png", "tiff"]),
+        dialogs.new_file(&["png", "tiff"], start),
         Some(abs("/o/out")),
         "of several none is the name's"
     );
-    assert_eq!(dialogs.dir(), None, "no answer left");
-    assert_eq!(dialogs.existing_files(&[]), None, "no answer left");
+    assert_eq!(dialogs.dir(start), None, "no answer left");
+    assert_eq!(dialogs.existing_files(&[], start), None, "no answer left");
 
     dialogs.queue(DialogAnswer::Path(PathBuf::from("/q")));
-    assert_eq!(dialogs.dir(), Some(abs("/q")), "a later answer wins again");
+    assert_eq!(
+        dialogs.dir(start),
+        Some(abs("/q")),
+        "a later answer wins again"
+    );
 }
 
 /// The native fallback raises its flag while the dialog runs and lowers it after, also when the

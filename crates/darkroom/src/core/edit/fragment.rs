@@ -8,14 +8,20 @@
 //! - **A copy keeps the ghosts of its nodes as ghosts.** What a person made is not dropped in
 //!   silence, as at a load, and a tie on a ghost wire has its wire. Refused: leaving them out, or
 //!   only their ties, which hides the loss.
+//! - **A fragment binds a node before the nodes that feed it.** Each bind asks whether it closes a
+//!   loop, by a walk over all that feeds the producer
+//!   ([`Graph::admit_bind`](scenarium::Graph::admit_bind)), and in this order nothing of the
+//!   fragment feeds it yet. Bound in any other order, 1,000 nodes in a grid walked their ancestors
+//!   once a wire. Refused: one intent and one step for all the nodes, a second form of each to add
+//!   and remove them by.
 
 use std::collections::{BTreeSet, HashMap};
 
 use glam::Vec2;
 use scenarium::{
     Binding, CompoundId, ConstValue, EventPort, GhostBinding, GhostSource, GhostSubscription,
-    GraphId, InputPort, InputState, Library, Node, NodeId, OutputPort, Subscription,
-    SubscriptionState, TriggerPort, Wiring,
+    Graph as CoreGraph, GraphId, InputPort, InputState, Library, Node, NodeId, OutputPort,
+    Subscription, SubscriptionState, TriggerPort, Wiring,
 };
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +82,21 @@ struct FragmentRoute {
     ties: Vec<TieId>,
 }
 
+/// The nodes of `items` a copy or a collapse takes: `graph`'s nodes, but for a ghost node, as a copy
+/// of a node that cannot run has little use, and a boundary node, as a compound holds one of each
+/// side.
+pub(crate) fn movable<'a>(
+    graph: &'a CoreGraph,
+    items: &'a BTreeSet<ItemId>,
+) -> impl Iterator<Item = NodeId> + 'a {
+    let nodes = items.iter().filter_map(|item| item.node());
+    nodes.filter(|&node_id| {
+        graph
+            .find(node_id)
+            .is_some_and(|node| node.boundary().is_none())
+    })
+}
+
 /// What [`Fragment::remap`] makes of a fragment.
 #[derive(Debug)]
 pub(crate) struct Remapped {
@@ -87,9 +108,8 @@ pub(crate) struct Remapped {
 impl Fragment {
     /// The nodes of `items` in `graph` of `document`, back to front, with what joins them. A
     /// wire or a subscription that reaches a node from outside goes as `incoming` says: dropped,
-    /// leaving a data input's declared default, or kept on the outside producer or emitter. A
-    /// ghost node is left out, as a copy of a node that cannot run has little use. A boundary
-    /// node is left out: a compound holds one of each side.
+    /// leaving a data input's declared default, or kept on the outside producer or emitter. It
+    /// takes the [`movable`] ones alone.
     pub(crate) fn capture(
         document: &Document,
         graph: GraphId,
@@ -99,14 +119,7 @@ impl Fragment {
     ) -> Self {
         let (held, view) = (document.graphs.graph(graph), document.view(graph));
         let scope = document.graphs.scope(library, graph);
-        let inside: BTreeSet<NodeId> = items
-            .iter()
-            .filter_map(|item| item.node())
-            .filter(|&node_id| {
-                held.find(node_id)
-                    .is_some_and(|node| node.boundary().is_none())
-            })
-            .collect();
+        let inside: BTreeSet<NodeId> = movable(held, items).collect();
         let mut fragment = Self {
             nodes: Vec::with_capacity(inside.len()),
             wires: Vec::new(),
@@ -256,6 +269,11 @@ impl Fragment {
         self.nodes.iter().map(|node| node.node_id)
     }
 
+    /// Where each of its nodes sits, back to front.
+    pub(crate) fn poss(&self) -> impl Iterator<Item = Vec2> + '_ {
+        self.nodes.iter().map(|node| node.pos)
+    }
+
     /// What a paste of it selects: its nodes and its ties.
     pub(crate) fn items(&self) -> BTreeSet<ItemId> {
         let ties = self.ties.iter().map(|tie| ItemId::Tie(tie.tie));
@@ -364,14 +382,24 @@ impl Fragment {
         Remapped { fragment, nodes }
     }
 
-    /// The edits that add this fragment `offset` from where it sits, and select it: each node
-    /// with its bindings, then the wires once every node exists, the subscriptions, the ghosts, the
-    /// ties with their routes, and the selection. Empty for a fragment of no node.
+    /// The edits that add this fragment `offset` from where it sits, and select it: each node with
+    /// its bindings, then the wires once every node exists, those into a node before those into
+    /// what feeds it, the subscriptions, the ghosts, the ties with their routes, and the selection.
+    /// Empty for a fragment of no node.
     pub(crate) fn into_intents(self, offset: Vec2) -> Vec<GraphIntent> {
         if self.nodes.is_empty() {
             return Vec::new();
         }
         let selection = self.items();
+        let binding_order = self.binding_order();
+        let mut wires = self.wires;
+        // A node on a loop, which a clip from outside may hold, has no place: the bind that closes
+        // it is refused.
+        wires.sort_by_key(|wire| {
+            binding_order
+                .get(&wire.input.node_id)
+                .map_or(usize::MAX, |&place| place)
+        });
         let mut intents: Vec<GraphIntent> = self
             .nodes
             .into_iter()
@@ -382,7 +410,7 @@ impl Fragment {
                 bindings: node.bindings,
             })
             .collect();
-        intents.extend(self.wires.into_iter().map(|wire| GraphIntent::SetInput {
+        intents.extend(wires.into_iter().map(|wire| GraphIntent::SetInput {
             input: wire.input,
             to: Some(Binding::Wire(wire.output)),
         }));
@@ -439,6 +467,38 @@ impl Fragment {
         intents.push(GraphIntent::SetSelection { to: selection });
         intents
     }
+
+    /// The place of each node in an order where it comes before every node that feeds it, as Kahn's
+    /// algorithm finds it. One on a loop of wires, or feeding one, has none.
+    fn binding_order(&self) -> HashMap<NodeId, usize> {
+        let mut unplaced_readers: HashMap<NodeId, usize> = HashMap::new();
+        let mut producers: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for wire in &self.wires {
+            *unplaced_readers.entry(wire.output.node_id).or_default() += 1;
+            producers
+                .entry(wire.input.node_id)
+                .or_default()
+                .push(wire.output.node_id);
+        }
+        let mut order: Vec<NodeId> = self
+            .node_ids()
+            .filter(|node_id| !unplaced_readers.contains_key(node_id))
+            .collect();
+        let mut next = 0;
+        while let Some(node_id) = order.get(next) {
+            for &producer in producers.get(node_id).into_iter().flatten() {
+                let readers = unplaced_readers
+                    .get_mut(&producer)
+                    .expect("each producer has a reader");
+                *readers -= 1;
+                if *readers == 0 {
+                    order.push(producer);
+                }
+            }
+            next += 1;
+        }
+        order.into_iter().zip(0..).collect()
+    }
 }
 
 #[cfg(test)]
@@ -456,6 +516,50 @@ mod tests {
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
     use crate::core::edit::graph_intent::route_insert::RouteInsert;
+
+    /// `a → b → c` and `a → c`, stacked in that order, bind `c`'s inputs before `b`'s, so no bind
+    /// has a producer that is fed yet. With `c → a` on top, as only a clip from outside holds it,
+    /// every wire still comes, for the bind to refuse the one that closes the loop.
+    #[test]
+    fn a_node_is_bound_before_what_feeds_it() {
+        let mut fixture = DocumentFixture::default();
+        let [a, b, c] = [0.0, 200.0, 400.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+        let wire = |from: NodeId, to: NodeId, input: u32| DataWire {
+            output: OutputPort::new(from, PortId::new(1)),
+            input: InputPort::new(to, PortId::new(input)),
+        };
+        let (ab, ac, bc, ca) = (wire(a, b, 1), wire(a, c, 1), wire(b, c, 2), wire(c, a, 1));
+        for held in [ab, ac, bc] {
+            fixture.wire(held.output, held.input);
+        }
+        let capture = || {
+            Fragment::capture(
+                &fixture.document,
+                GraphId::Main,
+                &fixture.library,
+                &[a, b, c].map(ItemId::Node).into(),
+                IncomingWires::Drop,
+            )
+        };
+        let bound = |fragment: Fragment| -> Vec<DataWire> {
+            fragment
+                .into_intents(Vec2::ZERO)
+                .into_iter()
+                .filter_map(|intent| match intent {
+                    GraphIntent::SetInput {
+                        input,
+                        to: Some(Binding::Wire(output)),
+                    } => Some(DataWire { output, input }),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(bound(capture()), [ac, bc, ab]);
+
+        let mut looped = capture();
+        looped.wires.insert(0, ca);
+        assert_eq!(bound(looped), [ca, ab, ac, bc]);
+    }
 
     /// Two wired nodes and the tie on their wire, captured, remapped and landed `offset` away:
     /// fresh ids go to the nodes back to front, then the tie.

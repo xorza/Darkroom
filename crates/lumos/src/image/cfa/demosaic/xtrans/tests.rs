@@ -113,6 +113,14 @@ fn xtrans_pattern_invalid_metadata() {
         XTransPatternError::Hexagons
     );
 
+    // Red and blue alternate by rows, so three columns on from the red at (0, 1) is a red again.
+    let striped = [[1, 0, 1, 1, 0, 1], [2, 1, 2, 2, 1, 2], [1, 0, 1, 1, 0, 1]];
+    let [first, second, third] = striped;
+    assert_eq!(
+        XTransPattern::checked([first, second, third, first, second, third]).unwrap_err(),
+        XTransPatternError::ColorSwap { row: 0, col: 1 }
+    );
+
     // Deserializing checks the layout too.
     let stored = common::SerdeFormat::Ron.serialize(&XTRANS_PATTERN).unwrap();
     let restored: XTransPattern = common::SerdeFormat::Ron.deserialize(&stored).unwrap();
@@ -230,7 +238,7 @@ fn markesteijn_is_odd() {
 
 #[test]
 fn f32_demosaic_preserves_signed_native_samples() {
-    let size = USize2::new(18, 18);
+    let size = USize2::new(96, 96);
     let pattern = XTRANS_PATTERN;
     let data = Buffer2::from_fn(size, |at| {
         ((at.y * size.width + at.x) % 17) as f32 * 0.25 - 2.0
@@ -257,36 +265,35 @@ fn f32_demosaic_preserves_signed_native_samples() {
 }
 
 /// A uniform pedestal passes through, as every candidate is an affine combination of samples, to
-/// rounding. A high-contrast frame keeps its overshoot: the caller clamps the range.
+/// rounding. The samples are random, as rounding ranks two candidates that tie exactly. A
+/// high-contrast frame keeps its overshoot: the caller clamps the range.
 #[test]
 fn f32_demosaic_is_equivariant_to_a_uniform_pedestal() {
-    let size = USize2::new(18, 18);
+    let size = USize2::new(96, 96);
     let pedestal = 0.375;
-    let base = Buffer2::from_fn(size, |at| {
-        let idx = at.y * size.width + at.x;
-        0.2 + (idx * 37 % 101) as f32 / 200.0
-    });
+    let mut rng = Rng::seeded(41);
+    let base = Buffer2::from_fn(size, |_| 0.2 + 0.5 * rng.unit_f32());
     let shifted = Buffer2::new(size, base.iter().map(|value| value + pedestal).collect());
-    let run = |data: &Buffer2<f32>| {
-        markesteijn::demosaic(
-            &MosaicView::new(data, XTRANS_PATTERN),
-            MarkesteijnPasses::One,
-            &CancelToken::never(),
-        )
-        .unwrap()
-    };
-    let base_rgb = run(&base);
-    let shifted_rgb = run(&shifted);
-    for (channel, (base_channel, shifted_channel)) in base_rgb.iter().zip(&shifted_rgb).enumerate()
-    {
-        for (pixel, (&base_value, &shifted_value)) in
-            base_channel.iter().zip(shifted_channel).enumerate()
+    for passes in [MarkesteijnPasses::One, MarkesteijnPasses::Three] {
+        let run = |data: &Buffer2<f32>| {
+            let view = MosaicView::new(data, XTRANS_PATTERN);
+            markesteijn::demosaic(&view, passes, &CancelToken::never()).unwrap()
+        };
+        let base_rgb = run(&base);
+        let shifted_rgb = run(&shifted);
+        for (channel, (base_channel, shifted_channel)) in
+            base_rgb.iter().zip(&shifted_rgb).enumerate()
         {
-            assert!(
-                (shifted_value - base_value - pedestal).abs() < 2e-6,
-                "channel {channel} pixel {pixel}: expected pedestal {pedestal}, got {}",
-                shifted_value - base_value
-            );
+            for (pixel, (&base_value, &shifted_value)) in
+                base_channel.iter().zip(shifted_channel).enumerate()
+            {
+                assert!(
+                    (shifted_value - base_value - pedestal).abs() < 2e-6,
+                    "{passes:?} channel {channel} pixel {pixel}: expected pedestal {pedestal}, \
+                     got {}",
+                    shifted_value - base_value
+                );
+            }
         }
     }
 

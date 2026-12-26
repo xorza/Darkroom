@@ -6,20 +6,23 @@ use serde::{Deserialize, Serialize};
 use crate::star_detection::roundness::Roundness;
 
 /// A detected star with sub-pixel position and quality metrics.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Star {
     pub pos: DVec2,
     /// The position's standard error, `√((σ_x² + σ_y²)/2)` in pixels, propagated from the pixels'
     /// noise through the profile fit, or through the windowed centroid when no fit ran or it
-    /// failed; 0.05 for a clipped core, whose centre is its plateau's.
+    /// failed; for a clipped core, whose centre is its plateau's, a fixed σ,
+    /// `ClippedCentre::SIGMA`.
     pub pos_sigma: f64,
     /// The background-subtracted flux within a circle of 1.75 FWHM (the FWHM the detection
     /// expected, held to the stamp's 4 to 35 px) about the star's centre, each pixel weighed by its
     /// area inside: 99.98% of a Gaussian star's, 91% of a β 2.5 Moffat's.
     pub flux: f32,
-    /// The PSF's full width at half maximum in pixels, before the pixel integrated it: what the
-    /// profile fits model, and the moments read once the pixel's own variance is removed. 0 for a
-    /// source the moments find narrower than a pixel on either axis.
+    /// The PSF's width in pixels, before the pixel integrated it: the full width at half maximum of
+    /// the profile fitted, or that of the Gaussian of the star's windowed second moments once the
+    /// pixel's own variance is removed. A Moffat's wings make its Gaussian wider than its half
+    /// maximum, by 17 % at β 2.5 and 11 % at 3.5. 0 for a source the moments find narrower than a
+    /// pixel on either axis.
     pub fwhm: f32,
     /// Eccentricity (0 = circular, 1 = elongated) of the same PSF; 0 for a source the moments find
     /// narrower than a pixel on both axes, 1 for one narrower on one axis alone.

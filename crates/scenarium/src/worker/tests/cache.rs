@@ -7,7 +7,6 @@ use common::{fs, internals};
 
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::disk_store::error::PruneError;
-use crate::internals::test_graph::NodeSpec;
 
 /// An eviction answers with the nodes it reached, the one named and its readers, after the install
 /// of its batch; a node nothing reads is left out.
@@ -49,10 +48,23 @@ async fn an_eviction_names_the_nodes_it_reached() {
     w.quiet();
 }
 
+/// The sample with `get_a` saved to disk.
+fn saving_sample() -> TestGraph {
+    let mut graph = TestGraph::sample();
+    graph.cache(
+        "get_a",
+        CacheMode {
+            ram: Keep::Never,
+            disk: true,
+        },
+    );
+    graph
+}
+
 #[tokio::test]
 async fn an_eviction_failure_uses_the_general_worker_error_report() {
     let dir = TempDir::new("eviction-error");
-    let mut w = TestWorker::over(TestGraph::sample());
+    let mut w = TestWorker::over(saving_sample());
     let blocked = w.id("get_a");
     // A directory where the blob file belongs: removal fails on it.
     let blocked_path = DiskStore::new(Some(dir.path().to_path_buf())).blob_path(blocked);
@@ -99,12 +111,12 @@ async fn an_eviction_failure_uses_the_general_worker_error_report() {
 
 /// A store is pruned once against the program it serves: not at an attach with no program, but at
 /// the install after it, and not again at the next. A blob no node names, and a temporary a killed
-/// write left over a day ago, go; each live node's blob, a fresh temporary and a file not the
-/// store's stay. What would not go is reported.
+/// write left over a day ago, go; the blob of a live node that saves, a fresh temporary and a file
+/// not the store's stay. What would not go is reported.
 #[tokio::test]
 async fn an_attached_store_is_pruned_once_against_the_installed_program() {
     let dir = TempDir::new("prune");
-    let mut w = TestWorker::over(TestGraph::sample());
+    let mut w = TestWorker::over(saving_sample());
     let store = DiskStore::new(Some(dir.path().to_path_buf()));
     let live = store.blob_path(w.id("get_a"));
     let dead = store.blob_path(ProgramId::from(NodeId::from_u128(0xdead)));
@@ -559,4 +571,118 @@ async fn a_batch_resolves_its_graph_before_the_store_it_repoints_to() {
         1,
         "and the store it did write stays as it was"
     );
+}
+
+/// Cache work is done for the program and in the store it was asked about, whatever replaced either
+/// behind it while a run was under way, and a cancel takes none of it back. `square` is resident,
+/// and written to `a` where the store was attached before its run; `gate` holds the next run while
+/// the posts merge.
+#[tokio::test]
+async fn cache_work_lands_in_the_store_it_was_asked_about() {
+    #[derive(Debug, Clone, Copy)]
+    enum Behind {
+        Clear,
+        Store,
+        StoreAfterEviction,
+    }
+    for (behind, in_a) in [
+        (Behind::Clear, 1),
+        (Behind::Store, 1),
+        (Behind::StoreAfterEviction, 0),
+    ] {
+        let [a, b] = ["store-a", "store-b"].map(TempDir::new);
+        let mut held_square = HeldSquare::start(match behind {
+            Behind::Clear | Behind::Store => None,
+            Behind::StoreAfterEviction => Some(&a),
+        })
+        .await;
+        let w = &held_square.w;
+        let [to_a, to_b] = [&a, &b].map(|dir| TestWorker::disk_store(dir.path()));
+        match behind {
+            Behind::Clear => {
+                w.send_many([to_a, WorkerMessage::FlushAllCaches]);
+                w.worker.cancel();
+                w.send_many([WorkerMessage::Clear, to_b]);
+            }
+            Behind::Store => w.send_many([to_a, WorkerMessage::FlushAllCaches, to_b]),
+            Behind::StoreAfterEviction => {
+                assert_eq!(a.entry_count(), 1, "its run wrote it");
+                let evict = WorkerMessage::EvictCache {
+                    program_ids: vec![w.id("square")],
+                };
+                w.send_many([evict, to_b]);
+            }
+        }
+        held_square.release.notify_one();
+        held_square.w.run().await;
+        held_square.w.sync().await;
+        assert_eq!(a.entry_count(), in_a, "{behind:?}");
+        assert_eq!(b.entry_count(), 0, "{behind:?}");
+    }
+}
+
+/// An exit writes what a person saved before it, and starts none of the runs asked for beside it.
+#[tokio::test]
+async fn an_exit_does_the_cache_work_posted_before_it() {
+    let dir = TempDir::new("exit-flush");
+    let HeldSquare {
+        mut w,
+        release,
+        gate_calls,
+    } = HeldSquare::start(None).await;
+    w.send_many([
+        TestWorker::disk_store(dir.path()),
+        WorkerMessage::FlushAllCaches,
+        TestWorker::sinks(),
+    ]);
+    let (exited, ()) = tokio::join!(w.worker.exit(PATIENCE), async { release.notify_one() });
+    assert!(exited.is_ok(), "{exited:?}");
+    assert_eq!(dir.entry_count(), 1);
+    assert_eq!(gate_calls.count(), 1);
+    let runs = w
+        .drain()
+        .into_iter()
+        .filter(|report| matches!(report, WorkerReport::Completed(_)))
+        .count();
+    assert_eq!(runs, 1, "the gate's own, cancelled");
+}
+
+/// A worker whose `square` is resident and disk-backed, inside a run of the sink `gate`, which ends
+/// at `release`.
+#[derive(Debug)]
+struct HeldSquare {
+    w: TestWorker,
+    release: Arc<Notify>,
+    gate_calls: Calls,
+}
+
+impl HeldSquare {
+    /// `store` is attached before `square` runs.
+    async fn start(store: Option<&TempDir>) -> Self {
+        let [gate_entered, release] = [(); 2].map(|()| Arc::new(Notify::new()));
+        let gate_calls = Calls::default();
+        let mut graph = disk_cached_graph(&Calls::default());
+        let ram = Keep::Always;
+        graph.cache("square", CacheMode { ram, disk: true });
+        graph.add("gate", |node| {
+            held(node.sink(), &gate_entered, &release, &gate_calls)
+        });
+        let mut w = TestWorker::over(graph);
+        let run = |name| WorkerMessage::RunNodes {
+            program_ids: vec![w.id(name)],
+        };
+        let [square, gate] = ["square", "gate"].map(run);
+        if let Some(store) = store {
+            w.send(TestWorker::disk_store(store.path()));
+        }
+        w.send_many([w.update(), square]);
+        w.run().await;
+        w.send(gate);
+        entered(&gate_entered).await;
+        Self {
+            w,
+            release,
+            gate_calls,
+        }
+    }
 }

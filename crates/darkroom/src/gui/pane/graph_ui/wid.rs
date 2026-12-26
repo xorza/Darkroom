@@ -174,6 +174,15 @@ pub(crate) fn hover(ui: &Ui, graph: GraphId, node_id: NodeId) -> Hover {
     Hover::from(ui.is_hover_within(body(graph, node_id)))
 }
 
+/// The band over the pane of `graph`, which the ids of its controls derive from.
+pub(crate) fn pane_header(graph: GraphId) -> WidgetId {
+    WidgetId::from_hash(("darkroom.graph.pane_header", graph))
+}
+
+pub(crate) fn zoom_control(graph: GraphId) -> WidgetId {
+    pane_header(graph).with("zoom")
+}
+
 /// Whether a hovered tie lights `wire`: the pointer is over a tie on its route, as a hovered
 /// endpoint lights a wire.
 pub(super) fn lit_by_tie(ui: &Ui, graph: GraphId, view: &GraphView, wire: WireKey) -> bool {

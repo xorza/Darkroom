@@ -70,11 +70,6 @@ impl CacheMode {
         !matches!(self.ram, Keep::Never)
     }
 
-    /// Whether the node's value is persisted to the disk store, so it survives a reload.
-    pub const fn persists_to_disk(self) -> bool {
-        self.disk
-    }
-
     /// What both modes keep: RAM as long as either keeps it, disk where either saves it.
     #[must_use]
     pub fn join(self, other: Self) -> Self {
@@ -82,5 +77,34 @@ impl CacheMode {
             ram: self.ram.max(other.ram),
             disk: self.disk || other.disk,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::decl::cache_mode::{CacheMode, Keep};
+
+    /// Each mode's RAM answer, hand-tabulated: RAM keeps an output unless it keeps it never; a
+    /// join keeps RAM as long as either and disk where either does.
+    #[test]
+    fn ram_keeps_an_output_unless_never_and_a_join_keeps_the_longer() {
+        let mode = |ram, disk| CacheMode { ram, disk };
+        let table = [
+            (mode(Keep::Never, false), false),
+            (mode(Keep::Auto, false), true),
+            (mode(Keep::Always, false), true),
+            (mode(Keep::Never, true), false),
+            (mode(Keep::Always, true), true),
+        ];
+        for (mode, ram) in table {
+            assert_eq!(mode.caches_in_ram(), ram, "{mode:?}");
+        }
+        assert_eq!(CacheMode::default(), CacheMode::AUTO);
+        assert_eq!(CacheMode::NEVER.join(CacheMode::AUTO), CacheMode::AUTO);
+        assert_eq!(
+            CacheMode::ALWAYS.join(mode(Keep::Never, true)),
+            mode(Keep::Always, true)
+        );
+        assert_eq!(CacheMode::NEVER.join(CacheMode::NEVER), CacheMode::NEVER);
     }
 }

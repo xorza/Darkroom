@@ -1,7 +1,7 @@
 //! A stacked master's ancillary quality plane: one shared, or one per channel.
 
 use common::Buffer2;
-use imaginarium::PlanarImage;
+use imaginarium::{PlanarImage, PlaneMut};
 
 use crate::image::linear_image::LinearImage;
 
@@ -20,11 +20,11 @@ impl QualityMap {
         }
     }
 
-    pub(crate) const fn channel_mut(&mut self, channel: usize) -> &mut Buffer2<f32> {
-        match self {
+    pub(crate) fn channel_mut(&mut self, channel: usize) -> PlaneMut<'_> {
+        PlaneMut::from(match self {
             Self::Shared(plane) => plane,
             Self::PerChannel(planes) => &mut planes[channel],
-        }
+        })
     }
 }
 

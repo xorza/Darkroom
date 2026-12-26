@@ -49,7 +49,6 @@ fn point_of_rejects_an_index_past_the_grid() {
 fn size_round_trips_through_a_tuple_in_declaration_order() {
     let size = USize2::from((7, 2));
     assert_eq!((size.width, size.height), (7, 2));
-    assert_eq!(<(usize, usize)>::from(size), (7, 2));
     assert_eq!(USize2::default(), USize2::new(0, 0));
 }
 

@@ -53,10 +53,6 @@ impl<T> Id<T> {
         self.uuid.as_u128()
     }
 
-    pub fn hex(self, buf: &mut [u8; 32]) -> &str {
-        self.uuid.simple().encode_lower(buf)
-    }
-
     const fn of(uuid: Uuid) -> Self {
         Self {
             uuid,
@@ -141,9 +137,9 @@ mod tests {
 
     const SPELLED: &str = "3effbd19-d4a8-4a9b-a931-78fd0e4f8adb";
 
-    /// An id is the UUID it wraps, in every form it converts through: its 128 bits, its text with
-    /// and without hyphens, and each serialized format, where RON writes the newtype struct
-    /// around the UUID's string. Ids order as their 128 bits, most significant first.
+    /// An id is the UUID it wraps, in every form it converts through: its 128 bits, its text
+    /// with hyphens, and each serialized format, where RON writes the newtype struct around the
+    /// UUID's string. Ids order as their 128 bits, most significant first.
     #[test]
     fn an_id_is_the_uuid_it_wraps() {
         let id = SampleId::literal(SPELLED);
@@ -151,7 +147,6 @@ mod tests {
         assert_eq!(format!("{id:?}"), format!("Id({SPELLED})"));
         assert_eq!(id.as_u128(), 0x3effbd19_d4a8_4a9b_a931_78fd0e4f8adb);
         assert_eq!(SampleId::from_u128(id.as_u128()), id);
-        assert_eq!(id.hex(&mut [0; 32]), "3effbd19d4a84a9ba93178fd0e4f8adb");
         assert!(!id.is_nil());
         assert!(SampleId::default().is_nil());
         assert_eq!(SampleId::default(), SampleId::nil());

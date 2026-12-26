@@ -123,26 +123,39 @@ pub(crate) fn cfa_peek(path: &Path, ctx: &LoadCtx) -> Result<Peek<RawFile>, Imag
 /// the load: a Fuji SuperCCD, a Phase One IIQ, a float DNG. Returns the decoder the rest of the
 /// decode reads.
 fn identified(libraw: &Libraw) -> Result<RawDecoder, RawError> {
-    if libraw.super_ccd() {
+    admitted(
+        libraw.super_ccd(),
+        RawDecoder::classify(libraw.codec_facts()),
+    )
+}
+
+const fn admitted(super_ccd: bool, decoder: RawDecoder) -> Result<RawDecoder, RawError> {
+    if super_ccd {
         return Err(RawError::SuperCcd);
     }
-    match RawDecoder::classify(libraw.codec_facts()) {
+    match decoder {
         RawDecoder::PhaseOne => Err(RawError::PhaseOne),
         RawDecoder::FloatingPoint => Err(RawError::FloatingPoint),
-        decoder => Ok(decoder),
+        RawDecoder::Lossy | RawDecoder::FiltersAtDecode | RawDecoder::Other => Ok(decoder),
     }
+}
+
+/// Whether the header of a file `decoder` reads settles its mosaic, which a decoder that does so
+/// only as it decodes fails with [`RawError::MosaicSetAtDecode`].
+fn header_readable(decoder: RawDecoder) -> Result<(), RawError> {
+    if decoder == RawDecoder::FiltersAtDecode {
+        return Err(RawError::MosaicSetAtDecode);
+    }
+    Ok(())
 }
 
 /// What the open `libraw` settles of its frame before `unpack`.
 ///
 /// # Errors
 ///
-/// [`identified`]'s refusals, and [`RawError::MosaicSetAtDecode`] for a decoder that settles the
-/// mosaic only as it decodes.
+/// [`identified`]'s refusals and [`header_readable`]'s.
 fn frame_info(libraw: &Libraw) -> Result<FrameInfo, RawError> {
-    if identified(libraw)? == RawDecoder::FiltersAtDecode {
-        return Err(RawError::MosaicSetAtDecode);
-    }
+    header_readable(identified(libraw)?)?;
     let layout = libraw.layout()?;
     let cfa_type = libraw_filters::cfa_type(&libraw.image_data())?.ok_or(RawError::NotACfaFrame)?;
     Ok(FrameInfo {

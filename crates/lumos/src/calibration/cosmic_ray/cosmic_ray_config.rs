@@ -5,7 +5,7 @@ use crate::error::InvalidConfigField;
 
 /// Laplacian-edge cosmic-ray detection parameters (van Dokkum 2001, L.A.Cosmic). Defaults match
 /// ccdproc/astroscrappy; each field names L.A.Cosmic's parameter it is.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CosmicRayConfig {
     /// `sigclip`, `σ_lim`: the Laplacian-to-noise significance a hit must reach. Default 4.5.
     pub detection_sigma: f32,
@@ -59,7 +59,7 @@ impl CosmicRayConfig {
 /// so σ already holds the read noise, the subtracted dark's and sky's photon noise and the
 /// quantization; `m₅` is the median-filtered signal, and `k` is the variance one unit of signal
 /// above the sky adds, `1/electrons_per_unit`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum NoiseEstimation {
     /// The gain the frame states (its `EGAIN` over a declared scale). Without one, `k` is
     /// `σ²/max(sky − pedestal, σ)`, which takes the background above the pedestal as

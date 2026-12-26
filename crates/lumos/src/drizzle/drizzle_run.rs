@@ -37,6 +37,7 @@ use crate::frame::admitted::Admitted;
 use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
+use crate::frame_store::set_tier::End;
 use crate::frame_store::stored_frame::SetKind;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::mosaic_plane::MosaicPlane;
@@ -222,8 +223,8 @@ impl DrizzleRun<'_> {
             ?drizzle,
             "Starting drizzle stacking"
         );
-        let planned = drizzle.planned(input, input.size(), deposit)?;
-        let PlannedTier { tier, .. } = DrizzleShape {
+        let planned = drizzle.planned(input, input.size(), deposit, frame_count)?;
+        let PlannedTier { tier, plan } = DrizzleShape {
             drizzle: planned,
             frame_count,
             files,
@@ -232,6 +233,7 @@ impl DrizzleRun<'_> {
         }
         .run_shape(combiner.planned(), run.budget.workers())
         .tier(run.budget, storage)?;
+        let set = tier.set(frame_count, plan.stage(0).resident_frames, End::Last);
         let intake = FrameIntake::new(
             IntakePlan {
                 desc: input,
@@ -272,7 +274,8 @@ impl DrizzleRun<'_> {
             };
             result.warp_into(&image, job, &scratch);
             drop(image);
-            let stored = tier.store(result, admitted, SetKind::Registered)?;
+            let home = set.home(idx);
+            let stored = home.store(result, admitted, SetKind::Registered)?;
             registered.push(stored.frame);
             warped = stored.returned;
             let DrizzleFrame {
@@ -283,7 +286,7 @@ impl DrizzleRun<'_> {
             parked.push(DrizzleFrame {
                 // A frame the caller handed over stays where it put it, whatever the tier.
                 source: S::waiting(match files {
-                    Some(_) => ParkedImage::parked(&tier, source)?,
+                    Some(_) => ParkedImage::parked(home, source)?,
                     None => ParkedImage::Resident(source.image),
                 }),
                 warp,

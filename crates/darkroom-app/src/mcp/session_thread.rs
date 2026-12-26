@@ -32,7 +32,8 @@ const NO_MESSAGE: &str = "a panic with no message";
 pub(crate) struct Job(Box<RunJob>);
 
 /// A call's work, on the session and on what tells whether its client still waits.
-type RunJob = dyn FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError> + Send;
+type RunJob =
+    dyn FnOnce(&mut McpSession, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError> + Send;
 
 /// The thread that owns the editor; the server hands it tasks in turn. The editor's types hold
 /// `Rc`s and a GPU device, so they never leave the thread they are made on.
@@ -50,7 +51,7 @@ pub(crate) struct SessionThread {
 pub(crate) struct Tasks(SyncSender<Posted>);
 
 enum Posted {
-    Task(Box<dyn FnOnce(&mut Session) + Send>),
+    Task(Box<dyn FnOnce(&mut McpSession) + Send>),
     Stop,
 }
 
@@ -60,7 +61,7 @@ pub(crate) struct SessionGone;
 /// What the editor's thread holds between jobs: the driver until the session ends, then why it
 /// ended.
 #[derive(Debug)]
-pub(crate) enum Session {
+pub(crate) enum McpSession {
     /// Boxed: the driver is over 200 bytes, beside an end reason of 24.
     Live(Box<Live>),
     Ended(Ended),
@@ -88,7 +89,7 @@ pub(crate) struct ToolError(pub(crate) String);
 
 impl Job {
     pub(crate) fn new(
-        run: impl FnOnce(&mut Session, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError>
+        run: impl FnOnce(&mut McpSession, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError>
         + Send
         + 'static,
     ) -> Self {
@@ -105,7 +106,7 @@ impl fmt::Debug for Job {
 impl Tasks {
     pub(crate) fn post(
         &self,
-        task: impl FnOnce(&mut Session) + Send + 'static,
+        task: impl FnOnce(&mut McpSession) + Send + 'static,
     ) -> Result<(), SessionGone> {
         self.0
             .send(Posted::Task(Box::new(task)))
@@ -127,7 +128,7 @@ impl Tasks {
 
     fn run_and_wait(
         &self,
-        task: impl FnOnce(&mut Session) + Send + 'static,
+        task: impl FnOnce(&mut McpSession) + Send + 'static,
     ) -> Result<(), SessionGone> {
         let (done, wait) = mpsc::sync_channel(1);
         self.post(move |session| {
@@ -139,43 +140,16 @@ impl Tasks {
 }
 
 impl SessionThread {
-    /// Start the editor's thread on the session `make` makes there, whose end `ends` is told, or
-    /// the error that kept the session from starting. It blocks until the session starts.
+    /// Start the editor's thread, which makes its session with `make` first and takes the tasks
+    /// after it; `ends` is told the session's end, or that there never was one.
     pub(crate) fn start(
         make: impl FnOnce() -> Result<Driver, DriverError> + Send + 'static,
         ends: SyncSender<ServerEnd>,
-    ) -> Result<Self, DriverError> {
+    ) -> Self {
         let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
-        let (started, startup) = mpsc::sync_channel(1);
         let thread = threads::spawn("mcp-session", move || {
             install_hook();
-            let driver = match make() {
-                Ok(driver) => driver,
-                Err(error) => {
-                    started.send(Err(error)).ok();
-                    return;
-                }
-            };
-            started.send(Ok(())).ok();
-            run(&tasks, Session::Live(Box::new(Live { driver, ends })));
-        });
-        let session = Self {
-            tasks: Tasks(posts),
-            thread: Some(thread),
-        };
-        // A thread that ends before it answers panicked, which the hook printed.
-        startup
-            .recv()
-            .expect("the editor's thread panicked as the session started")?;
-        Ok(session)
-    }
-
-    /// The thread of a session that did not start for `error`, which each call answers.
-    pub(crate) fn not_started(error: &DriverError) -> Self {
-        let why = ErrorChain::new(error).to_string();
-        let (posts, tasks) = mpsc::sync_channel(UNANSWERED_MAX);
-        let thread = threads::spawn("mcp-session", move || {
-            run(&tasks, Session::NotStarted(why));
+            run(&tasks, McpSession::start(make, ends));
         });
         Self {
             tasks: Tasks(posts),
@@ -213,13 +187,35 @@ pub(crate) fn launch(
     Ok(driver)
 }
 
-fn run(tasks: &Receiver<Posted>, mut session: Session) {
+fn run(tasks: &Receiver<Posted>, mut session: McpSession) {
     while let Ok(Posted::Task(task)) = tasks.recv() {
         task(&mut session);
     }
 }
 
-impl Session {
+impl McpSession {
+    /// The session of the driver `make` makes, or why there is none, which `ends` is told.
+    fn start(
+        make: impl FnOnce() -> Result<Driver, DriverError>,
+        ends: SyncSender<ServerEnd>,
+    ) -> Self {
+        let (session, end) = match catch(make) {
+            Ok(Ok(driver)) => return Self::Live(Box::new(Live { driver, ends })),
+            Ok(Err(error)) => {
+                let why = ErrorChain::new(&error).to_string();
+                tracing::error!("darkroom: the MCP session did not start: {why}");
+                (Self::NotStarted(why), ServerEnd::NotStarted)
+            }
+            Err(panic) => {
+                let ended = Ended::Panic(panic);
+                (Self::Ended(ended.clone()), ServerEnd::Session(ended))
+            }
+        };
+        // The server already gone: no one waits for the end.
+        ends.send(end).ok();
+        session
+    }
+
     /// Run `job` inside the panic edge: a panic is the call's answer and the session's end. A long
     /// job stops once `given_up` answers that no one waits for it.
     pub(crate) fn run(&mut self, job: Job, given_up: &dyn Fn() -> bool) -> ToolAnswer {
@@ -297,14 +293,14 @@ fn catch<R>(f: impl FnOnce() -> R) -> Result<R, String> {
 fn install_hook() {
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
-        let previous = panic::take_hook();
+        let prev = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
             // A thread that panics as its locals are dropped has no slot left, and a panic here
             // would abort.
             LAST_PANIC
                 .try_with(|last| last.set(Some(record(info))))
                 .ok();
-            previous(info);
+            prev(info);
         }));
     });
 }
@@ -345,7 +341,7 @@ impl fmt::Display for Ended {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Panic(panic) => write!(f, "the editor panicked: {panic}"),
-            Self::Quit => f.write_str("an action quit the editor"),
+            Self::Quit => f.write_str("the editor quit"),
             Self::Closed => f.write_str("its window closed"),
         }
     }

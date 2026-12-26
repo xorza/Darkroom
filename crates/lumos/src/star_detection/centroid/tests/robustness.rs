@@ -122,14 +122,12 @@ fn gaussian_fit_with_contamination() {
 /// of 1, which pixel-centre samples centre off the truth by a term of order `e^(−2π²σ_e²)`; one of
 /// σ 8 is cut by the largest stamp at 4.4σ, which an off-centre stamp cuts unevenly. From
 /// 0.76 px off both still converge, 0.0065 and 2e-5 px off (measured), held to 1.5× that. Their
-/// FWHMs read 2.149 against a true 1.648 and 18.88 against 18.84 (measured), pinned to 1e-3
-/// relative.
+/// FWHMs about the centre found read 1.693 against a true 1.648 and 18.839 against 18.839
+/// (replayed over the profile), held to 1e-3 relative.
 #[test]
 fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
-    for (sigma, side, pos_bound, fwhm) in [
-        (0.7f32, 64, 0.0098, 2.148_717),
-        (8.0, 128, 3e-5, 18.881_294),
-    ] {
+    for (sigma, side, pos_bound, fwhm) in [(0.7f32, 64, 0.0098, 1.6931), (8.0, 128, 3e-5, 18.8386)]
+    {
         let start = DVec2::splat((side / 2) as f64);
         let truth = (start + DVec2::new(0.3, 0.7)).as_vec2();
         let pixels = SyntheticStar::new(truth, 0.9, StarProfile::gaussian(sigma))
@@ -144,7 +142,7 @@ fn the_windowed_centroid_on_undersampled_and_truncated_stars() {
             "σ {sigma}: {centre}"
         );
         let radius = if sigma < 1.0 { 5 } else { MAX_STAMP_RADIUS };
-        let star = measured.compute(start, radius).unwrap();
+        let star = measured.compute(centre, radius).unwrap();
         assert!(
             (star.fwhm - fwhm).abs() <= 1e-3 * fwhm,
             "σ {sigma}: FWHM {}",
@@ -307,10 +305,7 @@ fn gaussian_fit_rotated_ellipse() {
     let result = result.unwrap();
 
     let error = result.pos.distance(DVec2::new(true_cx, true_cy));
-    assert!(
-        error < 0.1,
-        "Position error {error} too large for rotated ellipse fit"
-    );
+    assert!(error < 1e-6, "{error}");
 
     // A 45° ellipse with principal σ 3.5 and 2.0 has covariance R·diag(σ₁², σ₂²)·Rᵀ:
     // xx = yy = (3.5² + 2²)/2 = 8.125 and xy = (3.5² − 2²)/2 = 4.125, the off-diagonal term an

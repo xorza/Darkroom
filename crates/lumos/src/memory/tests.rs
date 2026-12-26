@@ -10,9 +10,9 @@ use crate::image::cfa::mosaic::Mosaic;
 use crate::internals::cfa::XTRANS_PATTERN;
 use crate::memory;
 use crate::memory::budget::Budget;
-use crate::memory::footprint::Footprint;
-use crate::memory::run_plan::RunPlan;
-use crate::memory::stage::{MIN_CHUNK_ROWS, Placement, Stage, Units, Width};
+use crate::memory::memory_footprint::MemoryFootprint;
+use crate::memory::memory_stage::{FrameSet, MIN_CHUNK_ROWS, MemoryStage, Placement, Units, Width};
+use crate::memory::run_plan::{RunPlan, StagePlan};
 use crate::stack_product::quality_planes::QualityPlanes;
 
 const MIB: u64 = 1024 * 1024;
@@ -49,64 +49,68 @@ fn usable_keeps_one_quarter_as_headroom_without_overflow() {
 #[test]
 fn a_stage_runs_as_wide_as_its_budget_leaves() {
     let gib = GIB as usize;
-    let frames = |kept, in_flight| Stage {
+    let frames = |kept, in_flight| MemoryStage {
         kept_bytes: kept,
         held_bytes: 0,
         in_flight_bytes: in_flight,
         units: Units::Frames,
+        set: FrameSet::Stored,
     };
-    let resident = |kept_set| Placement::Resident { kept_set };
-    for (stage, placement, usable, workers, expected) in [
+    let whole = |set_bytes| (Placement::Whole, set_bytes);
+    let part = (Placement::Part, 0);
+    for (stage, (placement, set_bytes), usable, workers, expected) in [
         (
             frames(FRAME_99MIB, 2 * FRAME_99MIB),
-            resident(20 * FRAME_99MIB as u64),
+            whole(20 * FRAME_99MIB as u64),
             20_736 * MIB,
             16,
             (16, 0),
         ),
         (
             frames(FRAME_99MIB, 2 * FRAME_99MIB),
-            resident(200 * FRAME_99MIB as u64),
+            whole(200 * FRAME_99MIB as u64),
             19_200 * MIB,
             16,
             (1, 841_728_000),
         ),
-        (frames(gib, gib), resident(0), 3 * GIB, 64, (3, 0)),
-        (frames(gib, 2 * gib), resident(0), 3 * GIB, 64, (1, 0)),
+        (frames(gib, gib), whole(0), 3 * GIB, 64, (3, 0)),
+        (frames(gib, 2 * gib), whole(0), 3 * GIB, 64, (1, 0)),
         (
             frames(FRAME_99MIB, 2 * FRAME_99MIB),
-            resident(0),
+            whole(0),
             3 * GIB,
             8,
             (8, 0),
         ),
-        (frames(gib, gib), resident(0), 3 * GIB / 2, 16, (1, 0)),
-        (frames(gib, gib), resident(0), 6 * GIB, 16, (6, 0)),
-        (frames(gib, gib), Placement::Spilled, 6 * GIB, 16, (3, 0)),
-        (frames(gib, gib), resident(0), 0, 16, (1, GIB)),
+        (frames(gib, gib), whole(0), 3 * GIB / 2, 16, (1, 0)),
+        (frames(gib, gib), whole(0), 6 * GIB, 16, (6, 0)),
+        (frames(gib, gib), part, 6 * GIB, 16, (3, 0)),
+        (frames(gib, gib), whole(0), 0, 16, (1, GIB)),
         (
-            Stage {
+            MemoryStage {
                 units: Units::Serial,
+                set: FrameSet::Stored,
                 ..frames(gib, gib)
             },
-            resident(0),
+            whole(0),
             6 * GIB,
             16,
             (1, 0),
         ),
         (
-            Stage {
+            MemoryStage {
                 held_bytes: 2 * gib,
                 units: Units::Whole,
+                set: FrameSet::Read,
                 ..frames(gib, gib)
             },
-            Placement::Spilled,
+            part,
             GIB,
             16,
             (1, GIB),
         ),
     ] {
-        let width = stage.width(Budget::new(usable, workers), 1000, placement);
+        let width = stage.width(Budget::new(usable, workers), 1000, placement, set_bytes);
         assert_eq!(
             (width.units, width.overcommit_bytes),
             expected,
@@ -136,8 +140,9 @@ fn a_decoded_stack_charges_its_frames_scratch_and_output() {
         }
         .stages()
     };
-    let resident =
-        |stages: &[Stage], usable| RunPlan::of(10, stages, Budget::new(usable, 8)).resident;
+    let resident = |stages: &[MemoryStage], usable| {
+        RunPlan::of(10, 0, stages, Budget::new(usable, 8)).is_whole()
+    };
     let boundary = 48 * MIB;
     assert!(resident(&stack(frame, frame, 2, 0), boundary));
     assert!(!resident(&stack(frame, frame, 2, 0), boundary - 1));
@@ -154,10 +159,11 @@ fn a_decoded_stack_charges_its_frames_scratch_and_output() {
     assert!(
         !RunPlan::of(
             2,
+            0,
             &stack(usize::MAX, 1, 0, 0),
             Budget::new(memory::usable(u64::MAX), 8)
         )
-        .resident
+        .is_whole()
     );
 }
 
@@ -176,10 +182,11 @@ fn a_warped_run_charges_the_combine_output() {
     let resident = |output_bytes, usable| {
         RunPlan::of(
             5,
+            0,
             &found_reference(plane_bytes, mono(plane_bytes), output_bytes),
             Budget::new(usable, 1),
         )
-        .resident
+        .is_whole()
     };
     let quarter = plane_bytes as u64 / 4;
     assert!(resident(output, 106 * quarter));
@@ -198,7 +205,7 @@ fn a_warped_run_charges_the_combine_output() {
 #[test]
 fn held_frames_are_charged_only_what_the_run_adds() {
     let (plane_bytes, frame_bytes) = (plane(96), plane(288));
-    let decode = Footprint {
+    let decode = MemoryFootprint {
         kept: frame_bytes,
         peak: 2 * frame_bytes,
     };
@@ -211,12 +218,18 @@ fn held_frames_are_charged_only_what_the_run_adds() {
     };
     assert_eq!(warped(plane_bytes, frame_bytes), plane(504));
     let peak = 6_768 * MIB;
-    let plan = RunPlan::of(30, &held(frame_bytes), Budget::new(peak, 8));
-    assert!(plan.resident);
-    assert_eq!((plan.width(PREPARE), plan.width(WARP)), (7, 1));
-    assert!(!RunPlan::of(30, &held(frame_bytes), Budget::new(peak - 1, 8)).resident);
-    assert!(!RunPlan::of(30, &held(0), Budget::new(peak, 8)).resident);
-    assert!(RunPlan::of(30, &held(0), Budget::new(15_408 * MIB, 8)).resident);
+    let plan = RunPlan::of(30, 0, &held(frame_bytes), Budget::new(peak, 8));
+    assert!(plan.is_whole());
+    assert_eq!(
+        (
+            plan.stage(PREPARE).width.units,
+            plan.stage(WARP).width.units
+        ),
+        (7, 1)
+    );
+    assert!(!RunPlan::of(30, 0, &held(frame_bytes), Budget::new(peak - 1, 8)).is_whole());
+    assert!(!RunPlan::of(30, 0, &held(0), Budget::new(peak, 8)).is_whole());
+    assert!(RunPlan::of(30, 0, &held(0), Budget::new(15_408 * MIB, 8)).is_whole());
 }
 
 /// One pass over ten frames of 10 MiB planes, eight threads: a decode peaks at 7P, the
@@ -234,36 +247,38 @@ fn a_single_pass_holds_the_warped_set_beside_its_workers() {
         let decode = three_channel(plane_bytes, 7).beside(3 * plane_bytes);
         let warped = warped(plane_bytes, 3 * plane_bytes);
         [
-            Stage {
+            MemoryStage {
                 kept_bytes: warped,
                 held_bytes: 0,
                 in_flight_bytes: decode.peak + DETECTOR_PLANES * plane_bytes,
                 units: Units::Frames,
+                set: FrameSet::Stored,
             },
             normalize(warped, normalization_planes * plane_bytes),
             combine(warped, 0),
         ]
     };
-    let at = |stages: &[Stage], quarters: u64| {
-        RunPlan::of(10, stages, Budget::new(quarters * quarter, 8))
+    let at = |stages: &[MemoryStage], quarters: u64| {
+        RunPlan::of(10, 0, stages, Budget::new(quarters * quarter, 8))
     };
-    let width = |plan: RunPlan| (plan.resident, plan.width(0));
+    let width = |plan: RunPlan| (plan.is_whole(), plan.stage(0).width.units);
     assert_eq!(width(at(&pass(0), 266)), (true, 1));
     assert_eq!(width(at(&pass(0), 658)), (true, 8));
     assert_eq!(width(at(&pass(0), 265)), (false, 3));
     assert_eq!(at(&pass(0), 266).other_overcommit, 0);
     assert_eq!(at(&pass(0), 40).other_overcommit, 37 * quarter);
 
-    assert!(!at(&pass(20), 266).resident);
-    assert!(at(&pass(20), 290).resident);
+    assert!(!at(&pass(20), 266).is_whole());
+    assert!(at(&pass(20), 290).is_whole());
     assert_eq!(at(&pass(30), 40).other_overcommit, 80 * quarter);
 
     let [prepare, normalize, combine] = pass(0);
-    let drizzle = Stage {
+    let drizzle = MemoryStage {
         kept_bytes: 0,
         held_bytes: 40 * plane_bytes,
         in_flight_bytes: 0,
         units: Units::Serial,
+        set: FrameSet::Stored,
     };
     let drizzled = [prepare, normalize, combine, drizzle];
     assert_eq!(at(&drizzled, 40).other_overcommit, 120 * quarter);
@@ -293,11 +308,12 @@ fn combine_rows_match_budget_arithmetic() {
                 beside: usize,
                 width: usize,
                 height: usize| {
-        Stage {
+        MemoryStage {
             kept_bytes: 0,
             held_bytes: (resident_planes * size_of::<f32>() + flags) * width * height + beside,
             in_flight_bytes: input_planes * size_of::<f32>() * width,
             units: Units::Rows(height),
+            set: FrameSet::Read,
         }
     };
     let fits = |units| Width {
@@ -330,7 +346,7 @@ fn combine_rows_match_budget_arithmetic() {
         (rows(60, 3, 0, 0, 0, 100), 6 * GIB, fits(100)),
     ] {
         assert_eq!(
-            stage.width(Budget::new(usable, 1), 1, Placement::Spilled),
+            stage.width(Budget::new(usable, 1), 1, Placement::Part, 0),
             expected,
             "{stage:?} at {usable} B"
         );
@@ -342,7 +358,7 @@ fn combine_rows_match_budget_arithmetic() {
 #[test]
 fn demosaic_costs_in_planes() {
     let plane_bytes = plane(10);
-    assert_eq!(mono(plane_bytes), Footprint::kept(plane_bytes));
+    assert_eq!(mono(plane_bytes), MemoryFootprint::kept(plane_bytes));
     for (cfa_type, workspace) in [
         (
             CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
@@ -355,7 +371,7 @@ fn demosaic_costs_in_planes() {
     ] {
         assert_eq!(
             demosaic(cfa_type, plane_bytes),
-            Footprint {
+            MemoryFootprint {
                 kept: 3 * plane_bytes,
                 peak: 4 * plane_bytes + workspace,
             }
@@ -377,11 +393,18 @@ fn a_set_whose_warped_frames_fit_stays_resident_and_narrows_its_warp() {
     let plane_bytes = plane(100);
     let plan = RunPlan::of(
         10,
+        0,
         &found_reference(plane_bytes, three_channel(plane_bytes, 22), 0),
         Budget::new(memory::usable(8 * GIB), 8),
     );
-    assert!(plan.resident);
-    assert_eq!((plan.width(PREPARE), plan.width(WARP)), (1, 2));
+    assert!(plan.is_whole());
+    assert_eq!(
+        (
+            plan.stage(PREPARE).width.units,
+            plan.stage(WARP).width.units
+        ),
+        (1, 2)
+    );
 }
 
 /// 100 MiB planes, ten frames, eight workers, 61.44P usable; each run stays resident.
@@ -401,12 +424,16 @@ fn widths_follow_each_demosaics_peak() {
     ] {
         let plan = RunPlan::of(
             10,
+            0,
             &found_reference(plane_bytes, decode, 0),
             Budget::new(memory::usable(8 * GIB), 8),
         );
-        assert!(plan.resident, "{decode:?}");
+        assert!(plan.is_whole(), "{decode:?}");
         assert_eq!(
-            (plan.width(PREPARE), plan.width(WARP)),
+            (
+                plan.stage(PREPARE).width.units,
+                plan.stage(WARP).width.units
+            ),
             expected,
             "{decode:?}"
         );
@@ -420,11 +447,18 @@ fn small_set_uses_all_workers_in_ram() {
     let plane_bytes = plane(10);
     let plan = RunPlan::of(
         5,
+        0,
         &found_reference(plane_bytes, three_channel(plane_bytes, 22), 0),
         Budget::new(memory::usable(8 * GIB), 8),
     );
-    assert!(plan.resident);
-    assert_eq!((plan.width(PREPARE), plan.width(WARP)), (5, 5));
+    assert!(plan.is_whole());
+    assert_eq!(
+        (
+            plan.stage(PREPARE).width.units,
+            plan.stage(WARP).width.units
+        ),
+        (5, 5)
+    );
 }
 
 /// 10 MiB planes, five frames, four workers. Each demosaic's RAM-tier boundary is its larger floor:
@@ -442,6 +476,7 @@ fn ram_tier_respects_algorithm_specific_boundaries() {
     let plan = |decode, usable| {
         RunPlan::of(
             5,
+            0,
             &found_reference(plane_bytes, decode, 0),
             Budget::new(usable, 4),
         )
@@ -451,8 +486,11 @@ fn ram_tier_respects_algorithm_specific_boundaries() {
         (three_channel(plane_bytes, 7), 117),
         (mono(plane_bytes), 69),
     ] {
-        assert!(plan(decode, boundary * quarter).resident, "{decode:?}");
-        assert!(!plan(decode, boundary * quarter - 1).resident, "{decode:?}");
+        assert!(plan(decode, boundary * quarter).is_whole(), "{decode:?}");
+        assert!(
+            !plan(decode, boundary * quarter - 1).is_whole(),
+            "{decode:?}"
+        );
     }
     for (decode, width) in [
         (three_channel(plane_bytes, 22), 1),
@@ -460,30 +498,96 @@ fn ram_tier_respects_algorithm_specific_boundaries() {
         (mono(plane_bytes), 4),
     ] {
         assert_eq!(
-            plan(decode, 164 * quarter).width(PREPARE),
+            plan(decode, 164 * quarter).stage(PREPARE).width.units,
             width,
             "{decode:?}"
         );
     }
     for (planes, width) in [(67, 2), (93, 3)] {
         assert_eq!(
-            plan(three_channel(plane_bytes, 22), planes * 4 * quarter).width(PREPARE),
+            plan(three_channel(plane_bytes, 22), planes * 4 * quarter)
+                .stage(PREPARE)
+                .width
+                .units,
             width
         );
     }
 }
 
-/// For every frame size, count, worker count and budget, each stage's width keeps its projected
-/// peak (what the tier keeps beside it plus `width ×` what one unit adds) within the budget,
-/// unless not even its floor fits, which the width reports as its overcommit. Swept over the
-/// pipeline's stages for each demosaic and the fixed decodes, and over stacks decoded straight
-/// into the combine.
+/// Ten frames of 3 B prepared and 5 B warped, nothing else held, on one worker: in 40 B all ten
+/// wait, 30 B and the 5 B of a warp in work, and seven stay warped, (40 − 5)/5, 40 B at the peak;
+/// in 55 B every one does; in none, none, the narrowest warp 5 B past it. In 20 B five wait, beside
+/// the 5 B of a warp, and three stay.
+///
+/// A combine that holds 12 B leaves five of the seven, (40 − 12)/5, and one that copies 2 B a row
+/// of the ten, of its ten rows all, four: (40 − 12 − 20)/5 is 1. A stage that reads 5 B a frame and
+/// leaves 2 is held to the 5. The copying one then takes 5 + 12 B and 2 a row for the nine frames
+/// it copies, 1.8 rounded up, 37 at the peak.
+///
+/// Planned again with six of the prepared in memory, 18 B, the warp keeps the same seven of 40 B.
+/// Of 20 B, two are left beside them, no warp's 5: it runs one wide, 3 B past.
+#[test]
+fn a_set_too_large_is_kept_in_part() {
+    let stored = |kept| MemoryStage {
+        kept_bytes: kept,
+        held_bytes: 0,
+        in_flight_bytes: 0,
+        units: Units::Frames,
+        set: FrameSet::Stored,
+    };
+    let read = |kept, held, in_flight| MemoryStage {
+        kept_bytes: kept,
+        held_bytes: held,
+        in_flight_bytes: in_flight,
+        units: Units::Rows(10),
+        set: FrameSet::Read,
+    };
+    let (prepare, warp) = (stored(3), stored(5));
+    for (stages, before_bytes, usable, resident, peak, overcommit) in [
+        (&[prepare, warp][..], 0, 40, &[10, 7][..], 40, 0),
+        (&[prepare, warp], 0, 55, &[10, 10], 50, 0),
+        (&[prepare, warp], 0, 20, &[5, 3], 20, 0),
+        (&[prepare, warp], 0, 0, &[0, 0], 5, 5),
+        (&[prepare, warp, read(5, 12, 0)], 0, 40, &[10, 5, 5], 37, 0),
+        (&[prepare, warp, read(2, 12, 0)], 0, 40, &[10, 5, 5], 37, 0),
+        (&[prepare, warp, read(5, 12, 2)], 0, 40, &[10, 1, 1], 37, 0),
+        (&[warp], 18, 40, &[7], 40, 0),
+        (&[warp], 18, 20, &[3], 23, 3),
+    ] {
+        let plan = RunPlan::of(10, before_bytes, stages, Budget::new(usable, 1));
+        let kept: Vec<usize> = (0..stages.len())
+            .map(|stage| plan.stage(stage).resident_frames)
+            .collect();
+        assert_eq!(kept, resident, "{stages:?} in {usable} B");
+        assert_eq!(
+            (plan.peak_bytes, plan.other_overcommit),
+            (peak, overcommit),
+            "{stages:?} in {usable} B"
+        );
+        let spilled: usize = stages
+            .iter()
+            .zip(resident)
+            .filter(|(stage, _)| stage.set == FrameSet::Stored)
+            .map(|(_, resident)| 10 - resident)
+            .sum();
+        assert_eq!(plan.spilled_frames(), spilled.min(10));
+        assert_eq!(plan.is_whole(), spilled == 0);
+    }
+}
+
+/// For every frame size, count, worker count and budget, what each stage holds at its width, the
+/// frames in memory with it, stays within the budget above its narrowest step; at that step the
+/// width reports what is past it. Below the most units a stage runs, one more passes the budget,
+/// but where frames of its own set took what was left. Swept over the pipeline's stages for each
+/// demosaic and the fixed decodes, and over stacks decoded straight into the combine, each ending
+/// in a combine of 4000 rows that copy every frame's plane.
 #[test]
 fn a_plan_never_overshoots_its_budget() {
+    const ROWS: usize = 4000;
     for &plane_mib in &[16u64, 64, 100, 400] {
         let plane_bytes = plane(plane_mib);
         for &frames in &[4usize, 12, 30, 60] {
-            let runs: Vec<Vec<Stage>> = [
+            let runs: Vec<Vec<MemoryStage>> = [
                 mono(plane_bytes),
                 demosaic(
                     CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),
@@ -493,7 +597,7 @@ fn a_plan_never_overshoots_its_budget() {
                 three_channel(plane_bytes, 7),
                 three_channel(plane_bytes, 22),
             ]
-            .map(|decode| found_reference(plane_bytes, decode, 0).to_vec())
+            .map(|decode| found_reference(plane_bytes, decode, plane_bytes).to_vec())
             .into_iter()
             .chain([DecodedStack {
                 kept: plane_bytes,
@@ -504,43 +608,72 @@ fn a_plan_never_overshoots_its_budget() {
             .stages()
             .to_vec()])
             .collect();
-            for stages in &runs {
+            for mut stages in runs {
+                let combine = stages.last_mut().unwrap();
+                combine.units = Units::Rows(ROWS);
+                combine.in_flight_bytes = frames * 2 * plane_bytes / ROWS;
                 for &workers in &[1usize, 8, 32] {
-                    for &budget_gib in &[1u64, 2, 4, 8, 16] {
+                    for &budget_gib in &[1u64, 2, 4, 8, 16, 64] {
                         let budget = Budget::new(memory::usable(budget_gib * GIB), workers);
-                        let plan = RunPlan::of(frames, stages, budget);
-                        let mut before = 0;
-                        for (idx, stage) in stages.iter().enumerate() {
-                            let width = plan.width(idx);
-                            let set = if plan.resident {
-                                before.max(stage.kept_bytes) as u64 * frames as u64
-                            } else {
-                                0
-                            };
-                            before = stage.kept_bytes;
-                            let per_unit = match (stage.units, plan.resident) {
-                                (Units::Whole, _) | (Units::Rows(_), true) => 0,
-                                (Units::Frames | Units::Serial, false) => {
-                                    stage.in_flight_bytes + stage.kept_bytes
-                                }
-                                _ => stage.in_flight_bytes,
-                            } as u64;
-                            if stage.units == Units::Frames {
-                                assert!(width >= 1 && width <= workers.min(frames));
-                            }
-                            let projected = set + stage.held_bytes as u64 + width as u64 * per_unit;
-                            assert!(
-                                projected <= budget.usable() || width <= MIN_CHUNK_ROWS,
-                                "stage {idx}: {} MiB exceeds {} MiB usable",
-                                projected / MIB,
-                                budget.usable() / MIB
-                            );
-                        }
+                        assert_within(&stages, frames, budget);
                     }
                 }
             }
         }
     }
+}
+
+/// Hold the plan of `frames` through `stages` to `budget`, as
+/// [`a_plan_never_overshoots_its_budget`] says.
+fn assert_within(stages: &[MemoryStage], frames: usize, budget: Budget) {
+    let plan = RunPlan::of(frames, 0, stages, budget);
+    let usable = budget.usable();
+    let mut before = 0;
+    for (idx, stage) in stages.iter().enumerate() {
+        let StagePlan {
+            width: Width {
+                units,
+                overcommit_bytes,
+            },
+            resident_frames,
+            ..
+        } = plan.stage(idx);
+        let whole = resident_frames == frames;
+        let kept = resident_frames as u64 * stage.kept_bytes as u64;
+        let set = before.max(kept);
+        before = kept;
+        let (floor, most, per_unit) = match stage.units {
+            Units::Frames => (1, workers_of(budget, frames), {
+                stage.in_flight_bytes + if whole { 0 } else { stage.kept_bytes }
+            }),
+            Units::Rows(rows) => (MIN_CHUNK_ROWS.min(rows), rows, {
+                (stage.in_flight_bytes * (frames - resident_frames)).div_ceil(frames)
+            }),
+            Units::Serial | Units::Whole => (1, 1, 0),
+        };
+        let holds = |units: usize| set + stage.held_bytes as u64 + (units * per_unit) as u64;
+        let label = format!("stage {idx} of {stages:?}, {frames} frames in {budget:?}");
+        assert!((floor..=most).contains(&units), "{label}");
+        assert!(plan.peak_bytes >= holds(units), "{label}");
+        if units > floor {
+            assert!(holds(units) <= usable, "{label}");
+            assert_eq!(overcommit_bytes, 0, "{label}");
+        } else {
+            assert_eq!(
+                overcommit_bytes,
+                holds(floor).saturating_sub(usable),
+                "{label}"
+            );
+        }
+        let frames_took_it = stage.set == FrameSet::Stored && !whole && resident_frames > 0;
+        if units < most && !frames_took_it {
+            assert!(holds(units + 1) > usable, "{label}");
+        }
+    }
+}
+
+fn workers_of(budget: Budget, frames: usize) -> usize {
+    budget.workers().min(frames)
 }
 
 /// 100 MiB planes, twenty frames of a 22P decode, sixteen workers.
@@ -558,11 +691,14 @@ fn budget_flips_the_tier_and_scales_the_widths() {
         (memory::usable(16 * GIB), true, (2, 5), 0),
         (1 << 50, true, (16, 16), 0),
     ] {
-        let plan = RunPlan::of(20, &stages, Budget::new(usable, 16));
+        let plan = RunPlan::of(20, 0, &stages, Budget::new(usable, 16));
         assert_eq!(
             (
-                plan.resident,
-                (plan.width(PREPARE), plan.width(WARP)),
+                plan.is_whole(),
+                (
+                    plan.stage(PREPARE).width.units,
+                    plan.stage(WARP).width.units
+                ),
                 plan.other_overcommit
             ),
             (resident, widths, overcommit),
@@ -577,22 +713,22 @@ fn plane(mib: u64) -> usize {
 
 /// What each demosaic holds for a frame of `plane_bytes` planes, from the demosaics' own
 /// accounting, on a one-row frame and four workers.
-fn demosaic(cfa_type: CfaType, plane_bytes: usize) -> Footprint {
+fn demosaic(cfa_type: CfaType, plane_bytes: usize) -> MemoryFootprint {
     Demosaic::of(cfa_type, MarkesteijnPasses::One).footprint(
         PlanarDesc::new((plane_bytes / size_of::<f32>(), 1), ChannelLayout::Mono),
         4,
     )
 }
 
-fn mono(plane_bytes: usize) -> Footprint {
+fn mono(plane_bytes: usize) -> MemoryFootprint {
     demosaic(CfaType::Mono, plane_bytes)
 }
 
 /// A three-channel decode that peaks at `planes` planes. Fixed, where the demosaics' own peaks
 /// carry the workers' tile buffers: 7 is the planner under a decode heavier than its output and its
 /// statistics, 22 under one far heavier.
-const fn three_channel(plane_bytes: usize, planes: usize) -> Footprint {
-    Footprint {
+const fn three_channel(plane_bytes: usize, planes: usize) -> MemoryFootprint {
+    MemoryFootprint {
         kept: 3 * plane_bytes,
         peak: planes * plane_bytes,
     }
@@ -609,21 +745,27 @@ const fn warped(plane_bytes: usize, output_bytes: usize) -> usize {
 /// at these sizes more than the noise estimate holds — and the detector's planes beside each
 /// decode; the warp of the demosaiced output, its source in hand; no normalization; a combine
 /// holding `output_bytes`.
-fn found_reference(plane_bytes: usize, decode: Footprint, output_bytes: usize) -> [Stage; 4] {
+fn found_reference(
+    plane_bytes: usize,
+    decode: MemoryFootprint,
+    output_bytes: usize,
+) -> [MemoryStage; 4] {
     let prepared = decode.beside(decode.kept);
     let warped = warped(plane_bytes, decode.kept);
     [
-        Stage {
+        MemoryStage {
             kept_bytes: prepared.kept,
             held_bytes: 0,
             in_flight_bytes: prepared.transient() + DETECTOR_PLANES * plane_bytes,
             units: Units::Frames,
+            set: FrameSet::Stored,
         },
-        Stage {
+        MemoryStage {
             kept_bytes: warped,
             held_bytes: 0,
             in_flight_bytes: prepared.kept,
             units: Units::Frames,
+            set: FrameSet::Stored,
         },
         normalize(warped, 0),
         combine(warped, output_bytes),
@@ -642,7 +784,7 @@ struct DecodedStack {
 }
 
 impl DecodedStack {
-    const fn stages(self) -> [Stage; 3] {
+    const fn stages(self) -> [MemoryStage; 3] {
         let Self {
             kept,
             scratch,
@@ -650,11 +792,12 @@ impl DecodedStack {
             normalization_bytes,
         } = self;
         [
-            Stage {
+            MemoryStage {
                 kept_bytes: kept,
                 held_bytes: 0,
                 in_flight_bytes: scratch,
                 units: Units::Frames,
+                set: FrameSet::Stored,
             },
             normalize(kept, normalization_bytes),
             combine(kept, output_bytes),
@@ -662,21 +805,23 @@ impl DecodedStack {
     }
 }
 
-const fn normalize(kept: usize, held: usize) -> Stage {
-    Stage {
+const fn normalize(kept: usize, held: usize) -> MemoryStage {
+    MemoryStage {
         kept_bytes: kept,
         held_bytes: held,
         in_flight_bytes: 0,
         units: Units::Whole,
+        set: FrameSet::Read,
     }
 }
 
 /// A combine of one row, so its chunks cost nothing beside the planes it holds.
-const fn combine(kept: usize, held: usize) -> Stage {
-    Stage {
+const fn combine(kept: usize, held: usize) -> MemoryStage {
+    MemoryStage {
         kept_bytes: kept,
         held_bytes: held,
         in_flight_bytes: 0,
         units: Units::Rows(1),
+        set: FrameSet::Read,
     }
 }

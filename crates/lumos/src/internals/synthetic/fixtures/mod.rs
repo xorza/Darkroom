@@ -5,7 +5,7 @@
 
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use common::USize2;
 
 /// The total-flux range of [`star_field`]'s stars, log-uniform: bright, and clear of saturation on
@@ -28,7 +28,7 @@ pub(crate) fn star_field(size: USize2, star_count: usize, seed: u64) -> SimFrame
         Scatter {
             count: star_count,
             flux: STAR_FIELD_FLUX,
-            placement: Placement::Uniform {
+            placement: StarPlacement::Uniform {
                 margin: STAR_FIELD_MARGIN,
             },
             seed,
@@ -51,7 +51,7 @@ pub(crate) fn cluster_field(size: USize2, star_count: usize, seed: u64) -> SimFr
         Scatter {
             count: star_count,
             flux: (5.0, 20.0),
-            placement: Placement::Cluster,
+            placement: StarPlacement::Cluster,
             seed,
         },
         BgField::Uniform { level: 0.05 },

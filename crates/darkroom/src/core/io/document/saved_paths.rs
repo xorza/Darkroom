@@ -8,7 +8,9 @@ use std::path::{self, Component, Path, PathBuf};
 use scenarium::PathForm;
 
 use crate::core::document::Document;
+use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::document::resources::resource_name::ResourceName;
 
 /// How a save writes a path that lies inside the document's folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,11 +22,11 @@ pub(crate) enum SavedPaths {
 }
 
 impl SavedPaths {
-    /// Turn the paths of `document` into those a save to `path` writes.
-    pub(super) fn apply(self, document: &mut Document, path: &Path) {
+    /// Turn the paths of `document` into those a save to `path` as `format` writes.
+    pub(super) fn apply(self, document: &mut Document, path: &Path, format: DocumentFormat) {
         if self == Self::Relative {
             let folder = folder(path);
-            document.map_paths(|value| relative_to(value, &folder));
+            document.map_paths(|value| relative_to(value, &folder, format));
         }
     }
 }
@@ -77,9 +79,12 @@ fn needs_folder(value: &str) -> bool {
 }
 
 /// `value` relative to `folder` when it lies inside it; `.` for the folder itself. A path that
-/// reaches its place through `..` stays absolute: a relative form would hold the `..`, and only
-/// the file system says where `..` leads past a link, so it is not folded away.
-fn relative_to(value: &str, folder: &Path) -> Option<String> {
+/// reaches its place through `..` stays absolute: a relative form would hold the `..`, and only the
+/// file system says where `..` leads past a link, so it is not folded away. So does one whose
+/// relative form a load would read as something else: `C:/x.fits`, a file in a folder that Unix
+/// lets be called `C:`, or, in an archive, what names one of its entries. Refused: bundling a file
+/// by such a name, which trusts a digest no one checked.
+fn relative_to(value: &str, folder: &Path, format: DocumentFormat) -> Option<String> {
     if PathForm::of(value) != PathForm::Absolute {
         return None;
     }
@@ -95,11 +100,13 @@ fn relative_to(value: &str, folder: &Path) -> Option<String> {
                 .expect("a part of a Unicode path is Unicode")
         })
         .collect();
-    Some(if parts.is_empty() {
-        ".".to_string()
-    } else {
-        parts.join("/")
-    })
+    if parts.is_empty() {
+        return Some(".".to_string());
+    }
+    let joined = parts.join("/");
+    let reads_back = PathForm::of(&joined) == PathForm::Relative
+        && !(format == DocumentFormat::ZippedRon && ResourceName::parse(&joined).is_some());
+    reads_back.then_some(joined)
 }
 
 fn any_path<T>(document: &Document, mut map: impl FnMut(&str) -> Option<T>) -> bool {

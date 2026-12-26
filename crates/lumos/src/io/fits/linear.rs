@@ -78,6 +78,7 @@ mod tests {
     use common::{Buffer2, USize2};
     use fits_well::FitsReader;
     use fits_well::header::Header;
+    use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
@@ -131,6 +132,17 @@ mod tests {
                 unit: None,
             })
         );
+    }
+
+    /// An RGB image keeps its camera's white balance.
+    #[test]
+    fn an_rgb_image_keeps_its_white_balance() {
+        let desc = PlanarDesc::new((1, 1), ChannelLayout::Rgb);
+        let mut image = LinearImage::from_interleaved(desc, vec![0.25, 0.5, 0.75]);
+        let balance = Some([2.0, 1.0, 1.5, 1.0]);
+        image.metadata.header.camera_white_balance = balance;
+        let loaded = load_linear(&written(&image), &LoadCtx::default()).unwrap();
+        assert_eq!(loaded.metadata.header.camera_white_balance, balance);
     }
 
     /// A frame lumos demosaiced comes back as one, with the noise its mosaic was measured to hold. A

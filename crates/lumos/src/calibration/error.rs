@@ -2,11 +2,13 @@
 
 use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::master_role::MasterRole;
+use crate::calibration::subtraction::SubtractionTarget;
 use crate::combine::error::StackError;
 use crate::error::Cancelled;
 use crate::frame::error::{ConditionMismatch, SettingMismatch};
 use crate::image::cfa::cfa_color::CfaColor;
 use crate::image::cfa::cfa_type::CfaType;
+use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::sample_domain::SampleDomain;
 use crate::ingest::error::AdmissionError;
 use common::USize2;
@@ -49,20 +51,22 @@ pub enum CalibrationError {
     #[error("the {component} master lost more to calibration than a {component} master can")]
     OverCalibratedMaster { component: MasterRole },
     /// The flat-dark holds a part the flat already lost when stacked, beside one the flat still
-    /// holds, and the set has no bias to separate the two.
+    /// holds, and the set has no bias of its setting to separate the two.
     #[error(
-        "the flat-dark would remove a part the flat already lost, and the set has no bias to separate it"
+        "the flat-dark would remove a part the flat already lost, and the set has no bias of its \
+         setting to separate it"
     )]
     UnusableFlatDark,
     /// The light still holds an additive offset and the set has a flat but nothing that removes
     /// it: `(S + b)/flat` puts the offset `b` under the flat's vignetting.
     #[error("the light holds an offset, and the set has a flat but no dark or bias to subtract it")]
     LightWithoutSubtractor,
-    /// An additive master was taken under other conditions than the frame: another sensor
-    /// setting, or a dark of another exposure it cannot be scaled from.
-    #[error("the {component} master does not match the frame it calibrates")]
+    /// An additive master was taken under other conditions than what it is taken from: another
+    /// sensor setting, or a dark of another exposure it cannot be scaled from.
+    #[error("the {component} master does not match {target}")]
     MasterMismatch {
         component: MasterRole,
+        target: SubtractionTarget,
         source: MasterMismatch,
     },
     /// The flat was read at another binning than the light: its photosites are not the light's.
@@ -70,6 +74,17 @@ pub enum CalibrationError {
     SettingMismatch {
         component: MasterRole,
         source: SettingMismatch,
+    },
+    /// A calibration master stores its rows from the other end than the rest of the bundle (at
+    /// assembly) or than the light (at calibration), upside down against it; both state their
+    /// order.
+    #[error(
+        "the {component} master stores its rows {master}, and what it lines up with {expected}"
+    )]
+    RowOrderMismatch {
+        component: MasterRole,
+        expected: RowOrder,
+        master: RowOrder,
     },
     /// A calibration master has a different sensor pattern than the rest of the bundle (at
     /// assembly) or than the light (at calibration).
@@ -86,7 +101,7 @@ pub enum CalibrationError {
         light: String,
         master: String,
     },
-    /// A calibration master's samples cannot be expressed in the frame's domain.
+    /// A calibration master's samples cannot be expressed in the domain of what it calibrates.
     ///
     /// Subtracting a master divided by one span from a frame divided by another is a silent
     /// no-op: a `[0, 1]` master against an unnormalized light removes ~0.01 from ~3000. Two
@@ -94,10 +109,11 @@ pub enum CalibrationError {
     /// span the decoder had to assume, is refused.
     #[error(
         "{component} master was decoded into sample domain {master}, which cannot be converted to \
-         the {frame} of the frame it calibrates"
+         the {frame} of {target}"
     )]
     SampleDomainMismatch {
         component: MasterRole,
+        target: SubtractionTarget,
         frame: SampleDomain,
         master: SampleDomain,
     },

@@ -7,6 +7,7 @@ pub(crate) mod mesh_axis;
 pub(crate) mod mesh_spline;
 pub(crate) mod mesh_surface;
 pub(crate) mod mesh_workspace;
+pub(crate) mod nearest_ring;
 pub(crate) mod spline;
 pub(crate) mod tile_stats;
 
@@ -17,6 +18,7 @@ use common::{Buffer2, par};
 use rayon::prelude::*;
 
 use crate::bg_mesh::mesh_axis::MeshAxis;
+use crate::bg_mesh::nearest_ring::NearestRing;
 use crate::bg_mesh::tile_stats::{TileInput, TileScratch, TileStats};
 use crate::math::statistics;
 use crate::scratch_pool::ScratchPool;
@@ -138,50 +140,19 @@ impl BgMesh {
         self.fill_bad_tiles();
     }
 
-    /// Give each bad tile the median sky, σ and noise of the good tiles on the nearest square
-    /// ring around it that holds any, as SExtractor fills a bad mesh from its neighbours. Read from
-    /// the measured tiles only, so a fill never feeds another.
-    ///
-    /// The ring's radius is the tile's Chebyshev distance to the nearest good tile, from one
-    /// breadth-first pass, so a bad tile reads only its ring's perimeter: `O(tiles + Σr)` against
-    /// `O(r³)` a tile for a search ring by ring.
+    /// Give each bad tile the median sky, σ and noise of the good tiles on its [`NearestRing`], as
+    /// SExtractor fills a bad mesh from its neighbours. Read from the measured tiles only, so a fill
+    /// never feeds another.
     fn fill_bad_tiles(&mut self) {
-        let (tiles_x, tiles_y) = (self.stats.width(), self.stats.height());
-        let radii = self.distances_to_measured();
         let measured = &self.measured;
-        let stats = &self.stats;
+        let stats = self.stats.pixels();
+        let nearest = NearestRing::new(self.stats.size(), measured);
         let fills: Vec<(usize, TileStats)> = par::into_iter(0..measured.len())
             .filter(|&idx| !measured[idx])
             .map(|idx| {
-                let (tx, ty) = (idx % tiles_x, idx / tiles_x);
-                let radius = radii[idx];
-                let (x0, x1) = (tx.saturating_sub(radius), (tx + radius).min(tiles_x - 1));
-                let (y0, y1) = (ty.saturating_sub(radius), (ty + radius).min(tiles_y - 1));
-                let mut ring = Vec::with_capacity(8 * radius);
-                let mut take = |x: usize, y: usize| {
-                    if measured[y * tiles_x + x] {
-                        ring.push(stats[(x, y)]);
-                    }
-                };
-                for x in x0..=x1 {
-                    if ty >= radius {
-                        take(x, ty - radius);
-                    }
-                    if ty + radius < tiles_y {
-                        take(x, ty + radius);
-                    }
-                }
-                for y in y0.max(ty.saturating_sub(radius - 1))..=y1.min(ty + radius - 1) {
-                    if tx >= radius {
-                        take(tx - radius, y);
-                    }
-                    if tx + radius < tiles_x {
-                        take(tx + radius, y);
-                    }
-                }
-                debug_assert!(!ring.is_empty(), "a good tile lies on the ring");
+                let ring = nearest.tiles(idx);
                 let median = |get: fn(&TileStats) -> f32| {
-                    let mut values: Vec<f32> = ring.iter().map(get).collect();
+                    let mut values: Vec<f32> = ring.iter().map(|&tile| get(&stats[tile])).collect();
                     statistics::median_mut(&mut values)
                 };
                 let filled = TileStats {
@@ -195,41 +166,6 @@ impl BgMesh {
         for (idx, filled) in fills {
             self.stats.pixels_mut()[idx] = filled;
         }
-    }
-
-    /// Each tile's Chebyshev distance to the nearest measured tile, by one breadth-first pass over
-    /// the eight neighbours.
-    fn distances_to_measured(&self) -> Vec<usize> {
-        let (tiles_x, tiles_y) = (self.stats.width(), self.stats.height());
-        let mut distance = vec![usize::MAX; self.measured.len()];
-        let mut frontier: Vec<usize> = Vec::new();
-        for (idx, &measured) in self.measured.iter().enumerate() {
-            if measured {
-                distance[idx] = 0;
-                frontier.push(idx);
-            }
-        }
-        debug_assert!(!frontier.is_empty(), "some tile is measured");
-        let mut next = Vec::new();
-        let mut radius = 0;
-        while !frontier.is_empty() {
-            radius += 1;
-            for &idx in &frontier {
-                let (tx, ty) = (idx % tiles_x, idx / tiles_x);
-                for y in ty.saturating_sub(1)..=(ty + 1).min(tiles_y - 1) {
-                    for x in tx.saturating_sub(1)..=(tx + 1).min(tiles_x - 1) {
-                        let neighbour = y * tiles_x + x;
-                        if distance[neighbour] == usize::MAX {
-                            distance[neighbour] = radius;
-                            next.push(neighbour);
-                        }
-                    }
-                }
-            }
-            mem::swap(&mut frontier, &mut next);
-            next.clear();
-        }
-        distance
     }
 
     /// The 3×3 median of every tile, to reject tiles a bright object spoiled.

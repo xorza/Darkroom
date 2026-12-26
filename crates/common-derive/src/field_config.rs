@@ -124,7 +124,7 @@ mod tests {
             .to_string()
         );
 
-        let floored = parse(&parse_quote!(#[config(help = "A count.", min = 1)] count: Option<u8>));
+        let floored = parse(&parse_quote!(#[config(help = "A count.", min = 1)] count: u8));
         let floored = floored.unwrap();
         assert!(floored.label.is_none());
         assert_eq!(

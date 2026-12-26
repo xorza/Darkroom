@@ -93,15 +93,9 @@ pub trait Isa: Copy + Debug {
         self.load_i32(&bytes.map(i32::from))
     }
 
-    /// The eight lanes of `f64s`, low then high, each clamped to `[0, high]` and rounded to the
-    /// nearest integer, ties to even: a NaN to 0. Lane `i` of the eight is clamped to lane `i mod
-    /// 4` of `high`, which bounds both halves alike. Each lane of `high` is an integer of at most
-    /// `i32::MAX`; another `high` breaks the contract, which `Portable` asserts in a debug build.
-    fn round_clamped_f64_to_i32(self, f64s: Halves<Self::F64>, high: Self::F64) -> Self::I32;
-
     /// `values / scale`, as the divide rounds it, for lanes holding an integer in `[0, scale]`. A
-    /// lane past it breaks the contract, which `Portable` asserts in a debug build; the other Isas
-    /// then give an unspecified value. Where a vector divide is slow, as on x86, an Isa takes the
+    /// lane past it breaks the contract, which the default asserts in a debug build; an override
+    /// then gives an unspecified value. Where a vector divide is slow, as on x86, an Isa takes the
     /// reciprocal's product and one fused correction, `q + r · (v − q · d)`: Markstein's correction
     /// of a correctly rounded reciprocal, which gives the correctly rounded quotient for every such
     /// lane, as the tests check exhaustively.
@@ -119,27 +113,21 @@ pub trait Isa: Copy + Debug {
         values / self.splat_f32(divisor)
     }
 
-    /// [`Self::round_clamped_f64_to_i32`] of eight f32 lanes; each lane of `high` is an integer of
-    /// at most 2²⁴, which f32 holds exactly, and `Portable` asserts it in a debug build.
-    fn round_clamped_f32_to_i32(self, values: Self::F32, high: Self::F32) -> Self::I32;
+    /// `values`, each clamped to `[0, scale]` and rounded to the nearest integer, ties to even: a
+    /// NaN to 0.
+    fn round_clamped_f32_to_i32(self, values: Self::F32, scale: FullScale) -> Self::I32;
 
     /// The lanes of `ints`, in order, each in `[0, 255]`, as bytes. A lane outside it breaks the
     /// contract, which `Portable` asserts in a debug build; the other Isas then give an unspecified
     /// value.
     fn narrow_i32_to_u8(self, ints: [Self::I32; 4]) -> Self::U8;
 
-    /// [`Self::round_clamped_f64_to_i32`] of `f64s`, in order, as words; `high` is at most 65535.
-    #[inline(always)]
-    fn round_clamped_f64_to_u16(self, f64s: [Halves<Self::F64>; 2], high: Self::F64) -> Self::U16 {
-        let [low, upper] = f64s.map(|f64s| self.round_clamped_f64_to_i32(f64s, high));
-        low.narrow_u16(upper)
-    }
+    /// The lanes of `f64s`, in order, each clamped to `[0, 65535]` and rounded as
+    /// [`Self::round_clamped_f32_to_i32`] does, as words.
+    fn round_clamped_f64_to_u16(self, f64s: [Halves<Self::F64>; 2]) -> Self::U16;
 
-    /// [`Self::round_clamped_f64_to_i32`] of `f64s`, in order, as bytes; `high` is at most 255.
-    #[inline(always)]
-    fn round_clamped_f64_to_u8(self, f64s: [Halves<Self::F64>; 4], high: Self::F64) -> Self::U8 {
-        self.narrow_i32_to_u8(f64s.map(|f64s| self.round_clamped_f64_to_i32(f64s, high)))
-    }
+    /// [`Self::round_clamped_f64_to_u16`] clamped to `[0, 255]`, as bytes.
+    fn round_clamped_f64_to_u8(self, f64s: [Halves<Self::F64>; 4]) -> Self::U8;
 
     /// Thirty-two pixels of `C` bytes, byte `k` of each from `channels[k]`: three (RGBRGB…) or
     /// four (RGBARGBA…).
@@ -165,8 +153,8 @@ pub trait Isa: Copy + Debug {
     }
 
     /// [`Self::store_interleaved_f32`] of words: each lane of `channels` in `[0, 65535]`. A lane
-    /// outside it breaks the contract, which `Portable` asserts in a debug build; the other Isas
-    /// then store an unspecified word.
+    /// outside it breaks the contract, which the default asserts in a debug build; an override then
+    /// stores an unspecified word.
     #[inline(always)]
     #[expect(
         clippy::cast_sign_loss,

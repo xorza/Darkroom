@@ -12,14 +12,14 @@ use crate::gui::theme::Theme;
 #[test]
 fn an_unset_field_shows_its_mark_and_takes_no_click() {
     let theme = Theme::new(ColorScheme::Dark);
-    let id = WidgetId::from_hash("const_editor::unset");
-    let field = Field {
+    let wid = WidgetId::from_hash("const_editor::unset");
+    let field = ConstField {
         theme: &theme.const_editor.rest,
-        id,
+        wid,
     };
     let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
     let mut record = |ui: &mut Ui| {
-        assert!(field.unset(ui, &ConstValue::Null).is_none());
+        field.empty(ui);
     };
     h.frame(&mut record);
     let shown: Vec<String> = h.widgets(None).into_iter().map(|w| w.text).collect();
@@ -27,7 +27,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
         !shown.iter().any(|text| text == UNSET),
         "nothing interactive reads {UNSET}: {shown:?}"
     );
-    let center = h.rect(id).expect("the field is arranged").center();
+    let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
     assert_eq!(h.ui().focus(), None, "the click focuses nothing");
@@ -40,14 +40,14 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
 
     let theme = Theme::new(ColorScheme::Dark);
     let library = Library::default();
-    let id = WidgetId::from_hash("const_editor::unknown");
+    let wid = WidgetId::from_hash("const_editor::unknown");
     let value = ConstValue::Enum("Bicubic".to_string());
     let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
-            field: Field {
+            field: ConstField {
                 theme: &theme.const_editor.rest,
-                id,
+                wid,
             },
             library: &library,
             value: &value,
@@ -57,7 +57,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
         assert!(editor.show(ui).is_none());
     };
     h.frame(&mut record);
-    let center = h.rect(id).expect("the field is arranged").center();
+    let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
     assert_eq!(h.ui().focus(), None, "the click focuses nothing");
@@ -71,7 +71,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
 fn escape_drops_the_draft_and_enter_or_blur_commits() {
     #[derive(Debug)]
     struct Probe<'a> {
-        field: Field<'a>,
+        field: ConstField<'a>,
     }
     impl Probe<'_> {
         /// Every commit any pass produced. The field fills a hugging host, taking its floor and
@@ -87,7 +87,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
         }
 
         fn focus(&self, h: &mut Harness) {
-            let center = h.rect(self.field.id).expect("field arranged").center();
+            let center = h.rect(self.field.wid).expect("field arranged").center();
             h.click(center);
             assert!(self.frame(h).is_empty(), "focusing commits nothing");
         }
@@ -101,9 +101,9 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
 
     let theme = Theme::new(ColorScheme::Dark);
     let field = Probe {
-        field: Field {
+        field: ConstField {
             theme: &theme.const_editor.rest,
-            id: WidgetId::from_hash("const_editor::commit_rules"),
+            wid: WidgetId::from_hash("const_editor::commit_rules"),
         },
     };
     let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
@@ -195,8 +195,6 @@ fn format_any_round_trips_non_string_kinds() {
         );
     }
     assert_eq!(formatted_any(&ConstValue::Float(3.0)), "3.0");
-    // `Null` (an unseeded `Any`) shows blank rather than the text "null".
-    assert_eq!(formatted_any(&ConstValue::Null), "");
     // A numeric-looking string reparses as the number, the accepted ambiguity.
     assert_eq!(
         parse_any(&formatted_any(&ConstValue::String("42".into()))),
@@ -249,7 +247,6 @@ fn an_any_field_commits_only_a_real_edit() {
     for (value, committed, set) in [
         (ConstValue::Int(5), "+5", None),
         (ConstValue::Float(3.0), "3", Some(ConstValue::Int(3))),
-        (ConstValue::Null, "7", Some(ConstValue::Int(7))),
         (ConstValue::Int(42), "43", Some(ConstValue::Int(43))),
         (text("a"), "b", Some(text("b"))),
         (text("42"), "42.5", Some(ConstValue::Float(42.5))),
@@ -272,7 +269,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
 
     let theme = Theme::new(ColorScheme::Dark);
     let library = Library::default();
-    let id = WidgetId::from_hash("const_editor::spanned");
+    let wid = WidgetId::from_hash("const_editor::spanned");
     let span = ValueDomain::Float(FloatSpan::between(0.0, 1.0));
     let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
     let commit = |h: &mut Harness, domain: &ValueDomain, value: f64, typed: &str| {
@@ -280,9 +277,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         let mut committed = Vec::new();
         let mut record = |ui: &mut Ui| {
             let editor = ConstEditor {
-                field: Field {
+                field: ConstField {
                     theme: &theme.const_editor.rest,
-                    id,
+                    wid,
                 },
                 library: &library,
                 value: &value,
@@ -292,8 +289,8 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             committed.extend(editor.show(ui));
         };
         h.frame(&mut record);
-        let fill = h.rect(id.with("fill")).map(|rect| rect.size.w);
-        let center = h.rect(id).expect("the field is arranged").center();
+        let fill = h.rect(wid.with("fill")).map(|rect| rect.size.w);
+        let center = h.rect(wid).expect("the field is arranged").center();
         h.click(center);
         h.frame(&mut record);
         h.hold_modifiers(Modifiers::CTRL);
@@ -322,9 +319,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     let value = ConstValue::Float(0.25);
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
-            field: Field {
+            field: ConstField {
                 theme: &theme.const_editor.rest,
-                id,
+                wid,
             },
             library: &library,
             value: &value,
@@ -334,8 +331,8 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         let _ = editor.show(ui);
     };
     h.frame(&mut record);
-    let center = h.rect(id).expect("the field is arranged").center();
-    let fill = |h: &Harness| h.rect(id.with("fill")).map(|rect| rect.size.w);
+    let center = h.rect(wid).expect("the field is arranged").center();
+    let fill = |h: &Harness| h.rect(wid.with("fill")).map(|rect| rect.size.w);
     assert_eq!(fill(&h), Some(50.0));
     h.press(center, palantir::PointerButton::Left);
     h.frame(&mut record);
@@ -366,15 +363,15 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
         ),
     );
     let library = library.build();
-    let id = WidgetId::from_hash("const_editor::enum");
+    let wid = WidgetId::from_hash("const_editor::enum");
     let value = ConstValue::Enum("maximum_mask".to_owned());
     let mut picked = Vec::new();
     let mut h = Harness::builder(UVec2::new(300, 200)).mono().build();
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
-            field: Field {
+            field: ConstField {
                 theme: &theme.const_editor.rest,
-                id,
+                wid,
             },
             library: &library,
             value: &value,
@@ -387,7 +384,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
         });
     };
     h.frame(&mut record);
-    h.click(id);
+    h.click(wid);
     h.frame(&mut record);
     let shown = |h: &Harness, text: &str| h.widgets(Some(text)).len();
     assert_eq!(
@@ -415,47 +412,53 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
 /// the column is the floor, `ConstEditorTheme::width`.
 #[test]
 fn every_editor_fills_its_column() {
-    use scenarium::ValueVariant;
+    use scenarium::{CustomType, CustomTypeId, LibraryBuilder};
 
     let theme = Theme::new(ColorScheme::Dark);
-    let library = Library::default();
-    let wide = "a picker label wider than the floor";
-    let picker = ValueDomain::Variants(vec![
-        ValueVariant::new(wide, ConstValue::Int(0)),
-        ValueVariant::new("narrow", ConstValue::Int(1)),
-    ]);
-    let ids = ["picker", "float", "text", "empty"].map(WidgetId::from_hash);
+    let config = CustomTypeId::from_u128(1);
+    let mut library = LibraryBuilder::default();
+    library.add_custom_type(
+        config,
+        CustomType::new("Config").picks([
+            ("wide", "a picker label wider than the floor"),
+            ("narrow", "narrow"),
+        ]),
+    );
+    let library = library.build();
+    let wide = ConstValue::Enum("wide".to_owned());
+    let wids = ["picker", "float", "text", "empty"].map(WidgetId::from_hash);
     let mut h = Harness::builder(UVec2::new(600, 200)).mono().build();
     let widths = |h: &mut Harness, with_picker: bool| {
         h.frame(&mut |ui: &mut Ui| {
             Panel::vstack().id_salt("column").show(ui, |ui| {
-                let field = |id| Field {
+                let field = |wid| ConstField {
                     theme: &theme.const_editor.rest,
-                    id,
+                    wid,
                 };
-                let editor = |id, value, data_type, domain| ConstEditor {
-                    field: field(id),
+                let editor = |wid, value, data_type, domain| ConstEditor {
+                    field: field(wid),
                     library: &library,
                     value,
                     data_type,
                     domain,
                 };
                 if with_picker {
-                    let _ = editor(ids[0], &ConstValue::Int(0), DataType::Int, &picker).show(ui);
+                    let picker = DataType::Custom(config);
+                    let _ = editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui);
                 }
                 let _ = editor(
-                    ids[1],
+                    wids[1],
                     &ConstValue::Float(0.5),
                     DataType::Float,
                     &ValueDomain::Any,
                 )
                 .show(ui);
                 let text = ConstValue::String("hi".to_owned());
-                let _ = editor(ids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
-                field(ids[3]).empty(ui);
+                let _ = editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
+                field(wids[3]).empty(ui);
             });
         });
-        ids.map(|id| h.rect(id).map(|rect| rect.size.w))
+        wids.map(|wid| h.rect(wid).map(|rect| rect.size.w))
     };
     let [picker_w, float_w, text_w, empty_w] = widths(&mut h, true);
     let picker_w = picker_w.expect("the picker is arranged");

@@ -1,6 +1,7 @@
 //! [`BandScan`]: the input pixels whose drops can reach one band of the output, and the
 //! [`Outline`] that bounds them.
 
+use std::iter;
 use std::ops::Range;
 
 use glam::{DVec2, USizeVec2};
@@ -12,32 +13,15 @@ use common::USize2;
 /// exactly on a vertex is not lost to rounding and no column more is scanned.
 const STRIP_GUARD: f64 = 1e-6;
 
+/// The region of the input a band's output rectangle comes back onto: its four corners, and how
+/// far from the outline, in input pixels, a pixel whose drop reaches inside can lie.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Outline {
-    Corners(Corners),
-    /// A sampled SIP image, of which only the rows bound a scan (see `FrameSource::band_scan`):
-    /// the least and greatest input row it spans, widened by its reach.
-    Rows([f64; 2]),
-}
-
-/// A closed-form map's image of a band's output rectangle: its four corners, and how far from the
-/// outline, in input pixels, a pixel whose drop reaches inside can lie.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Corners {
+pub(super) struct Outline {
     pub(super) vertices: [DVec2; 4],
     pub(super) reach: f64,
 }
 
 impl Outline {
-    fn rows(&self) -> [f64; 2] {
-        match self {
-            Self::Corners(corners) => corners.rows(),
-            Self::Rows(rows) => *rows,
-        }
-    }
-}
-
-impl Corners {
     fn rows(&self) -> [f64; 2] {
         let [first, last] = self.vertices.iter().fold(
             [f64::INFINITY, f64::NEG_INFINITY],
@@ -93,7 +77,7 @@ impl Corners {
 pub(super) struct BandScan {
     rows: Range<usize>,
     /// `None` when nothing bounds the band's columns, and every column of a row is scanned.
-    outline: Option<Corners>,
+    outline: Option<Outline>,
     width: usize,
 }
 
@@ -119,10 +103,7 @@ impl BandScan {
         let end = (last.ceil() + 1.0).max(0.0) as usize;
         Self {
             rows: start..end.min(height).max(start),
-            outline: match outline {
-                Outline::Corners(corners) => Some(corners),
-                Outline::Rows(_) => None,
-            },
+            outline: Some(outline),
             width,
         }
     }
@@ -140,5 +121,68 @@ impl BandScan {
 
     pub(super) fn contains(&self, pixel: USizeVec2) -> bool {
         self.rows.contains(&pixel.y) && self.cols(pixel.y).contains(&pixel.x)
+    }
+}
+
+/// The columns of input row `row`, on a frame `width` wide, that none of `scans` reads, a run at a
+/// time from the left.
+pub(super) fn unscanned_cols(
+    scans: &[BandScan],
+    row: usize,
+    width: usize,
+) -> impl Iterator<Item = Range<usize>> + '_ {
+    let scanned = move || {
+        scans
+            .iter()
+            .filter(move |scan| scan.rows.contains(&row))
+            .map(move |scan| scan.cols(row))
+            .filter(|cols| !cols.is_empty())
+    };
+    let mut from = 0;
+    iter::from_fn(move || {
+        while let Some(end) = scanned()
+            .filter(|cols| cols.contains(&from))
+            .map(|cols| cols.end)
+            .max()
+        {
+            from = end;
+        }
+        let start = from;
+        from = scanned()
+            .map(|cols| cols.start)
+            .filter(|&next| next > start)
+            .min()
+            .unwrap_or(width);
+        (start < from).then_some(start..from)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::iter;
+
+    use common::USize2;
+    use glam::DVec2;
+
+    use crate::drizzle::accumulator::band_scan::{BandScan, Outline, unscanned_cols};
+
+    /// In rows 2 to 4 of a 20-wide frame the outlines span columns 3 to 5, 5 to 8 and 14 to 15,
+    /// whole numbers, so no slack is added: columns 0 to 2, 9 to 13 and 16 to 19 are left, and row
+    /// 8, which no scan reaches, whole.
+    #[test]
+    fn the_columns_no_scan_reads_are_the_gaps_between_them() {
+        let size = USize2::new(20, 10);
+        let scans = [[14.0, 15.0], [3.0, 5.0], [5.0, 8.0]].map(|[left, right]| {
+            let outline = Outline {
+                vertices: [[left, 2.0], [right, 2.0], [right, 4.0], [left, 4.0]].map(DVec2::from),
+                reach: 0.0,
+            };
+            BandScan::new(Some(outline), size)
+        });
+        let left = |row: usize| unscanned_cols(&scans, row, 20).collect::<Vec<_>>();
+        assert_eq!(left(3), [0..3, 9..14, 16..20]);
+        assert_eq!(left(8), iter::once(0..20).collect::<Vec<_>>());
+        let whole = [BandScan::new(None, size)];
+        assert_eq!(unscanned_cols(&whole, 3, 20).count(), 0);
     }
 }

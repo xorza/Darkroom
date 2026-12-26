@@ -21,27 +21,15 @@ const DIGEST_LEN: usize = 64;
 pub(crate) struct ResourceName(String);
 
 impl ResourceName {
-    /// The entry of the content `digest` names, from the file at `source`: its name with a `_` in
-    /// place of what some system refuses, and before a device's; one that is no Unicode reads
-    /// `resource`.
+    /// The entry of the content `digest` names, from the file at `source`, under its
+    /// [portable name](portable_name); one that is no Unicode reads `resource`.
     pub(super) fn new(digest: &Hash, source: &Path) -> Self {
         let name = source.file_name().and_then(|name| name.to_str());
-        let mut file: String = name
-            .unwrap_or("resource")
-            .chars()
-            .map(|c| if is_reserved(c) { '_' } else { c })
-            .collect();
-        if file.ends_with(['.', ' ']) {
-            file.pop();
-            file.push('_');
-        }
-        if names_device(&file) {
-            file.insert(0, '_');
-        }
+        let file = portable_name(name.unwrap_or("resource"));
         Self::checked(digest.to_hex().as_str(), &file).expect("a mended name is one")
     }
 
-    pub(super) fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         let (digest, file) = value
             .strip_prefix(RESOURCES)?
             .strip_prefix('/')?
@@ -85,6 +73,23 @@ impl Display for ResourceName {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// `name` as every system takes a file's: with a `_` in place of what some system refuses, and
+/// before a device's. An empty one stays empty.
+pub(crate) fn portable_name(name: &str) -> String {
+    let mut file: String = name
+        .chars()
+        .map(|c| if is_reserved(c) { '_' } else { c })
+        .collect();
+    if file.ends_with(['.', ' ']) {
+        file.pop();
+        file.push('_');
+    }
+    if names_device(&file) {
+        file.insert(0, '_');
+    }
+    file
 }
 
 /// Whether every system takes `name` as a file's.

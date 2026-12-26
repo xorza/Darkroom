@@ -2,8 +2,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use arrayvec::ArrayVec;
-use common::{Buffer2, FileId, FileIdentity, SerdeFormat, TempDir, fs};
-use fits_well::image::SampleType;
+use common::{Buffer2, FileIdentity, SerdeFormat, TempDir, fs};
 use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::frame::admitted::Admitted;
@@ -21,27 +20,17 @@ use crate::frame_store::stored_image::{StoredFlags, StoredImage};
 use crate::frame_store::stored_plane::{PlaneDigest, StoredPlane};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::cfa_type::CfaType;
-use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flags::flag_counts::FlagCounts;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::flat_gain::gain_key::GainKey;
 use crate::image::metadata::bg_split::BgSplit;
-use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::dark_comparison::DarkComparison;
-use crate::image::metadata::derived_facts::DerivedFacts;
-use crate::image::metadata::fits_checksum_provenance::{FitsChecksumProvenance, FitsChecksumState};
-use crate::image::metadata::fits_transfer_provenance::{FitsHduProvenance, FitsTransferProvenance};
-use crate::image::metadata::image_metadata::ImageMetadata;
-use crate::image::metadata::image_provenance::{
-    ColorProvenance, DemosaicProvenance, ImageProvenance, RowOrder, SourceProvenance,
-};
-use crate::image::metadata::mosaic_noise::MosaicNoise;
-use crate::image::metadata::observation_header::ObservationHeader;
+use crate::image::metadata::image_provenance::RowOrder;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
-use crate::image::metadata::stack_record::StackRecord;
 use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
+use crate::internals::metadata;
 use crate::io::decoder::decoder_kind::DecoderKind;
 use crate::math::statistics;
 
@@ -101,110 +90,11 @@ fn digests() -> PlaneDigests {
     }
 }
 
-/// Metadata with every field set, every part of its provenance among them.
-fn metadata() -> ImageMetadata {
-    ImageMetadata {
-        header: ObservationHeader {
-            object: Some("M 42".to_owned()),
-            instrument: Some("ZWO ASI2600MC".to_owned()),
-            telescope: Some("RedCat 51".to_owned()),
-            date_obs: Some("2026-01-02T03:04:05".to_owned()),
-            date_local: Some("2026-01-02T04:04:05".to_owned()),
-            exposure_time: Some(300.0),
-            iso: Some(800),
-            sample_type: Some(SampleType::U16),
-            camera_white_balance: Some([2.0, 1.0, 1.5, 1.0]),
-            filter: Some("L-eXtreme".to_owned()),
-            gain: Some(100.0),
-            egain: Some(0.25),
-            ccd_temp: Some(-10.0),
-            camera_temp: Some(21.5),
-            image_type: Some("LIGHT".to_owned()),
-            xbinning: Some(1),
-            ybinning: Some(2),
-            set_temp: Some(-10.0),
-            offset: Some(50),
-            focal_length: Some(250.0),
-            airmass: Some(1.25),
-            ra_deg: Some(83.82),
-            dec_deg: Some(-5.39),
-            pixel_size_x: Some(3.76),
-            pixel_size_y: Some(3.76),
-            stack: Some(StackRecord {
-                frame_count: 12,
-                total_exposure_s: Some(3600.0),
-                end_mjd: Some(61_042.25),
-            }),
-        },
-        derived: DerivedFacts::builder()
-            .provenance(ImageProvenance {
-                source: SourceProvenance::Fits(FitsTransferProvenance {
-                    bscale: 1.0,
-                    bzero: 32768.0,
-                    pedestal: 100.0,
-                    hdu: FitsHduProvenance {
-                        idx: 1,
-                        extname: Some("SCI".to_owned()),
-                        extver: Some(2),
-                    },
-                    checksum: FitsChecksumProvenance {
-                        datasum: FitsChecksumState::Valid,
-                        checksum: FitsChecksumState::Absent,
-                    },
-                }),
-                color: ColorProvenance::SensorCfa,
-                clipped: true,
-                demosaic: DemosaicProvenance::LumosMarkesteijn {
-                    passes: MarkesteijnPasses::Three,
-                },
-                row_order: RowOrder::BottomUp,
-            })
-            .domain(SampleDomain {
-                scale: 65535.0,
-                origin: ScaleOrigin::Declared,
-                pedestal: Pedestal::Kept(2048.0),
-                unit: Some("ADU".to_owned()),
-            })
-            .quantization_sigma(Some(4.4e-6))
-            .mosaic_noise(Some(MosaicNoise {
-                bg: [
-                    BgSplit {
-                        variance: 1e-4,
-                        read_share: 0.25,
-                    },
-                    BgSplit {
-                        variance: 4e-4,
-                        read_share: 0.5,
-                    },
-                    BgSplit {
-                        variance: 9e-4,
-                        read_share: 0.75,
-                    },
-                ],
-                sky: [0.1, 0.2, 0.3],
-                quantization_sigma: Some(4.4e-6),
-                photosite_shares: [0.25, 0.5, 0.25],
-            }))
-            .saturation_flagged(true)
-            .calibration(CalibrationState {
-                bias: true,
-                thermal: true,
-                flat: false,
-            })
-            .dark_comparison(Some(DarkComparison {
-                exposure_compared: false,
-                temperature: Some(TemperatureSource::Sensor),
-                temperature_difference: None,
-            }))
-            .build(),
-    }
-}
-
-/// A frame of 4 × 3 mono with no plane, its flags of `flags`, with [`metadata`], as `admitted`.
+/// A frame of 4 × 3 mono with no plane, its flags of `flags`, with [`metadata::full`], as `admitted`.
 fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
     StoredFrame {
         image: StoredImage {
-            metadata: metadata(),
+            metadata: metadata::full(),
             desc: PlanarDesc::new((4, 3), ChannelLayout::Mono),
             channels: ArrayVec::new(),
             flags: flags.map(|counts| {
@@ -220,6 +110,7 @@ fn frame(flags: Option<FlagCounts>, admitted: &Admitted) -> StoredFrame {
         admitted: admitted.clone(),
         norm: None,
         median_fwhm: None,
+        pixel_area: 1.0,
     }
 }
 
@@ -230,10 +121,6 @@ const fn key(decode_version: u64) -> CacheKey {
         source: FileIdentity {
             len: 4,
             mtime_ns: -3,
-            file_id: Some(FileId {
-                volume: 2049,
-                file: 131_077,
-            }),
             changed_ns: Some(-2),
         },
         decoder: DecoderKind::Cfa,
@@ -268,13 +155,11 @@ fn sidecar_layout_is_pinned() {
             flags: Some(PlaneDigest::from_bytes([7; 32])),
             samples: vec![PlaneDigest::from_bytes([9; 32])],
         },
-        metadata: Cow::Owned(metadata()),
+        metadata: Cow::Owned(metadata::full()),
         stats: Cow::Owned(admitted.stats),
         facts: Cow::Owned(admitted.facts),
     };
-    SerdeFormat::Bitcode
-        .serialize_into(&commit, &mut bytes)
-        .unwrap();
+    bytes.extend(SerdeFormat::Bitcode.serialize(&commit).unwrap());
     assert_eq!(
         &blake3::hash(&bytes).to_hex()[..16],
         SIDECAR_PIN,
@@ -312,7 +197,7 @@ fn committed_reads_back_only_a_valid_record_under_its_key() {
         );
         assert_eq!(
             format!("{:?}", committed.decoded.metadata),
-            format!("{:?}", metadata()),
+            format!("{:?}", metadata::full()),
             "every field of the metadata, its flat gain among them, reads back"
         );
         assert_eq!(committed.admitted.stats.medians, stats.stats.medians);

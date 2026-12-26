@@ -11,7 +11,8 @@ use crate::test_internals::gpu::test_gpu;
 use crate::test_internals::image_diff::assert_matches_cpu;
 
 /// A few ULP can change the nearest pixel, so test nearest only at exact positions: identity,
-/// doubling and shifts, one of them past the image. Bilinear sampling is continuous and also covers rotation and shrinking.
+/// doubling and shifts, one of them past the image. Bilinear sampling is continuous and also covers
+/// rotation and shrinking. The output holds another image before, of which nothing stays.
 #[test]
 fn gpu_matches_cpu() {
     let gpu = test_gpu();
@@ -53,7 +54,8 @@ fn gpu_matches_cpu() {
             for &filter in filters {
                 let warp = warp.filter(filter);
                 let desc = InterleavedDesc::new(USize2::new(out_w, out_h), format);
-                let mut output = GpuImage::new_empty(gpu, desc).unwrap();
+                let before = create_test_image(format, desc.size(), 100);
+                let mut output = GpuImage::from_image(gpu, &before).unwrap();
                 warp.apply_gpu(gpu, &input, &mut output);
 
                 let mut expected = InterleavedImage::new_zeroed(desc);

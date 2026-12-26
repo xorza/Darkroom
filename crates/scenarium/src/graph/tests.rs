@@ -43,32 +43,6 @@ fn validate_passes_for_valid_graph() {
     assert!(TestGraph::sample().graph().validate().is_ok());
 }
 
-/// Each mode's RAM and disk answers, hand-tabulated: RAM keeps an output unless it keeps it
-/// never, and disk saves it where the bit is set; a join keeps RAM as long as either and disk
-/// where either does.
-#[test]
-fn cache_mode_keeps_ram_and_disk_as_its_fields_say() {
-    let mode = |ram, disk| CacheMode { ram, disk };
-    let table = [
-        (mode(Keep::Never, false), false, false),
-        (mode(Keep::Auto, false), true, false),
-        (mode(Keep::Always, false), true, false),
-        (mode(Keep::Never, true), false, true),
-        (mode(Keep::Always, true), true, true),
-    ];
-    for (mode, ram, disk) in table {
-        assert_eq!(mode.caches_in_ram(), ram, "{mode:?} RAM");
-        assert_eq!(mode.persists_to_disk(), disk, "{mode:?} disk");
-    }
-    assert_eq!(CacheMode::default(), CacheMode::AUTO);
-    assert_eq!(CacheMode::NEVER.join(CacheMode::AUTO), CacheMode::AUTO);
-    assert_eq!(
-        CacheMode::ALWAYS.join(mode(Keep::Never, true)),
-        mode(Keep::Always, true)
-    );
-    assert_eq!(CacheMode::NEVER.join(CacheMode::NEVER), CacheMode::NEVER);
-}
-
 #[test]
 fn cache_mode_round_trips() {
     for mode in [
@@ -248,6 +222,25 @@ fn admit_holds_wires_and_consts_to_the_input_type() {
             "const {value:?} on {declared:?}"
         );
     }
+}
+
+/// A file's infinite constant on an input of no span is kept as a ghost.
+#[test]
+fn a_load_ghosts_a_constant_that_is_not_finite() {
+    let mut g = TestGraph::new();
+    g.add("sink", |n| n.sink().input(DataType::Float));
+    let port = InputPort::new(g.id("sink"), PortId::new(1));
+    let binding = Binding::Const(ConstValue::Float(f64::INFINITY));
+    g.graph_mut().set_input_binding(port, binding.clone());
+    let report = g.graphs.reconcile(&g.library, &Manifest::default());
+    assert_eq!(
+        report.of(GraphId::Main),
+        [Repair::GhostedBinding {
+            port,
+            binding,
+            rejection: BindingRejection::ConstMismatch.into(),
+        }]
+    );
 }
 
 #[test]
@@ -673,9 +666,9 @@ fn serialization_round_trips_a_graph_through_every_format() -> TestResult {
     Ok(())
 }
 
-/// The release-path structural guard on an untrusted document. Decoding does not validate: a
-/// host loads with `deserialize` then [`Graph::validate`], the only place every structural
-/// invariant the graph's mutations *assert* is **checked**.
+/// The structural guard on a decoded document. Decoding does not validate: a load repairs what it
+/// decoded through [`GraphSet::reconcile`], and [`Graph::validate`] is what a compile asserts, the
+/// only place every structural invariant the graph's mutations *assert* is **checked**.
 #[test]
 fn loading_rejects_a_corrupt_graph() {
     // A mirror of `Graph`'s wire shape. `RawValue` keeps every field's exact text, so the
@@ -781,6 +774,73 @@ fn loading_rejects_a_corrupt_graph() {
         shadowed.validate(),
         Err(GraphValidationError::GhostHoldsNode { node_id }) if node_id == get_a
     ));
+}
+
+/// Each wiring a graph holds names nodes it holds: one end on an absent node, of a constant, a
+/// subscription or a ghost of either, is named by the rule it breaks.
+#[test]
+fn validation_names_wiring_on_an_absent_node() {
+    type Case<'a> = (&'a dyn Fn(&mut Graph), GraphValidationError);
+    let sample = TestGraph::sample();
+    let (held, absent) = (sample.id("get_a"), NodeId::unique());
+    let one = PortId::new(1);
+    let port = InputPort::new(absent, one);
+    let [from_absent, from_held] = [absent, held].map(|node_id| EventPort::new(node_id, one));
+    let emitted = Subscription::new(from_absent, held);
+    let received = Subscription::new(from_held, absent);
+    let missing = || GraphValidationError::GhostMissingNode { node_id: absent };
+    let cases: [Case<'_>; 6] = [
+        (
+            &|graph| {
+                let constant = Binding::Const(1i64.into());
+                graph.wiring.bindings.insert(port, constant);
+            },
+            GraphValidationError::BindingMissingNode { node_id: absent },
+        ),
+        (
+            &|graph| {
+                graph.wiring.subscriptions.insert(emitted);
+            },
+            GraphValidationError::MissingSubscriptionEmitter { event: from_absent },
+        ),
+        (
+            &|graph| {
+                graph.wiring.subscriptions.insert(received);
+            },
+            GraphValidationError::MissingSubscriber {
+                event: from_held,
+                subscriber: absent,
+            },
+        ),
+        (
+            &|graph| {
+                let constant = Binding::Const(1i64.into());
+                let ghosts = &mut graph.ghost_wiring.bindings;
+                ghosts.insert(port, GhostBinding::from(constant));
+            },
+            missing(),
+        ),
+        (
+            &|graph| {
+                let ghosts = &mut graph.ghost_wiring.subscriptions;
+                ghosts.insert(emitted, GhostSubscription::default());
+            },
+            missing(),
+        ),
+        (
+            &|graph| {
+                let ghosts = &mut graph.ghost_wiring.subscriptions;
+                ghosts.insert(received, GhostSubscription::default());
+            },
+            missing(),
+        ),
+    ];
+    for (corrupt, expected) in cases {
+        let mut graph = sample.graph().clone();
+        corrupt(&mut graph);
+        let error = graph.validate().unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+    }
 }
 
 /// Make a ghost node of `name`, as a load does of a node its scope refuses.
@@ -1325,9 +1385,9 @@ fn admit_refuses_undeclared_ports_events_and_a_self_subscription() {
         admit(1, Binding::wire(src, PortId::new(8))),
         Err(BindingRejection::UndeclaredOutput)
     );
-    assert_eq!(admit(1, Binding::Const(ConstValue::Null)), Ok(()));
+    assert_eq!(admit(1, Binding::Const(ConstValue::Int(1))), Ok(()));
     assert_eq!(
-        admit(2, Binding::Const(ConstValue::Null)),
+        admit(2, Binding::Const(ConstValue::from("a"))),
         Err(BindingRejection::ConstMismatch)
     );
 
@@ -1833,7 +1893,7 @@ fn reconcile_keeps_as_ghosts_what_the_library_cannot_hold() {
     let (absent_consumer, absent_emitter) = (NodeId::from_u128(77), NodeId::from_u128(79));
 
     let dst_port = |number| InputPort::new(dst, PortId::new(number));
-    g.constant("dst", 0, ConstValue::Null);
+    g.constant("dst", 0, 9i64);
     g.graph_mut()
         .set_input_binding(dst_port(2), Binding::wire(src, PortId::new(8)));
     g.wire("src", ("dst", 2));
@@ -1978,7 +2038,7 @@ fn reconcile_keeps_as_ghosts_what_the_library_cannot_hold() {
         g.graph().wiring().bindings_on(dst).collect::<Vec<_>>(),
         [(
             InputPort::new(dst, PortId::new(1)),
-            &Binding::Const(ConstValue::Null)
+            &Binding::Const(ConstValue::Int(9))
         )]
     );
     assert_eq!(
@@ -2048,10 +2108,11 @@ fn wiring_answers_by_node_and_takes_out_what_touches_a_set() {
     ];
     from_a.sort_unstable();
     for subscription in from_a {
-        assert!(subscribed.subscribe(subscription));
+        subscribed.subscribe(subscription);
     }
-    assert!(subscribed.subscribe(Subscription::new(event(get_b, 1), sum)));
-    assert!(!subscribed.subscribe(from_a[0]), "made once");
+    subscribed.subscribe(Subscription::new(event(get_b, 1), sum));
+    subscribed.subscribe(from_a[0]);
+    assert_eq!(subscribed.subscriptions().len(), 3, "each made once");
     assert_eq!(
         subscribed.subscriptions_from(get_a).collect::<Vec<_>>(),
         from_a

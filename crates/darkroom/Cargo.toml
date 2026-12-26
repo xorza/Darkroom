@@ -16,7 +16,7 @@ required-features = ["internals"]
 blake3 = { workspace = true, features = ["std"] }
 common = { workspace = true }
 criterion = { workspace = true, optional = true, features = ["cargo_bench_support"] }
-glam = { workspace = true, features = ["serde", "std"] }
+glam = { workspace = true, features = ["i32", "serde", "std", "u32", "usize"] }
 imaginarium = { workspace = true }
 lens = { workspace = true }
 libraw = { workspace = true }
@@ -26,7 +26,6 @@ ron = { workspace = true }
 scenarium = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing = { workspace = true, features = ["std"] }
 # `deflate` adds `zopfli`, which runs above compression level 9 alone.
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
@@ -37,7 +36,7 @@ imaginarium = { workspace = true, features = ["internals"] }
 palantir = { workspace = true, features = ["internals"] }
 scenarium = { workspace = true, features = ["internals"] }
 static_assertions = { workspace = true }
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }

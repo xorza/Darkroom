@@ -19,13 +19,6 @@ pub struct FileLock {
 }
 
 impl FileLock {
-    /// Wait until no one else holds `path`.
-    pub fn lock(path: impl AsRef<Path>) -> io::Result<Self> {
-        let file = open(path.as_ref())?;
-        file.lock()?;
-        Ok(Self { file })
-    }
-
     /// `None` while another holder has `path`.
     pub fn try_lock(path: impl AsRef<Path>) -> io::Result<Option<Self>> {
         Self::lock_within(path, Duration::ZERO)
@@ -61,6 +54,7 @@ fn open(path: &Path) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread::sleep;
     use std::time::{Duration, Instant};
 
     use crate::fs::file_lock::FileLock;
@@ -75,7 +69,7 @@ mod tests {
         assert!(FileLock::try_lock(&path).unwrap().is_none());
         assert!(FileLock::try_lock(dir.join("b.lock")).unwrap().is_some());
         drop(held);
-        let held = FileLock::lock(&path).unwrap();
+        let held = FileLock::try_lock(&path).unwrap().unwrap();
         assert!(FileLock::try_lock(&path).unwrap().is_none());
         drop(held);
         assert!(FileLock::try_lock(&path).unwrap().is_some());
@@ -86,17 +80,23 @@ mod tests {
     fn a_wait_for_a_held_file_ends_at_its_limit() {
         let dir = TempDir::new("common-file-lock-wait");
         let path = dir.join("a.lock");
-        let held = FileLock::lock(&path).unwrap();
+        let held = FileLock::try_lock(&path).unwrap().unwrap();
         let limit = Duration::from_millis(20);
         let start = Instant::now();
         assert!(FileLock::lock_within(&path, limit).unwrap().is_none());
         assert!(start.elapsed() >= limit);
 
-        let far = Duration::from_mins(1);
-        let waiting = thread::spawn("lock-wait", move || {
-            FileLock::lock_within(path, far).unwrap()
+        // The clock starts before the holder's sleep, so the wait spans it whole.
+        let far = Duration::from_secs(10);
+        let start = Instant::now();
+        let holder = thread::spawn("lock-hold", move || {
+            sleep(limit);
+            drop(held);
         });
-        drop(held);
-        assert!(waiting.join().unwrap().is_some());
+        assert!(FileLock::lock_within(&path, far).unwrap().is_some());
+        let waited = start.elapsed();
+        assert!(waited >= limit, "{waited:?}");
+        assert!(waited < far, "{waited:?}");
+        holder.join().unwrap();
     }
 }

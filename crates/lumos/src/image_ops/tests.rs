@@ -278,25 +278,31 @@ fn every_op_apply_rejects_an_invalid_config() {
         shadow_sigmas,
         target_bg,
     };
-    let ghs = |black_point, d, b, [lp, sp, hp]: [f32; 3]| StretchMethod::Ghs {
-        black_point,
-        d,
-        b,
-        sp,
-        lp,
-        hp,
+    let ghs = |black_point, strength, local_intensity, points: [f32; 3]| {
+        let [shadow_protection, symmetry_point, highlight_protection] = points;
+        StretchMethod::Ghs {
+            black_point,
+            strength,
+            local_intensity,
+            symmetry_point,
+            shadow_protection,
+            highlight_protection,
+        }
     };
     let whole = [0.0, 0.5, 1.0];
     for (field, method) in [
         ("shadow_sigmas", auto(0.0, 0.25)),
-        ("target_background", auto(2.8, 0.0)),
-        ("target_background", auto(2.8, 1.0)),
+        ("target_bg", auto(2.8, 0.0)),
+        ("target_bg", auto(2.8, 1.0)),
         ("black_point", ghs(1.0, 1.0, 0.0, whole)),
-        ("ghs d", ghs(0.0, -1.0, 0.0, whole)),
-        ("ghs b", ghs(0.0, 1.0, f32::NAN, whole)),
-        ("ghs sp", ghs(0.0, 1.0, 0.0, [0.0, 1.5, 1.0])),
-        ("ghs lp", ghs(0.0, 1.0, 0.0, [0.6, 0.5, 1.0])),
-        ("ghs hp", ghs(0.0, 1.0, 0.0, [0.0, 0.5, 0.4])),
+        ("ghs strength", ghs(0.0, -1.0, 0.0, whole)),
+        ("ghs strength", ghs(0.0, 10.5, 0.0, whole)),
+        ("local_intensity", ghs(0.0, 1.0, f32::NAN, whole)),
+        ("local_intensity", ghs(0.0, 1.0, -5.5, whole)),
+        ("local_intensity", ghs(0.0, 1.0, 15.5, whole)),
+        ("symmetry_point", ghs(0.0, 1.0, 0.0, [0.0, 1.5, 1.0])),
+        ("shadow_protection", ghs(0.0, 1.0, 0.0, [0.6, 0.5, 1.0])),
+        ("highlight_protection", ghs(0.0, 1.0, 0.0, [0.0, 0.5, 0.4])),
     ] {
         rejects(field, |image| {
             Stretch {

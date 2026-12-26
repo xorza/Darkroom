@@ -27,100 +27,83 @@ fn match_triangles_empty_inputs() {
     assert!(match_points(&three, &empty, &TriangleConfig::default()).is_empty());
 }
 
+/// Each star finds its own among the target's, whatever moved the field and however its stars are
+/// ordered. `IRREGULAR`'s triangles are alike to none but themselves, so a star draws one vote a
+/// triangle it is a vertex of, `C(4, 2)` = 6 of five stars and `C(3, 2)` = 3 of four, and none for
+/// another star: every pair matches at that many votes and none at one more.
 #[test]
-fn match_identical_star_lists() {
-    let poss = SQUARE_AND_CENTRE.to_vec();
-
-    let matches = match_points(&poss, &poss, &TriangleConfig::default());
-
-    assert_eq!(matches.len(), 5);
-    for m in &matches {
-        assert_eq!(m.idxs.reference, m.idxs.target);
-    }
-}
-
-#[test]
-fn match_translated_stars() {
-    let ref_poss = SQUARE_AND_CENTRE.to_vec();
-
-    let offset = DVec2::new(100.0, 50.0);
-    let target_poss: Vec<DVec2> = ref_poss.iter().map(|p| *p + offset).collect();
-
-    let matches = match_points(&ref_poss, &target_poss, &TriangleConfig::default());
-
-    assert_eq!(matches.len(), 5);
-    for m in &matches {
-        assert_eq!(m.idxs.reference, m.idxs.target);
-    }
-}
-
-#[test]
-fn match_scaled_stars() {
-    let ref_poss = SQUARE_AND_CENTRE.to_vec();
-
-    let target_poss: Vec<DVec2> = ref_poss.iter().map(|p| *p * 2.0).collect();
-
-    let matches = match_points(&ref_poss, &target_poss, &TriangleConfig::default());
-
-    assert_eq!(matches.len(), 5);
-    for m in &matches {
-        assert_eq!(m.idxs.reference, m.idxs.target);
-    }
-}
-
-#[test]
-fn match_rotated_stars() {
-    // 90-degree rotation (x,y) → (-y,x) preserves ratios and orientation.
-    let ref_poss = SQUARE_AND_CENTRE.to_vec();
-
-    let target_poss: Vec<DVec2> = ref_poss.iter().map(|p| DVec2::new(-p.y, p.x)).collect();
-
-    let matches = match_points(&ref_poss, &target_poss, &TriangleConfig::default());
-    assert_eq!(matches.len(), 5);
-}
-
-#[test]
-fn match_with_missing_stars() {
-    let ref_poss = SQUARE_AND_CENTRE.to_vec();
-
-    let target_poss = vec![
-        DVec2::new(0.0, 0.0),
-        DVec2::new(10.0, 0.0),
-        DVec2::new(0.0, 10.0),
-        DVec2::new(10.0, 10.0),
-    ];
-
-    let matches = match_points(&ref_poss, &target_poss, &TriangleConfig::default());
-
-    assert_eq!(matches.len(), 4);
-    for m in &matches {
-        assert_eq!(m.idxs.reference, m.idxs.target);
-    }
-}
-
-#[test]
-fn match_with_extra_stars() {
-    let ref_poss = vec![
-        DVec2::new(0.0, 0.0),
-        DVec2::new(10.0, 0.0),
-        DVec2::new(0.0, 10.0),
-        DVec2::new(10.0, 10.0),
-    ];
-
-    let target_poss = vec![
-        DVec2::new(0.0, 0.0),
-        DVec2::new(10.0, 0.0),
-        DVec2::new(0.0, 10.0),
-        DVec2::new(10.0, 10.0),
-        DVec2::new(5.0, 5.0),
-        DVec2::new(15.0, 15.0),
-    ];
-
-    let matches = match_points(&ref_poss, &target_poss, &TriangleConfig::default());
-
-    assert_eq!(matches.len(), 4);
-    for m in &matches {
-        assert_eq!(m.idxs.reference, m.idxs.target);
+fn each_star_finds_its_own() {
+    let moved =
+        |to: fn(DVec2) -> DVec2| -> Vec<DVec2> { IRREGULAR.iter().rev().map(|&p| to(p)).collect() };
+    let reversed = moved(|p| p);
+    let mut with_strays = reversed.clone();
+    with_strays.extend(
+        [
+            (300.0, 300.0),
+            (450.0, 150.0),
+            (225.0, 375.0),
+            (600.0, 600.0),
+        ]
+        .map(|(x, y)| DVec2::new(x, y)),
+    );
+    let five: &[(usize, usize)] = &[(0, 4), (1, 3), (2, 2), (3, 1), (4, 0)];
+    let without_the_first: &[(usize, usize)] = &[(1, 0), (2, 1), (3, 2), (4, 3)];
+    for (reference, target, pairs, votes, why) in [
+        (&IRREGULAR[..], reversed.clone(), five, 6, "reversed"),
+        (
+            &IRREGULAR,
+            moved(|p| p + DVec2::new(100.0, 50.0)),
+            five,
+            6,
+            "shifted",
+        ),
+        (&IRREGULAR, moved(|p| 2.0 * p), five, 6, "scaled"),
+        (
+            &IRREGULAR,
+            moved(|p| DVec2::new(-p.y, p.x)),
+            five,
+            6,
+            "turned",
+        ),
+        (
+            &IRREGULAR,
+            moved(|p| DVec2::new(100.0 - 2.0 * p.y, 50.0 + 2.0 * p.x)),
+            five,
+            6,
+            "all three",
+        ),
+        (
+            &IRREGULAR,
+            IRREGULAR[1..].to_vec(),
+            without_the_first,
+            3,
+            "a star the target misses",
+        ),
+        (
+            &IRREGULAR[..4],
+            reversed,
+            &five[..4],
+            3,
+            "a star the reference misses",
+        ),
+        (&IRREGULAR, with_strays, five, 6, "strays in the target"),
+    ] {
+        let at = |min_votes| {
+            let config = TriangleConfig {
+                min_votes,
+                ..Default::default()
+            };
+            match_points(reference, &target, &config)
+        };
+        let expected: Vec<PointMatch> = pairs
+            .iter()
+            .map(|&(reference, target)| PointMatch {
+                idxs: MatchIdxs { reference, target },
+                confidence: 1.0,
+            })
+            .collect();
+        assert_eq!(at(votes), expected, "{why}");
+        assert_eq!(at(votes + 1), [], "{why}");
     }
 }
 
@@ -131,80 +114,6 @@ fn a_mirror_image_matches_nothing() {
     let mirrored = IRREGULAR.map(|p| DVec2::new(-p.x, p.y));
     let matches = match_points(&IRREGULAR, &mirrored, &TriangleConfig::default());
     assert!(matches.is_empty());
-}
-
-#[test]
-fn match_with_outliers() {
-    // 6 real stars + 4 far-away outliers. Matches among real stars should be correct.
-    let ref_poss = vec![
-        DVec2::new(0.0, 0.0),
-        DVec2::new(10.0, 0.0),
-        DVec2::new(20.0, 0.0),
-        DVec2::new(0.0, 10.0),
-        DVec2::new(10.0, 10.0),
-        DVec2::new(20.0, 10.0),
-    ];
-
-    let mut target_poss = ref_poss.clone();
-    target_poss.push(DVec2::new(100.0, 100.0));
-    target_poss.push(DVec2::new(150.0, 50.0));
-    target_poss.push(DVec2::new(75.0, 125.0));
-    target_poss.push(DVec2::new(200.0, 200.0));
-
-    let config = TriangleConfig {
-        min_votes: 2,
-        ..Default::default()
-    };
-
-    let matches = match_points(&ref_poss, &target_poss, &config);
-
-    assert!(
-        matches.len() >= 4,
-        "With outliers, found only {} matches",
-        matches.len()
-    );
-
-    for m in &matches {
-        if m.idxs.reference < 6 && m.idxs.target < 6 {
-            assert_eq!(m.idxs.reference, m.idxs.target);
-        }
-    }
-}
-
-#[test]
-fn match_permuted_idxs() {
-    // The same 5 points, target in reversed order: ref[i] corresponds to target[4-i].
-    let points = vec![
-        DVec2::new(0.0, 0.0),
-        DVec2::new(30.0, 0.0),
-        DVec2::new(15.0, 40.0),
-        DVec2::new(50.0, 20.0),
-        DVec2::new(10.0, 25.0),
-    ];
-
-    let target_points: Vec<DVec2> = points.iter().rev().copied().collect();
-
-    let config = TriangleConfig {
-        min_votes: 1,
-        ..Default::default()
-    };
-
-    let matches = match_points(&points, &target_points, &config);
-
-    assert!(
-        matches.len() >= 4,
-        "Should match most points, got {}",
-        matches.len()
-    );
-
-    for m in &matches {
-        let expected_target = 4 - m.idxs.reference;
-        assert_eq!(
-            m.idxs.target, expected_target,
-            "ref {} should match target {} (same geometric point), got target {}",
-            m.idxs.reference, expected_target, m.idxs.target
-        );
-    }
 }
 
 /// The ratio tolerance decides whether two triangles agree. The 3-4-5 triangle has ratios
@@ -307,18 +216,15 @@ fn match_with_subpixel_noise() {
     let config = TriangleConfig::default();
     let matches = match_points(&ref_poss, &target_poss, &config);
 
-    // At 80-pixel spacing, 0.3-pixel noise moves the ratios by less than the 0.01 tolerance.
-    assert!(
-        matches.len() >= 20,
-        "Noisy matching found only {} matches",
-        matches.len()
-    );
-
-    for m in &matches {
-        assert_eq!(
-            m.idxs.reference, m.idxs.target,
-            "Incorrect noisy match: ref {} != target {}",
-            m.idxs.reference, m.idxs.target
-        );
-    }
+    // The noise moves the ratios of the wider triangles by less than the 0.005 tolerance, and each
+    // star is a vertex of enough of them.
+    let own: Vec<MatchIdxs> = (0..25)
+        .map(|idx| MatchIdxs {
+            reference: idx,
+            target: idx,
+        })
+        .collect();
+    let mut found: Vec<MatchIdxs> = matches.iter().map(|m| m.idxs).collect();
+    found.sort_unstable_by_key(|idxs| idxs.reference);
+    assert_eq!(found, own);
 }

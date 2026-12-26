@@ -1,9 +1,9 @@
+use std::array;
 use std::path::Path;
-use std::{array, slice};
 
 use arrayvec::ArrayVec;
 use common::{Buffer2, par};
-use imaginarium::{InterleavedImage, PlanarDesc, PlanarImage};
+use imaginarium::{InterleavedImage, PlanarDesc, PlanarImage, PlaneMut};
 use rayon::prelude::*;
 
 use crate::bit_buffer2::BitBuffer2;
@@ -136,8 +136,12 @@ impl Frame<PlanarImage> {
     }
 
     /// The plane of channel `c`, for an `edit`.
-    pub(crate) fn channel_mut(&mut self, c: usize, edit: Edit) -> &mut Buffer2<f32> {
+    pub(crate) fn channel_mut(&mut self, c: usize, edit: Edit) -> PlaneMut<'_> {
         self.samples_mut(edit).channel_mut(c)
+    }
+
+    pub(crate) const fn samples(&self) -> &PlanarImage {
+        &self.samples
     }
 
     /// The samples, for an `edit`, with the facts dropped that will not hold after it. Every mutable
@@ -152,15 +156,15 @@ impl Frame<PlanarImage> {
     }
 
     /// The channel planes in channel order: one for mono, three for RGB.
-    pub(crate) fn planes_mut(&mut self, edit: Edit) -> impl Iterator<Item = &mut Buffer2<f32>> {
-        self.samples_mut(edit).planes_mut().iter_mut()
+    pub(crate) fn planes_mut(&mut self, edit: Edit) -> impl Iterator<Item = PlaneMut<'_>> {
+        self.samples_mut(edit).planes_mut()
     }
 
     /// The channel planes to edit beside the flags of their pixels, as a split borrow.
     pub(crate) fn planes_mut_with_flags(&mut self, edit: Edit) -> PlanesWithFlags<'_> {
         self.metadata.derived.after_edit(edit);
         PlanesWithFlags {
-            planes: self.samples.planes_mut().iter_mut(),
+            planes: self.samples.planes_mut().collect(),
             flags: self.flags.as_ref(),
         }
     }
@@ -206,6 +210,11 @@ impl Frame<PlanarImage> {
             .for_each(|(idx, ((r, g), b))| block(idx * SAMPLES_PER_BLOCK, [r, g, b]));
     }
 
+    /// The samples alone, interleaved: the metadata, flags and flat gain stay behind.
+    pub(crate) fn to_interleaved_samples(&self) -> InterleavedImage {
+        InterleavedImage::from(&self.samples)
+    }
+
     /// The per-pixel combined intensity: the channel itself for mono, `(r+g+b)/3` for RGB.
     pub(crate) fn intensity(&self) -> Intensity<'_> {
         let size = self.desc().size();
@@ -224,30 +233,18 @@ impl Frame<PlanarImage> {
             .map(|flags| flags.mask_of(QualityFlags::NO_DATA))
     }
 
-    /// The values of `channel`'s pixels an image statistic is taken from; see
-    /// [`Intensity::statistic_values`].
-    pub(crate) fn statistic_values(&self, channel: usize) -> Vec<f32> {
-        Intensity::mono(self.desc().size(), self.channel(channel).pixels())
-            .with_flags(self.flags())
-            .statistic_values()
-    }
-
-    /// Enhance in the intensity domain: transform the combined intensity with `map`, then move
-    /// every pixel to its new intensity with its hue kept ([`Rgb::with_intensity`]); mono takes
-    /// the new intensity clamped to `[0, 1]`.
-    pub(crate) fn remap_intensity(&mut self, map: impl FnOnce(Intensity<'_>) -> Buffer2<f32>) {
-        let mapped = map(self.intensity());
+    /// Move every pixel to its intensity in `mapped` with its hue kept ([`Rgb::with_intensity`]);
+    /// mono takes the intensity clamped to `[0, 1]`.
+    pub(crate) fn set_intensity(&mut self, mapped: &Buffer2<f32>) {
+        debug_assert_eq!(mapped.size(), self.size());
         if !self.is_rgb() {
-            par::chunks_mut(
-                self.channel_mut(0, Edit::Rescales).pixels_mut(),
-                SAMPLES_PER_BLOCK,
-            )
-            .zip(par::chunks(mapped.pixels(), SAMPLES_PER_BLOCK))
-            .for_each(|(out, mapped)| {
-                for (out, &m) in out.iter_mut().zip(mapped) {
-                    *out = m.clamp(0.0, 1.0);
-                }
-            });
+            par::chunks_mut(&mut self.channel_mut(0, Edit::Rescales), SAMPLES_PER_BLOCK)
+                .zip(par::chunks(mapped.pixels(), SAMPLES_PER_BLOCK))
+                .for_each(|(out, mapped)| {
+                    for (out, &m) in out.iter_mut().zip(mapped) {
+                        *out = m.clamp(0.0, 1.0);
+                    }
+                });
             return;
         }
         self.rgb_blocks_mut(Edit::Rescales, |start, [r, g, b]| {
@@ -270,25 +267,13 @@ impl Frame<PlanarImage> {
 /// [`LinearImage::planes_mut_with_flags`]: the planes, and the flags beside them.
 #[derive(Debug)]
 pub(crate) struct PlanesWithFlags<'a> {
-    pub(crate) planes: slice::IterMut<'a, Buffer2<f32>>,
+    pub(crate) planes: ArrayVec<PlaneMut<'a>, 3>,
     pub(crate) flags: Option<&'a PixelFlags>,
-}
-
-impl From<&LinearImage> for InterleavedImage {
-    fn from(linear: &LinearImage) -> Self {
-        Self::from(&linear.samples)
-    }
 }
 
 impl From<PlanarImage> for LinearImage {
     fn from(pixels: PlanarImage) -> Self {
         Self::new(pixels, None, ImageMetadata::default())
-    }
-}
-
-impl From<LinearImage> for InterleavedImage {
-    fn from(linear: LinearImage) -> Self {
-        Self::from(&linear)
     }
 }
 
@@ -427,15 +412,16 @@ mod tests {
     /// Doubling the intensity doubles every channel, `2I / I` being 2 exactly; a mono plane takes
     /// the mapped intensity itself, clamped to `[0, 1]`.
     #[test]
-    fn remap_intensity_moves_pixels_with_their_hue() {
+    fn set_intensity_moves_pixels_with_their_hue() {
         let mut image = rgb_image(USize2::new(1, 1), [vec![0.2], vec![0.1], vec![0.1]]);
-        image.remap_intensity(|intensity| Buffer2::new((1, 1), vec![2.0 * intensity.at(0)]));
+        let doubled = Buffer2::new((1, 1), vec![2.0 * image.intensity().at(0)]);
+        image.set_intensity(&doubled);
         assert_eq!(image.channel(0).pixels(), &[0.4]);
         assert_eq!(image.channel(1).pixels(), &[0.2]);
         assert_eq!(image.channel(2).pixels(), &[0.2]);
 
         let mut mono = mono_image(USize2::new(3, 1), vec![0.2, 0.5, 0.7]);
-        mono.remap_intensity(|_| Buffer2::new((3, 1), vec![-0.5, 0.25, 1.5]));
+        mono.set_intensity(&Buffer2::new((3, 1), vec![-0.5, 0.25, 1.5]));
         assert_eq!(mono.channel(0).pixels(), &[0.0, 0.25, 1.0]);
     }
 }

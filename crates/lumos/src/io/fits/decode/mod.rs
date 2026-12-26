@@ -3,8 +3,7 @@
 //! FITS stores physical values, so an integer HDU is divided by the span its own header declares
 //! (see [`plan::FitsDecodePlan::sample_scale`]). That puts a FITS frame in the same numeric domain
 //! as a RAW one, which every stage after `load` assumes. A floating-point HDU declares no span, so
-//! its `DATAMAX` decides: a maximum well above unity means ADU and is divided by the 16-bit full
-//! scale, and anything else is taken as already normalized.
+//! [`FloatScale`](crate::FloatScale) decides, one rule with a floating-point TIFF.
 //!
 //! Everything in the file's sample units follows the samples through that division: the
 //! `SATURATE` level and the ADC step read off the stored integers. A constant the file's writer
@@ -61,6 +60,9 @@ impl DecodedFitsImage {
 
     /// The sensor frame of `cfa`'s pattern, refused where that is a guess the pixels contradict.
     pub(crate) fn into_cfa(self, cfa: SensorCfa) -> Result<CfaImage, FitsLoadError> {
+        if cfa.origin == CfaOrigin::Inferred {
+            self.refuse_mosaic()?;
+        }
         let SensorCfa { cfa_type, origin } = cfa;
         check_gain_channels(self.flat_gain.as_deref(), cfa_type.color_count())?;
         let Self {
@@ -76,30 +78,30 @@ impl DecodedFitsImage {
         image.set_flags(flags);
         image.set_flat_gain(flat_gain);
         if origin == CfaOrigin::Inferred {
-            refuse_mosaic(&image)?;
             image.metadata.derived.mark_pattern_inferred();
         }
         Ok(image)
     }
-}
 
-/// Refuse `image`, taken as mono as its file names no pattern, where its pixels show a mosaic.
-fn refuse_mosaic(image: &CfaImage) -> Result<(), FitsLoadError> {
-    let Some(levels) =
-        PhaseLevels::measure(image.data(), image.flags()).filter(PhaseLevels::shows_mosaic)
-    else {
-        return Ok(());
-    };
-    let unit = image
-        .metadata
-        .derived
-        .domain()
-        .map_or(1.0, |domain| domain.scale);
-    Err(FitsRefusal::LooksMosaic {
-        medians: levels.medians.map(|median| f64::from(median) * unit),
-        sigma: f64::from(levels.sigma) * unit,
+    /// Refuse this one plane, taken as mono as its file names no pattern, where its pixels show a
+    /// mosaic.
+    pub(super) fn refuse_mosaic(&self) -> Result<(), FitsLoadError> {
+        let Some(levels) = PhaseLevels::measure(self.pixels.channel(0), self.flags.as_ref())
+            .filter(PhaseLevels::shows_mosaic)
+        else {
+            return Ok(());
+        };
+        let unit = self
+            .metadata
+            .derived
+            .domain()
+            .map_or(1.0, |domain| domain.scale);
+        Err(FitsRefusal::LooksMosaic {
+            medians: levels.medians.map(|median| f64::from(median) * unit),
+            sigma: f64::from(levels.sigma) * unit,
+        }
+        .into())
     }
-    .into())
 }
 
 /// Refuse a stored flat gain whose grids are not one per color of the mosaic, or per channel of

@@ -16,7 +16,7 @@ use crate::exec::report::run_reporter::RunReporter;
 use crate::identity::program_id::ProgramId;
 use crate::runtime::node_step::StepSink;
 use crate::worker::active_event_loop::ActiveEventLoop;
-use crate::worker::activity::WorkerActivity;
+use crate::worker::activity::{RunKind, WorkerActivity};
 use crate::worker::batch_intent::{BatchIntent, LoopCommand};
 use crate::worker::error::WorkerError;
 use crate::worker::mailbox::{Mailbox, Taken};
@@ -24,8 +24,10 @@ use crate::worker::protocol::WorkerReport;
 use crate::worker::run_epoch::RunEpoch;
 use crate::worker::run_summary::RunSummaryPublisher;
 
-/// The event loop, as the host asked for it: on from a start until a stop, whatever a cancel does to
-/// the run that initializes its sources.
+/// The event loop, as the host asked for it: on from a start until a stop, whatever a cancel does
+/// to the run that initializes its sources, and whether or not anything can fire, so the next edit
+/// that lets something fire is enough. Refused: turning off where nothing is armed, by which an
+/// edit put right leaves the loop off without a word.
 #[derive(Debug, Default)]
 enum EventLoop {
     #[default]
@@ -151,7 +153,7 @@ impl WorkerTask {
             task::yield_now().await;
         }
         if self.end_event_loop().await {
-            self.report_idle();
+            self.report_activity(None);
         }
     }
 
@@ -186,9 +188,12 @@ impl WorkerTask {
         let ended_loop = if transition == EventLoopTransition::Preserve {
             false
         } else {
-            self.intent.void_events();
             self.end_event_loop().await
         };
+        if transition == EventLoopTransition::Stop || self.intent.cleared {
+            self.intent.void_events();
+            self.mailbox.void_events();
+        }
 
         // The graph op leads: every stage below is about the program it establishes. After the
         // store, the store's sweep wrote the outgoing document's values into the incoming root; see
@@ -198,6 +203,10 @@ impl WorkerTask {
             self.reports.publish(WorkerReport::Cleared);
         }
         if let Some(compiled) = self.intent.install.take() {
+            let prev = self.engine.compiled();
+            let keep = |event| compiled.keeps_event(prev, event);
+            self.intent.retain_events(keep);
+            self.mailbox.retain_events(keep);
             self.engine.install(Arc::clone(&compiled));
             // After the install: reconciling onto the new program releases the slots of the nodes
             // it dropped.
@@ -228,18 +237,22 @@ impl WorkerTask {
             self.intent.seeds.event_sources = true;
             self.event_loop = EventLoop::Owed;
         }
+        let kind = self.intent.run_kind();
         let refresh = self.intent.refresh.drain(..);
         unique::extend(&mut self.intent.seeds.program_ids, refresh);
         let runs = !self.intent.seeds.is_empty() && !self.engine.is_empty();
         if runs {
-            self.execute(transition).await;
+            self.execute(transition, kind).await;
         } else if transition == EventLoopTransition::Rebuild {
             // An empty program has no source to run.
-            self.event_loop = EventLoop::Off;
-        }
-        // `execute` reports the activity itself, so only a stop with no follow-up run is idle.
-        if ended_loop && !runs {
-            self.report_idle();
+            self.event_loop = EventLoop::Running(ActiveEventLoop::start(
+                Vec::new(),
+                &self.mailbox,
+                &self.epoch,
+            ));
+            self.report_activity(None);
+        } else if ended_loop {
+            self.report_activity(None);
         }
 
         if let Some(fence) = self.intent.fence.take() {
@@ -317,12 +330,11 @@ impl WorkerTask {
     /// Run the batch's seeds, which stay in the batch so their buffers come back to the mailbox; a
     /// `Rebuild` starts the loop over the events the run armed, unless the run was cancelled or
     /// refused, which leaves the loop owed.
-    async fn execute(&mut self, transition: EventLoopTransition) {
+    async fn execute(&mut self, transition: EventLoopTransition, kind: RunKind) {
         if self.mailbox.shutting_down() {
             return;
         }
-        let activity = self.executing_activity();
-        self.reports.publish(WorkerReport::Activity(activity));
+        self.report_activity(Some(kind));
         let mut reporter = WorkerRunReporter {
             reports: &self.reports,
         };
@@ -342,59 +354,44 @@ impl WorkerTask {
             Ok(()) => {
                 let armed = mem::take(&mut self.outcome.armed_events);
                 if transition == EventLoopTransition::Rebuild && !self.outcome.cancelled {
-                    self.event_loop = if armed.is_empty() {
-                        EventLoop::Off
-                    } else {
-                        let active = ActiveEventLoop::start(armed, &self.mailbox, &self.epoch);
-                        EventLoop::Running(active)
-                    };
+                    let active = ActiveEventLoop::start(armed, &self.mailbox, &self.epoch);
+                    self.event_loop = EventLoop::Running(active);
                 }
-                let activity = self.resting_activity();
+                let activity = self.activity(None);
                 self.reports.publish(WorkerReport::Completed(
                     self.summary.publish(activity, &mut self.outcome),
                 ));
             }
             Err(error) => {
-                let activity = self.resting_activity();
-                self.reports.publish(WorkerReport::Activity(activity));
+                self.report_activity(None);
                 self.reports
                     .publish(WorkerReport::Error(WorkerError::Exec { error }));
             }
         }
     }
 
-    /// Turn the loop off and answer whether it was on. A running one is stopped, then what its tasks
-    /// fired after this batch was taken is forgotten: none fires again once they are joined.
+    /// Turn the loop off and answer whether it was on. A running one's tasks are joined, so none
+    /// fires after this.
     async fn end_event_loop(&mut self) -> bool {
         match mem::take(&mut self.event_loop) {
             EventLoop::Off => false,
             EventLoop::Owed => true,
             EventLoop::Running(mut active) => {
                 active.stop().await;
-                self.mailbox.void_events();
                 true
             }
         }
     }
 
-    fn report_idle(&self) {
+    fn report_activity(&self, run: Option<RunKind>) {
         self.reports
-            .publish(WorkerReport::Activity(WorkerActivity::Idle));
+            .publish(WorkerReport::Activity(self.activity(run)));
     }
 
-    const fn executing_activity(&self) -> WorkerActivity {
-        if self.event_loop.is_on() {
-            WorkerActivity::ExecutingEventLoop
-        } else {
-            WorkerActivity::Executing
-        }
-    }
-
-    const fn resting_activity(&self) -> WorkerActivity {
-        if self.event_loop.is_on() {
-            WorkerActivity::EventLoop
-        } else {
-            WorkerActivity::Idle
+    const fn activity(&self, run: Option<RunKind>) -> WorkerActivity {
+        WorkerActivity {
+            run,
+            event_loop: self.event_loop.is_on(),
         }
     }
 }

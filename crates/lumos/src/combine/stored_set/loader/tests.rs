@@ -16,7 +16,7 @@ use crate::frame::frame_info::{DecoderBytes, FrameInfo};
 use crate::frame_store::decode_cache::cached_source::CachedSource;
 use crate::frame_store::decode_cache::frame_spill::FrameSpill;
 use crate::frame_store::run_scratch::RunScratch;
-use crate::frame_store::storage_tier::CombineBudget;
+use crate::frame_store::storage_tier::{CombineBudget, StorageTier};
 use crate::image::cfa::bayer_pattern::BayerPattern;
 use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flat_gain::shared_gains::SharedGains;
@@ -69,7 +69,7 @@ impl SetFrame<'_> {
             files: &files,
             kept: files.storage().kept(),
             step: None::<&Infallible>,
-            tier: &tier,
+            set: tier.set(paths.len(), 0, End::First),
             intake: &intake,
         }
         .frame(idx)
@@ -115,8 +115,9 @@ fn set_mtime(path: &Path, nanos_past_epoch: u64) {
 fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     let temp_dir = TempDir::new("lumos_cache_frame_reuse");
     let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
-    // [0, 1, …, 11]: median 5.5, absolute deviations 0.5, 0.5, 1.5, 1.5, …, 5.5, 5.5 → MAD 3.0.
-    let pixels: Vec<f32> = (0..12).map(|i| i as f32).collect();
+    let ramp = |from: u8| -> Vec<f32> { (from..from + 12).map(|i| f32::from(i) / 16.0).collect() };
+    // Sixteenths 0 to 11, their median 5.5/16.
+    let pixels = ramp(0);
     let source = temp_dir.join("source.tiff");
     LinearImage::from_interleaved(desc, pixels.clone())
         .write_raster(&source)
@@ -130,7 +131,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
 
     let first = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
     assert_eq!(first.image.channels[0].chunk(0..12), pixels);
-    assert_eq!(first.admitted.stats.medians[0], 5.5);
+    assert_eq!(first.admitted.stats.medians[0], 5.5 / 16.0);
     drop(first);
 
     // A sample and the statistics changed on disk and sealed again come back as they are: the
@@ -154,7 +155,10 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     };
     edit(102.0);
     let reused = frame.load::<LinearDecoder>(temp_dir.path()).unwrap();
-    assert_eq!(reused.image.channels[0].chunk(0..3), &[0.0, 1.0, 102.0]);
+    assert_eq!(
+        reused.image.channels[0].chunk(0..3),
+        &[0.0, 1.0 / 16.0, 102.0]
+    );
     assert_eq!(reused.admitted.stats.medians[0], 99.0);
     drop(reused);
 
@@ -165,7 +169,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
         pixels,
         "a zeroed plane"
     );
-    assert_eq!(decoded.admitted.stats.medians[0], 5.5);
+    assert_eq!(decoded.admitted.stats.medians[0], 5.5 / 16.0);
     drop(decoded);
 
     let settle = || thread::sleep(Duration::from_millis(20));
@@ -189,7 +193,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     fs::set_permissions(&source, permissions).unwrap();
 
     settle();
-    let restored: Vec<f32> = (100..112).map(|i| i as f32).collect();
+    let restored = ramp(16);
     LinearImage::from_interleaved(desc, restored.clone())
         .write_raster(&source)
         .unwrap();
@@ -202,7 +206,7 @@ fn cache_frame_reuses_a_committed_frame_until_its_source_changes() {
     );
     drop(decoded);
 
-    let rewritten: Vec<f32> = (200..212).map(|i| i as f32).collect();
+    let rewritten = ramp(32);
     let original_len = fs::metadata(&source).unwrap().len();
     LinearImage::from_interleaved(desc, rewritten.clone())
         .write_raster(&source)
@@ -223,7 +227,7 @@ fn cache_frame_validates_a_reused_frame() {
     let temp_dir = TempDir::new("lumos_cache_frame_validates");
     let desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
     let source = temp_dir.join("source.tiff");
-    LinearImage::from_interleaved(desc, (0..12).map(|i| i as f32).collect())
+    LinearImage::from_interleaved(desc, (0..12).map(|i| i as f32 / 16.0).collect())
         .write_raster(&source)
         .unwrap();
     let frame = SetFrame {
@@ -288,7 +292,7 @@ impl FrameStep<LinearImage> for AddOne {
 
     fn apply(&self, _idx: usize, image: &mut LinearImage) -> Result<(), Infallible> {
         for plane in image.planes_mut(Edit::KeepsScale) {
-            for sample in plane.pixels_mut() {
+            for sample in plane.into_pixels() {
                 *sample += 1.0;
             }
         }
@@ -416,10 +420,10 @@ fn a_kept_cache_is_reused_by_the_next_run() {
 
 /// A frame of 4 × 3 in a set of 8 × 6 is refused by its index, with both shapes.
 #[test]
-fn cache_frame_dimension_mismatch() {
+fn cache_frame_size_mismatch() {
     let temp_dir = TempDir::new("lumos_load_cache_mismatch_test");
     let actual_desc = PlanarDesc::new((4, 3), ChannelLayout::Mono);
-    let pixels: Vec<f32> = (0..12).map(|i| i as f32).collect();
+    let pixels: Vec<f32> = (0..12).map(|i| i as f32 / 16.0).collect();
     let image = LinearImage::from_interleaved(actual_desc, pixels);
 
     let source_path = temp_dir.join("source.tiff");
@@ -481,23 +485,26 @@ fn stages_charge_the_decode_the_normalization_and_the_combine() {
     assert_eq!(
         stages(combine, peek, 3, 1),
         [
-            Stage {
+            MemoryStage {
                 kept_bytes: kept,
                 held_bytes: 38_112,
                 in_flight_bytes: 787_632,
                 units: Units::Frames,
+                set: FrameSet::Stored,
             },
-            Stage {
+            MemoryStage {
                 kept_bytes: kept,
                 held_bytes: 8112,
                 in_flight_bytes: 0,
                 units: Units::Whole,
+                set: FrameSet::Read,
             },
-            Stage {
+            MemoryStage {
                 kept_bytes: kept,
                 held_bytes: 58_112 + 1301,
                 in_flight_bytes: 3000,
                 units: Units::Rows(100),
+                set: FrameSet::Read,
             },
         ]
     );
@@ -512,9 +519,9 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
     use crate::ingest::ingest_config::IngestConfig;
 
     let dir = TempDir::new("lumos-frame-set");
-    let image =
-        FitsImage::new(vec![4, 1], vec![0.0f32, 0.25, 0.5, 1.0], Scaling::IDENTITY).unwrap();
     let linear = |name: &str, keywords: &[(&str, &str)], datamax: f64| {
+        let samples = [0.0, 0.25, 0.5, 1.0].map(|sample| (sample * datamax) as f32);
+        let image = FitsImage::new(vec![4, 1], samples.to_vec(), Scaling::IDENTITY).unwrap();
         let mut header = Header::new();
         header.set("DATAMAX", datamax).unwrap();
         for (keyword, value) in keywords {
@@ -535,7 +542,7 @@ fn a_mismatched_frame_set_stops_before_the_third_frame_decodes() {
         .unwrap();
         path
     };
-    let reference = linear("reference", &[], 1.0);
+    let reference = linear("reference", &[("ROWORDER", "TOP-DOWN")], 1.0);
     let other_span = linear("other_span", &[], 65_535.0);
     let mirrored = linear("mirrored", &[("ROWORDER", "BOTTOM-UP")], 1.0);
     let rggb = mosaic("rggb", BayerPattern::Rggb);

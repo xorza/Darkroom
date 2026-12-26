@@ -28,7 +28,7 @@ use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::resample::warp_config::WarpConfig;
 use crate::star_detection::star_detection_config::StarDetectionConfig;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AlignStackConfig {
     pub detection: StarDetectionConfig,
     pub registration: RegistrationConfig,
@@ -71,7 +71,7 @@ impl AlignStackConfig {
     /// accuracy gate) or that the filter leaves out are listed in [`AlignStackResult::dropped`]; a
     /// single input frame is its own "stack".
     ///
-    /// Every light must share the first one's dimensions and hold only finite samples; each is
+    /// Every light must share the first one's size and hold only finite samples; each is
     /// checked before its stars are detected, so a bad input is reported as one instead of
     /// surfacing from the combine after a warp has spread it.
     ///
@@ -107,6 +107,7 @@ impl AlignStackConfig {
         let run = self.begin(light_paths.len(), ingest, monitor)?;
         let files = LightFiles::linear(&light_paths, &run.ingest)?;
         run.stack(LightSource::Files(Box::new(files)))
+            .map_err(|error| error.with_paths(&light_paths))
     }
 
     /// Calibrate, align, and stack camera-RAW or mosaic-FITS light frames end to end.
@@ -156,6 +157,7 @@ impl AlignStackConfig {
         };
         let files = LightFiles::calibrated(&light_paths, mosaic, &run.ingest)?;
         run.stack(LightSource::Files(Box::new(files)))
+            .map_err(|error| error.with_paths(&light_paths))
     }
 
     /// A registered stack of `count` lights under this configuration, taking its memory reading and

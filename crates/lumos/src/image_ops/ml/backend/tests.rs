@@ -3,6 +3,8 @@ use std::array;
 use common::Buffer2;
 use imaginarium::PlanarImage;
 
+use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::flags::quality_flags::QualityFlags;
 use crate::image_ops::ml::backend::*;
 use crate::internals::assertions::{assert_close, bits};
 use common::USize2;
@@ -142,6 +144,79 @@ fn an_identity_model_reproduces_the_input() {
                 );
             }
         }
+    }
+}
+
+/// A fill keeps its value through a run, in place and apart, mono and color: a model that answers
+/// 0.7 everywhere leaves the one flagged pixel at 0.3 and takes the rest to 0.7, to the blend's 8ε.
+#[test]
+fn a_fill_keeps_its_value_through_the_model() {
+    let size = USize2::new(WINDOW, WINDOW);
+    let fill = 7 * WINDOW + 5;
+    let plane = || {
+        let mut plane = Buffer2::new_filled(size, 0.1f32);
+        plane.pixels_mut()[fill] = 0.3;
+        plane
+    };
+    let rgb = PlanarImage::new_rgb(array::from_fn::<_, 3, _>(|_| plane()));
+    for samples in [rgb, PlanarImage::new_mono(plane())] {
+        let mut image = LinearImage::from(samples);
+        image.set_flags(PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &[fill]));
+        let mut apart = image.clone();
+        let mut in_place = image.clone();
+        for planes in [
+            Planes::InPlace(&mut in_place),
+            Planes::Apart {
+                input: &image,
+                output: &mut apart,
+            },
+        ] {
+            run_tiles(planes, STRIDE, &CancelToken::never(), |_, output| {
+                output.fill(0.7);
+                Ok(())
+            })
+            .unwrap();
+        }
+        for output in [in_place, apart] {
+            for channel in 0..output.channel_count() {
+                for (idx, &value) in output.channel(channel).pixels().iter().enumerate() {
+                    if idx == fill {
+                        assert_eq!(value, 0.3, "channel {channel}");
+                    } else {
+                        assert!(
+                            (value - 0.7).abs() <= 8.0 * f32::EPSILON * 0.7,
+                            "channel {channel}, pixel {idx}: {value}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A frame a pixel short of a tile on either side is refused before the model runs; one of a tile's
+/// own size runs it once.
+#[test]
+fn a_frame_under_a_tile_is_refused() {
+    for (size, tiles) in [
+        (USize2::new(WINDOW - 1, WINDOW), 0),
+        (USize2::new(WINDOW, WINDOW - 1), 0),
+        (USize2::new(WINDOW, WINDOW), 1),
+    ] {
+        let mut image = LinearImage::from(PlanarImage::new_mono(Buffer2::new_filled(size, 0.5f32)));
+        let mut runs = 0;
+        let result = run_tiles(
+            Planes::InPlace(&mut image),
+            STRIDE,
+            &CancelToken::never(),
+            |_, _| {
+                runs += 1;
+                Ok(())
+            },
+        );
+        let refused = matches!(result, Err(MlError::TooSmall(refused)) if refused == size);
+        assert_eq!(refused, tiles == 0, "{size}");
+        assert_eq!(runs, tiles, "{size}");
     }
 }
 

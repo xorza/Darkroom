@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::color::sample::Sample;
+
 #[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
 #[repr(u8)]
 pub enum ChannelCount {
@@ -44,6 +46,15 @@ impl SampleType {
 
     pub const fn is_float(self) -> bool {
         matches!(self, Self::F32)
+    }
+
+    /// [`Sample::FULL_SCALE_F32`] of the type.
+    pub(crate) const fn full_scale(self) -> f32 {
+        match self {
+            Self::U8 => u8::FULL_SCALE_F32,
+            Self::U16 => u16::FULL_SCALE_F32,
+            Self::F32 => f32::FULL_SCALE_F32,
+        }
     }
 }
 

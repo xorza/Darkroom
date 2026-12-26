@@ -63,9 +63,10 @@ impl Worker {
         self.mailbox.post(msgs)
     }
 
-    /// Cancel the run in flight, stop the event loop, and wait for the task to end; past
-    /// `patience`, abort it. Nothing stops a lambda that never returns, so the host names how long
-    /// it waits, as tokio's `Runtime::shutdown_timeout` does
+    /// Cancel the run in flight, stop the event loop, start no other run, do the evictions and
+    /// flushes posted before, and wait for the task to end; past `patience`, abort it. Nothing
+    /// stops a lambda that never returns, so the host names how long it waits, as tokio's
+    /// `Runtime::shutdown_timeout` does
     /// ([`Runtime`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html)). Dropped
     /// halfway, it leaves the task for the worker's drop to abort.
     pub async fn exit(&mut self, patience: Duration) -> Result<(), ExitError> {

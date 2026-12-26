@@ -5,10 +5,11 @@ use std::io::{BufRead, Seek};
 use std::path::Path;
 
 use arrayvec::ArrayVec;
-use common::{USize2, fs};
+use common::{USize2, fs, par};
 use imaginarium::{
     ChannelCount, InterleavedImage, JpegQuality, PlanarDesc, PlanarImage, RasterFormat,
 };
+use rayon::iter::ParallelIterator;
 
 use crate::error::Cancelled;
 use crate::frame::frame_info::DecoderBytes;
@@ -21,10 +22,14 @@ use crate::image::metadata::image_provenance::{
     SourceProvenance,
 };
 use crate::image::metadata::observation_header::ObservationHeader;
-use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain};
 use crate::io::error::{RasterLoadError, ScientificRefusal, WriteError};
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::CountedPlane;
+use crate::io::sample_scale::FloatHeader;
+
+/// Samples per parallel work item in the passes below.
+const CHUNK_SAMPLES: usize = 64 * 1024;
 
 /// Decode the `format` image `source` holds, whatever its size.
 pub(crate) fn read(
@@ -55,13 +60,13 @@ const fn provenance(
         color,
         clipped: false,
         demosaic: DemosaicProvenance::None,
-        row_order: RowOrder::TopDown,
+        row_order: Some(RowOrder::TopDown),
     }
 }
 
 /// The `format` raster `source` as a linear image: a floating-point TIFF with no alpha and sides a
-/// frame may have, its nulls resolved by the context's policy. Every other raster is refused,
-/// integer ones because their samples are display-encoded.
+/// frame may have, its samples scaled and its nulls resolved by the context's rules. Every other
+/// raster is refused, integer ones because their samples are display-encoded.
 pub(crate) fn linear(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -88,22 +93,60 @@ pub(crate) fn linear(
     } else {
         ColorProvenance::Unspecified
     };
-    let mut image = LinearImage::from(
-        PlanarImage::try_from(decoded).expect("a float mono or RGB raster has planes"),
-    );
+    let mut planes = PlanarImage::try_from(decoded).expect("a float mono or RGB raster has planes");
+    let domain = normalize(&mut planes, ctx)?;
+    let mut image = LinearImage::from(planes);
     resolve_nulls(&mut image, ctx)?;
-    // A float raster is taken as it stands: one sample is one unit of whatever the file held,
-    // whose span and zero point it does not state.
     image.metadata.derived = DerivedFacts::builder()
         .provenance(provenance(format, RasterTransfer::Float, color))
-        .domain(SampleDomain {
-            scale: 1.0,
-            origin: ScaleOrigin::Assumed,
-            pedestal: Pedestal::Unknown,
-            unit: None,
-        })
+        .domain(domain)
         .build();
     Ok(image)
+}
+
+/// Bring the samples of a float raster to the domain the context's
+/// [`FloatScale`](crate::FloatScale) gives them, by FITS's rule: a raster states neither a span nor
+/// a zero point.
+fn normalize(planes: &mut PlanarImage, ctx: &LoadCtx) -> Result<SampleDomain, RasterLoadError> {
+    let maximum = planes
+        .planes()
+        .iter()
+        .map(|plane| {
+            par::chunks(plane.pixels(), CHUNK_SAMPLES)
+                .map(largest_finite)
+                .reduce(|| f32::NEG_INFINITY, f32::max)
+        })
+        .fold(f32::NEG_INFINITY, f32::max);
+    let scale = ctx
+        .decode
+        .float_scale
+        .resolve(FloatHeader::default())?
+        .settle(f64::from(maximum))?;
+    if scale.divisor != 1.0 {
+        for plane in planes.planes_mut() {
+            par::chunks_mut(plane.into_pixels(), CHUNK_SAMPLES).for_each(|samples| {
+                for sample in samples {
+                    *sample = (f64::from(*sample) / scale.divisor) as f32;
+                }
+            });
+        }
+    }
+    Ok(SampleDomain {
+        scale: scale.scale,
+        origin: scale.origin,
+        pedestal: Pedestal::Unknown,
+        unit: None,
+    })
+}
+
+fn largest_finite(samples: &[f32]) -> f32 {
+    samples.iter().fold(f32::NEG_INFINITY, |largest, &sample| {
+        largest.max(if sample.is_finite() {
+            sample
+        } else {
+            f32::NEG_INFINITY
+        })
+    })
 }
 
 /// Fill the non-finite samples of `image`, decoded from a float raster, and flag their pixels
@@ -113,7 +156,7 @@ fn resolve_nulls(image: &mut LinearImage, ctx: &LoadCtx) -> Result<(), RasterLoa
     let flags = {
         let mut planes = image
             .planes_mut(Edit::KeepsScale)
-            .map(|plane| CountedPlane::count(plane.pixels_mut()))
+            .map(|plane| CountedPlane::count(plane.into_pixels()))
             .collect::<ArrayVec<CountedPlane<'_>, 3>>();
         ctx.decode.nulls.resolve(&mut planes, size, None)?
     };
@@ -122,7 +165,7 @@ fn resolve_nulls(image: &mut LinearImage, ctx: &LoadCtx) -> Result<(), RasterLoa
 }
 
 /// The `format` raster `source` as a preview, in `f32` planes, with the alpha channel dropped and
-/// the nulls of a floating-point one resolved by the context's policy.
+/// the samples of a floating-point one scaled and its nulls resolved as [`linear`] does.
 pub(crate) fn preview(
     source: impl BufRead + Seek,
     format: RasterFormat,
@@ -133,21 +176,24 @@ pub(crate) fn preview(
     check_side(decoded.desc().size())?;
     let color_format = decoded.desc().color_format();
     let alpha_dropped = color_format.has_alpha();
-    let planes = PlanarImage::without_alpha(&decoded);
+    let mut planes = PlanarImage::without_alpha(&decoded);
+    let mut derived = DerivedFacts::builder().provenance(provenance(
+        format,
+        RasterTransfer::Unspecified,
+        ColorProvenance::UnmanagedRaster { alpha_dropped },
+    ));
+    let is_float = color_format.sample_type.is_float();
+    if is_float {
+        derived = derived.domain(normalize(&mut planes, ctx)?);
+    }
     let mut image = LinearImage::from(planes);
-    image.metadata = ImageMetadata {
-        header: ObservationHeader::default(),
-        derived: DerivedFacts::builder()
-            .provenance(provenance(
-                format,
-                RasterTransfer::Unspecified,
-                ColorProvenance::UnmanagedRaster { alpha_dropped },
-            ))
-            .build(),
-    };
-    if color_format.sample_type.is_float() {
+    if is_float {
         resolve_nulls(&mut image, ctx)?;
     }
+    image.metadata = ImageMetadata {
+        header: ObservationHeader::default(),
+        derived: derived.build(),
+    };
     Ok(image)
 }
 
@@ -162,7 +208,7 @@ const fn check_side(size: USize2) -> Result<(), RasterLoadError> {
 /// Write `image` to `path` as the raster format its extension names, published durably as the FITS
 /// writers publish, so a reader sees the old file or the new one.
 pub(crate) fn save(path: &Path, image: &LinearImage) -> Result<(), WriteError> {
-    write_image(path, &InterleavedImage::from(image))
+    write_image(path, &image.to_interleaved_samples())
 }
 
 pub(crate) fn write_image(path: &Path, image: &InterleavedImage) -> Result<(), WriteError> {

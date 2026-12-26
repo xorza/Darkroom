@@ -5,9 +5,10 @@ use std::io::{Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::sync::Barrier;
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use crate::fs::{
-    AtomicFile, PublicationMode, publish, publish_bytes, symlink, symlink_dir,
+    AtomicFile, PublicationMode, is_stale_temporary, publish, publish_bytes, symlink, symlink_dir,
     temporary_destination,
 };
 use crate::{FileSystem, TempDir};
@@ -101,6 +102,24 @@ fn two_phase_publication_commits_or_cleans_up() {
     assert_eq!(fs::read(&path).unwrap(), b"complete");
     assert!(internals::publication_temp_files(&path).is_empty());
 
+    // Sealed, the file is whole beside its destination, which stands until the replace.
+    let mut file = AtomicFile::new(&path, PublicationMode::Durable).unwrap();
+    file.write_all(b"sealed").unwrap();
+    let sealed = file.seal().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"complete");
+    let temporaries = internals::publication_temp_files(&path);
+    assert_eq!(temporaries.len(), 1);
+    assert_eq!(fs::read(&temporaries[0]).unwrap(), b"sealed");
+    sealed.replace().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"sealed");
+    assert!(internals::publication_temp_files(&path).is_empty());
+
+    let mut file = AtomicFile::new(&path, PublicationMode::Durable).unwrap();
+    file.write_all(b"dropped").unwrap();
+    drop(file.seal().unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"sealed");
+    assert!(internals::publication_temp_files(&path).is_empty());
+
     // Under another name, in another folder, and nothing at the one it was made for.
     let named = dir.join("named");
     fs::create_dir(&named).unwrap();
@@ -111,6 +130,72 @@ fn two_phase_publication_commits_or_cleans_up() {
     assert_eq!(fs::read(named.join("content.bin")).unwrap(), b"content");
     assert!(!first.exists());
     assert!(internals::publication_temp_files(&first).is_empty());
+}
+
+/// A durable publication keeps what the file held beside its bytes, an attribute and the creation
+/// time, where the system holds them, and not its modification time.
+#[test]
+fn a_durable_publication_keeps_what_a_file_holds_beside_its_bytes() {
+    let dir = TempDir::new("common-publication-metadata");
+    let path = dir.join("state.bin");
+    let after_epoch = |secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+    let (created, modified) = (after_epoch(1_000_000_000), after_epoch(1_100_000_000));
+    fs::write(&path, b"old").unwrap();
+    internals::open_write(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let name = c"user.darkroom-test";
+    let has_created = platform::test_internals::set_created(&path, created);
+    let has_attribute = platform::test_internals::set_attribute(&path, name, b"red");
+
+    publish_bytes(&path, b"new", PublicationMode::Durable).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    let metadata = fs::metadata(&path).unwrap();
+    if has_created {
+        assert_eq!(metadata.created().unwrap(), created);
+    }
+    if has_attribute {
+        assert_eq!(platform::test_internals::attribute(&path, name), b"red");
+    }
+    assert!(metadata.modified().unwrap() > modified);
+}
+
+/// A temporary written over a day ago is one a killed process left; one written just under a day
+/// ago may be a write in progress; a file of any other name is none, whatever its age.
+#[test]
+fn a_temporary_is_stale_after_a_day() {
+    let dir = TempDir::new("common-stale");
+    let now = SystemTime::now();
+    let day = Duration::from_hours(24);
+    let second = Duration::from_secs(1);
+    let rows = [
+        ("a.bin.1.0.tmp", day + second, true),
+        ("a.bin.1.1.tmp", day - second, false),
+        ("notes.tmp", 2 * day, false),
+        ("a.bin", 2 * day, false),
+    ];
+    for (name, age, _) in rows {
+        let path = dir.join(name);
+        fs::write(&path, b"x").unwrap();
+        internals::open_write(&path)
+            .unwrap()
+            .set_modified(now - age)
+            .unwrap();
+    }
+    let mut stale: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| is_stale_temporary(entry, now))
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
+    stale.sort_unstable();
+    let expected: Vec<_> = rows
+        .iter()
+        .filter(|(_, _, stale)| *stale)
+        .map(|(name, _, _)| *name)
+        .collect();
+    assert_eq!(stale, expected);
 }
 
 /// A temporary's name gives its destination back; a name of any other shape gives none.

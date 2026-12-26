@@ -37,6 +37,10 @@ impl<'a> CanvasCtx<'a> {
         self.geometry
     }
 
+    pub(super) const fn input(self) -> CanvasInput {
+        self.input
+    }
+
     /// Which bare-canvas gesture latched this frame, if any.
     pub(super) const fn gesture(self) -> Option<CanvasGesture> {
         self.input.gesture

@@ -5,11 +5,11 @@ use imaginarium::{ChannelLayout, PlanarDesc};
 
 use crate::combine::frame_read::frame_chunk::FrameChunk;
 use crate::combine::frame_read::frame_gate::FrameGate;
-use crate::combine::normalization::star_gain::StarGain;
+use crate::combine::normalization::star_gain;
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::run_scratch::RunScratch;
-use crate::frame_store::storage_tier::{CombineBudget, StorageTier};
+use crate::frame_store::set_tier::FrameHome;
 use crate::frame_store::stored_frame::{FrameWrite, SetKind, StoredFrame};
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
@@ -17,7 +17,6 @@ use crate::image::linear_image::LinearImage;
 use crate::ingest::file_set::Loaded;
 use crate::ingest::parked_image::ParkedImage;
 use crate::internals::assertions::assert_close;
-use crate::memory::budget::Budget;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::frame_registrar::{Parked, ParkedLight};
 use crate::pipeline::frame_registration::FrameRegistration;
@@ -44,8 +43,8 @@ enum Arrival {
     Kept,
 }
 
-/// The reference held as `held`, of the pixels of `image`, stored in `tier`.
-fn stored(tier: &StorageTier, held: HeldImage, image: &LinearImage) -> StoredFrame {
+/// The reference held as `held`, of the pixels of `image`, stored at `home`.
+fn stored(home: FrameHome<'_>, held: HeldImage, image: &LinearImage) -> StoredFrame {
     let light = DetectedLight {
         image: held,
         stars: Vec::new(),
@@ -66,9 +65,9 @@ fn stored(tier: &StorageTier, held: HeldImage, image: &LinearImage) -> StoredFra
         light,
         on_anchor: None,
     };
-    let reference = HeldReference::new(light, &grid, OwnPixels::Dropped, true).unwrap();
+    let reference = HeldReference::new(light, &grid, home, OwnPixels::Dropped, true).unwrap();
     assert!(reference.photometry().is_none(), "no star measured a width");
-    let ParkedLight { parked, .. } = reference.park(tier, None, OwnPixels::Dropped).unwrap();
+    let ParkedLight { parked, .. } = reference.park(home, None, OwnPixels::Dropped).unwrap();
     let Parked::Stacked {
         frame,
         source: None,
@@ -91,10 +90,8 @@ fn stored(tier: &StorageTier, held: HeldImage, image: &LinearImage) -> StoredFra
 #[test]
 fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
     let dir = TempDir::new("frame_tier_reference");
-    let spill = || StorageTier::Spilled {
-        scratch: RunScratch::create(dir.path()).unwrap(),
-        combine: CombineBudget::new(Budget::of_memory(1 << 20, 1)),
-    };
+    let scratch = RunScratch::create(dir.path()).unwrap();
+    let disk = FrameHome::Disk(&scratch);
     let desc = PlanarDesc::new((4, 1), ChannelLayout::Mono);
     let kept_scratch = RunScratch::create(dir.path()).unwrap();
     for saturated in [false, true] {
@@ -117,18 +114,24 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
             };
             Box::new(frame.write(&kept_scratch).unwrap())
         };
-        for (label, tier, arrival) in [
-            ("ram", StorageTier::UNPLANNED, Arrival::InHand),
-            ("spill", spill(), Arrival::InHand),
-            ("parked", spill(), Arrival::Written),
-            ("kept", spill(), Arrival::Kept),
+        for (label, home, arrival) in [
+            ("ram", FrameHome::Memory, Arrival::InHand),
+            ("ram, parked", FrameHome::Memory, Arrival::Written),
+            ("spill", disk, Arrival::InHand),
+            ("parked", disk, Arrival::Written),
+            ("kept", disk, Arrival::Kept),
         ] {
             let frame = match arrival {
                 Arrival::InHand => ParkedImage::Resident(image.clone()),
-                Arrival::Written => ParkedImage::parked(&tier, light(None)).unwrap(),
-                Arrival::Kept => ParkedImage::parked(&tier, light(Some(kept()))).unwrap(),
+                Arrival::Written => ParkedImage::parked(disk, light(None)).unwrap(),
+                Arrival::Kept => ParkedImage::parked(disk, light(Some(kept()))).unwrap(),
             };
-            let stored = stored(&tier, HeldImage::from(frame), &image);
+            let stored = stored(home, HeldImage::from(frame), &image);
+            assert_eq!(
+                stored.is_mapped(),
+                matches!(home, FrameHome::Disk(_)),
+                "{label}"
+            );
             let gate = FrameGate::of_chunk(&FrameChunk::borrowed(&stored, 0..4));
             assert_eq!(
                 (0..4).map(|idx| gate.confidence(idx)).collect::<Vec<_>>(),
@@ -150,7 +153,7 @@ fn a_reference_leaves_out_the_excluded_and_keeps_the_carried() {
     }
     let plain = LinearImage::from_interleaved(desc, vec![0.5, 0.25, 0.75, 1.0]);
     let stored = stored(
-        &spill(),
+        disk,
         HeldImage::from(ParkedImage::Resident(plain.clone())),
         &plain,
     );
@@ -220,9 +223,9 @@ fn a_gain_through_an_anchor_equals_the_direct_one() {
     let first = through.stars[0].fluxes.as_ref().unwrap()[0];
     assert_eq!((first.flux, first.sigma), (250.0, 0.25));
 
-    let gain = StarGain::of(&reference, &light, &direct).unwrap()[0];
+    let gain = star_gain::measured(&reference, &light, &direct).unwrap()[0];
     assert_close!(gain.gain, 2.8125, 1e-6);
-    let anchored = StarGain::of(&through, &light, &light_on_anchor).unwrap()[0];
+    let anchored = star_gain::measured(&through, &light, &light_on_anchor).unwrap()[0];
     assert_close!(anchored.gain, gain.gain, 1e-6);
     assert_close!(
         anchored.relative_error,

@@ -456,12 +456,12 @@ fn a_clipped_star_moves_nothing_past_the_bounds_reach() {
                 }
             }
             let rms = (sum / count as f64).sqrt();
-            let context = format!("{cfa_type:?} {passes:?}, {distance} px off: {rms}σ");
+            let ctx = format!("{cfa_type:?} {passes:?}, {distance} px off: {rms}σ");
             if distance == 2 {
-                assert!(rms > 0.5, "{context}");
+                assert!(rms > 0.5, "{ctx}");
             }
             if distance > reach {
-                assert!(rms < 0.1, "{context}");
+                assert!(rms < 0.1, "{ctx}");
             }
         }
     }

@@ -1,9 +1,9 @@
 //! [`StoredSet`]: the frames of one combine, stored in one tier, and the walk of their pixels in
 //! memory-bounded row chunks.
 //!
-//! An in-memory stack is a single chunk, borrowed from its planes; a spilled one is as many as the
-//! budget dictates, each copied out of the planes' maps by reader threads while the chunk before it
-//! is reduced.
+//! An in-memory stack is a single chunk, borrowed from its planes; one with frames on the disk is
+//! as many as the budget dictates, those frames' part of each copied out of their maps by reader
+//! threads while the chunk before it is reduced.
 
 pub(crate) mod frame_step;
 mod loader;
@@ -16,16 +16,18 @@ use imaginarium::{PlanarDesc, PlanarImage};
 
 use crate::combine::error::StackError;
 use crate::combine::frame_read::frame_chunk::{ChunkCopy, FrameChunk};
+use crate::combine::planned_combine;
 use crate::combine::stack_frame::StackFrame;
 use crate::error::Cancelled;
 use crate::frame_store::storage_tier::StorageTier;
 use crate::frame_store::stored_frame::StoredFrame;
+use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::error::FrameDescMismatch;
 use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::sample_domain::SampleDomain;
 use crate::ingest::frame_check::FrameCheck;
 use crate::ingest::set_facts::SetFacts;
-use crate::memory::stage::{Placement, Stage, Width};
+use crate::memory::memory_stage::{MemoryStage, Placement, Width};
 use crate::progress::progress_monitor::ProgressMonitor;
 use crate::progress::stacking_progress::StackingStage;
 use crate::recycled::Recycled;
@@ -141,7 +143,10 @@ impl StoredSet {
         }
         let frames = frames
             .into_iter()
-            .map(|frame| StoredFrame::from_memory(frame.image, frame.quality, frame.admitted))
+            .map(|frame| StoredFrame {
+                pixel_area: frame.pixel_area,
+                ..StoredFrame::from_memory(frame.image, frame.quality, frame.admitted)
+            })
             .collect();
         let set = Self::checked(
             FrameOrigin::Held,
@@ -219,28 +224,52 @@ impl StoredSet {
         &self.tier
     }
 
+    /// The frames the combine reads from the disk. A frame a tier that spills nothing maps from the
+    /// decode cache is not one: it reads as one in memory does.
+    pub(super) fn spilled_frames(&self) -> usize {
+        if self.tier.spills() {
+            self.frames.iter().filter(|frame| frame.is_mapped()).count()
+        } else {
+            0
+        }
+    }
+
     pub(super) const fn cancel(&self) -> &CancelToken {
         &self.monitor.cancel
     }
 
     /// The rows the combine `stage` reads at once, and the bytes the run holds past the budget: the
     /// whole image for a resident stack; on the disk tier the rows the budget leaves room for
-    /// beside what `stage` and the combine hold, each row priced by its
-    /// [`CombineCost`](crate::combine::planned_combine::CombineCost). The overcommit is the
+    /// beside the frames in memory and what `stage` and the combine hold, each row priced by its
+    /// [`CombineCost`](crate::combine::planned_combine::CombineCost), less the frames in memory,
+    /// which it reads where they lie. The overcommit is the
     /// larger of the combine's and the other stages'. A pass the floor puts past the budget says
     /// so in the log.
-    pub(super) fn chunk_rows(&self, stage: Stage) -> Width {
-        let Some(combine) = self.tier.combine_budget() else {
-            return Width {
-                units: self.desc().height(),
-                overcommit_bytes: 0,
-            };
+    pub(super) fn chunk_rows(&self, stage: MemoryStage) -> Width {
+        let desc = self.desc();
+        let combine = match &self.tier {
+            &StorageTier::Resident {
+                overcommit_bytes, ..
+            } => {
+                return Width {
+                    units: desc.height(),
+                    overcommit_bytes,
+                };
+            }
+            StorageTier::Spilled { combine, .. } => combine,
         };
-        let beside = Stage {
-            held_bytes: stage.held_bytes + combine.beside_bytes,
+        let (mut resident_frames, mut resident_pixel_bytes) = (0, 0);
+        for frame in self.frames.iter().filter(|frame| !frame.is_mapped()) {
+            resident_frames += 1;
+            resident_pixel_bytes += StoredLayout::of(frame).pixel_bytes();
+        }
+        let copied = MemoryStage {
+            in_flight_bytes: stage.in_flight_bytes
+                - planned_combine::copied_row_bytes(resident_pixel_bytes, desc.width()),
             ..stage
         };
-        let width = beside.width(combine.budget, 1, Placement::Spilled);
+        let beside_bytes = combine.beside_bytes + resident_frames * combine.frame_bytes;
+        let width = copied.width(combine.budget, 1, Placement::Part, beside_bytes as u64);
         if width.overcommit_bytes > 0 {
             tracing::warn!(
                 rows = width.units,
@@ -265,9 +294,9 @@ impl StoredSet {
     /// [`Self::read_rows`] says.
     ///
     /// Chunk-outer, so a frame's quality planes and flags, which every channel reads, are taken
-    /// once per chunk. On the disk tier a chunk is copied out of the maps ([`ChunkCopy`]) on reader
-    /// threads while the chunk before it is reduced, so the bytes they bring in sit in the two
-    /// buffers the budget counts.
+    /// once per chunk. On the disk tier the chunks of the frames on the disk are copied out of the
+    /// maps ([`ChunkCopy`]) on reader threads while the chunk before is reduced, so the bytes they
+    /// bring in sit in the two buffers the budget counts.
     pub(super) fn process_chunks<Process>(
         &self,
         output: &mut PlanarImage,
@@ -300,8 +329,7 @@ impl StoredSet {
                 samples.clear();
                 samples.extend(views.iter().map(|view| view.channels[channel]));
                 process(
-                    &mut output.channel_mut(channel).pixels_mut()
-                        [rows.start * width..rows.end * width],
+                    &mut output.channel_mut(channel)[rows.start * width..rows.end * width],
                     ChunkCtx {
                         frames: &samples,
                         chunks: views,
@@ -345,22 +373,26 @@ impl StoredSet {
         };
         let mut cur = ChunkCopy::new(frames, chunk_pixels);
         let mut next = ChunkCopy::new(frames, chunk_pixels);
-        cur.fill(frames, read(0));
+        let cancel = &self.monitor.cancel;
+        if cur.fill(frames, read(0), cancel).is_err() {
+            return;
+        }
         for chunk in 0..chunks.len() {
             let completed = thread::scope(|scope| {
                 let reading = (chunk + 1 < chunks.len()).then(|| {
                     scope.spawn("lumos-prefetch", || {
-                        next.fill(frames, read(chunk + 1));
+                        next.fill(frames, read(chunk + 1), cancel)
                     })
                 });
                 let mut views: Vec<FrameChunk<'_>> = kept_views.take();
                 cur.views_into(frames, &mut views);
                 let completed = reduce(&views, chunk);
                 kept_views.put(views);
-                if let Some(reading) = reading {
-                    reading.join().expect("the chunk reader does not panic");
-                }
-                completed
+                let read = reading.is_none_or(|reading| {
+                    let read = reading.join().expect("the chunk reader does not panic");
+                    read.is_ok()
+                });
+                completed && read
             });
             if !completed {
                 break;

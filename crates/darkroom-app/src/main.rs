@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use common::LogRing;
 use common::{ErrorChain, par, process};
 
-use crate::cli::{Command, HELP, Launch};
+use crate::cli::{CliCommand, HELP, Launch};
 
 /// What a usage error exits with, as clap's and the POSIX utilities' do.
 const USAGE_ERROR: u8 = 2;
@@ -30,12 +30,12 @@ const USAGE_ERROR: u8 = 2;
 fn main() -> ExitCode {
     process::attach_parent_console();
     let launch = match cli::parse(env::args_os().skip(1)) {
-        Ok(Command::Launch(launch)) => launch,
-        Ok(Command::Help) => {
+        Ok(CliCommand::Launch(launch)) => launch,
+        Ok(CliCommand::Help) => {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        Ok(Command::Version) => {
+        Ok(CliCommand::Version) => {
             println!("darkroom {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }

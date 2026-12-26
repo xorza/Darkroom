@@ -57,7 +57,7 @@ use zip::result::ZipError;
 
 use crate::core::document::Document;
 use crate::core::io::document::error::DocumentLoadError;
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::hashed_copy::CopyError;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::staged::Staged;
@@ -237,7 +237,7 @@ fn unpack_entry(
             source,
         },
     })?;
-    if !entry.is_file() || entry.is_symlink() {
+    if !entry.is_file() {
         return Err(RefusedEntry::NotAFile { name: named() });
     }
     let size = entry.size();

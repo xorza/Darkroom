@@ -4,9 +4,10 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use common::{Buffer2, CancelToken, USize2};
-use fits_well::FitsReader;
+use fits_well::compress::{Compression, CompressionConfig, Quantization};
 use fits_well::header::Header;
 use fits_well::io::{ChecksumReport, ChecksumStatus};
+use fits_well::{FitsReader, FitsWriter};
 use glam::USizeVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
@@ -29,16 +30,18 @@ use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{DomainMap, Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
 use crate::internals::fits::{
-    fits_refusal, load_cfa, load_linear, open_fits, rewritten_fits, unsummed_fits,
+    fits_refusal, load_cfa, load_linear, open_fits, rewritten_fits, scale_refusal, unsummed_fits,
 };
 use crate::io::decode_config::DecodeConfig;
+use crate::io::error::ScaleRefusal;
 use crate::io::fits::cfa;
 use crate::io::fits::decode::fits_file::FitsFile;
+use crate::io::fits::decode::selected_fits::SelectedFits;
 use crate::io::fits::error::FitsRefusal;
-use crate::io::fits::fits_load_config::FitsFloatScale;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::fits::lumos_format::VERSION_KEYWORD;
 use crate::io::load_ctx::LoadCtx;
+use crate::io::sample_scale::FloatScale;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 
 /// `image` as the bytes of the FITS file [`cfa::write`] makes of it.
@@ -313,8 +316,9 @@ fn a_gain_the_run_holds_is_not_read_again() {
 
 /// A flags extension that is not the one Lumos wrote is refused, each behind a valid checksum so
 /// the check behind it fires: a bit no flag has, a `NO_DATA` the NaNs do not state either way,
-/// another geometry, another version, and an extension that names no image of the file. The
-/// checksum is judged before the bytes: a byte changed behind the stored checksum reads as that.
+/// another geometry, another version, an extension that claims no image, one the file does not hold
+/// or one another extension claims, and a table. The checksum is judged before the bytes: a byte
+/// changed behind the stored checksum reads as that.
 #[test]
 fn a_flags_extension_lumos_did_not_write_is_refused() {
     type Edit = fn(&mut Header, &mut Vec<u8>);
@@ -335,7 +339,7 @@ fn a_flags_extension_lumos_did_not_write_is_refused() {
         written(&image)
     };
     let extension = LumosExtension::Flags;
-    let cases: [(&str, Edit, FitsRefusal); 6] = [
+    let cases: [(&str, Edit, FitsRefusal); 8] = [
         (
             "unknown bit",
             |_, data| data[5] |= 0x40,
@@ -392,6 +396,22 @@ fn a_flags_extension_lumos_did_not_write_is_refused() {
                 image: "SCI".to_owned(),
             },
         ),
+        (
+            "no image claimed",
+            |header, _| {
+                header.remove("LUMFOR").unwrap();
+            },
+            FitsRefusal::ClaimsNoImage { extension, hdu: 1 },
+        ),
+        (
+            "a table of one column of 3 bytes",
+            |header, _| {
+                header.set("XTENSION", "BINTABLE").unwrap();
+                header.set("TFIELDS", 1).unwrap();
+                header.set("TFORM1", "3B").unwrap();
+            },
+            FitsRefusal::ExtensionNotImage { extension },
+        ),
     ];
     for (name, edit, expected) in cases {
         let edited = rewritten_fits(&file, |idx, header, data| {
@@ -403,6 +423,24 @@ fn a_flags_extension_lumos_did_not_write_is_refused() {
         let error = load_cfa(&edited, &LoadCtx::default()).unwrap_err();
         assert_eq!(fits_refusal(error), expected, "{name}");
     }
+    let twice = {
+        let mut reader = FitsReader::from_bytes(&file).unwrap();
+        let mut writer = FitsWriter::new(Vec::new()).with_checksums();
+        for idx in [0, 1, 1] {
+            let data = reader.read_data_unit(idx).unwrap();
+            writer
+                .write_raw_hdu(&reader.hdus()[idx].header, &data)
+                .unwrap();
+        }
+        writer.into_inner()
+    };
+    assert_eq!(
+        fits_refusal(load_cfa(&twice, &LoadCtx::default()).unwrap_err()),
+        FitsRefusal::DuplicateClaim {
+            extension,
+            image: "PRIMARY".to_owned()
+        }
+    );
     assert_eq!(
         FitsRefusal::ExtensionFormat {
             extension,
@@ -488,6 +526,60 @@ fn a_masters_sample_domain_and_quantization_survive_the_fits_round_trip() {
             }
         }
     }
+}
+
+/// A lumos frame another program compressed, every keyword kept and with checksums of its own, is
+/// that program's: it loads with the samples and the pattern alone, and an entry that needs lumos's
+/// own refuses it as rewritten.
+#[test]
+fn a_compressed_lumos_frame_keeps_no_record() {
+    let size = USize2::new(4, 2);
+    let rggb = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
+    let samples: Vec<f32> = (0..8).map(|idx| idx as f32 / 16.0).collect();
+    let mut frame = make_cfa(size, samples.clone(), rggb);
+    frame
+        .metadata
+        .derived
+        .set_quantization_sigma(Some(0.000_01));
+    frame.set_flags(PixelFlags::from_fn(size, |idx| {
+        QualityFlags::from_byte(QualityFlags::SATURATED.byte() * u8::from(idx == 3))
+    }));
+    let plain = written(&frame);
+    let ctx = LoadCtx::default();
+    let own = load_cfa(&plain, &ctx).unwrap();
+    assert!(own.flags().is_some());
+    assert_eq!(own.metadata.derived.quantization_sigma(), Some(0.000_01));
+
+    let mut reader = FitsReader::from_bytes(&plain).unwrap();
+    assert_eq!(reader.hdus().len(), 2, "the image and its flags");
+    let mut writer = FitsWriter::new(Vec::new()).with_checksums();
+    writer.write_empty_primary(None).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test's own reads and writes, on no worker"
+    )]
+    for idx in 0..2 {
+        let header = reader.hdus()[idx].header.clone();
+        let image = reader.image(idx).unwrap().read(..).unwrap();
+        writer
+            .write_compressed_image(
+                image.view(),
+                &CompressionConfig::new(Compression::GZIP).with_quantization(Quantization::NONE),
+                Some(&header),
+            )
+            .unwrap();
+    }
+    let compressed = writer.into_inner();
+    let loaded = load_cfa(&compressed, &ctx).unwrap();
+    assert_eq!(loaded.data().pixels(), samples);
+    assert_eq!(loaded.cfa_type(), rggb);
+    assert!(loaded.flags().is_none());
+    assert_eq!(loaded.metadata.derived.quantization_sigma(), None);
+    let mut reader = FitsReader::open(Cursor::new(compressed.as_slice())).unwrap();
+    assert_eq!(
+        fits_refusal(SelectedFits::lumos_cfa(&mut reader, 1, &ctx).unwrap_err()),
+        FitsRefusal::Rewritten { hdu: 1 }
+    );
 }
 
 #[test]
@@ -680,11 +772,13 @@ fn a_master_another_program_saved_again_loses_its_record() {
 
     let kept_scale = unsummed_fits(&file, |_| {});
     assert_eq!(
-        fits_refusal(load_cfa(&kept_scale, &ctx).unwrap_err()),
-        FitsRefusal::UndeclaredFloatScale { maximum: 512.0 }
+        scale_refusal(load_cfa(&kept_scale, &ctx).unwrap_err()),
+        ScaleRefusal::Undeclared { maximum: 512.0 }
     );
-    let mut decode = DecodeConfig::default();
-    decode.fits.float_scale = FitsFloatScale::FullScale(SCALE);
+    let decode = DecodeConfig {
+        float_scale: FloatScale::FullScale(SCALE),
+        ..DecodeConfig::default()
+    };
     let stated = load_cfa(&kept_scale, &LoadCtx::new(decode, CancelToken::never())).unwrap();
     assert_eq!(stated.data().pixels(), [level; 2]);
     assert_eq!(

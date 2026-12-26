@@ -6,9 +6,11 @@ use std::io::Cursor;
 use std::path::Path;
 
 use common::{CancelToken, SerdeFormat, TempDir, USize2, env, fs};
-use imaginarium::JpegQuality;
-use lumos::{DecodeConfig, FitsFloatScale, LoadCtx, Pedestal};
-use scenarium::{ConstValue, DynamicValue, Func, FuncBehavior, FuncId, Library};
+use imaginarium::{ColorFormat, InterleavedDesc, InterleavedImage, JpegQuality, RasterFormat};
+use lumos::{DecodeConfig, FloatScale, LoadCtx, Pedestal};
+use scenarium::{
+    ConstValue, DataType, DynamicValue, Func, FuncBehavior, FuncId, InputDecl, Library, Numbered,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::astro::light_set::LightSet;
@@ -26,7 +28,7 @@ const UNGUARDED: [&str; 2] = ["ML Denoise", "ML Star Removal"];
 /// Set to `update`, writes the reference anew where every moved output has its revision raised.
 const UPDATE: &str = "LENS_SNAPSHOTS";
 
-/// One func's output on the fixture below.
+/// One func's output, that of every case the fixture below runs it on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct FuncOutput {
     name: String,
@@ -86,34 +88,69 @@ impl Fixture {
             masters: DynamicValue::Unbound,
         };
         let masters = library.by_name("Build Masters").unwrap();
-        fixture.masters = fixture.run(masters).await.remove(0);
+        let inputs = fixture.base_case(masters);
+        fixture.masters = fixture.run(masters, inputs).await.remove(0);
         fixture
     }
 
-    /// The inputs of `func`: its defaults, but where one is unset, a file, or leaves an image as it
-    /// is.
-    fn inputs(&self, func: &Func) -> Vec<DynamicValue> {
+    /// The inputs of each case `func` runs on: [`Self::base_case`], one a variant of each enum
+    /// input and one over an image with an alpha where it takes an image from memory, and one a
+    /// file format where it loads one.
+    fn cases(&self, library: &Library, func: &Func) -> Vec<Vec<DynamicValue>> {
+        let base = self.base_case(func);
+        if func.name() == "Load Image" {
+            return RasterFormat::ALL
+                .map(|format| vec![self.raster(format)])
+                .to_vec();
+        }
+        let takes_image = |input: &Numbered<InputDecl>| input.data_type == IMAGE_DATA_TYPE;
+        if !func.inputs().first().is_some_and(takes_image) {
+            return vec![base];
+        }
+        let mut cases = vec![base.clone()];
+        for (idx, input) in func.inputs().iter().enumerate() {
+            let DataType::Enum(id) = input.data_type else {
+                continue;
+            };
+            for variant in library.enum_type(id).unwrap().variants() {
+                let mut case = base.clone();
+                case[idx] = ConstValue::Enum(variant.name.clone()).into();
+                cases.push(case);
+            }
+        }
+        let mut with_alpha = base;
+        for (idx, _) in (func.inputs().iter().enumerate()).filter(|(_, input)| takes_image(input)) {
+            with_alpha[idx] = with_mixed_alpha(&with_alpha[idx], idx);
+        }
+        cases.push(with_alpha);
+        cases
+    }
+
+    /// A file of `format` that holds a small image.
+    fn raster(&self, format: RasterFormat) -> DynamicValue {
+        let desc = InterleavedDesc::new(USize2::new(16, 8), ColorFormat::RGB_U8);
+        let bytes = (0..desc.byte_len())
+            .map(|idx| (idx * 37 % 251) as u8)
+            .collect();
+        let image = InterleavedImage::new_with_data(desc, bytes).unwrap();
+        let mut encoded = Cursor::new(Vec::new());
+        format
+            .encode(&image, JpegQuality::default(), &mut encoded)
+            .unwrap();
+        let file = self
+            .dir
+            .join("raster")
+            .with_extension(format.extensions()[0]);
+        fs::write(&file, encoded.into_inner()).unwrap();
+        ConstValue::FsPath(file.display().to_string()).into()
+    }
+
+    /// The defaults of `func`, but where one is unset, a file, or leaves an image as it is.
+    fn base_case(&self, func: &Func) -> Vec<DynamicValue> {
         let mut inputs = default_inputs(func);
         let float = |value: f64| ConstValue::Float(value).into();
         let path = |name: &str| ConstValue::FsPath(self.dir.join(name).display().to_string());
         let values = match func.name() {
-            "Load Image" => {
-                let desc = imaginarium::InterleavedDesc::new(
-                    USize2::new(16, 8),
-                    imaginarium::ColorFormat::RGB_U16,
-                );
-                let bytes = (0..desc.byte_len())
-                    .map(|idx| (idx * 37 % 251) as u8)
-                    .collect();
-                let image = imaginarium::InterleavedImage::new_with_data(desc, bytes).unwrap();
-                let file = self.dir.join("raster.png");
-                let mut encoded = Cursor::new(Vec::new());
-                imaginarium::RasterFormat::Png
-                    .encode(&image, JpegQuality::default(), &mut encoded)
-                    .unwrap();
-                fs::write(&file, encoded.into_inner()).unwrap();
-                vec![path("raster.png").into()]
-            }
             "Load Astro Image" => vec![path("a.fits").into()],
             "Build Masters" => {
                 let frames = |kind: &str, level, vignetted| {
@@ -162,9 +199,9 @@ impl Fixture {
         inputs
     }
 
-    async fn run(&self, func: &Func) -> Vec<DynamicValue> {
+    async fn run(&self, func: &Func, inputs: Vec<DynamicValue>) -> Vec<DynamicValue> {
         invoker()
-            .call(func, self.inputs(func))
+            .call(func, inputs)
             .await
             .unwrap_or_else(|error| panic!("{}: {error:?}", func.name()))
     }
@@ -196,16 +233,32 @@ impl Fixture {
     }
 }
 
-/// `frame` as a file that states no scale holds it, read as normalized from 65535 ADU.
+/// `image` with an alpha that runs through clear, a quarter, a half and opaque, `offset` pixels on.
+fn with_mixed_alpha(image: &DynamicValue, offset: usize) -> DynamicValue {
+    let mut image = image
+        .required_custom::<Image>()
+        .interleaved()
+        .convert_to(ColorFormat::RGBA_F32);
+    let (pixels, _) = image.bytes_mut().as_chunks_mut::<16>();
+    for (idx, pixel) in pixels.iter_mut().enumerate() {
+        let alpha: f32 = [0.0, 0.25, 0.5, 1.0][(idx + offset) % 4];
+        pixel[12..].copy_from_slice(&alpha.to_ne_bytes());
+    }
+    DynamicValue::from_custom(Image::from(image))
+}
+
+/// `frame` as a file that states no scale holds it, read as normalized from 65535 ADU, with a
+/// camera's white balance.
 fn declared(dir: &TempDir, frame: DynamicValue) -> DynamicValue {
     let path = dir.join("frame.fits");
-    Image::take_planar(frame)
-        .unwrap()
-        .write_fits(&path)
-        .unwrap();
-    let mut decode = DecodeConfig::default();
-    decode.fits.float_scale = FitsFloatScale::Normalized {
-        unit: Some(65_535.0),
+    let mut image = Image::take_planar(frame).unwrap();
+    image.metadata.header.camera_white_balance = Some([2.0, 1.0, 1.5, 1.0]);
+    image.write_fits(&path).unwrap();
+    let mut decode = DecodeConfig {
+        float_scale: FloatScale::Normalized {
+            unit: Some(65_535.0),
+        },
+        ..DecodeConfig::default()
     };
     decode.fits.pedestal = Pedestal::Removed;
     let image = LoadCtx::new(decode, CancelToken::never())
@@ -226,7 +279,11 @@ async fn a_moved_output_has_its_revision_raised() {
         if func.behavior() != FuncBehavior::Pure || UNGUARDED.contains(&func.name()) {
             continue;
         }
-        let output = fixture.digest(&fixture.run(func).await);
+        let mut hasher = blake3::Hasher::new();
+        for case in fixture.cases(&library, func) {
+            hasher.update(&fixture.digest(&fixture.run(func, case).await));
+        }
+        let output = hasher.finalize().into();
         outputs.insert(
             func.id(),
             FuncOutput {

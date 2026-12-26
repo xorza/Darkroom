@@ -20,7 +20,7 @@ use crate::image::linear_image::LinearImage;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::metrics::rms_diff;
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::progress::progress_monitor::ProgressMonitor;
 use common::USize2;
 use glam::USizeVec2;
@@ -34,7 +34,7 @@ fn demo_scene(seed: u64) -> Scene {
         Scatter {
             count: 20,
             flux: (4.0, 10.0),
-            placement: Placement::Uniform { margin: 16.0 },
+            placement: StarPlacement::Uniform { margin: 16.0 },
             seed,
         },
         BgField::Uniform { level: 0.1 },

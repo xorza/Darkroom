@@ -60,31 +60,24 @@ impl OutputPlanes {
     ) {
         // The channels share one gate, so the first channel's gather writes the coverage.
         if let Some(coverage) = self.coverage.as_mut().filter(|_| channel == 0) {
-            attach_rows(rows, coverage.channel_mut(0), first_row, |row| {
-                &mut row.coverage
-            });
+            let plane = coverage.channel_mut(0).into_pixels();
+            attach_rows(rows, plane, first_row, |row| &mut row.coverage);
         }
         if let Some(weight) = &mut self.weight {
-            attach_rows(rows, weight.channel_mut(channel), first_row, |row| {
-                &mut row.weight
-            });
+            let plane = weight.channel_mut(channel).into_pixels();
+            attach_rows(rows, plane, first_row, |row| &mut row.weight);
         }
         if let Some(inverse_variance) = &mut self.inverse_variance {
-            attach_rows(
-                rows,
-                inverse_variance.channel_mut(channel),
-                first_row,
-                |row| &mut row.inverse_variance,
-            );
+            let plane = inverse_variance.channel_mut(channel).into_pixels();
+            attach_rows(rows, plane, first_row, |row| &mut row.inverse_variance);
         }
         if let Some(dispersion) = &mut self.dispersion {
-            attach_rows(rows, dispersion.channel_mut(channel), first_row, |row| {
-                &mut row.dispersion
-            });
+            let plane = dispersion.channel_mut(channel).into_pixels();
+            attach_rows(rows, plane, first_row, |row| &mut row.dispersion);
         }
         // One plane for every channel: a pixel is flagged when any of its channels is.
         if let Some(flags) = &mut self.flags {
-            attach_rows(rows, flags, first_row, |row| &mut row.flags);
+            attach_rows(rows, flags.pixels_mut(), first_row, |row| &mut row.flags);
         }
     }
 }
@@ -136,15 +129,18 @@ impl<'a> QualityRows<'a> {
     }
 }
 
-/// Hand each of `rows` its row of `plane`, from `first_row` on, through the slot `field` names.
+/// Hand each of `rows` its row of `plane`, from `first_row` on and as wide as its values, through
+/// the slot `field` names.
 fn attach_rows<'a, T>(
     rows: &mut [QualityRows<'a>],
-    plane: &'a mut Buffer2<T>,
+    plane: &'a mut [T],
     first_row: usize,
     field: impl for<'r> Fn(&'r mut QualityRows<'a>) -> &'r mut Option<&'a mut [T]>,
 ) {
-    let width = plane.width();
-    let chunk = &mut plane.pixels_mut()[first_row * width..][..rows.len() * width];
+    let Some(width) = rows.first().map(|row| row.value.len()) else {
+        return;
+    };
+    let chunk = &mut plane[first_row * width..][..rows.len() * width];
     for (row, pixels) in rows.iter_mut().zip(chunk.chunks_mut(width)) {
         *field(row) = Some(pixels);
     }

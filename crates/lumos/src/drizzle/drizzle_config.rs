@@ -75,7 +75,7 @@ impl DrizzleConfig {
     /// # Errors
     ///
     /// An invalid configuration, missing frames, image loading failures, inconsistent image
-    /// dimensions, a non-finite sample, invalid pixel weights, a failed combine, or cancellation.
+    /// sizes, a non-finite sample, invalid pixel weights, a failed combine, or cancellation.
     pub fn drizzle_paths<P: AsRef<Path>>(
         &self,
         frames: Vec<DrizzleFrame<P>>,

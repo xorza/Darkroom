@@ -15,11 +15,12 @@ use scenarium::{
     LibraryBuilder, OutputDecl, async_lambda,
 };
 
-use crate::astro::config::full_scale::FullScale;
+use crate::astro::config::fits_full_scale::FitsFullScale;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
 use crate::astro::nodes::io::astro_frame_paths_type;
 use crate::astro::nodes::runtime;
+use crate::blocking;
 use crate::choice::Choice;
 
 const BUILD_MASTERS_FUNC_ID: FuncId = FuncId::literal("f2f6f1ff-5b10-409c-900f-d6b48750a529");
@@ -63,14 +64,52 @@ struct MastersRequest {
     sigma: SigmaThreshold,
     caching: Caching,
     sensor: SensorChoice,
-    full_scale: FullScale,
+    full_scale: FitsFullScale,
 }
 
-/// The masters, and why any of them could not be kept: at most one failure a role.
+/// The masters, and what the person should know of their build.
 #[derive(Debug)]
 struct BuiltMasters {
     masters: CalibrationMasters,
+    /// How many frames each role was given.
+    frame_counts: CalibrationSet<usize>,
+    /// Why any of them could not be kept: at most one failure a role.
     cache_failures: Vec<CacheError>,
+    /// The darks keep their bias though bias frames were given, of another setting.
+    dark_keeps_bias: bool,
+}
+
+impl BuiltMasters {
+    fn warnings(&self) -> Vec<String> {
+        let mut warnings: Vec<String> = self
+            .cache_failures
+            .iter()
+            .map(|failure| ErrorChain::new(failure).to_string())
+            .collect();
+        if self.dark_keeps_bias {
+            warnings.push(
+                "The darks were taken at another gain, ISO, offset or binning than the bias, so \
+                 they keep their bias: they match lights of their own exposure alone, and hot \
+                 pixels are found with the bias pattern in."
+                    .to_owned(),
+            );
+        }
+        warnings.extend(
+            self.frame_counts
+                .iter()
+                .filter(|&(_, &count)| count > 0)
+                .filter_map(|(role, &count)| {
+                    let what = match role {
+                        MasterRole::Dark => "darks",
+                        MasterRole::Flat => "flats",
+                        MasterRole::Bias => "bias frames",
+                        MasterRole::FlatDark => "flat-darks",
+                    };
+                    runtime::fallback_warning(what, &role.stack_config().combine, count)
+                }),
+        );
+        warnings
+    }
 }
 
 impl MastersRequest {
@@ -98,7 +137,14 @@ impl MastersRequest {
             ProgressMonitor::new(progress, cancel.clone()),
         )?;
         Ok(BuiltMasters {
+            dark_keeps_bias: masters.dark_holds_bias() && !self.frames.bias.is_empty(),
             masters,
+            frame_counts: CalibrationSet {
+                dark: self.frames.dark.len(),
+                flat: self.frames.flat.len(),
+                bias: self.frames.bias.len(),
+                flat_dark: self.frames.flat_dark.len(),
+            },
             cache_failures: mem::take(cache.failures.get_mut_unpoisoned()),
         })
     }
@@ -140,26 +186,27 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
                         Caching::Off
                     },
                     sensor: SensorChoice::of(&inputs[6]),
-                    full_scale: FullScale::of(7, &inputs[7])?,
+                    full_scale: FitsFullScale::of(7, &inputs[7])?,
                 };
 
-                let built = runtime::run_cancellable(cancel, move |cancel| {
+                let built = blocking::run_cancellable(cancel, move |cancel| {
                     request.build(&cancel, progress)
                 })
                 .await?;
-                for failure in &built.cache_failures {
-                    ctx.warn(ErrorChain::new(failure).to_string());
+                for warning in built.warnings() {
+                    ctx.warn(warning);
                 }
                 outputs[0] = DynamicValue::from_custom(Masters::from(built.masters));
                 Ok(())
             }),
         )
-        .revision(2)
+        .revision(4)
         .description(
             "Stacks selected FITS or camera-RAW calibration frames (darks/flats/bias/flat-darks) \
                  into calibration masters. With `cache` on, each master is kept in a `masters` \
                  folder beside its frames, which must share one folder, and reused while that \
-                 selection is unchanged.",
+                 selection is unchanged. A folder keeps one master of each kind, so give each \
+                 filter's flats a folder of their own.",
         )
         .category("Astro")
         .pure()
@@ -181,12 +228,13 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
             6,
             InputDecl::required("Cache", DataType::Bool)
                 .description(
-                    "Keep each master in a `masters` folder beside its frames and reuse it next run.",
+                    "Keep each master in a `masters` folder beside its frames and reuse it next \
+                     run. Another selection from that folder replaces it.",
                 )
                 .default(true),
         )
         .input(7, SensorChoice::input(SensorChoice::DESCRIPTION))
-        .input(8, FullScale::input())
+        .input(8, FitsFullScale::input())
         .output(
             1,
             OutputDecl::new("Masters", MASTERS_DATA_TYPE)

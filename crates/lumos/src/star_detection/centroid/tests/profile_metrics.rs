@@ -2,6 +2,10 @@ use super::*;
 use crate::star_detection::centroid::covariance::Cov2;
 use crate::star_detection::centroid::stamp::StampFit;
 
+/// `gaussian_fit`'s `EXACT` on a width, scaled by `(A + B) / A` = 1.125 for the sky of 0.1 under
+/// stars of 0.8.
+const EXACT_FIT: f64 = 5e-6 * 1.125;
+
 /// A converged fit's widths replace the moment-based FWHM and eccentricity: the Gaussian's both,
 /// the Moffat's FWHM only (its single α says nothing of elongation, so eccentricity stays the
 /// moments').
@@ -13,13 +17,10 @@ use crate::star_detection::centroid::stamp::StampFit;
 /// at 0: two variances each 2·[`EXACT_FIT`] off read as √(4·[`EXACT_FIT`]), 2.1e-3, and the
 /// elongated star's √0.75 moves by λ₂/λ₁ · 4·[`EXACT_FIT`] / (2e) = 3.2e-6.
 ///
-/// The radius-7 stamp cuts the wide stars, which biases their moments (the Moffat by 16%) and not
-/// the fit, so where the moments disagree with the truth the reported FWHM is the fit's.
+/// The radius-7 stamp cuts the elongated Gaussian and the Moffat's wings widen its moments, which
+/// biases neither fit, so where the moments disagree with the truth the reported FWHM is the fit's.
 #[test]
 fn fits_report_their_own_widths() {
-    /// `gaussian_fit`'s `EXACT` on a width, scaled by `(A + B) / A` = 1.125 for the
-    /// sky under these stars.
-    const EXACT_FIT: f64 = 5e-6 * 1.125;
     #[derive(Debug)]
     struct Case {
         name: &'static str,
@@ -106,12 +107,43 @@ fn fits_report_their_own_widths() {
                 case.name
             ),
             Some(expected) => assert!(
-                (eccentricity - expected).abs() <= 6.5e-7 + f64::from(f32::EPSILON),
+                (eccentricity - expected).abs() <= 3.2e-6 + f64::from(f32::EPSILON),
                 "{}: eccentricity {eccentricity} vs {expected}",
                 case.name
             ),
             None => assert_eq!(star.eccentricity, moments.eccentricity, "{}", case.name),
         }
+    }
+}
+
+/// Of one Moffat of β 2.5 and FWHM 4 the fit reads the half maximum, and the moments the Gaussian
+/// of its windowed second moments, 17 % wider: 4.678 px, from a replay of the window's iteration
+/// over the profile at a stamp of radius 7.
+#[test]
+fn a_moffats_moments_read_wider_than_its_half_maximum() {
+    let pos = DVec2::splat(64.0);
+    let profile = StarProfile::Moffat {
+        alpha: fwhm::to_alpha(4.0, 2.5) as f32,
+        beta: 2.5,
+    };
+    let pixels = SyntheticStar::new(pos.as_vec2(), 0.8, profile).stamp(USize2::new(128, 128), 0.1);
+    let measured = Measured::flat(&pixels, 0.1, 0.01);
+    let region = measured.region_at(pos);
+    for (centroid_method, fwhm, bound) in [
+        (CentroidMethod::WeightedMoments, 4.678, 0.01),
+        (
+            CentroidMethod::MoffatFit { beta: 2.5 },
+            4.0,
+            4.0 * (EXACT_FIT + f64::from(f32::EPSILON)),
+        ),
+    ] {
+        let config = MeasurementConfig {
+            centroid_method,
+            ..Default::default()
+        };
+        let star = measured.measure(&region, &config, 4.0).unwrap();
+        let error = (f64::from(star.fwhm) - fwhm).abs();
+        assert!(error <= bound, "{centroid_method:?}: {}", star.fwhm);
     }
 }
 

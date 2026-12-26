@@ -4,7 +4,7 @@ use common::{IntrospectEnum, USize2};
 use glam::{I64Vec2, IVec2};
 
 use crate::registration::warp_transform::WarpTransform;
-use crate::registration::warp_transform::footprint::{Footprint, RowSpan};
+use crate::registration::warp_transform::warp_footprint::{RowSpan, WarpFootprint};
 
 /// Which part of the sky a registered stack's master shows, on the pixel grid of its reference.
 ///
@@ -55,7 +55,7 @@ impl Framing {
         warps: &[&WarpTransform],
         light: USize2,
     ) -> Option<OutputFrame> {
-        let footprints = || warps.iter().map(|warp| Footprint::of(warp, light));
+        let footprints = || warps.iter().map(|warp| WarpFootprint::of(warp, light));
         let around = PixelBox::around(reference);
         let framed = match self {
             Self::Reference => return Some(OutputFrame::reference(reference)),

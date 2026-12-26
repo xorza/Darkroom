@@ -17,6 +17,8 @@ pub(crate) struct SetDefinition {
     pub(crate) id: CompoundId,
     pub(crate) definition: Change<Compound>,
     pub(crate) view: Change<GraphView>,
+    /// How many ghosts entering the document made of the definition after.
+    pub(crate) ghosted: usize,
 }
 
 impl SetDefinition {
@@ -40,6 +42,7 @@ impl SetDefinition {
     pub(super) const fn facts(&self) -> EditFacts {
         EditFacts {
             node_set: true,
+            entered_ghosts: self.ghosted,
             touched: Touched::Graph(GraphId::Compound(self.id)),
             program: true,
             definition: true,

@@ -54,7 +54,7 @@ pub enum LocalBgMethod {
 }
 
 /// Configuration for centroid refinement and metric measurement.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MeasurementConfig {
     pub centroid_method: CentroidMethod,
     pub local_bg: LocalBgMethod,

@@ -168,10 +168,6 @@ fn inverse_and_compose_round_trip_every_model() {
             let mapped = t.apply(p);
             assert!(inverse.apply(mapped).distance(p) < 1e-12, "{t} at {p:?}");
             assert!(
-                t.inverse().apply(mapped).distance(p) < 1e-12,
-                "{t} at {p:?}"
-            );
-            assert!(
                 t.compose(&inverse).apply(p).distance(p) < 1e-12,
                 "{t} at {p:?}"
             );

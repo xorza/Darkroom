@@ -20,7 +20,7 @@ use crate::exec::report::run_reporter::RunPhase;
 use crate::identity::NodeId;
 use crate::identity::program_id::ProgramId;
 use crate::internals::calls::Calls;
-use crate::internals::test_graph::TestGraph;
+use crate::internals::test_graph::{NodeSpec, TestGraph};
 use crate::internals::worker::{PATIENCE, TestWorker};
 use crate::runtime::node_step::NodeStep;
 use crate::worker::Worker;
@@ -39,6 +39,29 @@ fn assert_panicked_with(exited: Result<(), ExitError>, message: &str) {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
     assert_eq!(text, Some(message));
+}
+
+/// A node whose body signals `entered` and waits for `release`, counting its calls.
+fn held(spec: NodeSpec, entered: &Arc<Notify>, release: &Arc<Notify>, calls: &Calls) -> NodeSpec {
+    let (entered, release, calls) = (Arc::clone(entered), Arc::clone(release), calls.clone());
+    spec.lambda(async_lambda!(
+        move |_| {
+            entered = Arc::clone(&entered),
+            release = Arc::clone(&release),
+            calls = calls.clone()
+        } => {
+            calls.bump();
+            entered.notify_one();
+            release.notified().await;
+            Ok(())
+        }
+    ))
+}
+
+async fn entered(notify: &Notify) {
+    timeout(PATIENCE, notify.notified())
+        .await
+        .expect("the body did not run");
 }
 
 mod batching;

@@ -33,6 +33,11 @@ pub enum XTransPatternError {
     /// enumeration of the layouts passing every other check finds no third kind.
     #[error("invalid X-Trans greens: no solitary green to build the demosaic's hexagons around")]
     Hexagons,
+    /// Markesteijn takes the other of red and blue three rows or three columns away.
+    #[error(
+        "invalid X-Trans colors: row {row}, column {col} does not swap red and blue three pixels on"
+    )]
+    ColorSwap { row: usize, col: usize },
 }
 
 /// Why a size and a channel layout make no frame: no planar image, or one with a side past

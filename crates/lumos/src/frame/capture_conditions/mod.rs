@@ -177,7 +177,7 @@ impl CaptureConditions {
         let set: Vec<Self> = set.into_iter().collect();
         CaptureCondition::SETTINGS
             .into_iter()
-            .try_for_each(|condition| condition.check_agreement(set.iter().copied()))
+            .try_for_each(|condition| condition.check_agreement(set.iter().copied()).map(drop))
     }
 
     /// Whether every frame of `set` that states an exposure agrees with every other one on it.
@@ -189,7 +189,7 @@ impl CaptureConditions {
     pub(crate) fn check_exposures(
         set: impl IntoIterator<Item = Self> + Clone,
     ) -> Result<(), ConditionMismatch> {
-        CaptureCondition::Exposure.check_agreement(set)
+        CaptureCondition::Exposure.check_agreement(set).map(drop)
     }
 
     /// The first frame of `set` whose sensor temperature lies outside the tolerance of an earlier

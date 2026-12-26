@@ -4,7 +4,8 @@ use std::iter;
 #[tokio::test]
 async fn clear_resets_the_execution_graph() {
     let mut w = TestWorker::frames();
-    w.send_many([w.update(), w.fire("Frame Event", 0)]);
+    w.settle([w.update()]).await;
+    w.send(w.fire("Frame Event", 0));
     assert_eq!(w.run().await.logs(), ["1"]);
 
     // After Clear the frame event has no subscribers, so nothing runs.

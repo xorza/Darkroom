@@ -1,6 +1,6 @@
 //! Binding, rebinding, and unbinding one input port.
 
-use scenarium::{Binding, GhostSource, GraphId, InputPort, InputState};
+use scenarium::{GraphId, InputPort, InputState};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
@@ -39,17 +39,7 @@ impl Reversible for SetInput {
     }
 
     fn facts(&self) -> EditFacts {
-        // A kept constant shows in the value column as a constant does.
-        let constant = |state: &InputState| match state {
-            InputState::Live(binding) => matches!(binding, Binding::Const(_)),
-            InputState::Ghost(ghost) => matches!(ghost.source, GhostSource::Const(_)),
-            InputState::Unbound => false,
-        };
-        // A ghost on a port its node does not declare is what shows the port.
-        let ghost = |state: &InputState| matches!(state, InputState::Ghost(_));
         EditFacts {
-            ports: ghost(&self.state.from) || ghost(&self.state.to),
-            binding_kind: constant(&self.state.from) != constant(&self.state.to),
             program: true,
             definition: true,
             ..EditFacts::NONE

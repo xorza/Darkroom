@@ -16,6 +16,7 @@ use crate::worker::active_event_loop::ActiveEventLoop;
 use crate::worker::batch_intent::{BatchIntent, LoopCommand};
 use crate::worker::mailbox::{Mailbox, Taken};
 use crate::worker::protocol::{WorkerMessage, WorkerReport};
+use crate::worker::run_epoch::RunEpoch;
 use crate::worker::worker_task::{
     EventLoop, EventLoopTransition, ReportSink, WorkerRunReporter, WorkerTask,
 };
@@ -90,11 +91,12 @@ async fn an_applied_batch_hands_its_buffers_back() {
 #[test]
 fn event_loop_transition_covers_commands_and_graph_replacement() {
     let compiled: Arc<CompiledGraph> = Arc::new(CompiledGraph::bare([]));
+    let (mailbox, epoch) = (Arc::default(), RunEpoch::default());
     let states = || {
         [
             EventLoop::Off,
             EventLoop::Owed,
-            EventLoop::Running(ActiveEventLoop::bare()),
+            EventLoop::Running(ActiveEventLoop::start(Vec::new(), &mailbox, &epoch)),
         ]
     };
     let (preserve, stop, rebuild) = (

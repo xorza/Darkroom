@@ -147,7 +147,6 @@ fn indexed_header_checks_without_body_and_all_values_round_trip() {
         .collect::<Vec<_>>();
     let outputs = vec![
         DynamicValue::Unbound,
-        DynamicValue::Static(ConstValue::Null),
         DynamicValue::Static(ConstValue::Float(f64::from_bits(0x7ff8_0000_0000_0001))),
         DynamicValue::Static(ConstValue::Int(-42)),
         DynamicValue::Static(ConstValue::Bool(true)),
@@ -205,7 +204,7 @@ fn indexed_header_checks_without_body_and_all_values_round_trip() {
     .unwrap()
     .unwrap();
     assert_eq!(restored.len(), outputs.len());
-    for (actual, expected) in restored.iter().zip(&outputs).take(9) {
+    for (actual, expected) in restored.iter().zip(&outputs).take(8) {
         match (actual, expected) {
             (DynamicValue::Unbound, DynamicValue::Unbound) => {}
             (DynamicValue::Static(actual), DynamicValue::Static(expected)) => {
@@ -215,14 +214,14 @@ fn indexed_header_checks_without_body_and_all_values_round_trip() {
         }
     }
     assert_eq!(
-        restored[9].as_custom::<Blob>().unwrap().0.as_slice(),
+        restored[8].as_custom::<Blob>().unwrap().0.as_slice(),
         first_blob
     );
     assert_eq!(
-        restored[10].as_custom::<Blob>().unwrap().0.as_slice(),
+        restored[9].as_custom::<Blob>().unwrap().0.as_slice(),
         second_blob
     );
-    assert_eq!(restored[11].as_i64(), Some(99));
+    assert_eq!(restored[10].as_i64(), Some(99));
     assert_eq!(calls.count(), 2);
 }
 
@@ -479,4 +478,68 @@ fn malformed_header_lengths_tags_and_const_values_are_rejected() {
     }
 
     assert_eq!(DESC_LEN, 64);
+}
+
+/// A descriptor or a payload no write makes is refused by what is wrong with it, the payload's hash
+/// made to match so that its decode is what refuses. A list of one path "a" is 1 + 8 + 8 + 1 = 18
+/// bytes: a count of 2 needs 1 + 8 + 2·8 = 25, and a path of 9 bytes 17 + 9 = 26.
+#[test]
+fn a_payload_no_write_makes_is_refused_by_its_fault() {
+    let digest = Digest([6; 32]);
+    let library = Library::default();
+    let boolean = ConstValue::Bool(true);
+    let text = ConstValue::String("a".to_owned());
+    let paths = ConstValue::FsPaths(vec!["a".to_owned()]);
+    let body = header_len(1);
+    let invalid_utf8 = String::from_utf8(vec![0xff]).unwrap_err();
+    let cases: [(&ConstValue, usize, &[u8], FrameError); 8] = [
+        (
+            &paths,
+            body + 1,
+            &u64::MAX.to_le_bytes(),
+            FrameError::PathListLenOverflow,
+        ),
+        (
+            &paths,
+            body + 1,
+            &2u64.to_le_bytes(),
+            FrameError::PathCountExceedsPayload,
+        ),
+        (
+            &paths,
+            body + 9,
+            &9u64.to_le_bytes(),
+            FrameError::PathLenExceedsPayload,
+        ),
+        (&boolean, body, &[200], FrameError::UnknownConstVariant),
+        (&boolean, body, &[0], FrameError::UnknownConstVariant),
+        (
+            &text,
+            body + 9,
+            &[0xff],
+            FrameError::InvalidUtf8(invalid_utf8),
+        ),
+        (&boolean, FIXED_LEN, &[0], FrameError::UnboundMetadata),
+        (&boolean, FIXED_LEN + 20, &[1], FrameError::StaticMetadata),
+    ];
+    for (value, at, patch, refusal) in cases {
+        let outputs = [DynamicValue::Static(value.clone())];
+        let mut bytes = encoded(digest, &outputs, &library);
+        bytes[at..at + patch.len()].copy_from_slice(patch);
+        let hash = *blake3::hash(&bytes[body..]).as_bytes();
+        bytes[FIXED_LEN + PAYLOAD_LEN_OFFSET + 8..FIXED_LEN + DESC_LEN].copy_from_slice(&hash);
+        let error = BlobReader {
+            reader: &mut Cursor::new(&bytes),
+            file_len: bytes.len() as u64,
+            program_id: node(),
+            digest,
+            codecs: library.codecs(),
+        }
+        .read(&demand(1, &[]))
+        .unwrap_err();
+        assert!(
+            matches!(&error, CodecFormatError::Frame(frame) if *frame == refusal),
+            "{refusal}: {error}"
+        );
+    }
 }

@@ -259,16 +259,18 @@ impl<'a> Search<'a> {
     }
 
     /// The uniform iterations a best hypothesis with `inliers` of the pairs asks for: the adaptive
-    /// count at its inlier ratio, or every iteration while the ratio is below the configured
+    /// count for that many, or every iteration while their ratio is below the configured
     /// minimum.
     fn iteration_bound(&self, inliers: usize) -> usize {
         let config = &self.estimator.config;
-        let inlier_ratio = inliers as f64 / self.pairs.reference.len() as f64;
+        let pairs = self.pairs.reference.len();
+        let inlier_ratio = inliers as f64 / pairs as f64;
         if inlier_ratio < config.min_inlier_ratio {
             return config.max_iterations;
         }
         sampling::adaptive_iterations(
-            inlier_ratio,
+            inliers,
+            pairs,
             self.transform_type.min_points(),
             config.confidence,
             config.max_iterations,

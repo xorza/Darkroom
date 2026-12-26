@@ -27,8 +27,6 @@ impl ActiveEventLoop {
         mailbox: &Arc<Mailbox>,
         epoch: &RunEpoch,
     ) -> Self {
-        assert!(!armed_events.is_empty());
-
         let mut tasks = JoinSet::new();
         for ArmedEvent {
             event,
@@ -56,16 +54,12 @@ impl ActiveEventLoop {
         Self { tasks }
     }
 
-    /// Resolves only with a task's panic, which it resumes on the caller.
+    /// Resolves only with a task's panic, which it resumes on the caller; over no event, never.
     pub(crate) async fn failed(&mut self) -> Infallible {
-        let joined = self
-            .tasks
-            .join_next()
-            .await
-            .expect("an active loop holds its tasks");
-        match joined {
-            Ok(never) => never,
-            Err(error) => panic::resume_unwind(error.into_panic()),
+        match self.tasks.join_next().await {
+            Some(Ok(never)) => never,
+            Some(Err(error)) => panic::resume_unwind(error.into_panic()),
+            None => future::pending().await,
         }
     }
 
@@ -80,22 +74,6 @@ impl ActiveEventLoop {
                     error.is_cancelled(),
                     "an event task ends cancelled: {error}"
                 ),
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod test_internals {
-    use tokio::task::JoinSet;
-
-    use crate::worker::active_event_loop::ActiveEventLoop;
-
-    impl ActiveEventLoop {
-        /// A loop of no task.
-        pub(crate) fn bare() -> Self {
-            Self {
-                tasks: JoinSet::new(),
             }
         }
     }

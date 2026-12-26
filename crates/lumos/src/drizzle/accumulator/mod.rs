@@ -152,8 +152,8 @@ impl Drizzler {
     }
 
     /// How many output rows one band covers: several per worker so rayon can steal, since a band's
-    /// cost varies with how much of the input reaches it. Not tuned against the margin:
-    /// over-scanning at a band boundary is nearly free (see `FrameSource::band_scan`).
+    /// cost varies with how much of the input reaches it. Two bands both scan the pixels whose
+    /// drops can reach either, so a band is many times higher than a drop.
     fn balanced_band_rows(output_height: usize) -> usize {
         let target = par::threads() * BANDS_PER_WORKER;
         output_height.div_ceil(target.max(1)).max(1)

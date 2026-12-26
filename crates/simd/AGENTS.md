@@ -19,7 +19,8 @@ register. imaginarium and lumos build their kernels on it.
   crate, which branch on the platform; generic kernels alone, which deinterleave slowly on x86.
 - **Every op is specified to the bit, and `Portable` is its model**: a float-to-integer round
   clamps and rounds to nearest, ties to even; `max` and `min` are a compare and a select, so a NaN
-  and a signed zero decide alike on every Isa. A narrow takes lanes in range by contract, which
+  and a signed zero decide alike on every Isa. A round's bound is a `FullScale`, or what its output
+  type holds. Refused: a bound per lane, a contract to assert that no caller needs. A narrow takes lanes in range by contract, which
   `Portable` asserts.
 - **A kernel is bit-identical to its reference on one architecture; a new NaN's bits are not the
   same across two**: an op that makes a NaN sets its sign on x86 and clears it on aarch64

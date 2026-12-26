@@ -13,8 +13,8 @@ use lumos::{
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
-    ConstValue, DataType, DynamicValue, EnumVariant, FileMode, FuncBehavior, Library, LogLevel,
-    OutputDemand,
+    ConstValue, DataType, DynamicValue, EnumVariant, FileMode, Func, FuncBehavior, Library,
+    LogLevel, OutputDemand,
 };
 
 use crate::astro::config::preset::Preset;
@@ -100,16 +100,8 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
     let library = library(&MlModelPaths::default());
     let load = library.by_name("Load Astro Image").unwrap();
     for (path, object, from_fits) in [(&fits, Some("M31"), true), (&tiff, None, false)] {
-        let outputs = FuncInvoker::default()
-            .call(
-                load,
-                [
-                    ConstValue::FsPath(path.display().to_string()).into(),
-                    DynamicValue::Unbound,
-                ],
-            )
-            .await
-            .unwrap();
+        let path = path.display().to_string();
+        let outputs = run_on(load, &path, []).await.unwrap();
         let loaded = outputs[0].as_custom::<Image>().unwrap();
         assert!(
             matches!(loaded.planar(), Cow::Borrowed(_)),
@@ -142,24 +134,92 @@ async fn load_astro_image_keeps_the_decoded_metadata() {
     }
 }
 
-/// A mono floating-point FITS file of `samples` and no `DATAMAX`, as a program that states no scale
-/// writes one.
-fn undeclared_fits(samples: [f32; 2]) -> Vec<u8> {
+/// A one-plane floating-point FITS file of `samples`, `width` a row, with the cards `stated` and no
+/// other: no `DATAMAX`, as a program that states no scale writes one.
+fn fits(width: usize, samples: &[f32], stated: &[&str]) -> Vec<u8> {
     let mut file: Vec<u8> = [
-        "SIMPLE  =                    T",
-        "BITPIX  =                  -32",
-        "NAXIS   =                    2",
-        "NAXIS1  =                    2",
-        "NAXIS2  =                    1",
-        "END",
+        "SIMPLE  =                    T".to_owned(),
+        "BITPIX  =                  -32".to_owned(),
+        "NAXIS   =                    2".to_owned(),
+        format!("NAXIS1  = {width:>20}"),
+        format!("NAXIS2  = {:>20}", samples.len() / width),
     ]
-    .iter()
+    .into_iter()
+    .chain(stated.iter().map(ToString::to_string))
+    .chain(["END".to_owned()])
     .flat_map(|card| format!("{card:<80}").into_bytes())
     .collect();
     file.resize(2880, b' ');
-    file.extend(samples.into_iter().flat_map(f32::to_be_bytes));
-    file.resize(2 * 2880, 0);
+    file.extend(samples.iter().flat_map(|sample| sample.to_be_bytes()));
+    file.resize(file.len().next_multiple_of(2880), 0);
     file
+}
+
+/// What a run of `func` makes of `path`, as one file or as each of three frames, with `picks` in
+/// the inputs they name; its error as a report prints it.
+async fn run_on(
+    func: &Func,
+    path: &str,
+    picks: impl IntoIterator<Item = (&str, ConstValue)>,
+) -> Result<Vec<DynamicValue>, String> {
+    let mut inputs = default_inputs(func);
+    inputs[0] = match func.name() {
+        "Load Astro Image" => ConstValue::FsPath(path.to_owned()),
+        _ => ConstValue::FsPaths(vec![path.to_owned(); 3]),
+    }
+    .into();
+    if func.name() == "Build Masters" {
+        // Kept nowhere, so each run reads the frames.
+        inputs[5] = ConstValue::Bool(false).into();
+    }
+    for (name, value) in picks {
+        let idx = func.inputs().iter().position(|input| input.name == name);
+        inputs[idx.unwrap()] = value.into();
+    }
+    invoker()
+        .call(func, inputs)
+        .await
+        .map_err(|error| ErrorChain::new(&error).to_string())
+}
+
+/// A frame whose header names no pattern is refused by each node that loads files where its pixels
+/// show one, and opens as mono where Sensor says so. `BAYERPAT = 'TRUE'` states a mosaic of no
+/// phase, which Sensor gives.
+#[tokio::test]
+async fn the_sensor_reads_the_files_that_name_no_pattern() {
+    let dir = TempDir::new("lens-sensor");
+    // A sky of 0.25, 0.5, 0.5 and 0.375 over a 2 × 2 cell.
+    let sky: Vec<f32> = (0..64 * 64)
+        .map(|idx| [0.25, 0.5, 0.5, 0.375][idx % 2 + 2 * (idx / 64 % 2)])
+        .collect();
+    let file = |name: &str, stated: &[&str]| {
+        let path = dir.join(name);
+        fs::write(&path, fits(64, &sky, stated)).unwrap();
+        path.display().to_string()
+    };
+    let (silent, unphased) = (
+        file("silent.fits", &[]),
+        file("unphased.fits", &["BAYERPAT= 'TRUE    '"]),
+    );
+    let sensor = |pick: &str| [("Sensor", ConstValue::Enum(pick.to_owned()))];
+    let library = library(&MlModelPaths::default());
+    for name in ["Load Astro Image", "Build Masters", "Stack Lights"] {
+        let func = library.by_name(name).unwrap();
+        let refused = run_on(func, &silent, []).await.unwrap_err();
+        assert!(
+            refused.contains("names no color pattern"),
+            "{name}: {refused}"
+        );
+        let refused = run_on(func, &unphased, []).await.unwrap_err();
+        let advice = "set the sensor to its Bayer pattern";
+        assert!(refused.contains(advice), "{name}: {refused}");
+    }
+    let load = library.by_name("Load Astro Image").unwrap();
+    for (path, pick, channels) in [(&silent, "mono", 1), (&unphased, "grbg", 3)] {
+        let loaded = run_on(load, path, sensor(pick)).await.unwrap();
+        let image = Image::take_planar(loaded[0].clone()).unwrap();
+        assert_eq!(image.channel_count(), channels, "{pick}");
+    }
 }
 
 /// Samples of 0 and 65535 in a file that states no scale are refused by each node that loads files,
@@ -169,33 +229,12 @@ fn undeclared_fits(samples: [f32; 2]) -> Vec<u8> {
 async fn a_full_scale_reads_the_files_that_state_none() {
     let dir = TempDir::new("lens-full-scale");
     let path = dir.join("adu.fits");
-    fs::write(&path, undeclared_fits([0.0, 65_535.0])).unwrap();
+    fs::write(&path, fits(2, &[0.0, 65_535.0], &[])).unwrap();
     let path = path.display().to_string();
     let library = library(&MlModelPaths::default());
     let run = async |name: &str, scale: Option<f64>| {
-        let func = library.by_name(name).unwrap();
-        let mut inputs = default_inputs(func);
-        inputs[0] = match name {
-            "Load Astro Image" => ConstValue::FsPath(path.clone()),
-            _ => ConstValue::FsPaths(vec![path.clone(); 3]),
-        }
-        .into();
-        let input = func
-            .inputs()
-            .iter()
-            .position(|input| input.name == "Full Scale")
-            .unwrap();
-        if let Some(scale) = scale {
-            inputs[input] = ConstValue::Float(scale).into();
-        }
-        if name == "Build Masters" {
-            // Kept nowhere, so each run reads the frames.
-            inputs[5] = ConstValue::Bool(false).into();
-        }
-        invoker()
-            .call(func, inputs)
-            .await
-            .map_err(|error| ErrorChain::new(&error).to_string())
+        let picks = scale.map(|scale| ("Full Scale", ConstValue::Float(scale)));
+        run_on(library.by_name(name).unwrap(), &path, picks).await
     };
     let refusal = "floating-point samples reach 65535, and the file does not state their full scale; \
                    set Full Scale (65535 for 16-bit data)";
@@ -241,13 +280,10 @@ fn every_preset_input_takes_a_pick_or_its_builders_config() {
         let input = &lib.by_name(node).unwrap().inputs()[idx];
         assert_eq!(input.name, name, "{node}");
         assert!(input.required && !input.const_only, "{node} {name}");
-        assert!(
-            !input.domain.variants().is_empty(),
-            "{node} {name} offers picks"
-        );
+        let picks = lib.variants(input.data_type).unwrap();
         assert_eq!(
-            input.default_value.as_ref(),
-            Some(&input.domain.variants()[0].value),
+            input.default_value,
+            Some(ConstValue::Enum(picks[0].name.clone())),
             "{node} {name} starts on its first pick"
         );
         let built = lib.by_name(builder).unwrap();
@@ -433,19 +469,39 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
         config_data_type::<ExtractBg>()
     );
 
-    let mut inputs: Vec<DynamicValue> = builder
-        .inputs()
-        .iter()
-        .map(|input| input.default_value.clone().unwrap().into())
-        .collect();
-    inputs[0] = ConstValue::Int(-1).into();
+    let inputs = default_inputs(builder);
+    for (idx, value, refused) in [
+        (
+            0,
+            ConstValue::Int(-1),
+            "input 0 must be a whole number of at least 0, got -1",
+        ),
+        (
+            3,
+            ConstValue::Float(1e300),
+            "input 3 must be a finite number a 32-bit float holds, got 1e300",
+        ),
+    ] {
+        let mut inputs = inputs.clone();
+        inputs[idx] = value.into();
+        let error = FuncInvoker::default()
+            .call(builder, inputs)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), refused);
+    }
+
+    // Where the image comes first, a field's input is one further.
+    let denoise = lib.by_name("Denoise").unwrap();
+    let mut inputs = default_inputs(denoise);
+    inputs[1] = ConstValue::Int(-3).into();
     let error = FuncInvoker::default()
-        .call(builder, inputs)
+        .call(denoise, inputs)
         .await
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "field `tile_size` value -1 cannot be represented as usize"
+        "input 1 must be a whole number of at least 0, got -3"
     );
 }
 
@@ -456,7 +512,11 @@ async fn build_background_config_reflects_fields_and_rejects_invalid_values() {
 fn astro_nodes_are_registered_with_their_ports() {
     let lib = library(&MlModelPaths::default());
     let rows: [(&str, &[&str], &[&str]); 14] = [
-        ("Load Astro Image", &["Path", "Full Scale"], &["Image"]),
+        (
+            "Load Astro Image",
+            &["Path", "Full Scale", "Sensor"],
+            &["Image"],
+        ),
         (
             "Build Masters",
             &[
@@ -647,6 +707,10 @@ fn astro_nodes_are_registered_with_their_ports() {
     }
 }
 
+/// What a stack of fewer lights than its rejection needs says.
+const TOO_FEW_LIGHTS: &str = "Too few lights to reject outliers: the stack is their median, or \
+                              their mean where two or fewer reached.";
+
 fn logs(node: &FuncInvoker) -> Vec<(LogLevel, &str)> {
     node.logs()
         .iter()
@@ -707,6 +771,7 @@ async fn a_run_names_each_light_it_leaves_out() {
                 "Left out of the stack:\nblank.fits: target catalog has 0 stars, and \
                  registration needs 8"
             ),
+            (LogLevel::Warn, TOO_FEW_LIGHTS),
         ]
     );
 }
@@ -748,19 +813,18 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
     assert_eq!(size(&outputs), (260, 262));
     assert_eq!(
         logs(&node),
-        [(
-            LogLevel::Info,
-            "Stacked 3 of 3 lights, aligned to first.fits."
-        )]
+        [
+            (
+                LogLevel::Info,
+                "Stacked 3 of 3 lights, aligned to first.fits."
+            ),
+            (LogLevel::Warn, TOO_FEW_LIGHTS),
+        ]
     );
 
     let load = library.by_name("Load Astro Image").unwrap();
-    let path = ConstValue::FsPath(dir.join("first.fits").display().to_string()).into();
-    inputs[10] = invoker()
-        .call(load, vec![path, DynamicValue::Unbound])
-        .await
-        .unwrap()
-        .remove(0);
+    let path = dir.join("first.fits").display().to_string();
+    inputs[10] = run_on(load, &path, []).await.unwrap().remove(0);
     inputs[5] = DynamicValue::Unbound;
     inputs[11] = ConstValue::Enum("reference".to_owned()).into();
     let mut node = invoker();
@@ -768,10 +832,13 @@ async fn a_run_stacks_the_nights_of_its_light_sets() {
     assert_eq!(size(&outputs), (256, 256));
     assert_eq!(
         logs(&node),
-        [(
-            LogLevel::Info,
-            "Stacked 3 of 3 lights, aligned to the image given."
-        )]
+        [
+            (
+                LogLevel::Info,
+                "Stacked 3 of 3 lights, aligned to the image given."
+            ),
+            (LogLevel::Warn, TOO_FEW_LIGHTS),
+        ]
     );
 }
 
@@ -862,15 +929,21 @@ async fn a_processing_node_runs_its_op_under_its_inputs() {
         case("Color Balance", knobs, move |image| op.apply(image))
     };
     let hyperbolic = |[strength, local_intensity]: [f32; 2]| {
-        let points @ [sp, lp, hp, black_point] = [0.05, 0.01, 0.9, 0.02];
+        let points = [0.05, 0.01, 0.9, 0.02];
+        let [
+            symmetry_point,
+            shadow_protection,
+            highlight_protection,
+            black_point,
+        ] = points;
         let op = Stretch {
             method: StretchMethod::Ghs {
                 black_point,
-                d: strength,
-                b: local_intensity,
-                sp,
-                lp,
-                hp,
+                strength,
+                local_intensity,
+                symmetry_point,
+                shadow_protection,
+                highlight_protection,
             },
             color: ColorMode::ColorPreserving,
         };
@@ -981,7 +1054,8 @@ async fn hyperbolic_stretch_opens_unchanged_and_names_a_setting_out_of_range() {
     (inputs[3], inputs[4]) = (ConstValue::Float(0.5).into(), ConstValue::Float(0.6).into());
     let error = invoker().call(func, inputs).await.unwrap_err();
     let message = ErrorChain::new(&error).to_string();
-    assert!(message.contains("ghs lp"), "{message}");
+    assert!(message.contains("shadow_protection"), "{message}");
+    assert!(message.contains("symmetry_point"), "{message}");
 }
 
 /// Three frames wired to a role make that role's master and no other: a dark at input 0, a flat at
@@ -1022,7 +1096,8 @@ async fn build_masters_takes_each_role_from_its_own_input() {
 }
 
 /// A master that cannot be kept is told to the node, once for the role, and the node still gives
-/// it: darks of two folders. In one folder it is kept in silence.
+/// it: darks of two folders. In one folder it is kept in silence. That the darks are too few to
+/// reject outliers from is told each time, of a master read back from its folder too.
 #[tokio::test]
 async fn build_masters_warns_of_a_master_it_cannot_keep() {
     let dir = TempDir::new("lens-build-uncached");
@@ -1041,9 +1116,19 @@ async fn build_masters_warns_of_a_master_it_cannot_keep() {
         "a master is cached only when its frames share one folder, and '{}' and '{}' do not",
         darks[0], darks[2]
     );
+    let too_few = (
+        LogLevel::Warn,
+        "Too few darks to reject outliers: the stack is their median, or their mean where two or \
+         fewer reached.",
+    );
     for (frames, warned, kept) in [
-        (&darks[..], &[(LogLevel::Warn, apart.as_str())][..], false),
-        (&darks[..2], &[], true),
+        (
+            &darks[..],
+            &[(LogLevel::Warn, apart.as_str()), too_few][..],
+            false,
+        ),
+        (&darks[..2], &[too_few], true),
+        (&darks[..2], &[too_few], true),
     ] {
         let mut inputs = default_inputs(build);
         inputs[0] = ConstValue::FsPaths(frames.to_vec()).into();
@@ -1096,6 +1181,7 @@ async fn a_run_calibrates_with_the_masters_wired_to_it() {
         logs(&node),
         [
             (LogLevel::Info, "Stacked 2 of 2 lights, aligned to a.fits."),
+            (LogLevel::Warn, TOO_FEW_LIGHTS),
             (
                 LogLevel::Warn,
                 &warned("a dark whose exposure, or their own, is not stated")

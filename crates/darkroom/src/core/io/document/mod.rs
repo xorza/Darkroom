@@ -5,19 +5,26 @@
 //!   graphs name ([`scenarium::Manifest`]). A save derives the manifest from the library and a
 //!   load hands it to [`ReadDocument::reconciled`]; memory keeps none, as the file holds paths
 //!   relative and memory absolute ([`SavedPaths`]).
+//! - **A save looks at the file it replaces last, just before the rename**, once its own is whole
+//!   and on disk ([`SealedFile`](common::fs::SealedFile)), without a lock, as VS Code looks at the
+//!   time and size just before it writes
+//!   ([`fileService.ts`](https://github.com/microsoft/vscode/blob/main/src/vs/platform/files/common/fileService.ts)).
+//!   Refused: a lock file beside the project, as git's, which only Darkroom would honor.
 
 pub(crate) mod document_format;
 pub(crate) mod error;
-pub(crate) mod file_job;
+pub(crate) mod file_jobs;
 pub(crate) mod file_stamp;
+pub(crate) mod job_progress;
 pub(crate) mod resources;
 pub(crate) mod saved_paths;
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _};
+use std::io::{self, Read, Seek as _};
 use std::path::{self, Component, Path, PathBuf};
 
+use common::fs::{AtomicFile, PublicationMode};
 use common::{SerdeFormat, fs};
 use scenarium::{Library, Manifest};
 use serde::de::DeserializeOwned;
@@ -28,8 +35,8 @@ use crate::core::document::Document;
 use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document::document_format::DocumentFormat;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError, DocumentWriteError};
-use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::file_stamp::FileStamp;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::RefusedEntry;
 use crate::core::io::document::resources::bundle::{Bundle, BundledFiles, bundle};
 use crate::core::io::document::resources::resource_name::ResourceName;
@@ -40,12 +47,40 @@ const MAX_DOCUMENT_BYTES: u64 = 256 * 1024 * 1024;
 /// A document read from its file with the manifest saved beside it, and each resource of its
 /// archive it names that was not unpacked.
 #[derive(Debug)]
-pub(crate) struct Loaded {
+pub(crate) struct LoadedFile {
     pub(crate) document: ReadDocument,
     pub(crate) manifest: Manifest,
     pub(crate) refused: Vec<RefusedEntry>,
     /// The version of the file it was read from; `None` where the system states no time.
     pub(crate) stamp: Option<FileStamp>,
+    /// The form the file has, whatever its extension names.
+    pub(crate) format: DocumentFormat,
+}
+
+/// Where a save writes, and how.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SaveTarget<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) format: DocumentFormat,
+    pub(crate) paths: SavedPaths,
+    pub(crate) replace: Replace,
+}
+
+impl<'a> SaveTarget<'a> {
+    /// A file of its own at `path`: the form its extension names, its paths relative, in place of
+    /// anything.
+    pub(crate) fn new(path: &'a Path) -> Result<Self, DocumentSaveError> {
+        let format =
+            DocumentFormat::of_path(path).ok_or_else(|| DocumentSaveError::InvalidExtension {
+                path: path.to_path_buf(),
+            })?;
+        Ok(Self {
+            path,
+            format,
+            paths: SavedPaths::Relative,
+            replace: Replace::Any,
+        })
+    }
 }
 
 /// What a save may put its file in place of.
@@ -94,11 +129,11 @@ struct FileOwned {
 
 /// Read the document at `path` whole, the files an archive bundles unpacked beside it. What it holds
 /// is made consistent by [`ReadDocument::reconciled`], which the caller runs against its library.
-pub(crate) fn load(path: &Path) -> Result<Loaded, DocumentLoadError> {
+pub(crate) fn load(path: &Path) -> Result<LoadedFile, DocumentLoadError> {
     decode(path)?.into_loaded(path, &JobProgress::default())
 }
 
-impl Decoded {
+impl DecodedFile {
     /// Whether [`Self::into_loaded`] has a bundled file to write, which can take as long as the disk
     /// does.
     pub(crate) fn needs_unpack(&self, path: &Path) -> bool {
@@ -113,7 +148,7 @@ impl Decoded {
         self,
         path: &Path,
         progress: &JobProgress,
-    ) -> Result<Loaded, DocumentLoadError> {
+    ) -> Result<LoadedFile, DocumentLoadError> {
         let Self {
             file: FileOwned {
                 mut document,
@@ -121,6 +156,7 @@ impl Decoded {
             },
             archive,
             stamp,
+            format,
         } = self;
         let ReadDocument { document: read, .. } = &mut document;
         let untouched = read.untouched();
@@ -130,22 +166,27 @@ impl Decoded {
         };
         saved_paths::resolve(read, path)?;
         read.settle(&untouched);
-        Ok(Loaded {
+        Ok(LoadedFile {
             document,
             manifest,
             refused,
             stamp,
+            format,
         })
     }
 }
 
-/// Give `document` the paths a load of its save to `path` holds: relative in the file, and each
-/// bundled file where that load unpacks it. No file is read or written.
-pub(crate) fn read_back(document: &mut Document, path: &Path) -> Result<(), DocumentLoadError> {
-    if DocumentFormat::of_path(path) == Some(DocumentFormat::ZippedRon) {
+/// Give `document` the paths a load of its save to `path` as `format` holds: relative in the file,
+/// and each bundled file where that load unpacks it. No file is read or written.
+pub(crate) fn read_back(
+    document: &mut Document,
+    path: &Path,
+    format: DocumentFormat,
+) -> Result<(), DocumentLoadError> {
+    if format == DocumentFormat::ZippedRon {
         resources::relocate(document, path);
     }
-    SavedPaths::Relative.apply(document, path);
+    SavedPaths::Relative.apply(document, path, format);
     saved_paths::resolve(document, path)
 }
 
@@ -165,15 +206,16 @@ pub(crate) fn absolute_path(path: &Path) -> io::Result<PathBuf> {
 
 /// What a file holds, and the archive that held it, which a plain text file is not.
 #[derive(Debug)]
-pub(crate) struct Decoded {
+pub(crate) struct DecodedFile {
     file: FileOwned,
     archive: Option<ZipArchive<File>>,
     /// Read off the open file before its first byte.
     stamp: Option<FileStamp>,
+    format: DocumentFormat,
 }
 
 /// Read the text of the file at `path`, in either format; the files an archive bundles stay in it.
-pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
+pub(crate) fn decode(path: &Path) -> Result<DecodedFile, DocumentLoadError> {
     if DocumentFormat::of_path(path).is_none() {
         return Err(DocumentLoadError::InvalidExtension {
             path: path.to_path_buf(),
@@ -196,35 +238,44 @@ pub(crate) fn decode(path: &Path) -> Result<Decoded, DocumentLoadError> {
     file.rewind().map_err(read)?;
     // An archive is read where it lies, as its bundled files may exceed the document limit; plain
     // text is read whole.
-    let (ron, archive) = match DocumentFormat::of(&signature) {
+    let format = DocumentFormat::of(&signature);
+    let (ron, archive) = match format {
         DocumentFormat::Ron => (read_text(file, path)?, None),
         DocumentFormat::ZippedRon => {
             let mut archive = document_format::open_archive(file, path)?;
             (document_format::unzip(&mut archive, path)?, Some(archive))
         }
     };
-    Ok(Decoded {
+    Ok(DecodedFile {
         file: decode_text(&ron, path)?,
         archive,
         stamp,
+        format,
     })
 }
 
 /// The whole text of `file`, the one at `path`, within the document limit.
-pub(in crate::core) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
-    // One byte past the limit tells a file over it from one at it, without trusting a size the
-    // file system reported before the read.
+pub(crate) fn read_text(file: File, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
+    read_within(file, MAX_DOCUMENT_BYTES, path)
+}
+
+/// All `reader` gives of the document at `path`, `limit` bytes at most. It is grown as it reads,
+/// and one byte past the limit tells a document over it from one at it: a size a file system or an
+/// archive stated before the read is its word, which a reserve would trust with the whole limit.
+fn read_within(reader: impl Read, limit: u64, path: &Path) -> Result<Vec<u8>, DocumentLoadError> {
     let mut bytes = Vec::new();
-    file.take(MAX_DOCUMENT_BYTES + 1)
+    reader
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|source| DocumentLoadError::Read {
             path: path.to_path_buf(),
             source,
         })?;
-    if !fits(bytes.len() as u64) {
+    let size = bytes.len() as u64;
+    if size > limit {
         return Err(DocumentLoadError::DocumentTooLarge {
             path: path.to_path_buf(),
-            size: bytes.len() as u64,
+            size,
         });
     }
     Ok(bytes)
@@ -264,15 +315,12 @@ pub(in crate::core) fn encode_text(
     Ok(text)
 }
 
-/// Write `document` to `path` in the format its extension names, with the manifest `library`
-/// gives its funcs and its paths as `paths` says, in place of what `replace` allows. An archive
+/// Write `document` as `target` says, with the manifest `library` gives its funcs. An archive
 /// bundles each unpacked file the document names.
 pub(crate) fn save(
     document: &Document,
     library: &Library,
-    path: &Path,
-    paths: SavedPaths,
-    replace: Replace,
+    target: SaveTarget<'_>,
 ) -> Result<SaveReport, DocumentSaveError> {
     let manifest = document.graphs.manifest(library);
     write(
@@ -280,16 +328,14 @@ pub(crate) fn save(
             document,
             manifest: &manifest,
         },
-        path,
-        paths,
+        target,
         &BTreeSet::new(),
-        replace,
         &JobProgress::default(),
     )
 }
 
-/// [`save`] with its paths relative and the manifest the caller derived, bundling each file of
-/// `extra` too: what an export picked to carry. Only an archive bundles.
+/// [`save`] to a file of its own at `path` with the manifest the caller derived, bundling each file
+/// of `extra` too: what an export picked to carry. Only an archive bundles.
 pub(crate) fn save_bundling(
     document: &Document,
     manifest: &Manifest,
@@ -299,28 +345,25 @@ pub(crate) fn save_bundling(
 ) -> Result<SaveReport, DocumentSaveError> {
     write(
         FileRef { document, manifest },
-        path,
-        SavedPaths::Relative,
+        SaveTarget::new(path)?,
         extra,
-        Replace::Any,
         progress,
     )
 }
 
 fn write(
     file: FileRef<'_>,
-    path: &Path,
-    paths: SavedPaths,
+    target: SaveTarget<'_>,
     extra: &BTreeSet<String>,
-    replace: Replace,
     progress: &JobProgress,
 ) -> Result<SaveReport, DocumentSaveError> {
     let FileRef { document, manifest } = file;
-    let Some(format) = DocumentFormat::of_path(path) else {
-        return Err(DocumentSaveError::InvalidExtension {
-            path: path.to_path_buf(),
-        });
-    };
+    let SaveTarget {
+        path,
+        format,
+        paths,
+        replace,
+    } = target;
     debug_assert!(
         document.validate().is_ok(),
         "a saved document is consistent: {:?}",
@@ -344,7 +387,7 @@ fn write(
             });
         }
     };
-    paths.apply(&mut saved, path);
+    paths.apply(&mut saved, path, format);
     saved.settle(&document.untouched());
     let encoded = encode_text(
         &FileRef {
@@ -354,12 +397,15 @@ fn write(
         path,
     )?;
 
-    fs::publish(path, fs::PublicationMode::Durable, |file| {
-        format.write(file, &encoded, files, progress)?;
-        // Last, as an archive can take long to write.
-        check_replaced(path, replace)
-    })
-    .map_err(|error| {
+    let publish = || -> Result<(), DocumentWriteError> {
+        let mut file = AtomicFile::new(path, PublicationMode::Durable)?;
+        format.write(&mut file, &encoded, files, progress)?;
+        let sealed = file.seal()?;
+        // Last, as an archive can take long to write and to sync.
+        check_replaced(path, replace)?;
+        Ok(sealed.replace()?)
+    };
+    publish().map_err(|error| {
         let path = path.to_path_buf();
         match error {
             DocumentWriteError::Io(source) => DocumentSaveError::Publish { path, source },
@@ -415,13 +461,12 @@ pub(crate) mod internals {
 
     use crate::core::document::Document;
     use crate::core::io::document;
-    use crate::core::io::document::saved_paths::SavedPaths;
-    use crate::core::io::document::{Replace, SaveReport};
+    use crate::core::io::document::{SaveReport, SaveTarget};
 
     /// Save `document` to `path`, its paths relative and over whatever is there; what the save
     /// reports.
     pub(crate) fn save(document: &Document, library: &Library, path: &Path) -> SaveReport {
-        document::save(document, library, path, SavedPaths::Relative, Replace::Any).unwrap()
+        document::save(document, library, SaveTarget::new(path).unwrap()).unwrap()
     }
 }
 

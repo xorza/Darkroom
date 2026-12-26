@@ -75,12 +75,5 @@ impl From<(usize, usize)> for USize2 {
     }
 }
 
-impl From<USize2> for (usize, usize) {
-    #[inline]
-    fn from(size: USize2) -> Self {
-        (size.width, size.height)
-    }
-}
-
 #[cfg(test)]
 mod tests;

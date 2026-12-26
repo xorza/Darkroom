@@ -4,13 +4,12 @@
 //! `#[derive(Introspect)]` generates `impl common::Introspect` (see `common::introspect`): the
 //! `TYPE_ID` and `DISPLAY_NAME` the type-level `#[config(type_id = "…", name = "…")]` gives,
 //! `fields()` (a `common::FieldDesc` per struct field) and `from_fields()`, which rebuilds `Self`
-//! from `common::FieldValue`s, checking numeric conversions and falling back to the field's
-//! `Default` on a missing or mismatched value.
+//! from one `common::FieldValue` per field, checking numeric conversions.
 //!
 //! Field types map to a `common::FieldKind`: integers → `Int`, floats → `Float`, `bool` → `Bool`,
-//! `String` → `Str`, `Option<T>` → `T` but not required, anything else → an enum (the type must
-//! impl `common::IntrospectEnum`). `#[config(label = "…")]` on a field or an enum variant
-//! overrides the auto label, the name title-cased. A field states what a person reads of it,
+//! anything else → an enum (the type must impl `common::IntrospectEnum`), but for an `Option` and a
+//! `String`, which are refused. `#[config(label = "…")]` on a field or an enum variant overrides the
+//! auto label, its name in words. A field states what a person reads of it,
 //! `#[config(help = "…")]`, and a number the closed ends it lies between, `min = …, max = …`, the
 //! `max` left out where nothing bounds it. A type's display name is its own name in words
 //! (`BlendMode` → `Blend Mode`), which `name` overrides on either derive. The enum derive requires
@@ -26,7 +25,8 @@ mod words;
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
-use quote::quote;
+use quote::{format_ident, quote};
+use syn::ext::IdentExt as _;
 use syn::{Attribute, Data, DeriveInput, Fields, Ident, LitStr, parse_macro_input};
 
 use crate::field_config::FieldConfig;
@@ -59,14 +59,20 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     };
 
     let mut descs = Vec::new();
+    let mut held = Vec::new();
     let mut builders = Vec::new();
     for (idx, field) in named.named.iter().enumerate() {
-        let fname = field.ident.as_ref().expect("named field");
+        let ident = field.ident.as_ref().expect("named field");
+        let name = LitStr::new(&ident.unraw().to_string(), ident.span());
         let kind = Kind::of(&field.ty)?;
         let config = FieldConfig::parse(field, &kind)?;
-        descs.push(desc(fname, &config, &kind));
-        builders.push(builder(idx, fname, &kind));
+        descs.push(desc(ident, &name, &config, &kind));
+        let value = format_ident!("v{idx}");
+        let read = kind.read(&name, &value);
+        builders.push(quote!(#ident: #read));
+        held.push(value);
     }
+    let count = held.len();
 
     Ok(quote! {
         impl ::common::Introspect for #ident {
@@ -81,7 +87,14 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             fn from_fields(
                 values: &[::common::FieldValue],
             ) -> ::core::result::Result<Self, ::common::IntrospectError> {
-                let d = <Self as ::core::default::Default>::default();
+                let [ #(#held),* ] = values else {
+                    ::core::panic!(
+                        "`{}` has {} fields, given {}",
+                        ::core::stringify!(#ident),
+                        #count,
+                        values.len(),
+                    );
+                };
                 ::core::result::Result::Ok(Self { #(#builders),* })
             }
         }
@@ -129,8 +142,9 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<TokenStream> {
                 "IntrospectEnum requires fieldless (unit) variants",
             ));
         }
-        let name = words::snake_case(&variant.ident.to_string());
-        let label = variant_label(&variant.attrs)?.unwrap_or_else(|| prettify(&name));
+        let ident = variant.ident.unraw().to_string();
+        let name = words::snake_case(&ident);
+        let label = variant_label(&variant.attrs)?.unwrap_or_else(|| words::title_case(&ident));
         variants.push(&variant.ident);
         names.push(LitStr::new(&name, variant.ident.span()));
         labels.push(LitStr::new(&label, variant.ident.span()));
@@ -183,12 +197,11 @@ fn variant_label(attrs: &[Attribute]) -> syn::Result<Option<String>> {
 }
 
 /// The field's `FieldDesc`; `d`, the `Default` instance, is in scope at the call site.
-fn desc(fname: &Ident, config: &FieldConfig, kind: &Kind) -> TokenStream2 {
-    let name = fname.to_string();
+fn desc(ident: &Ident, name: &LitStr, config: &FieldConfig, kind: &Kind) -> TokenStream2 {
     let label = config
         .label
         .as_ref()
-        .map_or_else(|| prettify(&name), LitStr::value);
+        .map_or_else(|| prettify(&name.value()), LitStr::value);
     let help = &config.help;
     let span = config.span.as_ref().map_or_else(
         || quote!(::core::option::Option::None),
@@ -197,9 +210,8 @@ fn desc(fname: &Ident, config: &FieldConfig, kind: &Kind) -> TokenStream2 {
             quote!(::core::option::Option::Some(#span))
         },
     );
-    let required = kind.is_required();
     let field_kind = kind.tokens();
-    let default = kind.default_value(fname);
+    let default = kind.default_value(ident);
     quote! {
         ::common::FieldDesc {
             name: #name,
@@ -208,16 +220,11 @@ fn desc(fname: &Ident, config: &FieldConfig, kind: &Kind) -> TokenStream2 {
             kind: #field_kind,
             span: #span,
             default: #default,
-            required: #required,
         }
     }
 }
 
-fn builder(idx: usize, fname: &Ident, kind: &Kind) -> TokenStream2 {
-    let read = kind.read(idx, fname);
-    quote!(#fname: #read)
-}
-
+/// A field's name title-cased, its label.
 fn prettify(name: &str) -> String {
     name.split('_')
         .filter(|word| !word.is_empty())

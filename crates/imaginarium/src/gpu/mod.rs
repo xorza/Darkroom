@@ -1,46 +1,30 @@
 pub(crate) mod compute_kernel;
+pub(crate) mod error;
 pub(crate) mod gpu_image;
 pub(crate) mod packed_layout;
 
 use std::sync::OnceLock;
 
-use crate::error::GpuError;
 use crate::gpu::compute_kernel::ComputeKernel;
+use crate::gpu::error::GpuError;
 
 /// A GPU device and its queue, and each op's compute kernel, compiled on its first use.
+///
+/// # Panics
+/// An op or a transfer panics inside `wgpu` when the device is lost or its memory runs out.
 #[derive(Debug)]
 pub struct Gpu {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    kernels: Kernels,
+    pub(crate) kernels: Kernels,
 }
 
-/// The ops with a GPU kernel: a closed set, each kernel cached in its slot of [`Kernels`].
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum GpuOp {
-    ContrastBrightness,
-    Blend,
-    AffineWarp,
-}
-
-/// Each op's kernel, compiled on first use: a slot per [`GpuOp`], reached by the match in
-/// [`Kernels::slot`], so a new op is a compile error until it has one. Refused: an array
-/// sized by a hand-kept count and indexed by `op as usize`.
+/// The kernel of each op that has one, which the op compiles on its first use.
 #[derive(Debug, Default)]
-struct Kernels {
-    contrast_brightness: OnceLock<ComputeKernel>,
-    blend: OnceLock<ComputeKernel>,
-    affine_warp: OnceLock<ComputeKernel>,
-}
-
-impl Kernels {
-    const fn slot(&self, op: GpuOp) -> &OnceLock<ComputeKernel> {
-        match op {
-            GpuOp::ContrastBrightness => &self.contrast_brightness,
-            GpuOp::Blend => &self.blend,
-            GpuOp::AffineWarp => &self.affine_warp,
-        }
-    }
+pub(crate) struct Kernels {
+    pub(crate) contrast_brightness: OnceLock<ComputeKernel>,
+    pub(crate) blend: OnceLock<ComputeKernel>,
+    pub(crate) affine_warp: OnceLock<ComputeKernel>,
 }
 
 impl Gpu {
@@ -75,14 +59,6 @@ impl Gpu {
             queue,
             kernels: Kernels::default(),
         })
-    }
-
-    pub(crate) fn kernel(
-        &self,
-        op: GpuOp,
-        compile: impl FnOnce(&Self) -> ComputeKernel,
-    ) -> &ComputeKernel {
-        self.kernels.slot(op).get_or_init(|| compile(self))
     }
 
     pub(crate) fn wait(&self) {

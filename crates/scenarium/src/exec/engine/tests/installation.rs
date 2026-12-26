@@ -4,7 +4,9 @@ use crate::containers::col::Idx;
 /// A program of `ids`, nothing but identities, enough for the pairing the engine establishes at
 /// install.
 fn program(ids: &[ProgramId]) -> Arc<CompiledGraph> {
-    Arc::new(CompiledGraph::bare(ids.iter().copied()))
+    Arc::new(CompiledGraph::bare(
+        ids.iter().map(|&id| (id, FuncId::from_u128(1))),
+    ))
 }
 
 #[test]

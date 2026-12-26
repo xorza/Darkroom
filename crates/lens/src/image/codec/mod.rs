@@ -9,7 +9,7 @@ use imaginarium::{
     ChannelCount, ChannelLayout, ColorFormat, DescError, InterleavedDesc, PlanarImage, SampleType,
 };
 use lumos::{FlatGain, FrameDescError, FrameGain, ImageMetadata, PixelFlags, frame_desc};
-use scenarium::{CodecError, CustomType, CustomValue, CustomValueCodec};
+use scenarium::{CustomType, CustomValue, CustomValueCodec, ValueCodecError};
 use serde::{Deserialize, Serialize};
 
 use crate::image;
@@ -17,12 +17,14 @@ use crate::image::{Image, Pixels};
 
 /// The version of the layout `encode` writes: a cache of another version is rebuilt rather than
 /// misread.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// Channel count and sample type, then the width, the height and the record's length as
 /// little-endian `u64`s.
 const HEADER_LEN: u64 = 2 + 8 + 8 + 8;
-/// Bytes of a plane crossing between `f32`s and the stream at once.
-const PLANE_CHUNK: usize = 16 * 1024;
+/// Bytes of a plane crossing between `f32`s and the stream at once: what coreutils copies files by,
+/// where the throughput it measured on eleven systems stops rising
+/// ([ioblksize.h](https://github.com/coreutils/coreutils/blob/master/src/ioblksize.h)).
+const PLANE_CHUNK: usize = 256 * 1024;
 
 #[derive(Debug)]
 struct ImageCodec;
@@ -83,7 +85,11 @@ impl CustomValueCodec for ImageCodec {
     }
 
     /// The header, the record, the samples in the order the record names, then the flag plane.
-    fn encode(&self, value: &dyn CustomValue, writer: &mut dyn Write) -> Result<(), CodecError> {
+    fn encode(
+        &self,
+        value: &dyn CustomValue,
+        writer: &mut dyn Write,
+    ) -> Result<(), ValueCodecError> {
         let image = value
             .downcast_ref::<Image>()
             .expect("ImageCodec is only registered for the Image type");
@@ -118,7 +124,7 @@ impl CustomValueCodec for ImageCodec {
         &self,
         reader: &mut dyn Read,
         byte_len: u64,
-    ) -> Result<Arc<dyn CustomValue>, CodecError> {
+    ) -> Result<Arc<dyn CustomValue>, ValueCodecError> {
         if byte_len < HEADER_LEN {
             return Err(DecodeError::Short { byte_len }.into());
         }
@@ -204,7 +210,10 @@ impl CustomValueCodec for ImageCodec {
     }
 }
 
-fn read_planes(reader: &mut dyn Read, desc: InterleavedDesc) -> Result<PlanarImage, CodecError> {
+fn read_planes(
+    reader: &mut dyn Read,
+    desc: InterleavedDesc,
+) -> Result<PlanarImage, ValueCodecError> {
     let layout = match desc.color_format() {
         ColorFormat::MONO_F32 => ChannelLayout::Mono,
         ColorFormat::RGB_F32 => ChannelLayout::Rgb,

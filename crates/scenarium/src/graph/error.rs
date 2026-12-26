@@ -73,7 +73,7 @@ pub enum BindRejection {
 }
 
 /// Why a graph cannot hold a ghost subscription now, as
-/// [`Graph::admit_ghost_subscription`](crate::Graph::admit_ghost_subscription) answers.
+/// `Graph::admit_ghost_subscription` answers.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub enum GhostSubscriptionRejection {
     #[error("{node_id:?} is a ghost node")]

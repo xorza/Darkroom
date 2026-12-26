@@ -11,7 +11,7 @@
 //!   notes](https://blog.comfy.org/p/subgraph-official-release)). Refused: a copy by default, as
 //!   Nuke's Group, where ten copies of one pipeline are ten graphs to fix.
 
-use scenarium::{Compound, CompoundId, GraphId, NodeId, TypeNames};
+use scenarium::{Compound, CompoundId, GraphId, NodeId};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
@@ -53,7 +53,7 @@ impl MakeUnique {
             compound,
             side,
             library: None,
-            type_names: TypeNames::default(),
+            ghosted: 0,
         })));
         plan.graph(
             graph,

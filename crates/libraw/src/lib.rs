@@ -11,6 +11,7 @@ pub mod internals;
 mod libraw;
 mod process_params;
 mod processed_image;
+mod sensor_data;
 mod sensor_layout;
 mod shim;
 #[expect(

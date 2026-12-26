@@ -1,10 +1,13 @@
 //! The raster formats: decoding a file's bytes into an [`InterleavedImage`] and encoding one back.
 
+pub(crate) mod error;
 pub(crate) mod jpeg_quality;
 mod orient;
 pub(crate) mod raster_format;
+mod tiff_header;
 
-use std::io::{BufRead, Seek, Write};
+use std::hint;
+use std::io::{self, BufRead, Seek, SeekFrom, Write};
 
 use bytemuck::Pod;
 use image as image_lib;
@@ -12,7 +15,7 @@ use image_lib::codecs::jpeg::JpegEncoder;
 use image_lib::codecs::png::PngDecoder;
 use image_lib::metadata::Orientation;
 use image_lib::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
-use tiff::decoder::{Decoder, DecodingResult, Limits};
+use tiff::decoder::{Decoder, DecodingResult};
 use tiff::encoder::colortype::{
     ColorType, Gray8, Gray16, Gray32Float, RGB8, RGB16, RGB32Float, RGBA8, RGBA16, RGBA32Float,
 };
@@ -26,12 +29,13 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 
 use common::USize2;
 
+use crate::codec::error::{CodecError, TiffSampleType};
 use crate::codec::jpeg_quality::JpegQuality;
 use crate::codec::orient::oriented;
 use crate::codec::raster_format::RasterFormat;
+use crate::codec::tiff_header::{FileAlpha, TiffHeader};
 use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::sample::Sample;
-use crate::error::{CodecError, TiffSampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
@@ -43,9 +47,9 @@ pub(crate) trait BufReadSeek: BufRead + Seek {}
 
 impl<T: BufRead + Seek> BufReadSeek for T {}
 
-/// The image `input` holds in `format`, refused before allocating its samples when its
-/// header states more than `max_bytes` of them: straight alpha, and turned the way the file says
-/// it is seen.
+/// The image `input` holds in `format`, refused before allocating its samples when its header
+/// states more than `max_bytes` of them, or more than the system gives: straight alpha, and turned
+/// the way the file says it is seen.
 pub(crate) fn decode(
     input: &mut dyn BufReadSeek,
     format: RasterFormat,
@@ -58,11 +62,21 @@ pub(crate) fn decode(
     }
 }
 
-const fn check_stated(stated: u64, max_bytes: u64) -> Result<(), CodecError> {
+/// Refuses `stated` bytes past `max_bytes`, and ones the system does not give: the decoders
+/// allocate what a header states with no way to fail, which would stop the process.
+fn check_stated(stated: u64, max_bytes: u64) -> Result<(), CodecError> {
     if stated > max_bytes {
         return Err(CodecError::Oversized { stated, max_bytes });
     }
-    Ok(())
+    let unallocatable = CodecError::Unallocatable { stated };
+    let Ok(byte_len) = usize::try_from(stated) else {
+        return Err(unallocatable);
+    };
+    let mut memory = Vec::<u8>::new();
+    let given = memory.try_reserve_exact(byte_len);
+    // The compiler may leave out an allocation nothing reads, and take it for one that succeeds.
+    hint::black_box(&memory);
+    given.map_err(|_| unallocatable)
 }
 
 pub(crate) fn encode(
@@ -79,7 +93,7 @@ pub(crate) fn encode(
 }
 
 /// Refused: `image`'s own JPEG decoder, over the same `zune-jpeg`, which fills the rows a cut file
-/// lacks with gray and offers no way to tell.
+/// lacks with a neutral and offers no way to tell.
 fn load_jpeg(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedImage, CodecError> {
     const END_MARKER: [u8; 2] = [0xFF, 0xD9];
     let mut file = Vec::new();
@@ -108,7 +122,7 @@ fn jpeg_image(
     let longest = usize::from(u16::MAX);
     let options = options.set_max_width(longest).set_max_height(longest);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(file), options);
-    // The end of the file inside the picture is an error then, and not a gray rest.
+    // The end of the file inside the picture is an error then, and not a neutral rest.
     decoder.set_incremental_mode(true);
     decoder.decode_headers()?;
     let (format, stored) = match decoder.input_colorspace() {
@@ -132,8 +146,9 @@ fn jpeg_image(
 }
 
 fn load_png(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedImage, CodecError> {
-    // The caller's cap replaces the codec's 512 MiB default, which would refuse a large image.
-    let mut decoder = PngDecoder::with_limits(input, image_lib::Limits::no_limits())?;
+    // The limits bound what the codec holds beside the pixels: the chunks, the inflated color
+    // profile and one row. `check_stated` bounds the pixels.
+    let mut decoder = PngDecoder::with_limits(input, image_lib::Limits::default())?;
     check_stated(decoder.total_bytes(), max_bytes)?;
     let orientation = decoder.orientation()?;
     let image = png_image(DynamicImage::from_decoder(decoder)?)?;
@@ -162,20 +177,12 @@ fn png_image(img: DynamicImage) -> Result<InterleavedImage, CodecError> {
             desc(ColorFormat::RGB_U16)?,
             buffer.into_raw(),
         )),
-        DynamicImage::ImageRgb32F(buffer) => Ok(InterleavedImage::from_samples(
-            desc(ColorFormat::RGB_F32)?,
-            buffer.into_raw(),
-        )),
         DynamicImage::ImageRgba8(buffer) => Ok(InterleavedImage::from_samples(
             desc(ColorFormat::RGBA_U8)?,
             buffer.into_raw(),
         )),
         DynamicImage::ImageRgba16(buffer) => Ok(InterleavedImage::from_samples(
             desc(ColorFormat::RGBA_U16)?,
-            buffer.into_raw(),
-        )),
-        DynamicImage::ImageRgba32F(buffer) => Ok(InterleavedImage::from_samples(
-            desc(ColorFormat::RGBA_F32)?,
             buffer.into_raw(),
         )),
         DynamicImage::ImageLumaA8(_) => Ok(InterleavedImage::from_samples(
@@ -191,45 +198,18 @@ fn png_image(img: DynamicImage) -> Result<InterleavedImage, CodecError> {
 }
 
 fn load_tiff(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedImage, CodecError> {
-    let mut decoder = Decoder::new(input)?.with_limits(Limits::unlimited());
-
-    let (channel_count, bits) = match decoder.colortype()? {
-        tiff::ColorType::Gray(bits) => (ChannelCount::Mono, bits),
-        tiff::ColorType::RGB(bits) => (ChannelCount::Rgb, bits),
-        tiff::ColorType::RGBA(bits) => (ChannelCount::Rgba, bits),
-        color => return Err(CodecError::TiffColor(color)),
-    };
-    // A sample of another width is packed, or scaled to no full scale of its type.
-    if !matches!(bits, 8 | 16 | 32) {
-        return Err(CodecError::TiffBitDepth(bits));
-    }
-    let (width, height) = decoder.dimensions()?;
-    let size = USize2::new(width as usize, height as usize);
+    let file_len = byte_len(input).map_err(tiff::TiffError::from)?;
+    let mut decoder = Decoder::new(input)?;
+    let header = TiffHeader::read(&mut decoder, file_len, max_bytes)?;
+    let mut decoder = decoder.with_limits(header.limits);
     let desc = |sample_type| {
-        InterleavedDesc::checked(size, ColorFormat::new(channel_count, sample_type))
-            .map_err(CodecError::from)
+        InterleavedDesc::checked(
+            header.size,
+            ColorFormat::new(header.channel_count, sample_type),
+        )
+        .map_err(CodecError::from)
     };
-    // Every sample type this reads is as wide as its bit depth states, so the header alone sets
-    // what the decode allocates.
-    let pixel_byte_len = channel_count.count() as u64 * u64::from(bits / 8);
-    check_stated(
-        (size.pixel_count() as u64).saturating_mul(pixel_byte_len),
-        max_bytes,
-    )?;
-    let alpha = match decoder.find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)? {
-        Some(extra)
-            if channel_count == ChannelCount::Rgba
-                && extra.first() == Some(&ExtraSamples::AssociatedAlpha.to_u16()) =>
-        {
-            FileAlpha::Premultiplied
-        }
-        _ => FileAlpha::Straight,
-    };
-    let orientation = decoder
-        .find_tag_unsigned::<u16>(Tag::Orientation)?
-        .and_then(|value| u8::try_from(value).ok())
-        .and_then(Orientation::from_exif)
-        .unwrap_or(Orientation::NoTransforms);
+    let alpha = header.alpha;
 
     // The decoder reads only the first plane of a planar file, which `tiff_image`'s count check
     // refuses, and leaves out a pixel's samples past its color type.
@@ -246,16 +226,15 @@ fn load_tiff(input: &mut dyn BufReadSeek, max_bytes: u64) -> Result<InterleavedI
         DecodingResult::F16(_) => Err(CodecError::TiffSamples(TiffSampleType::F16)),
         DecodingResult::F64(_) => Err(CodecError::TiffSamples(TiffSampleType::F64)),
     }?;
-    Ok(oriented(image, orientation))
+    Ok(oriented(image, header.orientation))
 }
 
-/// How a file's color stands beside its alpha.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FileAlpha {
-    /// As every format of the crate holds it, or no alpha at all.
-    Straight,
-    /// The color already multiplied by the alpha, TIFF's associated alpha.
-    Premultiplied,
+/// How many bytes `input` holds, which stays at the position it is at.
+fn byte_len(input: &mut dyn BufReadSeek) -> io::Result<u64> {
+    let at = input.stream_position()?;
+    let end = input.seek(SeekFrom::End(0))?;
+    input.seek(SeekFrom::Start(at))?;
+    Ok(end)
 }
 
 fn tiff_image<T: Sample>(

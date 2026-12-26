@@ -1,9 +1,10 @@
-use std::io;
-use std::path::MAIN_SEPARATOR;
-use std::slice;
+use std::io::{self, Write as _};
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
+use std::time::Duration;
+use std::{slice, thread};
 
 use common::internals::non_unicode_name;
-use common::{CancelToken, FileId, FileIdentity, FileSystem, TempDir, Unreadable, fs};
+use common::{CancelToken, FileIdentity, FileSystem, TempDir, Unreadable, fs};
 
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
@@ -280,14 +281,12 @@ fn directory_identity_separates_non_utf8_names() {
 }
 
 /// A file identity folds every field `common::FileIdentity` states: identities differing in one
-/// field alone (an mtime before, at or after the epoch, a file id, a change time) digest apart.
-/// The id and change time catch a rewrite that restores the mtime (`cp -p`, `rsync -t`).
+/// field alone (an mtime before, at or after the epoch, a change time) digest apart.
 #[test]
 fn file_identity_folds_every_field() {
     let base = FileIdentity {
         len: 4,
         mtime_ns: 0,
-        file_id: None,
         changed_ns: None,
     };
     let digest_of = |file: FileIdentity| {
@@ -297,17 +296,16 @@ fn file_identity_folds_every_field() {
     };
 
     // The file-path tag, then `write_to`'s layout: len (u64 LE), mtime (i128 LE), and a 0 byte
-    // for each of the two fields the system did not state.
+    // for the change time the system did not state.
     let layout = [
         vec![InputTag::FilePath as u8],
         4u64.to_le_bytes().to_vec(),
         0i128.to_le_bytes().to_vec(),
-        vec![0, 0],
+        vec![0],
     ]
     .concat();
     assert_eq!(digest_of(base).0, *blake3::hash(&layout).as_bytes());
 
-    let id = |file| Some(FileId { volume: 1, file });
     let all = [
         ("epoch", digest_of(base)),
         (
@@ -332,20 +330,6 @@ fn file_identity_folds_every_field() {
             }),
         ),
         (
-            "file id 1",
-            digest_of(FileIdentity {
-                file_id: id(1),
-                ..base
-            }),
-        ),
-        (
-            "file id 2",
-            digest_of(FileIdentity {
-                file_id: id(2),
-                ..base
-            }),
-        ),
-        (
             "change time",
             digest_of(FileIdentity {
                 changed_ns: Some(0),
@@ -357,6 +341,40 @@ fn file_identity_folds_every_field() {
         for (right_name, right) in &all[i + 1..] {
             assert_ne!(left, right, "{left_name} must not alias {right_name}");
         }
+    }
+}
+
+/// A same-length edit whose modification time is put back moves the identity of the file, of a
+/// folder that holds it, and of a folder that links to it, on every system. 20 ms outlast a clock
+/// as coarse as the 15.6 ms Windows tick.
+#[test]
+fn an_edit_that_restores_the_mtime_moves_the_identity() {
+    let dir = TempDir::new("restored-mtime");
+    let links = TempDir::new("restored-mtime-links");
+    let file = dir.join("frame.bin");
+    fs::write(&file, b"aaaa").unwrap();
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    let mut paths = vec![file.as_path(), dir.path()];
+    if FileSystem::symlinks_allowed(links.path()) {
+        fs::symlink(&file, links.join("frame")).unwrap();
+        paths.push(links.path());
+    }
+    let identities = || -> Vec<Digest> {
+        paths
+            .iter()
+            .map(|path| fingerprint(&path.to_string_lossy()))
+            .collect()
+    };
+    let before = identities();
+    assert_eq!(identities(), before);
+
+    thread::sleep(Duration::from_millis(20));
+    let mut edit = fs::create(&file).unwrap();
+    edit.write_all(b"bbbb").unwrap();
+    edit.set_modified(modified).unwrap();
+    drop(edit);
+    for ((path, before), after) in paths.iter().zip(before).zip(identities()) {
+        assert_ne!(after, before, "{}", path.display());
     }
 }
 
@@ -416,5 +434,28 @@ async fn same_path_uses_one_identity_until_the_next_run() {
     assert!(
         cache.path_key(&path_text).unwrap().capacity() >= 4096,
         "and identifies the path under the key the last run held"
+    );
+}
+
+/// The files are folded by name, whatever order the file system lists them in: one of 9! = 362 880
+/// orders would come sorted by itself.
+#[test]
+fn a_folder_is_folded_in_name_order() {
+    let dir = TempDir::new("name-order");
+    fs::create_dir(dir.join("sub")).unwrap();
+    for name in ["h", "c", "f", "a", "e", "b", "g", "d", "sub/d"] {
+        fs::write(dir.join(name), b"x").unwrap();
+    }
+    let mut job = StampJob::default();
+    job.stamp_dir(dir.path(), &CancelToken::never()).unwrap();
+    let names: Vec<&[u8]> = job
+        .files
+        .iter()
+        .map(|file| &job.names[file.name.clone()])
+        .collect();
+    let nested = format!("sub{MAIN_SEPARATOR_STR}d");
+    assert_eq!(
+        names,
+        ["a", "b", "c", "d", "e", "f", "g", "h", &nested].map(str::as_bytes)
     );
 }

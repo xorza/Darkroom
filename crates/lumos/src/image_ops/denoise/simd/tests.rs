@@ -23,7 +23,7 @@ impl ShrinkRow<'_> {
         }
         Self::mirror_ends(self.energy, width);
         for x in 0..width {
-            let sum = (0..WINDOW).fold(0.0, |sum, column| sum + self.energy[x + column]);
+            let sum = (0..WINDOW).fold(0.0, |sum, col| sum + self.energy[x + col]);
             let mean = sum * (1.0 / (WINDOW * WINDOW) as f32);
             let signal = (mean - self.noise_variance).max(0.0).sqrt();
             let w = layer(REACH, x);

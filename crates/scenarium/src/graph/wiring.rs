@@ -97,38 +97,33 @@ impl Wiring {
             .copied()
     }
 
-    /// Bind `port` to `binding`, handing back what it was bound to.
-    pub fn bind(&mut self, port: InputPort, binding: Binding) -> Option<Binding> {
-        self.bindings.insert(port, binding)
+    /// Bind `port` to `binding`, in place of what it was bound to.
+    pub fn bind(&mut self, port: InputPort, binding: Binding) {
+        self.bindings.insert(port, binding);
     }
 
-    /// Unbind `port`, handing back what it was bound to.
-    pub fn unbind(&mut self, port: InputPort) -> Option<Binding> {
-        self.bindings.remove(&port)
-    }
-
-    /// Make `subscription`; whether it was not made yet.
-    pub fn subscribe(&mut self, subscription: Subscription) -> bool {
-        self.subscriptions.insert(subscription)
+    /// Make `subscription`; one already made stays.
+    pub fn subscribe(&mut self, subscription: Subscription) {
+        self.subscriptions.insert(subscription);
     }
 
     /// The wiring that touches any of `nodes`, from either end. `nodes` is ascending, each once:
     /// one node is `&[node_id]`.
     #[must_use]
-    pub fn touching(&self, nodes: &[NodeId]) -> Self {
+    pub(crate) fn touching(&self, nodes: &[NodeId]) -> Self {
         let touches = touches(nodes);
         Self {
             bindings: self
                 .bindings
                 .iter()
-                .filter(|(port, binding)| binding_touches(**port, binding, touches))
+                .filter(|(port, binding)| binding.touches(**port, touches))
                 .map(|(port, binding)| (*port, binding.clone()))
                 .collect(),
             subscriptions: self
                 .subscriptions
                 .iter()
                 .copied()
-                .filter(|subscription| subscription_touches(*subscription, touches))
+                .filter(|subscription| subscription.touches(touches))
                 .collect(),
         }
     }
@@ -140,13 +135,11 @@ impl Wiring {
         Self {
             bindings: self
                 .bindings
-                .extract_if(.., |port, binding| binding_touches(*port, binding, touches))
+                .extract_if(.., |port, binding| binding.touches(*port, touches))
                 .collect(),
             subscriptions: self
                 .subscriptions
-                .extract_if(.., |subscription| {
-                    subscription_touches(*subscription, touches)
-                })
+                .extract_if(.., |subscription| subscription.touches(touches))
                 .collect(),
         }
     }
@@ -179,15 +172,4 @@ impl<const N: usize> From<[(InputPort, Binding); N]> for Wiring {
 pub(super) fn touches(nodes: &[NodeId]) -> impl Fn(NodeId) -> bool + Copy + '_ {
     debug_assert!(nodes.is_sorted_by(|left, right| left < right));
     move |node_id| nodes.binary_search(&node_id).is_ok()
-}
-
-fn binding_touches(port: InputPort, binding: &Binding, touches: impl Fn(NodeId) -> bool) -> bool {
-    touches(port.node_id) || matches!(binding, Binding::Wire(output) if touches(output.node_id))
-}
-
-pub(super) fn subscription_touches(
-    subscription: Subscription,
-    touches: impl Fn(NodeId) -> bool,
-) -> bool {
-    touches(subscription.event.node_id) || touches(subscription.trigger.node_id)
 }

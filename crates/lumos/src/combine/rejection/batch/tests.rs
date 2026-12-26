@@ -11,7 +11,7 @@ use crate::combine::sample_lanes::{LANES, Lanes, NoiseLanes};
 
 /// Eleven frames at eight pixels whose samples are of every kind a clip meets: ordinary, tied, zero
 /// of either sign, subnormal, the largest, and absent or cut at either end.
-fn columns() -> Vec<Lanes> {
+fn cols() -> Vec<Lanes> {
     let kinds = [
         1.0,
         -2.5,
@@ -31,27 +31,27 @@ fn columns() -> Vec<Lanes> {
 }
 
 fn noise(frames: usize) -> NoiseLanes {
-    let column = |scale: f32| -> Vec<Lanes> {
+    let col = |scale: f32| -> Vec<Lanes> {
         (0..frames)
             .map(|idx| array::from_fn(|lane| scale * (1 + idx * 3 + lane) as f32))
             .collect()
     };
     NoiseLanes {
-        bg: column(0.125),
-        sky: column(0.0625),
-        per_unit: column(0.03125),
+        bg: col(0.125),
+        sky: col(0.0625),
+        per_unit: col(0.03125),
     }
 }
 
-fn bits(columns: &[Lanes]) -> Vec<[u32; LANES]> {
-    columns.iter().map(|row| row.map(f32::to_bits)).collect()
+fn bits(cols: &[Lanes]) -> Vec<[u32; LANES]> {
+    cols.iter().map(|row| row.map(f32::to_bits)).collect()
 }
 
 /// Every step of a clip gives the same bits on each tier the CPU has as on the portable one, the
 /// special values of its samples included.
 #[test]
 fn every_tier_clips_to_the_same_bits() {
-    let samples = columns();
+    let samples = cols();
     let frames = samples.len();
     let noise = noise(frames);
     let median = MedianNetwork::of_count(frames);
@@ -80,7 +80,7 @@ fn every_tier_clips_to_the_same_bits() {
             out.push(bits(&[summary.least_sigma, summary.variance_sum]));
             out.push(bits(&ratios));
             tier.run(Sort {
-                columns: &mut residuals,
+                cols: &mut residuals,
                 network: &sort,
             });
             out.push(bits(&residuals));

@@ -13,6 +13,11 @@
 //! stack. Refused: each layer's own spread, as Siril's per-band option reads it. The coarser the
 //! layer, the more nebula it holds, and a σ that counts it takes faint filaments for noise.
 //!
+//! A fill takes no part: each smoothing step reads the data alone ([`DataSmoother`]) and every
+//! plane is 0 at a fill, so no rule moves it. The pyramid still telescopes, as the op subtracts
+//! only what it removes. Refused: numerator and weight carried apart through the scales, three
+//! planes more; fills painted in first, which invents data the noise measure then reads.
+//!
 //! A **linear-domain** operation, run before the stretch, whose non-uniform gain would distort
 //! the noise statistics this relies on.
 
@@ -21,6 +26,7 @@ use std::{array, mem};
 use common::{Buffer2, Introspect, IntrospectEnum, PerWorker, par};
 use rayon::prelude::*;
 
+use crate::bit_buffer2::BitBuffer2;
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
@@ -29,6 +35,7 @@ use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::denoise::simd::{ShrinkRow, WINDOW};
 use crate::image_ops::error::OpError;
 use crate::math::wavelet;
+use crate::math::wavelet::data_smoother::DataSmoother;
 use crate::noise::clipped_rms::clipped_rms;
 use crate::noise::mrs_noise::NoisePlane;
 use ::simd::Kernel;
@@ -71,7 +78,8 @@ pub enum Threshold {
 
 /// Wavelet denoise of a *linear* image in place: à trous starlet shrinkage, per channel.
 ///
-/// Safe on any size: the scale count is clamped to what the dimensions support.
+/// Safe on any size: the scale count is clamped to what the size supports. A fill keeps its
+/// value and reaches no pixel beside it.
 #[derive(Debug, Clone, Copy, Introspect)]
 #[config(type_id = "ab942729-dc49-4518-aae4-9008bd33cea1")]
 pub struct Denoise {
@@ -126,17 +134,22 @@ impl Denoise {
         }
         let size = image.size();
         let scales = self.scales.min(wavelet::max_scales(size));
-        let mut smooths = Smooths::new(size);
+        let fills = image.fills();
+        let mut smooths = Smooths::new(size, fills.as_ref());
         let PlanesWithFlags { planes, flags } = image.planes_mut_with_flags(Edit::KeepsScale);
         let excluded = |idx: usize| flags.is_some_and(|flags| flags.is_flagged(idx));
-        for plane in planes {
+        for mut plane in planes {
+            par::copy_from_slice(smooths.fine.pixels_mut(), &plane);
+            if let Some(data) = &smooths.data {
+                data.zero_fills(&mut smooths.fine);
+            }
             let sigma = NoisePlane {
-                samples: plane,
+                samples: &smooths.fine,
                 excluded,
             }
             .sigma();
             if sigma > 0.0 {
-                self.denoise_channel(plane, sigma, excluded, scales, &mut smooths);
+                self.denoise_channel(&mut plane, sigma, excluded, scales, &mut smooths);
             }
         }
         Ok(())
@@ -145,21 +158,25 @@ impl Denoise {
     /// Denoise one channel of white-noise `sigma` in place over `scales` scales: reconstructs
     /// `c_J + Σ kept(w_j)` without materializing all planes, starting from the original (`c_0`) and
     /// subtracting only the *removed* noise per scale, so the coarse residual `c_J` is preserved
-    /// (`c_0 = c_J + Σ w_j`).
+    /// (`c_0 = c_J + Σ w_j`). `smooths.fine` holds the plane, 0 at each fill.
     fn denoise_channel(
         &self,
-        plane: &mut Buffer2<f32>,
+        plane: &mut [f32],
         mut sigma: f32,
         excluded: impl Fn(usize) -> bool + Sync,
         scales: usize,
         smooths: &mut Smooths,
     ) {
-        smooths.fine.pixels_mut().copy_from_slice(plane);
-        wavelet::atrous_smooth(&smooths.fine, &mut smooths.smooth, 1);
+        starlet_step(&mut smooths.data, &smooths.fine, &mut smooths.smooth, 1);
         for scale in 0..scales {
             let last = scale + 1 == scales;
             if !last {
-                wavelet::atrous_smooth(&smooths.smooth, &mut smooths.coarse, 2 << scale);
+                starlet_step(
+                    &mut smooths.data,
+                    &smooths.smooth,
+                    &mut smooths.coarse,
+                    2 << scale,
+                );
             }
             if scale == 1 {
                 let correlation = smooths.layer_sigma(&excluded) / (sigma * white(1));
@@ -180,14 +197,9 @@ impl Denoise {
     }
 
     /// Take from `plane` what `kept` leaves out of each coefficient of the layer `smooths` holds.
-    fn attenuate(
-        &self,
-        plane: &mut Buffer2<f32>,
-        smooths: &Smooths,
-        kept: impl Fn(f32) -> f32 + Sync,
-    ) {
+    fn attenuate(&self, plane: &mut [f32], smooths: &Smooths, kept: impl Fn(f32) -> f32 + Sync) {
         let strength = self.strength;
-        par::chunks_mut(plane.pixels_mut(), SAMPLES_PER_BLOCK)
+        par::chunks_mut(plane, SAMPLES_PER_BLOCK)
             .zip(par::chunks(smooths.fine.pixels(), SAMPLES_PER_BLOCK))
             .zip(par::chunks(smooths.smooth.pixels(), SAMPLES_PER_BLOCK))
             .for_each(|((plane, fine), smooth)| {
@@ -200,16 +212,17 @@ impl Denoise {
 
     /// [`Threshold::Bivariate`] on the layer `smooths` holds, of `noise_variance`: the `last` layer
     /// has no parent.
-    fn shrink(&self, plane: &mut Buffer2<f32>, smooths: &Smooths, noise_variance: f32, last: bool) {
+    fn shrink(&self, plane: &mut [f32], smooths: &Smooths, noise_variance: f32, last: bool) {
         let Smooths {
             fine,
             smooth,
             coarse,
+            data: _,
         } = smooths;
         let coarse = if last { smooth } else { coarse };
-        let (width, height) = (plane.width(), plane.height());
+        let (width, height) = (fine.width(), fine.height());
         let energies = PerWorker::new(|| vec![0.0f32; ShrinkRow::scratch_len(width)]);
-        par::chunks_mut(plane.pixels_mut(), width)
+        par::chunks_mut(plane, width)
             .enumerate()
             .for_each(|(y, out)| {
                 let rows: [usize; WINDOW] = array::from_fn(|row| {
@@ -258,6 +271,19 @@ fn white(scale: usize) -> f32 {
     wavelet::white_noise_sigma(scale) as f32
 }
 
+/// `src` smoothed at hole spacing `step` into `dst`, over its data alone where it has fills.
+fn starlet_step(
+    data: &mut Option<DataSmoother>,
+    src: &Buffer2<f32>,
+    dst: &mut Buffer2<f32>,
+    step: usize,
+) {
+    match data {
+        Some(data) => data.smooth(src, dst, step),
+        None => wavelet::atrous_smooth(src, dst, step),
+    }
+}
+
 /// Three smooths in a row, `c_j`, `c_{j+1}` and `c_{j+2}`: detail layer `w_j = c_j − c_{j+1}` and
 /// its parent `w_{j+1}`. Allocated once and shared across channels.
 #[derive(Debug)]
@@ -265,14 +291,17 @@ struct Smooths {
     fine: Buffer2<f32>,
     smooth: Buffer2<f32>,
     coarse: Buffer2<f32>,
+    /// `Some` for an image with fills alone.
+    data: Option<DataSmoother>,
 }
 
 impl Smooths {
-    fn new(size: USize2) -> Self {
+    fn new(size: USize2, fills: Option<&BitBuffer2>) -> Self {
         Self {
             fine: Buffer2::new_default(size),
             smooth: Buffer2::new_default(size),
             coarse: Buffer2::new_default(size),
+            data: fills.map(|fills| DataSmoother::new(size, |idx| fills.get(idx))),
         }
     }
 

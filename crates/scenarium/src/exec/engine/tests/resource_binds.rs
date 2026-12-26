@@ -116,7 +116,7 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
     let data_path = data.to_string_lossy().into_owned();
     // Where no path can be made unreadable, the test skips.
     let lock = || Unreadable::new(dir.path());
-    let warned = |run: &RunOutcome| {
+    let warned = |run: &RunRecord| {
         run.logs()
             .iter()
             .any(|line| line.contains("running uncached"))
@@ -124,7 +124,7 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
 
     // `loader` reads the file, so the locked directory reaches it as its own failure and
     // `dependent` skips as errored-upstream.
-    let assert_lambda_failed = |run: &RunOutcome, loader: &str, dependent: &str| {
+    let assert_lambda_failed = |run: &RunRecord, loader: &str, dependent: &str| {
         assert!(
             warned(run),
             "going uncached must be reported: {:?}",
@@ -205,6 +205,28 @@ async fn an_unidentifiable_path_runs_the_node_uncached() {
         ["ignores_path", "capture"],
         "and the node runs rather than being skipped"
     );
+
+    // A node a failed producer skips does not run, uncached or not, so it says nothing.
+    let mut g = TestGraph::new();
+    g.add("failing", |n| n.pure().output(DataType::Int).fails("boom"));
+    g.add("load_text", |n| {
+        loader(Observed::default())(n).input(DataType::Int)
+    });
+    g.add("capture", capture(Observed::default()));
+    g.constant("load_text", 0, ConstValue::FsPath(data_path.clone()));
+    g.wire("failing", ("load_text", 1));
+    g.wire("load_text", "capture");
+    let mut e = TestEngine::over(g);
+    let Some(locked) = lock() else {
+        return;
+    };
+    let run = e.run_sinks().await;
+    drop(locked);
+    assert!(matches!(
+        run.error("load_text"),
+        Some(RunError::SkippedUpstream)
+    ));
+    assert!(!warned(&run), "{:?}", run.logs());
 }
 
 /// A node no stamp can key, as it reads an impure producer, is not stamped again at its turn: a

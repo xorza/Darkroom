@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use crate::pipeline::anchor::Anchor;
 
 /// What the lights are aligned to, whose pixel grid the master takes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Reference {
     /// The sharpest frame most of the others register to, its median FWHM weighed by how many
     /// unsaturated stars it has beside the frame with the most.

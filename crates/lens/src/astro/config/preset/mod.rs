@@ -3,9 +3,9 @@
 use std::fmt;
 
 use common::{Introspect, IntrospectEnum};
-use scenarium::ValueVariant;
-use scenarium::{ConstValue, DynamicValue, InputDecl};
+use scenarium::{ConstValue, DynamicValue, EnumVariant, InputDecl};
 
+use crate::choice;
 use crate::config_node::{ConfigValue, config_data_type};
 
 /// A config family offered as presets. A pick expands into [`Self::Config`], what the node runs
@@ -18,19 +18,15 @@ pub(crate) trait Preset: IntrospectEnum + Copy + 'static {
 
     fn config(self) -> Self::Config;
 
-    /// The input: a detailed config's wire type, with the picks as constants, the first the
-    /// default.
+    /// The picks under their labels, the constants the detailed config's wire type takes.
+    fn picks() -> impl Iterator<Item = EnumVariant> {
+        choice::variants(Self::VARIANTS, Self::LABELS)
+    }
+
+    /// The input: a detailed config's wire type, starting on the first pick.
     fn input(name: &str) -> InputDecl {
-        let variants = Self::VARIANTS
-            .iter()
-            .zip(Self::LABELS)
-            .map(|(&variant, &label)| {
-                ValueVariant::new(label, ConstValue::Enum(variant.to_owned()))
-            })
-            .collect();
         InputDecl::required(name, config_data_type::<Self::Knobs>())
             .description("A preset, or a detailed config wired in.")
-            .variants(variants)
             .default(ConstValue::Enum(Self::VARIANTS[0].to_owned()))
     }
 
@@ -39,7 +35,7 @@ pub(crate) trait Preset: IntrospectEnum + Copy + 'static {
         match value.as_custom::<ConfigValue<Self::Knobs>>() {
             Some(config) => config.0.clone().into(),
             None => Self::from_variant(value.required_enum())
-                .expect("the load and the edit gate admitted the pick among the picker's variants")
+                .expect("the load and the edit gate admitted the pick among the type's picks")
                 .config(),
         }
     }

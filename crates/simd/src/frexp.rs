@@ -1,6 +1,6 @@
 //! [`Frexp`]: a mantissa and an exponent, split from each lane.
 
-/// [`F32x8::frexp`](crate::f32x8::F32x8::frexp)'s two parts, the exponent as an f32.
+/// A lane's two parts, the exponent as a float of the lane's type.
 #[derive(Debug, Clone, Copy)]
 pub struct Frexp<V> {
     pub mantissa: V,

@@ -45,7 +45,7 @@ fn newton(df: u32, tail: f64) -> f64 {
     let target = (2.0 * tail).libm_ln();
     let ln_scale = density_scale(df).libm_ln();
     let mut ln_t = expansion(nu, -normal::quantile(tail)).libm_ln();
-    let mut previous = f64::INFINITY;
+    let mut prev = f64::INFINITY;
     for _ in 0..NEWTON_STEPS_MAX {
         let point = Point::new(nu, ln_t);
         let ln_both = point.ln_two_sided_tail(ln_scale);
@@ -54,14 +54,14 @@ fn newton(df: u32, tail: f64) -> f64 {
         let step = (ln_both - target) * (ln_both - LN_2 - ln_t - ln_density).libm_exp();
         // A step that no longer shrinks is the tail's own rounding: the quantile is as close as
         // `f64` places it.
-        if step.abs() >= previous.abs() {
+        if step.abs() >= prev.abs() {
             return ln_t.libm_exp();
         }
         ln_t += step;
         if step.abs() <= 4.0 * f64::EPSILON * ln_t.abs().max(1.0) {
             return ln_t.libm_exp();
         }
-        previous = step;
+        prev = step;
     }
     unreachable!("Newton's steps from the expansion converge on a t quantile at {df} df, {tail}");
 }

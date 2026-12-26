@@ -20,7 +20,7 @@
 //! - **Add Node is Shift+A**, Blender's. Refused: Tab, Houdini's and Nuke's, which palantir
 //!   classes as focus travel.
 
-mod clip_commands;
+pub(crate) mod clip_commands;
 pub(crate) mod menu;
 pub(crate) mod pane_kind;
 
@@ -28,12 +28,13 @@ use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
-use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId};
+use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::collapse;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::fragment;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::keeps_boundary::keeps_boundary;
@@ -42,9 +43,9 @@ use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
-use crate::gui::frame::framing::{Framing, ZoomStep};
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
+use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
 
 /// Every action the editor offers by name.
@@ -101,11 +102,11 @@ pub(crate) struct CommandSpec {
     /// Title case; ends in an ellipsis when the command asks before it acts.
     pub(crate) label: &'static str,
     pub(crate) keys: Option<Shortcut>,
-    pub(crate) scope: Scope,
+    pub(crate) scope: CommandScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Scope {
+pub(crate) enum CommandScope {
     /// The file's commands, the history, the run, the panes.
     Window,
     /// A pane that shows the graph it acts on, so Delete removes nothing nobody is looking at.
@@ -190,7 +191,7 @@ impl Command {
     ];
 
     pub(crate) const fn spec(self) -> CommandSpec {
-        use Scope::{Graph, Window};
+        use CommandScope::{Graph, Window};
         const fn ctrl(c: char) -> Shortcut {
             Shortcut::ctrl(c)
         }
@@ -325,12 +326,62 @@ impl Command {
         }
     }
 
+    /// Whether the command leaves an open edit alone: it reads no value and hides no field. Any other
+    /// waits until the edit has committed.
+    pub(crate) const fn keeps_edit(self) -> bool {
+        match self {
+            Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomToActual
+            | Self::ZoomToFit
+            | Self::ZoomToSelection => true,
+            Self::NewDocument
+            | Self::OpenDocument
+            | Self::SaveDocument
+            | Self::SaveDocumentAs
+            | Self::PackResources
+            | Self::CancelJob
+            | Self::Quit
+            | Self::Undo
+            | Self::Redo
+            | Self::Cut
+            | Self::Copy
+            | Self::Paste
+            | Self::Duplicate
+            | Self::DuplicateWithWires
+            | Self::Delete
+            | Self::SelectAll
+            | Self::Rename
+            | Self::ShowPane(_)
+            | Self::CloseTab
+            | Self::CopyViewImage
+            | Self::SaveViewImage
+            | Self::Run
+            | Self::CancelRun
+            | Self::RunToSelection
+            | Self::ToggleEvents
+            | Self::ToggleRunOnChange
+            | Self::AddNode
+            | Self::ReplaceNode
+            | Self::OpenCompound
+            | Self::CollapseToCompound
+            | Self::ExpandCompound
+            | Self::MakeUnique
+            | Self::MakeLocal
+            | Self::ToggleLock
+            | Self::ExportCompound
+            | Self::SelectGhosts
+            | Self::RemoveGhosts
+            | Self::RemoveUnusedCompounds => false,
+        }
+    }
+
     /// Whether the command can be raised against `ctx`, the graph it acts on, and whether it
     /// shows checked. It reads the document and the frame's world alone, so a row drawn in the
     /// record and a chord read in the input stage answer alike.
     pub(crate) fn availability(self, ctx: GraphCtx<'_>) -> Availability {
         let document = ctx.document();
-        if self.spec().scope == Scope::Graph {
+        if self.spec().scope == CommandScope::Graph {
             let shown = TabRef::Graph(ctx.graph());
             if !document.layout.active_tabs().any(|tab| tab == shown) {
                 return Availability::Unavailable;
@@ -382,10 +433,10 @@ impl Command {
                 Availability::toggled(document.layout.all_tabs().any(|open| open == tab))
             }
             Self::CloseTab => Availability::when(closable_tab(ctx).is_some()),
-            Self::Run => Availability::when(!activity.is_executing()),
-            Self::CancelRun => Availability::when(activity.is_executing()),
+            Self::Run => Availability::when(activity.run != Some(RunKind::Asked)),
+            Self::CancelRun => Availability::when(activity.run.is_some()),
             Self::RunToSelection => Availability::when(runnable(ctx).is_some()),
-            Self::ToggleEvents => Availability::toggled(activity.event_loop_active()),
+            Self::ToggleEvents => Availability::toggled(activity.event_loop),
             Self::ToggleRunOnChange => {
                 Availability::toggled(ctx.run_mode() == RunMode::OnChange)
             }
@@ -450,7 +501,7 @@ impl Command {
             Self::Copy => {
                 clip_commands::copy(ui, document, graph, library, ctx.selected());
             }
-            Self::Paste => clip_commands::paste(ui, document, graph, library, out),
+            Self::Paste => ask(out, PaneAsk::Paste),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
@@ -472,11 +523,11 @@ impl Command {
                     ask(out, PaneAsk::Rename(node_id));
                 }
             }
-            Self::ZoomIn => ask(out, PaneAsk::Frame(Framing::Step(ZoomStep::In))),
-            Self::ZoomOut => ask(out, PaneAsk::Frame(Framing::Step(ZoomStep::Out))),
-            Self::ZoomToActual => ask(out, PaneAsk::Frame(Framing::Actual)),
-            Self::ZoomToFit => ask(out, PaneAsk::Frame(Framing::Fit)),
-            Self::ZoomToSelection => ask(out, PaneAsk::Frame(Framing::Selection)),
+            Self::ZoomIn => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::In))),
+            Self::ZoomOut => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::Out))),
+            Self::ZoomToActual => ask(out, PaneAsk::Frame(ViewFraming::Actual)),
+            Self::ZoomToFit => ask(out, PaneAsk::Frame(ViewFraming::Fit)),
+            Self::ZoomToSelection => ask(out, PaneAsk::Frame(ViewFraming::Selection)),
             Self::ShowPane(kind) => out.push_show(kind.tab()),
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
@@ -493,7 +544,7 @@ impl Command {
                 }
             }
             Self::ToggleEvents => {
-                let command = if ctx.run_state().activity().event_loop_active() {
+                let command = if ctx.run_state().activity().event_loop {
                     RunCommand::StopEvents
                 } else {
                     RunCommand::StartEvents
@@ -583,32 +634,24 @@ fn selected_nodes(ctx: GraphCtx<'_>) -> Vec<NodeId> {
         .collect()
 }
 
-/// The one node the selection holds, ties aside, or `None` for none or several.
-fn only_node(ctx: GraphCtx<'_>) -> Option<NodeId> {
-    let mut nodes = ctx.selected().iter().filter_map(|item| item.node());
-    let node_id = nodes.next()?;
-    nodes.next().is_none().then_some(node_id)
-}
-
-/// [`only_node`], when the graph holds it as a node and not as a ghost.
+/// The one selected node, when the graph holds it as a node and not as a ghost.
 fn only_live_node(ctx: GraphCtx<'_>) -> Option<NodeId> {
-    only_node(ctx).filter(|&node_id| ctx.body().find(node_id).is_some())
+    ctx.view()
+        .only_selected_node()
+        .filter(|&node_id| ctx.body().find(node_id).is_some())
 }
 
 fn only_instance(ctx: GraphCtx<'_>) -> Option<Instance> {
-    let node_id = only_node(ctx)?;
+    let node_id = ctx.view().only_selected_node()?;
     let compound = ctx.body().find(node_id)?.compound()?;
     Some(Instance { node_id, compound })
 }
 
-/// Whether the selection holds a node a copy takes: one the graph holds as a node, as a copy skips
-/// a ghost node, and no boundary node, which stays with its compound.
+/// Whether the selection holds a node a copy or a collapse takes ([`fragment::movable`]).
 fn selects_copyable(ctx: GraphCtx<'_>) -> bool {
-    let body = ctx.body();
-    ctx.selected()
-        .iter()
-        .filter_map(|item| body.find(item.node()?))
-        .any(|node| node.boundary().is_none())
+    fragment::movable(ctx.body(), ctx.selected())
+        .next()
+        .is_some()
 }
 
 /// Whether a Delete would take anything: a tie, a ghost node, or a node that is not a boundary
@@ -623,7 +666,7 @@ fn selects_removable(ctx: GraphCtx<'_>) -> bool {
 /// The program node a Run to Selected Node seeds: the one selected node, in the instance the
 /// pane shows, when it runs.
 fn runnable(ctx: GraphCtx<'_>) -> Option<ProgramId> {
-    ctx.node(only_node(ctx)?)
+    ctx.node(ctx.view().only_selected_node()?)
         .filter(|node| !node.ghost())?
         .runnable()
 }
@@ -631,7 +674,7 @@ fn runnable(ctx: GraphCtx<'_>) -> Option<ProgramId> {
 /// The node a Replace with… takes the place of: the one selected node, a ghost node included,
 /// unless it is a boundary node.
 fn replaceable(ctx: GraphCtx<'_>) -> Option<NodeId> {
-    let node_id = only_node(ctx)?;
+    let node_id = ctx.view().only_selected_node()?;
     let boundary = ctx.body().find(node_id).and_then(Node::boundary);
     boundary.is_none().then_some(node_id)
 }

@@ -13,6 +13,7 @@ use crate::drizzle::deposit::Deposit;
 use crate::drizzle::drizzle_frame::DrizzleFrame;
 use crate::drizzle::stack_rejection::StackRejection;
 use crate::frame::frame_norm::PointNorm;
+use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::frame::{Frame, Samples};
 use crate::image::linear_image::LinearImage;
@@ -56,17 +57,18 @@ impl OutlierMask {
     /// The pixels of `frame`, taken on `terms`, to leave out of its drizzle; `None` where nothing
     /// is asked of them.
     ///
-    /// With a `rejection`, those that lie past its bands from `stack`. And always each that carries
-    /// a bound (at saturation or the flat's floor) where the stack carries none: other frames
-    /// measured that place, and the stack left the bound out for them. A pixel the stack does not
-    /// cover is kept, and one either side only bounds is not compared.
+    /// With a `rejection`, those that lie past its bands from `stack`, and those of the frame's own
+    /// trails. And always each that carries a bound (at saturation or the flat's floor) where the
+    /// stack pixel under it carries none, as other frames measured that place. One stays: a bound
+    /// above the stack beside a pixel the stack only bounds, a clipped star's edge in a long
+    /// exposure. A pixel the stack does not cover is kept, and so is one the stack only bounds.
     pub(crate) fn of(
-        frame: &DrizzleFrame<Frame<impl Samples>>,
+        masked: &MaskedFrame<'_, impl Samples>,
         stack: &LinearImage,
-        terms: &FrameTerms,
         rejection: Option<&StackRejection>,
         scratch: &mut MaskScratch,
     ) -> Option<Self> {
+        let MaskedFrame { frame, .. } = masked;
         let image = &frame.source;
         let bounded = image
             .flags()
@@ -77,12 +79,12 @@ impl OutlierMask {
         let size = image.size();
         let blot = Blot::new(stack, &frame.warp, size, &mut scratch.blot);
         let sampler = blot.sampler();
-        let test = PixelTest::new(frame, terms, stack.size(), rejection);
+        let test = PixelTest::new(masked, stack, rejection);
         let mask = || BitBuffer2::new_default(size);
-        let (mut hits, mut suspects, mut bounds) = (mask(), mask(), mask());
+        let (mut hits, mut suspects, mut left_out) = (mask(), mask(), mask());
         hits.par_rows_mut()
             .zip(suspects.par_rows_mut())
-            .zip(bounds.par_rows_mut())
+            .zip(left_out.par_rows_mut())
             .chunks(BLOCK_ROWS)
             .enumerate()
             .for_each(|(block, rows)| {
@@ -90,13 +92,13 @@ impl OutlierMask {
                 let start = block * BLOCK_ROWS;
                 let read = start.saturating_sub(1)..(start + rows.len() + 1).min(size.height);
                 sampler.read(read, &mut stack_rows);
-                for (y, ((hits, suspects), bounds)) in (start..).zip(rows) {
+                for (y, ((hits, suspects), left_out)) in (start..).zip(rows) {
                     for (x, verdict) in test.row(y, &stack_rows).enumerate() {
                         let bit = 1 << (x % u64::BITS as usize);
                         let word = x / u64::BITS as usize;
                         match verdict {
                             Verdict::Kept => {}
-                            Verdict::Bound => bounds[word] |= bit,
+                            Verdict::LeftOut => left_out[word] |= bit,
                             Verdict::Suspect => suspects[word] |= bit,
                             Verdict::Hit => {
                                 hits[word] |= bit;
@@ -107,7 +109,7 @@ impl OutlierMask {
                 }
             });
         // The hits, and the suspects among the eight pixels around one.
-        let mut rejected = bounds;
+        let mut rejected = left_out;
         suspects.for_each_set(|at| {
             if hits.any_in_square(at, 1) {
                 rejected.set_at(at, true);
@@ -127,11 +129,19 @@ impl OutlierMask {
     }
 }
 
+/// A frame of a stack to hold to it: which of the stack's it is, and the terms it went in on.
+#[derive(Debug)]
+pub(crate) struct MaskedFrame<'a, S> {
+    pub(crate) frame: &'a DrizzleFrame<Frame<S>>,
+    pub(crate) idx: usize,
+    pub(crate) terms: &'a FrameTerms,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Kept,
-    /// A bound where the stack holds a measurement.
-    Bound,
+    /// On the frame's trail, or a bound where the stack holds a measurement.
+    LeftOut,
     /// Past the neighbour band.
     Suspect,
     /// Past the hit band.
@@ -142,8 +152,10 @@ enum Verdict {
 #[derive(Debug)]
 struct PixelTest<'a, S> {
     image: &'a Frame<S>,
+    idx: usize,
     pixel_weights: Option<&'a [f32]>,
     stack_size: USize2,
+    stack_flags: Option<&'a PixelFlags>,
     deposit: Deposit,
     slots: ArrayVec<SlotTest, 3>,
     rejection: Option<&'a StackRejection>,
@@ -157,17 +169,20 @@ struct SlotTest {
 
 impl<'a, S: Samples> PixelTest<'a, S> {
     fn new(
-        frame: &'a DrizzleFrame<Frame<S>>,
-        terms: &FrameTerms,
-        stack_size: USize2,
+        masked: &MaskedFrame<'a, S>,
+        stack: &'a LinearImage,
         rejection: Option<&'a StackRejection>,
     ) -> Self {
+        let &MaskedFrame { frame, idx, terms } = masked;
+        let stack_size = stack.size();
         let image = &frame.source;
         let extent = DVec2::new(stack_size.width as f64, stack_size.height as f64);
         Self {
             image,
+            idx,
             pixel_weights: frame.pixel_weight_map.as_ref().map(Buffer2::pixels),
             stack_size,
+            stack_flags: stack.flags(),
             deposit: Deposit::of(image),
             slots: terms
                 .slots
@@ -185,7 +200,7 @@ impl<'a, S: Samples> PixelTest<'a, S> {
     fn row(&self, y: usize, stack: &BlotRows) -> impl Iterator<Item = Verdict> {
         let start = y * self.image.size().width;
         let coverage = stack.coverage(y);
-        stack.flags(y).enumerate().map(move |(x, stack_flags)| {
+        stack.flags(y).enumerate().map(move |(x, around)| {
             if coverage[x] <= 0.0 {
                 return Verdict::Kept;
             }
@@ -201,26 +216,67 @@ impl<'a, S: Samples> PixelTest<'a, S> {
             {
                 return Verdict::Kept;
             }
-            let bounds = flags.intersection(QualityFlags::RESAMPLE_CARRIED);
-            if bounds.byte() & !stack_flags.byte() != 0 {
-                return Verdict::Bound;
-            }
-            if bounds
-                .union(stack_flags)
-                .intersects(QualityFlags::RESAMPLE_CARRIED)
+            let at = USizeVec2::new(x, y);
+            let on_stack = nearest(stack.points(y)[x], self.stack_size);
+            if self
+                .rejection
+                .is_some_and(|rejection| rejection.on_trail(self.idx, on_stack))
             {
+                return Verdict::LeftOut;
+            }
+            let on_stack = self.stack_size.idx_of(on_stack);
+            let under = self
+                .stack_flags
+                .map_or_else(QualityFlags::default, |flags| flags.at(on_stack));
+            let bounds = flags.intersection(QualityFlags::RESAMPLE_CARRIED);
+            if bounds != QualityFlags::default() {
+                let missing = bounds.without(under);
+                let is_measured = missing.without(around) != QualityFlags::default()
+                    || (missing != QualityFlags::default() && self.at_or_below(at, stack));
+                return if is_measured {
+                    Verdict::LeftOut
+                } else {
+                    Verdict::Kept
+                };
+            }
+            if under.intersects(QualityFlags::RESAMPLE_CARRIED) {
                 return Verdict::Kept;
             }
             self.rejection.map_or(Verdict::Kept, |rejection| {
-                self.compare(rejection, USizeVec2::new(x, y), stack)
+                self.compare(rejection, at, on_stack, stack)
             })
         })
     }
 
-    /// The pixel at `at` against the stack, past a band when any of its samples is.
-    fn compare(&self, rejection: &StackRejection, at: USizeVec2, stack: &BlotRows) -> Verdict {
+    /// Whether the samples of the pixel at `at`, on the stack's scale, sum to no more than what the
+    /// stack says they hold.
+    fn at_or_below(&self, at: USizeVec2, stack: &BlotRows) -> bool {
         let idx = self.image.size().idx_of(at);
-        let on_stack = nearest(stack.points(at.y)[at.x], self.stack_size);
+        let above = |channel: usize, slot: usize| {
+            let norm = &self.slots[slot].norm;
+            let point = stack.points(at.y)[at.x];
+            let value = self.image.channel(channel)[idx] * norm.gain + norm.bg(point);
+            value - stack.channel(slot, at.y)[at.x]
+        };
+        let above = match self.deposit {
+            Deposit::Mosaic(mosaic) => above(0, mosaic.slot_at(at)),
+            Deposit::Channels(layout) => (0..layout.count())
+                .map(|channel| above(channel, channel))
+                .sum(),
+        };
+        above <= 0.0
+    }
+
+    /// The pixel at `at`, which lies on the stack's pixel `on_stack`, against the stack, past a
+    /// band when any of its samples is.
+    fn compare(
+        &self,
+        rejection: &StackRejection,
+        at: USizeVec2,
+        on_stack: usize,
+        stack: &BlotRows,
+    ) -> Verdict {
+        let idx = self.image.size().idx_of(at);
         let miss = |channel: usize, slot: usize| {
             let sample = self.image.channel(channel)[idx];
             let scatter = rejection.scatter_at(slot, on_stack);
@@ -301,13 +357,10 @@ impl<'a, S: Samples> PixelTest<'a, S> {
     clippy::cast_sign_loss,
     reason = "a point on the stack lies half a pixel before its first centre at most, and the cast saturates"
 )]
-fn nearest(point: DVec2, size: USize2) -> usize {
+fn nearest(point: DVec2, size: USize2) -> USizeVec2 {
     let x = (point.x + 0.5) as usize;
     let y = (point.y + 0.5) as usize;
-    size.idx_of(USizeVec2::new(
-        x.min(size.width - 1),
-        y.min(size.height - 1),
-    ))
+    USizeVec2::new(x.min(size.width - 1), y.min(size.height - 1))
 }
 
 /// One sample of a pixel, and how the stack's frames scatter under it.
@@ -337,9 +390,10 @@ mod tests {
     use glam::{DVec2, IVec2, USizeVec2};
 
     use crate::combine::combined::FrameTerms;
+    use crate::combine::measured_set::trail_masks::TrailMasks;
     use crate::drizzle::blot_rejection::{BlotBand, BlotRejection};
     use crate::drizzle::drizzle_frame::DrizzleFrame;
-    use crate::drizzle::outlier_mask::{MaskScratch, OutlierMask};
+    use crate::drizzle::outlier_mask::{MaskScratch, MaskedFrame, OutlierMask};
     use crate::drizzle::stack_rejection::StackRejection;
     use crate::frame::frame_norm::{BgMatch, SlotNorm};
     use crate::image::cfa::bayer_pattern::BayerPattern;
@@ -401,8 +455,23 @@ mod tests {
         bands: Option<BlotRejection>,
     ) -> Option<Vec<(usize, usize)>> {
         let rejection = bands.map(StackRejection::alike);
-        let scratch = &mut MaskScratch::default();
-        let mask = OutlierMask::of(frame, stack, terms, rejection.as_ref(), scratch)?;
+        rejected(
+            &MaskedFrame {
+                frame,
+                idx: 0,
+                terms,
+            },
+            stack,
+            rejection.as_ref(),
+        )
+    }
+
+    fn rejected(
+        masked: &MaskedFrame<'_, impl Samples>,
+        stack: &LinearImage,
+        rejection: Option<&StackRejection>,
+    ) -> Option<Vec<(usize, usize)>> {
+        let mask = OutlierMask::of(masked, stack, rejection, &mut MaskScratch::default())?;
         let rejected: Vec<_> = (0..SIZE.pixel_count())
             .map(|idx| SIZE.point_of(idx))
             .filter(|&at| mask.rejects(at))
@@ -546,7 +615,8 @@ mod tests {
             cfa_type: None,
             report: RunReport::default(),
         };
-        let rejection = StackRejection::against(REJECTION.unwrap(), &product, Some(dispersion));
+        let rejection =
+            StackRejection::against(REJECTION.unwrap(), &product, Some(dispersion), None);
         let frame = DrizzleFrame::new(
             mono_image(
                 SIZE,
@@ -565,9 +635,12 @@ mod tests {
             WarpTransform::from(Transform::translation(DVec2::new(3.2, 0.0))),
         );
         let mask = OutlierMask::of(
-            &frame,
+            &MaskedFrame {
+                frame: &frame,
+                idx: 0,
+                terms: &FrameTerms::alike(1),
+            },
             &product.image,
-            &FrameTerms::alike(1),
             Some(&rejection),
             &mut MaskScratch::default(),
         )
@@ -634,6 +707,53 @@ mod tests {
             masked(&frame, &stack, &terms, None),
             Some(vec![(60, 5), (10, 15)])
         );
+    }
+
+    /// Beside a saturated star of the stack, at (40, 5), the blot of a frame half a pixel off reads
+    /// the star's bound for the pixels its kernel reaches. A frame pixel there is held by the stack
+    /// pixel under it, (43, 5), which measured: a bound below its 10 is left out and one above
+    /// stays, as the stack is no better than it there, and a pixel of no bound is compared.
+    #[test]
+    fn a_pixel_beside_a_saturated_star_is_held_to_the_one_under_it() {
+        let stack = flagged(
+            mono_image(SIZE, plane(10.0, &[])),
+            &[((40, 5), QualityFlags::SATURATED)],
+        );
+        let saturated: Pixels<'_, QualityFlags> = &[((43, 5), QualityFlags::SATURATED)];
+        for (level, flags, expected) in [
+            (1.0, saturated, vec![(43, 5)]),
+            (100.0, &[], vec![(43, 5)]),
+            (100.0, saturated, vec![]),
+        ] {
+            let frame = DrizzleFrame::new(
+                flagged(mono_image(SIZE, plane(10.0, &[((43, 5), level)])), flags),
+                WarpTransform::from(Transform::translation(DVec2::new(0.5, 0.0))),
+            );
+            assert_eq!(
+                masked(&frame, &stack, &FrameTerms::alike(1), REJECTION),
+                Some(expected),
+                "{level} {flags:?}"
+            );
+        }
+    }
+
+    /// The samples a trail's growth left out of the stack are left out of their own frame's
+    /// drizzle, whatever they hold, and of no other's: 40 pixels of frame 1 along row 12.
+    #[test]
+    fn a_grown_trail_leaves_its_own_frame() {
+        let stack = mono_image(SIZE, plane(10.0, &[]));
+        let trail: Vec<USizeVec2> = (20..60).map(|x| USizeVec2::new(x, 12)).collect();
+        let mut rejection = StackRejection::alike(REJECTION.unwrap());
+        rejection.trails = Some(TrailMasks::of_marks(SIZE, &[&[][..], &trail]));
+        let frame = in_place(mono_image(SIZE, plane(10.0, &[])));
+        for (idx, expected) in [(0, vec![]), (1, (20..60).map(|x| (x, 12)).collect())] {
+            let masked = MaskedFrame {
+                frame: &frame,
+                idx,
+                terms: &FrameTerms::alike(1),
+            };
+            assert_eq!(rejected(&masked, &stack, Some(&rejection)), Some(expected));
+        }
     }
 
     /// A photosite is held to the stack's plane of its color, and an RGB pixel is left out whole

@@ -12,6 +12,14 @@
 //! - **A pasted compound comes in by [`Entered`]'s rules**: one equal to the definition the
 //!   document holds under its id is that definition, and one that differs comes in under a fresh
 //!   id. Cost: a clip holds a constant's path as the document does.
+//! - **A paste is centered on the place it is asked at**, and steps by [`DUPLICATE_OFFSET`] while a
+//!   node already stands at exactly a place it takes, so a second paste does not hide the first. As
+//!   Blender puts the center of the copied nodes' bounds at the cursor
+//!   ([`clipboard.cc`](https://github.com/blender/blender/blob/main/source/blender/editors/space_node/clipboard.cc)).
+//!   Refused: a fixed offset from where the nodes were copied, which lands out of view in another
+//!   graph; that place, and the view's center when it is out of view, as
+//!   [Figma](https://help.figma.com/hc/en-us/articles/4409078832791) has it, two rules with an "in
+//!   view" to define. Cost: a paste does not land beside its original; Duplicate does.
 //! - **A clip is checked where it is parsed**, and [`Clip::parse`] is the one way in: the order of
 //!   its compounds is derived, its references are held. Refused: relying on the trial commit, which
 //!   runs after the code that trusts them.
@@ -23,47 +31,33 @@ use std::str;
 
 use common::SerdeFormat;
 use glam::Vec2;
-use scenarium::{
-    Compound, CompoundId, ConstValue, GraphId, GraphSet, Library, Manifest, NodeId, PathForm,
-};
+use scenarium::{CompoundId, ConstValue, GraphId, GraphSet, Library, Manifest, NodeId, PathForm};
 use serde::{Deserialize, Serialize};
 
 use crate::core::clip::error::PasteError;
 use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::bring_in::{Carried, Entered};
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
 use crate::core::edit::fragment::Fragment;
+use crate::core::edit::graph_intent::DUPLICATE_OFFSET;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::plan::Plan;
 
-pub(crate) const HEADER: &str = "darkroom clip 3";
-
-/// How far from where its nodes were copied a paste lands them, so a paste into the same graph
-/// does not hide the original.
-pub(crate) const PASTE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
+pub(crate) const HEADER: &str = "darkroom clip 4";
 
 /// The most text a clip is read from.
 pub(crate) const MAX_BYTES: usize = 16 << 20;
 
-/// A fragment and each compound it places, however deep, with the manifest of what each
-/// func they name declared in the build that copied, so a paste into a build that lacks one keeps
-/// a ghost node that says what it was.
+/// A fragment and each compound it places, however deep, with the manifest of what each func they
+/// name declared in the build that copied and what its document called each type, so a paste into a
+/// build that lacks one keeps a ghost node that says what it was and shows the type by its name.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Clip {
     fragment: Fragment,
-    compounds: Vec<ClipCompound>,
+    compounds: Vec<Carried>,
     manifest: Manifest,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClipCompound {
-    id: CompoundId,
-    compound: Compound,
-    view: GraphView,
 }
 
 impl Clip {
@@ -86,25 +80,19 @@ impl Clip {
                 }
             }
         }
-        let compounds: Vec<ClipCompound> = order
+        let compounds: Vec<Carried> = order
             .into_iter()
-            .map(|id| ClipCompound {
-                id,
-                compound: document
-                    .graphs
-                    .compound(id)
-                    .expect("a copied instance places a held compound")
-                    .into(),
-                view: document.view(GraphId::Compound(id)).clone(),
-            })
+            .map(|id| Carried::of(document, id))
             .collect();
         let mut carried = GraphSet::default();
-        for clip in &compounds {
-            carried.insert_compound(clip.id, clip.compound.clone());
+        for definition in &compounds {
+            carried.insert_compound(definition.id, definition.compound.clone());
         }
+        // The document's names, as the fragment's own ghosts name types too.
+        let types = document.graphs.manifest(library).types().clone();
         Some(Self {
             fragment,
-            manifest: carried.manifest(library),
+            manifest: carried.manifest(library).with_types(types),
             compounds,
         })
     }
@@ -165,7 +153,7 @@ impl Clip {
             && paths.all(|path| PathForm::of(path) != PathForm::Relative)
     }
 
-    /// Plan pasting this clip into `graph`, its nodes `offset` from where they were copied, under
+    /// Plan pasting this clip into `graph`, its nodes centered on `at` ([`Self::landing`]), under
     /// fresh ids. Each compound it carries comes in by [`Entered`]'s rules. A clip that does not
     /// fit the document is refused here, on a copy of the document: an edit the gate takes as
     /// malformed is the clip's fault, not a widget's bug, which panics. A copy per paste, a
@@ -175,31 +163,20 @@ impl Clip {
         document: &Document,
         graph: GraphId,
         library: &Library,
-        offset: Vec2,
+        at: Vec2,
     ) -> Result<Plan, PasteError> {
+        let offset = self.landing(document.view(graph), at);
         let Self {
             mut fragment,
             compounds,
             manifest,
         } = self;
-        let carried = compounds
-            .into_iter()
-            .map(|clip| Carried {
-                id: clip.id,
-                compound: clip.compound,
-                view: clip.view,
-                library: None,
-                locked: false,
-            })
-            .collect();
-        let brought =
-            Entered::parse(carried, library, &manifest).bring_into(document, fragment.placed());
+        let brought = Entered::parse(compounds, CarriedFrom::Clip, library, &manifest)
+            .bring_into(document, fragment.placed());
         fragment.repoint(|id| brought.id(id));
         let fragment = fragment.remap(|| NodeId::unique().as_u128()).fragment;
         let mut plan = Plan::default();
-        for compound in brought.compounds {
-            plan.compound(CompoundIntent::Add(Box::new(compound)));
-        }
+        plan.bring(brought);
         plan.graph(graph, fragment.into_intents(offset));
         let mut trial = document.clone();
         plan.clone().commit(&mut trial, library, &mut Vec::new())?;
@@ -209,6 +186,24 @@ impl Clip {
             trial.graphs.validate_with(library)
         );
         Ok(plan)
+    }
+
+    /// How far from where they were copied its nodes land in the graph `view` shows: the center of
+    /// their places at `at`, then a [`DUPLICATE_OFFSET`] further while a node stands at exactly a
+    /// place one of them takes, one step at most for each node the view places.
+    fn landing(&self, view: &GraphView, at: Vec2) -> Vec2 {
+        let poss = || self.fragment.poss();
+        let min = poss().fold(Vec2::INFINITY, Vec2::min);
+        let max = poss().fold(Vec2::NEG_INFINITY, Vec2::max);
+        let mut offset = at - (min + max) * 0.5;
+        let held = || view.node_placements.values();
+        for _ in held() {
+            if !poss().any(|pos| held().any(|placed| placed.pos == pos + offset)) {
+                break;
+            }
+            offset += DUPLICATE_OFFSET;
+        }
+        offset
     }
 }
 

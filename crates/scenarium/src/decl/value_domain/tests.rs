@@ -3,11 +3,9 @@ use crate::data::data_type::DataType;
 use crate::data::data_type::Strictness;
 use crate::decl::ports::error::PortsError;
 use crate::decl::ports::{InputDecl, Numbered, Ports};
-use crate::decl::value_domain::ValueDomain;
 use crate::decl::value_domain::float_span::FloatSpan;
 use crate::decl::value_domain::int_span::IntSpan;
 use crate::decl::value_domain::span_error::SpanError;
-use crate::decl::value_domain::value_variant::ValueVariant;
 use crate::identity::PortId;
 
 /// A span's checked constructors refuse an empty span and a non-finite end; the others build one.
@@ -36,7 +34,7 @@ fn a_span_is_valid_by_construction() {
 }
 
 /// Each end is held, past either end is not, a floor alone holds everything above it, and a
-/// clamp lands on the nearer end; the fraction of a two-ended span is the value's share of it.
+/// clamp lands on the nearer end.
 #[test]
 fn a_span_holds_its_ends_and_clamps_to_them() {
     let share = FloatSpan::between(0.0, 1.0);
@@ -54,22 +52,6 @@ fn a_span_holds_its_ends_and_clamps_to_them() {
     for infinity in [f64::INFINITY, f64::NEG_INFINITY] {
         assert!(!FloatSpan::at_least(0.0).contains(infinity), "{infinity}");
     }
-    // The full range of `f64`: its length overflows, its halves do not; -MAX/2 + MAX/2 is 0, the
-    // middle.
-    let full = FloatSpan::between(-f64::MAX, f64::MAX);
-    assert_eq!(full.fraction(0.0), Some(0.5));
-    assert_eq!(full.fraction(f64::MAX), Some(1.0));
-    assert_eq!(
-        full.fraction(f64::INFINITY),
-        Some(1.0),
-        "held to the ceiling"
-    );
-    assert_eq!(share.fraction(0.25), Some(0.25));
-    assert_eq!(share.fraction(-3.0), Some(0.0));
-    assert_eq!(share.fraction(f64::NAN), None);
-    // (2.5 - -1) / (4 - -1) = 3.5 / 5 = 0.7.
-    assert_eq!(FloatSpan::between(-1.0, 4.0).fraction(2.5), Some(0.7));
-    assert_eq!(FloatSpan::at_least(1.0).fraction(3.0), None);
 
     let count = IntSpan::at_least(0);
     assert!(count.contains(0));
@@ -81,8 +63,8 @@ fn a_span_holds_its_ends_and_clamps_to_them() {
 }
 
 /// The const gate holds a span: a float input of [0, 1] takes 0 and 1 and refuses -0.1 and 1.1,
-/// an authored integer inside it too, as the func reads it as that float; Null still answers by
-/// the input's need, and a picker still takes exactly what it offers.
+/// an authored integer inside it too, as the func reads it as that float; a text is the type's to
+/// refuse. No input takes a float that is not finite, one of any type or no span included.
 #[test]
 fn the_const_gate_holds_the_domain() {
     let alpha =
@@ -97,27 +79,20 @@ fn the_const_gate_holds_the_domain() {
     assert!(!takes(&alpha, ConstValue::Float(1.1), declared));
     assert!(takes(&alpha, ConstValue::Int(1), Strictness::Authored));
     assert!(!takes(&alpha, ConstValue::Int(2), Strictness::Authored));
-    assert!(
-        takes(&alpha, ConstValue::Null, declared),
-        "an optional input"
-    );
+    assert!(!takes(&alpha, ConstValue::from("1"), declared));
 
     let count = InputDecl::required("Count", DataType::Int).int_span(IntSpan::at_least(0));
     assert!(takes(&count, ConstValue::Int(0), declared));
     assert!(!takes(&count, ConstValue::Int(-1), declared));
-    assert!(
-        !takes(&count, ConstValue::Null, declared),
-        "a required input"
-    );
-
-    let picker = InputDecl::required("Mode", DataType::Int).variants(vec![
-        ValueVariant::new("one", ConstValue::Int(1)),
-        ValueVariant::new("two", ConstValue::Int(2)),
-    ]);
-    assert!(takes(&picker, ConstValue::Int(2), declared));
-    assert!(!takes(&picker, ConstValue::Int(3), declared));
-    assert_eq!(picker.domain.variants().len(), 2);
-    assert!(ValueDomain::Any.variants().is_empty());
+    for input in [DataType::Float, DataType::Any].map(|ty| InputDecl::optional("x", ty)) {
+        for strictness in [declared, Strictness::Authored] {
+            for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                assert!(!takes(&input, ConstValue::Float(value), strictness));
+            }
+            let most = takes(&input, ConstValue::Float(f64::MAX), strictness);
+            assert!(most, "the largest float is one");
+        }
+    }
 }
 
 /// A declaration's check refuses a span of the other number type, and a default outside its span

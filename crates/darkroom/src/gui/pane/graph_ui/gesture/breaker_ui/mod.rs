@@ -1,18 +1,16 @@
-pub(crate) mod breaker_probe;
-pub(crate) mod scribble;
-
 use palantir::{LineCap, LineJoin, Shape, Stroke, Ui};
-use scenarium::GraphId;
 
+use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::breaker_ui::breaker_probe::BreakerProbe;
-use crate::gui::pane::graph_ui::gesture::breaker_ui::scribble::Scribble;
 use crate::gui::pane::graph_ui::gesture::button_stroke::{ButtonStroke, StrokeStep};
+use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
+use crate::gui::pane::graph_ui::probe::scribble::Scribble;
 
 /// Owns the active wire-breaker gesture (RMB / Ctrl+LMB drag on the outer canvas) and hands the
 /// canvas record a `BreakerProbe` so draws can flag intersections inline.
@@ -38,7 +36,7 @@ impl BreakerUi {
     }
 
     /// Drives the gesture from the outer canvas response: start, extend, release. On release,
-    /// drains the three `broken_*` collections into their severing `GraphIntent`s (`RemoveNode`,
+    /// drains the two `broken_*` collections into their severing `GraphIntent`s (`RemoveNode`,
     /// `SetInput { to: None }`, `SetSubscription { to: false }`). `RemoveNode` supersedes any
     /// per-edge severing on the same target, as its undo step already detaches every incoming edge
     /// and pin. The context's Esc drops the scribble without emitting.
@@ -62,7 +60,7 @@ impl BreakerUi {
             }
             StrokeStep::Moved(at) => self.scribble.add_point(at, zoom),
             StrokeStep::Released => {
-                release(&mut self.scribble, ctx.graph_ctx().graph(), stage.out);
+                release(&mut self.scribble, ctx.graph_ctx(), stage.out);
             }
             StrokeStep::Idle => {}
         }
@@ -96,46 +94,42 @@ impl BreakerUi {
 
 /// A released scribble: drains each target set into its severing intent. Drained rather than
 /// moved out, as moving would hand the allocation to the intent instead of the next gesture.
-fn release(scribble: &mut Scribble, graph: GraphId, out: &mut Requests) {
+///
+/// A wire the last record drew may be gone by now, as an undo ahead of the release puts back what
+/// its input held before, which is not what the stroke crossed: only one the graph still holds is
+/// cut. One a removed node takes with it is not cut again, to avoid redundant history.
+fn release(scribble: &mut Scribble, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
     let Scribble {
         broken,
         broken_node_ids,
-        broken_subscriptions,
         ..
     } = scribble;
+    let (graph, body) = (graph_ctx.graph(), graph_ctx.body());
     out.extend_graph(
         graph,
         broken_node_ids
             .iter()
             .map(|&node_id| GraphIntent::RemoveNode { node_id }),
     );
-    for addr in broken.drain(..) {
-        if broken_node_ids.contains(&addr.node_id) {
-            continue;
-        }
-        out.push_graph(
-            graph,
-            GraphIntent::SetInput {
-                input: addr,
-                to: None,
-            },
-        );
-    }
-    // A removed node already drops its subscriptions, so skip any whose emitter or subscriber is
-    // doomed, to avoid redundant history.
-    for s in broken_subscriptions.drain(..) {
-        if broken_node_ids.contains(&s.event.node_id)
-            || broken_node_ids.contains(&s.trigger.node_id)
-        {
-            continue;
-        }
-        out.push_graph(
-            graph,
-            GraphIntent::SetSubscription {
-                subscription: s,
-                to: false,
-            },
-        );
+    for wire in broken.drain(..).filter(|wire| wire.is_held_by(body)) {
+        let cut = match wire {
+            WireKey::Data(DataWire { input, .. }) if !broken_node_ids.contains(&input.node_id) => {
+                GraphIntent::set_input(input, None)
+            }
+            WireKey::Event(subscription)
+                if !wire
+                    .ends()
+                    .iter()
+                    .any(|node_id| broken_node_ids.contains(node_id)) =>
+            {
+                GraphIntent::SetSubscription {
+                    subscription,
+                    to: false,
+                }
+            }
+            WireKey::Data(_) | WireKey::Event(_) => continue,
+        };
+        out.push_graph(graph, cut);
     }
     broken_node_ids.clear();
 }

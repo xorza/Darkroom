@@ -20,6 +20,7 @@ use crate::image::metadata::image_provenance::{
     ColorProvenance, ImageProvenance, SourceProvenance,
 };
 use crate::image::metadata::sample_domain::SampleDomain;
+use crate::io::allocation::{self, Unallocatable};
 use crate::io::fits::decode::DecodedFitsImage;
 use crate::io::fits::decode::plan::{self, FitsDecodePlan};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
@@ -30,6 +31,7 @@ use crate::io::fits::metadata::domain_keywords::DomainRecord;
 use crate::io::fits::tile_parallel;
 use crate::io::load_ctx::LoadCtx;
 use crate::io::null_policy::{CountedPlane, PlaneNulls};
+use crate::io::sample_scale::SampleScale;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 
 /// The decode of one image HDU: the HDU, its header and the plan its preflight made, and the file
@@ -102,17 +104,26 @@ impl HduDecode<'_> {
             Some(_) => demosaic_keywords::read(header)?,
             None => DemosaicRecord::NONE,
         };
-        let mut planes = self.read_planes(&mut image)?;
+        let mut planes = self.read_planes(&mut image, plan.sample_scale)?;
+        let mut scan = SampleScan::of(&planes);
+        let settled = plan
+            .sample_scale
+            .settle(plan.sample_scale.physical(scan.maximum));
+        if let Ok(settled) = settled
+            && settled != plan.sample_scale
+        {
+            // From the file, not by the ratio of the scales, so a sample rounds once.
+            drop(planes);
+            planes = self.read_planes(&mut image, settled)?;
+            scan = SampleScan::of(&planes);
+        }
+        // Before the scale is refused: samples of a broken file say nothing of theirs.
         let checksum = checksum(image)?;
-        let scan = planes
-            .iter()
-            .map(|plane| plane.scan)
-            .fold(SampleScan::EMPTY, SampleScan::merge);
-        plan.sample_scale.check_maximum(scan.maximum)?;
+        let sample_scale = settled?;
         let quantization_sigma = match record {
             Some(record) => record.quantization_sigma,
             None => plan.sample_type.is_integer().then(|| {
-                let step = scan.integer_step(plan.scaling.bscale) / plan.sample_scale.divisor;
+                let step = scan.integer_step(plan.scaling.bscale) / sample_scale.divisor;
                 step as f32 * QUANTIZATION_SIGMA_PER_STEP
             }),
         };
@@ -123,7 +134,7 @@ impl HduDecode<'_> {
         let saturation = plan
             .saturation
             .or_else(|| self.clipped_level(&planes, scan))
-            .map(|level| plan.sample_scale.decoded(level));
+            .map(|level| sample_scale.decoded(level));
         let saturation_flagged =
             saturation.is_some() || record.is_some_and(|record| record.saturation_flagged);
         let flags = self.resolve_flags(&mut planes, saturation)?;
@@ -135,7 +146,7 @@ impl HduDecode<'_> {
             source: SourceProvenance::Fits(FitsTransferProvenance {
                 bscale: plan.scaling.bscale,
                 bzero: plan.scaling.bzero,
-                pedestal: plan.sample_scale.pedestal,
+                pedestal: sample_scale.pedestal,
                 hdu: self.hdu,
                 checksum,
             }),
@@ -156,8 +167,8 @@ impl HduDecode<'_> {
             .rebuild()
             .saturation_flagged(saturation_flagged)
             .domain(SampleDomain {
-                scale: plan.sample_scale.scale,
-                origin: plan.sample_scale.origin,
+                scale: sample_scale.scale,
+                origin: sample_scale.origin,
                 pedestal,
                 unit,
             })
@@ -195,7 +206,7 @@ impl HduDecode<'_> {
         {
             return None;
         }
-        let maximum = f64::from(scan.maximum) * sample_scale.divisor + sample_scale.pedestal;
+        let maximum = sample_scale.physical(scan.maximum);
         let steps = maximum / scan.integer_step(scaling.bscale);
         let full = (10..=16).any(|bits| {
             let top = f64::from((1u32 << bits) - 1);
@@ -252,50 +263,54 @@ impl HduDecode<'_> {
         Ok(flags)
     }
 
-    /// Decodes every plane from `image`, a chunk of rows of all of them at a time, each swapped into
-    /// one buffer of words.
+    /// Decodes every plane from `image` into the domain of `sample_scale`, a chunk of rows at a
+    /// time in the order they are stored, each swapped into one buffer of words.
     fn read_planes<R: Read + Seek>(
         &self,
         image: &mut ImageReader<'_, StreamSource<R>>,
+        sample_scale: SampleScale,
     ) -> Result<ArrayVec<DecodedPlane, 3>, FitsLoadError> {
         let plan = self.plan;
         let ctx = self.ctx;
         let width = plan.desc.width();
         let channels = plan.desc.channel_count();
-        let mut planes: ArrayVec<DecodedPlane, 3> = (0..channels)
-            .map(|_| DecodedPlane {
-                samples: zeroed_plane(plan.desc.pixel_count()),
-                nulls: None,
-                scan: SampleScan::EMPTY,
+        let mut planes = (0..channels)
+            .map(|_| {
+                Ok(DecodedPlane {
+                    samples: zeroed_plane(plan.desc.pixel_count())?,
+                    nulls: None,
+                    scan: SampleScan::EMPTY,
+                })
             })
-            .collect();
+            .collect::<Result<ArrayVec<DecodedPlane, 3>, Unallocatable>>()?;
         let mut words = Vec::new();
-        for ranges in plan::chunk_regions(&plan.shape, plan.rows_per_chunk) {
+        for ranges in plan::chunk_regions(&plan.shape, plan.planes_per_chunk, plan.rows_per_chunk) {
             Cancelled::check(&ctx.cancel)?;
             let rows = ranges[1].clone();
+            let read = plan::region_planes(&ranges);
             let plane_chunk = rows.len() * width;
             let section = tile_parallel::view(image, ranges.as_slice(), &mut words)?;
             Cancelled::check(&ctx.cancel)?;
             let samples = section.samples();
-            if samples.len() != plane_chunk * channels {
+            if samples.len() != plane_chunk * read.len() {
                 return Err(FitsLoadError::from(FitsRefusal::SectionLen {
                     rows,
                     samples: samples.len(),
-                    expected: plane_chunk * channels,
+                    expected: plane_chunk * read.len(),
                 }));
             }
             let start = rows.start * width;
             let stored = section.scaling();
             let conversion = Conversion {
                 scaling: Scaling {
-                    bzero: stored.bzero - plan.sample_scale.pedestal,
+                    bzero: stored.bzero - sample_scale.pedestal,
                     ..stored
                 },
-                divisor: plan.sample_scale.divisor,
+                divisor: sample_scale.divisor,
                 cancel: &ctx.cancel,
             };
-            for (channel, plane) in planes.iter_mut().enumerate() {
-                let run = channel * plane_chunk..(channel + 1) * plane_chunk;
+            for (idx, plane) in planes[read].iter_mut().enumerate() {
+                let run = idx * plane_chunk..(idx + 1) * plane_chunk;
                 let ChunkScan {
                     nulls: chunk_nulls,
                     scan: chunk_scan,
@@ -358,6 +373,14 @@ impl SampleScan {
         maximum: f32::NEG_INFINITY,
         at_maximum: 0,
     };
+
+    /// The scan of a whole frame's planes.
+    fn of(planes: &[DecodedPlane]) -> Self {
+        planes
+            .iter()
+            .map(|plane| plane.scan)
+            .fold(Self::EMPTY, Self::merge)
+    }
 
     const fn merge(self, other: Self) -> Self {
         let maximum = self.maximum.max(other.maximum);
@@ -543,10 +566,10 @@ const HUGE_PAGE_SAMPLES: usize = 2 * 1024 * 1024 / size_of::<f32>();
 /// in chunks smaller than a page. A fresh plane's pages are zeroed by the kernel at the first write
 /// to each; when the chunks make those first writes, several workers fault on one huge page and
 /// wait on each other, which made a 24 MP decode 50 % slower.
-fn zeroed_plane(len: usize) -> Vec<f32> {
-    let mut plane = vec![0.0; len];
+fn zeroed_plane(len: usize) -> Result<Vec<f32>, Unallocatable> {
+    let mut plane = allocation::zeroed(len)?;
     par::chunks_mut(&mut plane, HUGE_PAGE_SAMPLES).for_each(|block| block.fill(0.0));
-    plane
+    Ok(plane)
 }
 
 #[cfg(test)]

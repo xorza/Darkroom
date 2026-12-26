@@ -41,6 +41,15 @@ struct Excess {
     cells: usize,
 }
 
+/// What a mosaic states of its samples that bounds what a cell of them can show.
+#[derive(Debug, Clone, Copy)]
+struct SampleLimits {
+    /// The level a photosite is clipped at where no flag says so.
+    saturation: Option<f32>,
+    /// The σ of one photosite's rounding.
+    quantization_sigma: Option<f32>,
+}
+
 /// One tile's cells, by color.
 #[derive(Debug, Default)]
 struct TileCells {
@@ -50,25 +59,31 @@ struct TileCells {
 
 impl StarBalance {
     /// The balance of `mosaic`'s stars; `None` on a mono sensor, and where fewer than
-    /// [`MIN_CELLS`] cells hold light in two colors at the least.
+    /// [`MIN_CELLS`] cells hold light in two colors at the least. A clipped photosite counts none,
+    /// flagged or not: in samples whose decoder flagged no saturation it is told by its level.
     pub(crate) fn measure(mosaic: &CfaImage) -> Option<Self> {
         let pattern = mosaic.cfa_type().mosaic()?;
         let period = pattern.period();
         let USize2 { width, height } = mosaic.size();
         let across = TILE_PX / period;
         // The tiles share a remainder, so each is a whole one at the least.
-        let columns = Self::spans(width / period, across);
+        let cols = Self::spans(width / period, across);
         let tiles: Vec<[USizeVec2; 2]> = Self::spans(height / period, across)
             .into_iter()
             .flat_map(|[top, bottom]| {
-                columns.iter().map(move |&[left, right]| {
+                cols.iter().map(move |&[left, right]| {
                     [USizeVec2::new(left, top), USizeVec2::new(right, bottom)]
                 })
             })
             .collect();
+        let facts = &mosaic.metadata.derived;
+        let limits = SampleLimits {
+            saturation: facts.unflagged_saturation(),
+            quantization_sigma: facts.quantization_sigma(),
+        };
         let scratch = PerWorker::new(TileCells::default);
         let found: Vec<Excess> = par::iter(&tiles)
-            .map(|&tile| scratch.get().measure(mosaic, pattern, tile))
+            .map(|&tile| scratch.get().measure(mosaic, limits, pattern, tile))
             .collect();
         let Excess { light, cells } = found.iter().fold(Excess::default(), |total, tile| Excess {
             light: [0, 1, 2].map(|color| total.light[color] + tile.light[color]),
@@ -100,10 +115,14 @@ impl StarBalance {
 
 impl TileCells {
     /// The light of `mosaic` above its sky in the cells from `start` to `end`, those with a flagged
-    /// photosite left out.
+    /// or a clipped photosite left out.
+    ///
+    /// A color's noise is at least its rounding's, over the photosites a cell averages: under a sky
+    /// quieter than a step most cells hold one value, and their MAD reads 0.
     fn measure(
         &mut self,
         mosaic: &CfaImage,
+        limits: SampleLimits,
         pattern: Mosaic,
         [start, end]: [USizeVec2; 2],
     ) -> Excess {
@@ -115,21 +134,24 @@ impl TileCells {
         let width = mosaic.size().width;
         let samples = mosaic.data().pixels();
         let flags = mosaic.flags();
+        let mut photosites = [0u8; 3];
         for cell_y in start.y..end.y {
             for cell_x in start.x..end.x {
                 let mut sums = [0.0f32; 3];
                 let mut counts = [0u8; 3];
-                let mut flagged = false;
+                let mut unusable = false;
                 for y in cell_y * period..(cell_y + 1) * period {
                     for x in cell_x * period..(cell_x + 1) * period {
                         let idx = y * width + x;
                         let color = pattern.slot_at(USizeVec2::new(x, y));
                         sums[color] += samples[idx];
                         counts[color] += 1;
-                        flagged |= flags.is_some_and(|flags| flags.is_flagged(idx));
+                        unusable |= flags.is_some_and(|flags| flags.is_flagged(idx))
+                            || limits.saturation.is_some_and(|level| samples[idx] >= level);
                     }
                 }
-                if !flagged {
+                photosites = counts;
+                if !unusable {
                     for ((means, sum), count) in means.iter_mut().zip(sums).zip(counts) {
                         means.push(sum / f32::from(count));
                     }
@@ -140,13 +162,16 @@ impl TileCells {
         if count == 0 {
             return Excess::default();
         }
-        let sky = means.each_ref().map(|means| {
+        let rounding = limits.quantization_sigma.unwrap_or(0.0);
+        let sky = [0, 1, 2].map(|color| {
+            let means = &mut means[color];
             work.clone_from(means);
             let median = statistics::median_mut(work);
             let mad = statistics::mad_with_scratch(means, median, work);
-            (median, statistics::sigma_of_mad(mad, count))
+            let rounding = rounding / f32::from(photosites[color]).sqrt();
+            (median, statistics::sigma_of_mad(mad, count).max(rounding))
         });
-        // A color that does not scatter shows no noise to tell light from.
+        // A color that neither scatters nor states its rounding shows no noise to tell light from.
         if sky.iter().any(|&(_, sigma)| sigma <= 0.0) {
             return Excess::default();
         }
@@ -171,6 +196,8 @@ impl TileCells {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use common::USize2;
     use glam::{DVec2, USizeVec2};
 
@@ -181,9 +208,10 @@ mod tests {
     use crate::image::cfa::mosaic::Mosaic;
     use crate::image::cfa::star_balance::StarBalance;
     use crate::image::flags::pixel_flags::PixelFlags;
-    use crate::image::flags::quality_flags::QualityFlags;
+    use crate::image::flags::quality_flags::{QualityFlags, SATURATION_FRACTION};
     use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
     use crate::math::pixel_gaussian::PixelGaussian;
+    use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
     use common::Rng;
 
     const PATTERNS: [CfaType; 2] = [
@@ -206,6 +234,10 @@ mod tests {
 
     impl Field {
         fn new(per_side: usize, rng: &mut Rng) -> Self {
+            Self::of_peaks(per_side, 0.02..0.5, rng)
+        }
+
+        fn of_peaks(per_side: usize, peaks: Range<f64>, rng: &mut Rng) -> Self {
             let size = USize2::new(per_side * PITCH, per_side * PITCH);
             let gaussian = PixelGaussian {
                 sigma: 2.0 / 2.354_82,
@@ -217,7 +249,7 @@ mod tests {
             {
                 let mut place = || 8.5 + 6.0 * f64::from(rng.unit_f32());
                 let centre = DVec2::new(place(), place());
-                let peak = 0.02 + 0.48 * f64::from(rng.unit_f32());
+                let peak = peaks.start + (peaks.end - peaks.start) * f64::from(rng.unit_f32());
                 stars.push((corner.as_dvec2() + centre, peak));
                 for y in 0..PITCH {
                     for x in 0..PITCH {
@@ -311,8 +343,8 @@ mod tests {
     }
 
     /// Light in one color alone shows no balance: a field of hot photosites has none, and one
-    /// photosite in a thousand hot among the stars moves theirs by under 5 %. Nor does a sky with no star, a sky with no noise, a flagged star, or a
-    /// mono sensor.
+    /// photosite in a thousand hot among the stars moves theirs by under 5 %. Nor does a sky with
+    /// no star, a sky with no noise, a flagged star, or a mono sensor.
     #[test]
     fn hot_photosites_and_an_empty_sky_show_no_balance() {
         let cfa_type = PATTERNS[0];
@@ -356,6 +388,70 @@ mod tests {
         assert_eq!(StarBalance::measure(&flat), None);
         let mono = make_cfa(field.size, stars.data().pixels().to_vec(), CfaType::Mono);
         assert_eq!(StarBalance::measure(&mono), None);
+    }
+
+    /// A clipped photosite counts none whether a flag names it or its level alone: stars of up to
+    /// four times the ceiling, clipped there, read the same balance of a mosaic that flags no
+    /// saturation as of one that flags every sample at 0.95 or above.
+    #[test]
+    fn a_clipped_star_is_left_out_with_and_without_its_flags() {
+        let cfa_type = PATTERNS[0];
+        let mut rng = Rng::seeded(15);
+        let field = Field::of_peaks(30, 0.02..4.0, &mut rng);
+        let mut unflagged = field.seen(cfa_type, [0.5, 1.0, 0.5], &mut rng);
+        for sample in unflagged.data_mut().pixels_mut() {
+            *sample = sample.min(1.0);
+        }
+        let mut flagged = unflagged.clone();
+        let samples = unflagged.data().pixels();
+        flagged.set_flags(PixelFlags::from_fn(field.size, |idx| {
+            if samples[idx] >= SATURATION_FRACTION {
+                QualityFlags::SATURATED
+            } else {
+                QualityFlags::default()
+            }
+        }));
+        flagged.metadata.derived.mark_saturation_flagged();
+        let balance = StarBalance::measure(&unflagged);
+        assert!(balance.is_some());
+        assert_eq!(StarBalance::measure(&flagged), balance);
+    }
+
+    /// A sky quieter than a step still shows its stars. Noise of 0.6 of a step on a sky of whole
+    /// steps rounds to it in 59.5 % of the photosites, so a color of one photosite a cell has a MAD
+    /// of 0; the rounding the frame states is the noise its stars, of 200 steps and more, stand
+    /// above. The sky alone still shows none.
+    #[test]
+    fn a_sky_quieter_than_a_step_shows_its_stars() {
+        const STEP: f64 = 1.0 / 16_384.0;
+        let cfa_type = PATTERNS[0];
+        let response = [0.5, 1.0, 0.5];
+        let mut rng = Rng::seeded(16);
+        let field = Field::of_peaks(30, 400.0..5000.0, &mut rng);
+        let mut seen = |stars: f64| {
+            let samples = field
+                .light
+                .iter()
+                .enumerate()
+                .map(|(idx, light)| {
+                    let pos = USizeVec2::new(idx % field.size.width, idx / field.size.width);
+                    let steps = (100.0 + stars * light) * response[cfa_type.slot_at(pos)];
+                    ((steps + 0.6 * rng.standard_normal()).round() * STEP) as f32
+                })
+                .collect();
+            let mut mosaic = make_cfa(field.size, samples, cfa_type);
+            mosaic
+                .metadata
+                .derived
+                .set_quantization_sigma(Some(QUANTIZATION_SIGMA_PER_STEP * STEP as f32));
+            mosaic
+        };
+        let [red, green, blue] = StarBalance::measure(&seen(1.0)).unwrap().gains();
+        assert_eq!(green, 1.0);
+        for gain in [red, blue] {
+            assert!((gain / 2.0 - 1.0).abs() < 0.05, "{gain}");
+        }
+        assert_eq!(StarBalance::measure(&seen(0.0)), None);
     }
 
     /// One star is too few cells, so the file's balance is taken: the demosaic is the same bits

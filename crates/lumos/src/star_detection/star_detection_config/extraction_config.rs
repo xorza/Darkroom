@@ -26,8 +26,8 @@ pub enum Deblend {
     },
     /// SExtractor's tree: the component is thresholded at `threshold_count` levels spaced
     /// exponentially between the detection threshold and its peak residual, and a branch is its
-    /// own star when it holds at least `min_contrast` of the component's residual flux above
-    /// that threshold.
+    /// own star when the flux it holds above its own level is at least `min_contrast` of the
+    /// component's whole residual flux.
     MultiThreshold {
         /// Levels in the tree, between 2 and 256.
         threshold_count: usize,
@@ -44,7 +44,7 @@ pub enum Deblend {
 pub(super) const MAX_DEBLEND_THRESHOLD_COUNT: usize = 256;
 
 /// Configuration for candidate detection, deblending, and region filtering.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExtractionConfig {
     /// Detection threshold in local background-noise standard deviations.
     pub sigma_threshold: f32,

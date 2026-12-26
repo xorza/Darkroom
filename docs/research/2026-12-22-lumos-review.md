@@ -44,7 +44,7 @@ leaves this master as sharp as before.
 - On a field with no star the fit returns gains up to +325 % from equal frames.
 - A sky gradient that turns 180° through 20 frames, 10 % of sky peak to peak: corner noise 1.341
   σ_master with one offset a frame, 1.079 with a quadratic match; a 5σ trail leaves 1.02 against −0.03.
-- I/O of a spilled run of 200 lights of 24 MP: 163 GB written, 259 GB read, 96 GB of it by the
+- I/O of a spilled run of 200 lights of 24 MP: 152 GiB written, 241 GiB read, 89 GiB of it by the
   normalization (derived from the plane layout).
 - Weights against the per-frame matched-filter bound, half the frames at FWHM 2.5 and half at 5, point /
   extended source: `1/(gσ)²` 0.906 / 1.000; divided by FWHM 0.968 / 0.949.
@@ -89,7 +89,7 @@ phases. Two separate tests gave the ranges shown:
 - Star flux after rejection against no rejection, no outlier present, FWHM 1.5, 12 frames: 2.5σ clip
   −1.87 %, winsorized 3σ −1.06 %, mask by a blotted master +0.001 %. RMS error in star regions with
   cosmic rays: 2 to 11 times less with the mask.
-- A 24 MP Bayer light at scale 2 is stored as 3.55 GB, 37 times its calibrated mosaic.
+- A 24 MP Bayer light at scale 2 is stored as 3.31 GiB, 37 times its calibrated mosaic.
 - Noise of a large aperture at scale 2, pixfrac 0.8: 2.02 times the sum of the variance plane.
 
 ## Demosaic
@@ -151,7 +151,8 @@ Synthetic catalogs, 6000 × 4000 px, about 1000 stars unless said.
 A fanless ten-core laptop, arm64, `release-dev`; one program at a time, three rounds that agree within 5 % unless a range is given.
 Times taken while other work ran were thrown away.
 
-- Whole run, 50 calibration frames and ten 24 MP lights: 26.4, 27.8 and 26.9 s, peak memory 8.9 GB.
+- Whole run, 50 calibration frames and ten 24 MP lights: 26.4, 27.8 and 26.9 s, peak memory 8.9 GB (base not
+  recorded).
 
 | step | today | changed |
 |---|---|---|

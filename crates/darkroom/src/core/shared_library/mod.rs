@@ -38,13 +38,12 @@ pub(crate) mod scanner;
 
 use std::path::{Path, PathBuf};
 
-use common::fs;
-use scenarium::{Compound, CompoundDigest, CompoundId, Manifest};
+use common::{FolderWatchError, fs};
+use scenarium::{CompoundDigest, CompoundId, Manifest};
 use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::document::graph_view::GraphView;
-use crate::core::document::sync_state::{DefinitionDigest, SyncState};
+use crate::core::document::sync_state::SyncState;
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
 use crate::core::io::document;
@@ -54,6 +53,8 @@ use crate::core::io::document::resources::RefusedEntry;
 
 #[derive(Debug, Default)]
 pub(crate) struct SharedLibrary {
+    /// Whether a folder is set to read it from.
+    has_folder: bool,
     /// Which scan read it: none for the empty library, then one more per scan that lands, so a
     /// cached value knows when it is stale.
     generation: u64,
@@ -115,19 +116,24 @@ pub(crate) enum ScanProblem {
         #[source]
         refused: RefusedEntry,
     },
+    /// Later changes of the folder are not seen.
+    #[error("the library folder is not watched: its files are read at launch alone")]
+    Unwatched(#[source] FolderWatchError),
 }
 
-/// What the status line says of `problems`, files that did not load apart from resources that were
-/// not unpacked; `None` with none.
+/// What the status line says of `problems`: files that did not load, resources that were not
+/// unpacked, then a folder that is not watched; `None` with none.
 pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
-    let files: Vec<&PathBuf> = problems
-        .iter()
-        .filter_map(|problem| match problem {
-            ScanProblem::File { path, .. } => Some(path),
-            ScanProblem::Resource { .. } => None,
-        })
-        .collect();
-    let resources = problems.len() - files.len();
+    let mut files = Vec::new();
+    let mut resources = 0;
+    let mut unwatched = None;
+    for problem in problems {
+        match problem {
+            ScanProblem::File { path, .. } => files.push(path),
+            ScanProblem::Resource { .. } => resources += 1,
+            ScanProblem::Unwatched(_) => unwatched = Some(problem.to_string()),
+        }
+    }
     let mut parts = Vec::new();
     match files.as_slice() {
         [] => {}
@@ -139,30 +145,42 @@ pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
             "{resources} bundled file(s) of the library were not unpacked"
         ));
     }
+    parts.extend(unwatched);
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the compounds
-/// each marks shared. A folder that cannot be read lists nothing and names itself as the failure.
+/// each marks shared. A folder that cannot be read lists nothing and names itself as the failure,
+/// as does an entry of it that does not list. A hidden file is no one's library: macOS writes one,
+/// `._a`, beside each file `a` of a share that holds no attributes.
 pub(crate) fn scan(folder: &Path) -> SharedLibrary {
-    let mut library = SharedLibrary::default();
-    let mut paths: Vec<PathBuf> = match fs::read_dir(folder) {
-        Ok(read) => read
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| DocumentFormat::of_path(path).is_some())
-            .collect(),
-        Err(source) => {
-            library.problems.push(ScanProblem::File {
-                path: folder.to_path_buf(),
-                error: DocumentLoadError::Open {
-                    path: folder.to_path_buf(),
-                    source,
-                },
-            });
+    let mut library = SharedLibrary {
+        has_folder: true,
+        ..SharedLibrary::default()
+    };
+    let unlisted = |source| ScanProblem::File {
+        path: folder.to_path_buf(),
+        error: DocumentLoadError::Open {
+            path: folder.to_path_buf(),
+            source,
+        },
+    };
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            library.problems.push(unlisted(error));
             return library;
         }
     };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) if entry.file_name().as_encoded_bytes().starts_with(b".") => {}
+            Ok(entry) => paths.push(entry.path()),
+            Err(error) => library.problems.push(unlisted(error)),
+        }
+    }
+    paths.retain(|path| DocumentFormat::of_path(path).is_some());
     paths.sort_unstable();
     for path in paths {
         match document::load(&path) {
@@ -212,6 +230,10 @@ impl SharedLibrary {
             document,
             manifest,
         });
+    }
+
+    pub(crate) const fn has_folder(&self) -> bool {
+        self.has_folder
     }
 
     pub(crate) const fn generation(&self) -> u64 {
@@ -333,29 +355,14 @@ impl SharedLibrary {
         }
     }
 
+    /// `entry`'s definition with each it places, those first.
     pub(crate) fn carried(&self, entry: &LibraryEntry) -> Vec<Carried> {
         let document = self.document(entry);
         document
             .graphs
             .placed_first(entry.id)
             .into_iter()
-            .map(|id| {
-                let compound: Compound = document
-                    .graphs
-                    .compound(id)
-                    .expect("a placed compound is in its file")
-                    .into();
-                let side = document.sides.get(&id);
-                let view =
-                    side.map_or_else(|| GraphView::new(&compound.graph), |side| side.view.clone());
-                Carried {
-                    id,
-                    compound,
-                    view,
-                    library: Some(DefinitionDigest::of(&document.graphs, id)),
-                    locked: side.is_some_and(|side| side.locked),
-                }
-            })
+            .map(|id| Carried::of(document, id))
             .collect()
     }
 }

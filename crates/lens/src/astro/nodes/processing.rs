@@ -17,7 +17,7 @@ use crate::astro::config::processing::{ColorBalanceKnobs, HyperbolicStretchKnobs
 use crate::astro::nodes::runtime;
 use crate::config_node::{FieldInputs, declare_fields};
 use crate::image::{IMAGE_DATA_TYPE, Image};
-use crate::node_spec::NodeSpec;
+use crate::node_listing::NodeListing;
 
 const AUTO_STRETCH_FUNC_ID: FuncId = FuncId::literal("c15248e0-006a-4a4a-9aae-b1fc7886dea1");
 const HYPERBOLIC_STRETCH_FUNC_ID: FuncId = FuncId::literal("0123d4af-6eeb-403c-b052-b2f3b65b46ce");
@@ -31,7 +31,7 @@ const LOCAL_CONTRAST_FUNC_ID: FuncId = FuncId::literal("6a28b732-2704-454b-8afd-
 
 pub(crate) fn register(library: &mut LibraryBuilder) {
     library.add(preset_func::<AutoStretch>(
-        NodeSpec {
+        NodeListing {
             id: AUTO_STRETCH_FUNC_ID,
             name: "Auto Stretch",
             description: "Auto-stretches a linear frame to a viewable image (display tone curve).",
@@ -39,21 +39,21 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
         "Method",
         Stretch::apply,
     )
-    .revision(2)
+    .revision(3)
     .build());
     let hyperbolic = fields_func::<HyperbolicStretchKnobs>(
         library,
-        NodeSpec {
+        NodeListing {
             id: HYPERBOLIC_STRETCH_FUNC_ID,
             name: "Hyperbolic Stretch",
             description: "Stretches a linear image by hand: the most contrast at the symmetry point, the shadows and highlights kept outside the protection points.",
         },
         |knobs, image| Stretch::from(knobs).apply(image),
     );
-    library.add(hyperbolic.build());
+    library.add(hyperbolic.revision(1).build());
     library.add(
         preset_func::<BgMode>(
-            NodeSpec {
+            NodeListing {
                 id: EXTRACT_BG_FUNC_ID,
                 name: "Extract Background",
                 description: "Fits and removes a smooth sky-background gradient.",
@@ -66,7 +66,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
     );
     library.add(
         preset_func::<ScnrProtection>(
-            NodeSpec {
+            NodeListing {
                 id: SCNR_FUNC_ID,
                 name: "SCNR",
                 description: "Removes the residual green cast (SCNR) of a stretched image.",
@@ -79,37 +79,37 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
     );
     let denoise = fields_func::<Denoise>(
         library,
-        NodeSpec {
+        NodeListing {
             id: DENOISE_FUNC_ID,
             name: "Denoise",
             description: "Wavelet denoise (starlet coefficient thresholding).",
         },
         Denoise::apply,
     );
-    library.add(denoise.revision(1).build());
+    library.add(denoise.revision(2).build());
     let hdr = fields_func::<Hdr>(
         library,
-        NodeSpec {
+        NodeListing {
             id: HDR_COMPRESSION_FUNC_ID,
             name: "HDR Compression",
             description: "Compresses the large-scale dynamic range of a stretched image (multiscale HDR).",
         },
         Hdr::apply,
     );
-    library.add(hdr.revision(2).build());
+    library.add(hdr.revision(3).build());
     let local_contrast = fields_func::<LocalContrast>(
         library,
-        NodeSpec {
+        NodeListing {
             id: LOCAL_CONTRAST_FUNC_ID,
             name: "Local Contrast",
             description: "Enhances the local contrast of a stretched image (CLAHE).",
         },
         LocalContrast::apply,
     );
-    library.add(local_contrast.revision(1).build());
+    library.add(local_contrast.revision(2).build());
     let color_balance = fields_func::<ColorBalanceKnobs>(
         library,
-        NodeSpec {
+        NodeListing {
             id: COLOR_BALANCE_FUNC_ID,
             name: "Color Balance",
             description: "Scales each channel to the camera's white balance, or by gains of your own. Runs on a linear image, before Neutralize Background.",
@@ -119,10 +119,10 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
     library.add(color_balance.revision(1).build());
     library.add(
         processing_builder(
-            NodeSpec {
+            NodeListing {
                 id: NEUTRALIZE_BG_FUNC_ID,
                 name: "Neutralize Background",
-                description: "Shifts each channel so the background reads neutral gray.",
+                description: "Shifts each channel so the background reads neutral.",
             },
             async_lambda!(move |Invocation {
                                     inputs, outputs, ..
@@ -142,7 +142,7 @@ pub(crate) fn register(library: &mut LibraryBuilder) {
 type FrameOp<C> = fn(&C, &mut LinearImage) -> Result<(), OpError>;
 
 /// A node over `P`'s configs: the image, and `P`'s input named `name`, each config run by `op`.
-fn preset_func<P>(spec: NodeSpec, name: &str, op: FrameOp<P::Config>) -> FuncBuilder
+fn preset_func<P>(spec: NodeListing, name: &str, op: FrameOp<P::Config>) -> FuncBuilder
 where
     P: Preset,
     P::Config: Send + 'static,
@@ -163,7 +163,7 @@ where
 
 /// A node over a `T` of a few plain knobs: the image, and `T`'s fields as inputs at the op's
 /// defaults, the config run by `op`.
-fn fields_func<T>(library: &mut LibraryBuilder, spec: NodeSpec, op: FrameOp<T>) -> FuncBuilder
+fn fields_func<T>(library: &mut LibraryBuilder, spec: NodeListing, op: FrameOp<T>) -> FuncBuilder
 where
     T: Introspect + Clone + fmt::Debug + Send + Sync + 'static,
 {
@@ -175,7 +175,7 @@ where
                             }| {
             fields = fields.clone(),
         } => {
-            let config = fields.build(&mut inputs[1..])?;
+            let config = fields.build(inputs, 1)?;
             let value = mem::take(&mut inputs[0]);
             outputs[0] = runtime::run_frame_op(value, move |image| op(&config, image)).await?;
             Ok(())
@@ -186,7 +186,7 @@ where
 
 /// What every node here declares: the image as input 1 and the processed image as output 1, for
 /// the caller to add its config inputs to and build.
-fn processing_builder(spec: NodeSpec, lambda: FuncLambda) -> FuncBuilder {
+fn processing_builder(spec: NodeListing, lambda: FuncLambda) -> FuncBuilder {
     spec.builder(lambda)
         .category("Astro")
         .pure()

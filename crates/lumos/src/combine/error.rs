@@ -8,7 +8,7 @@ use crate::error::{Cancelled, InvalidConfigField};
 use crate::frame::frame_plane::FramePlane;
 use crate::frame_store::error::FrameStoreError;
 use crate::image::error::FrameDescMismatch;
-use crate::ingest::error::{AdmissionError, FrameLoadError};
+use crate::ingest::error::{AdmissionError, FrameLoadError, LightIdxs};
 use crate::io::error::{ImageError, LoadError};
 use common::USize2;
 
@@ -81,6 +81,24 @@ pub enum StackError {
 }
 
 impl StackError {
+    /// The lights the error names; `None` for one of no light, or that names its file itself.
+    pub(crate) const fn light_idxs(&self) -> Option<LightIdxs> {
+        match self {
+            Self::NoCommonCoverage { idx }
+            | Self::NonPositiveMedian { idx, .. }
+            | Self::NoNoiseToWeigh { idx }
+            | Self::UnknownFwhm { idx }
+            | Self::UnknownGain { idx }
+            | Self::PlaneSizeMismatch { idx, .. } => Some(LightIdxs::one(*idx)),
+            Self::Admission(error) => error.light_idxs(),
+            Self::Config(_)
+            | Self::FrameStore(_)
+            | Self::NoFrames
+            | Self::Cancelled
+            | Self::ImageLoad(_) => None,
+        }
+    }
+
     /// The error with each frame index it holds, a position in the list it was raised over, read
     /// through `inputs` into the caller's own numbering of those frames.
     pub(crate) fn renumbered(self, inputs: &[usize]) -> Self {

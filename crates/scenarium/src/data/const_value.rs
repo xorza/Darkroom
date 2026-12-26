@@ -1,14 +1,16 @@
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
-use std::slice;
+use std::hash::{Hash, Hasher};
+use std::{mem, slice};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+use crate::data::data_type::DataType;
+
+/// A constant an input holds. An input with none holds no constant: no value here spells "not set".
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ConstValue {
-    #[default]
-    Null,
     Float(f64),
     Int(i64),
     Bool(bool),
@@ -21,7 +23,6 @@ pub enum ConstValue {
 impl PartialEq for ConstValue {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Null, Self::Null) => true,
             (Self::Float(left), Self::Float(right)) => left.to_bits() == right.to_bits(),
             (Self::Int(left), Self::Int(right)) => left == right,
             (Self::Bool(left), Self::Bool(right)) => left == right,
@@ -36,12 +37,41 @@ impl PartialEq for ConstValue {
 
 impl Eq for ConstValue {}
 
+/// A float by its bits, as it compares.
+impl Hash for ConstValue {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        mem::discriminant(self).hash(state);
+        match self {
+            Self::Float(value) => value.to_bits().hash(state),
+            Self::Int(value) => value.hash(state),
+            Self::Bool(value) => value.hash(state),
+            Self::String(text) | Self::FsPath(text) | Self::Enum(text) => text.hash(state),
+            Self::FsPaths(paths) => paths.hash(state),
+        }
+    }
+}
+
 impl ConstValue {
     /// The scalar coercion class, value side: the three kinds
     /// [`as_f64`](Self::as_f64)/[`as_i64`](Self::as_i64)/[`as_bool`](Self::as_bool) convert
     /// freely between. `DataType::is_numeric_scalar` is the type side.
     pub(crate) const fn is_numeric_scalar(&self) -> bool {
         matches!(self, Self::Float(_) | Self::Int(_) | Self::Bool(_))
+    }
+
+    /// This value as a port of `data_type` holds it: a scalar as that scalar kind, by the coercion
+    /// a run reads with; anything else, or on a port that is no scalar, as it is. `None` for a
+    /// float with no integer on an `Int`.
+    pub fn to_kind(&self, data_type: DataType) -> Option<Self> {
+        if !self.is_numeric_scalar() {
+            return Some(self.clone());
+        }
+        match data_type {
+            DataType::Float => self.as_f64().map(Self::Float),
+            DataType::Int => self.as_i64().map(Self::Int),
+            DataType::Bool => self.as_bool().map(Self::Bool),
+            _ => Some(self.clone()),
+        }
     }
 
     pub fn as_f64(&self) -> Option<f64> {
@@ -128,7 +158,6 @@ impl ConstValue {
 impl Display for ConstValue {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Null => f.write_str("null"),
             Self::Float(value) => write!(f, "{value}"),
             Self::Int(value) => write!(f, "{value}"),
             Self::Bool(value) => write!(f, "{value}"),
@@ -244,10 +273,46 @@ mod tests {
         assert_eq!(ConstValue::Int(7).as_fs_paths(), None);
     }
 
+    /// A scalar takes the kind of a scalar port as a run reads it; nothing else changes.
+    #[test]
+    fn a_scalar_takes_the_kind_of_its_port() {
+        use ConstValue::{Bool, Float, Int};
+
+        let text = ConstValue::from("a");
+        for (value, data_type, expected) in [
+            (Int(3), DataType::Float, Some(Float(3.0))),
+            (Bool(true), DataType::Float, Some(Float(1.0))),
+            (Bool(true), DataType::Int, Some(Int(1))),
+            (Float(3.0), DataType::Int, Some(Int(3))),
+            (Float(2.7), DataType::Int, Some(Int(2))),
+            (Float(f64::NAN), DataType::Int, None),
+            (Int(2), DataType::Bool, Some(Bool(true))),
+            (Float(2.0), DataType::Float, Some(Float(2.0))),
+            (Int(3), DataType::Any, Some(Int(3))),
+            (Int(3), DataType::String, Some(Int(3))),
+            (text.clone(), DataType::String, Some(text.clone())),
+            (text.clone(), DataType::Float, Some(text)),
+        ] {
+            assert_eq!(
+                value.to_kind(data_type),
+                expected,
+                "{value:?} on {data_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_spells_no_unset_constant() {
+        assert_eq!(
+            ron::from_str::<ConstValue>("Int(1)").unwrap(),
+            ConstValue::Int(1)
+        );
+        assert!(ron::from_str::<ConstValue>("Null").is_err());
+    }
+
     #[test]
     fn a_literal_prints_its_canonical_text() {
         for (value, text) in [
-            (ConstValue::Null, "null"),
             (ConstValue::Float(1.5), "1.5"),
             (ConstValue::Int(-7), "-7"),
             (ConstValue::Bool(true), "true"),

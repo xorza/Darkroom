@@ -31,14 +31,13 @@ pub(crate) fn float_decimals(value: f64) -> usize {
 }
 
 /// A constant by its own kind: a float at [`float_decimals`], a path by its file name, several by
-/// their count, nothing as [`UNSET`]. Rendered on demand, so a per-frame label builds no `String`.
+/// their count, no path as [`UNSET`]. Rendered on demand, so a per-frame label builds no `String`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ShownValue<'a>(pub(crate) &'a ConstValue);
 
 impl Display for ShownValue<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let path = match self.0 {
-            ConstValue::Null => return f.write_str(UNSET),
             ConstValue::Float(value) => {
                 return write!(f, "{value:.0$}", float_decimals(*value));
             }
@@ -62,7 +61,7 @@ mod tests {
     use crate::gui::format::shown_value::{ShownValue, float_decimals};
 
     /// Each kind as itself: a float at its decimals, a path by its file name, several by their
-    /// count, nothing and an empty path as a dash.
+    /// count, an empty path or list as a dash.
     #[test]
     fn each_constant_reads_by_its_kind() {
         let path = |path: &str| ConstValue::FsPath(path.into());
@@ -83,7 +82,6 @@ mod tests {
                 "2 files",
             ),
             (ConstValue::FsPaths(vec![]), "\u{2014}"),
-            (ConstValue::Null, "\u{2014}"),
         ];
         for (value, shown) in cases {
             assert_eq!(ShownValue(&value).to_string(), shown, "{value:?}");

@@ -60,6 +60,31 @@ desktop for an agent or a test.
 - **A driven session leaves the preferences file alone**: it starts on the defaults and keeps its
   changes in memory, so a test neither reads the person's settings nor writes them. Refused:
   reading the file, which makes two runs of one test differ by machine.
+- **A driven window writes a recovery copy, and no driven start offers one**: the next ordinary
+  launch does, so a client that kills its server costs a person at most 30 s of edits.
+  [Blender](https://docs.blender.org/manual/en/4.2/troubleshooting/recover.html) and
+  [Krita](https://docs.krita.org/en/user_manual/autosave.html) write theirs in every session. An
+  offscreen session writes none. Cost: the next launch may offer what only the agent did.
+- **A session's folder is swept by a later start, by its lock**, on a thread of the binary's own,
+  as one can be 20,000 files. rustc clears its incremental session folders so: a lock the system
+  frees when the process dies, and only folders past a first moment, as a new one is not locked yet
+  ([`rustc_incremental::persist::fs`](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_incremental/persist/fs/index.html)).
+  Refused: a signal handler alone, which SIGKILL, a crash and `TerminateProcess` pass by; a process
+  id as the test, which another process takes later; a removal by age, which takes a long session's
+  folder; one parent folder for all sessions, which on a shared `/tmp` belongs to the first user; a
+  sweep by each driver, by which every test sweeps the person's temp folder. Cost: the last
+  session's folder stays until the next start.
+- **The server reads from its first moment; the editor is made behind it.** `initialize`, `ping` and
+  the tool list need no editor, and a client may give up on any request in time
+  ([timeouts](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)). Refused:
+  a progress notice, which not every client counts.
+- **A launch that does not settle still has a driver.** Each later call meets the same reason itself,
+  and stops meeting it once it passes. Only an editor that is gone ends the start.
+- **A report's limit is the report's**, with room by kind, the active graph served first. Refused: a
+  limit per graph, which a document of many compounds multiplies; one budget for all kinds, by which
+  100 nodes hide a ghost; plain arrays beside counts, which drift.
+- **A quit has one text in every session**: that the editor quit, not who asked. Refused: a second
+  flag for the close button.
 - **A dialog takes a queued answer, else asks the person**, and headless refuses. An answer lives
   for the act that queued it. Refused: every dialog scripted under `--mcp`, which cancels the
   person's own; an answer that waits for a later act, which the person's own dialog would take.
@@ -95,7 +120,8 @@ desktop for an agent or a test.
 ### The document
 
 - **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as
-  Inkscape writes `.svg` and `.svgz`; a load reads the form the bytes show. A `.darkroomz` also
+  Inkscape writes `.svg` and `.svgz`; a load reads the form the bytes show, and a save in place keeps it,
+  whatever the extension says. A `.darkroomz` also
   carries the files it bundles, `resources/<digest>/<file name>`, unpacked beside it;
   `core/io/document/resources` holds why. Beside the document it holds a manifest, what each
   func its graphs name declared at the save, which a load reads to tell what changed;
@@ -107,7 +133,8 @@ desktop for an agent or a test.
   left to unpack; Kdenlive too extracts an archived project in a step of its own
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
   The open document takes edits meanwhile, and one made since the open was asked is asked about before
-  the archive takes its place. A driver's open stays on the frame, as its caller waits. Refused: one
+  the archive takes its place. A later open wins over one that unpacks and over a pack, and waits for an
+  export. A driver's open stays on the frame, as its caller waits. Refused: one
   frame as long as the disk takes; a job for each open, which makes a plain file's open two steps for
   nothing.
 - **An interface input's path default is a path the document holds**, saved, packed, listed and
@@ -169,6 +196,16 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### Input
 
+- **An ask commits the open edit first**, through one gate, `Requests::hold`: a chord, the close
+  button, a document the desktop hands over and an archive that lands each wait until the field
+  being edited has handed over its text, in the same pass, and the edit goes on. As AppKit has a
+  document send its editors `commitEditing`
+  ([NSEditorRegistration](https://developer.apple.com/documentation/appkit/nseditorregistration)); a
+  WPF shortcut that skips this loses the edit
+  ([Microsoft](https://learn.microsoft.com/en-us/archive/blogs/ryantrem/globally-updating-binding-sources-in-wpf)).
+  The zooms alone leave the edit, as they read no value and hide no field. Refused: a commit call in
+  each command, which the next one forgets; a live commit on every key, an undo step and a rerun a
+  letter; a draft that counts as unsaved, which asks and still saves the old value.
 - **One scroll rule on every OS**: a scroll pans, the command key with a scroll zooms about the
   pointer, and a pinch zooms, as
   [Figma](https://help.figma.com/hc/en-us/articles/360041065034-Adjust-your-zoom-and-view-options)
@@ -218,7 +255,7 @@ run. Refused: a pass-through node, which changes the graph for layout.
   at launch and palantir resolves the scheme each frame shows, so a turn rebuilds nothing.
   Refused: following the system by default, which opens a Mac in light mode light; a theme file,
   which no one asked to edit; a dropdown, which hides two of three choices behind a click.
-- **The light scheme lifts white cards off a grey canvas**: nodes and popups are white, hover and
+- **The light scheme lifts white cards off a neutral canvas**: nodes and popups are white, hover and
   press step darker from them, and the canvas is a step lighter than the surround, as Fluent,
   macOS and FigJam build light. Refused: the mirrored ladder of Material 3's light surface
   containers, whose nodes darker than their canvas read recessed.

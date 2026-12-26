@@ -8,7 +8,7 @@ use lumos::{
     MasterRole, MasterSlot, SigmaThreshold,
 };
 
-use crate::astro::config::full_scale::FullScale;
+use crate::astro::config::fits_full_scale::FitsFullScale;
 use crate::astro::config::sensor::SensorChoice;
 use crate::astro::nodes::calibration::{CacheError, Caching, MastersFolder, MastersRequest};
 
@@ -159,6 +159,45 @@ fn lumos_key(frames: &[&Path]) -> MasterKey {
     recorder.0.lock_unpoisoned().expect("the cache was read")
 }
 
+/// Darks at ISO 800 beside a bias at ISO 100 keep their bias, which one warning says; at the bias's
+/// own ISO, or with no bias frames, none does. Four frames a role are enough to reject from.
+#[test]
+fn darks_of_another_setting_than_the_bias_are_told() {
+    let dir = TempDir::new("lens-dark-setting");
+    let frames = |name: &str, level: f32, iso: u32| -> Vec<PathBuf> {
+        (0..4)
+            .map(|idx| {
+                let mut frame = dark(level);
+                frame.metadata.header.iso = Some(iso);
+                let path = dir.join(format!("{name}_{iso}_{idx}.fits"));
+                frame.write_fits(&path).unwrap();
+                path
+            })
+            .collect()
+    };
+    let warnings = |bias: Vec<PathBuf>| {
+        MastersRequest {
+            frames: CalibrationSet {
+                dark: frames("dark", 0.125, 800),
+                bias,
+                ..CalibrationSet::default()
+            },
+            sigma: SigmaThreshold::new(3.0),
+            caching: Caching::Off,
+            sensor: SensorChoice::Mono,
+            full_scale: FitsFullScale::UNSET,
+        }
+        .build(&CancelToken::never(), lumos::ProgressCallback::default())
+        .unwrap()
+        .warnings()
+    };
+    let told = warnings(frames("bias", 0.0625, 100));
+    assert_eq!(told.len(), 1);
+    assert!(told[0].starts_with("The darks were taken at another gain, ISO"));
+    assert_eq!(warnings(frames("bias", 0.0625, 800)), [""; 0]);
+    assert_eq!(warnings(Vec::new()), [""; 0]);
+}
+
 /// A missing frame is reported by its stack, cache on or off: lumos keys no master it cannot read
 /// the frames of, and the cache is not asked.
 #[test]
@@ -174,7 +213,7 @@ fn a_missing_frame_fails_the_stack_with_the_cache_on_or_off() {
             sigma: SigmaThreshold::new(3.0),
             caching,
             sensor: SensorChoice::Auto,
-            full_scale: FullScale::UNSET,
+            full_scale: FitsFullScale::UNSET,
         }
         .build(&CancelToken::never(), lumos::ProgressCallback::default())
         .unwrap_err()

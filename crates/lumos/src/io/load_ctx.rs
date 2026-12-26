@@ -99,7 +99,7 @@ impl LoadCtx {
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
         let mut image = cfa.demosaic(self.decode.xtrans_passes, noise, &self.cancel)?;
         for channel in 0..image.channel_count() {
-            par::iter_mut(image.channel_mut(channel, Edit::KeepsScale).pixels_mut())
+            par::iter_mut(&mut image.channel_mut(channel, Edit::KeepsScale))
                 .for_each(|sample| *sample = sample.clamp(0.0, 1.0));
         }
         if let Some(provenance) = image.metadata.derived.provenance_mut() {

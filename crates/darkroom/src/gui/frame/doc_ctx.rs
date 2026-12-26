@@ -10,7 +10,7 @@
 use scenarium::{GraphId, Library};
 
 use crate::core::document::Document;
-use crate::core::io::document::file_job::JobStatus;
+use crate::core::io::document::file_jobs::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;

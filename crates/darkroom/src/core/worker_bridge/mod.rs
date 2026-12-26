@@ -277,7 +277,8 @@ pub(crate) mod test_internals {
     use scenarium::internals::calls::Calls;
     use scenarium::internals::test_graph::TestGraph;
     use scenarium::{
-        CompiledGraph, Compiler, ConstValue, DataType, Invocation, InvokeError, async_lambda,
+        CompiledGraph, Compiler, ConstValue, DataType, Invocation, InvokeError, ProgramId,
+        async_lambda,
     };
     use std::sync::Arc;
     use std::time::Duration;
@@ -288,6 +289,7 @@ pub(crate) mod test_internals {
     /// and `after`, a sink, reads it.
     pub(crate) struct HeldRun {
         pub(crate) compiled: Arc<CompiledGraph>,
+        pub(crate) held: ProgramId,
         /// The runs of `after`.
         pub(crate) after: Calls,
         entered: mpsc::UnboundedReceiver<()>,
@@ -330,6 +332,7 @@ pub(crate) mod test_internals {
             graph.wire("held", "after");
             Self {
                 compiled: Arc::new(Compiler::default().compile(&graph.graphs, &graph.library)),
+                held: ProgramId::from(graph.id("held")),
                 after,
                 entered,
                 let_go,

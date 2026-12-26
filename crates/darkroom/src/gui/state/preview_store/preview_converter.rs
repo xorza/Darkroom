@@ -59,6 +59,14 @@ pub(super) enum Work {
     },
 }
 
+impl Work {
+    pub(super) fn into_source(self) -> DynamicValue {
+        match self {
+            Self::Thumbnail(source) | Self::Full { source, .. } => source,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Converted {
     pub(super) program_id: ProgramId,
@@ -88,6 +96,16 @@ pub(crate) enum Card {
         stretch: DisplayStretch,
     },
     Failed(DrawablePreviewError),
+}
+
+impl Card {
+    /// The value it keeps, an image's alone.
+    pub(super) fn into_source(self) -> Option<DynamicValue> {
+        match self {
+            Self::Image { source, .. } | Self::Unstretched { source, .. } => Some(source),
+            Self::Text(_) | Self::Failed(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

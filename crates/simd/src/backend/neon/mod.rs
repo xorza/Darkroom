@@ -14,6 +14,7 @@
 
 pub(crate) mod f32x8;
 pub(crate) mod f64x4;
+mod gather;
 pub(crate) mod i32x8;
 pub(crate) mod mask8;
 pub(crate) mod u16x16;
@@ -29,10 +30,10 @@ use crate::backend::neon::u8x32::NeonU8;
 use crate::backend::neon::u16x16::NeonU16;
 use crate::f32x8::F32_LANES;
 use crate::f64x4::F64_LANES;
+use crate::full_scale::FullScale;
 use crate::halves::Halves;
 use crate::i32x8::{I32_LANES, I32x8};
-use crate::isa::{Isa, pair_lanes, u32_le_lanes};
-use crate::mask8::Mask8;
+use crate::isa::Isa;
 use crate::u8x32::U8_LANES;
 use crate::u16x16::U16_LANES;
 
@@ -244,7 +245,8 @@ impl Isa for Neon {
 
     /// `fcvtnu` rounds to nearest, ties to even, and saturates a negative or NaN lane to 0.
     #[inline(always)]
-    fn round_clamped_f32_to_i32(self, values: NeonF32, high: NeonF32) -> NeonI32 {
+    fn round_clamped_f32_to_i32(self, values: NeonF32, scale: FullScale) -> NeonI32 {
+        let high = self.splat_f32(scale.divisor());
         NeonI32 {
             low: round_clamped_f32_to_i32(values.low, high.low),
             high: round_clamped_f32_to_i32(values.high, high.high),
@@ -291,17 +293,34 @@ impl Isa for Neon {
         samples: &mut [f32; G],
     ) {
         const { assert!((C == 3 || C == 4) && G == C * F32_LANES) };
-        let (at, c) = (samples.as_mut_ptr(), channels.as_slice());
-        unsafe {
-            if C == 4 {
-                vst4q_f32(at, float32x4x4_t(c[0].low, c[1].low, c[2].low, c[3].low));
+        let c = channels.as_slice();
+        if C == 4 {
+            let (halves, []) = samples.as_chunks_mut::<16>() else {
+                unreachable!("thirty-two samples are two halves of sixteen")
+            };
+            unsafe {
                 vst4q_f32(
-                    at.add(16),
+                    halves[0].as_mut_ptr(),
+                    float32x4x4_t(c[0].low, c[1].low, c[2].low, c[3].low),
+                );
+                vst4q_f32(
+                    halves[1].as_mut_ptr(),
                     float32x4x4_t(c[0].high, c[1].high, c[2].high, c[3].high),
                 );
-            } else {
-                vst3q_f32(at, float32x4x3_t(c[0].low, c[1].low, c[2].low));
-                vst3q_f32(at.add(12), float32x4x3_t(c[0].high, c[1].high, c[2].high));
+            }
+        } else {
+            let (halves, []) = samples.as_chunks_mut::<12>() else {
+                unreachable!("twenty-four samples are two halves of twelve")
+            };
+            unsafe {
+                vst3q_f32(
+                    halves[0].as_mut_ptr(),
+                    float32x4x3_t(c[0].low, c[1].low, c[2].low),
+                );
+                vst3q_f32(
+                    halves[1].as_mut_ptr(),
+                    float32x4x3_t(c[0].high, c[1].high, c[2].high),
+                );
             }
         }
     }
@@ -349,28 +368,11 @@ impl Isa for Neon {
         }
     }
 
-    /// Eight scalar loads, each lane's four bytes from its offset or, in a lane not read, from
-    /// the first byte, then the lanes not read cleared: NEON has no gather. A lane whose four
-    /// bytes run past the end, rare, sends the vector lane by lane.
     #[inline(always)]
     fn gather_u32_le(self, bytes: &[u8], offset: NeonI32, valid: NeonMask) -> NeonI32 {
-        let reads = Reads::new(bytes.len(), 4, offset, valid);
-        if reads.partial {
-            return self.load_i32(
-                &u32_le_lanes(bytes, offset.to_array(), valid.to_bitmask()).map(u32::cast_signed),
-            );
-        }
-        let offsets = reads.starts(offset);
-        let mut words = [0; I32_LANES];
-        for (word, offset) in words.iter_mut().zip(offsets) {
-            *word =
-                i32::from_le(unsafe { bytes.as_ptr().add(offset).cast::<i32>().read_unaligned() });
-        }
-        reads.keep(self.load_i32(&words))
+        gather::u32_le(self, bytes, offset, valid)
     }
 
-    /// Sixteen loads, a lane's eight samples each from its start or, in a lane not read, from
-    /// the table's first, then four 4 × 4 transposes.
     #[inline(always)]
     fn gather_pair_f32<const SPLIT: usize>(
         self,
@@ -379,38 +381,9 @@ impl Isa for Neon {
         first: NeonMask,
         second: NeonMask,
     ) -> [NeonF32; 8] {
-        let reads = Reads::new(table.len(), 8, start, first.or(second));
-        if reads.partial {
-            let bits = [first.to_bitmask(), second.to_bitmask()];
-            return pair_lanes::<f32, SPLIT>(table, start.to_array(), bits)
-                .map(|lanes| self.load_f32(&lanes));
-        }
-        let starts = reads.starts(start);
-        let lanes = [
-            f32_pair_at(table, starts[0]),
-            f32_pair_at(table, starts[1]),
-            f32_pair_at(table, starts[2]),
-            f32_pair_at(table, starts[3]),
-            f32_pair_at(table, starts[4]),
-            f32_pair_at(table, starts[5]),
-            f32_pair_at(table, starts[6]),
-            f32_pair_at(table, starts[7]),
-        ];
-        let [s0, s1, s2, s3, s4, s5, s6, s7] =
-            pair_transposed::<SPLIT>(lanes, reads.whole, first, second);
-        [
-            s0.as_f32(),
-            s1.as_f32(),
-            s2.as_f32(),
-            s3.as_f32(),
-            s4.as_f32(),
-            s5.as_f32(),
-            s6.as_f32(),
-            s7.as_f32(),
-        ]
+        gather::pair_f32::<SPLIT>(self, table, start, first, second)
     }
 
-    /// [`Self::gather_pair_f32`]'s loads and transposes, each lane's eight words widened first.
     #[inline(always)]
     fn gather_pair_u16<const SPLIT: usize>(
         self,
@@ -419,34 +392,20 @@ impl Isa for Neon {
         first: NeonMask,
         second: NeonMask,
     ) -> [NeonI32; 8] {
-        let reads = Reads::new(table.len(), 8, start, first.or(second));
-        if reads.partial {
-            let bits = [first.to_bitmask(), second.to_bitmask()];
-            return pair_lanes::<u16, SPLIT>(table, start.to_array(), bits)
-                .map(|lanes| self.load_i32(&lanes.map(i32::from)));
-        }
-        let starts = reads.starts(start);
-        let lanes = [
-            u16_pair_at(table, starts[0]),
-            u16_pair_at(table, starts[1]),
-            u16_pair_at(table, starts[2]),
-            u16_pair_at(table, starts[3]),
-            u16_pair_at(table, starts[4]),
-            u16_pair_at(table, starts[5]),
-            u16_pair_at(table, starts[6]),
-            u16_pair_at(table, starts[7]),
-        ];
-        pair_transposed::<SPLIT>(lanes, reads.whole, first, second)
+        gather::pair_u16::<SPLIT>(self, table, start, first, second)
     }
 
-    /// `fcvtnu` rounds to nearest, ties to even, and saturates a negative or NaN lane to 0, so
-    /// only the high bound is a separate step; a lane up to `i32::MAX` then narrows exactly.
     #[inline(always)]
-    fn round_clamped_f64_to_i32(self, f64s: Halves<NeonF64>, high: NeonF64) -> NeonI32 {
-        NeonI32 {
-            low: round_clamped_f64_quad(f64s.low, high),
-            high: round_clamped_f64_quad(f64s.high, high),
-        }
+    fn round_clamped_f64_to_u16(self, f64s: [Halves<NeonF64>; 2]) -> NeonU16 {
+        let high = self.splat_f64(FullScale::U16.divisor().into());
+        let [low, upper] = f64s.map(|f64s| round_clamped_f64_octet(f64s, high));
+        low.narrow_u16(upper)
+    }
+
+    #[inline(always)]
+    fn round_clamped_f64_to_u8(self, f64s: [Halves<NeonF64>; 4]) -> NeonU8 {
+        let high = self.splat_f64(FullScale::U8.divisor().into());
+        self.narrow_i32_to_u8(f64s.map(|f64s| round_clamped_f64_octet(f64s, high)))
     }
 
     #[inline(always)]
@@ -479,7 +438,16 @@ fn round_clamped_f32_to_i32(values: float32x4_t, high: float32x4_t) -> int32x4_t
     unsafe { vreinterpretq_s32_u32(vcvtnq_u32_f32(vminq_f32(values, high))) }
 }
 
-/// [`Isa::round_clamped_f64_to_i32`] of four lanes, bounded by `high`'s lanes as its own.
+#[inline(always)]
+fn round_clamped_f64_octet(f64s: Halves<NeonF64>, high: NeonF64) -> NeonI32 {
+    NeonI32 {
+        low: round_clamped_f64_quad(f64s.low, high),
+        high: round_clamped_f64_quad(f64s.high, high),
+    }
+}
+
+/// Four lanes clamped to `[0, high]` and rounded: `fcvtnu` rounds to nearest, ties to even, and
+/// saturates a negative or NaN lane to 0, so only the high bound is a separate step.
 #[inline(always)]
 fn round_clamped_f64_quad(f64s: NeonF64, high: NeonF64) -> int32x4_t {
     unsafe {
@@ -493,26 +461,6 @@ fn round_clamped_f64_quad(f64s: NeonF64, high: NeonF64) -> int32x4_t {
 #[inline(always)]
 fn round_clamped_pair(values: float64x2_t, high: float64x2_t) -> uint32x2_t {
     unsafe { vmovn_u64(vcvtnq_u64_f64(vminq_f64(values, high))) }
-}
-
-/// The eight samples of `table` from `start`, a lane of a gather [`Reads`] admitted whole.
-#[inline(always)]
-fn f32_pair_at(table: &[f32], start: usize) -> [uint32x4_t; 2] {
-    debug_assert!(start + 8 <= table.len(), "a whole lane's eight samples");
-    unsafe {
-        let pair = vld1q_f32_x2(table.as_ptr().add(start));
-        [vreinterpretq_u32_f32(pair.0), vreinterpretq_u32_f32(pair.1)]
-    }
-}
-
-/// The eight words of `table` from `start`, widened, a lane of a gather [`Reads`] admitted whole.
-#[inline(always)]
-fn u16_pair_at(table: &[u16], start: usize) -> [uint32x4_t; 2] {
-    debug_assert!(start + 8 <= table.len(), "a whole lane's eight words");
-    unsafe {
-        let words = vld1q_u16(table.as_ptr().add(start));
-        [vmovl_u16(vget_low_u16(words)), vmovl_high_u16(words)]
-    }
 }
 
 /// The sixteen bytes of `channel` widened, as four quarters of four words.
@@ -584,150 +532,5 @@ fn weighted_sum16(c0: uint8x16_t, c1: uint8x16_t, c2: uint8x16_t, weights: [u16;
             vmovn_u16(vcombine_u16(words[0], words[1])),
             vmovn_u16(vcombine_u16(words[2], words[3])),
         )
-    }
-}
-
-/// The lanes a gather of `width` elements a lane from a table of `len` loads whole: `whole`,
-/// those `valid` sets whose elements all lie in the table; `partial`, whether a lane `valid` sets
-/// has an element outside it, or the table is shorter than one lane's read, which sends the
-/// gather lane by lane. Only an image's first and last pixels run so.
-#[derive(Debug, Clone, Copy)]
-struct Reads {
-    whole: NeonMask,
-    partial: bool,
-}
-
-impl Reads {
-    #[inline(always)]
-    fn new(len: usize, width: usize, start: NeonI32, valid: NeonMask) -> Self {
-        let whole = in_range(len.saturating_sub(width - 1), start, valid);
-        let outside = unsafe {
-            vmaxvq_u32(vorrq_u32(
-                vbicq_u32(valid.low, whole.low),
-                vbicq_u32(valid.high, whole.high),
-            ))
-        };
-        Self {
-            whole,
-            partial: len < width || outside != 0,
-        }
-    }
-
-    /// Each lane's start where it reads whole, and the table's first element elsewhere: a
-    /// start whose `width` elements lie in the table, as [`Self::new`] found them.
-    #[inline(always)]
-    fn starts(self, start: NeonI32) -> [usize; I32_LANES] {
-        let starts = self.keep(start).to_array();
-        let mut lanes = [0; I32_LANES];
-        for (lane, start) in lanes.iter_mut().zip(starts) {
-            *lane = start.cast_unsigned() as usize;
-        }
-        lanes
-    }
-
-    /// `ints` in the lanes read whole, 0 elsewhere.
-    #[inline(always)]
-    fn keep(self, ints: NeonI32) -> NeonI32 {
-        keep(self.whole, ints)
-    }
-}
-
-/// The lanes `valid` sets whose index is in `[0, end)`. An `end` past `i32::MAX` holds every
-/// non-negative index.
-#[inline(always)]
-fn in_range(end: usize, idx: NeonI32, valid: NeonMask) -> NeonMask {
-    let end = unsafe { vdupq_n_s32(i32::try_from(end).unwrap_or(i32::MAX)) };
-    NeonMask {
-        low: in_range4(end, idx.low, valid.low),
-        high: in_range4(end, idx.high, valid.high),
-    }
-}
-
-#[inline(always)]
-fn in_range4(end: int32x4_t, idx: int32x4_t, valid: uint32x4_t) -> uint32x4_t {
-    unsafe {
-        let below_end = vcltq_s32(idx, end);
-        let non_negative = vcgezq_s32(idx);
-        vandq_u32(valid, vandq_u32(below_end, non_negative))
-    }
-}
-
-/// Eight lanes' four samples, pixels 0–3 then 4–7, as four channels of eight lanes: each half a
-/// 4 × 4 transpose.
-#[inline(always)]
-fn transposed(pixels: [uint32x4_t; I32_LANES]) -> [NeonI32; 4] {
-    let [l0, l1, l2, l3] = transposed4([pixels[0], pixels[1], pixels[2], pixels[3]]);
-    let [h0, h1, h2, h3] = transposed4([pixels[4], pixels[5], pixels[6], pixels[7]]);
-    [
-        NeonI32 { low: l0, high: h0 },
-        NeonI32 { low: l1, high: h1 },
-        NeonI32 { low: l2, high: h2 },
-        NeonI32 { low: l3, high: h3 },
-    ]
-}
-
-/// Eight lanes' eight samples, two quads each, as eight vectors of a sample each. Sample `k` is
-/// kept where `whole` and, for `k < SPLIT`, `first`, else `second`, are set.
-#[inline(always)]
-fn pair_transposed<const SPLIT: usize>(
-    lanes: [[uint32x4_t; 2]; I32_LANES],
-    whole: NeonMask,
-    first: NeonMask,
-    second: NeonMask,
-) -> [NeonI32; 8] {
-    let [s0, s1, s2, s3] = transposed([
-        lanes[0][0],
-        lanes[1][0],
-        lanes[2][0],
-        lanes[3][0],
-        lanes[4][0],
-        lanes[5][0],
-        lanes[6][0],
-        lanes[7][0],
-    ]);
-    let [s4, s5, s6, s7] = transposed([
-        lanes[0][1],
-        lanes[1][1],
-        lanes[2][1],
-        lanes[3][1],
-        lanes[4][1],
-        lanes[5][1],
-        lanes[6][1],
-        lanes[7][1],
-    ]);
-    let masks = [whole.and(first), whole.and(second)];
-    let samples = [s0, s1, s2, s3, s4, s5, s6, s7];
-    let mut kept = samples;
-    for (k, kept) in kept.iter_mut().enumerate() {
-        *kept = keep(masks[usize::from(k >= SPLIT)], samples[k]);
-    }
-    kept
-}
-
-#[inline(always)]
-fn keep(mask: NeonMask, ints: NeonI32) -> NeonI32 {
-    unsafe {
-        NeonI32 {
-            low: vandq_s32(vreinterpretq_s32_u32(mask.low), ints.low),
-            high: vandq_s32(vreinterpretq_s32_u32(mask.high), ints.high),
-        }
-    }
-}
-
-/// Four rows of four lanes as four columns: `trn1`/`trn2` of the 32-bit pairs, then of the
-/// 64-bit halves.
-#[inline(always)]
-fn transposed4(rows: [uint32x4_t; 4]) -> [int32x4_t; 4] {
-    unsafe {
-        let even01 = vreinterpretq_u64_u32(vtrn1q_u32(rows[0], rows[1]));
-        let odd01 = vreinterpretq_u64_u32(vtrn2q_u32(rows[0], rows[1]));
-        let even23 = vreinterpretq_u64_u32(vtrn1q_u32(rows[2], rows[3]));
-        let odd23 = vreinterpretq_u64_u32(vtrn2q_u32(rows[2], rows[3]));
-        [
-            vreinterpretq_s32_u64(vtrn1q_u64(even01, even23)),
-            vreinterpretq_s32_u64(vtrn1q_u64(odd01, odd23)),
-            vreinterpretq_s32_u64(vtrn2q_u64(even01, even23)),
-            vreinterpretq_s32_u64(vtrn2q_u64(odd01, odd23)),
-        ]
     }
 }

@@ -2,7 +2,7 @@
 //! background, stars 10⁴–10⁵× brighter) to a display image with strong contrast across that range.
 //!
 //! Input is linear and **already in the pipeline's `[0, 1]` domain**; the decoders decide a frame's
-//! scale (see [`crate::FitsFloatScale`]) and nothing here measures the frame's own range.
+//! scale (see [`crate::FloatScale`]) and nothing here measures the frame's own range.
 //! Excursions outside the domain are expected (calibration leaves negative pixels, stacked stars
 //! exceed 1), so every curve clamps its output to `[0, 1]`. A NaN sample shows as black.
 //!
@@ -32,13 +32,16 @@ use arrayvec::ArrayVec;
 use common::IntrospectEnum;
 use common::Libm;
 use common::par;
+use imaginarium::PlanarImage;
 use rayon::prelude::*;
 
 use crate::config_field::ConfigField;
 use crate::error::InvalidConfigField;
 use crate::image::SAMPLES_PER_BLOCK;
+use crate::image::flags::pixel_flags::PixelFlags;
+use crate::image::intensity::Intensity;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::derived_facts::Edit;
+use crate::image::metadata::derived_facts::{DerivedFacts, Edit};
 use crate::image_ops::error::OpError;
 use crate::image_ops::stretch::simd::{
     AsinhOf, GhsBaseOf, GhsSlopeOf, ToneColorPreserve, TonePlane, VectorTone,
@@ -85,17 +88,25 @@ pub enum StretchMethod {
         shadow_sigmas: f32,
         target_bg: f32,
     },
-    /// Generalized Hyperbolic Stretch after `black_point`. `d` is the stretch strength (0 =
-    /// identity); `b` selects the curve family (`0` exponential, `b < 0` logarithmic-like with
-    /// `b ≈ −1.4` ≈ asinh, `b > 0` hyperbolic); `sp` is the symmetry point (most contrast);
-    /// `lp`/`hp` are the shadow/highlight protection points (linear outside them).
+    /// Generalized Hyperbolic Stretch after `black_point`, its parameters in the ranges and on the
+    /// scales GHS tools give them.
     Ghs {
         black_point: f32,
-        d: f32,
-        b: f32,
-        sp: f32,
-        lp: f32,
-        hp: f32,
+        /// `ln(D + 1)` of the published curve's stretch factor `D`, in `[0, 10]`; 0 is the identity.
+        /// As the GHS tools name the control
+        /// ([reference](https://ghsastro.co.uk/doc/tools/GeneralizedHyperbolicStretch/GeneralizedHyperbolicStretch.html))
+        /// and Siril takes it. Refused: `D` itself, whose useful values run past 1000; the GHS
+        /// tools' 20, a `D` of 4.9e8 that adds nothing to a stretch from a 16-bit sky.
+        strength: f32,
+        /// The published `b`, in `[-5, 15]`, which selects the curve family: 0 is exponential, below
+        /// it logarithmic with −1.4 near an arcsinh, above it hyperbolic.
+        local_intensity: f32,
+        /// SP, the level of the most contrast, in `[0, 1]`.
+        symmetry_point: f32,
+        /// LP, below which the curve is linear: at most the symmetry point.
+        shadow_protection: f32,
+        /// HP, above which the curve is linear: at least the symmetry point.
+        highlight_protection: f32,
     },
 }
 
@@ -131,6 +142,85 @@ impl StretchMethod {
             target_bg: Self::AUTO_TARGET_BG,
         }
     }
+
+    /// The curves [`ColorMode::PerChannel`] applies to `samples`, whose `flags` name the fills and
+    /// whose `facts` state the noise a sample cannot be below: an auto method fits each channel's
+    /// to its own background, an explicit one gives every channel the same. For a reader that maps
+    /// rows where they lie rather than an image in place.
+    ///
+    /// # Errors
+    /// As [`Stretch::apply`].
+    pub fn fit_channels(
+        &self,
+        samples: &PlanarImage,
+        flags: Option<&PixelFlags>,
+        facts: &DerivedFacts,
+    ) -> Result<ChannelCurves, OpError> {
+        self.validate()?;
+        (0..samples.channel_count())
+            .map(|channel| Curve::of(*self, || Bg::of_channel(samples, channel, flags, facts)))
+            .collect::<Result<_, _>>()
+            .map(ChannelCurves)
+    }
+
+    fn validate(&self) -> Result<(), InvalidConfigField> {
+        match *self {
+            Self::Auto {
+                curve: _,
+                shadow_sigmas,
+                target_bg,
+            } => {
+                ConfigField::new("shadow_sigmas", shadow_sigmas)
+                    .finite_and("finite and positive", |value| value > 0.0)?;
+                ensure_target_bg(target_bg)
+            }
+            Self::Ghs {
+                black_point,
+                strength,
+                local_intensity,
+                symmetry_point,
+                shadow_protection,
+                highlight_protection,
+            } => {
+                ensure_black_point(black_point)?;
+                ConfigField::new("ghs strength", strength)
+                    .finite_and("finite and in [0, 10]", |value| {
+                        (0.0..=10.0).contains(&value)
+                    })?;
+                ConfigField::new("local_intensity", local_intensity)
+                    .finite_and("finite and in [-5, 15]", |value| {
+                        (-5.0..=15.0).contains(&value)
+                    })?;
+                ConfigField::new("symmetry_point", symmetry_point)
+                    .finite_and("finite and in [0, 1]", |value| (0.0..=1.0).contains(&value))?;
+                ConfigField::new("shadow_protection", shadow_protection).must_be_against(
+                    "at least 0 and at most symmetry_point",
+                    symmetry_point,
+                    (0.0..=symmetry_point).contains(&shadow_protection),
+                )?;
+                ConfigField::new("highlight_protection", highlight_protection).must_be_against(
+                    "at least symmetry_point and at most 1",
+                    symmetry_point,
+                    (symmetry_point..=1.0).contains(&highlight_protection),
+                )
+            }
+        }
+    }
+}
+
+/// One fitted curve a channel, from [`StretchMethod::fit_channels`].
+#[derive(Clone, Debug)]
+pub struct ChannelCurves(ArrayVec<Curve, 3>);
+
+impl ChannelCurves {
+    /// `src`, samples of `channel` in any run, through its curve into `out`, on this thread.
+    ///
+    /// # Panics
+    /// Unless the curves hold `channel` and the two slices are one length.
+    pub fn map_row(&self, channel: usize, src: &[f32], out: &mut [f32]) {
+        out.copy_from_slice(src);
+        self.0[channel].apply(out);
+    }
 }
 
 /// A stretch to apply to a stacked image. Output is always clamped to `[0, 1]`.
@@ -161,57 +251,28 @@ impl Stretch {
     ///
     /// # Errors
     /// [`OpError::Config`] on out-of-range parameters, [`OpError::NoData`] when an auto method
-    /// finds every pixel a fill, and [`OpError::UnreachableBg`] when it cannot place the measured
-    /// background on its target. The image is unchanged on error.
+    /// finds every pixel a fill, [`OpError::Flat`] when it finds one value throughout, and
+    /// [`OpError::UnreachableBg`] when it cannot place the measured background on its target. The
+    /// image is unchanged on error.
     pub fn apply(&self, image: &mut LinearImage) -> Result<(), OpError> {
-        self.validate()?;
         match self.color {
             ColorMode::ColorPreserving => {
+                self.method.validate()?;
                 let curve = Curve::of(self.method, || Bg::of_image(image))?;
                 apply_color_preserving_image(image, curve);
             }
-            ColorMode::PerChannel => apply_per_channel_image(image, self.method)?,
+            ColorMode::PerChannel => {
+                let ChannelCurves(curves) = self.method.fit_channels(
+                    image.samples(),
+                    image.flags(),
+                    &image.metadata.derived,
+                )?;
+                for (mut plane, curve) in image.planes_mut(Edit::Rescales).zip(curves) {
+                    apply_curve_plane(&mut plane, curve);
+                }
+            }
         }
         Ok(())
-    }
-
-    fn validate(&self) -> Result<(), InvalidConfigField> {
-        match self.method {
-            StretchMethod::Auto {
-                curve: _,
-                shadow_sigmas,
-                target_bg,
-            } => {
-                ConfigField::new("shadow_sigmas", shadow_sigmas)
-                    .finite_and("finite and positive", |value| value > 0.0)?;
-                ensure_target_bg(target_bg)
-            }
-            StretchMethod::Ghs {
-                black_point,
-                d,
-                b,
-                sp,
-                lp,
-                hp,
-            } => {
-                ensure_black_point(black_point)?;
-                ConfigField::new("ghs d", d)
-                    .finite_and("finite and non-negative", |value| value >= 0.0)?;
-                ConfigField::new("ghs b", b).finite()?;
-                ConfigField::new("ghs sp", sp)
-                    .finite_and("finite and in [0, 1]", |value| (0.0..=1.0).contains(&value))?;
-                ConfigField::new("ghs lp", lp).must_be_against(
-                    "in [0, sp]",
-                    sp,
-                    (0.0..=sp).contains(&lp),
-                )?;
-                ConfigField::new("ghs hp", hp).must_be_against(
-                    "in [sp, 1]",
-                    sp,
-                    (sp..=1.0).contains(&hp),
-                )
-            }
-        }
     }
 }
 
@@ -222,7 +283,7 @@ impl Default for Stretch {
 }
 
 fn ensure_target_bg(t: f32) -> Result<(), InvalidConfigField> {
-    ConfigField::new("target_background", t)
+    ConfigField::new("target_bg", t)
         .finite_and("finite and in (0, 1)", |value| value > 0.0 && value < 1.0)
 }
 
@@ -230,20 +291,6 @@ fn ensure_target_bg(t: f32) -> Result<(), InvalidConfigField> {
 fn ensure_black_point(black: f32) -> Result<(), InvalidConfigField> {
     ConfigField::new("black_point", black)
         .finite_and("finite and in [0, 1)", |value| (0.0..1.0).contains(&value))
-}
-
-/// Per-channel stretch: each channel gets its own auto curve from its own statistics (explicit
-/// methods share one curve), applied to its own plane. Every curve is built before any channel is
-/// written, so an unreachable background leaves the whole image untouched.
-fn apply_per_channel_image(image: &mut LinearImage, method: StretchMethod) -> Result<(), OpError> {
-    let mut curves = ArrayVec::<Curve, 3>::new();
-    for channel in 0..image.channel_count() {
-        curves.push(Curve::of(method, || Bg::of_channel(image, channel))?);
-    }
-    for (plane, curve) in image.planes_mut(Edit::Rescales).zip(curves) {
-        apply_curve_plane(plane.pixels_mut(), curve);
-    }
-    Ok(())
 }
 
 /// The black point a curve moves to 0 first, keeping white at 1: `(x − black) / (1 − black)`.
@@ -268,23 +315,45 @@ impl BlackPoint {
     }
 }
 
-/// The background an automatic method measures: its median and its spread in Gaussian units.
+/// The background an automatic method measures: its median and its spread in Gaussian units, 0
+/// where every sample holds one value and only there.
 #[derive(Debug, Clone, Copy)]
 struct Bg {
     median: f32,
     sigma: f32,
 }
 
+/// The spread of a background whose MAD is 0 though its samples differ, as over half of them hold one
+/// value, where the image states no quantization step either: Siril's guard for both its auto
+/// stretches (`src/filters/mtf.c`).
+const UNMEASURED_SIGMA: f32 = 0.001;
+
 impl Bg {
-    fn of_channel(image: &LinearImage, channel: usize) -> Result<Self, OpError> {
-        let mut samples = image.statistic_values(channel);
+    /// The spread is at least the image's own quantization σ, which a MAD read off few levels misses.
+    fn of_channel(
+        samples: &PlanarImage,
+        channel: usize,
+        flags: Option<&PixelFlags>,
+        facts: &DerivedFacts,
+    ) -> Result<Self, OpError> {
+        let plane = samples.channel(channel);
+        let mut samples = Intensity::mono(plane.size(), plane.pixels())
+            .with_flags(flags)
+            .statistic_values();
         if samples.is_empty() {
             return Err(OpError::NoData);
         }
+        let flat = samples.iter().all(|&value| value == samples[0]);
         let measured = MedianMad::of_mut(&mut samples);
+        let step = facts.quantization_sigma().unwrap_or(0.0);
+        let sigma = match measured.sigma().max(step) {
+            _ if flat => 0.0,
+            0.0 => UNMEASURED_SIGMA,
+            sigma => sigma,
+        };
         Ok(Self {
             median: measured.median,
-            sigma: measured.sigma(),
+            sigma,
         })
     }
 
@@ -295,7 +364,14 @@ impl Bg {
     fn of_image(image: &LinearImage) -> Result<Self, OpError> {
         let count = image.channel_count();
         let channels = (0..count)
-            .map(|channel| Self::of_channel(image, channel))
+            .map(|channel| {
+                Self::of_channel(
+                    image.samples(),
+                    channel,
+                    image.flags(),
+                    &image.metadata.derived,
+                )
+            })
             .collect::<Result<ArrayVec<Self, 3>, OpError>>()?;
         let mean = |value: fn(&Self) -> f32| channels.iter().map(value).sum::<f32>() / count as f32;
         Ok(Self {
@@ -338,14 +414,20 @@ struct AutoBg {
 }
 
 impl AutoBg {
-    /// The black point `shadow_sigmas` σ below the median, held at 0 from below. `unreachable`
-    /// when the black point reaches white or the median sits at or below it or at white.
+    /// The black point `shadow_sigmas` σ below the median, held at 0 from below.
+    ///
+    /// # Errors
+    /// [`OpError::Flat`] for a background of no spread; `unreachable` when the black point reaches
+    /// white or the median sits at or below it or at white.
     fn new(
         bg: Bg,
         shadow_sigmas: f32,
         unreachable: impl FnOnce() -> OpError,
     ) -> Result<Self, OpError> {
         let Bg { median, sigma } = bg;
+        if sigma == 0.0 {
+            return Err(OpError::Flat { value: median });
+        }
         let black = (median - shadow_sigmas * sigma).max(0.0);
         if black >= 1.0 {
             return Err(unreachable());
@@ -403,8 +485,8 @@ impl AsinhCurve {
     }
 }
 
-/// The parameters of a Generalized Hyperbolic Stretch: strength `d`, family `b`, symmetry point
-/// `sp`, and shadow and highlight protection points `lp` and `hp`.
+/// The parameters of a Generalized Hyperbolic Stretch in the published letters: stretch factor `d`,
+/// family `b`, symmetry point `sp`, and shadow and highlight protection points `lp` and `hp`.
 #[derive(Debug, Clone, Copy)]
 struct GhsShape {
     d: f32,
@@ -469,8 +551,8 @@ impl GhsCurve {
     }
 }
 
-/// The curve chosen for a stretch: its black point, then its tone curve. The tone is matched once
-/// and then runs a monomorphized loop, never re-decided per pixel.
+/// The curve chosen for a stretch: its black point, then its tone curve. The tone is matched once a
+/// run of samples and then runs a monomorphized loop, never re-decided per pixel.
 #[derive(Debug, Clone, Copy)]
 struct Curve {
     black: BlackPoint,
@@ -491,17 +573,41 @@ impl Curve {
             } => bg()?.auto_curve(curve, shadow_sigmas, target_bg)?,
             StretchMethod::Ghs {
                 black_point,
-                d,
-                b,
-                sp,
-                lp,
-                hp,
+                strength,
+                local_intensity,
+                symmetry_point,
+                shadow_protection,
+                highlight_protection,
             } => Self {
                 black: BlackPoint::new(black_point),
-                tone: GhsCurve::new(GhsShape { d, b, sp, lp, hp })
-                    .map_or(Tone::Identity, Tone::Ghs),
+                tone: GhsCurve::new(GhsShape {
+                    d: strength.libm_exp_m1(),
+                    b: local_intensity,
+                    sp: symmetry_point,
+                    lp: shadow_protection,
+                    hp: highlight_protection,
+                })
+                .map_or(Tone::Identity, Tone::Ghs),
             },
         })
+    }
+
+    /// The curve over `samples` in place, on this thread.
+    fn apply(&self, samples: &mut [f32]) {
+        fn tone<T: VectorTone>(samples: &mut [f32], black: BlackPoint, curve: T) {
+            TonePlane {
+                plane: samples,
+                black,
+                curve,
+            }
+            .dispatch();
+        }
+        match self.tone {
+            Tone::Identity => tone(samples, self.black, IdentityCurve),
+            Tone::Mtf(curve) => tone(samples, self.black, curve),
+            Tone::Asinh(curve) => tone(samples, self.black, curve),
+            Tone::Ghs(curve) => tone(samples, self.black, curve),
+        }
     }
 }
 
@@ -557,33 +663,17 @@ fn solve_asinh_beta(median: f32, target_bg: f32) -> Option<f32> {
     ((g(beta) - target_bg).abs() <= 1e-4).then_some(beta)
 }
 
+/// `curve` over one plane, band-parallel.
 fn apply_curve_plane(plane: &mut [f32], curve: Curve) {
-    match curve.tone {
-        Tone::Identity => apply_tone_plane(plane, curve.black, IdentityCurve),
-        Tone::Mtf(c) => apply_tone_plane(plane, curve.black, c),
-        Tone::Asinh(c) => apply_tone_plane(plane, curve.black, c),
-        Tone::Ghs(c) => apply_tone_plane(plane, curve.black, c),
-    }
-}
-
-/// A tone on one plane, band-parallel.
-fn apply_tone_plane<T: VectorTone + Sync>(plane: &mut [f32], black: BlackPoint, curve: T) {
-    par::chunks_mut(plane, SAMPLES_PER_BLOCK).for_each(|block| {
-        TonePlane {
-            plane: block,
-            black,
-            curve,
-        }
-        .dispatch();
-    });
+    par::chunks_mut(plane, SAMPLES_PER_BLOCK).for_each(|block| curve.apply(block));
 }
 
 /// Color-preserving stretch. On a mono image the combined intensity is the single channel, so it
 /// reduces to the curve on that plane.
 fn apply_color_preserving_image(image: &mut LinearImage, curve: Curve) {
     if !image.is_rgb() {
-        for plane in image.planes_mut(Edit::Rescales) {
-            apply_curve_plane(plane.pixels_mut(), curve);
+        for mut plane in image.planes_mut(Edit::Rescales) {
+            apply_curve_plane(&mut plane, curve);
         }
         return;
     }

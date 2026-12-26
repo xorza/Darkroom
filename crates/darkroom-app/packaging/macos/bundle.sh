@@ -18,6 +18,8 @@
 # The debug info goes to darkroom.dSYM beside the binary and stays out of the bundle: keep it to
 # symbolicate a crash report from this build.
 set -euo pipefail
+# Read against the caller's folder, which the `cd` leaves.
+case "${BUNDLE_DIR:-/}" in /*) ;; *) BUNDLE_DIR=$PWD/$BUNDLE_DIR ;; esac
 cd "$(dirname "$0")"
 ROOT=$(cd ../../../.. && pwd)
 

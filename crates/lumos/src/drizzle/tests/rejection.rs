@@ -11,7 +11,7 @@ use crate::image::metadata::image_provenance::{
 use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::observe::{Observation, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use common::Rng;
 use glam::DVec2;
 
@@ -35,7 +35,7 @@ impl Lights {
             Scatter {
                 count: 60,
                 flux,
-                placement: Placement::Uniform { margin: 12.0 },
+                placement: StarPlacement::Uniform { margin: 12.0 },
                 seed: 0,
             },
             BgField::Uniform { level: SKY },
@@ -143,7 +143,7 @@ fn a_mosaic_drizzle_takes_each_frame_at_its_gain() {
                         color: ColorProvenance::SensorCfa,
                         clipped: false,
                         demosaic: DemosaicProvenance::None,
-                        row_order: RowOrder::TopDown,
+                        row_order: Some(RowOrder::TopDown),
                     }));
                 DrizzleFrame::new(exposed, warp_of(*transform))
             })

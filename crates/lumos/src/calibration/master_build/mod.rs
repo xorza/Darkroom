@@ -64,21 +64,27 @@ impl MasterBuild<'_> {
             ));
         }
         let bias = self.master(MasterRole::Bias, &[])?;
-        // The bias leaves the flat-dark first, so each flat loses it once, and the dark signal
-        // scales to the flat's exposure alone.
+        // The bias leaves a flat-dark of its setting first, so the dark signal scales to the
+        // flat's exposure alone; each flat then loses the bias once.
         let flat_dark = match self.master(MasterRole::FlatDark, &[])? {
             Some(master) => {
                 let bias = bias.as_ref().map(|bias| &bias.image);
                 Some(KeyedMaster {
-                    image: subtraction::without_bias(master.role, master.image, bias)?,
+                    image: subtraction::without_own_bias(master.role, master.image, bias)?,
                     ..master
                 })
             }
             None => None,
         };
         let flat = {
-            let subtract: ArrayVec<&KeyedMaster, 2> =
-                [&bias, &flat_dark].into_iter().flatten().collect();
+            let [bias_image, flat_dark_image] =
+                [&bias, &flat_dark].map(|master| master.as_ref().map(|master| &master.image));
+            let lost = subtraction::flat_subtractors(bias_image, flat_dark_image);
+            let subtract: ArrayVec<&KeyedMaster, 2> = [&bias, &flat_dark]
+                .into_iter()
+                .flatten()
+                .filter(|master| lost.iter().any(|subtractor| subtractor.role == master.role))
+                .collect();
             self.master(MasterRole::Flat, &subtract)?
         };
         let dark = self.master(MasterRole::Dark, &[])?;

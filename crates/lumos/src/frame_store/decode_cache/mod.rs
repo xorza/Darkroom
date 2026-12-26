@@ -8,7 +8,7 @@ mod kept_sink;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use arrayvec::ArrayVec;
 use bytemuck::Pod;
@@ -38,16 +38,13 @@ use crate::image::frame::{Frame, FrameParts, Samples};
 /// The directory under the cache root a kept frame lives in.
 const DIR: &str = "decode-cache";
 
-/// A day: longer than any one plane takes to write, so a temporary this old is one a killed
-/// process left, never a write in progress — the rule scenarium's disk store sweeps its own by.
-const STALE_TEMP: Duration = Duration::from_hours(24);
-
 /// Decoded frames keyed by their source and decoder, kept across runs: what `keep_cache` writes and
 /// a later run reuses. Only content-keyed frames go here, each committed under its
 /// [`CacheKey`](crate::frame_store::decode_cache::cache_key::CacheKey) (see
 /// [`FrameSpill::cached`]); what one run alone needs goes to its
-/// [`RunScratch`](crate::frame_store::run_scratch::RunScratch). Lumos never removes a committed
-/// frame; a temporary a killed run left goes at the next open.
+/// [`RunScratch`](crate::frame_store::run_scratch::RunScratch). A frame of a changed source, or by
+/// another version, takes the place of the one before it; lumos removes no other, so those of
+/// deleted sources stay. A temporary a killed run left goes at the next open.
 #[derive(Debug)]
 pub(crate) struct DecodeCache {
     root: DiskRoot,
@@ -57,8 +54,8 @@ pub(crate) struct DecodeCache {
 }
 
 impl DecodeCache {
-    /// The cache under `root`, created if missing, removing each temporary a write left over
-    /// [`STALE_TEMP`] ago: a run killed or aborting never runs the drop that removes its own.
+    /// The cache under `root`, created if missing, removing each temporary a killed run left
+    /// ([`fs::is_stale_temporary`]).
     pub(crate) fn open(root: &Path) -> Result<Self, FrameStoreError> {
         let root = DiskRoot::create(&root.join(DIR))?;
         sweep_stale_temporaries(root.path(), SystemTime::now());
@@ -182,6 +179,7 @@ impl DecodeCache {
             admitted,
             norm: None,
             median_fwhm: None,
+            pixel_area: 1.0,
         };
         (PlaneDigests::of(&frame) == digests).then_some(frame)
     }
@@ -260,6 +258,7 @@ impl DecodeCache {
                 admitted,
                 norm: None,
                 median_fwhm: None,
+                pixel_area: 1.0,
             },
         })
     }
@@ -323,9 +322,8 @@ fn copied<T: Pod>(path: &Path, digest: &PlaneDigest, len: usize) -> Option<Copie
         .then_some(Copied { plane, samples })
 }
 
-/// Remove each temporary of [`fs::publish`] in `dir` last written [`STALE_TEMP`] before `now`: one
-/// listing. Best effort, as the cache works without it: a file that cannot be listed or removed is
-/// logged and left.
+/// Remove each temporary in `dir` that a killed run left: one listing. Best effort, as the cache
+/// works without it: a file that cannot be listed or removed is logged and left.
 fn sweep_stale_temporaries(dir: &Path, now: SystemTime) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -335,17 +333,9 @@ fn sweep_stale_temporaries(dir: &Path, now: SystemTime) {
         }
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_str().and_then(fs::temporary_destination).is_none() {
-            continue;
-        }
-        let stale = fs::entry_metadata(&entry)
-            .and_then(|metadata| metadata.modified())
-            .is_ok_and(|modified| {
-                now.duration_since(modified)
-                    .is_ok_and(|age| age > STALE_TEMP)
-            });
-        if stale && let Err(error) = fs::remove_file(entry.path()) {
+        if fs::is_stale_temporary(&entry, now)
+            && let Err(error) = fs::remove_file(entry.path())
+        {
             tracing::warn!(
                 path = %entry.path().display(),
                 error = %ErrorChain::new(&error),
@@ -409,32 +399,23 @@ mod tests {
 
     use common::{TempDir, fs, internals};
 
-    use crate::frame_store::decode_cache::{STALE_TEMP, sweep_stale_temporaries};
+    use crate::frame_store::decode_cache::sweep_stale_temporaries;
 
-    /// A temporary written a day and a second ago goes; one written just under a day ago stays, a
-    /// write that may be in progress; a committed file and a foreign one stay whatever their age.
+    /// Of two files two days old, the temporary goes and the committed one stays.
     #[test]
     fn an_open_removes_the_temporaries_a_killed_run_left() {
         let dir = TempDir::new("decode_cache_sweep");
         let now = SystemTime::now();
-        let second = Duration::from_secs(1);
-        let files = [
-            ("frame.ch0.bin.4242.0.tmp", STALE_TEMP + second, false),
-            ("frame.ch0.bin.4242.1.tmp", STALE_TEMP - second, true),
-            ("frame.ch0.bin", STALE_TEMP + second, true),
-            ("notes.tmp", STALE_TEMP + second, true),
-        ];
-        for (name, age, _) in files {
+        for name in ["frame.ch0.bin.4242.0.tmp", "frame.ch0.bin"] {
             let path = dir.path().join(name);
             fs::write(&path, [0u8]).unwrap();
             internals::open_write(&path)
                 .unwrap()
-                .set_modified(now - age)
+                .set_modified(now - Duration::from_hours(48))
                 .unwrap();
         }
         sweep_stale_temporaries(dir.path(), now);
-        for (name, _, kept) in files {
-            assert_eq!(fs::exists(dir.path().join(name)), kept, "{name}");
-        }
+        assert!(!fs::exists(dir.path().join("frame.ch0.bin.4242.0.tmp")));
+        assert!(fs::exists(dir.path().join("frame.ch0.bin")));
     }
 }

@@ -13,11 +13,12 @@ use crate::error::Cancelled;
 use crate::image::error::XTransPatternError;
 use crate::image::flat_gain::{self, GainGrid};
 use crate::image::frame_desc::MAX_SIDE;
-use crate::io::error::ScientificRefusal;
+use crate::io::allocation::Unallocatable;
+use crate::io::error::{ScaleRefusal, ScientificRefusal};
 use crate::io::fits::cfa::CFA_FITS_FORMAT;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::fits::metadata::domain_keywords::{PEDESTAL, PEDESTAL_LEVEL, SCALE_ORIGIN};
-use crate::io::null_policy::NullSamples;
+use crate::io::null_policy::{NullSamples, ResolveError};
 use common::USize2;
 use glam::USizeVec2;
 
@@ -32,11 +33,24 @@ pub enum FitsLoadError {
     #[error(transparent)]
     Refused(#[from] FitsRefusal),
     #[error(transparent)]
-    NullSamples(#[from] NullSamples),
+    Scale(#[from] ScaleRefusal),
+    #[error(transparent)]
+    NullSamples(NullSamples),
+    #[error(transparent)]
+    Unallocatable(#[from] Unallocatable),
     #[error(transparent)]
     Scientific(ScientificRefusal),
     #[error("cancelled")]
     Cancelled,
+}
+
+impl From<ResolveError> for FitsLoadError {
+    fn from(source: ResolveError) -> Self {
+        match source {
+            ResolveError::NullSamples(nulls) => Self::NullSamples(nulls),
+            ResolveError::Unallocatable(refused) => Self::Unallocatable(refused),
+        }
+    }
 }
 
 impl From<Cancelled> for FitsLoadError {
@@ -98,9 +112,6 @@ pub enum FitsRefusal {
     SideTooLong {
         size: USize2,
     },
-    SampleCountOverflow {
-        shape: Vec<usize>,
-    },
     SizeOverflow {
         allocation: FitsAllocation,
     },
@@ -108,11 +119,6 @@ pub enum FitsRefusal {
     /// another program wrote since.
     Rewritten {
         hdu: usize,
-    },
-    /// [`FitsFloatScale::FullScale`](crate::FitsFloatScale::FullScale) that is not finite and
-    /// positive.
-    DeclaredFullScale {
-        scale: f64,
     },
     /// A zero or non-finite `BSCALE`.
     UnusableBscale {
@@ -122,17 +128,6 @@ pub enum FitsRefusal {
     BscaleOverflow {
         bscale: f64,
         bitpix: Bitpix,
-    },
-    /// Floating-point samples reach `maximum`, past a normalized image's, with no scale declared.
-    UndeclaredFloatScale {
-        maximum: f32,
-    },
-    /// Floating-point samples that reach only `maximum`, a normalized image's, declared to be in
-    /// units of which `scale` make a full scale
-    /// ([`FitsFloatScale::FullScale`](crate::FitsFloatScale::FullScale)).
-    DividedTwice {
-        maximum: f64,
-        scale: f64,
     },
     /// A section of `rows` of every plane read as `samples`, not the `expected` count.
     SectionLen {
@@ -337,17 +332,10 @@ impl Display for FitsRefusal {
             Self::SideTooLong { size } => {
                 write!(f, "FITS image {size} has a side past {MAX_SIDE} px")
             }
-            Self::SampleCountOverflow { shape } => {
-                write!(f, "FITS sample count overflows: {shape:?}")
-            }
             Self::SizeOverflow { allocation } => write!(f, "FITS {allocation} size overflows"),
             Self::Rewritten { hdu } => write!(
                 f,
                 "HDU {hdu} was written by lumos and rewritten by another program"
-            ),
-            Self::DeclaredFullScale { scale } => write!(
-                f,
-                "declared floating-point full scale {scale} must be positive"
             ),
             Self::UnusableBscale { bscale } => write!(
                 f,
@@ -356,16 +344,6 @@ impl Display for FitsRefusal {
             Self::BscaleOverflow { bscale, bitpix } => write!(
                 f,
                 "BSCALE {bscale} overflows the normalization scale for {bitpix:?} samples"
-            ),
-            Self::UndeclaredFloatScale { maximum } => write!(
-                f,
-                "floating-point samples reach {maximum}, and the file does not state their full \
-                 scale; set Full Scale (65535 for 16-bit data)"
-            ),
-            Self::DividedTwice { maximum, scale } => write!(
-                f,
-                "floating-point samples reach {maximum}, so they are normalized already and not in \
-                 units of a full scale of {scale}; leave Full Scale unset"
             ),
             Self::SectionLen {
                 rows,
@@ -538,8 +516,7 @@ impl Display for FitsRefusal {
             Self::MissingBayerPattern => write!(f, "CFATYPE = 'BAYER' states no BAYERPAT"),
             Self::UnstatedBayerPhase => write!(
                 f,
-                "BAYERPAT = 'TRUE' states no Bayer phase; set the sensor to its Bayer pattern \
-                 (FitsLoadConfig::undeclared_cfa)"
+                "BAYERPAT = 'TRUE' states no Bayer phase; set the sensor to its Bayer pattern"
             ),
             Self::BayerPattern { value } => {
                 write!(

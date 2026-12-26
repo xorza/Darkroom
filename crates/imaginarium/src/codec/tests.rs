@@ -9,10 +9,10 @@ use tiff::encoder::{Compression, DeflateLevel, TiffEncoder, colortype};
 use tiff::tags::{ExtraSamples, Tag};
 
 use crate::codec;
+use crate::codec::error::{CodecError, TiffSampleType};
 use crate::codec::jpeg_quality::JpegQuality;
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::ColorFormat;
-use crate::error::{CodecError, TiffSampleType};
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::test_internals::{create_test_image, lena};
@@ -112,7 +112,7 @@ fn mono_alpha_png_widens_to_rgba() {
 }
 
 /// A TIFF of a color or sample type no format holds is refused with the one it states: a
-/// CMYK file and a gray file of `u32` samples.
+/// CMYK file and a mono file of `u32` samples.
 #[test]
 fn a_tiff_no_format_holds_is_refused() {
     fn tiff(write: impl FnOnce(&mut TiffEncoder<&mut Cursor<Vec<u8>>>)) -> CodecError {
@@ -130,26 +130,32 @@ fn a_tiff_no_format_holds_is_refused() {
         matches!(cmyk, CodecError::TiffColor(tiff::ColorType::CMYK(8))),
         "{cmyk}"
     );
-    let gray32 = tiff(|encoder| {
+    let mono32 = tiff(|encoder| {
         encoder
             .write_image::<colortype::Gray32>(1, 1, &[7])
             .unwrap();
     });
     assert!(
-        matches!(gray32, CodecError::TiffSamples(TiffSampleType::U32)),
-        "{gray32}"
+        matches!(mono32, CodecError::TiffSamples(TiffSampleType::U32)),
+        "{mono32}"
     );
 }
 
-/// An uncompressed TIFF of one strip a plane, written tag by tag.
+/// A TIFF written tag by tag.
 #[derive(Clone, Copy)]
 struct RawTiff<'a> {
     big_endian: bool,
     size: [u32; 2],
     bits: &'a [u16],
+    compression: u16,
     photometric: u16,
-    /// One strip for a chunky file and one per sample for a planar one.
-    planes: &'a [&'a [u8]],
+    predictor: Option<u16>,
+    /// The size of a tile, `None` for a file of strips as tall as the image.
+    tile: Option<[u32; 2]>,
+    /// The bytes of each strip or tile, the last thing in the file.
+    chunks: &'a [&'a [u8]],
+    /// Whether each sample has a plane of its own.
+    planar: bool,
     /// The `ExtraSamples` value of a pixel with one more sample than its photometric names.
     extra: Option<u16>,
     orientation: Option<u16>,
@@ -162,8 +168,12 @@ impl Default for RawTiff<'_> {
             big_endian: false,
             size: [1, 1],
             bits: &[8],
+            compression: 1,
             photometric: 1,
-            planes: &[&[0]],
+            predictor: None,
+            tile: None,
+            chunks: &[&[0]],
+            planar: false,
             extra: None,
             orientation: None,
         }
@@ -195,9 +205,8 @@ impl RawTiff<'_> {
                 _ => values.iter().flat_map(|&value| long(value)).collect(),
             }
         };
-        let planar = if self.planes.len() > 1 { 2 } else { 1 };
-        let strip_lens = self.planes.iter().map(|plane| plane.len() as u32);
-        // The offsets of the strips are known once the entries' lengths are.
+        let offsets = vec![0; self.chunks.len()];
+        let byte_counts = self.chunks.iter().map(|chunk| chunk.len() as u32).collect();
         let mut entries: Vec<(u16, u16, Vec<u32>)> = vec![
             (256, LONG, vec![self.size[0]]),
             (257, LONG, vec![self.size[1]]),
@@ -206,34 +215,49 @@ impl RawTiff<'_> {
                 SHORT,
                 self.bits.iter().map(|&bits| bits.into()).collect(),
             ),
-            (259, SHORT, vec![1]),
+            (259, SHORT, vec![self.compression.into()]),
             (262, SHORT, vec![self.photometric.into()]),
-            (273, LONG, vec![0; self.planes.len()]),
-        ];
-        entries.extend(
-            self.orientation
-                .map(|value| (274, SHORT, vec![value.into()])),
-        );
-        entries.extend([
             (277, SHORT, vec![self.bits.len() as u32]),
-            (278, LONG, vec![self.size[1]]),
-            (279, LONG, strip_lens.collect()),
-            (284, SHORT, vec![planar]),
-        ]);
-        entries.extend(self.extra.map(|value| (338, SHORT, vec![value.into()])));
+            (284, SHORT, vec![if self.planar { 2 } else { 1 }]),
+        ];
+        let offsets_tag = if let Some([width, height]) = self.tile {
+            entries.extend([
+                (322, LONG, vec![width]),
+                (323, LONG, vec![height]),
+                (324, LONG, offsets),
+                (325, LONG, byte_counts),
+            ]);
+            324
+        } else {
+            entries.extend([
+                (273, LONG, offsets),
+                (278, LONG, vec![self.size[1]]),
+                (279, LONG, byte_counts),
+            ]);
+            273
+        };
+        for (tag, value) in [
+            (274, self.orientation),
+            (317, self.predictor),
+            (338, self.extra),
+        ] {
+            entries.extend(value.map(|value| (tag, SHORT, vec![value.into()])));
+        }
+        entries.sort_by_key(|&(tag, ..)| tag);
 
-        // Values past four bytes go after the directory, then the strips.
+        // Values past four bytes go after the directory, then the chunks, whose offsets are known
+        // once the entries' lengths are.
         let data_at = 8 + 2 + 12 * entries.len() + 4;
         let out_of_line_len: usize = entries
             .iter()
             .map(|(_, kind, values)| encoded(*kind, values).len())
             .filter(|&len| len > 4)
             .sum();
-        let mut strip_at = data_at + out_of_line_len;
-        let strips = entries.iter_mut().find(|(tag, ..)| *tag == 273).unwrap();
-        for (offset, plane) in strips.2.iter_mut().zip(self.planes) {
-            *offset = strip_at as u32;
-            strip_at += plane.len();
+        let mut chunk_at = data_at + out_of_line_len;
+        let offsets = entries.iter_mut().find(|(tag, ..)| *tag == offsets_tag);
+        for (offset, chunk) in offsets.unwrap().2.iter_mut().zip(self.chunks) {
+            *offset = chunk_at as u32;
+            chunk_at += chunk.len();
         }
 
         let mut file = if self.big_endian { b"MM\0*" } else { b"II*\0" }.to_vec();
@@ -255,8 +279,8 @@ impl RawTiff<'_> {
         }
         file.extend([0; 4]);
         file.append(&mut out_of_line);
-        for plane in self.planes {
-            file.extend_from_slice(plane);
+        for chunk in self.chunks {
+            file.extend_from_slice(chunk);
         }
         Cursor::new(file)
     }
@@ -266,7 +290,7 @@ impl RawTiff<'_> {
     }
 }
 
-/// A TIFF whose samples are no format's is refused: a gray file of 12-bit samples, one of
+/// A TIFF whose samples are no format's is refused: a mono file of 12-bit samples, one of
 /// 1-bit samples ten to a row, and a planar RGB file whose first plane alone the decoder
 /// reads, 2 samples of the 6 a 2 × 1 RGB image has. An RGB file with a fourth sample of no
 /// stated meaning reads, the decoder leaving that sample out.
@@ -275,7 +299,7 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
     let twelve = RawTiff {
         size: [2, 1],
         bits: &[12],
-        planes: &[&[0x12, 0x34, 0x56]],
+        chunks: &[&[0x12, 0x34, 0x56]],
         ..RawTiff::default()
     };
     let twelve = twelve.decode().unwrap_err();
@@ -283,7 +307,7 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
     let one = RawTiff {
         size: [10, 1],
         bits: &[1],
-        planes: &[&[0xAA, 0x80]],
+        chunks: &[&[0xAA, 0x80]],
         ..RawTiff::default()
     };
     let one = one.decode().unwrap_err();
@@ -293,7 +317,8 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
         size: [2, 1],
         bits: &[8; 3],
         photometric: 2,
-        planes: &[&[1, 2], &[3, 4], &[5, 6]],
+        planar: true,
+        chunks: &[&[1, 2], &[3, 4], &[5, 6]],
         ..RawTiff::default()
     };
     let planar = planar.decode().unwrap_err();
@@ -305,7 +330,7 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
         size: [2, 1],
         bits: &[8; 4],
         photometric: 2,
-        planes: &[&[1, 2, 3, 4, 5, 6, 7, 8]],
+        chunks: &[&[1, 2, 3, 4, 5, 6, 7, 8]],
         extra: Some(0),
         ..RawTiff::default()
     };
@@ -315,7 +340,7 @@ fn a_tiff_of_samples_no_format_lays_out_is_refused() {
 }
 
 /// A header stating more samples than the cap is refused before allocating, the cap one
-/// byte short: a 4 × 2 RGB `u8` TIFF states 24 bytes, a 4 × 2 gray PNG or JPEG 8; each reads at
+/// byte short: a 4 × 2 RGB `u8` TIFF states 24 bytes, a 4 × 2 mono PNG or JPEG 8; each reads at
 /// the cap. A TIFF of 2³¹ × 2³¹ RGBA pixels states 2⁶⁴ bytes, past what the count holds.
 #[test]
 fn a_header_past_the_cap_is_refused() {
@@ -330,19 +355,19 @@ fn a_header_past_the_cap_is_refused() {
         size: [4, 2],
         bits: &[8; 3],
         photometric: 2,
-        planes: &[&[7; 24]],
+        chunks: &[&[7; 24]],
         ..RawTiff::default()
     };
     assert_eq!(refused(RasterFormat::Tiff, tiff.file(), 23), [24, 23]);
     RasterFormat::Tiff.decode(tiff.file(), 24).unwrap();
 
-    let gray = InterleavedImage::new_with_data(
+    let mono = InterleavedImage::new_with_data(
         InterleavedDesc::new(USize2::new(4, 2), ColorFormat::MONO_U8),
         vec![9; 8],
     )
     .unwrap();
     for format in [RasterFormat::Png, RasterFormat::Jpeg] {
-        let file = encoded(&gray, format).unwrap();
+        let file = encoded(&mono, format).unwrap();
         assert_eq!(refused(format, file.clone(), 7), [8, 7]);
         format.decode(file, 8).unwrap();
     }
@@ -351,7 +376,7 @@ fn a_header_past_the_cap_is_refused() {
         size: [1 << 31; 2],
         bits: &[8; 4],
         photometric: 2,
-        planes: &[&[0; 4]],
+        chunks: &[&[0; 4]],
         extra: Some(2),
         ..RawTiff::default()
     };
@@ -359,6 +384,151 @@ fn a_header_past_the_cap_is_refused() {
         refused(RasterFormat::Tiff, past.file(), 1 << 30),
         [u64::MAX, 1 << 30]
     );
+}
+
+/// The 2⁶⁰ bytes of a 2³⁰ × 2³⁰ mono `u8` file are more than any system gives, with no cap on the
+/// samples. A tile's stored row is held to the cap as the samples are: 2³⁰ RGBA pixels of a tile
+/// are 2³² bytes beside an image of 4. An orientation of 2⁴⁰ values is past the decoder's own
+/// limits.
+#[test]
+fn a_file_that_states_more_memory_than_it_needs_is_refused() {
+    const SHORT: u16 = 3;
+    const LONG: u16 = 4;
+    let decode = |file, max_bytes| RasterFormat::Tiff.decode(file, max_bytes).unwrap_err();
+    let huge = RawTiff {
+        size: [1 << 30; 2],
+        ..RawTiff::default()
+    };
+    let huge = decode(huge.file(), u64::MAX);
+    assert!(
+        matches!(huge, CodecError::Unallocatable { stated } if stated == 1 << 60),
+        "{huge}"
+    );
+    let wide_tile = RawTiff {
+        bits: &[8; 4],
+        photometric: 2,
+        extra: Some(2),
+        tile: Some([1 << 30, 16]),
+        ..RawTiff::default()
+    };
+    let wide_tile = decode(wide_tile.file(), 1 << 30);
+    assert!(
+        matches!(
+            wide_tile,
+            CodecError::Oversized { stated, max_bytes } if [stated, max_bytes] == [1 << 32, 1 << 30]
+        ),
+        "{wide_tile}"
+    );
+
+    // A BigTIFF's directory entry: a tag, a type, a count and a value or an offset of 8 bytes.
+    let entries: [(u16, u16, u64, u64); 9] = [
+        (256, LONG, 1, 1),
+        (257, LONG, 1, 1),
+        (258, SHORT, 1, 8),
+        (259, SHORT, 1, 1),
+        (262, SHORT, 1, 1),
+        (273, LONG, 1, 16),
+        (274, SHORT, 1 << 40, 16),
+        (278, LONG, 1, 1),
+        (279, LONG, 1, 1),
+    ];
+    let mut file = b"II+\0\x08\0\0\0".to_vec();
+    file.extend(16_u64.to_le_bytes());
+    file.extend((entries.len() as u64).to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        file.extend(tag.to_le_bytes());
+        file.extend(kind.to_le_bytes());
+        file.extend(count.to_le_bytes());
+        file.extend(value.to_le_bytes());
+    }
+    file.extend([0; 8]);
+    let many = decode(Cursor::new(file), u64::MAX);
+    assert!(
+        matches!(many, CodecError::Tiff(tiff::TiffError::LimitsExceeded)),
+        "{many}"
+    );
+}
+
+/// A strip cut by its last byte is refused by its end, one past the file's, and not decoded with a
+/// neutral rest; the whole file loads.
+#[test]
+fn a_strip_past_the_end_of_the_file_is_refused() {
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 100)
+        .write_image(&[128; 64], 8, 8, ExtendedColorType::L8)
+        .unwrap();
+    let tiff = RawTiff {
+        size: [8, 8],
+        compression: 7,
+        chunks: &[&jpeg],
+        ..RawTiff::default()
+    };
+    let whole = tiff.file().into_inner();
+    let read = |file: &[u8]| RasterFormat::Tiff.decode(Cursor::new(file), u64::MAX);
+    assert_eq!(read(&whole).unwrap().bytes(), [128; 64]);
+    let cut = read(&whole[..whole.len() - 1]).unwrap_err();
+    let len = whole.len() as u64;
+    assert!(
+        matches!(
+            cut,
+            CodecError::TiffChunkRange { chunk: 0, end, file_len }
+                if [end, file_len] == [len, len - 1]
+        ),
+        "{cut}"
+    );
+}
+
+/// RGB with a fourth sample of no stated meaning is refused where the decoder misreads it: under a
+/// predictor, and in tiles whose last reaches past the image, 17 pixels in tiles of 16. 32
+/// pixels fill two tiles, and each row reads the first tile's 16 pixels, then the second's.
+#[test]
+fn extra_samples_are_refused_where_they_are_misread() {
+    let rgb_and_one = RawTiff {
+        bits: &[8; 4],
+        photometric: 2,
+        extra: Some(0),
+        ..RawTiff::default()
+    };
+    let pixels = |first: u8| -> Vec<u8> {
+        (0..=255)
+            .flat_map(|pixel: u8| [first, pixel, 7, 99])
+            .collect()
+    };
+    let (left, right) = (pixels(1), pixels(2));
+    let tiles = [left.as_slice(), &right];
+    let tiled = |width| RawTiff {
+        size: [width, 2],
+        tile: Some([16, 16]),
+        chunks: &tiles,
+        ..rgb_and_one
+    };
+    let predicted = RawTiff {
+        size: [3, 1],
+        predictor: Some(2),
+        chunks: &[&[0; 12]],
+        ..rgb_and_one
+    };
+    for (name, refused) in [("predictor", predicted), ("padded tile", tiled(17))] {
+        let refused = refused.decode().unwrap_err();
+        assert!(
+            matches!(refused, CodecError::TiffExtraSamples { stored: 4, read: 3 }),
+            "{name}: {refused}"
+        );
+    }
+    let unpredicted = RawTiff {
+        predictor: Some(1),
+        ..predicted
+    };
+    assert_eq!(unpredicted.decode().unwrap().bytes(), [0; 9]);
+
+    let expected: Vec<u8> = (0..2)
+        .flat_map(|row| {
+            [1, 2].into_iter().flat_map(move |first| {
+                (0..16).flat_map(move |column| [first, row * 16 + column, 7])
+            })
+        })
+        .collect();
+    assert_eq!(tiled(32).decode().unwrap().bytes(), expected);
 }
 
 /// The bytes of an Exif block whose one entry is `orientation`.
@@ -377,7 +547,7 @@ fn an_image_is_turned_as_its_file_says() {
     let decode = |orientation, size, pixels: &[u8]| {
         let tiff = RawTiff {
             size,
-            planes: &[pixels],
+            chunks: &[pixels],
             orientation,
             ..RawTiff::default()
         };
@@ -448,7 +618,7 @@ fn premultiplied_color_is_read_as_straight() {
         let tiff = RawTiff {
             bits: &[8; 4],
             photometric: 2,
-            planes: &[&pixel],
+            chunks: &[&pixel],
             extra,
             ..RawTiff::default()
         };
@@ -487,7 +657,7 @@ fn a_tiff_reads_the_same_however_it_is_stored() {
     let big = RawTiff {
         big_endian: true,
         bits: &[16],
-        planes: &[&[1, 2]],
+        chunks: &[&[1, 2]],
         ..RawTiff::default()
     };
     let big = big.decode().unwrap();
@@ -496,7 +666,7 @@ fn a_tiff_reads_the_same_however_it_is_stored() {
     let white_is_zero = RawTiff {
         size: [2, 1],
         photometric: 0,
-        planes: &[&[0, 255]],
+        chunks: &[&[0, 255]],
         ..RawTiff::default()
     };
     assert_eq!(white_is_zero.decode().unwrap().bytes(), [255, 0]);

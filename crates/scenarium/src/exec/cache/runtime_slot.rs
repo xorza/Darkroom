@@ -86,7 +86,7 @@ impl Stamp {
 
 /// What disk holds for the node's resident value. On the slot rather than the value, so a failed
 /// write stays failed across the values the node makes: the run does not retry it until an
-/// install, a new store or a flush.
+/// install, a new store or a flush. It speaks of the attached store alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BlobState {
     /// No blob is believed to back the value; a disk-backed node owes one.
@@ -187,11 +187,25 @@ impl RuntimeSlot {
     }
 
     /// Owe a blob again for a value found unwritable or whose write failed: on an install, which
-    /// may bring the missing codec, a new store, or a requested flush.
+    /// may bring the missing codec, or a requested flush.
     pub(crate) const fn reconsider_blob(&mut self) {
         if matches!(self.blob, BlobState::Unwritable | BlobState::Failed) {
             self.blob = BlobState::Owed;
         }
+    }
+
+    /// Owe a blob again whatever was believed: the store it was believed of is gone.
+    pub(crate) const fn forget_blob(&mut self) {
+        self.blob = BlobState::Owed;
+    }
+
+    /// The digests this slot answers for: its stamp's and the one its value was produced under.
+    pub(crate) fn digests(&self) -> impl Iterator<Item = Digest> {
+        let produced_under = match &self.value {
+            ValueState::Resident { produced_under, .. } => *produced_under,
+            ValueState::Empty => None,
+        };
+        self.stamp.digest().into_iter().chain(produced_under)
     }
 
     pub(crate) fn output_values(&self) -> Option<&[DynamicValue]> {

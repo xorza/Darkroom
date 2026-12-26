@@ -226,7 +226,6 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // A faint star: pins only that a fit comes back at all.
         name: "low_amplitude",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -251,7 +250,6 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // Sigma 1.0 is close to Nyquist: fewer lit pixels, so position is looser.
         name: "small_sigma",
         stamp: 15,
         center: DVec2::new(7.0, 7.0),
@@ -330,7 +328,6 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // 15% noise: must still converge, position just gets looser.
         name: "high_noise",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -374,7 +371,6 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: Some(0.12),
     },
     RecoveryCase {
-        // Guess starts 2px off in both axes and needs the longer budget to walk back.
         name: "bad_initial_guess",
         stamp: 21,
         center: DVec2::new(10.0, 10.0),
@@ -412,7 +408,6 @@ const RECOVERY_CASES: &[RecoveryCase] = &[
         fit_bg: None,
     },
     RecoveryCase {
-        // Wide and faint at once: the loosest position bound in the table.
         name: "high_sigma_low_amplitude",
         stamp: 41,
         center: DVec2::new(20.0, 20.0),

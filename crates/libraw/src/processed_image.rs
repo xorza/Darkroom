@@ -36,26 +36,7 @@ impl ProcessedImage<'_> {
     pub fn samples(&self) -> Result<ProcessedSamples<'_>, LibrawError> {
         // SAFETY: `image` is LibRaw's live allocation until `drop` frees it.
         let header = unsafe { self.image.as_ref() };
-        let (width, height) = (usize::from(header.width), usize::from(header.height));
-        let (colors, bits) = (usize::from(header.colors), usize::from(header.bits));
-        let shape = LibrawError::ProcessedShape {
-            width,
-            height,
-            colors,
-            bits,
-        };
-        if width == 0 || height == 0 || colors == 0 || bits != 16 {
-            return Err(shape);
-        }
-        let len = width
-            .checked_mul(height)
-            .and_then(|pixels| pixels.checked_mul(colors))
-            .ok_or(shape)?;
-        let expected = len * size_of::<u16>();
-        let actual = header.data_size as usize;
-        if actual < expected {
-            return Err(LibrawError::ProcessedSize { actual, expected });
-        }
+        let len = sample_count(header)?;
         // The samples run past the one-byte `data` field the header declares, so they are reached
         // through a pointer to the allocation rather than a reference to the field.
         #[expect(
@@ -70,10 +51,35 @@ impl ProcessedImage<'_> {
         let samples = unsafe { slice::from_raw_parts(data, len) };
         Ok(ProcessedSamples {
             samples,
-            size: USize2::new(width, height),
-            colors,
+            size: USize2::new(usize::from(header.width), usize::from(header.height)),
+            colors: usize::from(header.colors),
         })
     }
+}
+
+/// The samples `header` states, checked against the bytes it states.
+fn sample_count(header: &sys::libraw_processed_image_t) -> Result<usize, LibrawError> {
+    let (width, height) = (usize::from(header.width), usize::from(header.height));
+    let (colors, bits) = (usize::from(header.colors), usize::from(header.bits));
+    let shape = LibrawError::ProcessedShape {
+        width,
+        height,
+        colors,
+        bits,
+    };
+    if width == 0 || height == 0 || colors == 0 || bits != 16 {
+        return Err(shape);
+    }
+    let len = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(colors))
+        .ok_or(shape)?;
+    let expected = len * size_of::<u16>();
+    let actual = header.data_size as usize;
+    if actual < expected {
+        return Err(LibrawError::ProcessedSize { actual, expected });
+    }
+    Ok(len)
 }
 
 impl Drop for ProcessedImage<'_> {
@@ -86,5 +92,40 @@ impl Drop for ProcessedImage<'_> {
 impl fmt::Debug for ProcessedImage<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProcessedImage").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::error::LibrawError;
+    use crate::processed_image::sample_count;
+    use crate::sys;
+
+    /// 2 × 3 pixels of 3 colors at 16 bits are 18 samples in 36 bytes.
+    #[test]
+    fn the_samples_stay_inside_the_bytes_libraw_states() {
+        let header = |colors, bits, data_size| sys::libraw_processed_image_t {
+            type_: sys::LibRaw_image_formats_LIBRAW_IMAGE_BITMAP,
+            height: 3,
+            width: 2,
+            colors,
+            bits,
+            data_size,
+            data: [0],
+        };
+        assert_eq!(sample_count(&header(3, 16, 36)).unwrap(), 18);
+        assert!(matches!(
+            sample_count(&header(3, 16, 35)),
+            Err(LibrawError::ProcessedSize {
+                actual: 35,
+                expected: 36
+            })
+        ));
+        for (colors, bits) in [(3, 8), (0, 16)] {
+            assert!(matches!(
+                sample_count(&header(colors, bits, 36)),
+                Err(LibrawError::ProcessedShape { .. })
+            ));
+        }
     }
 }

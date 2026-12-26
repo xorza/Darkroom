@@ -1,4 +1,5 @@
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::io::raw;
 use crate::io::raw::black_level::{BlackLevel, DngLevels, FlagRule, LibrawBlack, Photosites};
 use crate::io::raw::error::BlackLevelError;
 use common::USize2;
@@ -23,6 +24,7 @@ fn reported(cblack: &[u32; 4104]) -> LibrawBlack<'_> {
         cblack,
         maximum: 0,
         filters: RGGB,
+        pattern_origin: USizeVec2::ZERO,
         dng: None,
         masked: [0; 8],
     }
@@ -168,6 +170,44 @@ fn a_canon_black_level_is_exact_against_a_hand_sum() {
     assert_eq!(flags.at(2), QualityFlags::default());
 }
 
+/// A pattern counted from an origin that is not the first visible photosite is read from there, a
+/// 2 × 2 one folded into the channels and any other kept. On BGGR, its second green read as channel
+/// 3, the cells 100, 200, 300, 400 lie in order on the first four photosites from (0, 0), and from
+/// (1, 1) in reverse; a row of 0, 10, 20 from (1, 0) adds 10, 20, 0.
+#[test]
+fn a_pattern_starts_at_its_own_origin() {
+    const BGGR: u32 = 0x3636_3636;
+    let mut cblack = no_black();
+    cblack[4] = 2;
+    cblack[5] = 2;
+    cblack[6..10].copy_from_slice(&[100, 200, 300, 400]);
+    for (origin, expected) in [
+        (USizeVec2::ZERO, [100.0, 200.0, 300.0, 400.0]),
+        (USizeVec2::ONE, [400.0, 300.0, 200.0, 100.0]),
+    ] {
+        let folded = level(&LibrawBlack {
+            maximum: 16_383,
+            filters: BGGR,
+            pattern_origin: origin,
+            ..reported(&cblack)
+        });
+        let levels = [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .map(|(x, y)| folded.at(raw::filter_color(BGGR, y, x), x, y));
+        assert_eq!(levels, expected, "{origin}");
+    }
+
+    let mut cblack = no_black();
+    cblack[4] = 1;
+    cblack[5] = 3;
+    cblack[6..9].copy_from_slice(&[0, 10, 20]);
+    let row = level(&LibrawBlack {
+        maximum: 16_383,
+        pattern_origin: USizeVec2::new(1, 0),
+        ..reported(&cblack)
+    });
+    assert_eq!([0, 1, 2].map(|x| row.at(0, x, 0)), [10.0, 20.0, 0.0]);
+}
+
 /// Where LibRaw truncated a mean of the masked pixels, the mean itself is used. Sums 204 837,
 /// 204 900, 205 012, 204 899 over 100 pixels truncate to 2048, 2049, 2050, 2048, and `unpack`
 /// moves the least, 2048, into `black`, leaving `cblack` 0, 1, 2, 0. The means are 2048.37, 2049,
@@ -175,30 +215,39 @@ fn a_canon_black_level_is_exact_against_a_hand_sum() {
 /// difference from it, which rounds at f64's 2⁻⁴² of 2048, so 1e-9.
 ///
 /// A `cblack` that is not those truncations keeps its integers, as does one beside a spatial
-/// pattern, which a masked-area black never leaves.
+/// pattern, which a masked-area black never leaves. A DNG whose masked areas gave its black states
+/// levels of 0, which those means replace.
 #[test]
 fn the_masked_mean_replaces_its_truncation() {
     let sums = [204_837, 204_900, 205_012, 204_899];
     let masked = [sums[0], sums[1], sums[2], sums[3], 100, 100, 100, 100];
     let mut cblack = no_black();
     cblack[..4].copy_from_slice(&[0, 1, 2, 0]);
-    let from = |cblack: &[u32; 4104]| {
+    let floats: Box<[f32; 4104]> = vec![0.0; 4104].into_boxed_slice().try_into().unwrap();
+    let with = |cblack: &[u32; 4104], dng| {
         BlackLevel::from_libraw(&LibrawBlack {
             black: 2048,
             cblack,
             maximum: 16_383,
             filters: RGGB,
-            dng: None,
+            pattern_origin: USizeVec2::ZERO,
+            dng,
             masked,
         })
         .unwrap()
     };
+    let from = |cblack: &[u32; 4104]| with(cblack, None);
     let exact = from(&cblack);
     assert_eq!(exact.common, 2048.37);
     for (c, &sum) in sums.iter().enumerate() {
         let mean = f64::from(sum) / 100.0;
         assert!((exact.of_channel(c) - mean).abs() < 1e-9, "channel {c}");
     }
+    let stated = DngLevels {
+        black: 0.0,
+        cblack: &floats,
+    };
+    assert_eq!(with(&cblack, Some(stated)).common, 2048.37);
 
     let mut elsewhere = cblack.clone();
     elsewhere[1] += 1;
@@ -225,6 +274,7 @@ fn a_dngs_float_levels_replace_their_roundings() {
             cblack: &cblack,
             maximum: 4095,
             filters: RGGB,
+            pattern_origin: USizeVec2::ZERO,
             dng: Some(DngLevels {
                 black,
                 cblack: &floats,
@@ -248,6 +298,7 @@ fn file_values_that_leave_no_range_are_refused() {
         cblack: &no_black(),
         maximum: 512,
         filters: RGGB,
+        pattern_origin: USizeVec2::ZERO,
         dng: None,
         masked: [0; 8],
     })
@@ -265,6 +316,7 @@ fn file_values_that_leave_no_range_are_refused() {
         cblack: &cblack,
         maximum: 140,
         filters: RGGB,
+        pattern_origin: USizeVec2::ZERO,
         dng: None,
         masked: [0; 8],
     })
@@ -282,6 +334,7 @@ fn file_values_that_leave_no_range_are_refused() {
         cblack: &oversized,
         maximum: 4096,
         filters: RGGB,
+        pattern_origin: USizeVec2::ZERO,
         dng: None,
         masked: [0; 8],
     })

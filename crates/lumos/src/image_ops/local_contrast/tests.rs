@@ -4,9 +4,11 @@ use common::Libm;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::intensity::Intensity;
+use crate::image_ops::error::OpError;
 use crate::image_ops::local_contrast::{
     BIN_COUNT, LocalContrast, TileAxis, TileGrid, clip_histogram,
 };
+use crate::internals::assertions::bits;
 use crate::internals::images::{mono_image, rgb_image};
 use crate::internals::synthetic::metrics::pixel_stats;
 use crate::internals::synthetic::patterns;
@@ -100,7 +102,9 @@ fn clahe_tile_mappings_are_monotonic() {
         cols: TileAxis::new(80, 4),
         rows: TileAxis::new(80, 4),
     };
-    let luts = grid.luts(Intensity::mono(intensity.size(), intensity.pixels()), 2.0);
+    let luts = grid
+        .luts(Intensity::mono(intensity.size(), intensity.pixels()), 2.0)
+        .unwrap();
     for lut in &luts {
         for w in lut.windows(2) {
             assert!(
@@ -114,8 +118,8 @@ fn clahe_tile_mappings_are_monotonic() {
 }
 
 /// A tile's mapping is that of its data: half of a 4×4 tile at 0.25 beside fills flagged `NO_DATA`
-/// maps alike whether the fills hold 0.9 or 0.1, and unflagged the 0.9 moves it. A tile of fills
-/// alone keeps every level.
+/// maps alike whether the fills hold 0.9 or 0.1, and unflagged the 0.9 moves it. With under half of
+/// the only tile left, or fills alone, there is nothing to measure.
 #[test]
 fn clahe_tiles_map_their_data_alone() {
     let size = USize2::new(4, 4);
@@ -132,15 +136,83 @@ fn clahe_tiles_map_their_data_alone() {
     let luts = |values: &[f32], flags: Option<&PixelFlags>| {
         grid.luts(Intensity::mono(size, values).with_flags(flags), 2.0)
     };
-    let data = luts(&halves(0.9), fills.as_ref());
-    assert_eq!(luts(&halves(0.1), fills.as_ref()), data);
-    assert_ne!(luts(&halves(0.9), None), data);
+    let data = luts(&halves(0.9), fills.as_ref()).unwrap();
+    assert_eq!(luts(&halves(0.1), fills.as_ref()).unwrap(), data);
+    assert_ne!(luts(&halves(0.9), None).unwrap(), data);
 
-    let all = PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &(0..16).collect::<Vec<_>>());
-    let identity: Vec<f32> = (0..=BIN_COUNT)
-        .map(|b| b as f32 / BIN_COUNT as f32)
+    for first in [7, 0] {
+        let fills: Vec<usize> = (first..16).collect();
+        let flags = PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &fills);
+        let refused = luts(&halves(0.9), flags.as_ref());
+        assert!(matches!(refused, Err(OpError::NoData)), "from {first}");
+    }
+}
+
+/// A tile with too little data takes its neighbour's mapping. Of two tiles of 64 × 64 the right one
+/// holds fills alone, or 20 pixels of data, and each pixel of the left comes out as a grid of the
+/// left alone gives it, bit for bit. Between two measured tiles, the mapping is their mean.
+#[test]
+fn a_tile_of_fills_takes_the_mapping_of_the_nearest_data() {
+    let size = USize2::new(128, 64);
+    let ramp = |idx: usize| ((idx % 64) as f32 / 63.0).libm_powi(2);
+    let values: Vec<f32> = (0..size.pixel_count())
+        .map(|idx| if idx % 128 < 64 { ramp(idx) } else { 0.0 })
         .collect();
-    assert_eq!(luts(&halves(0.9), all.as_ref())[0].as_slice(), identity);
+    let axis = |extent, tiles| TileAxis::new(extent, tiles);
+    let pair = TileGrid {
+        cols: axis(128, 2),
+        rows: axis(64, 1),
+    };
+    let left = USize2::new(64, 64);
+    let alone = TileGrid {
+        cols: axis(64, 1),
+        rows: axis(64, 1),
+    };
+    let left_values: Vec<f32> = (0..left.pixel_count()).map(ramp).collect();
+    let left_plane = Intensity::mono(left, &left_values);
+    let left_luts = alone.luts(left_plane, 2.0).unwrap();
+    let expected = alone.apply(left_plane, &left_luts, 0.8);
+    for data in [0, 20] {
+        let fills: Vec<usize> = (0..size.pixel_count())
+            .filter(|idx| idx % 128 >= 64)
+            .skip(data)
+            .collect();
+        let flags = PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &fills);
+        let intensity = Intensity::mono(size, &values).with_flags(flags.as_ref());
+        let luts = pair.luts(intensity, 2.0).unwrap();
+        assert_eq!(luts[1], left_luts[0], "{data} pixels of data");
+        let out = pair.apply(intensity, &luts, 0.8);
+        for y in 0..64 {
+            assert_eq!(bits(&out.row(y)[..64]), bits(expected.row(y)), "row {y}");
+        }
+    }
+
+    let size = USize2::new(192, 64);
+    let values: Vec<f32> = (0..size.pixel_count())
+        .map(|idx| match idx % 192 / 64 {
+            0 => ramp(idx),
+            _ => 1.0 - ramp(idx),
+        })
+        .collect();
+    let middle: Vec<usize> = (0..size.pixel_count())
+        .filter(|idx| idx % 192 / 64 == 1)
+        .collect();
+    let flags = PixelFlags::at_idxs(size, QualityFlags::NO_DATA, &middle);
+    let three = TileGrid {
+        cols: axis(192, 3),
+        rows: axis(64, 1),
+    };
+    let luts = three
+        .luts(
+            Intensity::mono(size, &values).with_flags(flags.as_ref()),
+            2.0,
+        )
+        .unwrap();
+    assert_ne!(luts[0], luts[2]);
+    for node in 0..=BIN_COUNT {
+        let mean = f32::midpoint(luts[0][node], luts[2][node]);
+        assert_eq!(luts[1][node], mean, "node {node}");
+    }
 }
 
 /// A 2:1:1 field keeps its hue exactly: every channel of a pixel is scaled by one factor, and

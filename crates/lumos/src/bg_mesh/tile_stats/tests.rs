@@ -105,13 +105,13 @@ fn a_large_tile_is_sampled_over_its_whole_width() {
     )
     .unwrap();
     assert!(stats.sky.abs() <= 0.01, "{}", stats.sky);
-    let columns: std::collections::BTreeSet<i32> = scratch
+    let cols: std::collections::BTreeSet<i32> = scratch
         .samples
         .offsets
         .iter()
         .map(|offset| offset.x)
         .collect();
-    assert!(columns.len() > 512, "{}", columns.len());
+    assert!(cols.len() > 512, "{}", cols.len());
     let bright = scratch.samples.values.iter().filter(|&&v| v == 1.0).count();
     let share = bright as f64 / MAX_TILE_SAMPLES as f64;
     assert!((share - 0.282).abs() < 0.02, "{share}");

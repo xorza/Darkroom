@@ -21,9 +21,9 @@
 //! - **A type the library lacks is a type like any other, equal only to itself.** A newer
 //!   version, a build without a feature or a shared compound can name one this build does not
 //!   register; the port, its bindings and its constants stay as written. A constant of an
-//!   unknown enum is kept unchecked, an unknown file kind is within itself alone, and an unknown
-//!   custom type has no disk codec. The same promise a ghost node makes for a node with no func:
-//!   kept, inert, shown with its reason, live again when the library has it.
+//!   unknown enum or custom type is kept unchecked, an unknown file kind is within itself alone,
+//!   and an unknown custom type has no disk codec. The same promise a ghost node makes for a node
+//!   with no func: kept, inert, shown with its reason, live again when the library has it.
 //!
 //! [`LibraryBuilder`]: crate::LibraryBuilder
 //! [`LibraryBuilder::build`]: crate::LibraryBuilder::build
@@ -38,7 +38,7 @@ use std::sync::Arc;
 use crate::data::codec::Codecs;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::custom_type::{CustomType, CustomTypeId};
-use crate::data::data_type::enum_type::{EnumId, EnumType};
+use crate::data::data_type::enum_type::{EnumId, EnumType, EnumVariant};
 use crate::data::data_type::file_kind::{FileKind, FileKindId};
 use crate::data::data_type::type_ref::TypeRef;
 use crate::data::data_type::{DataType, Strictness};
@@ -88,7 +88,7 @@ impl Library {
     /// Where a node of func `from`, which this library does not register, goes: the func at the
     /// end of its redirects, and the one remap of them all, composed at the build. `None` for a
     /// registered func or one no redirect names.
-    pub fn redirect(&self, from: FuncId) -> Option<&FuncRedirect> {
+    pub(crate) fn redirect(&self, from: FuncId) -> Option<&FuncRedirect> {
         self.redirects.get(&from)
     }
 
@@ -173,8 +173,8 @@ impl Library {
         &self.codecs
     }
 
-    /// Check every type a func's port names is registered, and every enum default a func
-    /// declares is a variant of its enum: what [`LibraryBuilder::build`] asserts once the
+    /// Check every type a func's port names is registered, and every named default a func
+    /// declares is a variant of its type: what [`LibraryBuilder::build`] asserts once the
     /// registry can answer.
     ///
     /// # Panics
@@ -203,7 +203,7 @@ impl Library {
             for input in func.inputs() {
                 assert!(
                     self.admits_default(input),
-                    "function {:?} input {:?} defaults to {:?}, which is not a variant of its enum",
+                    "function {:?} input {:?} defaults to {:?}, which is not a variant of its type",
                     func.name(),
                     input.name,
                     input.default_value,
@@ -212,14 +212,23 @@ impl Library {
         }
     }
 
-    /// The constant a port of `data_type` starts with where its declaration states none: an
-    /// enum's first variant, an empty text for `Any`, a scalar's zero, an empty path. `None` for a
-    /// custom type, or for an enum the library lacks or that holds no variant.
-    pub fn type_default(&self, data_type: DataType) -> Option<ConstValue> {
+    /// The names a constant of `data_type` may hold, an enum's variants or a custom type's picks;
+    /// `None` for a type that has none by nature or that the library lacks.
+    pub fn variants(&self, data_type: DataType) -> Option<&[EnumVariant]> {
         match data_type {
-            DataType::Enum(id) => self
-                .enum_type(id)?
-                .variants()
+            DataType::Enum(id) => self.enum_type(id).map(EnumType::variants),
+            DataType::Custom(id) => self.custom_types.get(&id).map(CustomType::variants),
+            _ => None,
+        }
+    }
+
+    /// The constant a port of `data_type` starts with where its declaration states none: an
+    /// enum's first variant, a custom type's first pick, an empty text for `Any`, a scalar's zero,
+    /// an empty path. `None` for an enum or a custom type the library lacks or that has none.
+    pub(crate) fn type_default(&self, data_type: DataType) -> Option<ConstValue> {
+        match data_type {
+            DataType::Enum(_) | DataType::Custom(_) => self
+                .variants(data_type)?
                 .first()
                 .map(|first| ConstValue::Enum(first.name.clone())),
             DataType::Any => Some(ConstValue::String(String::new())),
@@ -231,16 +240,16 @@ impl Library {
     /// asks every frame.
     fn has_type_default(&self, data_type: DataType) -> bool {
         match data_type {
-            DataType::Enum(id) => self
-                .enum_type(id)
-                .is_some_and(|enum_type| !enum_type.variants().is_empty()),
+            DataType::Enum(_) | DataType::Custom(_) => self
+                .variants(data_type)
+                .is_some_and(|variants| !variants.is_empty()),
             DataType::Any => true,
             data_type => data_type.default_value().is_some(),
         }
     }
 
     /// The constant `input` starts with, one its domain admits: its declared default, else a
-    /// picker's first variant, a span's number nearest to 0, or its type's own.
+    /// span's number nearest to 0, or its type's own.
     pub fn default_const(&self, input: &InputDecl) -> Option<ConstValue> {
         input
             .default_value
@@ -254,35 +263,35 @@ impl Library {
         input.default_value.is_some()
             || match &input.domain {
                 ValueDomain::Any => self.has_type_default(input.data_type),
-                ValueDomain::Variants(variants) => !variants.is_empty(),
                 ValueDomain::Int(_) | ValueDomain::Float(_) => true,
             }
     }
 
     /// Whether `input` may declare the default it holds: none, or one its type and domain take
-    /// exactly, an enum's a registered variant. An enum the library lacks keeps its default, as
+    /// exactly, a named one a registered variant. A type the library lacks keeps its default, as
     /// every constant of it is kept.
     pub fn admits_default(&self, input: &InputDecl) -> bool {
         input.default_value.as_ref().is_none_or(|value| {
-            input.accepts_const(value, Strictness::Declared, |enum_id, name| {
-                self.has_variant(enum_id, name)
+            input.accepts_const(value, Strictness::Declared, |data_type, name| {
+                self.has_variant(data_type, name)
             })
         })
     }
 
-    /// Whether `enum_id` has the variant `name`, as far as the library knows.
-    fn has_variant(&self, enum_id: EnumId, name: &str) -> bool {
-        self.enum_type(enum_id)
-            .is_none_or(|enum_type| enum_type.has_variant(name))
+    /// Whether `data_type`, an enum or a custom type, has the variant `name`: true for a type the
+    /// library lacks, as its constants are kept.
+    fn has_variant(&self, data_type: DataType, name: &str) -> bool {
+        self.variants(data_type)
+            .is_none_or(|variants| variants.iter().any(|variant| variant.name == name))
     }
 
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of
     /// [`Graph::admit`](crate::Graph::admit), [`Self::admit_wire`] the `Wire` half. The registry
-    /// contributes only the enum arm, a variant *name*; the rest is
+    /// contributes only the named arm, a variant *name*; the rest is
     /// [`InputDecl::accepts_const`].
     pub(crate) fn const_satisfies(&self, input: &InputDecl, value: &ConstValue) -> bool {
-        input.accepts_const(value, Strictness::Authored, |enum_id, name| {
-            self.has_variant(enum_id, name)
+        input.accepts_const(value, Strictness::Authored, |data_type, name| {
+            self.has_variant(data_type, name)
         })
     }
 

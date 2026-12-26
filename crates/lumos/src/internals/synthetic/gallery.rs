@@ -23,7 +23,7 @@ use crate::internals::synthetic::camera::{BiasField, Camera, FlatField, PsfModel
 use crate::internals::synthetic::fixtures::{cluster_field, star_field};
 use crate::internals::synthetic::observe::{Observation, SimFrame, render};
 use crate::internals::synthetic::patterns;
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene, TrueSource};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement, TrueSource};
 use crate::internals::visual::{self, ToneMap};
 use crate::registration::transform::Transform;
 use common::USize2;
@@ -47,7 +47,7 @@ fn demo_field(size: USize2, bg: BgField, seed: u64) -> Scene {
         Scatter {
             count: 120,
             flux: (3.0, 250.0),
-            placement: Placement::Uniform { margin: 16.0 },
+            placement: StarPlacement::Uniform { margin: 16.0 },
             seed,
         },
         bg,
@@ -127,7 +127,7 @@ fn gallery_bgs() {
                 center: Vec2::new(0.4, 0.55),
                 radius: 0.35,
                 amplitude: 0.3,
-                softness: 1.5,
+                falloff: 1.5,
                 aspect_ratio: 0.45,
                 angle: 0.6,
             }),
@@ -317,7 +317,7 @@ fn gallery_scenes() {
         Scatter {
             count: 40,
             flux: (5.0, 250.0),
-            placement: Placement::Uniform { margin: 20.0 },
+            placement: StarPlacement::Uniform { margin: 20.0 },
             seed: 1,
         },
         BgField::Uniform { level: 0.05 },
@@ -365,7 +365,7 @@ fn gallery_scenes() {
         Scatter {
             count: 25,
             flux: (300.0, 4000.0),
-            placement: Placement::Uniform { margin: 20.0 },
+            placement: StarPlacement::Uniform { margin: 20.0 },
             seed: 5,
         },
         BgField::Uniform { level: 0.05 },

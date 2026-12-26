@@ -472,7 +472,7 @@ impl Graph {
     ///
     /// # Panics
     /// If the graph keeps no ghost of `subscription`.
-    pub fn admit_ghost_subscription(
+    pub(crate) fn admit_ghost_subscription(
         &self,
         scope: Scope<'_>,
         subscription: Subscription,
@@ -495,7 +495,7 @@ impl Graph {
     /// type the input accepts, into an input that is not const-only unless the output holds only a
     /// constant itself, as the `Inputs` node's mirror of a const-only interface input does. The
     /// one rule a load, an edit and a compile hold wiring to. A cycle is the graph's question, not
-    /// the binding's; see [`Self::produces_cycle`].
+    /// the binding's; see `Graph::produces_cycle`.
     ///
     /// # Panics
     ///
@@ -629,7 +629,7 @@ impl Graph {
     /// range of the bindings; the other way needs a reversed index over every binding. A walk
     /// allocates its own stack: a wire drag asks for one or two ports a frame. Refused: a scratch
     /// the caller keeps.
-    pub fn produces_cycle(&self, producer: NodeId, consumer: NodeId) -> bool {
+    pub(crate) fn produces_cycle(&self, producer: NodeId, consumer: NodeId) -> bool {
         dfs::reaches(producer, consumer, |node_id, next| {
             next.extend(self.wires_into(node_id).map(|(_, source)| source));
         })
@@ -811,9 +811,9 @@ impl Graph {
     }
 
     /// Validates this graph as one a host may compile in `scope`: the structure, then the load
-    /// contract. Every node resolves, a compound's graph holds one boundary node a side, every
-    /// binding and subscription is admitted, and no wire closes a data cycle. Recursion and the
-    /// bounds are [`GraphSet::validate_with`](crate::GraphSet::validate_with)'s.
+    /// contract. Every node resolves, a compound's graph holds one `Outputs` node and at least one
+    /// `Inputs` node, every binding and subscription is admitted, and no wire closes a data cycle.
+    /// Recursion and the bounds are [`GraphSet::validate_with`](crate::GraphSet::validate_with)'s.
     ///
     /// A load establishes this and the edit gate keeps it, so a failure is the host's bug: a
     /// compile asserts it.
@@ -1040,7 +1040,7 @@ impl Graph {
             .filter_map(|node| Some((node.node_id, node.compound()?)))
     }
 
-    pub fn boundary_nodes(&self, side: Boundary) -> impl Iterator<Item = NodeId> + '_ {
+    pub(crate) fn boundary_nodes(&self, side: Boundary) -> impl Iterator<Item = NodeId> + '_ {
         self.iter()
             .filter(move |node| node.boundary() == Some(side))
             .map(|node| node.node_id)

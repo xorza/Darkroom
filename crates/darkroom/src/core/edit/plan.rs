@@ -8,9 +8,10 @@
 //!   the steps already taken in reverse, as the tabs, `through`s and active preview a removal
 //!   prunes are in no step.
 
-use scenarium::{GraphId, Library};
+use scenarium::{GraphId, Library, TypeNames};
 
 use crate::core::document::Document;
+use crate::core::edit::bring_in::BroughtIn;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::error::IntentError;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -20,6 +21,9 @@ use crate::core::edit::step::undo_step::UndoStep;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Plan {
     edits: Vec<PlannedEdit>,
+    /// What the files of the definitions it brings call their types, which the set learns
+    /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)).
+    type_names: TypeNames,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +35,15 @@ enum PlannedEdit {
 impl Plan {
     pub(crate) fn compound(&mut self, intent: CompoundIntent) {
         self.edits.push(PlannedEdit::Compound(intent));
+    }
+
+    /// Add each definition `brought` holds, and learn the names its file gave its types.
+    pub(crate) fn bring(&mut self, brought: BroughtIn) {
+        for new in brought.compounds {
+            self.compound(CompoundIntent::Add(Box::new(new)));
+        }
+        debug_assert!(self.type_names.is_empty(), "a plan brings from one file");
+        self.type_names = brought.type_names;
     }
 
     pub(crate) fn graph(&mut self, graph: GraphId, intents: impl IntoIterator<Item = GraphIntent>) {
@@ -49,10 +62,12 @@ impl Plan {
         library: &Library,
         steps: &mut Vec<UndoStep>,
     ) -> Result<(), IntentError> {
-        if self.edits.is_empty() {
+        if self.edits.is_empty() && self.type_names.is_empty() {
             return Ok(());
         }
         let before = document.clone();
+        // A cache of what files said, outside the undo (`TypeNames`).
+        document.graphs.learn_type_names(&self.type_names, library);
         let committed = steps.len();
         let landed = self.edits.into_iter().try_for_each(|edit| match edit {
             PlannedEdit::Compound(intent) => intent.commit(document, library, steps),

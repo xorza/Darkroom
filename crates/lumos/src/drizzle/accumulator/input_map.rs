@@ -1,23 +1,51 @@
 //! [`InputMap`]: input pixels onto the output grid, and output regions back onto the input.
 
+use std::f64::consts::SQRT_2;
+
 use glam::DVec2;
 
-use crate::drizzle::accumulator::band_scan::{Corners, Outline};
+use crate::drizzle::accumulator::band_scan::Outline;
 use crate::registration::transform::Transform;
 use crate::registration::warp_transform::WarpTransform;
 use crate::registration::warp_transform::inverse_warp::InverseWarp;
 
-/// Output pixels between boundary samples when a SIP band's outline is taken back to the input.
-///
-/// A SIP edge bends away from the chord between two samples by at most `stride²/8·|∂²W|`, and a
-/// fitted field's second derivative is far under 1e-2 per pixel, so at this stride the bend is
-/// under 0.1 input pixel, inside the extra pixel the outline adds for it.
-const SIP_BOUNDARY_STRIDE: usize = 8;
+/// How many times its own size a drop may come back onto the reference under a SIP correction. A
+/// lens stretches one by a few percent; only beside a fold, where the inverse fails too, is a drop
+/// longer.
+const SIP_STRETCH_MAX: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct OutputRect {
     pub(super) min: DVec2,
     pub(super) max: DVec2,
+}
+
+impl OutputRect {
+    const fn corners(self) -> [DVec2; 4] {
+        let Self { min, max } = self;
+        [min, DVec2::new(max.x, min.y), max, DVec2::new(min.x, max.y)]
+    }
+
+    /// The outline of this rectangle under `to_input`, reaching `reach` beyond, or `None` when it
+    /// is unbounded.
+    ///
+    /// The corner hull bounds the interior only while the map's homogeneous divisor keeps one sign
+    /// across the rectangle. The divisor is affine in the coordinates, so a sign change between
+    /// corners means the rectangle straddles the vanishing line. Only a homography can do it; every
+    /// other model divides by a constant 1.
+    fn outline(self, to_input: &Transform, reach: f64) -> Option<Outline> {
+        let corners = self.corners();
+        let m = to_input.matrix();
+        let divisor = |p: DVec2| m[6] * p.x + m[7] * p.y + m[8];
+        let first = divisor(corners[0]);
+        corners
+            .iter()
+            .all(|&corner| divisor(corner) * first > 0.0)
+            .then(|| Outline {
+                vertices: corners.map(|corner| to_input.apply(corner)),
+                reach,
+            })
+    }
 }
 
 #[derive(Debug)]
@@ -69,71 +97,41 @@ impl InputMap {
 
     /// The output rectangle `rect` taken back onto the input, reaching `input_margin` beyond, or
     /// `None` when no outline bounds it and the whole frame has to be scanned.
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "an output rectangle's width and height are non-negative, and an empty one saturates to 0"
-    )]
+    ///
+    /// Under a SIP correction `c` an input point `t` lands where `t = L(r + c(r))`, so it is `L` of
+    /// a point of the rectangle moved by no more than the correction is long there: the rectangle
+    /// widened by
+    /// [`SipPolynomial::reach_over`](crate::registration::distortion::sip::SipPolynomial::reach_over)
+    /// and taken through `L` holds every one, whichever side of a fold its inverse finds. The
+    /// corners of a square drop that touches the rectangle can lie outside it, by a diagonal of the
+    /// input pixel, so the correction is bounded that much further out.
     pub(super) fn outline(&self, rect: OutputRect, input_margin: f64) -> Option<Outline> {
-        let OutputRect {
-            min: DVec2 { x: left, y: low },
-            max: DVec2 { x: right, y: high },
-        } = rect;
         match self {
-            Self::Transform { to_input, .. } => {
-                let corners = [
-                    DVec2::new(left, low),
-                    DVec2::new(right, low),
-                    DVec2::new(right, high),
-                    DVec2::new(left, high),
-                ];
-                // The corner hull bounds the interior only while the inverse's homogeneous divisor
-                // keeps one sign across the rectangle. The divisor is affine in the output
-                // coordinates, so a sign change between corners means the rectangle straddles the
-                // vanishing line, where the mapped region is unbounded. Only a homography can do
-                // it; every other model divides by a constant 1.
-                let m = to_input.matrix();
-                let divisor = |p: DVec2| m[6] * p.x + m[7] * p.y + m[8];
-                let reference = divisor(corners[0]);
-                if !corners
-                    .iter()
-                    .all(|&corner| divisor(corner) * reference > 0.0)
-                {
-                    return None;
-                }
-                Some(Outline::Corners(Corners {
-                    vertices: corners.map(|corner| to_input.apply(corner)),
-                    reach: input_margin,
-                }))
-            }
+            Self::Transform { to_input, .. } => rect.outline(to_input, input_margin),
             Self::Sip(sip) => {
-                // A non-linear map bends straight edges, so the outline is sampled and one input
-                // pixel is added for the bend between samples (see `SIP_BOUNDARY_STRIDE`). The
-                // image of a region's boundary bounds the image of the region for any map without
-                // folds, which a converging inverse guarantees here.
+                let linear = sip.warp.linear();
                 let from_grid = sip.grid.inverse();
-                let back = |p: DVec2| sip.warp.apply(from_grid.apply(p));
-                let along = |extent: f64| {
-                    (0..=extent.ceil() as usize)
-                        .step_by(SIP_BOUNDARY_STRIDE)
-                        .map(move |offset| (offset as f64).min(extent))
-                        .chain([extent])
-                };
-                let (width, height) = (right - left, high - low);
-                let bottom = along(width).map(|dx| DVec2::new(left + dx, low));
-                let right_edge = along(height).map(|dy| DVec2::new(right, low + dy));
-                let top = along(width).map(|dx| DVec2::new(right - dx, high));
-                let left_edge = along(height).map(|dy| DVec2::new(left, high - dy));
-                let reach = input_margin + 1.0;
-                let [first, last] = bottom
-                    .chain(right_edge)
-                    .chain(top)
-                    .chain(left_edge)
-                    .map(back)
-                    .fold(
-                        [f64::INFINITY, f64::NEG_INFINITY],
-                        |[first, last], vertex| [first.min(vertex.y), last.max(vertex.y)],
-                    );
-                Some(Outline::Rows([first - reach, last + reach]))
+                let on_reference = rect
+                    .corners()
+                    .map(|corner| from_grid.apply(corner) + sip.warp.origin().as_dvec2());
+                let min = on_reference.into_iter().fold(DVec2::INFINITY, DVec2::min);
+                let max = on_reference
+                    .into_iter()
+                    .fold(DVec2::NEG_INFINITY, DVec2::max);
+                let to_reference = linear.jacobian(0.5 * (min + max)).inverse();
+                let columns =
+                    to_reference.x_axis.length_squared() + to_reference.y_axis.length_squared();
+                let drop = DVec2::splat(SIP_STRETCH_MAX * SQRT_2 * columns.sqrt());
+                let reach = sip
+                    .warp
+                    .sip()
+                    .expect("a SIP map's warp holds the correction")
+                    .reach_over(min - drop, max + drop);
+                OutputRect {
+                    min: min - reach,
+                    max: max + reach,
+                }
+                .outline(&linear, input_margin)
             }
         }
     }

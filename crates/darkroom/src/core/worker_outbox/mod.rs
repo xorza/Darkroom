@@ -44,14 +44,16 @@ impl WorkerOutbox {
     /// Add `report`, after removing what it supersedes since the last structural report. A clear
     /// and an eviction take the values with them that the worker let go.
     pub(crate) fn post(&self, report: WorkerReport) {
+        let mut released: Vec<DynamicValue> = Vec::new();
         let mut guard = self.pending.lock_unpoisoned();
         let pending = &mut *guard;
         match &report {
-            WorkerReport::Cleared => pending.published.clear(),
+            WorkerReport::Cleared => {
+                released.extend(pending.published.drain().map(|(_, value)| value));
+            }
             WorkerReport::Evicted { program_ids, .. } => {
-                for program_id in program_ids {
-                    pending.published.remove(program_id);
-                }
+                let evicted = program_ids.iter();
+                released.extend(evicted.filter_map(|id| pending.published.remove(id)));
             }
             _ => {}
         }
@@ -67,12 +69,20 @@ impl WorkerOutbox {
             !superseded
         });
         pending.reports.push_back(report);
+        // The values may be hundreds of megabytes, freed once the frame can drain again.
+        drop(guard);
+        drop(released);
     }
 
     /// Publish `value` as preview node `program_id`'s current one, dropping the one before it.
     pub(crate) fn publish(&self, program_id: ProgramId, value: DynamicValue) {
-        let mut pending = self.pending.lock_unpoisoned();
-        pending.published.insert(program_id, value);
+        // The guard goes with this statement, the value before it after.
+        let replaced = self
+            .pending
+            .lock_unpoisoned()
+            .published
+            .insert(program_id, value);
+        drop(replaced);
     }
 
     /// Swap all since the last drain into the empty `into`. The buffers trade places, so a drain

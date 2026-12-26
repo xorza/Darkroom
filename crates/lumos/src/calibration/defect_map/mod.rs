@@ -244,17 +244,17 @@ impl HotPixels {
     /// The positions, ascending, of the [`MAX_SCALE_PIXELS`] of largest excess, the first of those
     /// tied at the cut; all of them when there are fewer.
     fn brightest(&self) -> Vec<usize> {
-        let mut positions: Vec<usize> = (0..self.excess.len()).collect();
-        if positions.len() > MAX_SCALE_PIXELS {
-            positions.select_nth_unstable_by(MAX_SCALE_PIXELS - 1, |&a, &b| {
+        let mut poss: Vec<usize> = (0..self.excess.len()).collect();
+        if poss.len() > MAX_SCALE_PIXELS {
+            poss.select_nth_unstable_by(MAX_SCALE_PIXELS - 1, |&a, &b| {
                 self.excess[b]
                     .total_cmp(&self.excess[a])
                     .then_with(|| a.cmp(&b))
             });
-            positions.truncate(MAX_SCALE_PIXELS);
-            positions.sort_unstable();
+            poss.truncate(MAX_SCALE_PIXELS);
+            poss.sort_unstable();
         }
-        positions
+        poss
     }
 }
 

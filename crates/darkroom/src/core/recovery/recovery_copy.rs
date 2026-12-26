@@ -25,7 +25,7 @@ impl RecoveryCopy {
     pub(super) fn claim(folder: &Path, id: &str) -> io::Result<Option<Self>> {
         let lock_file = folder.join(format!("{id}.lock"));
         Ok(FileLock::try_lock(&lock_file)?.map(|lock| Self {
-            file: folder.join(format!("{id}.ron")),
+            file: file(folder, id),
             lock_file,
             lock,
         }))
@@ -49,6 +49,11 @@ impl RecoveryCopy {
         self.clear();
         remove(&self.lock_file);
     }
+}
+
+/// Where the copy of the session `id` lies in `folder`.
+pub(super) fn file(folder: &Path, id: &str) -> PathBuf {
+    folder.join(format!("{id}.ron"))
 }
 
 /// Remove `path` if it is there; one that stays is offered again, so it is said.

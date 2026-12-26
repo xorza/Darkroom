@@ -10,12 +10,12 @@ use common::bench::{Kind, Scale};
 use common::{TempDir, USize2, fs};
 use criterion::{BenchmarkId, Criterion};
 
-use crate::bench::fixture::{self, Backend};
+use crate::bench::fixture::{self, BenchBackend};
 use crate::bench::scene::{self, FRAME};
+use crate::codec::error::CodecError;
 use crate::codec::jpeg_quality::JpegQuality;
 use crate::codec::raster_format::RasterFormat;
 use crate::color::color_format::ColorFormat;
-use crate::error::CodecError;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
 /// `integration/read_file/cpu/<file>/<format>` and `integration/save_file/cpu/<file>/<format>`:
@@ -34,7 +34,7 @@ pub(crate) fn integration(c: &mut Criterion) {
         let mut source = None;
         group.bench_function(
             BenchmarkId::new(
-                Backend::Cpu.case(extension(file)),
+                BenchBackend::Cpu.case(extension(file)),
                 fixture::format_id(format),
             ),
             |b| {
@@ -52,7 +52,7 @@ pub(crate) fn integration(c: &mut Criterion) {
         let mut path = None;
         group.bench_function(
             BenchmarkId::new(
-                Backend::Cpu.case(extension(file)),
+                BenchBackend::Cpu.case(extension(file)),
                 fixture::format_id(format),
             ),
             |b| {

@@ -42,15 +42,12 @@
 //! - [`RegistrationConfig::precise()`][precise] — More iterations, a stricter RMS gate
 //! - [`RegistrationConfig::wide_field()`][wide_field] — A lens's distortion followed one
 //!   order higher, and any scale
-//! - [`RegistrationConfig::precise_wide_field()`][precise_wide_field] — `wide_field` with
-//!   `precise`'s iteration budget and RMS gate, more stars and more pairs asked
 //! - [`RegistrationConfig::wide_scale()`][wide_scale] — Allows scales from half to twice
 //!
 //! [default]: registration_config::RegistrationConfig::default
 //! [fast]: registration_config::RegistrationConfig::fast
 //! [precise]: registration_config::RegistrationConfig::precise
 //! [wide_field]: registration_config::RegistrationConfig::wide_field
-//! [precise_wide_field]: registration_config::RegistrationConfig::precise_wide_field
 //! [wide_scale]: registration_config::RegistrationConfig::wide_scale
 
 mod chance_test;

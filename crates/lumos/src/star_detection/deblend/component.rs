@@ -28,7 +28,7 @@ impl<'a> Component<'a> {
         debug_assert_eq!(
             residual.size(),
             labels.size(),
-            "residual and labels must have same dimensions"
+            "residual and labels must have the same size"
         );
         let runs = labels.runs_of(data.label);
         let peak =

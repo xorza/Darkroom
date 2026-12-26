@@ -2,20 +2,21 @@
 //! (`light = bias + dark + flat·signal + noise`), where `tests/mod.rs` and `defect_map/tests.rs`
 //! use uniform `constant_cfa` frames.
 
-use common::CancelToken;
+use common::{CancelToken, Libm};
 
 use crate::calibration::calibration_masters::CalibrationMasters;
 use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::DefectMap;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::image::cfa::cfa_type::CfaType;
+use crate::internals::assertions::assert_close;
 use crate::internals::cfa::{constant_cfa, make_cfa};
 use crate::internals::synthetic::bgs::Vignette;
 use crate::internals::synthetic::camera::{BiasField, Camera, FlatField, SensorDefects};
 use crate::internals::synthetic::metrics::{pixel_stats, rms_diff};
 use crate::internals::synthetic::observe::{Observation, render};
 use crate::internals::synthetic::patterns;
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use common::USize2;
 use glam::USizeVec2;
 
@@ -71,9 +72,8 @@ fn calibrate_removes_vignette_dark_and_bias() {
 
 /// A star field through a single noisy light, with bias and a constant dark: subtracting the dark
 /// master and dividing by a unit flat leaves the true signal plus that frame's noise. The noise is
-/// the camera's shot and read noise, `√(s/50 000 + (3/50 000)²)` per pixel, 0.0014 at the 0.1 sky
-/// and more over the stars, so the residual's RMS sits at that floor, above it only where the
-/// stars add shot noise.
+/// the camera's shot and read noise, `√(s/50 000 + (3/50 000)²)` per pixel, so the residual's mean
+/// square is that of the mean signal.
 #[test]
 fn calibrate_recovers_star_field_through_a_noisy_light() {
     let size = USize2::new(96, 96);
@@ -83,7 +83,7 @@ fn calibrate_recovers_star_field_through_a_noisy_light() {
         Scatter {
             count: 12,
             flux: (3.0, 9.0),
-            placement: Placement::Uniform { margin: 14.0 },
+            placement: StarPlacement::Uniform { margin: 14.0 },
             seed: 7,
         },
         BgField::Uniform { level: 0.1 },
@@ -113,11 +113,11 @@ fn calibrate_recovers_star_field_through_a_noisy_light() {
     let mut light = make_cfa(size, frame.image.channel(0).to_vec(), CfaType::Mono);
     masters.calibrate(&mut light).unwrap();
 
+    let mean = signal.iter().map(|&s| f64::from(s)).sum::<f64>() / signal.len() as f64;
+    let noise = (mean / 50_000.0 + (3.0f64 / 50_000.0).libm_powi(2)).sqrt() as f32;
+    // An RMS of 9216 pixels is itself off by 1/√(2·9216) = 0.74%: five of that.
     let err = rms_diff(light.data().pixels(), signal);
-    assert!(
-        (0.0012..0.005).contains(&err),
-        "calibrated residual {err:.5} should sit at the single-frame noise floor"
-    );
+    assert_close!(err, noise, 0.04 * noise);
 }
 
 /// The camera's own defect layer: hot pixels spike a dark, dead pixels collect no charge in a flat.
@@ -146,7 +146,7 @@ fn defect_map_detects_the_cameras_hot_and_dead_pixels() {
             Scatter {
                 count: 0,
                 flux: (1.0, 1.0),
-                placement: Placement::Uniform { margin: 0.0 },
+                placement: StarPlacement::Uniform { margin: 0.0 },
                 seed,
             },
             BgField::Uniform { level },

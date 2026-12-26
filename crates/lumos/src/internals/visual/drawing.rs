@@ -82,11 +82,11 @@ pub(crate) fn draw_circle(
     let mut canvas = Canvas::new(image);
     let inner = (radius - thickness / 2.0).max(0.0);
     let outer = radius + thickness / 2.0;
-    let Some([columns, rows]) = canvas.covered(center - outer, center + outer) else {
+    let Some([cols, rows]) = canvas.covered(center - outer, center + outer) else {
         return;
     };
     for y in rows {
-        for x in columns.clone() {
+        for x in cols.clone() {
             let distance_sq = (Vec2::new(x as f32, y as f32) - center).length_squared();
             if (inner * inner..=outer * outer).contains(&distance_sq) {
                 canvas.set(x, y, color);
@@ -130,14 +130,13 @@ pub(crate) fn draw_cross(
 /// and one per row of a steep one, so a hairline stays connected.
 fn draw_line(canvas: &mut Canvas<'_>, start: Vec2, end: Vec2, color: Rgb, thickness: f32) {
     let reach = (thickness / 2.0).max(0.5);
-    let Some([columns, rows]) = canvas.covered(start.min(end) - reach, start.max(end) + reach)
-    else {
+    let Some([cols, rows]) = canvas.covered(start.min(end) - reach, start.max(end) + reach) else {
         return;
     };
     let along = end - start;
     let length_sq = along.length_squared();
     for y in rows {
-        for x in columns.clone() {
+        for x in cols.clone() {
             let point = Vec2::new(x as f32, y as f32);
             let t = if length_sq > 0.0 {
                 ((point - start).dot(along) / length_sq).clamp(0.0, 1.0)

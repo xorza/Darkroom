@@ -31,26 +31,6 @@ fn naive_mismatch(mask: &BitBuffer2, dilated: &BitBuffer2, radius: usize) -> Opt
         })
 }
 
-#[test]
-fn dilate_mask_empty() {
-    let mask = BitBuffer2::from_plane(&Buffer2::new((3, 3), [false; 9].to_vec()));
-    let mut dilated = BitBuffer2::new_filled(USize2::new(3, 3), false);
-    dilate_into(&mask, 1, &mut dilated);
-    assert!(dilated.iter().all(|x| !x));
-}
-
-#[test]
-fn dilate_mask_single_pixel_radius_0() {
-    let mut mask_data = Buffer2::new_default((3, 3));
-    mask_data[4] = true;
-    let mask = BitBuffer2::from_plane(&mask_data);
-    let mut dilated = BitBuffer2::new_filled(USize2::new(3, 3), false);
-    dilate_into(&mask, 0, &mut dilated);
-
-    assert_eq!(dilated.iter().filter(|x| *x).count(), 1);
-    assert!(dilated.get(4));
-}
-
 /// One set pixel grows into a disk, clipped at the frame's edge: the pixels within Euclidean
 /// distance `radius`. Radius 1 is the 5-pixel cross, not the 3 × 3 square; radius 2 is the 5 × 5
 /// square less the 12 pixels at distance √5 and √8, 13 pixels; at the corner, radius 1 keeps the
@@ -106,21 +86,6 @@ fn a_pixel_dilates_into_a_disk() {
     }
 }
 
-#[test]
-fn dilate_mask_preserves_original_pixels() {
-    let mut mask_data = Buffer2::new_default((5, 5));
-    mask_data[0] = true;
-    mask_data[12] = true;
-    mask_data[24] = true;
-    let mask = BitBuffer2::from_plane(&mask_data);
-    let mut dilated = BitBuffer2::new_filled(USize2::new(5, 5), false);
-    dilate_into(&mask, 1, &mut dilated);
-
-    assert!(dilated.get(0));
-    assert!(dilated.get(12));
-    assert!(dilated.get(24));
-}
-
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "radius must be <= 63")]
@@ -134,8 +99,8 @@ fn dilate_mask_radius_above_63_panics() {
 /// Every dilation shape against the brute-force reference, at every pixel.
 ///
 /// The reference rescans a `(2r+1)^2` window per pixel, so it shares no structure with the
-/// word-parallel implementation under test. The explicit-footprint tests above validate the
-/// reference itself.
+/// word-parallel implementation under test. [`a_pixel_dilates_into_a_disk`]
+/// validates the reference itself.
 #[test]
 fn dilation_matches_the_brute_force_reference() {
     #[derive(Debug)]

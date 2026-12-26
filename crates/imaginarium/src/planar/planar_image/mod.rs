@@ -3,16 +3,19 @@
 
 use std::array;
 
-use common::Buffer2;
+use common::{Buffer2, PerWorker, par};
 use glam::USizeVec2;
+use rayon::prelude::*;
 
 use crate::color::color_format::{ChannelCount, ColorFormat};
 use crate::color::pixel_sample::{Channels, PixelSample};
 use crate::error::{DescError, PlanesError};
+use crate::interleaved::conversion::row_conversion::RowConversion;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::planar::channel_layout::ChannelLayout;
 use crate::planar::planar_desc::PlanarDesc;
+use crate::planar::plane_mut::PlaneMut;
 
 /// `f32` planes of one size: one for a mono image, three for RGB.
 #[derive(Debug, Clone)]
@@ -133,6 +136,48 @@ impl PlanarImage {
         }
     }
 
+    /// [`Clone::clone`] over the pool, for an image that is copied whole.
+    #[must_use]
+    pub fn par_clone(&self) -> Self {
+        let mut copy = Self::new_zeroed(self.desc());
+        for (to, from) in copy.buffers_mut().iter_mut().zip(self.planes()) {
+            par::copy_from_slice(to.pixels_mut(), from.pixels());
+        }
+        copy
+    }
+
+    /// The planes interleaved in `format`, byte for byte what [`InterleavedImage::convert_to`]
+    /// makes of them once interleaved, with a row of that image at a time and never the whole.
+    #[must_use]
+    pub fn convert_to(&self, format: ColorFormat) -> InterleavedImage {
+        let source = InterleavedDesc::from(self.desc());
+        if source.color_format() == format {
+            return InterleavedImage::from(self);
+        }
+        let desc = InterleavedDesc::new(source.size(), format);
+        let mut out = InterleavedImage::new_zeroed(desc);
+        let conversion = RowConversion::of(source.color_format(), format);
+        let width = desc.size().width;
+        let rows = par::chunks_mut(out.bytes_mut(), desc.row_byte_len()).enumerate();
+        match &self.planes {
+            Planes::Mono(plane) => rows.for_each(|(y, out)| {
+                conversion.run(bytemuck::cast_slice(plane.row(y)), out, width);
+            }),
+            Planes::Rgb([red, green, blue]) => {
+                let interleaved = PerWorker::new(|| vec![[0.0_f32; 3]; width]);
+                rows.for_each(|(y, out)| {
+                    let mut row = interleaved.get();
+                    let samples = red.row(y).iter().zip(green.row(y)).zip(blue.row(y));
+                    for (pixel, ((&red, &green), &blue)) in row.iter_mut().zip(samples) {
+                        *pixel = [red, green, blue];
+                    }
+                    conversion.run(bytemuck::cast_slice(&row), out, width);
+                });
+            }
+        }
+        out
+    }
+
     pub fn desc(&self) -> PlanarDesc {
         PlanarDesc::new(self.channel(0).size(), self.layout())
     }
@@ -164,8 +209,12 @@ impl PlanarImage {
         &self.planes()[idx]
     }
 
-    pub const fn channel_mut(&mut self, idx: usize) -> &mut Buffer2<f32> {
-        &mut self.planes_mut()[idx]
+    /// [`Self::channel`], to write.
+    ///
+    /// # Panics
+    /// Unless the image holds channel `idx`.
+    pub fn channel_mut(&mut self, idx: usize) -> PlaneMut<'_> {
+        PlaneMut::from(&mut self.buffers_mut()[idx])
     }
 
     /// The pixel at `pos`, one `f32` a plane, or `None` outside the image.
@@ -189,7 +238,12 @@ impl PlanarImage {
         }
     }
 
-    pub const fn planes_mut(&mut self) -> &mut [Buffer2<f32>] {
+    /// [`Self::planes`], to write.
+    pub fn planes_mut(&mut self) -> impl Iterator<Item = PlaneMut<'_>> {
+        self.buffers_mut().iter_mut().map(PlaneMut::from)
+    }
+
+    const fn buffers_mut(&mut self) -> &mut [Buffer2<f32>] {
         match &mut self.planes {
             Planes::Mono(plane) => std::slice::from_mut(plane),
             Planes::Rgb(planes) => planes,
@@ -244,7 +298,7 @@ impl From<PlanarImage> for InterleavedImage {
         match image.planes {
             Planes::Mono(plane) => Self::from_samples(
                 InterleavedDesc::new(plane.size(), ColorFormat::MONO_F32),
-                Vec::from(plane),
+                plane.into_vec(),
             ),
             Planes::Rgb(planes) => Self::from(planes.each_ref()),
         }

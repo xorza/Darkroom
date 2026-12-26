@@ -84,7 +84,8 @@ impl ModelSearch<'_> {
     /// or among all when none does, for `register` to refuse. The sum runs over the union of every
     /// fitted model's pairs, each model's residual on each in units of the pair's σ, so a pair a
     /// model cannot follow costs it the cap rather than leaving its RMS unmeasured; `zᵢ` is that
-    /// residual over the pair's σ raised by the most general fitted model's excess variance. The cap
+    /// residual over the pair's σ raised by the excess variance of the most general fit with three
+    /// numbers a parameter, or of the simplest fit when none has as many. The cap
     /// is the final fit's own gate: Torr's `λ₃·(r − d)` = 4 calls 13 % of true pairs outliers, and
     /// the few corner stars that show a lens in a sparse field then never repay the terms that
     /// follow them. A pair of 2-D points is `r = 4` numbers, so each parameter costs
@@ -141,7 +142,12 @@ impl ModelSearch<'_> {
                 }
             }
         }
-        let Some(excess) = fitted.last().map(|(_, fit)| fit.excess_variance) else {
+        let Some(excess) = fitted
+            .iter()
+            .rfind(|(model, fit)| 3 * model.parameter_count() <= 2 * fit.result.matches().len())
+            .or_else(|| fitted.first())
+            .map(|(_, fit)| fit.excess_variance)
+        else {
             return Err(RegistrationError::EveryModelFailed { failures });
         };
         let mut union: Vec<MatchIdxs> = fitted

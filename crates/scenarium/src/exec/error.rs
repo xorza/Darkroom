@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use crate::decl::func::error::InvokeError;
+use crate::decl::func::refused_value::RefusedValue;
 use crate::identity::program_id::ProgramId;
 
 /// A plan or run failure reported by the worker as
@@ -25,6 +26,9 @@ pub enum RunError {
     Invoke(InvokeError),
     #[error("skipped: an upstream dependency errored")]
     SkippedUpstream,
+    /// The node this one shares its result with failed, so this one would fail alike.
+    #[error("skipped: an identical node failed")]
+    SkippedTwin,
     /// A disk blob the resolver verified by header no longer loaded when the run loop reached the
     /// node. The reuse verdict already cut this node's producers, so the run can't recompute it;
     /// the undecodable blob is dropped, so the next run misses cleanly.
@@ -41,6 +45,10 @@ pub enum RunError {
     /// would read it as something else, as Windows reads `/data/a.fit` on the current drive.
     #[error("\"{input}\" names {path:?}, a path this system cannot read as written")]
     ForeignPath { input: String, path: String },
+    /// A required input of one file holds the empty path it starts with. Refused before the lambda
+    /// runs, which would blame the path for having no extension.
+    #[error("\"{input}\" names no file yet")]
+    UnsetPath { input: String },
     /// An integer input was wired a float with no integer: a NaN, an infinity, or one outside
     /// `i64`'s range. Refused before the lambda runs, as any integer in its place is a guess.
     #[error("\"{input}\" must be an integer, got {value:?}")]
@@ -51,7 +59,7 @@ pub enum RunError {
     InvalidInput {
         input: String,
         expected: &'static str,
-        actual: String,
+        actual: RefusedValue,
     },
     #[error("cancelled before completing")]
     Cancelled,

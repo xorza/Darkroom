@@ -1,6 +1,8 @@
 //! [`AlignStackError`]: the failures of calibrated-image and RAW registered stacking.
 
-use std::path::PathBuf;
+use std::fmt;
+use std::fmt::{Display, Formatter};
+use std::path::{Path, PathBuf};
 
 use crate::calibration::cosmic_ray::error::CosmicRayError;
 use crate::calibration::error::CalibrationError;
@@ -8,7 +10,7 @@ use crate::combine::error::StackError;
 use crate::error::{Cancelled, InvalidConfigField};
 use crate::frame_store::error::FrameStoreError;
 use crate::image::error::FrameDescError;
-use crate::ingest::error::{AdmissionError, FrameLoadError};
+use crate::ingest::error::{AdmissionError, FrameLoadError, LightIdxs};
 use crate::io::error::{ImageError, LoadError};
 use crate::pipeline::drop_reason::DropReason;
 use crate::registration::error::RegistrationError;
@@ -40,7 +42,8 @@ pub enum AlignStackError {
     #[error("all {count} lights beside the reference were left out")]
     AllFramesDropped {
         count: usize,
-        /// Why the first of them was. Boxed for the reason [`Self::Load`] is.
+        /// Why the first that did not register was, or the first of all where a filter left out
+        /// every one. Boxed for the reason [`Self::Load`] is.
         #[source]
         first: Box<DropReason>,
     },
@@ -72,6 +75,57 @@ pub enum AlignStackError {
     Stack(StackError),
     #[error("drizzle output grid")]
     DrizzledSize(#[from] FrameDescError),
+    /// A failure `source` states by a light's index, with that light's file and, where it was
+    /// compared with another light, that one's: from a run over files alone.
+    #[error("light frame '{}'{}", path.display(), Against(against.as_deref()))]
+    Light {
+        path: PathBuf,
+        against: Option<PathBuf>,
+        #[source]
+        source: Box<Self>,
+    },
+}
+
+/// The end of a message about one light compared with another's file, empty for a light alone.
+struct Against<'a>(Option<&'a Path>);
+
+impl Display for Against<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0
+            .map_or(Ok(()), |path| write!(f, " against '{}'", path.display()))
+    }
+}
+
+impl AlignStackError {
+    /// The error with the files of the lights it names by index in `lights`; any other as it is.
+    pub(super) fn with_paths(self, lights: &[&Path]) -> Self {
+        let named = match &self {
+            Self::Reference { idx, .. } => Some(LightIdxs::one(*idx)),
+            Self::Admission(error) => error.light_idxs(),
+            Self::Stack(error) => error.light_idxs(),
+            Self::NoFrames
+            | Self::Cancelled
+            | Self::Load(_)
+            | Self::Config(_)
+            | Self::Anchor(_)
+            | Self::AllFramesDropped { .. }
+            | Self::NoCommonArea
+            | Self::FramedSize(_)
+            | Self::Calibration { .. }
+            | Self::CosmicRay { .. }
+            | Self::FrameStore(_)
+            | Self::DrizzledSize(_)
+            | Self::Light { .. } => None,
+        };
+        match named {
+            None => self,
+            Some(LightIdxs { idx, against }) => Self::Light {
+                path: lights[idx].to_path_buf(),
+                against: against.map(|idx| lights[idx].to_path_buf()),
+                source: Box::new(self),
+            },
+        }
+    }
 }
 
 /// Why an [`AlignStackConfig`](crate::AlignStackConfig) cannot run over its lights: a stage's
@@ -149,10 +203,59 @@ impl From<StackError> for AlignStackError {
 #[cfg(test)]
 mod tests {
     use std::io;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
+    use crate::image::metadata::image_provenance::RowOrder;
+    use crate::ingest::error::AdmissionError;
     use crate::io::error::{ImageError, LoadError};
-    use crate::pipeline::error::AlignStackError;
+    use crate::pipeline::error::{AlignStackConfigError, AlignStackError};
+
+    /// A failure that names lights by index gets their files, the second one where it compares
+    /// two; one of no light, or of a light the run does not have, comes back as it is.
+    #[test]
+    fn a_failure_of_a_light_names_its_file() {
+        let lights = [Path::new("a.fits"), Path::new("b.fits")];
+        let mirrored = AlignStackError::Admission(AdmissionError::RowOrderMismatch {
+            idx: 1,
+            actual: RowOrder::BottomUp,
+            reference_idx: 0,
+            expected: RowOrder::TopDown,
+        })
+        .with_paths(&lights);
+        assert_eq!(
+            mirrored.to_string(),
+            "light frame 'b.fits' against 'a.fits'"
+        );
+        let AlignStackError::Light { source, .. } = mirrored else {
+            unreachable!("the light is named");
+        };
+        assert!(matches!(
+            *source,
+            AlignStackError::Admission(AdmissionError::RowOrderMismatch { .. })
+        ));
+
+        let alone = AlignStackError::Admission(AdmissionError::NonFiniteImageSample {
+            idx: 0,
+            channel: 0,
+            pixel: 0,
+            value: f32::NAN,
+        });
+        assert_eq!(
+            alone.with_paths(&lights).to_string(),
+            "light frame 'a.fits'"
+        );
+
+        assert!(matches!(
+            AlignStackError::Cancelled.with_paths(&lights),
+            AlignStackError::Cancelled
+        ));
+        let out_of_range =
+            AlignStackError::from(AlignStackConfigError::ReferenceOutOfRange { idx: 2, count: 2 });
+        assert!(matches!(
+            out_of_range.with_paths(&lights),
+            AlignStackError::Config(AlignStackConfigError::ReferenceOutOfRange { idx: 2, .. })
+        ));
+    }
 
     /// A decode the run's token stopped is the run's cancel, and a file failure names its path
     /// once, as the decoder's error already does.

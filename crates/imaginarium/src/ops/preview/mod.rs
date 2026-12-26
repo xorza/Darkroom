@@ -22,12 +22,23 @@ impl Preview {
     /// The target is clamped to at least 1×1. A target larger than the source in a dimension
     /// samples that axis nearest: a preview never upscales.
     pub fn to_rgba8(self, input: &InterleavedImage) -> InterleavedImage {
-        cpu::generate(&self, input)
+        cpu::generate(self, input)
     }
 
     /// [`Self::to_rgba8`] of `f32` planes, read where they lie rather than interleaved first.
-    pub fn planes_to_rgba8(&self, input: &PlanarImage) -> InterleavedImage {
+    pub fn planes_to_rgba8(self, input: &PlanarImage) -> InterleavedImage {
         cpu::generate_planar(self, input)
+    }
+
+    /// [`Self::planes_to_rgba8`] of `input` with each sample mapped first: `map` writes a row of a
+    /// channel, given by its index, into the row beside it. A row a worker is held at a time, never
+    /// a mapped image.
+    pub fn mapped_planes_to_rgba8(
+        self,
+        input: &PlanarImage,
+        map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+    ) -> InterleavedImage {
+        cpu::generate_mapped(self, input, map)
     }
 }
 

@@ -113,8 +113,8 @@ impl NormFit<'_> {
 /// The map that expresses each frame in the domain `target`; the identity for a frame that declares
 /// none.
 ///
-/// The combine's constructors admit the set's facts first ([`SetFacts`]), so every declared domain
-/// converts.
+/// The combine's constructors admit the set's facts first ([`SetFacts`]), which holds every two
+/// declared domains to convert.
 ///
 /// [`SetFacts`]: crate::ingest::set_facts::SetFacts
 fn domain_maps(frames: &[StoredFrame], target: Option<&SampleDomain>) -> Vec<DomainMap> {

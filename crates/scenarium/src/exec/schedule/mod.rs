@@ -309,8 +309,8 @@ impl RunSchedule {
 
         // A `RunSinks` sink is skipped as a root; it promotes this run to all sinks (below).
         let mut run_sinks = seeds.sinks;
-        // A fired event names the installed program: the worker voids the events of a loop it
-        // stops or rebuilds, and a graph op voids those fired before it.
+        // A fired event names the installed program: an install keeps only those a loop over the new
+        // program would fire too, and a clear voids them all.
         for &event in &seeds.events {
             let owner_idx = program
                 .node(event.program_id)

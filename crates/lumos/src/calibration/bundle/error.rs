@@ -72,7 +72,7 @@ pub enum DefectTableError {
     /// Not a binary table of this format and version.
     #[error("not a Lumos defect table of this version")]
     Format,
-    /// The sensor extent is missing, not positive, or overflows.
+    /// The sensor extent is missing, not positive, or past what a frame may have.
     #[error("no valid sensor extent")]
     Extent,
     /// A column is missing or of another type.

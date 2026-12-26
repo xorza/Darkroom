@@ -3,7 +3,7 @@
 //! device, the inode and the change time, and a program left running that leaves no zombie.
 
 use std::ffi::OsStr;
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, DirEntry, File, Metadata, OpenOptions};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -12,8 +12,7 @@ use std::process::{Command, Stdio};
 use memmap2::{Advice, Mmap};
 
 use crate::fs::PublicationMode;
-use crate::fs::file_identity::FileId;
-use crate::platform::{self, Observed, Stated};
+use crate::platform::{self, FileId, Observed};
 use crate::thread;
 
 /// Start `program` with `args` and leave it running: its streams are null, as this process's
@@ -78,7 +77,7 @@ pub(super) fn replace(source: &Path, destination: &Path, _mode: PublicationMode)
 /// this process may write and not read, and a file system that syncs no folder.
 pub(super) fn sync_parent(parent: &Path) -> io::Result<()> {
     let folder = match File::open(parent) {
-        Err(error) if error.raw_os_error() == Some(libc::EACCES) => return Ok(()),
+        Err(error) if refuses_open(&error) => return Ok(()),
         opened => opened?,
     };
     match platform::sync(&folder) {
@@ -94,8 +93,26 @@ pub(super) fn sync_parent(parent: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn stated(metadata: &Metadata) -> Stated {
-    Stated {
+/// `EACCES` by a mode or an ACL, `EPERM` by the system's own rules, as macOS's for a protected
+/// folder.
+fn refuses_open(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// Whether `error` says that a file system does not hold, or this process may not touch, what a
+/// file keeps beside its bytes, as Vim passes over the same
+/// ([source](https://github.com/vim/vim/blob/master/src/os_unix.c)): `ENODATA` for one gone since
+/// it was listed, `E2BIG` for one past what the system reads.
+pub(super) fn refuses_metadata(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied
+        || matches!(
+            error.raw_os_error(),
+            Some(libc::ENOTSUP | libc::ENOSYS | libc::ENODATA | libc::E2BIG)
+        )
+}
+
+fn observed(metadata: Metadata) -> Observed {
+    Observed {
         file_id: Some(FileId {
             volume: metadata.dev(),
             file: u128::from(metadata.ino()),
@@ -103,13 +120,16 @@ pub(super) fn stated(metadata: &Metadata) -> Stated {
         changed_ns: Some(
             i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()),
         ),
+        metadata,
     }
 }
 
 pub(super) fn observe(path: &Path) -> io::Result<Observed> {
-    let metadata = fs::metadata(path)?;
-    let stated = stated(&metadata);
-    Ok(Observed { metadata, stated })
+    fs::metadata(path).map(observed)
+}
+
+pub(super) fn observe_entry(entry: &DirEntry) -> io::Result<Observed> {
+    entry.metadata().map(observed)
 }
 
 #[cfg(feature = "internals")]
@@ -158,8 +178,6 @@ pub(crate) mod test_internals {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
 
-    pub(crate) const METADATA_HOLDS_STATED: bool = true;
-
     /// Mode `0o640`, which a new file does not take under the usual umask.
     #[expect(
         clippy::unnecessary_wraps,
@@ -180,7 +198,7 @@ mod tests {
     use std::{env, io, thread};
 
     use crate::fs::{PublicationMode, publish_bytes};
-    use crate::platform::unix::spawn_detached;
+    use crate::platform::unix::{refuses_open, spawn_detached};
     use crate::{TempDir, process};
 
     /// What `on_failure` of a run of `program` hears; `None` if the reaper thread ends silent.
@@ -230,6 +248,37 @@ mod tests {
         for stream in [output.stdout, output.stderr] {
             let text = String::from_utf8(stream).unwrap();
             assert!(!text.contains("leaked"), "{text}");
+        }
+    }
+
+    /// A folder that may not be opened costs no save; a disk's own error, or a folder that is gone,
+    /// does.
+    #[test]
+    fn only_a_refusal_to_open_the_folder_is_passed_over() {
+        for (code, refuses) in [
+            (libc::EACCES, true),
+            (libc::EPERM, true),
+            (libc::EIO, false),
+            (libc::ENOENT, false),
+        ] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_eq!(refuses_open(&error), refuses, "{error}");
+        }
+    }
+
+    /// A save sets a mode only where it differs: over `0o644`, what a new file has under the usual
+    /// umask, and over `0o600`, the file keeps its own.
+    #[test]
+    fn a_durable_publication_keeps_the_mode() {
+        let dir = TempDir::new("common-publication-mode");
+        let path = dir.join("state.bin");
+        for mode in [0o644, 0o600] {
+            fs::write(&path, b"old").unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            publish_bytes(&path, b"new", PublicationMode::Durable).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"new");
+            let kept = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(kept, mode, "{kept:o}");
         }
     }
 

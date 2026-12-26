@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use common::{CancelToken, MutexExt, TempDir, USize2};
+use common::{CancelToken, ErrorChain, MutexExt, TempDir, USize2};
 
 use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::calibration_masters::CalibrationMasters;
@@ -15,6 +15,7 @@ use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::metadata::calibration_state::CalibrationState;
 use crate::ingest::ingest_config::IngestConfig;
+use crate::internals::assertions::assert_close;
 use crate::internals::cfa::{constant_cfa, make_cfa};
 use crate::progress::progress_callback::ProgressCallback;
 use crate::progress::progress_monitor::ProgressMonitor;
@@ -169,6 +170,64 @@ fn the_builder_calibrates_the_flats_and_keeps_each_master() {
             flat_dark_key,
             key(&flats, MasterRole::Flat, &[bias_key, flat_dark_key])
         ]
+    );
+}
+
+/// Flat-darks and flats of 1 s at ISO 100 beside a bias at ISO 800: the flat-dark keeps its bias,
+/// and each flat loses it alone. Over two pixels of vignetting (3/4, 1) the flats read
+/// `0.5·v + 3/64` and the flat-darks 3/64, so the divisor is `v` over its mean 7/8, (6/7, 8/7).
+/// Flats of 2 s are refused: the bias in the flat-dark does not scale to them.
+#[test]
+fn a_bias_of_another_setting_than_the_flat_darks_leaves_them_whole() {
+    let dir = TempDir::new("lumos-master-build-settings");
+    let write = |name: &str, samples: [f32; 2], iso, exposure| -> Vec<PathBuf> {
+        (0..2)
+            .map(|idx| {
+                let mut frame = make_cfa(USize2::new(2, 1), samples.to_vec(), CfaType::Mono);
+                frame.metadata.header.iso = Some(iso);
+                frame.metadata.header.exposure_time = Some(exposure);
+                let path = dir.join(format!("{name}_{idx}.fits"));
+                frame.write_fits(&path).unwrap();
+                path
+            })
+            .collect()
+    };
+    let offset = 3.0 / 64.0;
+    let bias = write("bias", [1.0 / 32.0; 2], 800, 0.0);
+    let flat_darks = write("flat_dark", [offset; 2], 100, 1.0);
+    let build = |flats: &[PathBuf]| {
+        CalibrationMasters::build(
+            CalibrationSet {
+                dark: &[],
+                flat: flats,
+                bias: &bias,
+                flat_dark: &flat_darks,
+            },
+            &MastersConfig::default(),
+            &IngestConfig::with_cache_dir(dir.join("cache")),
+            ProgressMonitor::unattended(),
+        )
+    };
+    let samples = [0.375 + offset, 0.5 + offset];
+    let masters = build(&write("flat", samples, 100, 1.0)).unwrap();
+    let (_, divisor) = masters
+        .masters()
+        .find(|&(role, _)| role == MasterRole::Flat)
+        .unwrap();
+    for (pixel, expected) in [6.0 / 7.0, 8.0 / 7.0].into_iter().enumerate() {
+        assert_close!(
+            divisor.data()[pixel],
+            expected,
+            2.0 * f32::EPSILON * expected,
+            "pixel {pixel}"
+        );
+    }
+    let error = build(&write("long_flat", samples, 100, 2.0)).unwrap_err();
+    assert!(
+        ErrorChain::new(&error)
+            .to_string()
+            .contains("the flat-dark master does not match the flat master"),
+        "{error:?}"
     );
 }
 

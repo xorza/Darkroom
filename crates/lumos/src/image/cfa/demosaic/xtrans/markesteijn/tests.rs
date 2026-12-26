@@ -101,12 +101,12 @@ fn markesteijn_matches_librtprocess_bit_for_bit() {
     }
 }
 
-/// A constant color per channel (uniform grey and two distinct (R, G, B)) comes back as itself at
-/// every pixel, border included, at every frame size: 12 and 24 have no tile and are all border
+/// A constant color per channel (uniform neutral and two distinct (R, G, B)) comes back as itself
+/// at every pixel, border included, at every frame size: 12 and 24 have no tile and are all border
 /// fill, 25 one tile cut short by the frame at one pass and none at three, 37 one at both, 130 two
-/// tiles each way. The output starts as zeros, so a pixel nobody writes fails. Every stage
-/// averages or blends equal values, so each output is the input to a few f32 roundings: under
-/// 2e-7, where one rounding of a value below 1 is up to 6e-8.
+/// tiles each way. The output starts as zeros, so a pixel nobody writes fails. Every stage averages
+/// or blends equal values, so each output is the input to a few f32 roundings: under 2e-7, where
+/// one rounding of a value below 1 is up to 6e-8.
 #[test]
 fn constant_color_reconstructs_to_rounding_at_every_size() {
     let pattern = XTRANS_PATTERN;
@@ -196,7 +196,7 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
             let data = Buffer2::from_fn(size, |_| 0.1 + 0.8 * rng.unit_f32());
             let xtrans = MosaicView::new(&data, pattern);
             let hex = HexTable::new(pattern);
-            let mut tile = Tile::new(passes.directions());
+            let mut tile = Tile::new(passes.dirs());
             let job = TileJob {
                 xtrans: &xtrans,
                 hex: &hex,
@@ -205,12 +205,7 @@ fn margin_is_the_least_that_reads_only_computed_colors() {
             let high = tile.interpolate_poisoned(job, place, POISON).to_vec();
             let low = tile.interpolate_poisoned(job, place, -POISON);
             let plane = TILE * TILE;
-            for (idx, (a, b)) in high
-                .iter()
-                .zip(low)
-                .enumerate()
-                .take(passes.directions() * plane)
-            {
+            for (idx, (a, b)) in high.iter().zip(low).enumerate().take(passes.dirs() * plane) {
                 if a == b {
                     continue;
                 }

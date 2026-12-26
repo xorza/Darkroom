@@ -238,11 +238,15 @@ impl<'a, P: MosaicPattern> MosaicView<'a, P> {
 
 #[cfg(test)]
 mod tests {
-    use common::Buffer2;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use common::{Buffer2, CancelToken, WorkerPool};
+
+    use crate::error::Cancelled;
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::demosaic::balance::Balance;
     use crate::image::cfa::demosaic::mosaic_view::MosaicView;
+    use crate::image::cfa::demosaic::tiled::{TileKernel, Tiling};
     use crate::internals::cfa::XTRANS_PATTERN;
     use common::USize2;
     use glam::USizeVec2;
@@ -270,6 +274,59 @@ mod tests {
                 MosaicView::new(&data, BayerPattern::Rggb);
             });
             assert!(refused.is_err(), "{size:?}");
+        }
+    }
+
+    /// A cancel ends the demosaic between tiles: of the nine tiles of 128 a frame of 240 × 238
+    /// takes, one worker runs the first, which trips the token, and no other.
+    #[test]
+    fn a_cancel_stops_between_tiles() {
+        let size = USize2::new(240, 238);
+        let data = Buffer2::new_filled(size, 0.5);
+        let tiling = Tiling {
+            tile: 128,
+            inset: 0,
+            margin: 10,
+        };
+        assert_eq!(tiling.places(size).len(), 9);
+        let cancel = CancelToken::new();
+        let calls = AtomicUsize::new(0);
+        let kernel = TileKernel {
+            tiling,
+            new_tile: || (),
+            run: |(): &mut (), _, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                cancel.cancel();
+            },
+        };
+        let result = WorkerPool::new("lumos-test", 1)
+            .run(|| MosaicView::new(&data, BayerPattern::Rggb).demosaic(kernel, &cancel));
+        assert!(matches!(result, Err(Cancelled)), "{result:?}");
+        assert_eq!(calls.into_inner(), 1);
+    }
+
+    /// The border by hand on RGGB. At (0, 0) of a 2 × 2, a red photosite: green is the mean of the
+    /// two beside it, (0.2 + 0.4)/2, and blue the one on its diagonal. A single row holds no blue:
+    /// its green takes red as (0.2 + 0.4)/2 and its own sample for blue, and its first red the
+    /// green beside it.
+    #[test]
+    fn a_border_pixel_takes_its_neighbours() {
+        let square = Buffer2::new((2, 2), vec![0.1, 0.2, 0.4, 0.8]);
+        let row = Buffer2::new((3, 1), vec![0.2, 0.6, 0.4]);
+        for (data, x, expected) in [
+            (&square, 0, [0.1, 0.3, 0.8]),
+            (&row, 1, [0.3, 0.6, 0.6]),
+            (&row, 0, [0.2, 0.6, 0.2]),
+        ] {
+            let view = MosaicView::new(data, BayerPattern::Rggb);
+            let found = view.border_pixel(USizeVec2::new(x, 0));
+            for (found, expected) in found.into_iter().zip(expected) {
+                let off: f32 = found - expected;
+                assert!(
+                    off.abs() <= f32::EPSILON * expected,
+                    "{found} vs {expected}"
+                );
+            }
         }
     }
 }

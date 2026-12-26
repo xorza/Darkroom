@@ -101,14 +101,16 @@ impl DynamicValue {
 
     /// Whether a lambda may leave this value on an output declared `data_type`: a scalar of the
     /// coercion class, a constant of the kind, a custom value of the type, anything for `Any`.
-    /// An enum's variant is not checked, as a run holds no registry. A method of the value, as the
+    /// An enum's variant is not checked, as a run holds no registry, and a pick of a custom type is
+    /// no value of it, as only an input's reader turns one into it. A method of the value, as the
     /// type knows nothing of a run's values.
     pub(crate) fn fits(&self, data_type: DataType) -> bool {
         match self {
             Self::Unbound => true,
-            Self::Static(ConstValue::Null) => data_type == DataType::Any,
             Self::Static(value) => {
-                data_type.accepts_const(value, Strictness::Authored, |_, _| true)
+                data_type.accepts_const(value, Strictness::Authored, |data_type, _| {
+                    matches!(data_type, DataType::Enum(_))
+                })
             }
             Self::Custom(value) => match data_type {
                 DataType::Any => true,

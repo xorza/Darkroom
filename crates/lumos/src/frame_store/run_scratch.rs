@@ -43,25 +43,21 @@ impl RunScratch {
 
     /// `pixels` in a file of their own, deleted while open, memory-mapped back.
     pub(crate) fn store<T: Pod>(&self, pixels: &[T]) -> Result<StoredPlane<T>, FrameStoreError> {
-        let mut file = self.create_file()?;
-        let write_error = |source| FrameStoreError::WriteFile {
-            path: self.root.path().to_path_buf(),
-            source,
-        };
-        file.write_all(bytemuck::cast_slice(pixels))
-            .map_err(write_error)?;
-        let mapped = file
-            .map(self.eviction)
-            .map_err(|source| FrameStoreError::MemoryMap {
-                path: self.root.path().to_path_buf(),
+        self.create_file()
+            .and_then(|mut file| {
+                file.write_all(bytemuck::cast_slice(pixels))?;
+                file.map(self.eviction)
+            })
+            .map(StoredPlane::mapped)
+            .map_err(|source| FrameStoreError::Scratch {
+                dir: self.root.path().to_path_buf(),
                 source,
-            })?;
-        Ok(StoredPlane::mapped(mapped))
+            })
     }
 
     /// A new file in the root that only this handle reaches: `.lumos-scratch-<pid>-<n>`, created
     /// exclusively so a name another holds is passed over.
-    fn create_file(&self) -> Result<ScratchFile, FrameStoreError> {
+    fn create_file(&self) -> io::Result<ScratchFile> {
         loop {
             let id = self.next.fetch_add(1, Ordering::Relaxed);
             let path = self
@@ -71,7 +67,7 @@ impl RunScratch {
             match ScratchFile::create_new(&path) {
                 Ok(file) => return Ok(file),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(source) => return Err(FrameStoreError::OpenFile { path, source }),
+                Err(error) => return Err(error),
             }
         }
     }

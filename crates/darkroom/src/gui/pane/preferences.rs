@@ -7,7 +7,7 @@
 //! its borrows.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 
 use common::{ErrorChain, fs, process};
 use lens::MlModelPaths;
@@ -173,7 +173,7 @@ impl PreferencesForm<'_> {
             .as_deref()
             .map_or_else(Default::default, Path::to_string_lossy);
         let response = TextEdit::buffered(shown)
-            .id(WidgetId::from_hash("darkroom.preferences.library_folder"))
+            .id(library_folder_wid())
             .grid_cell((row, 1))
             .align(VAlign::Center)
             .size(SizeSpec::FILL_W)
@@ -403,9 +403,11 @@ struct ModelRow {
 const PATH_FIELD_MIN: f32 = 280.0;
 
 /// The path a commit of `text` sets: none for a blank text, as scenarium reads a blank path as
-/// unset, else the path as typed, never trimmed, as a file name may start or end in a space.
+/// unset, else the path typed, never trimmed, as a file name may start or end in a space. A
+/// relative one is taken against the working directory as it is committed, as a later launch has
+/// another.
 fn committed_path(text: String) -> Option<PathBuf> {
-    (!text.trim().is_empty()).then(|| PathBuf::from(text))
+    (!text.trim().is_empty()).then(|| path::absolute(&text).unwrap_or_else(|_| PathBuf::from(text)))
 }
 
 /// What's wrong with a set model path, or `None` when it's healthy. Stats the filesystem, so never
@@ -474,6 +476,10 @@ const fn scheme_label(scheme: Preference<ColorScheme>) -> &'static str {
     }
 }
 
+pub(crate) fn library_folder_wid() -> WidgetId {
+    WidgetId::from_hash("darkroom.preferences.library_folder")
+}
+
 fn scheme_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.preferences.scheme")
 }
@@ -523,13 +529,13 @@ mod tests {
     use common::{TempDir, TempFile, internals};
     use palantir::Harness;
 
-    /// A blank text unsets a path; any other is the path as typed, its spaces kept.
+    /// A blank text unsets a path; any other is the path typed, absolute, its spaces kept.
     #[test]
     fn a_blank_text_commits_no_path() {
         for (text, path) in [("", None), ("  ", None), (" a", Some(" a"))] {
             assert_eq!(
                 committed_path(text.to_owned()),
-                path.map(PathBuf::from),
+                path.map(|path| path::absolute(path).unwrap()),
                 "{text:?}"
             );
         }
@@ -684,7 +690,7 @@ mod tests {
     #[test]
     fn escape_restores_the_path_and_enter_commits_it() {
         let wid = path_field_wid(DENOISE.label);
-        let committed = Some(PathBuf::from("/a.onnx"));
+        let committed = Some(path::absolute("/a.onnx").unwrap());
         let mut paths = MlModelPaths {
             denoise: committed.clone(),
             ..MlModelPaths::default()
@@ -703,11 +709,7 @@ mod tests {
             frame(h, paths);
             h.key(Key::Char('x'));
             frame(h, paths);
-            assert_eq!(
-                paths.denoise.as_deref(),
-                Some(Path::new("/a.onnx")),
-                "typing writes nothing"
-            );
+            assert_eq!(paths.denoise, committed, "typing writes nothing");
         };
 
         frame(&mut h, &mut paths);
@@ -722,8 +724,8 @@ mod tests {
         h.key(Key::Enter);
         frame(&mut h, &mut paths);
         assert_eq!(
-            paths.denoise.as_deref(),
-            Some(Path::new("/a.onnxx")),
+            paths.denoise,
+            Some(path::absolute("/a.onnxx").unwrap()),
             "Enter writes the draft"
         );
         assert_eq!(

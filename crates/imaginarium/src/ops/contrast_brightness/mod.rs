@@ -2,8 +2,6 @@ mod channel_affine;
 mod cpu;
 #[cfg(feature = "wgpu")]
 mod gpu;
-#[cfg(feature = "wgpu")]
-mod pipeline;
 
 #[cfg(feature = "wgpu")]
 use crate::gpu::Gpu;
@@ -41,18 +39,6 @@ impl ContrastBrightness {
     }
 
     #[must_use]
-    pub const fn contrast(mut self, contrast: f32) -> Self {
-        self.contrast = contrast;
-        self
-    }
-
-    #[must_use]
-    pub const fn brightness(mut self, brightness: f32) -> Self {
-        self.brightness = brightness;
-        self
-    }
-
-    #[must_use]
     pub const fn clamp(mut self, clamp: Clamp) -> Self {
         self.clamp = clamp;
         self
@@ -61,14 +47,14 @@ impl ContrastBrightness {
     /// Adjusts `image` in place on the CPU, so an owning caller pays no output allocation: each
     /// color channel becomes `(input - mid) * contrast + mid + brightness`, `mid` the middle of the
     /// type's range, held to the ends [`Self::clamp`] names. Alpha is unchanged.
-    pub fn apply_cpu(&self, image: &mut InterleavedImage) {
-        cpu::apply(*self, image);
+    pub fn apply_cpu(self, image: &mut InterleavedImage) {
+        cpu::apply(self, image);
     }
 
     /// Adjusts `image` in place on the GPU, as [`Self::apply_cpu`] does.
     #[cfg(feature = "wgpu")]
-    pub fn apply_gpu(&self, gpu: &Gpu, image: &mut GpuImage) {
-        gpu::apply(*self, gpu, image);
+    pub fn apply_gpu(self, gpu: &Gpu, image: &mut GpuImage) {
+        gpu::apply(self, gpu, image);
     }
 }
 

@@ -2,8 +2,10 @@ use glam::Vec2;
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
+use scenarium::GraphId;
 
 /// The breaker cuts a node where the document says it is, not where it last painted. The two
 /// rects are one frame apart when something (an undo, say) moves a node under a live gesture, as
@@ -227,4 +229,103 @@ fn a_cut_node_takes_the_cuts_of_its_own_inputs() {
         matches!(released[..], [GraphIntent::RemoveNode { node_id }] if node_id == consumer),
         "the node alone, its input's cut dropped: {released:?}"
     );
+}
+
+/// A release cuts a crossed wire while the graph holds it, live or as a ghost, and leaves the
+/// constant an undo put back in its place.
+#[test]
+fn a_release_cuts_only_a_wire_the_graph_still_holds() {
+    use scenarium::{Binding, ConstValue, GhostBinding, InputPort, InputState, OutputPort, PortId};
+
+    use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
+
+    let cuts = |state: fn(OutputPort) -> InputState| {
+        let mut fixture = DocumentFixture::default();
+        let from = fixture.node_at(Vec2::new(40.0, 200.0));
+        let to = fixture.node_at(Vec2::new(700.0, 200.0));
+        let output = OutputPort::new(from, PortId::new(1));
+        let input = InputPort::new(to, PortId::new(1));
+        let wire = fixture.wire(output, input);
+        let graph = fixture.document.graphs.main_mut();
+        graph.set_input_state(input, state(output));
+        let ctx = GraphCtxFixture::over(fixture);
+        let mut scribble = Scribble::default();
+        scribble.broken.push(wire);
+        let mut out = Requests::default();
+        release(&mut scribble, ctx.graph_ctx(), &mut out);
+        assert!(scribble.broken.is_empty());
+        let cuts: Vec<_> = out
+            .document()
+            .drain()
+            .map(|request| {
+                matches!(
+                    request,
+                    DocumentRequest::Graph {
+                        intent: GraphIntent::SetInput { input: cut, to: None },
+                        ..
+                    } if cut == input
+                )
+            })
+            .collect();
+        cuts
+    };
+    let nothing: [bool; 0] = [];
+    assert_eq!(
+        cuts(|_| InputState::Live(Binding::Const(ConstValue::Int(5)))),
+        nothing
+    );
+    assert_eq!(
+        cuts(|output| InputState::Live(Binding::Wire(output))),
+        [true]
+    );
+    assert_eq!(
+        cuts(|output| InputState::Ghost(GhostBinding::from(Binding::Wire(output)))),
+        [true]
+    );
+}
+
+/// A stroke across an event wire removes the subscription, and one undo puts it back.
+#[test]
+fn a_stroke_across_an_event_wire_cuts_it() {
+    use palantir::PointerButton;
+    use scenarium::{
+        Compound, CompoundId, EventDecl, EventPort, EventPorts, Interface, PortId, TriggerPort,
+    };
+
+    use crate::core::document::internals::insert_compound;
+
+    let mut fixture = DocumentFixture::default();
+    let emitter = fixture.node_at(Vec2::new(40.0, 40.0));
+    let id = CompoundId::from_u128(1);
+    let interface = Interface::default()
+        .with_event_ports(EventPorts {
+            events: vec![],
+            trigger: Some(EventDecl::new("go")),
+        })
+        .unwrap();
+    insert_compound(&mut fixture.document, id, Compound::new("relay", interface));
+    let instance = fixture.add_instance(id);
+    let fixture = fixture.placed(instance, Vec2::new(700.0, 40.0));
+    let event = EventPort::new(emitter, PortId::new(1));
+    let mut fixture = fixture;
+    fixture.subscribe(event, instance);
+    let mut h = CanvasHarness::new(fixture);
+    h.prime(3);
+    let subscriptions =
+        |h: &CanvasHarness| h.document().graphs.main().wiring().subscriptions().count();
+    assert_eq!(subscriptions(&h), 1);
+    let [start, end] = [
+        wid::event_glyph(GraphId::Main, event),
+        wid::trigger_glyph(GraphId::Main, TriggerPort::from(instance)),
+    ]
+    .map(|glyph| h.ui.rect(glyph).expect("the glyph shows").center());
+    let middle = (start + end) * 0.5;
+    h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
+    h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
+    h.frame_applied();
+    h.ui.release(PointerButton::Right);
+    h.frame_applied();
+    assert_eq!(subscriptions(&h), 0);
+    let _facts = h.ctx.open.undo();
+    assert_eq!(subscriptions(&h), 1);
 }

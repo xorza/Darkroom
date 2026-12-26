@@ -349,7 +349,7 @@ fn pixels_past_a_fold_are_counted_once_and_deposit_nothing() {
 }
 
 #[test]
-fn drizzle_images_dimension_mismatch() {
+fn drizzle_images_size_mismatch() {
     let a = constant_image(USize2::new(20, 20), 0.5);
     let b = constant_image(USize2::new(10, 10), 0.5);
     let result = drizzle_plain(
@@ -590,8 +590,8 @@ fn coverage_counts_frames_rather_than_accumulated_weight() {
 /// Parallel float accumulation is sound because each output pixel belongs to one band and a band
 /// walks its inputs in serial order, so every pixel sums its contributions in the same sequence.
 /// The warps need *different* input pixels per band (a rotation makes a band's input strip
-/// diagonal, a quarter turn a few columns of every row, a SIP field bends it), so a scan one row
-/// or column too tight would drop flux and show as a mismatch. One band reads the whole output.
+/// diagonal, a quarter turn a few columns of every row, a SIP field bends either), so a scan one
+/// row or column too tight would drop flux and show as a mismatch. One band reads the whole output.
 #[test]
 fn band_count_does_not_change_the_result() {
     let image = star_field(USize2::new(64, 64), 24, 4242).image;
@@ -636,6 +636,13 @@ fn band_count_does_not_change_the_result() {
             barrel_warp(
                 desc.size(),
                 Transform::similarity(DVec2::new(0.7, -0.4), 0.3, 1.0),
+            ),
+        ),
+        (
+            "sip quarter turn",
+            barrel_warp(
+                desc.size(),
+                Transform::rotation_around(centre, std::f64::consts::FRAC_PI_2),
             ),
         ),
     ];
@@ -737,6 +744,24 @@ fn a_band_scan_covers_every_reaching_drop() {
         .map(|(_, cols)| cols)
         .collect();
     assert!(cols[..7].iter().all(|cols| *cols == (0..5)), "{cols:?}");
+    assert!(cols[7].is_empty(), "the slack row reaches no column");
+
+    // The same turn after the correction `c = (0, 0.0064·x²)`. The band's output columns
+    // [−3.5, 8.5], widened by 2·√2·√2 = 4 for the corners of a drop that touches them, lie up to
+    // 12.5 from its origin, where it is 0.0064·156.25 = 1 long: the band's rows widen by 1 to
+    // [−4.5, 7.5] and the input columns to [−7.5, 4.5], a column more, and the rows stay.
+    let bend = SipPolynomial::of_terms(
+        DVec2::ZERO,
+        SipOrder::Two,
+        &[((2, 0), DVec2::new(0.0, 0.0064))],
+    );
+    let bent = WarpTransform::with_sip(quarter_turn.linear(), bend);
+    assert_eq!(rows(&bent, 6, 3.5, 0.0), 0..8);
+    let cols: Vec<_> = scan(&bent, 6, 3.5, 0.0)
+        .into_iter()
+        .map(|(_, cols)| cols)
+        .collect();
+    assert!(cols[..7].iter().all(|cols| *cols == (0..6)), "{cols:?}");
     assert!(cols[7].is_empty(), "the slack row reaches no column");
 }
 

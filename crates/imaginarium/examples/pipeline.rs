@@ -43,9 +43,7 @@ fn main() {
     // Step 2: contrast, on the CPU: the one step that costs a round trip, visible here.
     println!("Step 2: adjusting contrast (CPU)...");
     let mut cpu = main.to_image(&gpu).unwrap();
-    ContrastBrightness::default()
-        .contrast(1.3)
-        .apply_cpu(&mut cpu);
+    ContrastBrightness::new(1.3, 0.0).apply_cpu(&mut cpu);
     main = GpuImage::from_image(&gpu, &cpu).expect("upload");
 
     // Step 3: blend against a differently-rotated copy of the original, all on the device.
@@ -56,10 +54,7 @@ fn main() {
         .apply_gpu(&gpu, &overlay, &mut scratch);
     mem::swap(&mut overlay, &mut scratch);
 
-    Blend::default()
-        .mode(BlendMode::Screen)
-        .alpha(0.4)
-        .apply_gpu(&gpu, &overlay, &mut main);
+    Blend::new(BlendMode::Screen, 0.4).apply_gpu(&gpu, &overlay, &mut main);
 
     let result = main.to_image(&gpu).unwrap();
     save_image(&result, "pipeline_final.png");

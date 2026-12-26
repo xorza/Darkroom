@@ -8,6 +8,9 @@ use std::fmt;
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex};
 
+use palantir::Image as Raster;
+use scenarium::DynamicValue;
+
 use crate::gui::state::preview_store::preview_converter::Job;
 
 /// Where the store queues jobs. The converter thread's [`Inbox`] ends once it is dropped.
@@ -24,10 +27,24 @@ struct Shared {
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
+    /// What nothing shows any more, for the converter thread to free: at most what the store lets
+    /// go of during one conversion.
+    retired: Vec<Retired>,
     /// Whether the [`Jobs`] is dropped, which ends the [`Inbox`].
     closed: bool,
     /// Whether the [`Inbox`] is alive: it dies only with the thread, which panicked then.
     inbox: bool,
+}
+
+/// Pixels the store let go of. Freeing a full-sensor image takes a system more than ten
+/// milliseconds, so no frame does it.
+#[derive(Debug)]
+#[expect(dead_code, reason = "held only to be dropped on the converter thread")]
+pub(super) enum Retired {
+    /// The published value of an image, which its card held.
+    Source(DynamicValue),
+    /// A full raster whose image no longer waits for it.
+    Full(Raster),
 }
 
 /// A queue's two ends.
@@ -44,28 +61,57 @@ pub(super) fn queue() -> (Jobs, Inbox) {
 
 impl Jobs {
     /// Queue `job`. It replaces the one of its node and kind still waiting, where it waits, and the
-    /// replaced value is dropped unconverted.
+    /// replaced value is retired unconverted.
     ///
     /// # Panics
     ///
     /// When the converter thread panicked: a broken invariant, not a condition to carry on from.
     pub(super) fn send(&self, job: Job) {
         let mut queue = self.0.queue.lock_unpoisoned();
+        let queue = &mut *queue;
         assert!(queue.inbox, "the preview converter thread panicked");
         let waiting = queue.jobs.iter_mut().find(|waiting| {
             waiting.program_id == job.program_id
                 && mem::discriminant(&waiting.work) == mem::discriminant(&job.work)
         });
         match waiting {
-            Some(waiting) => *waiting = job,
+            Some(waiting) => {
+                let replaced = mem::replace(waiting, job);
+                queue
+                    .retired
+                    .push(Retired::Source(replaced.work.into_source()));
+            }
             None => queue.jobs.push_back(job),
         }
         self.0.ready.notify_one();
     }
 
-    /// Drop the waiting jobs `keep` refuses, unconverted.
-    pub(super) fn retain(&self, keep: impl FnMut(&Job) -> bool) {
-        self.0.queue.lock_unpoisoned().jobs.retain(keep);
+    /// Take out the waiting jobs `keep` refuses, their values retired unconverted.
+    pub(super) fn retain(&self, mut keep: impl FnMut(&Job) -> bool) {
+        let mut queue = self.0.queue.lock_unpoisoned();
+        let Queue { jobs, retired, .. } = &mut *queue;
+        let mut idx = 0;
+        while let Some(job) = jobs.get(idx) {
+            if keep(job) {
+                idx += 1;
+                continue;
+            }
+            let job = jobs.remove(idx).expect("the job just read");
+            retired.push(Retired::Source(job.work.into_source()));
+        }
+        if !retired.is_empty() {
+            self.0.ready.notify_one();
+        }
+    }
+
+    /// Hand `values` to the converter thread to free, after the conversion it is at.
+    pub(super) fn retire(&self, values: impl IntoIterator<Item = Retired>) {
+        let mut values = values.into_iter().peekable();
+        if values.peek().is_none() {
+            return;
+        }
+        self.0.queue.lock_unpoisoned().retired.extend(values);
+        self.0.ready.notify_one();
     }
 }
 
@@ -79,9 +125,17 @@ impl Drop for Jobs {
 impl Iterator for Inbox {
     type Item = Job;
 
+    /// The next job, once what was retired is freed, off the lock the frame takes.
     fn next(&mut self) -> Option<Job> {
         let mut queue = self.0.queue.lock_unpoisoned();
         loop {
+            let retired = mem::take(&mut queue.retired);
+            if !retired.is_empty() {
+                drop(queue);
+                drop(retired);
+                queue = self.0.queue.lock_unpoisoned();
+                continue;
+            }
             if let Some(job) = queue.jobs.pop_front() {
                 return Some(job);
             }
@@ -112,6 +166,20 @@ impl fmt::Debug for Inbox {
         f.debug_struct("Inbox")
             .field("waiting", &self.0.queue.lock_unpoisoned().jobs.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod test_internals {
+    use common::MutexExt;
+
+    use crate::gui::state::preview_store::job_queue::Jobs;
+
+    impl Jobs {
+        /// How many conversions wait, the one at work aside.
+        pub(crate) fn waiting(&self) -> usize {
+            self.0.queue.lock_unpoisoned().jobs.len()
+        }
     }
 }
 

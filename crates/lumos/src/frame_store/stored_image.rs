@@ -122,6 +122,7 @@ impl StoredImage {
             admitted,
             norm: None,
             median_fwhm: None,
+            pixel_area: 1.0,
         }
     }
 }

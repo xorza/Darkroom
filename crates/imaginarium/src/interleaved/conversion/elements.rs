@@ -162,7 +162,7 @@ impl GroupStep<f32, u8, U8_LANES, U8_LANES> for Elements<'_, f32, u8> {
             scaled(isa.load_f32(&octets[2]), full_scale),
             scaled(isa.load_f32(&octets[3]), full_scale),
         ];
-        isa.round_clamped_f64_to_u8(f64s, full_scale).store(out);
+        isa.round_clamped_f64_to_u8(f64s).store(out);
     }
 }
 
@@ -175,7 +175,7 @@ impl GroupStep<f32, u16, U16_LANES, U16_LANES> for Elements<'_, f32, u16> {
             scaled(isa.load_f32(&octets[0]), full_scale),
             scaled(isa.load_f32(&octets[1]), full_scale),
         ];
-        isa.round_clamped_f64_to_u16(f64s, full_scale).store(out);
+        isa.round_clamped_f64_to_u16(f64s).store(out);
     }
 }
 

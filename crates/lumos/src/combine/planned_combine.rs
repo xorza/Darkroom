@@ -4,13 +4,13 @@
 use imaginarium::PlanarDesc;
 
 use crate::combine::frame_read::slots::Slots;
+use crate::combine::measured_set::band_medians::BandMedians;
 use crate::combine::measured_set::combine_scratch::CombineScratch;
-use crate::combine::measured_set::median_rows::MedianRows;
 use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::combine::normalization::Normalization;
 use crate::combine::normalization::planned_pair::PlannedPair;
 use crate::frame_store::stored_layout::StoredLayout;
-use crate::memory::stage::{Stage, Units};
+use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
 use crate::stack_product::quality_planes::QualityPlanes;
 
 /// The settings a combine is priced by: its normalization, its output planes, whether its rejection
@@ -36,13 +36,14 @@ pub(crate) struct PlannedFrames {
 
 impl PlannedCombine {
     /// The normalization and the combine of `frames`, each kept at `kept`.
-    pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [Stage; 2] {
+    pub(crate) fn stages(self, frames: PlannedFrames, kept: usize) -> [MemoryStage; 2] {
         [
-            Stage {
+            MemoryStage {
                 kept_bytes: kept,
                 held_bytes: frames.workers.min(frames.count) * self.pair_bytes(&frames),
                 in_flight_bytes: 0,
                 units: Units::Whole,
+                set: FrameSet::Read,
             },
             self.combine_stage(&frames, kept),
         ]
@@ -61,7 +62,7 @@ impl PlannedCombine {
     /// The combine of `frames`, each kept at `kept`: the [`CombineCost`] of the coverage planes,
     /// the flag plane and every frame in its layout, an upper bound for frames that carry no
     /// quality planes or flags.
-    pub(crate) fn combine_stage(self, frames: &PlannedFrames, kept: usize) -> Stage {
+    pub(crate) fn combine_stage(self, frames: &PlannedFrames, kept: usize) -> MemoryStage {
         let &PlannedFrames {
             count,
             desc,
@@ -87,11 +88,17 @@ impl PlannedCombine {
 /// The chunk copies a spilled combine holds at once: the one it reduces and the next, read ahead.
 const CHUNK_COPIES: usize = 2;
 
+/// The bytes a spilled combine copies for a row of `width` pixels of frames of `pixel_bytes` a
+/// pixel in all.
+pub(crate) const fn copied_row_bytes(pixel_bytes: usize, width: usize) -> usize {
+    CHUNK_COPIES * pixel_bytes * width
+}
+
 /// What a combine of `desc` holds: the output planes `quality` asks for, its `coverage_planes`
 /// and `flag_planes`, and a [`CombineScratch`] for `frame_count` frames on each of its `workers`;
-/// on the spill tier also [`CHUNK_COPIES`] copies of every frame's row per output row,
+/// of a set not whole in memory also the [`copied_row_bytes`] of every frame per output row,
 /// `frame_pixel_bytes` a pixel over all frames. A clip that knows the image's `structure` holds
-/// [`MedianRows`], and a row more above and below each copy; one whose `trails` grow holds
+/// [`BandMedians`], and a row more above and below each copy; one whose `trails` grow holds
 /// [`TrailMasks`]. A resident combine reads its frames where they
 /// lie, which [`Units::Rows`] charges nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +115,7 @@ pub(crate) struct CombineCost {
 }
 
 impl CombineCost {
-    pub(crate) const fn stage(self, kept: usize) -> Stage {
+    pub(crate) const fn stage(self, kept: usize) -> MemoryStage {
         let Self {
             desc,
             quality,
@@ -120,9 +127,9 @@ impl CombineCost {
             trails,
             workers,
         } = self;
-        let row_bytes = CHUNK_COPIES * frame_pixel_bytes * desc.width();
+        let row_bytes = copied_row_bytes(frame_pixel_bytes, desc.width());
         let around_bytes = if structure {
-            MedianRows::heap_bytes(desc, workers) + 2 * row_bytes
+            BandMedians::heap_bytes(desc, workers) + 2 * row_bytes
         } else {
             0
         };
@@ -131,7 +138,7 @@ impl CombineCost {
         } else {
             0
         };
-        Stage {
+        MemoryStage {
             kept_bytes: kept,
             held_bytes: quality.pixel_bytes(desc.channel_count(), coverage_planes, flag_planes)
                 * desc.pixel_count()
@@ -140,6 +147,7 @@ impl CombineCost {
                 + trail_bytes,
             in_flight_bytes: row_bytes,
             units: Units::Rows(desc.height()),
+            set: FrameSet::Read,
         }
     }
 }

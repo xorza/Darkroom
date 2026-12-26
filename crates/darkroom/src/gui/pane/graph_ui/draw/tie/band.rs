@@ -61,12 +61,17 @@ pub(crate) struct BandAxes {
 
 impl BandAxes {
     pub(crate) fn of(band: &Band) -> Self {
-        debug_assert!(band.strand_count() > 0, "a band with axes places a strand");
-        let span = (band.strand_count() - 1) as f32 * SLOT_SPACING;
+        Self::new(band.center, band.dir, band.strand_count())
+    }
+
+    /// The axes of a band about `center`, square to `strand_count` strands along unit `dir`.
+    pub(crate) fn new(center: Vec2, dir: Vec2, strand_count: u32) -> Self {
+        debug_assert!(strand_count > 0, "a band with axes places a strand");
+        let span = (strand_count - 1) as f32 * SLOT_SPACING;
         Self {
-            center: band.center,
-            axis: band.axis,
-            dir: band.dir,
+            center,
+            axis: dir.perp(),
+            dir,
             half: f32::midpoint(span, BAND_OVERHANG),
         }
     }
@@ -79,18 +84,6 @@ impl BandAxes {
     pub(crate) fn bounds(self, rim: f32) -> Rect {
         let reach = self.knob_x() + KNOB_RADIUS + rim * 0.5;
         Rect::from_center_size(self.center, Size::from(2.0 * reach))
-    }
-
-    /// The axes of a band not placed yet, square to strands along unit `dir`.
-    pub(crate) fn preview(center: Vec2, dir: Vec2, strand_count: u32) -> Self {
-        debug_assert!(strand_count > 0, "a band previews a strand");
-        let span = (strand_count - 1) as f32 * SLOT_SPACING;
-        Self {
-            center,
-            axis: dir.perp(),
-            dir,
-            half: f32::midpoint(span, BAND_OVERHANG),
-        }
     }
 
     /// The band from its far end to the head's outer edge: what a tie line crosses to cross the
@@ -225,7 +218,7 @@ mod tests {
     fn the_hit_tiles_run_along_the_reach() {
         for dir in [Vec2::X, Vec2::new(0.6, 0.8)] {
             for (strands, count) in [(10, 12), (1, 4)] {
-                let axes = BandAxes::preview(Vec2::new(300.0, 200.0), dir, strands);
+                let axes = BandAxes::new(Vec2::new(300.0, 200.0), dir, strands);
                 let tiles: Vec<Rect> = axes.hit_tiles().collect();
                 assert_eq!(tiles.len(), count);
                 assert!(tiles.iter().all(|tile| tile.size == Size::from(20.0)));

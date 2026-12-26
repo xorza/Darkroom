@@ -5,7 +5,7 @@ use std::ops::Range;
 use common::USize2;
 
 use crate::registration::warp_transform::WarpTransform;
-use crate::registration::warp_transform::footprint::Footprint;
+use crate::registration::warp_transform::warp_footprint::WarpFootprint;
 
 /// The sizes of the frame a warp reads and of the one it makes.
 #[derive(Debug, Clone, Copy)]
@@ -21,7 +21,7 @@ pub(crate) struct WarpSizes {
 #[derive(Debug, Clone)]
 pub(crate) struct WarpExtent {
     pub(super) sizes: WarpSizes,
-    pub(super) columns: Range<usize>,
+    pub(super) cols: Range<usize>,
     pub(super) rows: Range<usize>,
 }
 
@@ -30,7 +30,7 @@ impl WarpExtent {
     pub(crate) const fn whole(sizes: WarpSizes) -> Self {
         Self {
             sizes,
-            columns: 0..sizes.output.width,
+            cols: 0..sizes.output.width,
             rows: 0..sizes.output.height,
         }
     }
@@ -40,7 +40,7 @@ impl WarpExtent {
         if warp.sip().is_none() {
             return whole;
         }
-        let Some([low, high]) = Footprint::of(warp, sizes.source).bounds() else {
+        let Some([low, high]) = WarpFootprint::of(warp, sizes.source).bounds() else {
             return whole;
         };
         // A pixel beyond the box, for what an edge bends between two points of the footprint.
@@ -54,7 +54,7 @@ impl WarpExtent {
             first..((high.floor() + 2.0).clamp(0.0, end) as usize).max(first)
         };
         Self {
-            columns: span(low.x, high.x, sizes.output.width),
+            cols: span(low.x, high.x, sizes.output.width),
             rows: span(low.y, high.y, sizes.output.height),
             sizes,
         }

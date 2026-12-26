@@ -155,7 +155,7 @@ impl From<StretchKnobs> for Stretch {
     }
 }
 
-/// The knobs behind [`StretchMethod::Ghs`], named by what each does. Shadows and highlights are kept
+/// The knobs behind [`StretchMethod::Ghs`]. Shadows and highlights are kept
 /// apart by the symmetry point: lumos refuses a shadow protection above it and a highlight
 /// protection below it, and a black point at white.
 #[derive(Debug, Clone, Introspect)]
@@ -165,7 +165,7 @@ impl From<StretchKnobs> for Stretch {
 )]
 pub(crate) struct HyperbolicStretchKnobs {
     #[config(
-        help = "How strong the stretch is: 0 leaves the image as it is.",
+        help = "How strong the stretch is: 0 leaves the image as it is. On the logarithmic scale of GHS tools and Siril.",
         min = 0.0,
         max = 10.0
     )]
@@ -226,11 +226,11 @@ impl From<&HyperbolicStretchKnobs> for Stretch {
         Self {
             method: StretchMethod::Ghs {
                 black_point: knobs.black_point,
-                d: knobs.strength,
-                b: knobs.local_intensity,
-                sp: knobs.symmetry_point,
-                lp: knobs.shadow_protection,
-                hp: knobs.highlight_protection,
+                strength: knobs.strength,
+                local_intensity: knobs.local_intensity,
+                symmetry_point: knobs.symmetry_point,
+                shadow_protection: knobs.shadow_protection,
+                highlight_protection: knobs.highlight_protection,
             },
             color: knobs.color,
         }
@@ -330,11 +330,11 @@ mod tests {
             stretch.method,
             StretchMethod::Ghs {
                 black_point: 0.0625,
-                d: 3.0,
-                b: -1.5,
-                sp: 0.25,
-                lp: 0.125,
-                hp: 0.75,
+                strength: 3.0,
+                local_intensity: -1.5,
+                symmetry_point: 0.25,
+                shadow_protection: 0.125,
+                highlight_protection: 0.75,
             }
         );
         assert_eq!(stretch.color, ColorMode::PerChannel);

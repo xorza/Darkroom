@@ -17,6 +17,7 @@ use crate::backend::portable::u8x32::PortableU8;
 use crate::backend::portable::u16x16::PortableU16;
 use crate::f32x8::F32_LANES;
 use crate::f64x4::F64_LANES;
+use crate::full_scale::FullScale;
 use crate::halves::Halves;
 use crate::i32x8::I32_LANES;
 use crate::isa::Isa;
@@ -80,20 +81,12 @@ impl Isa for Portable {
     #[inline(always)]
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "each lane is clamped to [0, high], which i32 holds"
+        reason = "each lane is clamped to the full scale, which i32 holds"
     )]
-    fn round_clamped_f32_to_i32(self, values: PortableF32, high: PortableF32) -> PortableI32 {
-        debug_assert!(
-            high.0
-                .iter()
-                .all(|&high| is_bound(high.into(), f64::from(1 << 24))),
-            "a high of {:?} past integers of at most 2^24",
-            high.0
-        );
-        PortableI32(array::from_fn(|i| {
-            let value = values.0[i];
+    fn round_clamped_f32_to_i32(self, values: PortableF32, scale: FullScale) -> PortableI32 {
+        PortableI32(values.0.map(|value| {
             let clamped = if value > 0.0 {
-                value.min(high.0[i])
+                value.min(scale.divisor())
             } else {
                 0.0
             };
@@ -119,20 +112,24 @@ impl Isa for Portable {
     #[inline(always)]
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "each lane is clamped to [0, high], which i32 holds"
+        clippy::cast_sign_loss,
+        reason = "each lane is clamped to [0, 65535]"
     )]
-    fn round_clamped_f64_to_i32(self, f64s: Halves<PortableF64>, high: PortableF64) -> PortableI32 {
-        debug_assert!(
-            high.0.iter().all(|&high| is_bound(high, i32::MAX.into())),
-            "a high of {:?} past integers of at most i32::MAX",
-            high.0
-        );
-        let halves = [f64s.low.0, f64s.high.0];
-        PortableI32(array::from_fn(|i| {
-            let value = halves[i / 4][i % 4];
-            let high = high.0[i % 4];
-            let clamped = if value > 0.0 { value.min(high) } else { 0.0 };
-            clamped.round_ties_even() as i32
+    fn round_clamped_f64_to_u16(self, f64s: [Halves<PortableF64>; 2]) -> PortableU16 {
+        PortableU16(array::from_fn(|i| {
+            round_clamped_f64(f64s[i / 8], i % 8, FullScale::U16) as u16
+        }))
+    }
+
+    #[inline(always)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "each lane is clamped to [0, 255]"
+    )]
+    fn round_clamped_f64_to_u8(self, f64s: [Halves<PortableF64>; 4]) -> PortableU8 {
+        PortableU8(array::from_fn(|i| {
+            round_clamped_f64(f64s[i / 8], i % 8, FullScale::U8) as u8
         }))
     }
 
@@ -153,19 +150,14 @@ impl Isa for Portable {
     }
 }
 
-/// Whether `high` is an integer in `[0, max]`, as a clamped round's bound.
-fn is_bound(high: f64, max: f64) -> bool {
-    high.fract() == 0.0 && (0.0..=max).contains(&high)
-}
-
-/// [`F32x8::max`](crate::F32x8::max) on one lane.
+/// Lane `lane` of `f64s`, clamped to `[0, scale]` and rounded, a NaN to 0.
 #[inline(always)]
-pub(super) const fn compare_swap_max(a: f32, b: f32) -> f32 {
-    if a > b { a } else { b }
-}
-
-/// [`F32x8::min`](crate::F32x8::min) on one lane.
-#[inline(always)]
-pub(super) const fn compare_swap_min(a: f32, b: f32) -> f32 {
-    if a > b { b } else { a }
+fn round_clamped_f64(f64s: Halves<PortableF64>, lane: usize, scale: FullScale) -> f64 {
+    let value = [f64s.low.0, f64s.high.0][lane / F64_LANES][lane % F64_LANES];
+    let clamped = if value > 0.0 {
+        value.min(scale.divisor().into())
+    } else {
+        0.0
+    };
+    clamped.round_ties_even()
 }

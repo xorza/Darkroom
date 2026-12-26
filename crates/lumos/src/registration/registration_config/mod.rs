@@ -13,7 +13,7 @@ use crate::registration::triangle::triangle_config::TriangleConfig;
 pub const MAX_STARS: usize = 2000;
 
 /// Configuration for the star-matching stage.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RegistrationMatchingConfig {
     /// Maximum stars to use for matching (brightest N), at most [`MAX_STARS`]. Default: 200.
     pub max_stars: usize,
@@ -87,7 +87,7 @@ impl RegistrationMatchingConfig {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RegistrationConfig {
     /// Which model to fit, with or without a SIP distortion correction, or `Auto` to fit every
     /// model and take the one of lowest GRIC. Default: `Auto`, with a SIP correction of
@@ -160,30 +160,6 @@ impl RegistrationConfig {
                 ..Default::default()
             },
             ..Self::default()
-        }
-    }
-
-    /// Precise wide-field configuration: high accuracy with a strong lens's distortion.
-    ///
-    /// Builds on [`Self::wide_field`] and takes its iteration budget and RMS gate from
-    /// [`Self::precise`], with extra stars, more pairs asked and stricter confidence of its own.
-    /// Both bases are read, not copied, so the preset cannot drift from them.
-    pub fn precise_wide_field() -> Self {
-        let precise = Self::precise();
-        Self {
-            ransac: RansacConfig {
-                confidence: 0.9999,
-                max_rotation_rad: None,
-                scale_range: None,
-                ..precise.ransac
-            },
-            max_rms_error_px: precise.max_rms_error_px,
-            matching: RegistrationMatchingConfig {
-                max_stars: 500,
-                min_matches: 20,
-                triangle: TriangleConfig::default(),
-            },
-            ..Self::wide_field()
         }
     }
 

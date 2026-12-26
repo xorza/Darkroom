@@ -29,6 +29,6 @@ mcp = "build -p darkroom-app --profile mcp"
 # `--bench *`, not `--benches`, which also selects each library and binary.
 bench-all = "bench --workspace --bench * --features internals,common/introspect-derive,common/json-schema-derive,imaginarium/wgpu"
 bench-once = "test --workspace --bench * --features internals,common/introspect-derive,common/json-schema-derive,imaginarium/wgpu"
-# `simd` alone: `libraw-sys` builds LibRaw's C++ for the target.
+# `simd` alone: `libraw` builds LibRaw's C++ for the target.
 lint-x86 = "clippy -p simd --all-targets --all-features --target x86_64-unknown-linux-gnu --config build.warnings=\"deny\" -- -D warnings"
 lint-aarch64 = "clippy -p simd --all-targets --all-features --target aarch64-unknown-linux-gnu --config build.warnings=\"deny\" -- -D warnings"

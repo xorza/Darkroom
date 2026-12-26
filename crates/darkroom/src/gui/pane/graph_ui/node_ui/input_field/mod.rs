@@ -14,7 +14,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, Field};
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +62,7 @@ pub(crate) fn record(
     out: &mut Requests,
     input: InputCtx<'_>,
     value: Option<&ConstValue>,
-    field: Field<'_>,
+    field: ConstField<'_>,
 ) {
     let Some(value) = value else {
         field.empty(ui);

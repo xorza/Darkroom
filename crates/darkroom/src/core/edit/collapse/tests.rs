@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
+use std::iter;
 
 use glam::Vec2;
 use scenarium::{
-    Binding, Compiler, Compound, CompoundId, ConstValue, DataType, EventDecl, EventPort,
-    EventPorts, FloatSpan, FuncId, GhostBinding, GhostSubscription, GraphId, InputDecl, InputPort,
-    InputState, Interface, Library, Node, NodeId, Numbered, OutputDecl, OutputPort, PortId, Ports,
-    Subscription, SubscriptionState, TriggerPort, ValueVariant, internals,
+    Binding, Compiler, Compound, CompoundId, ConstValue, CustomType, CustomTypeId, DataType,
+    EventDecl, EventPort, EventPorts, FloatSpan, FuncId, GhostBinding, GhostSubscription, GraphId,
+    InputDecl, InputPort, InputState, Interface, Library, Node, NodeId, Numbered, OutputDecl,
+    OutputPort, PortId, Ports, Subscription, SubscriptionState, TriggerPort, internals,
 };
 
 use crate::core::document::Document;
@@ -211,39 +212,50 @@ fn expanded(fixture: DocumentFixture, instance: NodeId) -> (Document, Vec<NodeId
 }
 
 /// What feeds an instance passes through a wire from `Inputs` straight to `Outputs`, a wire or a
-/// constant, with another node inside or none; and nothing feeding it leaves the consumer unbound.
+/// constant, as a constant on `Outputs` does, with another node inside or none; nothing feeding it
+/// leaves the consumer unbound, and so does a disabled instance, whatever feeds it.
 #[test]
 fn an_expand_joins_a_wire_that_passes_through() {
-    for other_inside in [false, true] {
-        for feed in ["wire", "constant", "nothing"] {
+    let five = || Some(Binding::Const(ConstValue::Int(5)));
+    for (other_inside, disabled) in [(false, false), (true, false), (false, true), (true, true)] {
+        for feed in ["wire", "constant", "nothing", "constant inside"] {
             let mut fixture = DocumentFixture::default();
             let mut compound = Compound::new("inner", through(DataType::Int));
             if other_inside {
                 compound.graph.add(fixture.plain_node());
             }
-            compound.graph.set_input_binding(
-                InputPort::new(compound.graph.outputs_node(), FIRST),
-                Binding::wire(compound.graph.inputs_node(), FIRST),
-            );
+            let passed = match feed {
+                "constant inside" => five(),
+                _ => Some(Binding::wire(compound.graph.inputs_node(), FIRST)),
+            };
+            compound
+                .graph
+                .set_input_binding(InputPort::new(compound.graph.outputs_node(), FIRST), passed);
             insert_compound(&mut fixture.document, INNER, compound);
             let instance = fixture.add_instance(INNER);
             let [src, dst] = [0.0, 500.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
-            let binding = match feed {
+            let fed = match feed {
                 "wire" => Some(Binding::wire(src, FIRST)),
-                "constant" => Some(Binding::Const(ConstValue::Int(5))),
+                "constant" => five(),
                 _ => None,
             };
             let main = fixture.document.graphs.main_mut();
-            main.set_input_binding(InputPort::new(instance, FIRST), binding.clone());
+            main.find_mut(instance).unwrap().disabled = disabled;
+            main.set_input_binding(InputPort::new(instance, FIRST), fed.clone());
             main.set_input_binding(InputPort::new(dst, FIRST), Binding::wire(instance, FIRST));
             let (document, placed) = expanded(fixture, instance);
+            let expected = match feed {
+                _ if disabled => None,
+                "constant inside" => five(),
+                _ => fed,
+            };
             assert_eq!(
                 document
                     .graphs
                     .main()
                     .input_state(InputPort::new(dst, FIRST)),
-                InputState::from(binding),
-                "{feed}, another inside: {other_inside}"
+                InputState::from(expected),
+                "{feed}, another inside: {other_inside}, disabled: {disabled}"
             );
             assert_eq!(placed.len(), usize::from(other_inside));
         }
@@ -252,10 +264,13 @@ fn an_expand_joins_a_wire_that_passes_through() {
 
 /// A subscription through the boundary joins its legs: a node outside to the node inside its
 /// trigger reaches, a node inside to the one outside an interface event reaches, and one straight
-/// through; with a ghost for a leg the join is a ghost.
+/// through; with a ghost for a leg the join is a ghost, and a disabled instance passes none
+/// straight through.
 #[test]
 fn an_expand_joins_the_subscriptions_that_cross_it() {
-    for outer_leg_is_ghost in [false, true] {
+    for (outer_leg_is_ghost, disabled) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         let mut fixture = DocumentFixture::default();
         let mut compound = Compound::new("inner", through(DataType::Int));
         let worker = compound.graph.add(fixture.plain_node());
@@ -269,6 +284,8 @@ fn an_expand_joins_the_subscriptions_that_cross_it() {
         compound.graph.subscribe(go, done);
         insert_compound(&mut fixture.document, INNER, compound);
         let instance = fixture.add_instance(INNER);
+        let main = fixture.document.graphs.main_mut();
+        main.find_mut(instance).unwrap().disabled = disabled;
         let [timer, sink] = [0.0, 500.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
         let tick = EventPort::new(timer, FIRST);
         let outer = Subscription::new(tick, instance);
@@ -292,22 +309,19 @@ fn an_expand_joins_the_subscriptions_that_cross_it() {
             .subscriptions()
             .map(|(subscription, _)| subscription)
             .collect();
-        let from_timer = [
-            Subscription::new(tick, worker),
-            Subscription::new(tick, sink),
-        ];
+        let heard = Subscription::new(tick, worker);
+        let passed = (!disabled).then_some(Subscription::new(tick, sink));
+        let from_timer: BTreeSet<Subscription> = iter::once(heard).chain(passed).collect();
         let from_worker = Subscription::new(EventPort::new(worker, FIRST), sink);
         let (expected_live, expected_ghosts) = if outer_leg_is_ghost {
-            (BTreeSet::from([from_worker]), BTreeSet::from(from_timer))
+            (BTreeSet::from([from_worker]), from_timer)
         } else {
-            let [heard, passed] = from_timer;
-            (
-                BTreeSet::from([heard, passed, from_worker]),
-                BTreeSet::new(),
-            )
+            let live = from_timer.into_iter().chain([from_worker]);
+            (live.collect(), BTreeSet::new())
         };
-        assert_eq!(live, expected_live, "a ghost leg: {outer_leg_is_ghost}");
-        assert_eq!(ghosts, expected_ghosts, "a ghost leg: {outer_leg_is_ghost}");
+        let case = format!("a ghost leg: {outer_leg_is_ghost}, disabled: {disabled}");
+        assert_eq!(live, expected_live, "{case}");
+        assert_eq!(ghosts, expected_ghosts, "{case}");
     }
 }
 
@@ -421,24 +435,39 @@ fn a_collapse_takes_the_ghosts_of_its_nodes_inside() {
     assert!(document.main_view.ties.is_empty());
 }
 
-/// A ghost wire or subscription with one end in the selection refuses the collapse, naming the
-/// node outside, whichever end that is; an edge between two other nodes does not.
+/// A subscription or a ghost with one end in the selection refuses the collapse, naming the node
+/// outside, whichever end that is; an edge between two other nodes does not. A subscription is
+/// named before a ghost that crosses beside it.
 #[test]
-fn a_ghost_that_crosses_the_selection_refuses_the_collapse() {
-    for by_wire in [true, false] {
+fn a_subscription_or_a_ghost_that_crosses_the_selection_refuses_the_collapse() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Crossing {
+        GhostWire,
+        GhostSubscription,
+        SubscriptionBesideAGhost,
+    }
+    for crossing in [
+        Crossing::GhostWire,
+        Crossing::GhostSubscription,
+        Crossing::SubscriptionBesideAGhost,
+    ] {
         let mut fixture = chain();
         let [a, b, c] = [0, 1, 2].map(|i| fixture.node(i));
         let d = fixture.node_at(Vec2::new(900.0, 0.0));
         let e = fixture.node_at(Vec2::new(990.0, 0.0));
         let main = fixture.document.graphs.main_mut();
-        if by_wire {
-            let ghost = GhostBinding::from(Binding::wire(d, FIRST));
-            main.set_input_state(InputPort::new(e, FIRST), InputState::Ghost(ghost));
-        } else {
+        let event = EventPort::new(d, FIRST);
+        if crossing == Crossing::GhostSubscription {
             main.set_subscription_state(
-                Subscription::new(EventPort::new(d, FIRST), e),
+                Subscription::new(event, e),
                 SubscriptionState::Ghost(GhostSubscription::default()),
             );
+        } else {
+            let ghost = GhostBinding::from(Binding::wire(d, FIRST));
+            main.set_input_state(InputPort::new(e, FIRST), InputState::Ghost(ghost));
+        }
+        if crossing == Crossing::SubscriptionBesideAGhost {
+            main.subscribe(event, e);
         }
         let DocumentFixture { document, library } = fixture;
         let collapsed = |inside: &[NodeId]| {
@@ -448,32 +477,52 @@ fn a_ghost_that_crosses_the_selection_refuses_the_collapse() {
                 .map(|_| ())
         };
         for (inside, outside) in [(d, e), (e, d)] {
-            assert_eq!(
-                collapsed(&[inside]),
-                Err(CollapseRefusal::GhostCrosses {
-                    node: outside,
-                    name: "plain".to_owned()
-                }),
-                "by wire: {by_wire}"
-            );
+            let (node, name) = (outside, "plain".to_owned());
+            let refusal = if crossing == Crossing::SubscriptionBesideAGhost {
+                CollapseRefusal::SubscriptionCrosses { node, name }
+            } else {
+                CollapseRefusal::GhostCrosses { node, name }
+            };
+            assert_eq!(collapsed(&[inside]), Err(refusal), "{crossing:?}");
         }
         assert_eq!(collapsed(&[a, b, c]), Ok(()));
         assert_eq!(collapsed(&[d, e]), Ok(()));
     }
 }
 
+/// A ghost node nothing saved a name for is named "Unnamed" in a refusal, as everywhere.
+#[test]
+fn a_refusal_names_a_nameless_ghost_node() {
+    let mut fixture = DocumentFixture::default();
+    let ghost = fixture.add_ghost_node(DocumentFixture::missing_node());
+    let inside = fixture.node_at(Vec2::new(500.0, 0.0));
+    fixture.document.graphs.main_mut().set_input_state(
+        InputPort::new(inside, FIRST),
+        InputState::Ghost(GhostBinding::from(Binding::wire(ghost, FIRST))),
+    );
+    let refused = collapse(
+        &fixture.document,
+        GraphId::Main,
+        &fixture.library,
+        &BTreeSet::from([ItemId::Node(inside)]),
+    );
+    assert_eq!(
+        refused.unwrap().map(|_| ()),
+        Err(CollapseRefusal::GhostCrosses {
+            node: ghost,
+            name: "Unnamed".to_owned()
+        })
+    );
+}
+
 /// A picker that takes only a constant, fed by its compound's own port, collapses to a port that is
 /// the same picker, so the wire into it holds and the instance's value can be set.
 #[test]
 fn a_collapse_keeps_what_the_inputs_it_feeds_declare() {
-    let preset = InputDecl::required("preset", DataType::String)
+    let config = CustomTypeId::from_u128(1);
+    let preset = InputDecl::required("preset", DataType::Custom(config))
         .const_only()
-        .variants(
-            ["fast", "good"]
-                .map(|name| ValueVariant::new(name, ConstValue::from(name)))
-                .into(),
-        )
-        .default("good");
+        .default(ConstValue::Enum("good".to_owned()));
     let func = internals::stub_func(FuncId::unique(), "detect")
         .input(1, preset.clone())
         .output(
@@ -482,6 +531,7 @@ fn a_collapse_keeps_what_the_inputs_it_feeds_declare() {
         )
         .build();
     let mut library = Library::default();
+    library.add_custom_type(config, CustomType::new("Config").picks(["fast", "good"]));
     library.add(func.clone());
     let interface = Interface::new(Ports {
         inputs: vec![Numbered::new(FIRST, preset.clone())],

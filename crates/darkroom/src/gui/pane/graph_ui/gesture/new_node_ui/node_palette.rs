@@ -15,8 +15,7 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::edit::bring_in::Entered;
-use crate::core::edit::compound_intent::NewCompound;
+use crate::core::edit::bring_in::{BroughtIn, CarriedFrom, Entered};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
 use crate::gui::graph_ctx::GraphCtx;
@@ -116,7 +115,7 @@ impl<'a> PaletteEntry<'a> {
     /// library-registered, so its node comes from the [`SpecialNode`].
     fn placed(self, document: &Document, library: &Library) -> Placed {
         let alone = |node| Placed {
-            compounds: Vec::new(),
+            brought: BroughtIn::default(),
             node,
         };
         match self {
@@ -125,14 +124,15 @@ impl<'a> PaletteEntry<'a> {
             PaletteEntry::Compound { id, .. } => alone(Node::instance(id)),
             PaletteEntry::Inputs => alone(Node::from(Boundary::Inputs)),
             PaletteEntry::Library { entry, shared } => {
-                let entered =
-                    Entered::parse(shared.carried(entry), library, shared.manifest(entry));
+                let entered = Entered::parse(
+                    shared.carried(entry),
+                    CarriedFrom::Library,
+                    library,
+                    shared.manifest(entry),
+                );
                 let brought = entered.bring_into(document, [entry.id]);
                 let node = Node::instance(brought.id(entry.id));
-                Placed {
-                    compounds: brought.compounds,
-                    node,
-                }
+                Placed { brought, node }
             }
         }
     }
@@ -153,7 +153,7 @@ impl<'a> PaletteEntry<'a> {
 
 #[derive(Debug)]
 struct Placed {
-    compounds: Vec<NewCompound>,
+    brought: BroughtIn,
     node: Node,
 }
 
@@ -161,7 +161,7 @@ struct Placed {
 /// dropped wire laid onto the port its row names.
 #[derive(Debug)]
 pub(super) struct PalettePick {
-    pub(super) compounds: Vec<NewCompound>,
+    pub(super) brought: BroughtIn,
     pub(super) add: GraphIntent,
     pub(super) wire: Option<GraphIntent>,
 }
@@ -241,7 +241,7 @@ impl NodePalette<'_> {
     pub(super) fn body(&self, ui: &mut Ui, search: &mut Search) -> Option<PalettePick> {
         let opened = self.opening == Opening::Fresh;
         let theme = self.graph_ctx.theme();
-        let search_id = new_node_ui::search_field_wid();
+        let search_wid = new_node_ui::search_field_wid();
         let sources = self.sources();
         // The search row: the field on the rows' left edge, and what the keys do at the right.
         let mut submitted = false;
@@ -255,7 +255,7 @@ impl NodePalette<'_> {
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 let field = TextEdit::new(&mut search.text)
-                    .id(search_id)
+                    .id(search_wid)
                     // The field filters the palette rather than editing a value, so Esc closes
                     // the whole popup instead of blurring it.
                     .escape_falls_through(true)
@@ -265,7 +265,7 @@ impl NodePalette<'_> {
                     .show(ui);
                 submitted = field.ended == Some(EditEnd::Submitted);
                 if opened {
-                    ui.set_focus(search_id);
+                    ui.set_focus(search_wid);
                 }
                 let asked = search.fold() || opened;
                 let at = self.graph_ctx.read_at();
@@ -278,7 +278,7 @@ impl NodePalette<'_> {
                     // What moved the rows under a standing query leaves the focus on its row, or
                     // on the first where that row went.
                     search.focused = focused
-                        .and_then(|listed| search.rows.position(listed))
+                        .and_then(|listed| search.rows.pos(listed))
                         .unwrap_or(0);
                     reveal |= asked;
                 }
@@ -367,10 +367,10 @@ impl NodePalette<'_> {
     /// whose source an undo took since the drop is laid nowhere.
     pub(super) fn add(&self, entry: PaletteEntry<'_>, landing: Option<Landing>) -> PalettePick {
         let node_id = NodeId::unique();
-        let Placed { compounds, node } =
+        let Placed { brought, node } =
             entry.placed(self.graph_ctx.document(), self.graph_ctx.library());
         PalettePick {
-            compounds,
+            brought,
             add: GraphIntent::AddNode {
                 pos: self.pos,
                 node_id,

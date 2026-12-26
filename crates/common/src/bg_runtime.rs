@@ -1,5 +1,10 @@
-//! The workspace builds background Tokio runtimes here. The runtime must outlive the value
-//! constructed inside it, since dropping it stops that value's tasks. Field order enforces this.
+//! The workspace builds background Tokio runtimes here. Dropping a runtime stops the tasks on it,
+//! so its owner ends them first.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one route to building a runtime"
+)]
 
 use tokio::runtime::{Builder, Runtime};
 

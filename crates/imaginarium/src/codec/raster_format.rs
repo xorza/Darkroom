@@ -7,8 +7,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::codec;
+use crate::codec::error::CodecError;
 use crate::codec::jpeg_quality::JpegQuality;
-use crate::error::CodecError;
 use crate::interleaved::interleaved_image::InterleavedImage;
 
 /// An image file format imaginarium reads and writes, named by the file's extension.
@@ -41,8 +41,8 @@ impl RasterFormat {
     }
 
     /// Decodes from a reader into the image as it is seen: turned as its orientation tag says, its
-    /// alpha straight. Rejects headers that claim more than `max_bytes` of samples
-    /// before allocating, like the image crate's `Limits::max_alloc`.
+    /// alpha straight. Refuses, before allocating, a header that states more than `max_bytes` of
+    /// samples, like the image crate's `Limits::max_alloc`, or more than the system gives.
     pub fn decode(
         self,
         mut input: impl BufRead + Seek,
@@ -88,11 +88,11 @@ pub const SUPPORTED_EXTENSIONS: [&str; extension_count()] = {
     let mut format = 0;
     while format < RasterFormat::ALL.len() {
         let own = RasterFormat::ALL[format].extensions();
-        let mut index = 0;
-        while index < own.len() {
-            extensions[next] = own[index];
+        let mut idx = 0;
+        while idx < own.len() {
+            extensions[next] = own[idx];
             next += 1;
-            index += 1;
+            idx += 1;
         }
         format += 1;
     }

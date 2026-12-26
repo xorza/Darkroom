@@ -1,7 +1,8 @@
 //! Connected component labeling using union-find.
 //!
-//! Built for sparse masks: run-length labeling over word-level bit scanning, bands labeled in
-//! parallel and stitched at their boundaries, an atomic union-find, buffers reused.
+//! Built for sparse masks: run-length labeling over word-level bit scanning, strips labeled in
+//! parallel, each with a union-find of its own, then stitched at their boundaries in order, buffers
+//! reused.
 //!
 //! The result is each component's runs, not a plane of labels: every reader walks a component's
 //! own pixels, so nothing pays for the frame's area.

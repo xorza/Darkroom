@@ -6,7 +6,7 @@ use glam::DVec2;
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::metrics;
 use crate::internals::synthetic::observe::{Observation, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::registration::registrar::Registrar;
 use crate::registration::registration_config::RegistrationConfig;
 use crate::registration::tests::helpers::{self, max_deviation};
@@ -55,7 +55,7 @@ impl Rendered {
             Scatter {
                 count: self.stars,
                 flux: (6.0, 16.0),
-                placement: Placement::Uniform { margin: 16.0 },
+                placement: StarPlacement::Uniform { margin: 16.0 },
                 seed: self.seed,
             },
             BgField::Uniform { level: 0.1 },

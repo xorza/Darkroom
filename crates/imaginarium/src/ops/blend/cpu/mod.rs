@@ -7,34 +7,38 @@ use simd::IsaTier;
 use crate::color::color_format::{ColorFormat, SampleType};
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::blend::Blend;
-use crate::ops::blend::cpu::blend_row::{Alpha, BlendRow};
+use crate::ops::blend::cpu::blend_row::BlendRow;
 
-/// The vector kernel of a format, picked once per image: every format has one, by sample type,
-/// and an RGBA one mixes its alpha alone.
+/// The vector kernel of a format, picked once per image: every format has one, by sample type
+/// and whether its pixels have an alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BlendKernel {
     sample_type: SampleType,
-    alpha: Alpha,
+    has_alpha: bool,
 }
 
 impl BlendKernel {
     pub(super) const fn of(format: ColorFormat) -> Self {
         Self {
             sample_type: format.sample_type,
-            alpha: if format.has_alpha() {
-                Alpha::Mixed
-            } else {
-                Alpha::Absent
-            },
+            has_alpha: format.has_alpha(),
         }
     }
 
     #[inline]
     pub(super) fn blend_row(self, tier: IsaTier, params: Blend, src: &[u8], dst: &mut [u8]) {
-        match self.sample_type {
-            SampleType::U8 => tier.run(BlendRow::<u8>::new(params, self.alpha, src, dst)),
-            SampleType::U16 => tier.run(BlendRow::<u16>::new(params, self.alpha, src, dst)),
-            SampleType::F32 => tier.run(BlendRow::<f32>::new(params, self.alpha, src, dst)),
+        macro_rules! blend {
+            ($sample:ty, $has_alpha:literal) => {
+                tier.run(BlendRow::<$sample, $has_alpha>::new(params, src, dst))
+            };
+        }
+        match (self.sample_type, self.has_alpha) {
+            (SampleType::U8, false) => blend!(u8, false),
+            (SampleType::U8, true) => blend!(u8, true),
+            (SampleType::U16, false) => blend!(u16, false),
+            (SampleType::U16, true) => blend!(u16, true),
+            (SampleType::F32, false) => blend!(f32, false),
+            (SampleType::F32, true) => blend!(f32, true),
         }
     }
 }
@@ -62,33 +66,7 @@ fn apply_on(tier: IsaTier, params: Blend, src: &InterleavedImage, dst: &mut Inte
 pub(crate) mod internals {
     use crate::color::color_format::{ColorFormat, SampleType};
     use crate::color::sample::Sample;
-    use crate::ops::blend::{Blend, BlendMode};
-    use crate::ops::clamp::Clamp;
-    use crate::ops::clamp::internals::hold;
-
-    /// One channel value blended against its destination: both normalized, blended, [`hold`] to
-    /// `clamp`'s ends of `[0, 1]`, scaled back and narrowed by the crate's rounding rule, which
-    /// saturates an integer to its full scale and keeps an `f32`, a NaN included.
-    #[inline]
-    fn blend_value<T: Sample>(src: T, dst: T, mode: BlendMode, alpha: f32, clamp: Clamp) -> T {
-        let blended = mode.blend(src.to_unit(), dst.to_unit(), alpha);
-        let held = hold(blended, clamp.low(), clamp.high(1.0));
-        T::from_f32(held * T::FULL_SCALE_F32)
-    }
-
-    /// Blends one pixel in place: `params.mode` over the leading `color_count` channels, and a
-    /// plain alpha mix over the last where the format carries alpha.
-    #[inline]
-    fn blend_pixel<T: Sample>(params: Blend, src: &[T], dst: &mut [T], color_count: usize) {
-        let Blend { mode, alpha, clamp } = params;
-        let (color, rest) = dst.split_at_mut(color_count);
-        for (&s, d) in src[..color_count].iter().zip(color) {
-            *d = blend_value(s, *d, mode, alpha, clamp);
-        }
-        for (&s, d) in src[color_count..].iter().zip(rest) {
-            *d = blend_value(s, *d, BlendMode::Normal, alpha, Clamp::None);
-        }
-    }
+    use crate::ops::blend::Blend;
 
     /// The scalar reference over one packed row pair of `format`, which the tests hold every
     /// kernel to.
@@ -100,17 +78,24 @@ pub(crate) mod internals {
         }
     }
 
+    /// Each value normalized, blended, scaled back and narrowed by the crate's rounding rule, which
+    /// saturates an integer to its full scale and keeps an `f32`, a NaN included.
     fn typed_row<T: Sample>(params: Blend, format: ColorFormat, src: &[u8], dst: &mut [u8]) {
-        let channel_count = format.channel_count.count();
-        let color_count = channel_count - usize::from(format.has_alpha());
         let src: &[T] = bytemuck::cast_slice(src);
         let dst: &mut [T] = bytemuck::cast_slice_mut(dst);
-
-        for (src_px, dst_px) in src
-            .chunks_exact(channel_count)
-            .zip(dst.chunks_exact_mut(channel_count))
-        {
-            blend_pixel(params, src_px, dst_px, color_count);
+        let narrowed = |value: f32| T::from_f32(value * T::FULL_SCALE_F32);
+        if format.has_alpha() {
+            let (src, _) = src.as_chunks::<4>();
+            let (dst, _) = dst.as_chunks_mut::<4>();
+            for (src, dst) in src.iter().zip(dst) {
+                *dst = params
+                    .over(src.map(T::to_unit), dst.map(T::to_unit))
+                    .map(narrowed);
+            }
+        } else {
+            for (src, dst) in src.iter().zip(dst) {
+                *dst = narrowed(params.color(src.to_unit(), dst.to_unit()));
+            }
         }
     }
 }

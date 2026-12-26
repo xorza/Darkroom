@@ -14,7 +14,7 @@ pub struct DrizzleFrame<T> {
     /// [`RegistrationResult::warp`](crate::RegistrationResult::warp) returns. Drizzle maps input
     /// pixels through its inverse, SIP included.
     pub warp: WarpTransform,
-    /// Optional non-negative per-pixel quality weights with the image's dimensions.
+    /// Optional non-negative per-pixel quality weights with the image's size.
     pub pixel_weight_map: Option<Buffer2<f32>>,
 }
 

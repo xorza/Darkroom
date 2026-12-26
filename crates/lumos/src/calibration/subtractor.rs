@@ -3,6 +3,7 @@
 use crate::calibration::dark_match::DarkMatch;
 use crate::calibration::error::CalibrationError;
 use crate::calibration::master_role::MasterRole;
+use crate::calibration::subtraction::SubtractionTarget;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::sample_domain::{DomainMap, SampleDomain};
@@ -23,7 +24,7 @@ impl Subtractor<'_> {
             .without(self.master.metadata.derived.calibration())
     }
 
-    /// The map that expresses the master's samples in `frame`'s domain.
+    /// The map that expresses the master's samples in `frame`, the domain of `target`.
     ///
     /// The identity when either declares no domain (a synthesized frame has none). Refused when the
     /// two cannot be related exactly (a different stated unit, a span the decoder had to assume, or
@@ -31,6 +32,7 @@ impl Subtractor<'_> {
     /// wrong.
     pub(super) fn map_into(
         self,
+        target: SubtractionTarget,
         frame: Option<&SampleDomain>,
     ) -> Result<DomainMap, CalibrationError> {
         let (Some(frame), Some(master)) = (frame, self.master.metadata.derived.domain()) else {
@@ -40,6 +42,7 @@ impl Subtractor<'_> {
             .conversion_to(frame)
             .ok_or_else(|| CalibrationError::SampleDomainMismatch {
                 component: self.role,
+                target,
                 frame: frame.clone(),
                 master: master.clone(),
             })

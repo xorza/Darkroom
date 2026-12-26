@@ -17,15 +17,16 @@ use crate::core::document::Document;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::io::document::document_format::DOCUMENT_ENTRY;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
-use crate::core::io::document::file_job::JobProgress;
 use crate::core::io::document::internals::save;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::resource_name::ResourceName;
 use crate::core::io::document::resources::{
     RefusedEntry, folder, needs_unpack, unpack, unpack_within,
 };
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::test_internals::write_unchecked;
-use crate::core::io::document::{self, Replace, SaveReport, decode, load};
+use crate::core::io::document::{self, SaveReport, SaveTarget, decode, load};
+use crate::core::open_document::{OpenDocument, Overwrite};
 
 fn save_bundling(
     document: &Document,
@@ -120,17 +121,27 @@ fn a_bundled_file_travels_in_the_archive_and_unpacks_beside_it() {
 
 /// An archive at `path` holding `entries`, whatever each name says of its bytes.
 fn archive_of_entries(path: &Path, entries: &[(&str, &[u8])]) {
+    archive_with_links(path, entries, &[]);
+}
+
+/// [`archive_of_entries`], and each of `links` as a symbolic link to the target it names.
+fn archive_with_links(path: &Path, entries: &[(&str, &[u8])], links: &[(&str, &str)]) {
     let mut zip = ZipWriter::new(fs::create(path).unwrap());
     for (name, bytes) in entries {
         zip.start_file(*name, SimpleFileOptions::default()).unwrap();
         zip.write_all(bytes).unwrap();
     }
+    for (name, target) in links {
+        zip.add_symlink(*name, *target, SimpleFileOptions::default())
+            .unwrap();
+    }
     zip.finish().unwrap();
 }
 
 /// An entry an archive holds is unpacked only when it is a whole, regular file whose bytes match
-/// the digest its name gives: a mismatch and a missing entry are refused, and their paths name the
-/// place each would unpack to. A path not of the digest form names no entry, so it stays and is
+/// the digest its name gives: a mismatch, a link named by the digest of its target, which is what
+/// its entry holds, and a missing entry are refused, and their paths name the place each would
+/// unpack to. A path not of the digest form names no entry, so it stays and is
 /// no refusal. An open deletes nothing in the folder.
 #[test]
 fn an_entry_that_is_not_what_its_name_says_is_refused() {
@@ -139,7 +150,12 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
     let good = format!("resources/{}/a.fits", digest(b"good"));
     let lying = format!("resources/{}/b.fits", digest(b"other"));
     let missing = format!("resources/{}/c.fits", digest(b"absent"));
-    archive_of_entries(&archive, &[(&good, b"good"), (&lying, b"actual")]);
+    let link = format!("resources/{}/d.fits", digest(b"target"));
+    archive_with_links(
+        &archive,
+        &[(&good, b"good"), (&lying, b"actual")],
+        &[(&link, "target")],
+    );
     let stale = folder(&archive).join(digest(b"stale"));
     fs::create_dir_all(&stale).unwrap();
 
@@ -169,6 +185,13 @@ fn an_entry_that_is_not_what_its_name_says_is_refused() {
         [RefusedEntry::DigestMismatch { name }] if *name == lying
     ));
     assert!(!fs::exists(folder(&archive).join(digest(b"other"))));
+    let (path, refused) = unpacked(&link);
+    assert_eq!(path, place(b"target", "d.fits"));
+    assert!(matches!(
+        refused.as_slice(),
+        [RefusedEntry::NotAFile { name }] if *name == link
+    ));
+    assert!(!fs::exists(folder(&archive).join(digest(b"target"))));
     let (path, refused) = unpacked(&missing);
     assert_eq!(path, place(b"absent", "c.fits"));
     assert!(matches!(
@@ -397,19 +420,45 @@ fn an_entry_is_copied_from_its_archive_and_an_edited_copy_is_not_bundled() {
 
     fs::remove_file(&path).unwrap();
     let other = dir.join("other.darkroomz");
-    let error = document::save(
-        &loaded,
-        &library,
-        &other,
-        SavedPaths::Relative,
-        Replace::Any,
-    )
-    .unwrap_err();
+    let target = SaveTarget::new(&other).unwrap();
+    let error = document::save(&loaded, &library, target).unwrap_err();
     assert!(
         matches!(&error, DocumentSaveError::ResourceChanged { path } if *path == Path::new(&unpacked)),
         "{error:?}"
     );
     assert!(!fs::exists(&other));
+}
+
+/// An archive named as plain text opens as the archive it is, and a save in place keeps it one with
+/// the file it bundles; a save to another plain name is text.
+#[test]
+fn a_misnamed_archive_stays_an_archive() {
+    let dir = TempDir::new("darkroom-resources-misnamed");
+    let source = dir.join("a.fits");
+    fs::write(&source, b"pixels").unwrap();
+    let source = source.to_str().unwrap().to_string();
+    let (DocumentFixture { document, library }, port) = reading(&source);
+    let archive = dir.join("scene.darkroomz");
+    save_bundling(&document, &library, &archive, &BTreeSet::from([source])).unwrap();
+    let misnamed = dir.join("scene.darkroom");
+    fs::rename(&archive, &misnamed).unwrap();
+
+    let mut open = OpenDocument::load(misnamed.clone(), &library).unwrap().open;
+    fs::remove_dir_all(folder(&misnamed)).unwrap();
+    let save = |open: &mut OpenDocument, path: &Path| {
+        open.save_to(&library, path, SavedPaths::Relative, Overwrite::IfUnchanged)
+            .unwrap()
+    };
+    assert!(save(&mut open, &misnamed).missing.is_empty());
+    assert!(fs::read(&misnamed).unwrap().starts_with(b"PK"));
+    let loaded = load(&misnamed).unwrap();
+    assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
+    let unpacked = path_of(&loaded.document.document, port);
+    assert_eq!(fs::read(unpacked).unwrap(), b"pixels");
+
+    let plain = dir.join("other.darkroom");
+    save(&mut open, &plain);
+    assert!(fs::read(&plain).unwrap().starts_with(b"("));
 }
 
 /// A picked file one byte over 4 GiB is refused before it is read, and one that is not there is

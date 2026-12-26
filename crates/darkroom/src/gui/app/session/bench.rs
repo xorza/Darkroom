@@ -29,6 +29,9 @@
 //! `cached` and `pan` run on a second document too, on the CPU: [`Scene::Large`], a graph of 1,000
 //! nodes with 10 of them on screen, which times what a frame pays for the nodes out of view.
 //!
+//! `integration/edit/cpu` times one edit of every node of the large graph, with no frame around it:
+//! the intents a command raises and their commit, or an undo.
+//!
 //! A scenario changes the editor as production does: the camera and the drag are one held
 //! gesture of edit intents through `Session::apply_edit`, whose relayout the frame takes.
 
@@ -38,7 +41,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use criterion::Criterion;
+use criterion::{BatchSize, Criterion};
 use glam::Vec2;
 use palantir::bench::backends::{Backend, Backends};
 use palantir::bench::case_group::CaseGroup;
@@ -60,11 +63,13 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_request::DocumentRequest;
+use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
+use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::io::preferences::Preferences;
-use crate::core::open_document::{Loaded, OpenDocument};
+use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument};
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::wake;
@@ -96,9 +101,11 @@ const BARE_CANVAS: Vec2 = Vec2::new(80.0, 20.0);
 const TEXT_CONST: &str = "frameNo_";
 const SETTLE_FRAMES: u32 = 4;
 /// The large graph's grid and the distance between two of its nodes: past a node's own size, so five columns and two rows of it fill the canvas.
-const LARGE_COLUMNS: usize = 40;
+const LARGE_COLS: usize = 40;
 const LARGE_ROWS: usize = 25;
 const LARGE_PITCH: Vec2 = Vec2::new(300.0, 340.0);
+/// The id the copies of the `duplicate_all` case count from.
+const FIRST_COPY: u128 = 1;
 /// How far inside the canvas's corner the camera puts the middle node.
 const LARGE_MARGIN: f32 = 20.0;
 
@@ -107,7 +114,7 @@ const LARGE_MARGIN: f32 = 20.0;
 enum Scene {
     /// `bench.darkroom`, every node of it near the camera.
     Pipeline,
-    /// [`LARGE_COLUMNS`] by [`LARGE_ROWS`] blends, each of the node before it and the one above it,
+    /// [`LARGE_COLS`] by [`LARGE_ROWS`] blends, each of the node before it and the one above it,
     /// the first row of the first node, with the camera on the middle of the grid.
     Large,
 }
@@ -166,6 +173,64 @@ impl Scenario {
             Self::Click => "click",
             Self::Typing => "typing",
         }
+    }
+}
+
+/// An edit of every node of [`Scene::Large`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WholeEdit {
+    Delete,
+    Duplicate,
+    UndoDelete,
+}
+
+impl WholeEdit {
+    const ALL: [Self; 3] = [Self::Delete, Self::Duplicate, Self::UndoDelete];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Delete => "delete_all",
+            Self::Duplicate => "duplicate_all",
+            Self::UndoDelete => "undo_delete_all",
+        }
+    }
+
+    /// The large graph with every node selected, as the edit finds it.
+    fn before(self, library: &Library) -> OpenDocument {
+        let mut document = large_graph(library);
+        let view = &mut document.main_view;
+        view.selected = view
+            .node_placements
+            .keys()
+            .copied()
+            .map(ItemId::Node)
+            .collect();
+        let mut open = OpenDocument::over(document);
+        if self == Self::UndoDelete {
+            let _ = Self::Delete.apply(&mut open, library);
+        }
+        open
+    }
+
+    fn apply(self, open: &mut OpenDocument, library: &Library) -> EditFacts {
+        let document = open.document();
+        let intents: Vec<GraphIntent> = match self {
+            Self::Delete => GraphIntent::remove(&document.main_view.selected).collect(),
+            Self::Duplicate => {
+                let mut next = FIRST_COPY;
+                let fresh = || {
+                    next += 1;
+                    next
+                };
+                let drop = IncomingWires::Drop;
+                GraphIntent::duplicate(document, GraphId::Main, library, drop, fresh)
+            }
+            Self::UndoDelete => return open.undo(),
+        };
+        let edits = intents
+            .into_iter()
+            .map(|intent| DocumentRequest::edit(GraphId::Main, intent));
+        open.commit(edits, library, EditSource::Pane)
     }
 }
 
@@ -414,7 +479,7 @@ impl App for Editor {
 /// so it stops the case.
 fn open_document(library: &RuntimeLibrary) -> OpenDocument {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOCUMENT);
-    let Loaded { open, report } =
+    let LoadedDocument { open, report } =
         OpenDocument::load(path, library.cur()).expect("the bench document loads");
     assert!(report.is_empty(), "the bench document is stale: {report:?}");
     open
@@ -424,11 +489,11 @@ fn open_document(library: &RuntimeLibrary) -> OpenDocument {
 fn large_graph(library: &Library) -> Document {
     let blend = library.by_name("Blend").expect("the library blends");
     let mut graph = Graph::default();
-    let nodes: Vec<NodeId> = (0..LARGE_COLUMNS * LARGE_ROWS)
+    let nodes: Vec<NodeId> = (0..LARGE_COLS * LARGE_ROWS)
         .map(|_| graph.add_func_node(blend))
         .collect();
     for (idx, &node) in nodes.iter().enumerate().skip(1) {
-        for (port, from) in [(1, idx - 1), (2, idx.saturating_sub(LARGE_COLUMNS))] {
+        for (port, from) in [(1, idx - 1), (2, idx.saturating_sub(LARGE_COLS))] {
             graph.set_input_binding(
                 InputPort::new(node, PortId::new(port)),
                 Binding::Wire(OutputPort::new(nodes[from], PortId::new(1))),
@@ -436,9 +501,8 @@ fn large_graph(library: &Library) -> Document {
         }
     }
     let mut document = Document::from(GraphSet::from(graph));
-    let place = |idx: usize| {
-        LARGE_PITCH * Vec2::new((idx % LARGE_COLUMNS) as f32, (idx / LARGE_COLUMNS) as f32)
-    };
+    let place =
+        |idx: usize| LARGE_PITCH * Vec2::new((idx % LARGE_COLS) as f32, (idx / LARGE_COLS) as f32);
     document.main_view.node_placements = nodes
         .iter()
         .enumerate()
@@ -447,7 +511,7 @@ fn large_graph(library: &Library) -> Document {
             (node, NodePlacement { pos, z: 0 })
         })
         .collect();
-    let middle = LARGE_ROWS / 2 * LARGE_COLUMNS + LARGE_COLUMNS / 2;
+    let middle = LARGE_ROWS / 2 * LARGE_COLS + LARGE_COLS / 2;
     document.main_view.viewport.pan = Vec2::splat(LARGE_MARGIN) - place(middle);
     document
 }
@@ -559,6 +623,24 @@ impl FrameCase {
 pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
     frames(c, backends, Scene::Pipeline);
     frames(c, backends, Scene::Large);
+    whole_edits(c);
+}
+
+/// `integration/edit/cpu/<edit>`: one edit of every node of the large graph.
+fn whole_edits(c: &mut Criterion) {
+    let runtime = RuntimeLibrary::stock();
+    let library = runtime.cur();
+    let mut group = Kind::Integration.group(c, "edit", Scale::Frame);
+    for edit in WholeEdit::ALL {
+        group.bench_function(Backend::Cpu.case(edit.label()), |b| {
+            b.iter_batched_ref(
+                || edit.before(library),
+                |open| edit.apply(open, library),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    group.finish();
 }
 
 fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
@@ -636,7 +718,8 @@ mod tests {
 
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::gui::app::session::bench::{
-        DOCUMENT, DRAGGED, Editor, PUBLISHED, SETTLE_FRAMES, Scene, open_document, preview_nodes,
+        DOCUMENT, DRAGGED, Editor, PUBLISHED, SETTLE_FRAMES, Scene, WholeEdit, open_document,
+        preview_nodes,
     };
 
     /// The document opens with nothing to repair, and still holds what the cases move: 4 preview
@@ -659,6 +742,24 @@ mod tests {
         let folder = file.parent().unwrap();
         for path in &paths {
             assert!(path.starts_with(folder), "{}", path.display());
+        }
+    }
+
+    /// Deleting every node leaves none, duplicating them twice as many, the copies selected, and
+    /// undoing the delete all 1,000 again, selected as they were.
+    #[test]
+    fn a_whole_edit_reaches_every_node() {
+        let runtime = RuntimeLibrary::stock();
+        for (edit, nodes, selected) in [
+            (WholeEdit::Delete, 0, 0),
+            (WholeEdit::Duplicate, 2000, 1000),
+            (WholeEdit::UndoDelete, 1000, 1000),
+        ] {
+            let mut open = edit.before(runtime.cur());
+            assert!(edit.apply(&mut open, runtime.cur()).node_set, "{edit:?}");
+            let document = open.document();
+            assert_eq!(document.graphs.main().iter().count(), nodes, "{edit:?}");
+            assert_eq!(document.main_view.selected.len(), selected, "{edit:?}");
         }
     }
 

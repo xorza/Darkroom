@@ -17,6 +17,7 @@ use crate::core::open_document::{EditSource, OpenDocument};
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::frame::held_ask::HeldAsk;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
@@ -25,8 +26,8 @@ use crate::gui::main_window::MainWindow;
 use palantir::{RecordPass, Ui};
 use scenarium::{GraphId, Library};
 
+use crate::gui::app::awaited::Awaited;
 use crate::gui::app::document_dialog::DocumentDialog;
-use crate::gui::app::opening::Opening;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::window_parts::WindowParts;
 
@@ -41,9 +42,9 @@ pub(crate) struct Session {
     main_window: MainWindow,
     /// What asks the person about the document, gone with it.
     pub(super) dialog: Option<DocumentDialog>,
-    /// The open that waits for its archive to unpack, `Some` while its job runs. A document that
-    /// takes this one's place cancels the job.
-    pub(super) opening: Option<Opening>,
+    /// The open or the quit that waits for a file job. A document that takes this one's place drops
+    /// it.
+    pub(super) awaited: Option<Awaited>,
 }
 
 impl Session {
@@ -52,7 +53,7 @@ impl Session {
             open,
             main_window: MainWindow::default(),
             dialog: None,
-            opening: None,
+            awaited: None,
         }
     }
 
@@ -184,16 +185,13 @@ impl Session {
         self.drain(library, stage.out);
     }
 
-    /// Read every command's chord, and raise each that fired and is available against the active
-    /// graph.
+    /// Read every command's chord, and raise each that fired, one that reads what a field is editing
+    /// once the field has committed.
     ///
     /// Every chord is read every frame, pressed or not: the read also watches it, and palantir's
     /// wake-gate delivers an off-focus press only for a chord watched the frame before. No focus
     /// test: palantir classes Ctrl+Z, X, C, V and A, Delete and a typed letter as a focused
     /// field's own, so those reads answer `false` while one is edited.
-    ///
-    /// Undo and Redo apply here so the tab one brings forward records in this frame's first pass;
-    /// every other command goes through [`Command::raise`].
     fn read_chords(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
         let mut fired = 0_u64;
         for (idx, command) in Command::ALL.into_iter().enumerate() {
@@ -205,18 +203,29 @@ impl Session {
             if fired & (1 << idx) == 0 {
                 continue;
             }
-            // Composed again for each: an undo ahead of it changed the document.
-            let doc = DocCtx::new(stage.ctx, &self.open);
-            let ctx = GraphCtx::of(doc, doc.active(), ui.display());
-            if command.availability(ctx) == Availability::Unavailable {
-                continue;
-            }
-            match command {
-                Command::Undo => self.undo(stage.out),
-                Command::Redo => self.redo(stage.out),
-                _ => command.raise(ui, ctx, stage.out),
+            if command.keeps_edit() || stage.out.hold(ui, HeldAsk::Chord(command)).is_some() {
+                self.raise(ui, command, stage);
             }
         }
+    }
+
+    /// Raise `command` against the active graph, as its chord does, where it is available there, and
+    /// apply what it asks of the document.
+    ///
+    /// Undo and Redo apply here so the tab one brings forward records in this frame's first pass;
+    /// every other command goes through [`Command::raise`].
+    pub(crate) fn raise(&mut self, ui: &Ui, command: Command, stage: &mut Stage<'_, AppCtx<'_>>) {
+        let doc = DocCtx::new(stage.ctx, &self.open);
+        let ctx = GraphCtx::of(doc, doc.active(), ui.display());
+        if command.availability(ctx) == Availability::Unavailable {
+            return;
+        }
+        match command {
+            Command::Undo => self.undo(stage.out),
+            Command::Redo => self.redo(stage.out),
+            _ => command.raise(ui, ctx, stage.out),
+        }
+        self.drain(stage.ctx.library(), stage.out);
     }
 
     pub(crate) fn ask_pane(&mut self, graph: GraphId, ask: PaneAsk) {

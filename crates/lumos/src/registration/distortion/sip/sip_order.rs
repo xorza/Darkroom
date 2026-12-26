@@ -1,7 +1,8 @@
 //! [`SipOrder`]: a SIP polynomial's order, and the terms it holds.
 
-/// The highest total power of a SIP polynomial's terms. Order 2 handles barrel and pincushion
-/// distortion, order 3 a mustache.
+/// The highest total power of a SIP polynomial's terms. Between two dithered exposures through one
+/// lens a barrel or pincushion field leaves order 2, a mustache order 4; a field one frame alone
+/// has takes one more, 3 and 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SipOrder {
     Two = 2,

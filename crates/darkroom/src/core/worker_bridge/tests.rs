@@ -8,8 +8,8 @@ use scenarium::internals::calls::Calls;
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
     Binding, CompiledGraph, Compiler, ConstValue, EventLambda, EventPort, ExecError, Graph,
-    GraphSet, InputPort, NodeId, PortId, ProgramId, RunSummary, WorkerActivity, WorkerError,
-    WorkerReport, system_library, worker_events_library,
+    GraphSet, InputPort, NodeId, PortId, ProgramId, RunKind, RunSummary, WorkerActivity,
+    WorkerError, WorkerReport, system_library, worker_events_library,
 };
 
 use crate::core::wake;
@@ -79,7 +79,8 @@ fn a_drop_waits_for_the_worker_to_end() {
     assert!(
         started.iter().any(|report| matches!(
             report,
-            WorkerReport::Completed(summary) if summary.activity == WorkerActivity::EventLoop
+            WorkerReport::Completed(summary)
+                if summary.activity == WorkerActivity { run: None, event_loop: true }
         )),
         "{started:?}"
     );
@@ -99,7 +100,10 @@ fn a_drop_waits_for_the_worker_to_end() {
         matches!(
             left.as_slice(),
             [
-                WorkerReport::Activity(WorkerActivity::Idle),
+                WorkerReport::Activity(WorkerActivity {
+                    run: None,
+                    event_loop: false
+                }),
                 WorkerReport::Ended
             ]
         ),
@@ -193,7 +197,10 @@ fn an_arriving_report_records_its_error_and_its_cancel() {
             ..RunSummary::default()
         })),
         WorkerReport::Completed(Arc::default()),
-        WorkerReport::Activity(WorkerActivity::Executing),
+        WorkerReport::Activity(WorkerActivity {
+            run: Some(RunKind::Asked),
+            event_loop: false,
+        }),
         WorkerReport::Cleared,
     ]
     .map(|report| Arrival::of(&report));

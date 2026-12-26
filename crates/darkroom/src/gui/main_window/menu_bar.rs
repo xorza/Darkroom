@@ -4,6 +4,7 @@ use palantir::{
 };
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
+use crate::core::open_document::UNTITLED;
 use crate::gui::command::menu::{self, MENU_BAR, MenuRow, Unavailable};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -77,14 +78,14 @@ fn recent_rows(ui: &mut Ui, recent: &RecentDocuments, out: &mut Requests) -> boo
     any
 }
 
-/// The open document's file name, or "Untitled" before its first save, with a dot while it has
+/// The open document's file name, or [`UNTITLED`] before its first save, with a dot while it has
 /// unsaved edits; its folder is the tooltip.
 fn document_name(ui: &mut Ui, ctx: DocCtx<'_>) {
     let (open, theme) = (ctx.open(), ctx.theme());
     let path = open.path();
     let name = path
         .and_then(|path| path.file_name())
-        .map_or_else(|| "Untitled".into(), |name| name.to_string_lossy());
+        .map_or_else(|| UNTITLED.into(), |name| name.to_string_lossy());
     let row = Panel::hstack()
         .id(document_wid())
         .grid_cell((0, 1))

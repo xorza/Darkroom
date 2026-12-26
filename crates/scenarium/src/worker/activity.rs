@@ -1,21 +1,18 @@
 //! What the worker is doing.
 
-/// What the worker is doing: running a graph, looping its events, both, or neither.
+/// What the worker is doing: a run, the event loop, both, or neither.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub enum WorkerActivity {
-    #[default]
-    Idle,
-    Executing,
-    EventLoop,
-    ExecutingEventLoop,
+pub struct WorkerActivity {
+    pub run: Option<RunKind>,
+    /// The event loop is on, whether or not anything can fire.
+    pub event_loop: bool,
 }
 
-impl WorkerActivity {
-    pub const fn is_executing(self) -> bool {
-        matches!(self, Self::Executing | Self::ExecutingEventLoop)
-    }
-
-    pub const fn event_loop_active(self) -> bool {
-        matches!(self, Self::EventLoop | Self::ExecutingEventLoop)
-    }
+/// Who asked for a run. One that runs what a person asked for and more is `Asked`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    /// A person: Run, or a run to a node.
+    Asked,
+    /// It started by itself: a refresh, a fired event, the sources of an event loop.
+    Unasked,
 }

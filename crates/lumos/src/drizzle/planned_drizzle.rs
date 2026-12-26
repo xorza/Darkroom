@@ -2,11 +2,12 @@
 
 use imaginarium::PlanarDesc;
 
+use crate::combine::measured_set::trail_masks::TrailMasks;
 use crate::drizzle::accumulator::output_sums::OutputSums;
 use crate::drizzle::drizzle_geometry::DrizzleGeometry;
 use crate::drizzle::outlier_mask::MaskScratch;
 use crate::image::frame_desc;
-use crate::memory::stage::{Stage, Units};
+use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
 use crate::registration::resample::warp_extent::WarpSizes;
 use crate::stack_product::quality_planes::QualityPlanes;
 
@@ -19,6 +20,8 @@ pub(crate) struct PlannedDrizzle {
     pub(crate) stacked: QualityPlanes,
     /// Whether the frames are held to how the stack's scatter.
     pub(crate) scatter: bool,
+    /// The frames whose trails in the stack are left out of the drizzle, none for 0.
+    pub(crate) trail_frames: usize,
 }
 
 impl PlannedDrizzle {
@@ -36,9 +39,9 @@ impl PlannedDrizzle {
     }
 
     /// The drizzle on `workers`, a frame at a time, `source` bytes of each the run's: beside the
-    /// stack, its frames' scatter where the rejection reads it, the sums, and what a mask is made
-    /// in.
-    pub(crate) fn stage(&self, source: usize, workers: usize) -> Stage {
+    /// stack, its frames' scatter and trails where the rejection reads them, the sums, and what a
+    /// mask is made in.
+    pub(crate) fn stage(&self, source: usize, workers: usize) -> MemoryStage {
         let DrizzleGeometry {
             input,
             deposit,
@@ -55,14 +58,16 @@ impl PlannedDrizzle {
             .stacked
             .pixel_bytes(channels, usize::from(self.stacked.coverage), 1)
             + usize::from(self.scatter) * channels * size_of::<f32>();
-        Stage {
+        MemoryStage {
             kept_bytes: source,
             held_bytes: stack * linear.pixel_count()
                 + OutputSums::pixel_bytes(deposit, self.planes)
                     .saturating_mul(output.pixel_count())
-                + MaskScratch::heap_bytes(blot, channels, workers),
+                + MaskScratch::heap_bytes(blot, channels, workers)
+                + TrailMasks::marks_bytes(linear.size(), self.trail_frames),
             in_flight_bytes: 0,
             units: Units::Serial,
+            set: FrameSet::Read,
         }
     }
 }

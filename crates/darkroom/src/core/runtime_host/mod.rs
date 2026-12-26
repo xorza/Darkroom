@@ -23,8 +23,9 @@ use crate::core::worker_outbox::{Drained, WorkerOutbox};
 pub(crate) mod error;
 
 /// How long quitting waits for the running node once it is cancelled. A lambda polls its cancel
-/// token between chunks, so a cancelled node returns within one; ten seconds is past a chunk and
-/// short of a person force-quitting.
+/// token between chunks, so a cancelled node returns within one. An op over one frame takes no
+/// token and runs to its end, about half a second at 60 MP on a fast laptop. Ten seconds is past
+/// either and short of a person force-quitting.
 const QUIT_PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
@@ -41,6 +42,9 @@ pub(crate) struct RuntimeHost {
     allocatable_at_launch: u64,
     /// Long-lived so the lowering scratch is reused across compiles.
     compiler: Compiler,
+    /// The event loop was asked for, and nothing sent since stops it. What was sent, as
+    /// `disk_backed` is; the chip shows the worker's word.
+    events_asked: bool,
     /// The runs asked of the worker. Only grows, so a reader that noted it knows when one was
     /// asked for after.
     runs_asked: u64,
@@ -108,6 +112,7 @@ impl RuntimeHost {
             disk_backed: false,
             allocatable_at_launch: SystemMemory::available(),
             compiler: Compiler::default(),
+            events_asked: false,
             runs_asked: 0,
         };
         // Memory-only until a document has a path; `set_document_cache` repoints the root.
@@ -175,6 +180,7 @@ impl RuntimeHost {
     pub(crate) fn swap_document(&mut self, path: Option<&Path>) {
         self.worker.cancel_run();
         self.disk_backed = false;
+        self.events_asked = false;
         self.dispatch(WorkerBridge::clear);
         self.set_document_cache(path);
     }
@@ -227,20 +233,23 @@ impl RuntimeHost {
         }
     }
 
-    /// Compile `document` and send it to the worker for one evaluation. Results arrive via
-    /// [`Self::drain`]. `shown` says which previews the editor shows a value for, here and in each
-    /// run below.
+    /// Compile `document` and send it to the worker for one evaluation, in place of a refresh, as
+    /// the sinks include every enabled preview. Results arrive via [`Self::drain`]. `shown` says
+    /// which previews the editor shows a value for, here and in each run below.
     pub(crate) fn run_once(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
+        self.worker.cancel_refresh();
         let program = self.compile_for_run(document, shown);
         self.send_run(program, RunAsk::Sinks);
     }
 
-    /// Compile `document` and evaluate the upstream cone of each preview it runs on change; the
-    /// previews alone are seeds, and [`Self::cancel_refresh`] takes the run back. Nothing reaches
-    /// the worker when the document runs none, and one that holds none is not compiled, as an edit
-    /// asks this in On Change.
-    pub(crate) fn run_previews(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
-        if !document.has_live_preview() {
+    /// Bring what shows by itself up to `document`, in place of the last refresh: evaluate the
+    /// upstream cone of each preview it runs on change, the previews alone being seeds, and hand a
+    /// running event loop the program. A run asked for goes on. Nothing is sent where there is
+    /// neither, and a document with no preview and no loop is not compiled, as an edit asks this in
+    /// On Change.
+    pub(crate) fn refresh(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
+        self.worker.cancel_refresh();
+        if !document.has_live_preview() && !self.events_asked {
             return;
         }
         let program = self.compile_for_run(document, shown);
@@ -249,7 +258,7 @@ impl RuntimeHost {
             .program_ids_within(InstancePath::MAIN)
             .filter(|&program_id| document.runs_preview(program_id))
             .collect();
-        if seeds.is_empty() {
+        if seeds.is_empty() && !self.events_asked {
             return;
         }
         self.send_run(program, RunAsk::Refresh(seeds));
@@ -277,8 +286,8 @@ impl RuntimeHost {
     /// every program node of the authored node `addr` (one per instance) and their compiled
     /// downstream cone.
     ///
-    /// The worker reports what it let go. Nothing reaches it when the program holds no work for
-    /// `addr`, as for [`Self::run_node`].
+    /// The worker reports what it let go, and its event loop stops. Nothing reaches it when the
+    /// program holds no work for `addr`, as for [`Self::run_node`].
     pub(crate) fn evict_cache(
         &mut self,
         graphs: &GraphSet,
@@ -289,6 +298,7 @@ impl RuntimeHost {
             program_ids,
         } = self.compiled_for_node(graphs, addr)?;
         self.prepare_install(&compiled);
+        self.events_asked = false;
         self.dispatch(|worker| worker.install_and_evict_cache(compiled, program_ids));
         Ok(())
     }
@@ -350,11 +360,6 @@ impl RuntimeHost {
         self.worker.cancel_run();
     }
 
-    /// Take back what the last [`Self::run_previews`] still runs. A run asked for goes on.
-    pub(crate) fn cancel_refresh(&self) {
-        self.worker.cancel_refresh();
-    }
-
     /// Start the event loop on `document`. The worker's `Update` tears down any prior loop first.
     pub(crate) fn start_event_loop(
         &mut self,
@@ -362,10 +367,12 @@ impl RuntimeHost {
         shown: impl Fn(ProgramId) -> bool,
     ) {
         let program = self.compile_for_run(document, shown);
+        self.events_asked = true;
         self.send_run(program, RunAsk::EventLoop);
     }
 
     pub(crate) fn stop_event_loop(&mut self) {
+        self.events_asked = false;
         self.dispatch(WorkerBridge::stop_event_loop);
     }
 
@@ -410,13 +417,13 @@ pub(crate) mod test_internals {
     use crate::core::worker_bridge::RunAsk;
 
     impl RuntimeHost {
-        /// Run the sinks of `compiled`, a program of a test's own funcs, as a run asked for.
-        pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>) {
+        /// Run `ask` of `compiled`, a program of a test's own funcs.
+        pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>, ask: RunAsk) {
             let program = RunProgram {
                 compiled,
                 unshown: Vec::new(),
             };
-            self.send_run(program, RunAsk::Sinks);
+            self.send_run(program, ask);
         }
     }
 }

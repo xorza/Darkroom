@@ -12,8 +12,10 @@ use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, Ui, WidgetI
 use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
+use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
-use crate::core::shared_library::Listing;
+use crate::core::shared_library::{LibraryEntry, Listing};
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::MAIN;
@@ -144,12 +146,8 @@ pub(super) fn show(
             .style(&muted)
             .show(ui);
     }
-    let standing = match listing(graph_ctx, compound) {
-        Listing::One(entry) if !side.follows => Some(library.state(graph_ctx, entry).label()),
-        Listing::OpenFile => Some("this is the library's file"),
-        Listing::Several => Some("in several versions in the library"),
-        Listing::One(_) | Listing::Absent | Listing::Outdated => None,
-    };
+    let listing = listing(graph_ctx, compound);
+    let standing = standing(listing, side, |entry| library.state(graph_ctx, entry));
     if let Some(standing) = standing {
         Text::new(fmt!(ui, "\u{b7} {standing}"))
             .style(&muted)
@@ -160,6 +158,55 @@ pub(super) fn show(
     }
 }
 
+/// What the band says of a compound of side `side` that the library has as `listing`, beside that a
+/// copy follows it. `state` compares it with the one definition the library lists.
+fn standing(
+    listing: Listing<'_>,
+    side: &CompoundSide,
+    state: impl FnOnce(&LibraryEntry) -> SyncState,
+) -> Option<&'static str> {
+    match listing {
+        Listing::One(entry) if !side.follows => Some(state(entry).label()),
+        Listing::OpenFile => Some("this is the library's file"),
+        Listing::Several => Some("in several versions in the library"),
+        Listing::Absent if side.follows => Some("not found in the library"),
+        Listing::Absent if side.shared => Some("marked shared, not in the library folder"),
+        Listing::One(_) | Listing::Absent | Listing::Outdated => None,
+    }
+}
+
 fn crumb_wid(compound: CompoundId, idx: usize) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.pane_header.crumb", compound, idx))
+}
+
+#[cfg(test)]
+mod tests {
+    use scenarium::Graph;
+
+    use crate::core::document::compound_side::CompoundSide;
+    use crate::core::shared_library::Listing;
+    use crate::gui::pane::graph_ui::pane_header::crumbs::standing;
+
+    /// A compound the library does not hold says so where it follows it or is marked for it, the
+    /// first ahead of the second, and says nothing while the library is still being read.
+    #[test]
+    fn an_absent_definition_has_a_word_once_the_library_is_read() {
+        let gone = Some("not found in the library");
+        let unlisted = Some("marked shared, not in the library folder");
+        for (follows, shared, absent) in [
+            (false, false, None),
+            (true, false, gone),
+            (false, true, unlisted),
+            (true, true, gone),
+        ] {
+            let side = CompoundSide {
+                shared,
+                follows,
+                ..CompoundSide::new(&Graph::default())
+            };
+            let said = |listing| standing(listing, &side, |_| unreachable!("no entry is listed"));
+            assert_eq!(said(Listing::Absent), absent, "{follows} {shared}");
+            assert_eq!(said(Listing::Outdated), None, "{follows} {shared}");
+        }
+    }
 }

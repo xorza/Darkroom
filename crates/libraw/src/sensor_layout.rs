@@ -48,3 +48,55 @@ impl SensorLayout {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use common::USize2;
+    use common::glam::USizeVec2;
+
+    use crate::error::LibrawError;
+    use crate::sensor_layout::SensorLayout;
+    use crate::sys;
+
+    /// A visible 6 × 4 in a raw 10 × 8 fits up to a margin of (4, 4).
+    #[test]
+    fn the_visible_area_lies_inside_the_raw_one() {
+        let whole = sys::libraw_image_sizes_t {
+            raw_width: 10,
+            raw_height: 8,
+            width: 6,
+            height: 4,
+            left_margin: 4,
+            top_margin: 4,
+            ..Default::default()
+        };
+        assert_eq!(
+            SensorLayout::of(&whole).unwrap(),
+            SensorLayout {
+                raw: USize2::new(10, 8),
+                active: USize2::new(6, 4),
+                margin: USizeVec2::new(4, 4),
+            }
+        );
+        for sizes in [
+            sys::libraw_image_sizes_t {
+                left_margin: 5,
+                ..whole
+            },
+            sys::libraw_image_sizes_t {
+                top_margin: 5,
+                ..whole
+            },
+            sys::libraw_image_sizes_t {
+                raw_width: 0,
+                ..whole
+            },
+            sys::libraw_image_sizes_t { height: 0, ..whole },
+        ] {
+            assert!(
+                matches!(SensorLayout::of(&sizes), Err(LibrawError::Geometry { .. })),
+                "{sizes:?}"
+            );
+        }
+    }
+}

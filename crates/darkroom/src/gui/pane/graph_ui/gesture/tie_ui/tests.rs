@@ -1,15 +1,18 @@
 use common::Libm;
 use glam::Vec2;
 use palantir::{Modifiers, PointerButton};
-use scenarium::{GraphId, InputPort, OutputPort, PortId};
+use scenarium::{GraphId, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
-use crate::core::document::wire_key::WireKey;
+use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
+use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
+use crate::gui::pane::graph_ui::gesture::tie_ui::preview;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
+use crate::gui::pane::graph_ui::probe::tie_line::{TieCrossing, TieLine, WireCrossing};
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
@@ -233,10 +236,16 @@ fn a_line_across_nothing_ties_nothing() {
 fn the_knob_turns_to_the_pointer_in_free_or_fifteen_degree_steps() {
     let (sin, cos) = 52f32.to_radians().libm_sin_cos();
     let at_52 = Vec2::new(cos, sin) * 40.0;
-    assert!((knob_angle(at_52, AngleSnap::Free) - 52.0).abs() < 1e-4);
-    assert_eq!(knob_angle(at_52, AngleSnap::Steps), 45.0);
-    assert_eq!(knob_angle(Vec2::new(0.0, -10.0), AngleSnap::Free), 270.0);
-    assert_eq!(knob_angle(Vec2::new(10.0, -1e-9), AngleSnap::Steps), 0.0);
+    assert!((knob_angle(at_52, 0.0, AngleSnap::Free) - 52.0).abs() < 1e-4);
+    assert_eq!(knob_angle(at_52, 0.0, AngleSnap::Steps), 45.0);
+    assert_eq!(
+        knob_angle(Vec2::new(0.0, -10.0), 0.0, AngleSnap::Free),
+        270.0
+    );
+    assert_eq!(
+        knob_angle(Vec2::new(10.0, -1e-9), 0.0, AngleSnap::Steps),
+        0.0
+    );
 }
 
 fn one_tie(selected: bool) -> (CanvasHarness, TieId) {
@@ -526,7 +535,11 @@ fn the_tie_menu_releases_pins_and_removes() {
 
     let (mut h, tie, _) = two_wire_tie();
     let (_, rows) = open(&mut h);
-    let standing = knob_angle(h.graph_ui.ties.band(tie).unwrap().axis, AngleSnap::Free);
+    let standing = knob_angle(
+        h.graph_ui.ties.band(tie).unwrap().axis,
+        0.0,
+        AngleSnap::Free,
+    );
     h.ui.click(rows[2]);
     let pinned = h.frame();
     assert!(
@@ -565,8 +578,6 @@ fn the_tie_menu_names_ghost_wires() {
         SubscriptionState,
     };
 
-    use crate::core::document::wire_key::DataWire;
-
     let mut fixture = DocumentFixture::default();
     let from = fixture.node_at(Vec2::new(40.0, 200.0));
     let to = fixture.node_at(Vec2::new(700.0, 200.0));
@@ -602,6 +613,43 @@ fn the_tie_menu_names_ghost_wires() {
     }
 }
 
+/// A knob pressed off its center turns the band by the pointer's own turn, from where it stood. The
+/// knob of a band at 0° stands 30 right of the center, so a press 10 below it is at atan(10/30) =
+/// 18.435°, and 4 px to the right at atan(10/34) = 16.390°: a turn of −2.045°, to 357.955°, whose
+/// nearest 15° step is 0°.
+#[test]
+fn a_knob_pressed_off_its_center_turns_from_where_it_stood() {
+    use crate::core::document::tie::TieAngle;
+
+    let turned = |modifiers: Modifiers| {
+        let (mut h, tie) = one_tie(true);
+        h.document_mut().main_view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(0.0);
+        h.prime(2);
+        let center = h.screen(Vec2::new(470.0, 250.0));
+        let knob = h.ui.rect(wid::tie_knob(GraphId::Main, tie)).unwrap();
+        assert_eq!(knob.center() - center, Vec2::new(30.0, 0.0), "premise");
+        let press = knob.center() + Vec2::new(0.0, 10.0);
+        h.ui.hold_modifiers(modifiers);
+        h.ui.press(press, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(press + Vec2::new(4.0, 0.0));
+        let turned = h.frame();
+        let [
+            GraphIntent::SetTieAngle {
+                angle: TieAngle::Pinned(angle),
+                ..
+            },
+        ] = turned[..]
+        else {
+            panic!("one turn: {turned:?}");
+        };
+        angle
+    };
+    let free = turned(Modifiers::NONE);
+    assert!((free - 357.955).abs() < 0.01, "{free}");
+    assert_eq!(turned(held(false, true)), 0.0);
+}
+
 /// Esc on a held knob takes the whole turn back: the angle is the one the drag found, and no entry
 /// is left to undo.
 #[test]
@@ -628,4 +676,34 @@ fn esc_takes_a_knobs_turn_back() {
     h.ui.release(PointerButton::Left);
     h.frame_applied();
     assert_eq!(h.document().main_view.ties[&tie].angle, before);
+}
+
+/// A line across wires and no tie previews the band a release would put: at the mean of the
+/// crossings, (2, 0) and (6, 0) give (4, 0), square to the strands, which run along y whichever way
+/// each was drawn, so the band's axis is x; a line that crosses a tie previews none, as the wires
+/// join that tie.
+#[test]
+fn a_line_previews_its_band_at_the_mean_of_its_crossings() {
+    let crossing = |x: f32, dir: Vec2| WireCrossing {
+        wire: WireKey::Data(DataWire {
+            output: OutputPort::new(NodeId::unique(), PortId::new(1)),
+            input: InputPort::new(NodeId::unique(), PortId::new(1)),
+        }),
+        piece: 0,
+        along: x / 10.0,
+        point: Vec2::new(x, 0.0),
+        dir,
+    };
+    let mut across = TieLine::default();
+    assert_eq!(preview(&across), None, "crossing nothing");
+    across.wires = vec![crossing(2.0, Vec2::Y), crossing(6.0, -Vec2::Y)];
+    assert_eq!(
+        preview(&across),
+        Some(BandAxes::new(Vec2::new(4.0, 0.0), Vec2::Y, 2))
+    );
+    across.ties.push(TieCrossing {
+        tie: TieId::unique(),
+        along: 0.5,
+    });
+    assert_eq!(preview(&across), None, "the wires join the tie it crosses");
 }

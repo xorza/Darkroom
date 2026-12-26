@@ -10,8 +10,8 @@ use crate::identity::program_id::ProgramId;
 /// What a graph expands into: how deep its program paths run and how much a compile visits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProgramShape {
-    /// The longest program path among its nodes: 1 for funcs alone, one more per enclosing
-    /// instance.
+    /// How many graphs deep it runs, itself included: 1 with a func, one more per enclosing
+    /// instance, whatever the innermost graph holds.
     pub levels: usize,
     /// The program nodes and the instances it expands into, all a compile visits: an instance
     /// counts itself, or a compound that holds no func could be placed without end.
@@ -36,7 +36,7 @@ impl ProgramShape {
                     .get(compound)
                     .expect("a placed compound's shape is known before its instance's");
                 Self {
-                    levels: inner.levels + 1,
+                    levels: inner.levels.max(1) + 1,
                     node_count: inner.node_count.saturating_add(1),
                 }
             }

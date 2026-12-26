@@ -8,9 +8,9 @@ use imaginarium::PlanarDesc;
 use crate::combine::combiner::Combiner;
 use crate::drizzle::checked_drizzle::CheckedDrizzle;
 use crate::error::Cancelled;
-use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_shape::PlannedTier;
 use crate::frame_store::run_storage::RunStorage;
+use crate::frame_store::set_tier::{End, FrameHome};
 use crate::frame_store::storage_tier::StorageTier;
 use crate::image::frame_desc;
 use crate::image::linear_image::LinearImage;
@@ -18,14 +18,15 @@ use crate::ingest::file_set::Loaded;
 use crate::ingest::frame_intake::{FrameIntake, IntakePlan};
 use crate::ingest::ingest_run::IngestRun;
 use crate::ingest::parked_image::ParkedImage;
-use crate::memory::run_plan::RunPlan;
+use crate::ingest::set_facts::SetFacts;
+use crate::memory::run_plan::{RunPlan, StagePlan};
 use crate::pipeline::align_stack_config::AlignStackConfig;
 use crate::pipeline::align_stack_result::AlignStackResult;
 use crate::pipeline::alignment::{Aligned, Alignment, LightStars};
 use crate::pipeline::anchor::Anchor;
 use crate::pipeline::detected_light::DetectedLight;
 use crate::pipeline::error::AlignStackError;
-use crate::pipeline::frame_registrar::{FrameRegistrar, ParkedLight};
+use crate::pipeline::frame_registrar::{FrameRegistrar, LightPlace, ParkedLight};
 use crate::pipeline::framing::{Framing, OutputFrame};
 use crate::pipeline::group_masters::GroupMasters;
 use crate::pipeline::held_reference::{HeldImage, OnAnchor, OwnPixels, ReferenceLight};
@@ -59,8 +60,7 @@ struct DetectedLights<'a> {
     lights: Vec<DetectedLight>,
     shape: LightShape,
     tier: StorageTier,
-    /// How many lights are warped at once.
-    warp_width: usize,
+    plan: RunPlan,
     /// How many of the lights were written to `tier`'s scratch to wait for their registration.
     parked_count: u64,
     masters: Option<GroupMasters<'a>>,
@@ -80,8 +80,10 @@ struct Judged {
 struct Framed {
     output: OutputFrame,
     shape: LightShape,
+    /// The warp of the lights as it runs.
+    warp: StagePlan,
     /// The warped lights' own tier, where they are larger than the first plan took them for.
-    retiered: Option<PlannedTier>,
+    larger_tier: Option<StorageTier>,
 }
 
 impl AlignStackRun<'_> {
@@ -89,18 +91,18 @@ impl AlignStackRun<'_> {
         &self.ingest.ctx.cancel
     }
 
-    /// Stack `lights`. Lights from files with [`Reference::Idx`], its own framing and no filter go
-    /// in one pass, each prepared, detected, registered, warped and stored by one worker; otherwise
-    /// every light is prepared and detected first — the reference, the frame or the lights to leave
-    /// out are found among them, or the lights are already in memory — and parked until it
-    /// registers.
+    /// Stack `lights`. Two lights or more from files with [`Reference::Idx`], its own framing and
+    /// no filter go in one pass, each prepared, detected, registered, warped and stored by one
+    /// worker; otherwise every light is prepared and detected first — the reference, the frame or
+    /// the lights to leave out are found among them, or the lights are already in memory — and
+    /// parked until it registers.
     pub(super) fn stack(
         &self,
         lights: LightSource<'_>,
     ) -> Result<AlignStackResult, AlignStackError> {
         let own_frame = self.config.framing == Framing::Reference && self.config.filter.is_none();
         match (self.config.reference.named(), lights) {
-            (Some(reference), LightSource::Files(files)) if own_frame => {
+            (Some(reference), LightSource::Files(files)) if own_frame && files.len() > 1 => {
                 self.stack_in_one_pass(&files, reference)
             }
             (_, lights) => {
@@ -139,12 +141,14 @@ impl AlignStackRun<'_> {
         let PlannedTier { tier, plan } = shape
             .run_shape(shape.found_reference(combiner.planned(), budget.workers()))
             .tier(budget, storage)?;
-        let slots = plan.width(LightShape::PREPARE);
+        let prepare = plan.stage(LightShape::PREPARE);
+        let slots = prepare.width.units;
+        let set = tier.set(count, prepare.resident_frames, End::First);
         tracing::info!(
             lights = count,
             budget_mib = budget.usable() / (1024 * 1024),
             concurrency = slots,
-            spilling = tier.spills(),
+            resident = prepare.resident_frames,
             "Preparing lights and detecting stars"
         );
 
@@ -153,13 +157,12 @@ impl AlignStackRun<'_> {
         // drains.
         let intake = self.intake(shape.desc, count, slots);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
-        // The lights of a run share a source, so parking wrote all of them or none.
         let (parked_count, masters) = match &lights {
             LightSource::Files(files) => (
-                if tier.spills() && !files.keeps_planes() {
-                    count as u64
-                } else {
+                if files.keeps_planes() {
                     0
+                } else {
+                    (count - prepare.resident_frames) as u64
                 },
                 files.masters().cloned(),
             ),
@@ -178,24 +181,27 @@ impl AlignStackRun<'_> {
                 })?
             }
             LightSource::Files(files) => intake.map(0..count, &mut workers, |worker, idx| {
+                let home = set.home(idx);
                 let light = files.prepare(
                     idx,
                     intake.ctx(),
                     &mut worker.cosmic_ray,
-                    self.drizzled_in(&tier),
+                    self.drizzled_at(home),
                 )?;
                 let light = worker
                     .detect(&intake, idx, light)?
-                    .try_map(|light| ParkedImage::parked(&tier, light))?;
+                    .try_map(|light| ParkedImage::parked(home, light))?;
                 intake.complete_one();
                 Ok::<_, AlignStackError>(light)
             })?,
         };
+        // Before any light is warped: the intake holds each to the first alone.
+        SetFacts::check_set(lights.iter().map(|light| &light.admitted.facts))?;
         Ok(DetectedLights {
             lights,
             shape,
             tier,
-            warp_width: plan.width(LightShape::WARP),
+            plan,
             parked_count,
             masters,
         })
@@ -204,7 +210,7 @@ impl AlignStackRun<'_> {
     /// Leave out the lights the filter judges worse, register the others to the reference or the
     /// anchor, warp each onto the frame the framing gives them, and combine the survivors.
     ///
-    /// Every route checked each light's dimensions against the first before detection, so one warp
+    /// Every route checked each light's size against the first before detection, so one warp
     /// geometry holds for all.
     fn register_warp_and_stack(
         &self,
@@ -214,7 +220,7 @@ impl AlignStackRun<'_> {
             lights,
             shape,
             tier,
-            warp_width,
+            plan,
             parked_count,
             masters,
         } = detected;
@@ -223,7 +229,7 @@ impl AlignStackRun<'_> {
             lights
                 .iter()
                 .all(|light| light.image.desc() == lights[0].image.desc()),
-            "every entry checks the dimensions before detection"
+            "every entry checks the size before detection"
         );
         let Judged {
             kept: mut lights,
@@ -247,14 +253,13 @@ impl AlignStackRun<'_> {
         let Framed {
             output,
             shape,
-            retiered,
-        } = self.framed(&alignment, shape, tier.spills())?;
+            warp,
+            larger_tier,
+        } = self.framed(&alignment, shape, &plan)?;
         // A light parked in the first tier is read from there until its drizzle.
-        let (tier, warp_width, _first_tier) = match retiered {
-            Some(PlannedTier { tier: larger, plan }) => {
-                (larger, plan.width(LightShape::WARP), Some(tier))
-            }
-            None => (tier, warp_width, None),
+        let (tier, _first_tier) = match larger_tier {
+            Some(larger) => (larger, Some(tier)),
+            None => (tier, None),
         };
 
         let Alignment {
@@ -285,9 +290,10 @@ impl AlignStackRun<'_> {
         let own = match self.drizzle {
             None => OwnPixels::Dropped,
             Some(_) if shape.caller_holds() => OwnPixels::Held,
-            Some(_) => OwnPixels::Kept(&tier),
+            Some(_) => OwnPixels::Kept,
         };
-        let registrar = FrameRegistrar::new(self, &tier, grid, own, held)?;
+        let set = tier.set(idxs.len(), warp.resident_frames, End::Last);
+        let registrar = FrameRegistrar::new(self, set, grid, own, held)?;
         // Counted once a light is parked; the reference is not registered, so not among them.
         let registering = StageCounter::new(
             &self.ingest.progress,
@@ -296,7 +302,7 @@ impl AlignStackRun<'_> {
         );
         // Taking each detected light by value frees its input as soon as the warped output exists,
         // so this stage never holds the complete input and warped sets at once.
-        let mut warped: Vec<Option<WarpResult>> = (0..warp_width).map(|_| None).collect();
+        let mut warped: Vec<Option<WarpResult>> = (0..warp.width.units).map(|_| None).collect();
         let others: Vec<(usize, DetectedLight, Aligned)> = idxs
             .into_iter()
             .filter(|&idx| idx != reference_idx)
@@ -307,8 +313,8 @@ impl AlignStackRun<'_> {
         left_out.extend(par::slots_owned(
             others,
             &mut warped,
-            |warped, _, (idx, light, aligned)| {
-                let parked = registrar.park(warped, idx, light, aligned)?;
+            |warped, place, (idx, light, aligned)| {
+                let parked = registrar.park(warped, LightPlace { idx, place }, light, aligned)?;
                 registering.complete_one();
                 Ok::<_, AlignStackError>(parked)
             },
@@ -363,30 +369,33 @@ impl AlignStackRun<'_> {
         judged
     }
 
-    /// The master's frame for the lights of `alignment`, planned as `shape` on the frame of the
-    /// reference or the anchor, their tier one that `spilled` or not. A larger master is planned
-    /// again from its size, before any light is warped, and takes a tier of its own.
+    /// The master's frame for the lights of `alignment`, detected as `plan` of `shape` ran, on the
+    /// frame of the reference or the anchor. A larger master is planned again from its size, before
+    /// any light is warped, and takes a tier of its own.
     fn framed(
         &self,
         alignment: &Alignment,
         shape: LightShape,
-        spilled: bool,
+        plan: &RunPlan,
     ) -> Result<Framed, AlignStackError> {
         let output = alignment
             .output(self.config.framing, shape.master, shape.desc.size())
             .ok_or(AlignStackError::NoCommonArea)?;
+        let warp = plan.stage(LightShape::WARP);
         if output.size == shape.master {
             return Ok(Framed {
                 output,
                 shape,
-                retiered: None,
+                warp,
+                larger_tier: None,
             });
         }
         frame_desc::checked(output.size, shape.desc.layout())
             .map_err(AlignStackError::FramedSize)?;
         let larger = output.size.pixel_count() > shape.master.pixel_count();
+        let waiting = plan.stage(LightShape::PREPARE).resident_frames;
         let shape = shape
-            .detected(output.size, spilled)
+            .detected(output.size, waiting == 0)
             .drizzled(self.drizzle.as_ref())?;
         tracing::info!(
             width = output.size.width,
@@ -394,26 +403,24 @@ impl AlignStackRun<'_> {
             origin = %output.origin,
             "Framed the lights"
         );
-        let retiered = larger.then(|| self.retiered(&shape, spilled)).transpose()?;
+        if !larger {
+            return Ok(Framed {
+                output,
+                shape,
+                warp,
+                larger_tier: None,
+            });
+        }
+        let budget = self.ingest.budget;
+        let PlannedTier { tier, plan } = shape
+            .warped_run_shape(waiting, self.combiner.planned(), budget.workers())
+            .tier(budget, RunStorage::new(&self.ingest.config.cache_dir, None))?;
         Ok(Framed {
             output,
             shape,
-            retiered,
+            warp: plan.stage(0),
+            larger_tier: Some(tier),
         })
-    }
-
-    /// The tier for the lights of `shape`, detected already, their first tier one that `spilled`
-    /// or not.
-    fn retiered(&self, shape: &LightShape, spilled: bool) -> Result<PlannedTier, FrameStoreError> {
-        let budget = self.ingest.budget;
-        let mut run =
-            shape.run_shape(shape.found_reference(self.combiner.planned(), budget.workers()));
-        if !spilled && !RunPlan::of(run.frame_count, &run.stages, budget).resident {
-            // The lights lie in memory until each is warped, beside those in work.
-            let waiting = run.stages[LightShape::PREPARE].kept_bytes * run.frame_count;
-            run.stages[LightShape::WARP].held_bytes += waiting;
-        }
-        run.tier(budget, RunStorage::new(&self.ingest.config.cache_dir, None))
     }
 
     /// Stack `files` against the light at index `reference` in one pass: the reference is prepared
@@ -434,16 +441,17 @@ impl AlignStackRun<'_> {
         let PlannedTier { tier, plan } = shape
             .run_shape(shape.named_reference(combiner.planned(), budget.workers()))
             .tier(budget, files.storage())?;
-        let workers = plan.width(LightShape::PASS);
+        let pass = plan.stage(LightShape::PASS);
+        let slots = pass.width.units;
+        let set = tier.set(count, pass.resident_frames, End::Last);
         tracing::info!(
             lights = count,
             reference,
             budget_mib = budget.usable() / (1024 * 1024),
-            concurrency = workers,
-            spilling = tier.spills(),
+            concurrency = slots,
+            resident = pass.resident_frames,
             "Preparing, detecting and registering lights in one pass"
         );
-        let slots = workers.min(count);
         let intake = self.intake(shape.desc, count, slots);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
 
@@ -453,7 +461,7 @@ impl AlignStackRun<'_> {
             reference,
             &ingest.ctx,
             &mut workers[0].cosmic_ray,
-            self.drizzled_in(&tier),
+            self.drizzled_at(set.last()),
         )?;
         let first = workers[0].detect(&intake, reference, light)?;
         let catalog = self
@@ -463,8 +471,8 @@ impl AlignStackRun<'_> {
                 idx: reference,
                 source,
             })?;
-        let held = |light: DetectedLight<Loaded<LinearImage>>| {
-            light.try_map(|light| Ok::<_, AlignStackError>(HeldImage::of_loaded(&tier, light)))
+        let held = |home: FrameHome<'_>, light: DetectedLight<Loaded<LinearImage>>| {
+            light.try_map(|light| Ok::<_, AlignStackError>(HeldImage::of_loaded(home, light)))
         };
         let size = shape.desc.size();
         let grid = MasterGrid::new(
@@ -474,29 +482,37 @@ impl AlignStackRun<'_> {
             self.config.warp,
         );
         let own = if self.drizzle.is_some() {
-            OwnPixels::Kept(&tier)
+            OwnPixels::Kept
         } else {
             OwnPixels::Dropped
         };
         let first = ReferenceLight {
             idx: reference,
-            light: held(first)?,
+            light: held(set.last(), first)?,
             on_anchor: None,
         };
-        let registrar = FrameRegistrar::new(self, &tier, grid, own, first)?;
+        let registrar = FrameRegistrar::new(self, set.clone(), grid, own, first)?;
         intake.complete_one();
 
         let others = (0..count).filter(|&idx| idx != reference);
         let mut lights = intake.map(others, &mut workers, |worker, idx| {
+            // The reference is stored after every other, so those past it move up by one.
+            let place = idx - usize::from(idx > reference);
+            let home = set.home(place);
             let light = files.prepare(
                 idx,
                 intake.ctx(),
                 &mut worker.cosmic_ray,
-                self.drizzled_in(&tier),
+                self.drizzled_at(home),
             )?;
             let light = worker.detect(&intake, idx, light)?;
             let aligned = Aligned::of(&catalog, &light.stars);
-            let parked = registrar.park(&mut worker.warped, idx, held(light)?, aligned)?;
+            let parked = registrar.park(
+                &mut worker.warped,
+                LightPlace { idx, place },
+                held(home, light)?,
+                aligned,
+            )?;
             intake.complete_one();
             Ok::<_, AlignStackError>(parked)
         })?;
@@ -518,9 +534,9 @@ impl AlignStackRun<'_> {
         .combine(self)
     }
 
-    /// `tier`, where a mosaic waits for its drizzle, in a run that makes one.
-    fn drizzled_in<'t>(&self, tier: &'t StorageTier) -> Option<&'t StorageTier> {
-        self.drizzle.map(|_| tier)
+    /// `home`, where a mosaic waits for its drizzle, in a run that makes one.
+    fn drizzled_at<'t>(&self, home: FrameHome<'t>) -> Option<FrameHome<'t>> {
+        self.drizzle.map(|_| home)
     }
 
     /// What `light`, the one at `idx`, offers as the reference: a FWHM only when registration

@@ -5,6 +5,7 @@ use palantir::Visibility;
 use crate::core::document::item_id::ItemId;
 
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
@@ -29,6 +30,7 @@ pub(crate) struct DrawCtx<'a> {
     /// The item recorded whatever the cull says; see
     /// [`Gestures::held_item`](crate::gui::pane::graph_ui::gesture::gestures::Gestures::held_item).
     pub(super) held: Option<ItemId>,
+    pub(super) pointer: PointerClaim,
 }
 
 impl<'a> DrawCtx<'a> {
@@ -63,6 +65,12 @@ impl<'a> DrawCtx<'a> {
 
     pub(crate) const fn words(self) -> Visibility {
         self.detail.words()
+    }
+
+    /// Whether a gesture holds the pointer, in this pane or another, which a click acts beside in
+    /// neither.
+    pub(crate) const fn pointer(self) -> PointerClaim {
+        self.pointer
     }
 
     pub(crate) fn is_held(self, item: ItemId) -> bool {

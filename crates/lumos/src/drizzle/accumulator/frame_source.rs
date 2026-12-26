@@ -149,8 +149,8 @@ impl<'a> FrameSource<'a> {
         }
     }
 
-    pub(super) const fn width(&self) -> usize {
-        self.size.width
+    pub(super) const fn size(&self) -> USize2 {
+        self.size
     }
 
     /// What `pixel` deposits, its drop centred at `centre` of the output.
@@ -267,15 +267,12 @@ impl<'a> FrameSource<'a> {
     ///
     /// The output rows and columns widened by `reach.output` (a rotated drop also reaches the band
     /// from beside the grid) are taken back to the input, and the pixels within `reach.input` of
-    /// that are scanned. Exact rather than estimated, and generous by a row and a column, since
-    /// over-scanning costs one transform and a rejected test per pixel while under-scanning would
-    /// drop flux.
-    ///
-    /// A closed-form map also limits each row to the columns its outline spans there, so a band of
-    /// a rotated frame reads the slanted strip of the input that reaches it. A SIP map scans whole
-    /// rows: its outline is sampled, and a fold it does not see would lose drops at its columns.
-    /// Every pixel of a row is then tried, so the pixels its inverse cannot place are counted the
-    /// same whatever the bands.
+    /// that are scanned, in each row the columns the outline spans there, so a band of a rotated
+    /// frame reads the slanted strip of the input that reaches it. Exact rather than estimated, and
+    /// generous by a row and a column, as under-scanning would drop flux. A pixel more costs one
+    /// position and a rejected test, and under a SIP correction the position is a Newton inversion:
+    /// bands that scanned whole rows of a frame turned by 90° each inverted all of it, 29 times the
+    /// time of a frame that is not turned.
     pub(super) fn band_scan(
         &self,
         rows: &Range<usize>,

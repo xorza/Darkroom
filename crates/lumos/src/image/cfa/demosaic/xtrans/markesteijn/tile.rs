@@ -24,7 +24,7 @@ const THIRD: f32 = 0.333_333_34;
 /// Laid out as librtprocess lays its tile out, each in its own buffer rather than aliased.
 #[derive(Debug)]
 pub(super) struct Tile {
-    directions: usize,
+    dirs: usize,
     /// The tile's region of the frame and [`READ_REACH`] around it, balanced, in the crop's stride.
     input: Vec<f32>,
     rgb: Vec<[f32; 3]>,
@@ -57,15 +57,15 @@ pub(super) struct TileJob<'a> {
 }
 
 impl Tile {
-    pub(super) fn new(directions: usize) -> Self {
+    pub(super) fn new(dirs: usize) -> Self {
         Self {
-            directions,
+            dirs,
             input: vec![0.0; CROP * CROP],
-            rgb: vec![[0.0; 3]; directions * TILE * TILE],
+            rgb: vec![[0.0; 3]; dirs * TILE * TILE],
             yuv: vec![0.0; 3 * YUV_SIDE * YUV_SIDE],
-            drv: vec![0.0; directions * DRV_SIDE * DRV_SIDE],
-            homo: vec![0; directions * TILE * TILE],
-            homosum: vec![0; directions * TILE * TILE],
+            drv: vec![0.0; dirs * DRV_SIDE * DRV_SIDE],
+            homo: vec![0; dirs * TILE * TILE],
+            homosum: vec![0; dirs * TILE * TILE],
             homosummax: vec![0; TILE * TILE],
             row_sums: vec![0; TILE * TILE],
             green_bounds: vec![[0.0; 2]; TILE * HALF_TILE],
@@ -73,12 +73,12 @@ impl Tile {
         }
     }
 
-    pub(super) const fn bytes(directions: usize) -> usize {
+    pub(super) const fn bytes(dirs: usize) -> usize {
         CROP * CROP * size_of::<f32>()
-            + directions * TILE * TILE * size_of::<[f32; 3]>()
+            + dirs * TILE * TILE * size_of::<[f32; 3]>()
             + 3 * YUV_SIDE * YUV_SIDE * size_of::<f32>()
-            + directions * DRV_SIDE * DRV_SIDE * size_of::<f32>()
-            + 2 * directions * TILE * TILE
+            + dirs * DRV_SIDE * DRV_SIDE * size_of::<f32>()
+            + 2 * dirs * TILE * TILE
             + 2 * TILE * TILE
             + TILE * HALF_TILE * size_of::<[f32; 2]>()
     }
@@ -533,10 +533,10 @@ impl Tile {
     /// own direction.
     #[inline(always)]
     fn derivatives<S: Isa>(&mut self, isa: S, mrow: usize, mcol: usize) {
-        const DIRECTION_STEPS: [[isize; 2]; 4] = [[0, 1], [1, 0], [1, 1], [1, -1]];
+        const DIR_STEPS: [[isize; 2]; 4] = [[0, 1], [1, 0], [1, 1], [1, -1]];
         let plane = YUV_SIDE * YUV_SIDE;
         let two = isa.splat_f32(2.0);
-        for d in 0..self.directions {
+        for d in 0..self.dirs {
             let (y_plane, rest) = self.yuv.split_at_mut(plane);
             let (pb_plane, pr_plane) = rest.split_at_mut(plane);
             for row in 4..mrow - 4 {
@@ -555,7 +555,7 @@ impl Tile {
                     *pr = (r - luma) * 0.67815;
                 }
             }
-            let [dr, dc] = DIRECTION_STEPS[d & 3];
+            let [dr, dc] = DIR_STEPS[d & 3];
             let count = mcol - 10;
             for row in 5..mrow - 5 {
                 let out_at = (d * DRV_SIDE + (row - 5)) * DRV_SIDE;
@@ -623,13 +623,13 @@ impl Tile {
             for (col, tr) in threshold.iter_mut().enumerate() {
                 let (first, second) = (line(0, row)[col + 1], line(1, row)[col + 1]);
                 let mut least = if first < second { first } else { second };
-                for d in 2..self.directions {
+                for d in 2..self.dirs {
                     let value = line(d, row)[col + 1];
                     least = if value < least { value } else { least };
                 }
                 *tr = least * 8.0;
             }
-            for d in 0..self.directions {
+            for d in 0..self.dirs {
                 let (above, centre, below) = (line(d, row - 1), line(d, row), line(d, row + 1));
                 let out_at = Self::at(d, row, 6);
                 let out = &mut self.homo[out_at..out_at + count];
@@ -650,7 +650,7 @@ impl Tile {
     /// over the tile's own part: five columns along each row, then five of those rows.
     fn homogeneity_sums(&mut self, own: &OwnedPart) {
         let cols = own.cols.clone();
-        for d in 0..self.directions {
+        for d in 0..self.dirs {
             for row in own.rows.start - 2..own.rows.end + 2 {
                 let homo =
                     &self.homo[Self::at(d, row, cols.start - 2)..Self::at(d, row, cols.end + 2)];
@@ -678,7 +678,7 @@ impl Tile {
             out.copy_from_slice(
                 &self.homosum[Self::at(0, row, cols.start)..Self::at(0, row, cols.end)],
             );
-            for d in 1..self.directions {
+            for d in 1..self.dirs {
                 let sums = &self.homosum[Self::at(d, row, cols.start)..Self::at(d, row, cols.end)];
                 for (most, &sum) in out.iter_mut().zip(sums) {
                     *most = (*most).max(sum);
@@ -706,10 +706,10 @@ impl Tile {
         for row in own.rows.clone() {
             for col in own.cols.clone() {
                 let mut hm = [0u8; 8];
-                for (d, sum) in hm.iter_mut().enumerate().take(self.directions) {
+                for (d, sum) in hm.iter_mut().enumerate().take(self.dirs) {
                     *sum = self.homosum[Self::at(d, row, col)];
                 }
-                for d in 4..self.directions {
+                for d in 4..self.dirs {
                     if hm[d - 4] < hm[d] {
                         hm[d - 4] = 0;
                     } else if hm[d - 4] > hm[d] {
@@ -718,7 +718,7 @@ impl Tile {
                 }
                 let maxval = self.homosummax[row * TILE + col];
                 let mut avg = [0.0f32; 4];
-                for (d, &sum) in hm.iter().enumerate().take(self.directions) {
+                for (d, &sum) in hm.iter().enumerate().take(self.dirs) {
                     if sum >= maxval {
                         let rgb = self.rgb[Self::at(d, row, col)];
                         for c in 0..3 {
@@ -818,14 +818,14 @@ mod tests {
     /// spans end in a partial vector.
     #[test]
     fn the_plane_stages_agree_on_every_isa() {
-        for (directions, rows, cols) in [(8, TILE, TILE), (4, TILE - 21, TILE - 13)] {
+        for (dirs, rows, cols) in [(8, TILE, TILE), (4, TILE - 21, TILE - 13)] {
             let mut rng = Rng::seeded(7);
-            let mut seeded = Tile::new(directions);
+            let mut seeded = Tile::new(dirs);
             for rgb in &mut seeded.rgb {
                 *rgb = [rng.unit_f32(), rng.unit_f32(), rng.unit_f32()];
             }
             let run = |tier: IsaTier| {
-                let mut tile = Tile::new(directions);
+                let mut tile = Tile::new(dirs);
                 tile.rgb.clone_from(&seeded.rgb);
                 tier.run(PlaneStages {
                     tile: &mut tile,

@@ -9,7 +9,7 @@ use common::Buffer2;
 use glam::Vec2;
 
 use crate::internals::synthetic::bg_map;
-use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SkyNoise};
+use crate::internals::synthetic::sky_field::{GaussianStars, Sky, SkyField, SyntheticSkyNoise};
 use crate::internals::synthetic::star_profiles::{StarProfile, SyntheticStar};
 use crate::math::fwhm;
 use crate::star_detection::deblend::region::Region;
@@ -23,7 +23,7 @@ use common::USize2;
 /// The sky these stage tests detect against: bright enough to matter, quiet enough to detect on.
 const DETECTION_SKY: Sky = Sky {
     level: 0.1,
-    noise: Some(SkyNoise {
+    noise: Some(SyntheticSkyNoise {
         sigma: 0.01,
         seed: 42,
     }),

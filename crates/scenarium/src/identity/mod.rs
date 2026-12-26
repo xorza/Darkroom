@@ -78,6 +78,14 @@ impl PortId {
         Self::mint_from(Id::<Self>::unique().as_u128() as u32, taken)
     }
 
+    /// The id a port moves to when `old` means nothing on the declaration it moves to: derived
+    /// from `old`, so two moves of one record agree, and one `taken` does not hold.
+    pub(crate) fn moved(old: Self, taken: impl Fn(Self) -> bool) -> Self {
+        let digest = blake3::hash(&old.get().to_le_bytes());
+        let [a, b, c, d, ..] = *digest.as_bytes();
+        Self::mint_from(u32::from_le_bytes([a, b, c, d]), taken)
+    }
+
     /// The first id from `seed` upward, past `u32::MAX` to 1, that `taken` does not hold.
     fn mint_from(seed: u32, taken: impl Fn(Self) -> bool) -> Self {
         (0..=u32::MAX)
@@ -207,6 +215,19 @@ mod tests {
         );
         let minted = PortId::mint(|id| id.get() % 2 == 0);
         assert_eq!(minted.get() % 2, 1);
+    }
+
+    /// A moved id depends on the old one alone, and gives way to a taken one as a mint does.
+    #[test]
+    fn a_moved_id_is_derived_from_the_old_one() {
+        let [one, two] = [1, 2].map(|id| PortId::moved(PortId::new(id), |_| false));
+        assert_eq!(PortId::moved(PortId::new(1), |_| false), one);
+        assert_ne!(one, two);
+        assert_ne!(one, PortId::new(1));
+        assert_eq!(
+            PortId::moved(PortId::new(1), |id| id == one),
+            PortId::mint_from(one.get().wrapping_add(1), |_| false)
+        );
     }
 
     /// A port id is written as its bare number, and a file's 0 is refused where it is read.

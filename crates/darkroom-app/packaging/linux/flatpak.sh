@@ -7,7 +7,8 @@
 #   flatpak install --user darkroom.flatpak
 #
 # Environment:
-#   BUNDLE_DIR   where the bundle is staged (default target/<profile>/bundle/linux)
+#   BUNDLE_DIR   where darkroom.flatpak and darkroom.debug are written (default
+#                target/<profile>/bundle/linux)
 #   PROFILE      cargo profile to build and bundle (default release)
 #   BRANCH       flatpak branch to export under (default master)
 #   RUNTIME_VER  freedesktop runtime/SDK version (default 25.08)
@@ -26,6 +27,8 @@
 # The bundle carries the binary without its debug info, which goes to darkroom.debug beside it,
 # linked by debuglink: keep it to symbolicate a crash from this build.
 set -euo pipefail
+# Read against the caller's folder, which the `cd` leaves.
+case "${BUNDLE_DIR:-/}" in /*) ;; *) BUNDLE_DIR=$PWD/$BUNDLE_DIR ;; esac
 cd "$(dirname "$0")"
 ROOT=$(cd ../../../.. && pwd)
 
@@ -49,11 +52,13 @@ case "$PROFILE" in
 esac
 BIN="$TARGET_DIR/darkroom"
 
-WORK="${BUNDLE_DIR:-$TARGET_DIR/bundle/linux}"
+# Staged here whatever BUNDLE_DIR names, as the `rm`s below clear it.
+WORK="$TARGET_DIR/bundle/linux"
 BUILD="$WORK/build"
 REPO="$WORK/repo"
-BUNDLE="$WORK/darkroom.flatpak"
-DEBUG="$WORK/darkroom.debug"
+OUT="${BUNDLE_DIR:-$WORK}"
+BUNDLE="$OUT/darkroom.flatpak"
+DEBUG="$OUT/darkroom.debug"
 
 missing=()
 for ref in "org.freedesktop.Platform//$RUNTIME_VER" "org.freedesktop.Sdk//$RUNTIME_VER" \
@@ -96,18 +101,13 @@ fi
 
 [ -x "$BIN" ] || { echo "error: no binary at $BIN" >&2; exit 1; }
 
-# Guards the `rm -rf` below against an unrelated tree.
-if [ -e "$BUILD/metadata" ]; then
-  grep -qx "name=$APP_ID" "$BUILD/metadata" ||
-    { echo "error: $BUILD exists and is not $APP_ID" >&2; exit 1; }
-fi
 rm -rf "$BUILD"
 
 echo "assembling $BUILD"
 flatpak build-init "$BUILD" "$APP_ID" org.freedesktop.Sdk org.freedesktop.Platform "$RUNTIME_VER"
 FILES="$BUILD/files"
 # Debug info into its own file; the shipped binary names it by debuglink.
-mkdir -p "$FILES/bin"
+mkdir -p "$FILES/bin" "$OUT"
 objcopy --only-keep-debug "$BIN" "$DEBUG"
 objcopy --strip-debug --add-gnu-debuglink="$DEBUG" "$BIN" "$FILES/bin/darkroom"
 chmod 755 "$FILES/bin/darkroom"
@@ -139,7 +139,6 @@ flatpak build-finish "$BUILD" --command=darkroom "${finish[@]}"
 
 echo "exporting to $REPO"
 flatpak build-export "$REPO" "$BUILD" "$BRANCH"
-mkdir -p "$(dirname "$BUNDLE")"
 # Without the runtime repo the bundle installs only where the freedesktop runtime already is.
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
   "$REPO" "$BUNDLE" "$APP_ID" "$BRANCH"

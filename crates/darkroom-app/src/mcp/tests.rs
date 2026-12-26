@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
-use std::path::PathBuf;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Barrier};
 use std::thread::JoinHandle;
@@ -10,8 +11,9 @@ use common::internals::alone::alone;
 use common::internals::running_threads;
 use common::{LogRing, TempDir, fs, par, thread as threads};
 use darkroom::driver::error::DriverError;
+use darkroom::driver::listed::Listed;
 use darkroom::driver::state::{Detail, NodeRun};
-use darkroom::driver::{DisplayKind, SessionConfig};
+use darkroom::driver::{DisplayKind, Driver, SessionConfig};
 use darkroom::internals::fixture;
 use glam::UVec2;
 use palantir::SystemScale;
@@ -21,7 +23,7 @@ use crate::mcp::connection::{Connection, UNANSWERED_MAX};
 use crate::mcp::content::{Content, ToolAnswer};
 use crate::mcp::protocol::{Generation, Protocol, Step};
 use crate::mcp::server_end::{ServeUntil, ServerEnd, ServerEnds};
-use crate::mcp::session_thread::{self, Ended, Job, Session, SessionThread, ToolError};
+use crate::mcp::session_thread::{self, Ended, Job, McpSession, SessionThread, ToolError};
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 
@@ -126,26 +128,46 @@ fn server_meta() -> Value {
 }
 
 /// A session on `document`, or on a new one, whose end `ends` is told.
-fn start(
-    display: DisplayKind,
-    document: Option<PathBuf>,
-    ends: &ServerEnds,
-) -> Result<SessionThread, DriverError> {
+fn start(display: DisplayKind, document: Option<PathBuf>, ends: &ServerEnds) -> SessionThread {
+    SessionThread::start(
+        move || launch(display, document.as_deref()),
+        ends.sender.clone(),
+    )
+}
+
+fn launch(display: DisplayKind, document: Option<&Path>) -> Result<Driver, DriverError> {
     let config = SessionConfig {
         display,
         size: UVec2::new(800, 600),
         scale: SystemScale::ONE,
     };
-    SessionThread::start(
-        move || session_thread::launch(config, LogRing::default(), document.as_deref()),
+    session_thread::launch(config, LogRing::default(), document)
+}
+
+/// A headless server whose session waits to be made on `document` until the sender drops.
+fn connect_waiting(document: Option<PathBuf>) -> (Connected, Sender<()>) {
+    let (release, released) = mpsc::channel();
+    let ends = ServerEnds::new();
+    let session = SessionThread::start(
+        move || {
+            released.recv().unwrap_err();
+            launch(DisplayKind::Cpu, document.as_deref())
+        },
         ends.sender.clone(),
-    )
+    );
+    let connected = serve(
+        Generation::Legacy,
+        session,
+        ends,
+        ServeUntil::SessionOrClient,
+    );
+    (connected, release)
 }
 
 /// A client of a headless server of a session on `document`, or on a new one.
 fn connect(generation: Generation, display: DisplayKind, document: Option<PathBuf>) -> Connected {
     let ends = ServerEnds::new();
-    let session = start(display, document, &ends).unwrap();
+    let session = start(display, document, &ends);
     serve(generation, session, ends, ServeUntil::SessionOrClient)
 }
 
@@ -208,7 +230,7 @@ fn hold(session: &SessionThread) -> Sender<()> {
 
 fn run(
     session: &SessionThread,
-    job: impl FnOnce(&mut Session) -> Result<Vec<Content>, ToolError> + Send + 'static,
+    job: impl FnOnce(&mut McpSession) -> Result<Vec<Content>, ToolError> + Send + 'static,
 ) -> Receiver<ToolAnswer> {
     let (answer, answered) = mpsc::channel();
     session
@@ -339,7 +361,7 @@ fn an_opened_project_is_driven_through_the_tools() {
     let early = parsed(&answers[0]["result"]["content"][0]);
     assert_eq!(
         (&early["document"], &early["graphs"][0]["nodes"]),
-        (&Value::Null, &json!([])),
+        (&Value::Null, &json!({ "items": [] })),
         "the session starts on a new document"
     );
 
@@ -348,7 +370,7 @@ fn an_opened_project_is_driven_through_the_tools() {
     let opened = client.call_json("darkroom_open", &json!({ "project": project }));
     assert_eq!(opened["build"], env!("DARKROOM_BUILD"));
     assert_eq!(
-        opened["state"]["graphs"][0]["nodes"]
+        opened["state"]["graphs"][0]["nodes"]["items"]
             .as_array()
             .unwrap()
             .len(),
@@ -362,25 +384,25 @@ fn an_opened_project_is_driven_through_the_tools() {
         keys
     };
     let main = &opened["state"]["graphs"][0];
-    assert_eq!(keys(&main["nodes"][0]), ["func", "name", "screen"]);
+    assert_eq!(keys(&main["nodes"]["items"][0]), ["func", "name", "screen"]);
     assert_eq!(main.get("details"), None);
     let state = client.call_json("darkroom_state", &json!({ "detail": "detailed" }));
     let main = &state["graphs"][0];
     assert_eq!(
-        keys(&main["nodes"][0]["details"]),
+        keys(&main["nodes"]["items"][0]["details"]),
         [
             "disabled", "events", "id", "inputs", "outputs", "run", "triggers"
         ]
     );
     assert_eq!(main["name"], "main");
-    let names: Vec<&str> = main["nodes"]
+    let names: Vec<&str> = main["nodes"]["items"]
         .as_array()
         .unwrap()
         .iter()
         .map(|node| node["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, [BRIGHTNESS, BRIGHTNESS]);
-    assert!(main["details"]["wires"].as_array().unwrap().is_empty());
+    assert_eq!(main["details"]["wires"], json!({ "items": [] }));
 
     let message = client.call_error(
         "darkroom_act",
@@ -403,7 +425,7 @@ fn an_opened_project_is_driven_through_the_tools() {
         "darkroom_act",
         &json!({ "actions": [{ "click": { "at": second } }] }),
     );
-    assert_eq!(report["selection"], json!([BRIGHTNESS]));
+    assert_eq!(report["selection"], json!({ "items": [BRIGHTNESS] }));
 
     // Each bad action refuses its batch before any of it plays: the click on the empty corner,
     // which would clear the selection, does not run.
@@ -449,7 +471,10 @@ fn an_opened_project_is_driven_through_the_tools() {
     );
     let kept = client.call_json("darkroom_state", &json!({}));
     assert_eq!(kept["document"], project.to_str().unwrap());
-    assert_eq!(kept["graphs"][0]["selection"], json!([BRIGHTNESS]));
+    assert_eq!(
+        kept["graphs"][0]["selection"],
+        json!({ "items": [BRIGHTNESS] })
+    );
 
     let no_shot = client.call_error("darkroom_shot", &json!({}));
     assert!(no_shot.contains("GPU display"), "{no_shot}");
@@ -458,7 +483,10 @@ fn an_opened_project_is_driven_through_the_tools() {
         "darkroom_act",
         &json!({ "actions": [{ "hover": { "screen": [10.0, 10.0] } }], "shot": {} }),
     );
-    assert_eq!(parsed(&acted[0])["selection"], json!([BRIGHTNESS]));
+    assert_eq!(
+        parsed(&acted[0])["selection"],
+        json!({ "items": [BRIGHTNESS] })
+    );
     assert_eq!(
         text(&acted[1]),
         format!("The actions ran; the shot after them failed: {no_shot}")
@@ -470,7 +498,7 @@ fn an_opened_project_is_driven_through_the_tools() {
             &new["state"]["document"],
             &new["state"]["graphs"][0]["nodes"]
         ),
-        (&Value::Null, &json!([])),
+        (&Value::Null, &json!({ "items": [] })),
         "no project is a new unsaved document"
     );
     let missing = dir.path().join("missing").join("scene.darkroom");
@@ -482,6 +510,21 @@ fn an_opened_project_is_driven_through_the_tools() {
         Value::Null,
         "a project that does not open leaves the new document open"
     );
+}
+
+/// A list writes how many it left out where it left any.
+#[test]
+fn a_cut_list_says_how_many_it_omitted() {
+    for (omitted, written) in [
+        (0, json!({ "items": ["a"] })),
+        (2, json!({ "items": ["a"], "omitted": 2 })),
+    ] {
+        let list = Listed {
+            items: vec!["a"],
+            omitted: NonZeroUsize::new(omitted),
+        };
+        assert_eq!(serde_json::to_value(list).unwrap(), written);
+    }
 }
 
 /// A node's run is in the protocol by the report's own names.
@@ -533,12 +576,12 @@ fn a_quit_ends_the_session_and_answers_the_calls_that_wait() {
         (&quit_answer["id"], &quit_answer["result"]["isError"]),
         (&json!(quit), &json!(false))
     );
-    let message = text(&quit_answer["result"]["content"][0]);
-    assert!(
-        message.starts_with("The editor quit at action 1 of 2"),
-        "{message}"
+    assert_eq!(
+        text(&quit_answer["result"]["content"][0]),
+        "The editor quit at action 1 of 2, and the session is closed; the actions after it did not \
+         run."
     );
-    let why = "the session ended when an action quit the editor";
+    let why = "the session ended when the editor quit";
     assert_eq!(
         client.answer().unwrap(),
         json!({
@@ -602,7 +645,7 @@ fn a_panic_ends_the_session() {
 #[test]
 fn beside_a_window_the_server_outlives_the_session() {
     let ends = ServerEnds::new();
-    let session = start(DisplayKind::Cpu, None, &ends).unwrap();
+    let session = start(DisplayKind::Cpu, None, &ends);
     let Connected {
         mut client,
         session,
@@ -626,7 +669,7 @@ fn beside_a_window_the_server_outlives_the_session() {
 
     let ends = ServerEnds::new();
     let window = ends.sender.clone();
-    let session = start(DisplayKind::Cpu, None, &ends).unwrap();
+    let session = start(DisplayKind::Cpu, None, &ends);
     let Connected {
         mut client,
         session,
@@ -652,7 +695,8 @@ fn beside_a_window_the_server_outlives_the_session() {
     assert_eq!(client.answer(), None);
     assert!(matches!(server.join().unwrap(), ServerEnd::WindowClosed));
 
-    let session = SessionThread::not_started(&DriverError::NativeDialog);
+    let ends = ServerEnds::new();
+    let session = SessionThread::start(|| Err(DriverError::WindowClosed), ends.sender.clone());
     let Connected {
         mut client,
         session: _session,
@@ -660,14 +704,14 @@ fn beside_a_window_the_server_outlives_the_session() {
     } = serve(
         Generation::Legacy,
         session,
-        ServerEnds::new(),
+        ends,
         ServeUntil::ClientOrWindow,
     );
     let tools = client.request("tools/list", json!({}));
     assert_eq!(tools["tools"].as_array().unwrap().len(), 6);
     assert_eq!(
         client.call_error("darkroom_state", &json!({})),
-        format!("the session did not start: {}", DriverError::NativeDialog)
+        "the session did not start: the window is gone, and the session with it"
     );
 }
 
@@ -877,16 +921,60 @@ fn a_shot_is_an_image_and_its_legend() {
     );
 }
 
-/// A document that does not open keeps the session from starting.
+/// The server reads before its session is made: the handshake and the list of tools are answered,
+/// and a call waits for the session.
 #[test]
-fn a_document_that_does_not_open_is_refused() {
-    let dir = TempDir::new("darkroom-mcp-start");
-    let missing = dir.join("missing.darkroom");
-    let refused = start(DisplayKind::Cpu, Some(missing), &ServerEnds::new()).unwrap_err();
-    assert!(
-        refused.to_string().starts_with("the editor did not open "),
-        "{refused}"
+fn the_server_answers_before_its_session_is_made() {
+    // The handshake is in the connect.
+    let (connected, release) = connect_waiting(None);
+    let Connected {
+        mut client,
+        session: _session,
+        ..
+    } = connected;
+    let state = client.ask_tool("darkroom_state", &json!({}));
+    let tools = client.request("tools/list", json!({}));
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 6);
+    drop(release);
+    let answer = client.answer().unwrap();
+    assert_eq!(
+        (&answer["id"], &answer["result"]["isError"]),
+        (&json!(state), &json!(false))
     );
+}
+
+/// A headless server on a document that does not open ends, and a call asked meanwhile says why; so
+/// does one whose session panics as it is made, with the panic.
+#[test]
+fn a_session_that_is_not_made_ends_a_headless_server() {
+    let dir = TempDir::new("darkroom-mcp-start");
+    let (connected, release) = connect_waiting(Some(dir.join("missing.darkroom")));
+    let Connected {
+        mut client,
+        session: _session,
+        server,
+    } = connected;
+    let asked = client.ask_tool("darkroom_state", &json!({}));
+    // The ping's answer shows that the call waits by now.
+    client.request("ping", json!({}));
+    drop(release);
+    let answer = client.answer().unwrap();
+    assert_eq!(answer["id"], asked);
+    let message = text(&answer["result"]["content"][0]);
+    assert!(
+        message.starts_with("the session did not start: the editor did not open "),
+        "{message}"
+    );
+    assert_eq!(client.answer(), None);
+    assert!(matches!(server.join().unwrap(), ServerEnd::NotStarted));
+
+    let ends = ServerEnds::new();
+    let session = SessionThread::start(|| panic!("boom"), ends.sender.clone());
+    assert!(ended(&session).starts_with("the session ended when the editor panicked: boom at "));
+    assert!(matches!(
+        ends.receiver.recv().unwrap(),
+        ServerEnd::Session(Ended::Panic(panic)) if panic.starts_with("boom at ")
+    ));
 }
 
 /// The threads a served editor runs on: the pool, one worker a core, two for the document's

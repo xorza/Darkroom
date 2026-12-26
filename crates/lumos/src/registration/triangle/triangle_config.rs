@@ -7,7 +7,7 @@ use crate::error::InvalidConfigField;
 /// matches: the estimators fit no reflection and RANSAC refuses a mirrored hypothesis, so a
 /// mirrored match could only vote for wrong pairs. A frame set of mixed row order, the usual
 /// source of a mirror, is refused at admission.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TriangleConfig {
     /// How far two triangles' side ratios may differ and still match, whose chance matches
     /// grow with its square. Default: 0.005, about 1 px over the 200 px between the brightest stars.

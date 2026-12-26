@@ -29,6 +29,7 @@ use scenarium::{DynamicValue, ProgramId};
 use crate::core::document::Document;
 use crate::core::wake::Wake;
 use crate::gui::state::preview_store::error::DrawablePreviewError;
+use crate::gui::state::preview_store::job_queue::{Jobs, Retired};
 use crate::gui::state::preview_store::preview_converter::{
     Card, Converted, Job, Outcome, PreviewConverter, Thumbnail, Ticket, Work,
 };
@@ -108,6 +109,15 @@ impl StoredContent {
                 source: &unstretched.source,
                 stretch: unstretched.stretch,
             }),
+            Self::Text(_) | Self::Error(_) => None,
+        }
+    }
+
+    /// What an image leaves to free: its source, retired as no frame frees one.
+    fn into_retired(self) -> Option<Retired> {
+        match self {
+            Self::Image(DrawablePreview { source, .. })
+            | Self::Unstretched(UnstretchedPreview { source, .. }) => Some(Retired::Source(source)),
             Self::Text(_) | Self::Error(_) => None,
         }
     }
@@ -297,6 +307,7 @@ impl PreviewStore {
                 Landing {
                     entries,
                     converting,
+                    jobs: converter.jobs(),
                 },
                 ui,
                 converted,
@@ -332,18 +343,20 @@ impl PreviewStore {
 
     /// Drop `program_id`'s value, and void its conversions in flight.
     pub(crate) fn remove(&mut self, program_id: ProgramId) {
-        self.entries.remove(&program_id);
+        let removed = self.entries.remove(&program_id);
         self.converting.remove(&program_id);
-        self.converter
-            .jobs()
-            .retain(|job| job.program_id != program_id);
+        let jobs = self.converter.jobs();
+        jobs.retire(removed.and_then(StoredContent::into_retired));
+        jobs.retain(|job| job.program_id != program_id);
     }
 
     /// Drop every value, and every conversion still in flight.
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
         self.converting.clear();
-        self.converter.jobs().retain(|_| false);
+        let jobs = self.converter.jobs();
+        let dropped = self.entries.drain();
+        jobs.retire(dropped.filter_map(|(_, content)| content.into_retired()));
+        jobs.retain(|_| false);
     }
 
     /// Release every presentation resource the document no longer retains.
@@ -356,8 +369,12 @@ impl PreviewStore {
     /// with no run. One still converting waits for it, since converting its older source now would
     /// land after it and show the older value.
     pub(crate) fn reconcile(&mut self, document: &Document) {
-        self.entries
-            .retain(|program_id, _| document.holds_preview_node(*program_id));
+        let gone = self
+            .entries
+            .extract_if(|program_id, _| !document.holds_preview_node(*program_id));
+        self.converter
+            .jobs()
+            .retire(gone.filter_map(|(_, content)| content.into_retired()));
         self.converting
             .retain(|program_id, _| document.holds_preview_node(*program_id));
         self.syncs += 1;
@@ -493,9 +510,11 @@ impl Publisher<'_> {
 struct Landing<'a> {
     entries: &'a mut HashMap<ProgramId, StoredContent>,
     converting: &'a mut HashMap<ProgramId, Converting>,
+    /// Takes what the landing lets go of.
+    jobs: &'a Jobs,
 }
 
-/// Land one finished conversion, or drop it when it no longer has a place.
+/// Land one finished conversion, or retire it when it no longer has a place.
 fn accept(landing: Landing<'_>, ui: &Ui, converted: Converted) {
     let Converted {
         program_id,
@@ -504,13 +523,14 @@ fn accept(landing: Landing<'_>, ui: &Ui, converted: Converted) {
     } = converted;
     match outcome {
         Outcome::Card(card) => land_card(landing, ui, program_id, ticket, card),
-        Outcome::Full(raster) => {
-            if let Some(StoredContent::Image(image)) = landing.entries.get_mut(&program_id)
-                && image.ticket == ticket
+        Outcome::Full(raster) => match landing.entries.get_mut(&program_id) {
+            Some(StoredContent::Image(image))
+                if image.ticket == ticket && matches!(image.full, FullImage::Converting { .. }) =>
             {
                 image.land_full(ui, raster);
             }
-        }
+            _ => landing.jobs.retire(raster.ok().map(Retired::Full)),
+        },
     }
 }
 
@@ -520,13 +540,15 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
     let Landing {
         entries,
         converting,
+        jobs,
     } = landing;
-    let Some(span) = converting.get_mut(&program_id) else {
+    let Some(span) = converting
+        .get_mut(&program_id)
+        .filter(|span| ticket >= span.oldest)
+    else {
+        jobs.retire(card.into_source().map(Retired::Source));
         return;
     };
-    if ticket < span.oldest {
-        return;
-    }
     if ticket == span.newest {
         converting.remove(&program_id);
     } else {
@@ -569,11 +591,15 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
                     stretch,
                     ticket,
                 }),
-                Err(error) => StoredContent::Error(error.into()),
+                Err(error) => {
+                    jobs.retire([Retired::Source(source)]);
+                    StoredContent::Error(error.into())
+                }
             }
         }
     };
-    entries.insert(program_id, content);
+    let replaced = entries.insert(program_id, content);
+    jobs.retire(replaced.and_then(StoredContent::into_retired));
 }
 
 impl FullImage {
@@ -631,12 +657,8 @@ impl DrawablePreview {
             || matches!(&self.full, FullImage::Resident(full) if !full.is_resident())
     }
 
-    /// Upload the raster over the next frames, as a whole one would hold this frame. An image that
-    /// let its texture go while it converted takes none.
+    /// Upload the raster over the next frames, as a whole one would hold this frame.
     fn land_full(&mut self, ui: &Ui, raster: Result<Raster, DrawablePreviewError>) {
-        if !matches!(self.full, FullImage::Converting { .. }) {
-            return;
-        }
         self.full = match raster.and_then(|raster| Ok(ui.stream_image(raster)?)) {
             Ok(handle) => FullImage::Uploading(handle),
             Err(error) => FullImage::Failed(error),
@@ -730,6 +752,7 @@ pub(crate) mod internals {
                 Landing {
                     entries: &mut self.entries,
                     converting: &mut self.converting,
+                    jobs: self.converter.jobs(),
                 },
                 ui,
                 program_id,
@@ -763,6 +786,7 @@ pub(crate) mod test_internals {
                 Landing {
                     entries: &mut self.entries,
                     converting: &mut self.converting,
+                    jobs: self.converter.jobs(),
                 },
                 ui,
                 converted,

@@ -57,7 +57,6 @@ impl Sampler {
         debug_assert!(sample_size <= MAX_SAMPLE_SIZE);
         let mut by_confidence: Vec<usize> = (0..confidences.len()).collect();
         by_confidence.sort_by(|&a, &b| confidences[b].total_cmp(&confidences[a]));
-        let phase_len = guided_phase_iterations(sample_size, config);
         let n = confidences.len();
         let phases = GUIDED_POOL_FRACTIONS.map(|fraction| {
             let pool_size = ((n as f64 * fraction).ceil() as usize)
@@ -65,7 +64,8 @@ impl Sampler {
                 .min(n);
             GuidedPhase {
                 pool_size,
-                iterations: phase_len.min(distinct_samples(pool_size, sample_size)),
+                iterations: guided_phase_iterations(pool_size, sample_size, config)
+                    .min(distinct_samples(pool_size, sample_size)),
             }
         });
         Self {
@@ -135,7 +135,7 @@ impl Sampler {
         sample.clear();
         let mut swap_targets = [0usize; MAX_SAMPLE_SIZE];
         for (i, target) in swap_targets[..k].iter_mut().enumerate() {
-            let j = self.rng.index(i..n);
+            let j = self.rng.idx(i..n);
             self.shuffle.swap(i, j);
             *target = j;
             sample.push(self.shuffle[i]);
@@ -146,26 +146,36 @@ impl Sampler {
     }
 }
 
-/// Iterations in each guided phase: enough to draw an all-inlier sample of `sample_size` with the
-/// configured confidence from a pool at least half inliers, the pools a guided phase is worth its
-/// cost on, and at least one.
-fn guided_phase_iterations(sample_size: usize, config: &RansacConfig) -> usize {
-    adaptive_iterations(0.5, sample_size, config.confidence, config.max_iterations)
+/// The iterations of a guided phase over a pool of `pool` pairs: enough to draw an all-inlier
+/// sample of `sample_size` with the configured confidence when half of the pool are inliers, the
+/// pools a guided phase is worth its cost on.
+fn guided_phase_iterations(pool: usize, sample_size: usize, config: &RansacConfig) -> usize {
+    adaptive_iterations(
+        pool.div_ceil(2),
+        pool,
+        sample_size,
+        config.confidence,
+        config.max_iterations,
+    )
 }
 
-/// The iterations after which an all-inlier sample of `sample_size` has been drawn with
-/// `confidence`, at `inlier_ratio`: `N = ⌈ln(1 − confidence) / ln(1 − wⁿ)⌉`, within
-/// `[1, max_iterations]`. `confidence` lies in `(0, 1)`, where the count is finite and positive.
+/// The iterations after which a sample of `sample_size` distinct pairs, all of them inliers, has
+/// been drawn with `confidence`, `inliers` of the `pairs` being inliers:
+/// `⌈ln(1 − confidence)/ln(1 − p)⌉` within `[1, max_iterations]`, where
+/// `p = Π (inliers − i)/(pairs − i)` over the sample's draws `i`. Fewer inliers than a sample
+/// draws are never one, and run every iteration. `confidence` lies in `(0, 1)`.
 #[expect(
     clippy::cast_sign_loss,
     reason = "both logarithms are negative, so their quotient is positive"
 )]
 pub(super) fn adaptive_iterations(
-    inlier_ratio: f64,
+    inliers: usize,
+    pairs: usize,
     sample_size: usize,
     confidence: f64,
     max_iterations: usize,
 ) -> usize {
+    debug_assert!(inliers <= pairs, "{inliers} inliers of {pairs} pairs");
     debug_assert!(
         confidence > 0.0,
         "a validated confidence lies in (0, 1), not {confidence}"
@@ -175,21 +185,17 @@ pub(super) fn adaptive_iterations(
         "a validated confidence lies in (0, 1), not {confidence}"
     );
     debug_assert!(max_iterations >= 1);
-    if inlier_ratio <= 0.0 || inlier_ratio >= 1.0 {
+    if inliers < sample_size {
+        return max_iterations;
+    }
+    let all_inliers: f64 = (0..sample_size)
+        .map(|drawn| (inliers - drawn) as f64 / (pairs - drawn) as f64)
+        .product();
+    if all_inliers >= 1.0 {
         return 1;
     }
-
-    let w_n = inlier_ratio
-        .libm_powi(i32::try_from(sample_size).expect("a minimal sample is a few points"));
-    if w_n >= 1.0 {
-        return 1;
-    }
-
-    // `w_n ∈ (0, 1)` by the guards above, so both logs are finite and negative.
-    let log_conf = (1.0 - confidence).libm_ln();
-    let log_outlier = (1.0 - w_n).libm_ln();
-
-    ((log_conf / log_outlier).ceil() as usize).clamp(1, max_iterations)
+    let iterations = (1.0 - confidence).libm_ln() / (-all_inliers).libm_ln_1p();
+    (iterations.ceil() as usize).clamp(1, max_iterations)
 }
 
 /// The distinct samples of `size` a pool of `pool` holds, `C(pool, size)`, saturating: a phase that

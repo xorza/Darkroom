@@ -228,14 +228,13 @@ impl DerivedFacts {
         self.mosaic_noise = mosaic_noise;
     }
 
-    /// Which end of the image the first stored row belongs to; `None` for a synthesized image.
+    /// Which end of the image the first stored row belongs to; `None` for a synthesized image, and
+    /// for one whose source states no order.
     ///
     /// Two frames are the same view only when both answer and the answers match; `None` is
     /// "cannot tell", not agreement.
     pub fn row_order(&self) -> Option<RowOrder> {
-        self.provenance
-            .as_ref()
-            .map(|provenance| provenance.row_order)
+        self.provenance.as_ref()?.row_order
     }
 
     /// Whether these samples came out of a demosaic and so carry its interpolation artifacts. A

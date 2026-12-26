@@ -75,9 +75,9 @@ use common::IntrospectEnum;
 use lens::DisplayStretch;
 use palantir::{DockDrop, DockOperation, DockState, SplitHalf, SplitSide, SplitSize, TabGroup};
 use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, DetachedGhost, DetachedNode, Graph as CoreGraph,
-    GraphId, GraphSet, InputPort, InstancePath, Library, Manifest, Node, NodeAddr, NodeId,
-    PathForm, ProgramId,
+    Compound, CompoundId, ConstValue, DetachedGhost, DetachedNode, Func, FuncId,
+    Graph as CoreGraph, GraphId, GraphSet, InputPort, InstancePath, Library, Manifest, Node,
+    NodeAddr, NodeId, PathForm, ProgramId,
 };
 use serde::Serialize;
 
@@ -418,11 +418,12 @@ impl Document {
 
     /// [`free_name()`] among the compounds' names but `except`'s, the one being renamed.
     pub(crate) fn free_compound_name(&self, wanted: &str, except: Option<CompoundId>) -> String {
-        free_name(wanted, self.graphs.compounds().len(), |name| {
-            self.graphs
-                .compounds()
-                .any(|(id, compound)| Some(id) != except && compound.decl.name == name)
-        })
+        let held = self.graphs.compounds();
+        let held = held.filter(|&(id, _)| Some(id) != except);
+        free_name(
+            wanted,
+            held.map(|(_, compound)| compound.decl.name.as_str()),
+        )
     }
 
     /// The compounds no node places, then those only they placed, in removal order. What Remove
@@ -569,29 +570,52 @@ impl Document {
     }
 
     /// Whether `program_id` names a preview node the document holds. Stricter than a graph's
-    /// [`Graph::holds`](scenarium::Graph::holds): the preview store holds textures up to 8192²
-    /// RGBA8, so a value whose key is not a live preview node releases at the next sweep.
+    /// [`Graph::holds`](scenarium::Graph::holds): the preview store holds textures as large as the
+    /// device takes, so a value whose key is not a live preview node releases at the next sweep.
     pub(crate) fn holds_preview_node(&self, program_id: ProgramId) -> bool {
         self.graphs
             .graph_at(program_id.path())
             .is_some_and(|graph| is_preview_node(self.graphs.graph(graph), program_id.node_id()))
     }
 
-    /// The stretch preview node `program_id`'s Display names, or the default where it binds none.
+    /// The func program node `id` runs now; `None` for a path an edit broke, a ghost node or a
+    /// node with no body.
+    pub(crate) fn program_func(&self, library: &Library, id: ProgramId) -> Option<FuncId> {
+        let graph = self.graphs.graph_at(id.path())?;
+        let node = self.graphs.graph(graph).find(id.node_id())?;
+        let decl = self.graphs.scope(library, graph).decl(node);
+        decl.func().map(Func::id)
+    }
+
+    /// What `node_id`, a node or a ghost node of `graph`, is called on every surface that names it:
+    /// its title, or "Unnamed" for a blank one, so no surface reads blank and none invents a word
+    /// of its own. `None` where the graph holds neither.
+    pub(crate) fn node_name<'a>(
+        &'a self,
+        library: &'a Library,
+        graph: GraphId,
+        node_id: NodeId,
+    ) -> Option<&'a str> {
+        let held = self.graphs.graph(graph);
+        let title = match held.ghost_node(node_id) {
+            Some(ghost) => ghost.title(),
+            None => self.graphs.scope(library, graph).title(held.find(node_id)?),
+        };
+        Some(if title.is_empty() { "Unnamed" } else { title })
+    }
+
+    /// The stretch preview node `program_id`'s Display names, its own or through the instances that
+    /// pass theirs to it, or the default where none binds one.
     pub(crate) fn preview_stretch(&self, program_id: ProgramId) -> DisplayStretch {
-        let graph = self
-            .graphs
-            .graph_at(program_id.path())
-            .expect("a stored preview's node is in the set");
         let port = InputPort::new(program_id.node_id(), preview_func::DISPLAY_PORT);
-        match self.graphs.graph(graph).wiring().binding(port) {
-            Some(Binding::Const(value)) => value
-                .as_enum()
-                .and_then(DisplayStretch::from_variant)
-                .expect("the const gate holds Display to a stretch's name"),
-            Some(Binding::Wire(_)) => unreachable!("Display is const-only"),
-            None => DisplayStretch::default(),
-        }
+        self.graphs
+            .constant_at(program_id.path(), port)
+            .map_or_else(DisplayStretch::default, |value| {
+                value
+                    .as_enum()
+                    .and_then(DisplayStretch::from_variant)
+                    .expect("the const gate holds Display to a stretch's name")
+            })
     }
 
     /// Whether Run on Change runs `program_id`: a live preview node the document holds.

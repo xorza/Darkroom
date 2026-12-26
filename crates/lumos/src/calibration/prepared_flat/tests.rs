@@ -19,7 +19,7 @@ use common::USize2;
 use glam::USizeVec2;
 
 fn prepare(flat: CfaImage, bias: Option<&CfaImage>) -> PreparedFlat {
-    PreparedFlat::new(subtraction::without_bias(MasterRole::Flat, flat, bias).unwrap()).unwrap()
+    PreparedFlat::new(subtraction::without_own_bias(MasterRole::Flat, flat, bias).unwrap()).unwrap()
 }
 
 /// Calibrate `light` by `prepared` alone, its saturation taken as flagged.

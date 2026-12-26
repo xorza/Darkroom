@@ -21,8 +21,8 @@ impl GainKey {
     pub(super) fn of(gain: &FlatGain) -> Self {
         let size = gain.size();
         let mut hasher = blake3::Hasher::new();
-        for dimension in [size.width, size.height, gain.channels()] {
-            hasher.update(&(dimension as u64).to_le_bytes());
+        for extent in [size.width, size.height, gain.channels()] {
+            hasher.update(&(extent as u64).to_le_bytes());
         }
         let mut bytes = [0; LE_CHUNK * size_of::<f32>()];
         for plane in gain.planes() {

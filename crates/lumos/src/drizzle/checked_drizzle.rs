@@ -28,6 +28,8 @@ pub(crate) struct CheckedDrizzle<'a> {
     config: &'a DrizzleConfig,
     /// What the frames are held to their stack by.
     rejection: Option<BlotRejection>,
+    /// Whether the rejection leaves out the trails the stack grew.
+    trails: bool,
     /// The planes the drizzle makes.
     planes: QualityPlanes,
     /// The planes of the stack that stay with it.
@@ -46,11 +48,13 @@ impl<'a> CheckedDrizzle<'a> {
         stacked: QualityPlanes,
     ) -> Result<Self, InvalidConfigField> {
         config.validate()?;
+        // A stack that leaves no outlier out holds a share of each hit, and holding a frame to
+        // it would reject the good pixels beside the bad ones.
+        let rejection = config.rejection.filter(|_| stack.combine.clips());
         Ok(Self {
             config,
-            // A stack that leaves no outlier out holds a share of each hit, and holding a frame to
-            // it would reject the good pixels beside the bad ones.
-            rejection: config.rejection.filter(|_| stack.combine.clips()),
+            rejection,
+            trails: rejection.is_some() && stack.combine.trails().is_some(),
             planes: stack.quality,
             stacked,
         })
@@ -65,7 +69,8 @@ impl<'a> CheckedDrizzle<'a> {
         }
     }
 
-    /// Frames of `input` registered onto a stack of `registered`, each reaching the output as
+    /// `frame_count` frames of `input` registered onto a stack of `registered`, each reaching the
+    /// output as
     /// `deposit` says, as a memory plan prices their drizzle.
     ///
     /// # Errors
@@ -76,12 +81,14 @@ impl<'a> CheckedDrizzle<'a> {
         input: PlanarDesc,
         registered: USize2,
         deposit: Deposit,
+        frame_count: usize,
     ) -> Result<PlannedDrizzle, FrameDescError> {
         Ok(PlannedDrizzle {
             geometry: DrizzleGeometry::checked(input, registered, deposit, self.config.sampling)?,
             planes: self.planes,
             stacked: self.stacked,
             scatter: self.rejection.is_some(),
+            trail_frames: if self.trails { frame_count } else { 0 },
         })
     }
 
@@ -94,6 +101,7 @@ impl<'a> CheckedDrizzle<'a> {
         frames: Vec<DrizzleFrame<DropSource>>,
         run: &IngestRun<'_>,
     ) -> Result<StackProduct, Cancelled> {
+        let trails = stacked.trails.take();
         let rejection = self.rejection.map(|bands| {
             let product = &mut stacked.product;
             let dispersion = if self.stacked.dispersion {
@@ -101,7 +109,7 @@ impl<'a> CheckedDrizzle<'a> {
             } else {
                 product.dispersion.take()
             };
-            StackRejection::against(bands, product, dispersion)
+            StackRejection::against(bands, product, dispersion, trails)
         });
         stacked.product.keep(self.stacked);
         let mut stage = DrizzleStage::new(StageSpec {

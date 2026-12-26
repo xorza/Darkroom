@@ -36,11 +36,12 @@ use crate::error::InvalidConfigField;
 
 /// The frames below which sigma clip is too unreliable to trust and the combine falls back to the
 /// median. GESD has its own stricter floor. Winsorized clips once, about an estimate of every
-/// sample, and trim measures no spread, so both work from four; of three samples, the survivor
-/// floor would keep a hit.
+/// sample, so it works from four; of three samples, the survivor floor would keep a hit. A trim
+/// takes as many from both ends, so it needs five to drop a hit and keep three.
 const MIN_FRAMES_FOR_SIGMA_CLIP: usize = 5;
 const MIN_FRAMES_FOR_GESD: usize = 15;
-const MIN_FRAMES_FOR_ONE_CLIP: usize = 4;
+const MIN_FRAMES_FOR_WINSORIZED: usize = 4;
+const MIN_FRAMES_FOR_TRIM: usize = 5;
 
 /// Pixel rejection algorithm applied before a mean.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +85,7 @@ impl Rejection {
     }
 
     /// The fallback below the frames this method's statistics need: the median below 5 for sigma
-    /// clip, below 15 for GESD, below 4 for Winsorized and trim; none for a clip by the CCD model,
+    /// clip and trim, below 15 for GESD, below 4 for Winsorized; none for a clip by the CCD model,
     /// which estimates nothing from the samples.
     pub const fn small_n(&self) -> Option<SmallN> {
         match self {
@@ -94,9 +95,8 @@ impl Rejection {
             }) => None,
             Self::SigmaClip(_) => Some(SmallN::median_below(MIN_FRAMES_FOR_SIGMA_CLIP)),
             Self::Gesd(_) => Some(SmallN::median_below(MIN_FRAMES_FOR_GESD)),
-            Self::Winsorized(_) | Self::Trim(_) => {
-                Some(SmallN::median_below(MIN_FRAMES_FOR_ONE_CLIP))
-            }
+            Self::Winsorized(_) => Some(SmallN::median_below(MIN_FRAMES_FOR_WINSORIZED)),
+            Self::Trim(_) => Some(SmallN::median_below(MIN_FRAMES_FOR_TRIM)),
         }
     }
 

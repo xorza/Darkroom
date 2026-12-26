@@ -69,28 +69,21 @@ fn bayer_header(bayerpat: &str, roworder: Option<&str>) -> Header {
 }
 
 #[test]
-fn row_order_is_read_from_the_header_and_defaults_to_top_down() {
+fn row_order_is_read_from_the_header_and_defaults_to_none() {
     // Recorded so a set mixing the two can be named; nothing reorders rows on it.
     let mut header = Header::new();
-    assert_eq!(read_row_order(&header).unwrap(), RowOrder::TopDown);
+    assert_eq!(read_row_order(&header).unwrap(), None);
 
-    for declared in ["BOTTOM-UP", "bottom-up", " BOTTOM-UP "] {
+    for (declared, order) in [
+        ("BOTTOM-UP", Some(RowOrder::BottomUp)),
+        ("bottom-up", Some(RowOrder::BottomUp)),
+        (" BOTTOM-UP ", Some(RowOrder::BottomUp)),
+        ("TOP-DOWN", Some(RowOrder::TopDown)),
+        ("top-down", Some(RowOrder::TopDown)),
+        ("anything else", None),
+    ] {
         header.set("ROWORDER", declared).unwrap();
-        assert_eq!(
-            read_row_order(&header).unwrap(),
-            RowOrder::BottomUp,
-            "{declared}"
-        );
-    }
-
-    // Anything not spelled as bottom-up reads as first row first.
-    for declared in ["TOP-DOWN", "top-down", "anything else"] {
-        header.set("ROWORDER", declared).unwrap();
-        assert_eq!(
-            read_row_order(&header).unwrap(),
-            RowOrder::TopDown,
-            "{declared}"
-        );
+        assert_eq!(read_row_order(&header).unwrap(), order, "{declared}");
     }
 }
 
@@ -692,8 +685,8 @@ fn text_a_header_cannot_state_is_mended_as_it_is_read() {
     }
 }
 
-/// A card with nothing after its `=` states nothing: the frame loads with no unit, its rows first to
-/// last and its scale assumed, as without the card.
+/// A card with nothing after its `=` states nothing: the frame loads with no unit, no row order
+/// and its scale assumed, as without the card.
 #[test]
 fn a_card_of_no_value_is_read_as_absent() {
     let mut header = Header::new();
@@ -711,7 +704,7 @@ fn a_card_of_no_value_is_read_as_absent() {
     }
     let loaded = load_cfa(&bytes, &LoadCtx::default()).unwrap();
     let derived = &loaded.metadata.derived;
-    assert_eq!(derived.row_order(), Some(RowOrder::TopDown));
+    assert_eq!(derived.row_order(), None);
     let domain = derived.domain().unwrap();
     assert_eq!(domain.unit, None);
     assert_eq!(domain.origin, ScaleOrigin::Assumed);

@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use crate::data::codec::error::CodecError;
+use crate::data::codec::error::ValueCodecError;
 use crate::data::codec::{Codecs, CustomValueCodec};
 use crate::data::data_type::custom_type::CustomType;
 use crate::data::data_type::custom_type::CustomTypeId;
@@ -89,7 +89,11 @@ impl CustomValueCodec for BlobCodec {
         self.version
     }
 
-    fn encode(&self, value: &dyn CustomValue, writer: &mut dyn Write) -> Result<(), CodecError> {
+    fn encode(
+        &self,
+        value: &dyn CustomValue,
+        writer: &mut dyn Write,
+    ) -> Result<(), ValueCodecError> {
         let blob = value
             .downcast_ref::<Blob>()
             .expect("BlobCodec is only registered for Blob");
@@ -104,7 +108,7 @@ impl CustomValueCodec for BlobCodec {
         &self,
         reader: &mut dyn Read,
         byte_len: u64,
-    ) -> Result<Arc<dyn CustomValue>, CodecError> {
+    ) -> Result<Arc<dyn CustomValue>, ValueCodecError> {
         self.decodes.bump();
         let mut bytes = Vec::with_capacity(usize::try_from(byte_len)?);
         if self.fault != BlobFault::DecodeUnderReads {

@@ -20,6 +20,9 @@ pub enum LibrawError {
     /// LibRaw failed to decode the file's sensor data.
     #[error("LibRaw could not unpack the sensor data")]
     Unpack(#[source] LibrawCode),
+    /// The file ends before its sensor data does: a copy that stopped.
+    #[error("the file ends before its sensor data does")]
+    Truncated,
     /// LibRaw decoded the sensor data but met values its format cannot hold, and carried on with
     /// them: a damaged file whose pixels would enter a reader as measurements.
     #[error("the sensor data is corrupt: LibRaw decoded past values its format cannot hold")]

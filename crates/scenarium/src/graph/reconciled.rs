@@ -92,6 +92,18 @@ pub enum Repair {
     BoundaryAdded { boundary: Boundary, node_id: NodeId },
 }
 
+impl Repair {
+    /// Whether this keeps a node, a binding or a subscription as a ghost.
+    pub const fn ghosts(&self) -> bool {
+        matches!(
+            self,
+            Self::GhostedNode { .. }
+                | Self::GhostedBinding { .. }
+                | Self::GhostedSubscription { .. }
+        )
+    }
+}
+
 impl Display for Repair {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {

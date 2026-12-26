@@ -49,14 +49,10 @@ impl ReplacePlan {
     ) -> Option<Self> {
         let held = document.graphs.graph(graph);
         let scope = document.graphs.scope(library, graph);
-        let (from_name, before) = if let Some(node) = held.find(node_id) {
-            (scope.title(node).to_owned(), scope.decl(node).saved())
-        } else {
-            let ghost = held.ghost_node(node_id)?;
-            (
-                ghost.title().to_owned(),
-                ghost.saved.clone().unwrap_or_default(),
-            )
+        let from_name = document.node_name(library, graph, node_id)?.to_owned();
+        let before = match held.find(node_id) {
+            Some(node) => scope.decl(node).saved(),
+            None => held.ghost_node(node_id)?.saved.clone().unwrap_or_default(),
         };
         let after = scope.resolve(&with).ok()?.saved();
         let remap = NodeRemap::propose(&before, &after);
@@ -208,13 +204,12 @@ mod tests {
             graph.wiring().binding(InputPort::new(c, p(1))),
             Some(&Binding::wire(b, p(1)))
         );
-        assert_eq!(
-            graph
-                .ghost_wiring()
-                .binding(InputPort::new(b, p(2)))
-                .map(GhostBinding::binding),
-            Some(Binding::Const(ConstValue::Float(0.5)))
-        );
+        let ghosts: Vec<Binding> = graph
+            .ghost_wiring()
+            .bindings_on(b)
+            .map(|(_, ghost)| ghost.binding())
+            .collect();
+        assert_eq!(ghosts, [Binding::Const(ConstValue::Float(0.5))]);
         assert!(
             document
                 .view(GraphId::Main)

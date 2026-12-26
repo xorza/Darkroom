@@ -9,6 +9,7 @@ use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
 use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::frame::pane_ask::PaneAsk;
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
@@ -352,7 +353,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
             };
             assert_eq!(node.boundary(), Some(Boundary::Inputs));
             assert!(bindings.is_empty());
-            assert!(pick.compounds.is_empty());
+            assert!(pick.brought.compounds.is_empty());
         }
         inputs.len()
     };

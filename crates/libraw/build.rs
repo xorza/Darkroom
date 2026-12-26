@@ -46,6 +46,10 @@ fn compile(root: &Path) {
         // (<https://github.com/llvm/llvm-project/issues/91824>). Cost: possibly slower float code on
         // aarch64. MSVC takes no such flag, and x64 has no FMA to fuse with here.
         .flag_if_supported("-ffp-contract=off")
+        // MSVC's unwinding model, which LibRaw's own makefile passes: without one a throw does not
+        // destroy the objects of the frames it leaves
+        // (<https://learn.microsoft.com/en-us/cpp/build/reference/eh-exception-handling-model>).
+        .flag_if_supported("/EHsc")
         // The decoders at full optimization in every profile; the crate's own Rust keeps its
         // profile's level.
         .opt_level(3)

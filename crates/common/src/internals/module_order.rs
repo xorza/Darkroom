@@ -10,8 +10,8 @@ use crate::fs;
 /// code that names one.
 #[derive(Debug, Clone, Copy)]
 pub struct ModuleOrder {
-    /// The module whose children the order holds, as `core` for those of `crate::core`; empty for
-    /// the crate's top-level modules.
+    /// The module whose children the order holds, as `core` for those of `crate::core` and
+    /// `core::edit` for those of `crate::core::edit`; empty for the crate's top-level modules.
     pub within: &'static str,
     /// Each tier imports only the tiers before it, and no other module of its own.
     pub tiers: &'static [&'static [&'static str]],
@@ -45,7 +45,10 @@ impl ModuleOrder {
         let (root, prefix) = if self.within.is_empty() {
             (src.to_path_buf(), "crate::".to_owned())
         } else {
-            (src.join(self.within), format!("crate::{}::", self.within))
+            (
+                src.join(self.within.replace("::", "/")),
+                format!("crate::{}::", self.within),
+            )
         };
         for path in rust_files(&root) {
             let parts: Vec<&str> = path
@@ -314,6 +317,16 @@ mod tests {
             order.faults(tree(&broken).path()),
             ["a.rs groups its `crate::left::` imports", "a.rs imports b"]
         );
+
+        let deep = ModuleOrder {
+            within: "left::deep",
+            ..order
+        };
+        let files = [
+            ("left/deep/a.rs", "use crate::left::deep::b::B;\n"),
+            ("left/deep/b.rs", "use crate::left::deep::a::A;\n"),
+        ];
+        assert_eq!(deep.faults(tree(&files).path()), ["a.rs imports b"]);
     }
 
     /// An order that lists what the sources do not hold is stale: a module with no file, in a tier

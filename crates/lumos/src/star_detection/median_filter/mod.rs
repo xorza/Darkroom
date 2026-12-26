@@ -51,12 +51,12 @@ impl MedianRows<'_> {
     fn median_at_edge(self, x: usize) -> f32 {
         let mut neighbors = [0.0f32; 9];
         let mut count = 0;
-        let columns = x.saturating_sub(1)..(x + 2).min(self.cur.len());
+        let cols = x.saturating_sub(1)..(x + 2).min(self.cur.len());
         for row in [self.above, Some(self.cur), self.below]
             .into_iter()
             .flatten()
         {
-            for &sample in &row[columns.clone()] {
+            for &sample in &row[cols.clone()] {
                 neighbors[count] = sample;
                 count += 1;
             }

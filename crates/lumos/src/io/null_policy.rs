@@ -5,9 +5,10 @@ use serde::Serialize;
 
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
+use crate::io::allocation::{self, Unallocatable};
 use crate::math::statistics;
 use crate::math::statistics::subsample::Subsample;
-use common::USize2;
+use common::{Buffer2, USize2};
 
 /// What a linear image's null samples do to the load: a FITS null (IEEE NaN for a floating-point
 /// `BITPIX`, the `BLANK` value for an integer one) or a floating-point raster's NaN or infinity.
@@ -38,7 +39,7 @@ impl NullPolicy {
         planes: &mut [CountedPlane<'_>],
         size: USize2,
         saturation: Option<f32>,
-    ) -> Result<Option<PixelFlags>, NullSamples> {
+    ) -> Result<Option<PixelFlags>, ResolveError> {
         let pixel_count = size.pixel_count();
         debug_assert!(
             planes
@@ -65,11 +66,12 @@ impl NullPolicy {
                         .map(|nulls| channel * pixel_count + nulls.first_idx)
                 })
                 .expect("a nonzero count means at least one plane holds a null");
-            return Err(NullSamples { count, first_idx });
+            return Err(NullSamples { count, first_idx }.into());
         }
+        let bits = Buffer2::new(size, allocation::zeroed(pixel_count)?);
         // Before the fill, which erases the evidence. A non-finite sample fails every comparison,
         // so a null is never also saturated.
-        let flags = PixelFlags::from_fn(size, |idx| {
+        let flags = PixelFlags::written(bits, |idx| {
             if planes.iter().any(|plane| !plane.samples[idx].is_finite()) {
                 QualityFlags::NO_DATA
             } else if saturation
@@ -150,6 +152,16 @@ pub struct NullSamples {
     pub first_idx: usize,
 }
 
+/// Why [`NullPolicy::resolve`] fails a load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ResolveError {
+    #[error(transparent)]
+    NullSamples(#[from] NullSamples),
+    /// The flag plane, a byte a pixel.
+    #[error(transparent)]
+    Unallocatable(#[from] Unallocatable),
+}
+
 /// Samples the fill's median is taken over, at most.
 ///
 /// A median of samples drawn evenly across a plane agrees with the full median far more closely
@@ -212,7 +224,7 @@ mod tests {
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::io::null_policy::{
-        self, CountedPlane, FILL_MEDIAN_SAMPLES, NullPolicy, NullSamples,
+        self, CountedPlane, FILL_MEDIAN_SAMPLES, NullPolicy, NullSamples, ResolveError,
     };
     use common::USize2;
 
@@ -252,10 +264,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             refused,
-            NullSamples {
+            ResolveError::NullSamples(NullSamples {
                 count: 2,
                 first_idx: 1
-            }
+            })
         );
 
         let mut finite = [0.5, 0.75];

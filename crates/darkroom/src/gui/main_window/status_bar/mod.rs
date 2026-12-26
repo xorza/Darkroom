@@ -18,13 +18,12 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::status_log::Severity;
-use crate::gui::format;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::framing::Framing;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::stage::Stage;
+use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::frame::window_parts::StatusInputs;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, GestureHint};
@@ -247,14 +246,13 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
     else {
         return;
     };
-    let graphs = &ctx.document().graphs;
-    let Some(graph) = graphs.graph_at(cause.path()) else {
+    let document = ctx.document();
+    let Some(graph) = document.graphs.graph_at(cause.path()) else {
         return;
     };
-    let Some(node) = graphs.graph(graph).find(cause.node_id()) else {
+    let Some(name) = document.node_name(ctx.library(), graph, cause.node_id()) else {
         return;
     };
-    let name = format::node_name(graphs.scope(ctx.library(), graph).title(node));
     let text = fmt!(ui, "Show {name}");
     if Link::new(cause_link_wid(), text).show(ui, theme) {
         match graph {
@@ -272,7 +270,7 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
         );
         stage.out.push_app(AppCommand::Pane {
             graph,
-            ask: PaneAsk::Frame(Framing::Selection),
+            ask: PaneAsk::Frame(ViewFraming::Selection),
         });
     }
 }

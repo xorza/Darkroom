@@ -36,6 +36,7 @@ use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::bg_split::BgSplit;
+use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::make_cfa;
 use crate::internals::synthetic::patterns;
@@ -186,6 +187,10 @@ fn gain_and_offset(slot: SlotNorm) -> (f32, f32) {
 ///   and 5 higher, is dyadic, so each bright pixel's ratio is the gain exactly: 2 and 4, offsets
 ///   −2·3 and −4·5. With 16 star pixels of 100 that holds; with 15 there are too few to measure a
 ///   gain, and the medians 1/4 + 3 and 1/8 + 5 land on the reference's 1/2 at gain 1.
+/// - An RGB pair at 1/2 of the signal over a sky 3 higher, with 16 star pixels in red and 15 in
+///   green and blue: red alone measures a gain, 2, which the others take, so each offset is −2·3.
+/// - Two uniform frames of one level over declared scales of 65535 and a quarter of it, 0.5 and
+///   2.0, measure no gain and take the one their scales state, 1/4, which leaves no offset.
 /// - Multiplicative never shifts, whatever the frames.
 #[test]
 fn frames_related_exactly_normalize_exactly() {
@@ -232,19 +237,22 @@ fn frames_related_exactly_normalize_exactly() {
         norms(dyadic(), Normalization::Global),
         [(1.0, 0.0), (1.0, -96.34375), (1.0, -41.4375)]
     );
+    let strip = |stars: usize, transparency: f32, sky: f32| -> Vec<f32> {
+        let level = |i: usize| {
+            if i < stars {
+                64.0 + 8.0 * i as f32
+            } else {
+                (i % 5) as f32 * 0.25
+            }
+        };
+        (0..100).map(|i| level(i) * transparency + sky).collect()
+    };
     let starred = |stars: usize| {
         [(1.0, 0.0), (0.5, 3.0), (0.25, 5.0)]
             .map(|(transparency, sky)| {
-                let level = |i: usize| {
-                    if i < stars {
-                        64.0 + 8.0 * i as f32
-                    } else {
-                        (i % 5) as f32 * 0.25
-                    }
-                };
                 LinearImage::from_interleaved(
                     PlanarDesc::new((100, 1), ChannelLayout::Mono),
-                    (0..100).map(|i| level(i) * transparency + sky).collect(),
+                    strip(stars, transparency, sky),
                 )
             })
             .to_vec()
@@ -256,6 +264,29 @@ fn frames_related_exactly_normalize_exactly() {
     assert_eq!(
         norms(starred(15), Normalization::Global),
         [(1.0, 0.0), (1.0, -2.75), (1.0, -4.625)]
+    );
+    let colors = [(1.0, 0.0), (0.5, 3.0)].map(|(transparency, sky)| {
+        LinearImage::from_planar_channels(
+            PlanarDesc::new((100, 1), ChannelLayout::Rgb),
+            [16, 15, 15].map(|stars| strip(stars, transparency, sky)),
+        )
+    });
+    assert_eq!(
+        norms(colors.to_vec(), Normalization::Global),
+        [[(1.0, 0.0); 3], [(2.0, -6.0); 3]].concat()
+    );
+    let mut scaled = uniform(&[0.5, 2.0]);
+    for (image, scale) in scaled.iter_mut().zip([65_535.0, 16_383.75]) {
+        image.metadata.derived.set_domain(Some(SampleDomain {
+            scale,
+            origin: ScaleOrigin::Declared,
+            pedestal: Pedestal::Removed,
+            unit: None,
+        }));
+    }
+    assert_eq!(
+        norms(scaled, Normalization::Global),
+        [(1.0, 0.0), (0.25, 0.0)]
     );
     assert!(
         norms(dyadic(), Normalization::Multiplicative)
@@ -1219,8 +1250,8 @@ fn a_panel_beside_the_reference_is_level_to_its_far_side() {
     let frames = [0..panel, width - panel..width]
         .into_iter()
         .enumerate()
-        .map(|(seed, columns)| {
-            let there = |idx: usize| columns.contains(&(idx % width));
+        .map(|(seed, cols)| {
+            let there = |idx: usize| cols.contains(&(idx % width));
             let mut pixels = vec![0.1; desc.pixel_count()];
             patterns::add_gaussian_noise(&mut pixels, 0.001, seed as u64);
             for (idx, pixel) in pixels.iter_mut().enumerate() {
@@ -1383,7 +1414,7 @@ fn frames_fitted_as_they_were_stored_keep_their_norms() {
 #[cfg(feature = "real-data")]
 #[test]
 fn the_gain_of_real_lights_is_their_stars_flux_ratio() {
-    use crate::combine::normalization::star_gain::StarGain;
+    use crate::combine::normalization::star_gain;
     use crate::internals::real_data::{LightPair, first_and_last_lights};
     use crate::registration::registrar::Registrar;
     use crate::registration::registration_config::RegistrationConfig;
@@ -1407,7 +1438,7 @@ fn the_gain_of_real_lights_is_their_stars_flux_ratio() {
             let fwhm = statistics::median_mut(&mut widths);
             StarPhotometry::measure(light, &Admitted::measure(light).stats, stars, fwhm)
         });
-    let star_gains = StarGain::of(&reference, &target, &result).unwrap();
+    let star_gains = star_gain::measured(&reference, &target, &result).unwrap();
 
     let flux = |image: &LinearImage, channel: usize, at: DVec2| -> Option<f64> {
         let plane = image.channel(channel);

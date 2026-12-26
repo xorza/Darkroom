@@ -53,11 +53,13 @@ fn a_drizzle_after_a_plain_stack_is_the_drizzle_alone() {
 #[test]
 fn a_drizzled_pixel_holds_its_share_of_the_electrons() {
     let size = USize2::new(8, 8);
-    for (scale, expected) in [(1.0, 2.0), (2.0, 0.5)] {
+    for (scale, expected, side) in [(1.0, 2.0, 3.76), (2.0, 0.5, 1.88)] {
         let images = (0..4)
             .map(|frame| {
                 let mut image = textured_image(size, frame);
                 image.metadata.header.egain = Some(0.5);
+                image.metadata.header.pixel_size_x = Some(3.76);
+                image.metadata.header.pixel_size_y = Some(3.76);
                 image.metadata.derived.set_domain(Some(SampleDomain {
                     scale: 1.0,
                     origin: ScaleOrigin::Declared,
@@ -75,6 +77,10 @@ fn a_drizzled_pixel_holds_its_share_of_the_electrons() {
             .metadata
             .header;
         assert_eq!(header.egain, Some(expected), "scale {scale}");
+        assert_eq!(
+            (header.pixel_size_x, header.pixel_size_y),
+            (Some(side), Some(side))
+        );
         assert_eq!(header.stack.unwrap().frame_count, 4);
     }
 }

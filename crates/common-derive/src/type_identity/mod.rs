@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use syn::ext::IdentExt as _;
 use syn::{DeriveInput, LitStr};
 
 use crate::words;
@@ -76,7 +77,7 @@ impl TypeIdentity {
         })?;
         let name = name.unwrap_or_else(|| {
             LitStr::new(
-                &words::title_case(&input.ident.to_string()),
+                &words::title_case(&input.ident.unraw().to_string()),
                 input.ident.span(),
             )
         });

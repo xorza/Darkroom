@@ -136,7 +136,7 @@ fn similar_triangles_vote_for_their_vertices() {
 /// side from the origin the shortest, √33.9001 against √34.1001; 0.01 px right, the other side is.
 /// The base vertices' roles swap, and with them the orientation each triangle reads, so the order
 /// alone pairs each base vertex with the other, and its orientation refuses even that. The sides
-/// differ by 0.0017 of the longest, inside the 0.01 tolerance: the swapped order votes, once for
+/// differ by 0.0017 of the longest, inside the 0.005 tolerance: the swapped order votes, once for
 /// each true pair.
 #[test]
 fn a_near_isosceles_triangle_votes_in_both_orders() {
@@ -152,7 +152,7 @@ fn a_near_isosceles_triangle_votes_in_both_orders() {
 }
 
 /// A triangle only votes for one within the ratio tolerance: an equilateral one, ratios (1, 1),
-/// against a thin one, ratios (0.5001, 0.5001), at 0.01, draws nothing.
+/// against a thin one, ratios (0.5001, 0.5001), at 0.005, draws nothing.
 #[test]
 fn dissimilar_triangles_do_not_vote() {
     let equilateral = [

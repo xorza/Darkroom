@@ -2,7 +2,7 @@
 //! part of, and the memory a run holds.
 
 use crate::image::cfa::demosaic::balance::Balance;
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 use crate::unsafe_send_ptr::UnsafeSendPtr;
 use common::USize2;
 
@@ -151,13 +151,13 @@ impl OutputPlanes {
 /// The output's three planes, and the peak: the caller's input, the output, and the buffers of
 /// `tile_bytes` each of `workers` holds. Demosaics running at once share the workers, so the
 /// charge to each is an upper bound.
-pub(crate) const fn footprint(size: USize2, tile_bytes: usize, workers: usize) -> Footprint {
+pub(crate) const fn footprint(size: USize2, tile_bytes: usize, workers: usize) -> MemoryFootprint {
     let plane_bytes = size
         .width
         .saturating_mul(size.height)
         .saturating_mul(size_of::<f32>());
     let output_bytes = plane_bytes.saturating_mul(3);
-    Footprint {
+    MemoryFootprint {
         kept: output_bytes,
         peak: plane_bytes
             .saturating_add(output_bytes)

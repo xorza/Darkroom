@@ -14,6 +14,7 @@ use crate::frame_store::decode_cache::kept_image::KeptImage;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_storage::RunStorage;
 use crate::frame_store::stored_frame::StoredFrame;
+use crate::frame_store::stored_layout;
 use crate::image::flat_gain::shared_gains::SharedGains;
 use crate::image::frame::Frame;
 use crate::image::frame_desc;
@@ -137,11 +138,11 @@ pub(crate) struct FilesPeek {
 }
 
 impl FilesPeek {
-    /// The bytes the set writes to the decode cache: each frame it holds none of, decoded with its
-    /// flag plane, and the gain its file stores, which the cache keeps beside it. The one statement
-    /// of it every planner reads.
-    pub(crate) const fn kept_write_bytes(&self) -> u64 {
-        let frame_bytes = frame_desc::decoded_byte_len(self.info.desc) + self.info.gain_bytes;
+    /// The bytes the set writes to the decode cache: each frame it holds none of, as nothing warped
+    /// it, and the gain its file stores, which the cache keeps beside it. The one statement of it
+    /// every planner reads.
+    pub(crate) fn kept_write_bytes(&self) -> u64 {
+        let frame_bytes = stored_layout::unwarped_write_bytes(&self.info) + self.info.gain_bytes;
         (self.uncached_count as u64).saturating_mul(frame_bytes as u64)
     }
 }
@@ -165,7 +166,7 @@ impl<I> Loaded<I> {
 /// A frame of a set taken through a decode cache: kept by a run before, or decoded, with its
 /// source as it was read before the decode, for the cache to keep.
 #[derive(Debug)]
-pub(crate) enum Taken<I> {
+pub(crate) enum TakenFrame<I> {
     Kept(Box<StoredFrame>),
     Decoded { image: I, source: CachedSource },
 }
@@ -347,7 +348,7 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
         &self,
         idx: usize,
         ctx: &LoadCtx,
-    ) -> Result<Taken<Frame<D::Samples>>, FrameLoadError> {
+    ) -> Result<TakenFrame<Frame<D::Samples>>, FrameLoadError> {
         let kept = self
             .kept
             .as_ref()
@@ -358,9 +359,9 @@ impl<'a, P: AsRef<Path>, D: Decoder> FileSet<'a, P, D> {
         if let Some(kept) =
             committed.and_then(|committed| cache.reuse(&source, committed, &self.gains))
         {
-            return Ok(Taken::Kept(Box::new(kept)));
+            return Ok(TakenFrame::Kept(Box::new(kept)));
         }
-        Ok(Taken::Decoded {
+        Ok(TakenFrame::Decoded {
             image: self.load(early, idx, ctx)?,
             source,
         })
@@ -458,12 +459,14 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc};
 
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
+    use crate::frame_store::error::FrameStoreError;
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
     use crate::image::cfa::mosaic::Mosaic;
     use crate::image::flat_gain::FlatGain;
     use crate::image::flat_gain::frame_gain::FrameGain;
     use crate::image::linear_image::LinearImage;
+    use crate::ingest::error::FrameLoadError;
     use crate::ingest::file_set::{FileSet, FilesPeek, Loaded};
     use crate::ingest::ingest_config::IngestConfig;
     use crate::ingest::ingest_run::IngestRun;
@@ -609,9 +612,10 @@ mod tests {
         let peek = changed.peek(&ctx).unwrap();
         assert_eq!((peek.idx, peek.held_bytes), (1, 4 * 2 * 13));
         // The one frame the cache lacks is written whole: 4 × 2 RGB of 4 B and a flag byte a
-        // pixel, 104 B, with no gain.
+        // pixel, 104 B, and each channel's 8 samples again, 96 B, with no gain. It has no flag set,
+        // so its planes and samples are 192 B.
         assert_eq!(peek.uncached_count, 1);
-        assert_eq!(peek.kept_write_bytes(), 104);
+        assert_eq!(peek.kept_write_bytes(), 200);
         assert_eq!(peek.info.desc, PlanarDesc::new((4, 2), ChannelLayout::Rgb));
         tiff(dir.path(), "2.tiff", 3, 0.0625);
         for (idx, expected) in [(0, 0.25), (1, 0.125), (2, 0.0625)] {
@@ -623,6 +627,63 @@ mod tests {
             );
         }
         assert_eq!(set().uncached(), 0, "each decode kept its frame");
+
+        // What a frame leaves in the cache but its commit is what the plan charged for it, less the
+        // flag plane it had no need of.
+        let alone = TempDir::new("file_set_written");
+        let paths = [tiff(dir.path(), "3.tiff", 4, 0.5)];
+        let config = ingest(alone.path(), true);
+        let run = IngestRun::planned(1 << 30, &config);
+        let files = FileSet::<_, LinearDecoder>::new(&paths, &run).unwrap();
+        files.decode(0, &ctx).unwrap();
+        let written: u64 = fs::read_dir(alone.join("decode-cache"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().extension().is_some_and(|end| end == "bin"))
+            .map(|entry| fs::metadata(entry.path()).unwrap().len())
+            .sum();
+        assert_eq!(written, 192);
+    }
+
+    /// A file edited while the set reads it is never kept under what it was. Rewritten between the
+    /// plan's read and its decode, its probe is of the file as it was, so the keep refuses it;
+    /// absent when the set probed it and there for the plan's read, it changed before it was read.
+    /// The next set finds nothing kept and decodes the file as it is.
+    #[test]
+    fn a_file_edited_in_a_run_is_refused_and_not_kept() {
+        let dir = TempDir::new("file_set_edited");
+        let config = ingest(dir.path(), true);
+        let run = || IngestRun::planned(1 << 30, &config);
+        let ctx = run().ctx;
+        let changed = |result: Result<Loaded<LinearImage>, FrameLoadError>, path: &Path| {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    FrameLoadError::Store(FrameStoreError::SourceChanged { path: named })
+                        if named == path
+                ),
+                "{error:?}"
+            );
+        };
+
+        let edited = [tiff(dir.path(), "edited.tiff", 3, 0.25)];
+        let files = FileSet::<_, LinearDecoder>::new(&edited, &run()).unwrap();
+        files.peek(&ctx).unwrap();
+        tiff(dir.path(), "edited.tiff", 4, 0.5);
+        changed(files.decode(0, &ctx), &edited[0]);
+
+        let late = [dir.join("late.tiff")];
+        let files = FileSet::<_, LinearDecoder>::new(&late, &run()).unwrap();
+        tiff(dir.path(), "late.tiff", 3, 0.75);
+        files.peek(&ctx).unwrap();
+        changed(files.decode(0, &ctx), &late[0]);
+
+        for (paths, expected) in [(&edited, 0.5), (&late, 0.75)] {
+            let files = FileSet::<_, LinearDecoder>::new(paths, &run()).unwrap();
+            assert_eq!(files.uncached(), 1);
+            assert_eq!(level(&files.decode(0, &ctx).unwrap()), expected);
+        }
     }
 
     /// Lights of one flat share its gain, which the set holds once. Three 3 × 2 RGB FITS lights

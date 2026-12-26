@@ -10,7 +10,7 @@ use criterion::{BenchmarkId, Criterion};
 use common::bench::{self, Kind, Scale};
 use common::{IntrospectEnum, USize2};
 
-use crate::bench::fixture::{self, Backend, Backends, Variant};
+use crate::bench::fixture::{self, Backends, BenchBackend, Variant};
 use crate::bench::scene::{self, FRAME};
 use crate::color::color_format::ColorFormat;
 #[cfg(feature = "wgpu")]
@@ -45,7 +45,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                     fixture::format_id(format)
                 );
                 group.bench_function(
-                    BenchmarkId::new(Backend::Cpu.case(variant.id()), input),
+                    BenchmarkId::new(BenchBackend::Cpu.case(variant.id()), input),
                     |b| {
                         let [src, dst] = layers.get_or_insert_with(|| {
                             [1, 2].map(|seed| scene::sky(format, USize2::new(FRAME.width, 1), seed))
@@ -91,9 +91,9 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
         group.throughput(fixture::throughput(pixels, 2 * format.byte_len()));
         for backend in backends.all() {
             match backend {
-                Backend::Cpu => Scale::Millis,
+                BenchBackend::Cpu => Scale::Millis,
                 #[cfg(feature = "wgpu")]
-                Backend::Gpu => Scale::Slow {
+                BenchBackend::Gpu => Scale::Slow {
                     iteration: GPU_ITERATION,
                 },
             }
@@ -103,13 +103,13 @@ pub(crate) fn integration(c: &mut Criterion, backends: &Backends) {
                 let [src, dst] = layers
                     .get_or_insert_with(|| [1, 2].map(|seed| scene::sky(format, FRAME, seed)));
                 match backend {
-                    Backend::Cpu => b.iter_batched_ref(
+                    BenchBackend::Cpu => b.iter_batched_ref(
                         || dst.clone(),
                         |dst| params.apply_cpu(black_box(src), black_box(dst)),
                         bench::fresh_copies(pixels * format.byte_len()),
                     ),
                     #[cfg(feature = "wgpu")]
-                    Backend::Gpu => {
+                    BenchBackend::Gpu => {
                         let gpu = backends.gpu();
                         b.iter_with_large_drop(|| {
                             let top = GpuImage::from_image(gpu, src).unwrap();

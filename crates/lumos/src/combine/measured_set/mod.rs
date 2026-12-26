@@ -1,18 +1,18 @@
 //! [`MeasuredSet`]: a stored set with the norms its combine applies, and the pass that gathers and
 //! reduces every pixel of it.
 
+pub(super) mod band_medians;
 mod chunk_gather;
 mod chunk_reducer;
 mod combine_pass;
 pub(super) mod combine_scratch;
 pub(super) mod frame_weights;
-pub(super) mod median_rows;
 pub(super) mod normalized_stats;
 mod output_planes;
 pub(super) mod quantization;
 mod row_tallies;
 pub(super) mod sample_noise;
-pub(super) mod trail_masks;
+pub(crate) mod trail_masks;
 
 use std::array;
 
@@ -45,7 +45,7 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::stack_record::{self, StackRecord};
 use crate::image::quality_map::QualityMap;
-use crate::memory::stage::Stage;
+use crate::memory::memory_stage::MemoryStage;
 use crate::stack_product::StackProduct;
 use crate::stack_product::coverage::Coverage;
 use crate::stack_product::quality_planes::QualityPlanes;
@@ -68,6 +68,8 @@ pub(super) struct CombineOutput {
     /// pixel — see [`MeasuredSet::flag_plane`]: `NO_DATA` where no frame reached a pixel,
     /// `SATURATED` where a sample its value is made of was.
     flags: Option<Buffer2<u8>>,
+    /// The samples left out on a trail, where trails grow.
+    pub(super) trails: Option<TrailMasks>,
     report: RunReport,
 }
 
@@ -148,6 +150,7 @@ impl MeasuredSet {
                         noise: frame.admitted.stats.ccd_noise(slot),
                     })
                     .collect(),
+                pixel_area: frame.pixel_area,
             })
             .collect()
     }
@@ -211,6 +214,7 @@ impl MeasuredSet {
             inverse_variance: inverse_variance_pixels,
             dispersion: dispersion_pixels,
             flags,
+            trails: _,
             report,
         } = combined;
         let frames = self.set.frames();
@@ -288,15 +292,19 @@ impl MeasuredSet {
         let desc = set.desc();
         let chunking = set.chunk_rows(self.combine_stage(combine, planes));
         let mut pass = CombinePass::new(self, request, chunking.units);
-        match combine.trails() {
-            None => pass.walk(TrailStep::None),
+        let trails = match combine.trails() {
+            None => {
+                pass.walk(TrailStep::None);
+                None
+            }
             Some(growth) => {
                 let mut trails = TrailMasks::new(desc.size(), set.frames().len());
                 pass.walk(TrailStep::Mark(&mut trails));
                 trails.grow(growth, set.cancel());
                 pass.walk(TrailStep::LeaveOut(&trails));
+                Some(trails)
             }
-        }
+        };
         let tallies = pass.tallies();
         let CombinePass {
             pixels,
@@ -324,6 +332,7 @@ impl MeasuredSet {
             inverse_variance,
             dispersion,
             flags,
+            trails,
             report: RunReport {
                 combine: CombineReport {
                     excluded_samples: tallies.excluded,
@@ -339,11 +348,7 @@ impl MeasuredSet {
                     aperture_variance_ratio: self.aperture_variance_ratio(),
                 },
                 memory: MemoryReport {
-                    spilled_frames: if set.tier().spills() {
-                        set.frames().len() as u64
-                    } else {
-                        0
-                    },
+                    spilled_frames: set.spilled_frames() as u64,
                     parked_lights: 0,
                     overcommit_bytes: chunking.overcommit_bytes,
                     planned_peak_bytes: set.tier().planned_peak_bytes(),
@@ -389,7 +394,7 @@ impl MeasuredSet {
     /// `combine` as a stage of rows: the [`CombineCost`] of the frames' layouts, the coverage
     /// planes when any are gathered, the flag plane when the combine writes one, what a clip that
     /// knows the image's structure reads around each pixel, and the masks of growing trails.
-    fn combine_stage(&self, combine: Combine, planes: QualityPlanes) -> Stage {
+    fn combine_stage(&self, combine: Combine, planes: QualityPlanes) -> MemoryStage {
         let frames = self.set.frames();
         CombineCost {
             desc: self.set.desc(),

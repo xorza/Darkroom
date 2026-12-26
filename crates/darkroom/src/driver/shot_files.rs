@@ -8,7 +8,7 @@ use common::{ErrorChain, fs};
 
 use crate::driver::error::DriverError;
 use crate::driver::io_error;
-use crate::driver::shot::Region;
+use crate::driver::shot::EditorRegion;
 
 /// The shots a session keeps as files. `crates/darkroom/AGENTS.md`, "The editor harness", "A driven
 /// session keeps its last 64 shots".
@@ -35,7 +35,11 @@ impl ShotFiles {
 
     /// Write `png`, a picture of `region`, as `<n>-<region>.png` in place of the oldest file once
     /// there are [`SHOTS_KEPT`]; its path.
-    pub(crate) fn write(&mut self, region: &Region, png: &[u8]) -> Result<PathBuf, DriverError> {
+    pub(crate) fn write(
+        &mut self,
+        region: &EditorRegion,
+        png: &[u8],
+    ) -> Result<PathBuf, DriverError> {
         if self.kept.len() == SHOTS_KEPT
             && let Some(oldest) = self.kept.pop_front()
             && let Err(error) = fs::remove_file(&oldest)
@@ -64,7 +68,7 @@ impl ShotFiles {
 mod tests {
     use common::{TempDir, fs};
 
-    use crate::driver::shot::Region;
+    use crate::driver::shot::EditorRegion;
     use crate::driver::shot_files::{SHOTS_KEPT, ShotFiles};
 
     /// The 64 files last written stay, each with its own bytes: of 67 the first three go, one of
@@ -73,7 +77,7 @@ mod tests {
     fn the_last_shots_stay() {
         let dir = TempDir::new("darkroom-shot-files");
         let mut files = ShotFiles::new(dir.join("shots"));
-        let region = Region::Node("Blur".to_owned());
+        let region = EditorRegion::Node("Blur".to_owned());
         let paths: Vec<_> = (0..=66_u8)
             .map(|idx| {
                 let path = files.write(&region, &[idx]).unwrap();

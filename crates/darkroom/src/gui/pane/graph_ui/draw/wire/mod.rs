@@ -21,9 +21,9 @@ use crate::core::document::wire_key::DataWire;
 use crate::core::document::wire_key::WireKey;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::breaker_ui::breaker_probe::BreakerProbe;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_probe::TieProbe;
-use crate::gui::pane::graph_ui::scene::tie_layout::{Span, TieLayout};
+use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
+use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
 use crate::gui::pane::graph_ui::scene::wire::{BEZIER_SAMPLES, Wire, WireForm};
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
@@ -252,7 +252,7 @@ impl WirePass<'_, '_, '_> {
         tint: impl FnOnce() -> WireTint,
     ) {
         let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx(), self.draw_ctx.geometry());
-        let Some(Span { start, end }) = Span::of(geometry, graph_ctx, key, form) else {
+        let Some(WireSpan { start, end }) = WireSpan::of(geometry, graph_ctx, key, form) else {
             return;
         };
         let untied = [Wire::new(start, end)];
@@ -263,10 +263,7 @@ impl WirePass<'_, '_, '_> {
             form,
         };
         if self.draw_wire(ui, pieces, ends) {
-            match key {
-                WireKey::Data(wire) => self.probe.mark_broken_input(wire.input),
-                WireKey::Event(subscription) => self.probe.mark_broken_subscription(subscription),
-            }
+            self.probe.mark_broken_wire(key);
         }
     }
 }

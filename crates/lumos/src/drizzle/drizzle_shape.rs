@@ -12,8 +12,8 @@ use crate::frame_store::stored_layout::StoredLayout;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::ingest::file_set::FilesPeek;
-use crate::memory::footprint::Footprint;
-use crate::memory::stage::{Stage, Units};
+use crate::memory::memory_footprint::MemoryFootprint;
+use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
 use crate::registration::resample::WarpScratch;
 use crate::registration::resample::warp_extent::WarpSizes;
 
@@ -44,11 +44,12 @@ impl DrizzleShape {
         };
         RunShape {
             frame_count: self.frame_count,
+            before_bytes: 0,
             stages: self.stages(combine, workers).into(),
             writes: RunWrites {
                 kept_bytes: self.files.map_or(0, |peek| peek.kept_write_bytes()),
-                spilled_bytes: ((self.warped_bytes() + parked) as u64)
-                    .saturating_mul(self.frame_count as u64),
+                spilled_frame_bytes: (self.warped_bytes() + parked) as u64,
+                spilled_beside_bytes: 0,
             },
             beside_bytes: self.gains_bytes(),
         }
@@ -72,7 +73,7 @@ impl DrizzleShape {
 
     /// One frame's way to its warp on `workers`, its source staying beside it: decoded, made
     /// linear, measured, warped.
-    fn way(&self, workers: usize) -> Footprint {
+    fn way(&self, workers: usize) -> MemoryFootprint {
         let DrizzleGeometry { input, deposit, .. } = self.drizzle.geometry;
         let linear = self.drizzle.linear();
         let warped = self.warped_bytes();
@@ -92,23 +93,23 @@ impl DrizzleShape {
         // A frame that is linear already is measured and warped from where its source lies.
         let made = match deposit.mosaic() {
             Some(_) => info.demosaiced(
-                Footprint::kept(self.drizzle.source_bytes()),
+                MemoryFootprint::kept(self.drizzle.source_bytes()),
                 self.passes,
                 workers,
             ),
-            None => Footprint::kept(0),
+            None => MemoryFootprint::kept(0),
         };
         let worked = made
             .beside(FrameStats::heap_bytes(linear, None, workers))
-            .then(Footprint {
+            .then(MemoryFootprint {
                 kept: warped,
                 peak: made.kept + warped + WarpScratch::heap_bytes(sizes, workers),
             });
         let decoded = match self.files {
             Some(_) => info.decoded(),
-            None => Footprint::kept(0),
+            None => MemoryFootprint::kept(0),
         };
-        decoded.then(Footprint {
+        decoded.then(MemoryFootprint {
             kept: worked.kept + source,
             peak: worked.peak + source,
         })
@@ -117,7 +118,7 @@ impl DrizzleShape {
     /// The stages of a run of this shape stacked as `combine` on `workers`: each frame warped, one
     /// at a time, beside what the plan's read of a file holds until that frame's decode takes it;
     /// the normalization; the combine, which leaves the sources; the drizzle, a source at a time.
-    fn stages(&self, combine: PlannedCombine, workers: usize) -> [Stage; 4] {
+    fn stages(&self, combine: PlannedCombine, workers: usize) -> [MemoryStage; 4] {
         let linear = self.drizzle.linear();
         let source = self.source_bytes();
         let gains = self.gains_bytes();
@@ -133,20 +134,21 @@ impl DrizzleShape {
             way.kept,
         );
         [
-            Stage {
+            MemoryStage {
                 kept_bytes: way.kept,
                 held_bytes: self.files.map_or(0, |peek| peek.held_bytes),
                 in_flight_bytes: way.transient(),
                 units: Units::Serial,
+                set: FrameSet::Stored,
             },
             normalize,
-            Stage {
+            MemoryStage {
                 kept_bytes: source,
                 ..combine
             },
             self.drizzle.stage(source, workers),
         ]
-        .map(|stage| Stage {
+        .map(|stage| MemoryStage {
             held_bytes: stage.held_bytes + gains,
             ..stage
         })
@@ -167,7 +169,7 @@ mod tests {
     use crate::frame::frame_info::{DecoderBytes, FrameInfo};
     use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
     use crate::ingest::file_set::FilesPeek;
-    use crate::memory::stage::{Stage, Units};
+    use crate::memory::memory_stage::{FrameSet, MemoryStage, Units};
     use crate::stack_product::quality_planes::QualityPlanes;
 
     /// Three mono frames of 2 × 2 drizzled by points onto 4 × 4, with no normalization and the image
@@ -189,7 +191,8 @@ mod tests {
     ///
     /// A peek that holds 8 B for its frame's decode charges them to the first stage alone; the
     /// source gains the frames share, 16 B, stay beside every stage. The decode cache is written its
-    /// two uncached frames whole, 20 B each with their 16 B gain, 72 B; and where it keeps them, a
+    /// two uncached frames whole, 20 B each with the 16 B of their 4 samples again and their 16 B
+    /// gain, 104 B; and where it keeps them, a
     /// spill writes the warped frames alone.
     #[test]
     fn each_stage_holds_what_its_work_does() {
@@ -227,6 +230,7 @@ mod tests {
                 planes: QualityPlanes::IMAGE_ONLY,
                 stacked: QualityPlanes::IMAGE_ONLY,
                 scatter: false,
+                trail_frames: 0,
             },
             frame_count: 3,
             files,
@@ -235,44 +239,50 @@ mod tests {
         };
         let stages = |source: usize, gains: usize, held: usize| {
             [
-                (68 + source, held, 262_084, Units::Serial),
-                (68 + source, 0, 0, Units::Whole),
-                (source, 1321, 156, Units::Rows(2)),
-                (source, 2244, 0, Units::Serial),
+                (68 + source, held, 262_084, Units::Serial, FrameSet::Stored),
+                (68 + source, 0, 0, Units::Whole, FrameSet::Read),
+                (source, 1321, 156, Units::Rows(2), FrameSet::Read),
+                (source, 2244, 0, Units::Serial, FrameSet::Read),
             ]
-            .map(|(kept_bytes, held_bytes, in_flight_bytes, units)| Stage {
-                kept_bytes,
-                held_bytes: held_bytes + gains,
-                in_flight_bytes,
-                units,
-            })
+            .map(
+                |(kept_bytes, held_bytes, in_flight_bytes, units, set)| MemoryStage {
+                    kept_bytes,
+                    held_bytes: held_bytes + gains,
+                    in_flight_bytes,
+                    units,
+                    set,
+                },
+            )
         };
         for (gains, held) in [(0, 0), (16, 0), (16, 8)] {
             let files = Some(peek(DecoderBytes::default(), gains, held));
             let run = shape(files, false).run_shape(combine, 1);
             assert_eq!(run.stages[..], stages(20, gains, held), "{gains} {held}");
             assert_eq!(run.beside_bytes, gains);
-            assert_eq!(run.writes.kept_bytes, 72);
-            assert_eq!(run.writes.spilled_bytes, 3 * 88);
+            assert_eq!(run.writes.kept_bytes, 104);
+            assert_eq!(run.writes.spilled_frame_bytes, 88);
             let kept = shape(files, true).run_shape(combine, 1);
-            assert_eq!(kept.writes.spilled_bytes, 3 * 68);
+            assert_eq!(kept.writes.spilled_frame_bytes, 68);
         }
         // Frames handed over are the caller's until their own drizzle.
         let held = shape(None, false).run_shape(combine, 1);
         assert_eq!(held.stages[..], stages(0, 0, 0));
         assert_eq!(held.beside_bytes, 0);
         assert_eq!(held.writes.kept_bytes, 0);
-        assert_eq!(held.writes.spilled_bytes, 3 * 68);
+        assert_eq!(held.writes.spilled_frame_bytes, 68);
         // The frames' scatter is 4 B a pixel of the stack beside its image, and so is each plane
         // the stack keeps, its coverage among them.
         let drizzle = shape(None, false).drizzle;
-        for (stacked, scatter, bytes) in [
-            (QualityPlanes::IMAGE_ONLY, true, 2260),
-            (QualityPlanes::STANDARD, false, 2244 + 3 * 16),
+        for (stacked, scatter, trail_frames, bytes) in [
+            (QualityPlanes::IMAGE_ONLY, true, 0, 2260),
+            (QualityPlanes::STANDARD, false, 0, 2244 + 3 * 16),
+            // A word of marks a row of the stack for each frame.
+            (QualityPlanes::IMAGE_ONLY, false, 3, 2244 + 8 * 2 * 3),
         ] {
             let held = PlannedDrizzle {
                 stacked,
                 scatter,
+                trail_frames,
                 ..drizzle
             };
             assert_eq!(held.stage(0, 1).held_bytes, bytes, "{stacked:?}");

@@ -3,7 +3,6 @@
 //! wires, a press selects it and starts the group drag, and the knob's drag turns the band.
 
 use common::Libm;
-use std::rc::Rc;
 
 use glam::Vec2;
 use palantir::{
@@ -16,16 +15,13 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::graph_intent::click_mode::ClickMode;
-use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::tie::band::{BandAxes, BandInk, BandLook, KNOB_HIT_RADIUS};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::group_drag::{self, Grab, GrabStart};
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
@@ -37,13 +33,15 @@ pub(crate) struct TieWidgets {
     knob: Option<KnobDrag>,
 }
 
-/// A knob held: the tie it turns, the angle to put back on Esc, and the undo gesture its frames
-/// fold into.
+/// A knob held: the tie it turns, the angle to put back on Esc, the undo gesture its frames fold
+/// into, and where on the knob the press went down.
 #[derive(Clone, Copy, Debug)]
 struct KnobDrag {
     tie: TieId,
     from: TieAngle,
     gesture: GestureId,
+    /// The band's drawn angle less the press's, in degrees, so the band turns from where it stood.
+    grab: f32,
 }
 
 /// The canvas pass the ties record in: the draw context, the layout of their bands, and the tie
@@ -99,12 +97,14 @@ impl TieWidgets {
         }
     }
 
+    /// `ties` is the layout the last record drew, whose knob the press went down on.
     pub(crate) fn act_on_knob(
         &mut self,
         ui: &mut Ui,
         tie: TieId,
         action: PointerAction,
         stage: &mut Stage<'_, CanvasCtx<'_>>,
+        ties: &TieLayout,
     ) {
         if action.button != PointerButton::Left {
             return;
@@ -121,10 +121,19 @@ impl TieWidgets {
             }
             PointerEdge::DragStarted => {
                 let graph_ctx = stage.ctx.graph_ctx();
+                let placed = graph_ctx.view().ties[&tie];
+                let Some((band, press)) = ties
+                    .band(tie)
+                    .zip(canvas::world_press(ui, graph_ctx, action.id))
+                else {
+                    return;
+                };
                 let knob = KnobDrag {
                     tie,
-                    from: graph_ctx.view().ties[&tie].angle,
+                    from: placed.angle,
                     gesture: stage.out.open_gesture(),
+                    grab: knob_angle(band.axis, 0.0, AngleSnap::Free)
+                        - knob_angle(press - placed.pos, 0.0, AngleSnap::Free),
                 };
                 // Turned at once, as a drag is past its threshold when it latches, and a flick
                 // may let go before the next frame.
@@ -158,7 +167,11 @@ impl KnobDrag {
             AngleSnap::Free
         };
         let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera())?;
-        Some(self.set(TieAngle::Pinned(knob_angle(pointer - center, snap))))
+        Some(self.set(TieAngle::Pinned(knob_angle(
+            pointer - center,
+            self.grab,
+            snap,
+        ))))
     }
 }
 
@@ -209,12 +222,12 @@ impl TiePass<'_, '_> {
     }
 }
 
-/// The tie whose tile the last record drew as `id`, of `ties`, the layout it drew.
-pub(crate) fn pressed_tie(ties: &TieLayout, graph: GraphId, id: WidgetId) -> Option<TieId> {
+/// The tie whose tile the last record drew as `wid`, of `ties`, the layout it drew.
+pub(crate) fn pressed_tie(ties: &TieLayout, graph: GraphId, wid: WidgetId) -> Option<TieId> {
     let band = ties.bands().iter().find(|band| {
         band.strand_count() > 0
             && (0..BandAxes::of(band).hit_tiles().len())
-                .any(|idx| wid::tie_tile(graph, band.tie, idx) == id)
+                .any(|idx| wid::tie_tile(graph, band.tie, idx) == wid)
     })?;
     Some(band.tie)
 }
@@ -249,36 +262,11 @@ fn record_knob(ui: &mut Ui, graph: GraphId, tie: TieId, center: Vec2) {
         .show(ui, |_| {});
 }
 
-/// The group drag of `tie`, pressed on its tile `handle`: with the selection when the tie is in it, else alone,
-/// selected, with the ties inside the moving nodes, which are none.
-pub(crate) fn grab(graph_ctx: GraphCtx<'_>, tie: TieId, handle: WidgetId) -> GrabStart {
-    let item = ItemId::Tie(tie);
-    let (members, joined) = if graph_ctx.is_selected(item) {
-        (group_drag::selected_group(graph_ctx), Vec::new())
-    } else {
-        let selects = GraphIntent::click(ClickMode::Replace, graph_ctx.selected(), item);
-        let alone = Rc::from([DragStart {
-            item,
-            pos: graph_ctx.view().ties[&tie].pos,
-        }]);
-        (alone, selects.collect())
-    };
-    GrabStart {
-        grab: Grab {
-            item,
-            held_by: item,
-            members,
-            handle,
-        },
-        joined,
-    }
-}
-
 /// The band angle a knob held `offset` from the tie's center sets, in degrees from `+x` toward
-/// `+y`, in `[0, 360)`: the pointer's own angle, or with [`AngleSnap::Steps`] the nearest
-/// [`SNAP_DEGREES`] step.
-pub(crate) fn knob_angle(offset: Vec2, snap: AngleSnap) -> f32 {
-    let degrees = offset.y.libm_atan2(offset.x).to_degrees();
+/// `+y`, in `[0, 360)`: the pointer's own angle plus `grab`, or with [`AngleSnap::Steps`] the
+/// nearest [`SNAP_DEGREES`] step.
+pub(crate) fn knob_angle(offset: Vec2, grab: f32, snap: AngleSnap) -> f32 {
+    let degrees = offset.y.libm_atan2(offset.x).to_degrees() + grab;
     let degrees = match snap {
         AngleSnap::Free => degrees,
         AngleSnap::Steps => (degrees / SNAP_DEGREES).round() * SNAP_DEGREES,

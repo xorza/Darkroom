@@ -136,9 +136,9 @@ fn tie_removal() -> UndoStep {
 ///
 /// - **dirties**: navigation (selection, stacking) leaves the unsaved flag alone; graph data and
 ///   layout flip it.
-/// - **facts**: only a node coming or going changes the node set, only a rename renames, and only
-///   an input that turns between a const and a wire or nothing changes its binding kind. A move, a
-///   tie, a stacking and a selection leave what a digest reads.
+/// - **facts**: only a node coming or going changes the node set, and a name or a side is all that
+///   a digest reads and a run does not. A move, a tie, a stacking and a selection leave what a
+///   digest reads.
 ///
 /// The cases are matched against every variant, so a new kind does not compile until it has one
 /// here.
@@ -146,7 +146,7 @@ fn tie_removal() -> UndoStep {
 fn every_kind_answers_the_frame_questions() {
     let node_id = NodeId::unique();
     let port = InputPort::new(node_id, PortId::new(1));
-    // (what, step, [dirties, changes node set, invalidates geometry])
+    // (what, step, (dirties, facts))
     let cases = [
         (
             "node removal",
@@ -172,7 +172,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    renamed: true,
                     definition: true,
                     ..EditFacts::NONE
                 },
@@ -196,7 +195,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    binding_kind: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -209,7 +207,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    binding_kind: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -229,8 +226,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    ports: true,
-                    binding_kind: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -253,7 +248,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    ports: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -331,7 +325,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    ports: true,
                     program: true,
                     definition: true,
                     ..EditFacts::NONE
@@ -345,11 +338,13 @@ fn every_kind_answers_the_frame_questions() {
                 CompoundId::from_u128(9),
                 Compound::new("inner", Interface::default()),
                 CompoundSide::new(&Compound::new("inner", Interface::default()).graph),
+                3,
             ))),
             (
                 true,
                 EditFacts {
                     node_set: true,
+                    entered_ghosts: 3,
                     touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
                     program: true,
                     definition: true,
@@ -369,11 +364,13 @@ fn every_kind_answers_the_frame_questions() {
                     from: GraphView::default(),
                     to: GraphView::default(),
                 },
+                ghosted: 3,
             })),
             (
                 true,
                 EditFacts {
                     node_set: true,
+                    entered_ghosts: 3,
                     touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
                     program: true,
                     definition: true,
@@ -420,7 +417,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    renamed: true,
                     definition: true,
                     touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
                     ..EditFacts::NONE
@@ -433,8 +429,6 @@ fn every_kind_answers_the_frame_questions() {
             (
                 true,
                 EditFacts {
-                    ports: true,
-                    binding_kind: true,
                     dropped: 1,
                     touched: Touched::Several,
                     program: true,

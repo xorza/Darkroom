@@ -152,11 +152,11 @@ impl Aperture<'_> {
             radius: self.radius,
         };
         let reach = self.reach;
-        let columns = centre.x - reach..=centre.x + reach;
+        let cols = centre.x - reach..=centre.x + reach;
         let (mut flux, mut area) = (0.0, 0.0);
         for y in centre.y - reach..=centre.y + reach {
-            let row = &plane.pixels.row(y)[columns.clone()];
-            for (x, &sample) in columns.clone().zip(row) {
+            let row = &plane.pixels.row(y)[cols.clone()];
+            for (x, &sample) in cols.clone().zip(row) {
                 let overlap = circle.overlap(x as f64, y as f64);
                 flux += overlap * f64::from(sample - sky.offset);
                 area += overlap;

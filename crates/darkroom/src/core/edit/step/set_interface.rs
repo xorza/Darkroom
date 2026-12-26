@@ -2,7 +2,7 @@
 
 use scenarium::Interface;
 use scenarium::{
-    Binding, ChangeSide, CompoundId, GraphId, InputPort, InterfaceChange, Library, RefusedFate,
+    ChangeSide, CompoundId, GraphId, InputPort, InterfaceChange, Library, RefusedFate,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +81,9 @@ impl SetInterface {
         }
     }
 
-    /// The ports of every instance and both boundary nodes change, in every graph that places
-    /// one, and a refused constant and a moved default change which inputs show an editor. The
-    /// ghosts an update makes in the compound's own graph go with it, as the library's definition
-    /// takes its place next, so they are not counted.
+    /// The ports of every instance and both boundary nodes change, in every graph that places one.
+    /// The ghosts an update makes in the compound's own graph go with it, as the library's
+    /// definition takes its place next, so they are not counted.
     pub(super) fn facts(&self) -> EditFacts {
         let replaced = match self.change.fate() {
             RefusedFate::Drop => None,
@@ -102,14 +101,6 @@ impl SetInterface {
             RefusedFate::Ghost => (0, count),
         };
         EditFacts {
-            ports: true,
-            binding_kind: self.change.graphs().any(|(_, wiring)| {
-                wiring.moves_defaults()
-                    || wiring
-                        .refused()
-                        .bindings()
-                        .any(|(_, ghost)| matches!(ghost.binding(), Binding::Const(_)))
-            }),
             dropped,
             ghosted,
             touched: Touched::Several,

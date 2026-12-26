@@ -7,12 +7,13 @@ use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
 use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
 use palantir::{FrameReport, Harness, Image, OffscreenHost};
-use scenarium::{Binding, GraphId, InputPort, NodeId};
+use scenarium::{Binding, GraphId, InputPort, NodeId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_func;
 use crate::core::wake;
 use crate::gui::state::preview_store;
+use crate::gui::state::run_state::SkipCause;
 
 /// A new device holds none of the old one's textures, and the next draw fills the same handle
 /// again.
@@ -77,12 +78,27 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
         );
     }
 
-    // The pixel under the pointer reads its position, then its samples as stored.
-    let probe = Probe {
-        pos: USizeVec2::new(3, 1),
-        sample: PixelSample::U8(Channels::Rgba([1, 2, 3, 255])),
-    };
-    assert_eq!(probe.to_string(), "x 3 y 1 · 1 2 3 255");
+    // The pixel under the pointer reads its position, then its samples: an integer as stored, a
+    // float at the fewest decimals from 3 that keep it within 0.5 %, so a faint one does not read
+    // 0.
+    for (sample, text) in [
+        (PixelSample::U8(Channels::Rgba([1, 2, 3, 255])), "1 2 3 255"),
+        (
+            PixelSample::U16(Channels::Rgb([0, 257, 65535])),
+            "0 257 65535",
+        ),
+        (PixelSample::F32(Channels::Mono(4e-6)), "0.000004"),
+        (
+            PixelSample::F32(Channels::Rgb([0.5, -0.5, f32::NAN])),
+            "0.500 -0.500 NaN",
+        ),
+    ] {
+        let pos = USizeVec2::new(2, 3);
+        assert_eq!(
+            Probe { pos, sample }.to_string(),
+            format!("x 2 y 3 · {text}")
+        );
+    }
 
     let capped = FullView::Ready(shown(UVec2::new(8192, 4096)));
     assert_eq!(
@@ -226,7 +242,7 @@ fn sync_source_refits_only_for_size_changes_or_removal() {
     );
 
     viewer.sync_source(Some(UVec2::new(3, 1)));
-    assert!(viewer.view.is_none(), "dimension changes refit");
+    assert!(viewer.view.is_none(), "a change of size refits");
     viewer.view = Some(Viewport {
         pan: Vec2::ZERO,
         zoom: 4.0,
@@ -258,8 +274,14 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
         ),
         (ExecStatus::Executed(0.5), NO_IMAGE_YET_HINT),
         (ExecStatus::Cached, NO_IMAGE_YET_HINT),
-        (ExecStatus::MissingInputs(vec![0]), MISSING_INPUT_HINT),
-        (ExecStatus::Skipped, STOPPED_BEFORE_HINT),
+        (
+            ExecStatus::MissingInputs(vec![PortId::new(1)]),
+            MISSING_INPUT_HINT,
+        ),
+        (
+            ExecStatus::Skipped(SkipCause::Upstream),
+            STOPPED_BEFORE_HINT,
+        ),
         (ExecStatus::Errored(None), FAILED_HINT),
     ] {
         assert_eq!(
@@ -495,6 +517,34 @@ fn two_viewers_of_one_preview_move_apart() {
             None,
         ]
     );
+}
+
+/// 100% pressed while a middle drag holds the pan stays: the view is the dragged one zoomed about
+/// the pane's center, and the drag, still held, moves it no more.
+#[test]
+fn a_zoom_to_100_ends_a_held_pan() {
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(1024, 256));
+    let mut viewer = f.viewer();
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
+    let chip = toolbar::controls_wid(ViewTarget::Active, "100");
+    let chip = f.h.rect(chip).expect("the control shows").center();
+    f.h.press(chip - Vec2::new(200.0, -100.0), PointerButton::Middle);
+    f.frame(&mut viewer);
+    f.h.drag_to(chip);
+    f.frame(&mut viewer);
+    let dragged = viewer.view.expect("the drag moved the view");
+    assert_ne!(dragged.zoom, 1.0, "premise");
+    f.h.press(chip, PointerButton::Left);
+    f.frame(&mut viewer);
+    f.h.release(PointerButton::Left);
+    f.frame(&mut viewer);
+    let full = camera::zoom_about_pane_center(dragged, 1.0, Vec2::new(800.0, 600.0));
+    assert_eq!(viewer.view, Some(full));
+    f.h.drag_to(chip + Vec2::new(10.0, 0.0));
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
+    assert_eq!(viewer.view, Some(full));
 }
 
 /// An empty viewer in a pane narrower than its hint's margins draws the frame, its hint cut to

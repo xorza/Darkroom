@@ -61,11 +61,27 @@ async fn a_run_names_the_missing_port_and_the_verdict_holds_across_runs() {
 
     assert_eq!(
         first.missing_ports("sum"),
-        [0],
-        "port 1 is still bound, so the run names the port that failed"
+        [PortId::new(1)],
+        "port 2 is still bound, so the run names the port that failed"
     );
     assert_eq!(first.missing_inputs(), ["Print", "mult", "sum"]);
     assert_eq!(second.missing_inputs(), first.missing_inputs());
+}
+
+/// A port is named by the id its declaration gives it, in the declared order.
+#[tokio::test]
+async fn missing_ports_are_the_declared_ids_in_the_declared_order() {
+    let mut g = TestGraph::new();
+    g.add("odd", |n| {
+        n.sink().input(DataType::Int).input(DataType::Int)
+    });
+    g.edit_func("odd", |func| {
+        func.ports.inputs[0].id = PortId::new(5);
+        func.ports.inputs[1].id = PortId::new(2);
+    });
+    let mut e = TestEngine::over(g);
+    let run = e.run_sinks().await;
+    assert_eq!(run.missing_ports("odd"), [PortId::new(5), PortId::new(2)]);
 }
 
 /// Executing counterpart: an optional bind to a gated upstream gates the consumer chain, so the

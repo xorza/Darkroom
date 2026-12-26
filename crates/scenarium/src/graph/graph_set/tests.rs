@@ -15,10 +15,12 @@ use crate::decl::ports::error::BindingRejection;
 use crate::decl::ports::error::PortList;
 use crate::decl::ports::{InputDecl, Numbered, OutputDecl, Ports};
 use crate::decl::saved_decl::{SavedDecl, SavedPort};
+use crate::exec::compile::Compiler;
 use crate::graph::binding::Binding;
 use crate::graph::compound::{Compound, CompoundDecl};
 use crate::graph::error::{
-    DetachReason, GraphValidationError, PlacementRejection, SubscriptionRejection, Unresolved,
+    BindRejection, DetachReason, GraphValidationError, PlacementRejection, SubscriptionRejection,
+    Unresolved,
 };
 use crate::graph::ghost_node::GhostNode;
 use crate::graph::ghost_wiring::{GhostBinding, GhostSource, InputState};
@@ -48,36 +50,59 @@ fn empty(name: &str) -> Compound {
     Compound::new(name, Interface::default())
 }
 
-/// An interface default that names no variant of its enum is cleared at a load, which says so and
-/// nothing else; a registered variant stays, and so does any default of an enum the library lacks.
+/// A name its enum or its custom type no longer has is cleared as an interface's default at a load,
+/// and kept as a ghost on an instance; a registered one stays on both, and so does any name of a
+/// type the library lacks.
 #[test]
-fn a_load_clears_an_interface_default_its_enum_lacks() {
-    let [known, unknown] = [0x33, 0x34].map(EnumId::from_u128);
+fn a_load_holds_a_named_constant_to_the_variants_its_type_has_now() {
+    let [mode, unknown_mode] = [0x33, 0x34].map(|id| DataType::Enum(EnumId::from_u128(id)));
+    let [config, unknown_config] =
+        [0x35, 0x36].map(|id| DataType::Custom(CustomTypeId::from_u128(id)));
     let mut library = library();
-    library.add_enum(known, EnumType::new("Mode", ["New"]));
-    for (enum_id, variant, kept) in [
-        (known, "Old", false),
-        (known, "New", true),
-        (unknown, "Old", true),
+    library.add_enum(EnumId::from_u128(0x33), EnumType::new("Mode", ["New"]));
+    library.add_custom_type(
+        CustomTypeId::from_u128(0x35),
+        CustomType::new("Config").picks(["New"]),
+    );
+    for (data_type, variant, kept) in [
+        (mode, "Old", false),
+        (mode, "New", true),
+        (unknown_mode, "Old", true),
+        (config, "Old", false),
+        (config, "New", true),
+        (unknown_config, "Old", true),
     ] {
         let value = ConstValue::Enum(variant.to_owned());
-        let input = InputDecl::optional("mode", DataType::Enum(enum_id)).default(value.clone());
+        let input = InputDecl::optional("mode", data_type).default(value.clone());
         let interface = inputs(vec![Numbered::new(PortId::new(1), input)]);
         let mut set = GraphSet::default();
         set.insert_compound(s(1), Compound::new("modal", interface.clone()));
+        set.main_mut().insert(n(1), Node::instance(s(1)));
+        let port = InputPort::new(n(1), PortId::new(1));
+        let binding = Binding::Const(value.clone());
+        set.main_mut().set_input_binding(port, binding.clone());
         let report = set.reconcile(&library, &Manifest::default());
         let dropped = Repair::InterfaceDefaultDropped {
             port: PortId::new(1),
             value,
         };
+        let ghosted = Repair::GhostedBinding {
+            port,
+            binding: binding.clone(),
+            rejection: BindRejection::Binding(BindingRejection::ConstMismatch),
+        };
         let held = &set.compound(s(1)).unwrap().decl.interface;
         if kept {
             assert!(report.is_empty(), "{variant}: {report:?}");
             assert_eq!(*held, interface);
+            assert_eq!(set.main().input_state(port), InputState::Live(binding));
         } else {
             assert_eq!(
                 report.repairs,
-                BTreeMap::from([(GraphId::Compound(s(1)), vec![dropped])])
+                BTreeMap::from([
+                    (GraphId::Main, vec![ghosted]),
+                    (GraphId::Compound(s(1)), vec![dropped]),
+                ])
             );
             assert_eq!(held.inputs()[0].default_value, None);
         }
@@ -358,6 +383,44 @@ fn a_ninth_level_is_refused_and_detached() {
     assert!(report.repairs.keys().all(|&graph| graph == GraphId::Main));
     assert_eq!(set.main().len(), 1);
     set.validate_with(&library).unwrap();
+}
+
+/// Eight empty compounds each placing the next run as deep as eight that end in a func: an
+/// instance's own path has to fit whatever it holds.
+#[test]
+fn a_nest_of_empty_compounds_is_as_deep_as_any() {
+    let library = library();
+    let mut set = GraphSet::default();
+    for id in 1..=8 {
+        set.insert_compound(s(id), empty("link"));
+    }
+    for id in 1..8 {
+        place(&mut set, GraphId::Compound(s(id)), n(100 + id), s(id + 1));
+    }
+    assert_eq!(
+        set.admit_nodes(GraphId::Main, [&Node::instance(s(1))]),
+        Err(PlacementRejection::TooDeep {
+            graph: GraphId::Main,
+            levels: 9
+        })
+    );
+    let second = Node::instance(s(2));
+    assert_eq!(set.admit_nodes(GraphId::Main, [&second]), Ok(()));
+    let mut placing = set.clone();
+    placing.main_mut().insert(n(1), second);
+    let compiled = Compiler::default().compile(&placing, &library);
+    assert_eq!(
+        compiled.program_ids_within(InstancePath::MAIN).count(),
+        0,
+        "no func, so no program node"
+    );
+
+    place(&mut set, GraphId::Main, n(1), s(1));
+    let report = set.reconcile(&library, &Manifest::default());
+    assert_eq!(
+        ghosted(&report.of(GraphId::Main)),
+        [(n(1), DetachReason::TooDeep)]
+    );
 }
 
 /// 255 `src`s in one compound and 255 instances of it in another make 255 × (255 + 1) = 65 280
@@ -901,6 +964,54 @@ fn a_const_only_input_takes_a_wire_from_a_const_only_interface_input_alone() {
         Err(BindingRejection::WiredConstOnly)
     );
     assert_eq!(into_config(n(2), 1), Err(BindingRejection::WiredConstOnly));
+}
+
+/// Compound 1 passes its config input 1 to a node, and compound 2 its own input 2 to an instance of
+/// 1: the node reads the constant of the outermost instance, 5 through 1 alone and 7 through 2 and
+/// 1, none where that instance binds none, and none where a node computes it.
+#[test]
+fn a_constant_is_read_through_the_instances_that_pass_it() {
+    let library = library();
+    let config = |id: u32| {
+        inputs(vec![Numbered::new(
+            PortId::new(id),
+            InputDecl::required("config", DataType::Int).const_only(),
+        )])
+    };
+    let input = |node_id, id: u32| InputPort::new(node_id, PortId::new(id));
+    let mut inner = Compound::new("inner", config(1));
+    let inputs_node = inner.graph.inputs_node();
+    inner.graph.insert(n(1), node(&library, CONFIG_SINK));
+    inner
+        .graph
+        .set_input_binding(input(n(1), 1), Binding::wire(inputs_node, PortId::new(1)));
+    let mut outer = Compound::new("outer", config(2));
+    let inputs_node = outer.graph.inputs_node();
+    outer.graph.insert(n(20), Node::instance(s(1)));
+    outer
+        .graph
+        .set_input_binding(input(n(20), 1), Binding::wire(inputs_node, PortId::new(2)));
+    let mut set = GraphSet::default();
+    set.insert_compound(s(1), inner);
+    set.insert_compound(s(2), outer);
+    for (id, placed) in [(2, s(1)), (3, s(2)), (4, s(2))] {
+        place(&mut set, GraphId::Main, n(id), placed);
+    }
+    let main = set.main_mut();
+    main.set_input_binding(input(n(2), 1), Binding::Const(5i64.into()));
+    main.set_input_binding(input(n(3), 2), Binding::Const(7i64.into()));
+    main.insert(n(5), node(&library, SRC));
+    main.insert(n(6), node(&library, SINK));
+    main.set_input_binding(input(n(6), 1), Binding::wire(n(5), PortId::new(1)));
+
+    let at = |path: &[NodeId], port| set.constant_at(InstancePath::new(path), port);
+    let config = input(n(1), 1);
+    assert_eq!(at(&[], input(n(2), 1)), Some(&ConstValue::Int(5)));
+    assert_eq!(at(&[n(2)], config), Some(&ConstValue::Int(5)));
+    assert_eq!(at(&[n(3), n(20)], config), Some(&ConstValue::Int(7)));
+    assert_eq!(at(&[n(4), n(20)], config), None, "unbound");
+    assert_eq!(at(&[], input(n(6), 1)), None, "computed");
+    assert_eq!(at(&[n(5)], config), None, "no instance");
 }
 
 /// An instance path names the graph it ends in through each instance on it, and none once one is

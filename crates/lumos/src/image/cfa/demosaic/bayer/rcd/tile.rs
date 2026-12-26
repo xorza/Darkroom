@@ -237,7 +237,7 @@ impl Tile {
     /// Step 1: the vertical-against-horizontal direction map, from the squared high-pass filters
     /// summed over three pixels along each axis.
     #[inline(always)]
-    fn directions<S: Isa>(&mut self, isa: S, USize2 { width, height }: USize2) {
+    fn dirs<S: Isa>(&mut self, isa: S, USize2 { width, height }: USize2) {
         let cfa = view(&self.cfa);
         let (three, six, epssq) = (isa.splat_f32(3.0), isa.splat_f32(6.0), isa.splat_f32(EPSSQ));
         // Each row's vertical filter as it comes into reach, and a row's direction map once the
@@ -301,7 +301,7 @@ impl Tile {
                     let j = span.start;
                     let v_stat = up.load(isa, j) + centre_v.load(isa, j) + down.load(isa, j);
                     let h_stat = left.load(isa, j) + centre_h.load(isa, j) + right.load(isa, j);
-                    direction_ratio(v_stat, h_stat, epssq).store_partial(&mut out[span]);
+                    dir_ratio(v_stat, h_stat, epssq).store_partial(&mut out[span]);
                 }
             }
         }
@@ -434,7 +434,7 @@ impl Tile {
     /// as RCD 2.3's closed forms do. librtprocess keeps the filter on odd columns only, so its
     /// step 4.1 reads some of the three beside the diagonal.
     #[inline(always)]
-    fn diagonal_directions<S: Isa>(&mut self, isa: S, crop: Crop) {
+    fn diagonal_dirs<S: Isa>(&mut self, isa: S, crop: Crop) {
         let Crop {
             size: USize2 { width, height },
             red_blue,
@@ -500,7 +500,7 @@ impl Tile {
                 let j = span.start;
                 let p_stat = p_nw.load(isa, j) + p_centre.load(isa, j) + p_se.load(isa, j);
                 let q_stat = q_ne.load(isa, j) + q_centre.load(isa, j) + q_sw.load(isa, j);
-                direction_ratio(p_stat, q_stat, epssq).store_partial(&mut out[span]);
+                dir_ratio(p_stat, q_stat, epssq).store_partial(&mut out[span]);
             }
         }
     }
@@ -688,9 +688,9 @@ impl Kernel for Stages<'_> {
     #[inline(always)]
     fn run<S: Isa>(self, isa: S) {
         let Self { tile, crop } = self;
-        tile.directions(isa, crop.size);
+        tile.dirs(isa, crop.size);
         tile.green(isa, crop);
-        tile.diagonal_directions(isa, crop);
+        tile.diagonal_dirs(isa, crop);
         tile.opposite_colors(isa, crop);
         tile.colors_at_green(isa, crop);
     }
@@ -830,7 +830,7 @@ fn squared_high_pass<V: F32x8>(line: [V; 7], three: V, six: V) -> V {
 
 /// The share `a / (a + b)` of one direction's statistic, each statistic held to at least `floor`.
 #[inline(always)]
-fn direction_ratio<V: F32x8>(a: V, b: V, floor: V) -> V {
+fn dir_ratio<V: F32x8>(a: V, b: V, floor: V) -> V {
     let (a, b) = (a.max(floor), b.max(floor));
     a / (a + b)
 }

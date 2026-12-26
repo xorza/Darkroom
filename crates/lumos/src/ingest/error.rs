@@ -124,7 +124,46 @@ pub enum AdmissionError {
     Cancelled,
 }
 
+/// The lights an error names, by their places in the list it was raised over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LightIdxs {
+    pub(crate) idx: usize,
+    /// The light it was compared with, where it was with one.
+    pub(crate) against: Option<usize>,
+}
+
+impl LightIdxs {
+    pub(crate) const fn one(idx: usize) -> Self {
+        Self { idx, against: None }
+    }
+}
+
 impl AdmissionError {
+    /// The lights the error names; `None` for one of no light.
+    pub(crate) const fn light_idxs(&self) -> Option<LightIdxs> {
+        match self {
+            Self::FrameDesc(FrameDescMismatch { idx, .. })
+            | Self::StoredFrameChannels { idx, .. }
+            | Self::StoredFramePlaneSamples { idx, .. }
+            | Self::NonFiniteImageSample { idx, .. }
+            | Self::InvalidQualityPlaneValue { idx, .. }
+            | Self::FrameQualityPairMismatch { idx, .. } => Some(LightIdxs::one(*idx)),
+            Self::SampleDomainMismatch {
+                idx, reference_idx, ..
+            }
+            | Self::RowOrderMismatch {
+                idx, reference_idx, ..
+            }
+            | Self::CfaPatternMismatch {
+                idx, reference_idx, ..
+            } => Some(LightIdxs {
+                idx: *idx,
+                against: Some(*reference_idx),
+            }),
+            Self::Cancelled => None,
+        }
+    }
+
     /// The error with each frame index, a position in the list it was raised over, mapped through
     /// `inputs` into the caller's numbering.
     pub(crate) fn renumbered(self, inputs: &[usize]) -> Self {

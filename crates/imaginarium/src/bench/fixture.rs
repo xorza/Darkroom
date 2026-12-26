@@ -63,7 +63,7 @@ pub(crate) struct Backends {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Backend {
+pub(crate) enum BenchBackend {
     Cpu,
     #[cfg(feature = "wgpu")]
     Gpu,
@@ -98,12 +98,12 @@ impl Backends {
         }
     }
 
-    pub(crate) fn all(&self) -> Vec<Backend> {
+    pub(crate) fn all(&self) -> Vec<BenchBackend> {
         #[cfg(feature = "wgpu")]
         if self.gpu.is_some() {
-            return vec![Backend::Cpu, Backend::Gpu];
+            return vec![BenchBackend::Cpu, BenchBackend::Gpu];
         }
-        vec![Backend::Cpu]
+        vec![BenchBackend::Cpu]
     }
 
     #[cfg(feature = "wgpu")]
@@ -115,7 +115,7 @@ impl Backends {
     }
 }
 
-impl Backend {
+impl BenchBackend {
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",

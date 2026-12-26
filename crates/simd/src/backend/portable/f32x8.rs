@@ -6,7 +6,6 @@ use std::ops::{Add, Div, Mul, Sub};
 use crate::backend::portable::f64x4::PortableF64;
 use crate::backend::portable::i32x8::PortableI32;
 use crate::backend::portable::mask8::PortableMask;
-use crate::backend::portable::{compare_swap_max, compare_swap_min};
 use crate::f32x8::{F32_LANES, F32x8};
 use crate::f64x4::F64_LANES;
 use crate::frexp::Frexp;
@@ -17,12 +16,12 @@ pub struct PortableF32(pub(super) [f32; F32_LANES]);
 
 impl PortableF32 {
     #[inline(always)]
-    pub(super) fn zip(self, other: Self, f: impl Fn(f32, f32) -> f32) -> Self {
+    fn zip(self, other: Self, f: impl Fn(f32, f32) -> f32) -> Self {
         Self(array::from_fn(|i| f(self.0[i], other.0[i])))
     }
 
     #[inline(always)]
-    pub(super) fn compare(self, other: Self, f: impl Fn(f32, f32) -> bool) -> PortableMask {
+    fn compare(self, other: Self, f: impl Fn(f32, f32) -> bool) -> PortableMask {
         PortableMask(array::from_fn(|i| f(self.0[i], other.0[i])))
     }
 }
@@ -75,12 +74,12 @@ impl F32x8 for PortableF32 {
 
     #[inline(always)]
     fn max(self, other: Self) -> Self {
-        self.zip(other, compare_swap_max)
+        self.zip(other, |a, b| if a > b { a } else { b })
     }
 
     #[inline(always)]
     fn min(self, other: Self) -> Self {
-        self.zip(other, compare_swap_min)
+        self.zip(other, |a, b| if a > b { b } else { a })
     }
 
     #[inline(always)]
@@ -106,6 +105,11 @@ impl F32x8 for PortableF32 {
     #[inline(always)]
     fn copysign(self, sign: Self) -> Self {
         self.zip(sign, f32::copysign)
+    }
+
+    #[inline(always)]
+    fn spread_fourth(self) -> Self {
+        Self(array::from_fn(|lane| self.0[lane | 3]))
     }
 
     #[inline(always)]

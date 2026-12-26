@@ -255,7 +255,7 @@ mod tests {
             color: ColorProvenance::Monochrome,
             clipped: false,
             demosaic: DemosaicProvenance::None,
-            row_order,
+            row_order: Some(row_order),
         }));
         image
     }

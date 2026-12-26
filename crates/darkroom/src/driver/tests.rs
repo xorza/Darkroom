@@ -2,7 +2,7 @@ use crate::driver::backend::Backend;
 use crate::driver::offscreen::Offscreen;
 use crate::gui::app::App;
 use std::cell::Cell;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -12,24 +12,26 @@ use std::{fmt, slice};
 use common::internals::alone::alone;
 use common::internals::make_socket;
 use common::{LogRing, MutexExt, TempDir, fs};
-use glam::{UVec2, Vec2};
+use glam::{UVec2, Vec2, vec2};
 use palantir::Action as PalantirAction;
 use palantir::{
     ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
-    ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta,
+    ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
 };
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
     Binding, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, CustomValue, DataType,
-    DynamicValue, GraphId, InputDecl, InputPort, InstancePath, Interface, NodeId, Numbered, PortId,
-    Ports, ProgramId, async_lambda,
+    DynamicValue, GraphId, InputDecl, InputPort, InstancePath, Interface, Node, NodeExecStatus,
+    NodeId, NodeStatus, Numbered, OutputPort, PortId, Ports, ProgramId, RunSummary, async_lambda,
 };
 use tracing::subscriber;
 
 use lens::DisplayStretch;
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document as io_document;
 use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
@@ -37,7 +39,7 @@ use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
-use crate::driver::shot::{NODE_MARGIN, Region, Shot};
+use crate::driver::shot::{EditorRegion, NODE_MARGIN, Shot};
 use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
 use crate::driver::{ActReport, offscreen};
 use crate::driver::{
@@ -222,7 +224,7 @@ fn clicks_drags_and_keys_edit_the_document() {
     let mut driver = opened(driver(), &[BRIGHTNESS, CONVERT]);
 
     let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
-    assert_eq!(report.selection, [BRIGHTNESS]);
+    assert_eq!(report.selection.items, [BRIGHTNESS]);
 
     let before = placed(&driver, BRIGHTNESS);
     let header = header(BRIGHTNESS);
@@ -243,35 +245,43 @@ fn clicks_drags_and_keys_edit_the_document() {
     let detail = active(driver.state(Detail::Detailed, None).unwrap())
         .details
         .unwrap();
-    assert_eq!(detail.wires, wired);
+    assert_eq!(detail.wires.items, wired);
     // A filter keeps the nodes it names in either form, and the wires with one at either end.
     let names = |state: &State| -> Vec<String> {
         state
             .active()
             .nodes
+            .items
             .iter()
             .map(|node| node.name.clone())
             .collect()
     };
     let concise = driver.state(Detail::Concise, Some("Conv")).unwrap();
     assert_eq!(
-        (names(&concise), concise.active().omitted),
-        (vec![CONVERT.to_string()], 0)
+        (names(&concise), concise.active().nodes.omitted),
+        (vec![CONVERT.to_string()], None)
     );
     for (filter, nodes) in [(BRIGHTNESS, [BRIGHTNESS]), ("Conv", [CONVERT])] {
         let state = driver.state(Detail::Detailed, Some(filter)).unwrap();
         assert_eq!(names(&state), nodes, "{filter}");
-        assert_eq!(active(state).details.unwrap().wires, wired, "{filter}");
+        assert_eq!(
+            active(state).details.unwrap().wires.items,
+            wired,
+            "{filter}"
+        );
     }
     let none = driver.state(Detail::Detailed, Some("Blur")).unwrap();
     assert_eq!(names(&none), Vec::<String>::new());
-    assert_eq!(active(none).details.unwrap().wires, Vec::<String>::new());
+    assert_eq!(
+        active(none).details.unwrap().wires.items,
+        Vec::<String>::new()
+    );
 
     driver.play_all(&[key("ctrl+z")]).unwrap();
     let detail = active(driver.state(Detail::Detailed, None).unwrap())
         .details
         .unwrap();
-    assert!(detail.wires.is_empty(), "undone: {:?}", detail.wires);
+    assert!(detail.wires.items.is_empty(), "undone: {:?}", detail.wires);
 }
 
 /// A notched wheel pans the canvas as a touchpad does, through the real input path: two lines at
@@ -297,6 +307,7 @@ fn a_wheel_pans_the_canvas() {
 /// A world point resolves to the screen point where the canvas draws it: a node placed at its
 /// world position has its body's corner there, under a pan off the pixel grid too: a touchpad
 /// scroll of (−10.3, −20.3) pans by (10.3, 20.3), which the canvas draws landed at (10, 20) at 1×.
+/// Under a pinch to 1.5 the corner still lies on the point, and one 100 to its right 150 px over.
 #[test]
 fn a_world_point_lands_on_the_canvas_where_nodes_are_placed() {
     let mut driver = opened(driver(), &[BRIGHTNESS]);
@@ -320,10 +331,169 @@ fn a_world_point_lands_on_the_canvas_where_nodes_are_placed() {
         .with_app(|app, ui| Locator::app(EditorTarget::World(pos)).find(app, ui))
         .unwrap()
         .point;
-    let screen = active(driver.state(Detail::Concise, None).unwrap()).nodes[0]
+    let screen = active(driver.state(Detail::Concise, None).unwrap())
+        .nodes
+        .items[0]
         .screen
         .unwrap();
     assert_eq!(world, Vec2::new(screen[0], screen[1]));
+
+    driver
+        .play_all(&[Action::Play(Play::Pinch {
+            at: Locator::app(EditorTarget::World(pos)),
+            factor: ZoomFactor::new(1.5).unwrap(),
+        })])
+        .unwrap();
+    let viewport = driver.app().open_document().document().main_view.viewport;
+    assert_eq!(viewport.zoom, 1.5);
+    let screen = active(driver.state(Detail::Concise, None).unwrap())
+        .nodes
+        .items[0]
+        .screen
+        .unwrap();
+    let corner = Vec2::new(screen[0], screen[1]);
+    for (offset, travel) in [
+        (Vec2::ZERO, Vec2::ZERO),
+        (vec2(100.0, 0.0), vec2(150.0, 0.0)),
+    ] {
+        let at = driver
+            .offscreen()
+            .with_app(|app, ui| Locator::app(EditorTarget::World(pos + offset)).find(app, ui))
+            .unwrap()
+            .point;
+        // The canvas and the locator round the product on their own.
+        assert!(
+            at.distance(corner + travel) < 0.01,
+            "{at} is not {travel} from {corner}"
+        );
+    }
+}
+
+/// A report lists 100 nodes over all its graphs, the active graph's first: of 60 in it and 60 in
+/// the main graph, all of its own and 40 of the main graph's, 20 omitted. The main graph still
+/// stands first, and a list of another kind has its own room.
+#[test]
+fn a_report_cuts_the_graphs_no_command_acts_on_first() {
+    let mut driver = opened(driver(), &[BRIGHTNESS; 60]);
+    driver
+        .backend
+        .with_app(|app, _| {
+            let convert = app.library().by_name(CONVERT).unwrap().clone();
+            let mut compound = Compound::new("Big", Interface::default());
+            // Beside its `Inputs` and `Outputs`.
+            for _ in 0..58 {
+                compound.graph.add_func_node(&convert);
+            }
+            assert_eq!(compound.graph.iter().count(), 60);
+            let id = CompoundId::unique();
+            let document = app.document_mut();
+            insert_compound(document, id, compound);
+            let view = &mut document.main_view;
+            view.selected
+                .extend(view.node_placements.keys().copied().map(ItemId::Node));
+            let graph = GraphId::Compound(id);
+            document.layout.apply(DockOperation::OpenTab {
+                tab: TabRef::Graph(graph),
+            });
+            document.activate(graph);
+        })
+        .unwrap();
+    driver.backend.settle("the compound's pane").unwrap();
+    let state = driver.state(Detail::Concise, None).unwrap();
+    let [main, big] = state.graphs.as_slice() else {
+        panic!("{:?}", state.graphs);
+    };
+    assert_eq!((main.name.as_str(), main.active), ("main", false));
+    assert_eq!((big.name.as_str(), big.active), ("Big", true));
+    assert_eq!((big.nodes.items.len(), big.nodes.omitted), (60, None));
+    assert_eq!(
+        (main.nodes.items.len(), main.nodes.omitted),
+        (40, NonZeroUsize::new(20))
+    );
+    assert_eq!(main.selection.items.len(), 60);
+}
+
+/// Two panes whose tabs have one name are ambiguous, and an index picks one, as of a node; one past
+/// them is refused, and so is one past the only window.
+#[test]
+fn an_index_picks_one_of_the_regions_of_a_name() {
+    let mut driver = driver();
+    driver
+        .backend
+        .with_app(|app, _| {
+            let document = app.document_mut();
+            let id = CompoundId::unique();
+            insert_compound(document, id, Compound::new("Main", Interface::default()));
+            let tab = TabRef::Graph(GraphId::Compound(id));
+            let group = document.layout.primary().id();
+            for operation in [
+                DockOperation::OpenTab { tab },
+                DockOperation::MoveTab {
+                    tab,
+                    to: DockDrop::Split {
+                        group,
+                        side: SplitSide::Right,
+                        size: SplitSize::HALF,
+                    },
+                },
+            ] {
+                document.layout.apply(operation);
+            }
+        })
+        .unwrap();
+    driver.backend.settle("the second pane").unwrap();
+    let panes: Vec<Rect> = driver.offscreen().with_app(|app, ui| {
+        app.open_document()
+            .document()
+            .layout
+            .groups()
+            .filter(|group| matches!(group.active_tab(), TabRef::Graph(_)))
+            .map(|group| {
+                ui.response_for(group.id().pane_id(MainWindow::dock_wid()))
+                    .rect
+                    .unwrap()
+            })
+            .collect()
+    });
+    assert_eq!(panes.len(), 2);
+    assert!(panes[0].min.x < panes[1].min.x, "{panes:?}");
+    let mut rect =
+        |region: &EditorRegion| driver.offscreen().with_app(|app, ui| region.rect(app, ui));
+    let nth = |of: EditorRegion, index| EditorRegion::Nth {
+        of: Box::new(of),
+        index,
+    };
+    let main = || EditorRegion::Pane("Main".to_owned());
+    match rect(&main()) {
+        Err(DriverError::Locate(LocateError::Ambiguous { matches, .. })) => {
+            assert_eq!(matches.len(), 2);
+        }
+        other => panic!("{other:?}"),
+    }
+    for (index, pane) in panes.iter().enumerate() {
+        assert_eq!(rect(&nth(main(), index)).unwrap(), Some(*pane));
+    }
+    assert_eq!(
+        rect(&nth(nth(main(), 0), 1)).unwrap(),
+        Some(panes[1]),
+        "the outer index counts"
+    );
+    assert_eq!(rect(&nth(EditorRegion::Window, 0)).unwrap(), None);
+    for (region, matches) in [
+        (nth(main(), 2), 2),
+        (nth(EditorRegion::Window, 1), 1),
+        (
+            nth(EditorRegion::World(Rect::new(0.0, 0.0, 1.0, 1.0)), 1),
+            1,
+        ),
+    ] {
+        match rect(&region) {
+            Err(DriverError::Locate(LocateError::NoNth { count, .. })) => {
+                assert_eq!(count, matches, "{region:?}");
+            }
+            other => panic!("{region:?}: {other:?}"),
+        }
+    }
 }
 
 /// A right-click on the empty canvas opens the new-node palette; typed text ranks it, and Enter
@@ -348,6 +518,7 @@ fn the_new_node_palette_adds_the_match_enter_lands_on() {
         driver.play_all(&actions).unwrap();
         let names: Vec<String> = active(driver.state(Detail::Concise, None).unwrap())
             .nodes
+            .items
             .into_iter()
             .map(|node| node.name)
             .collect();
@@ -393,7 +564,11 @@ fn a_node_locator_names_exactly_one_node() {
     }
     let nth = |locator: Locator, n: usize| click(locator.nth(n));
     let second = driver.play_all(&[nth(node(BRIGHTNESS), 1)]).unwrap();
-    assert_eq!(second.selection, [BRIGHTNESS], "the second of the two");
+    assert_eq!(
+        second.selection.items,
+        [BRIGHTNESS],
+        "the second of the two"
+    );
     match driver.play_all(&[nth(node(BRIGHTNESS), 2)]) {
         Err(ActFailure {
             ran: 0,
@@ -403,7 +578,11 @@ fn a_node_locator_names_exactly_one_node() {
     }
     let header = header(BRIGHTNESS);
     let first = driver.play_all(&[nth(header, 0)]).unwrap();
-    assert_eq!(first.selection, [BRIGHTNESS], "the first title of the two");
+    assert_eq!(
+        first.selection.items,
+        [BRIGHTNESS],
+        "the first title of the two"
+    );
 }
 
 /// A project of these nodes: a Brightness / Contrast, a Frame Event and a ghost node, all three named
@@ -498,7 +677,9 @@ fn an_event_wire_is_drawn_and_reported_by_name() {
         .open(&project_of_doubles(dir.path()), OpenMode::InPlace)
         .unwrap();
     let details = |driver: &mut Driver, name: &str| {
-        let nodes = active(driver.state(Detail::Detailed, None).unwrap()).nodes;
+        let nodes = active(driver.state(Detail::Detailed, None).unwrap())
+            .nodes
+            .items;
         let node = nodes.into_iter().find(|node| node.func == name).unwrap();
         node.details.unwrap()
     };
@@ -528,7 +709,7 @@ fn an_event_wire_is_drawn_and_reported_by_name() {
     ] {
         let state = driver.state(Detail::Detailed, filter).unwrap();
         assert_eq!(
-            active(state).details.unwrap().event_wires,
+            active(state).details.unwrap().event_wires.items,
             wires,
             "{filter:?}"
         );
@@ -577,7 +758,7 @@ fn a_legend_lists_each_graph_on_screen() {
         .unwrap();
     driver.backend.settle("the second pane").unwrap();
     let shot = driver
-        .shot(&Region::Window, NonZeroU32::new(1600).unwrap())
+        .shot(&EditorRegion::Window, NonZeroU32::new(1600).unwrap())
         .unwrap();
     let mut listed: Vec<(&str, &str)> = shot
         .legend
@@ -617,7 +798,7 @@ fn an_act_stops_where_its_caller_gave_up() {
         })
     ));
     let report = driver.play_all(&[]).unwrap();
-    assert_eq!(report.selection, [BRIGHTNESS]);
+    assert_eq!(report.selection.items, [BRIGHTNESS]);
     let left = driver
         .backend
         .with_app(|app, _| app.dialogs_mut().drop_unanswered());
@@ -630,7 +811,9 @@ fn an_act_stops_where_its_caller_gave_up() {
 fn a_change_of_the_app_shows_after_a_settle() {
     let mut driver = opened(driver(), &[BRIGHTNESS]);
     let screen = |driver: &mut Driver| {
-        active(driver.state(Detail::Concise, None).unwrap()).nodes[0]
+        active(driver.state(Detail::Concise, None).unwrap())
+            .nodes
+            .items[0]
             .screen
             .unwrap()
     };
@@ -653,7 +836,7 @@ fn a_press_is_refused_where_its_target_is_covered() {
     let onto = |by: Vec2| drag(header(BRIGHTNESS), header(BRIGHTNESS).offset(by));
     let report = driver.play_all(&[onto(apart)]).unwrap();
     assert_eq!(placed(&driver, BRIGHTNESS), placed(&driver, CONVERT));
-    assert_eq!(report.selection, [BRIGHTNESS]);
+    assert_eq!(report.selection.items, [BRIGHTNESS]);
     let port = port(CONVERT, Side::In, "0");
     for covered in [node(CONVERT), header(CONVERT), port] {
         match driver.play_all(&[click(covered)]) {
@@ -665,12 +848,12 @@ fn a_press_is_refused_where_its_target_is_covered() {
         }
     }
     let state = active(driver.state(Detail::Concise, None).unwrap());
-    assert_eq!(state.selection, [BRIGHTNESS]);
+    assert_eq!(state.selection.items, [BRIGHTNESS]);
     driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
     let report = driver
         .play_all(&[onto(-apart), click(node(CONVERT))])
         .unwrap();
-    assert_eq!(report.selection, [CONVERT]);
+    assert_eq!(report.selection.items, [CONVERT]);
 
     for away in [1e4, f32::MAX, f32::MIN] {
         let away = Locator::app(EditorTarget::World(Vec2::splat(away)));
@@ -890,7 +1073,7 @@ fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
             })
         ));
         let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
-        assert_eq!(report.selection, [BRIGHTNESS]);
+        assert_eq!(report.selection.items, [BRIGHTNESS]);
 
         let answer = || Action::Answer(DialogAnswer::Path(dir.join("other.darkroom")));
         assert!(matches!(
@@ -966,7 +1149,10 @@ fn a_folder_a_copy_would_break_is_refused() {
 
     driver.new_document().unwrap();
     let state = driver.state(Detail::Concise, None).unwrap();
-    assert_eq!((&state.document, state.active().nodes.len()), (&None, 0));
+    assert_eq!(
+        (&state.document, state.active().nodes.items.len()),
+        (&None, 0)
+    );
 }
 
 /// A shot of the whole 400 × 380 window, tall enough to hold the node whole on the canvas, is the
@@ -986,14 +1172,16 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
     let dir = TempDir::new("darkroom-driver-shot");
     let path = fixture::project(dir.path(), &[BRIGHTNESS]);
     driver.open(&path, OpenMode::Copy).unwrap();
-    let screen = active(driver.state(Detail::Concise, None).unwrap()).nodes[0]
+    let screen = active(driver.state(Detail::Concise, None).unwrap())
+        .nodes
+        .items[0]
         .screen
         .unwrap();
     assert_eq!(screen, [40.0, 119.0, 277.0, 232.0]);
 
     let theme = Theme::new(ColorScheme::Dark);
     let whole = driver
-        .shot(&Region::Window, NonZeroU32::new(400).unwrap())
+        .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
         .unwrap();
     assert_eq!(whole.size, window);
     assert_eq!(whole.legend[0].name, BRIGHTNESS);
@@ -1017,7 +1205,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
     );
 
     let quarter = driver
-        .shot(&Region::Window, NonZeroU32::new(100).unwrap())
+        .shot(&EditorRegion::Window, NonZeroU32::new(100).unwrap())
         .unwrap();
     assert_eq!(quarter.size, UVec2::new(100, 95));
     assert_eq!(decode(&quarter.png).size(), UVec2::new(100, 95));
@@ -1040,7 +1228,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
 
     let node = driver
         .shot(
-            &Region::Node(BRIGHTNESS.to_string()),
+            &EditorRegion::Node(BRIGHTNESS.to_string()),
             NonZeroU32::new(1000).unwrap(),
         )
         .unwrap();
@@ -1055,7 +1243,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
     let corner = placed(&driver, BRIGHTNESS);
     let world = driver
         .shot(
-            &Region::World(Rect::new(corner.x, corner.y, 100.0, 50.0)),
+            &EditorRegion::World(Rect::new(corner.x, corner.y, 100.0, 50.0)),
             NonZeroU32::new(1000).unwrap(),
         )
         .unwrap();
@@ -1067,7 +1255,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         Rect::new(3e38, 0.0, 3e38, 10.0),
     ] {
         assert!(matches!(
-            driver.shot(&Region::World(none), NonZeroU32::new(1000).unwrap()),
+            driver.shot(&EditorRegion::World(none), NonZeroU32::new(1000).unwrap()),
             Err(DriverError::EmptyRegion { .. })
         ));
     }
@@ -1085,14 +1273,14 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .unwrap();
     let pane = driver
         .shot(
-            &Region::Pane("Main".to_string()),
+            &EditorRegion::Pane("Main".to_string()),
             NonZeroU32::new(1000).unwrap(),
         )
         .unwrap();
     let rounded = rect.max().ceil() - rect.min.floor();
     assert_eq!(pane.size.as_vec2(), rounded, "{rect:?}");
     match driver.shot(
-        &Region::Pane("missing".to_string()),
+        &EditorRegion::Pane("missing".to_string()),
         NonZeroU32::new(1000).unwrap(),
     ) {
         Err(DriverError::Locate(LocateError::NotFound { nearest, .. })) => {
@@ -1101,14 +1289,33 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         other => panic!("{other:?}"),
     }
 
+    // At 1.5 a rect of 100 × 50 is 150 × 75 px, its edges on whole pixels from an even corner.
+    driver
+        .play_all(&[Action::Play(Play::Pinch {
+            at: Locator::app(EditorTarget::World(corner)),
+            factor: ZoomFactor::new(1.5).unwrap(),
+        })])
+        .unwrap();
+    let even = (corner / 2.0).round() * 2.0;
+    let world = driver
+        .shot(
+            &EditorRegion::World(Rect::new(even.x, even.y, 100.0, 50.0)),
+            NonZeroU32::new(1000).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(world.size, UVec2::new(150, 75));
+
     let mut cpu = sized(DisplayKind::Cpu, window);
     cpu.open(&path, OpenMode::Copy).unwrap();
     assert_eq!(
-        active(cpu.state(Detail::Concise, None).unwrap()).nodes[0].screen,
+        active(cpu.state(Detail::Concise, None).unwrap())
+            .nodes
+            .items[0]
+            .screen,
         Some(screen)
     );
     assert!(matches!(
-        cpu.shot(&Region::Window, NonZeroU32::new(100).unwrap()),
+        cpu.shot(&EditorRegion::Window, NonZeroU32::new(100).unwrap()),
         Err(DriverError::NoGpu)
     ));
     assert!(matches!(
@@ -1150,9 +1357,65 @@ fn the_view_menu_copies_and_saves_the_window() {
     assert_eq!((state.status, state.log), (None, Vec::<String>::new()));
     let saved = decode(&fs::read(dir.join("view.png")).unwrap());
     let shot = driver
-        .shot(&Region::Window, NonZeroU32::new(400).unwrap())
+        .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
         .unwrap();
     assert_eq!(saved, decode(&shot.png));
+}
+
+/// A node put in place of one that ran reads as not run, in the report as on the canvas. The one
+/// that ran missed its input 1, `Image`.
+#[test]
+fn a_replaced_node_reports_no_run() {
+    let mut driver = opened(driver(), &[BRIGHTNESS]);
+    let replaced = node_id(&driver, BRIGHTNESS);
+    let runs = |driver: &mut Driver| {
+        let state = driver.state(Detail::Detailed, None).unwrap();
+        let nodes = state.active().nodes.items.iter();
+        nodes
+            .map(|node| node.details.as_ref().unwrap().run.clone())
+            .collect::<Vec<_>>()
+    };
+    driver
+        .backend
+        .with_app(move |app, _| {
+            let library = RuntimeLibrary::stock();
+            let document = app.document_mut().clone();
+            app.run_state_mut().complete(
+                &document,
+                library.cur(),
+                RunSummary {
+                    nodes: vec![NodeStatus {
+                        program_id: ProgramId::from(replaced),
+                        status: Some(NodeExecStatus::MissingInputs {
+                            ports: vec![PortId::new(1)],
+                        }),
+                        ram_bytes: 0,
+                    }],
+                    ..RunSummary::default()
+                },
+            );
+        })
+        .unwrap();
+    let missing = NodeRun::MissingInputs {
+        ports: vec!["Image".to_owned()],
+    };
+    assert_eq!(runs(&mut driver), [missing]);
+
+    driver
+        .backend
+        .with_app(move |app, _| {
+            let library = RuntimeLibrary::stock();
+            let convert = Node::from(library.cur().by_name(CONVERT).unwrap());
+            let document = app.document_mut();
+            let plan =
+                ReplacePlan::propose(document, GraphId::Main, library.cur(), replaced, convert);
+            plan.unwrap()
+                .intent()
+                .commit(document, GraphId::Main, library.cur(), &mut Vec::new())
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(runs(&mut driver), [NodeRun::NotRun]);
 }
 
 /// A lost device is replaced before the next frame paints, and the window's own textures are made
@@ -1164,7 +1427,7 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
     let mut driver = opened(small(DisplayKind::IsolatedTestGpu), &[BRIGHTNESS]);
     let before = decode(
         &driver
-            .shot(&Region::Window, NonZeroU32::new(400).unwrap())
+            .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
             .unwrap()
             .png,
     );
@@ -1173,7 +1436,7 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
     assert!(driver.offscreen().is_device_lost());
     let after = decode(
         &driver
-            .shot(&Region::Window, NonZeroU32::new(400).unwrap())
+            .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
             .unwrap()
             .png,
     );
@@ -1184,7 +1447,7 @@ fn a_lost_device_is_replaced_and_the_editor_paints_as_before() {
     assert!(!driver.offscreen().is_device_lost());
     let again = decode(
         &driver
-            .shot(&Region::Window, NonZeroU32::new(400).unwrap())
+            .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
             .unwrap()
             .png,
     );
@@ -1251,6 +1514,68 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
         "each image publishes once, however many frames its conversion takes"
     );
     assert_eq!(shown(&driver), expected, "every texture comes back");
+}
+
+/// A run names an input its node refuses as the canvas does: a new Load Image has no file yet, and
+/// a Tile Size wired from a Random of −1 to −1 is below 0.
+#[test]
+fn a_failed_node_names_the_input_at_fault() {
+    let library = RuntimeLibrary::stock();
+    let func = |name| library.cur().by_name(name).unwrap().clone();
+    let mut fixture = DocumentFixture::default();
+    let [load, random, config] =
+        ["Load Image", "Random", "Build Background Config"].map(|name| fixture.add(&func(name)));
+    // The empty path is what the editor places a Load Image with.
+    for (node, port, value) in [
+        (load, 1, ConstValue::FsPath(String::new())),
+        (random, 1, ConstValue::Float(-1.0)),
+        (random, 2, ConstValue::Float(-1.0)),
+    ] {
+        fixture.document.graphs.main_mut().set_input_binding(
+            InputPort::new(node, PortId::new(port)),
+            Binding::Const(value),
+        );
+    }
+    let tile_size = func("Build Background Config").inputs()[0].id;
+    fixture.wire(
+        OutputPort::new(random, PortId::new(1)),
+        InputPort::new(config, tile_size),
+    );
+    for node in [load, config] {
+        let preview = fixture.add(&func("Preview"));
+        fixture.wire(
+            OutputPort::new(node, PortId::new(1)),
+            InputPort::new(preview, PortId::new(1)),
+        );
+    }
+    let dir = TempDir::new("darkroom-driver-refused");
+    let path = dir.join("refused.darkroom");
+    save(&fixture.document, library.cur(), &path);
+
+    let mut driver = driver();
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    wait_run(&mut driver).unwrap();
+    let state = driver.state(Detail::Detailed, None).unwrap();
+    let failed: Vec<(String, String)> = active(state)
+        .nodes
+        .items
+        .into_iter()
+        .filter_map(|node| match node.details.unwrap().run {
+            NodeRun::Failed { message } => Some((node.name, message.unwrap())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            (
+                "Build Background Config",
+                "\"Tile Size\" must be a whole number of at least 0, got -1"
+            ),
+            ("Load Image", "\"Path\" names no file yet"),
+        ]
+        .map(|(node, message)| (node.to_owned(), message.to_owned()))
+    );
 }
 
 /// The extension names the format: a `.darkroomz` project saves zipped, and Save As to a bare
@@ -1378,10 +1703,11 @@ fn a_preview_inside_nested_compounds_publishes_under_its_path() {
             matches!(shown, Some(PreviewMessage::Text(text)) if text == fixture::NESTED_PREVIEW_VALUE.to_string()),
             "{id:?} shows {shown:?}"
         );
+        let document = app.open_document().document();
         assert!(
             matches!(
                 app.run_state()
-                    .instance(InstancePath::new(&[outer]))
+                    .instance(document, app.library(), InstancePath::new(&[outer]))
                     .map(InstanceRunState::status),
                 Some(ExecStatus::Executed(_))
             ),
@@ -1400,7 +1726,7 @@ fn a_preview_inside_nested_compounds_publishes_under_its_path() {
     compounds.sort_unstable();
     assert_eq!(compounds, [("Inner", false), ("Outer", false)]);
     assert_eq!(
-        state.graphs[0].nodes.len(),
+        state.graphs[0].nodes.items.len(),
         2,
         "the two instances of `Outer`"
     );
@@ -1459,7 +1785,7 @@ fn the_sample_project_runs_to_its_previews() {
         "Brightness / Contrast",
         "Stretch",
     ];
-    for node in &state.active().nodes {
+    for node in &state.active().nodes.items {
         let name = node.name.as_str();
         match node.details.as_ref().unwrap().run {
             // It feeds no sink, so it runs once the events start.
@@ -1472,6 +1798,7 @@ fn the_sample_project_runs_to_its_previews() {
     let mut sizes: Vec<(String, Option<UVec2>)> = state
         .active()
         .nodes
+        .items
         .iter()
         .filter(|node| node.name.starts_with("Preview"))
         .map(|node| {
@@ -1504,6 +1831,7 @@ fn the_sample_project_runs_to_its_previews() {
     for node in state
         .active()
         .nodes
+        .items
         .iter()
         .filter(|n| n.name.starts_with("Preview"))
     {
@@ -1523,7 +1851,7 @@ fn the_sample_project_runs_to_its_previews() {
             reason,
             was,
         },
-    ] = main.ghost_nodes.as_slice()
+    ] = main.ghost_nodes.items.as_slice()
     else {
         panic!("{:?}", main.ghost_nodes);
     };
@@ -1537,7 +1865,7 @@ fn the_sample_project_runs_to_its_previews() {
     );
     assert!(screen.is_some(), "in view");
     assert_eq!(
-        main.ghosts,
+        main.ghosts.items,
         [
             "Denoise.Image -> Preview Denoised.Value",
             "Load Astro Image.Image -> Denoise.Image",
@@ -1545,8 +1873,24 @@ fn the_sample_project_runs_to_its_previews() {
         ]
     );
 
+    // A filter keeps the ghosts with a node it names at either end.
+    let ghosts = main.ghosts.items.clone();
+    for (filter, kept) in [
+        ("Preview Denoised", &ghosts[..1]),
+        ("Load Astro Image", &ghosts[1..2]),
+        ("Denoise", &*ghosts),
+        ("no such node", &[]),
+    ] {
+        let state = driver.state(Detail::Concise, Some(filter)).unwrap();
+        assert_eq!(state.active().ghosts.items, kept, "{filter}");
+    }
+
     let report = driver.play_all(&[click(node("Denoise"))]).unwrap();
-    assert_eq!(report.selection, ["Denoise"], "a ghost node is selected");
+    assert_eq!(
+        report.selection.items,
+        ["Denoise"],
+        "a ghost node is selected"
+    );
     let port = port("Denoise", Side::In, "Image");
     assert!(matches!(
         driver.play_all(&[click(port)]),
@@ -1572,7 +1916,7 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     // Each node's name and how its last run went, an execution's time left out.
     let runs = |driver: &mut Driver| {
         let state = driver.state(Detail::Detailed, None).unwrap();
-        let nodes = active(state).nodes.into_iter();
+        let nodes = active(state).nodes.items.into_iter();
         nodes
             .map(|node| {
                 let run = match node.details.unwrap().run {
@@ -1631,6 +1975,7 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
             .unwrap()
             .active()
             .nodes
+            .items
             .len(),
         4,
         "the undo put Spare back"
@@ -1652,6 +1997,36 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
             ("Spare", EXECUTED),
         ])
     );
+}
+
+/// Ctrl+R runs the value typed in a field and not entered: 9 over Shown's 5, which its preview then
+/// shows.
+#[test]
+fn a_run_takes_the_value_being_typed() {
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-typed-run");
+    let path = fixture::previews_beside_a_save(dir.path());
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    wait_run(&mut driver).unwrap();
+    run_manually(&mut driver);
+    let five = fixture::SHOWN_PREVIEW_VALUE.to_string();
+    driver
+        .play_all(&[
+            click(Locator::text(five)),
+            key("ctrl+a"),
+            Action::Play(Play::Type("9".to_string())),
+            key("ctrl+r"),
+        ])
+        .unwrap();
+    wait_run(&mut driver).unwrap();
+    let shown = driver
+        .app()
+        .run_state()
+        .previews()
+        .get(ProgramId::from(node_id(&driver, "Shown")))
+        .and_then(StoredContent::message)
+        .map(|message| message.to_string());
+    assert_eq!(shown.as_deref(), Some("9"));
 }
 
 /// A wait returns for the last run asked for, though it ended while a later act played, and only
@@ -1772,7 +2147,7 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
     };
     let row = |driver: &mut Driver| {
         let state = driver.state(Detail::Detailed, None).unwrap();
-        let mut nodes = active(state).nodes.into_iter();
+        let mut nodes = active(state).nodes.items.into_iter();
         let shown = nodes.find(|node| node.name == "Shown").unwrap();
         match shown.details.unwrap().run {
             NodeRun::Executed { .. } => EXECUTED,
@@ -1867,7 +2242,7 @@ fn a_quit_ends_the_session() {
     ));
     assert!(matches!(driver.ui(None, 1), Err(DriverError::Quit)));
     assert!(matches!(
-        driver.shot(&Region::Window, NonZeroU32::MIN),
+        driver.shot(&EditorRegion::Window, NonZeroU32::MIN),
         Err(DriverError::Quit)
     ));
     assert!(matches!(
@@ -1878,7 +2253,7 @@ fn a_quit_ends_the_session() {
     let mut driver = self::driver();
     driver.open(&path, OpenMode::Copy).unwrap();
     let report = driver.play_all(&[click(node(BRIGHTNESS))]).unwrap();
-    assert_eq!(report.selection, [BRIGHTNESS]);
+    assert_eq!(report.selection.items, [BRIGHTNESS]);
 
     let report = driver
         .play_all(&[drag(
@@ -1911,19 +2286,24 @@ fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
         .unwrap();
     let state = |driver: &mut Driver| active(driver.state(Detail::Detailed, None).unwrap());
     let picked = state(&mut driver);
-    let names: Vec<&str> = picked.nodes.iter().map(|node| node.name.as_str()).collect();
+    let names: Vec<&str> = picked
+        .nodes
+        .items
+        .iter()
+        .map(|node| node.name.as_str())
+        .collect();
     assert_eq!(names, [BRIGHTNESS, CONVERT], "the pick added the node");
     assert_eq!(
-        picked.details.unwrap().wires,
+        picked.details.unwrap().wires.items,
         [format!("{BRIGHTNESS}.Image -> {CONVERT}.Image")],
         "and wired the port its row named"
     );
 
     driver.play_all(&[key("ctrl+z")]).unwrap();
     let undone = state(&mut driver);
-    assert_eq!(undone.nodes.len(), 1, "one undo takes the node");
+    assert_eq!(undone.nodes.items.len(), 1, "one undo takes the node");
     assert_eq!(
-        undone.details.unwrap().wires,
+        undone.details.unwrap().wires.items,
         Vec::<String>::new(),
         "and its wire"
     );

@@ -7,7 +7,7 @@ pub(crate) mod store_outcome;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use common::{fs, task};
 use hashbrown::HashSet;
@@ -26,12 +26,13 @@ use crate::identity::program_id::ProgramId;
 /// the wrong value.
 ///
 /// **A blob keeps its node's name, and a store is pruned against the program it serves**, so it
-/// holds one blob per node of that program at most. Cost: a node deleted and restored after the
-/// prune recomputes, and twins store their payload twice. Refused: naming by digest under a size
-/// cap, as Bazel's disk cache, a content-addressable store that "can be garbage collected"
-/// ([remote caching](https://bazel.build/remote/caching)), and sccache, whose "default cache size
-/// is 10 gigabytes" ([local cache](https://github.com/mozilla/sccache/blob/main/docs/Local.md)):
-/// a cap setting, access times and a collector, a cache policy of its own.
+/// holds one blob per disk-backed node of that program at most. Cost: a node deleted and restored,
+/// or whose disk bit comes back, after the prune recomputes, and twins store their payload twice.
+/// Refused: naming by digest under a size cap, as Bazel's disk cache, a content-addressable store
+/// that "can be garbage collected" ([remote caching](https://bazel.build/remote/caching)), and
+/// sccache, whose "default cache size is 10 gigabytes" ([local
+/// cache](https://github.com/mozilla/sccache/blob/main/docs/Local.md)): a cap setting, access times
+/// and a collector, a cache policy of its own.
 #[derive(Debug, Default)]
 pub struct DiskStore {
     root: Option<PathBuf>,
@@ -49,9 +50,6 @@ impl DiskStore {
     /// Versions the blob name: a change to it orphans every blob.
     const NAME_DOMAIN: &'static [u8] = b"scenarium-blob-name-v1";
     const NAME_LEN: usize = 32;
-    /// A day: longer than any one blob takes to write, so a temporary this old is one a killed
-    /// process left, never a write in progress.
-    const STALE_TEMP: Duration = Duration::from_hours(24);
 
     /// A store under `root`, or a memory-only one for `None`.
     pub const fn new(root: Option<PathBuf>) -> Self {
@@ -99,9 +97,9 @@ impl DiskStore {
         .expect("a blob operation ends before its runtime")
     }
 
-    /// Remove each blob none of `live` names, and each temporary a write left over
-    /// [`STALE_TEMP`](Self::STALE_TEMP) ago: one listing, one blocking pass. A file of any other
-    /// name is not the store's and stays. What would not go is answered.
+    /// Remove each blob none of `live` names, and each temporary a killed write left
+    /// ([`fs::is_stale_temporary`]): one listing, one blocking pass. A file of any other name is
+    /// not the store's and stays. What would not go is answered.
     pub(crate) async fn prune(&self, live: impl IntoIterator<Item = ProgramId>) -> Vec<PruneError> {
         let Some(root) = self.root.clone() else {
             return Vec::new();
@@ -142,12 +140,7 @@ impl DiskStore {
             let dead = match Self::file_kind(name) {
                 StoreFile::Foreign => false,
                 StoreFile::Blob => !live.contains(name),
-                StoreFile::Temp => fs::entry_metadata(&entry)
-                    .and_then(|metadata| metadata.modified())
-                    .is_ok_and(|modified| {
-                        now.duration_since(modified)
-                            .is_ok_and(|age| age > Self::STALE_TEMP)
-                    }),
+                StoreFile::Temp => fs::is_stale_temporary(&entry, now),
             };
             if dead && let Err(error) = remove(entry.path()) {
                 failures.push(error.into());

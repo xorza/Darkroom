@@ -373,15 +373,15 @@ fn failing_lambda(message: &'static str) -> FuncLambda {
 }
 
 /// The type a scalar or string literal names. A path is a bare string without
-/// the kind and mode of a file type, an enum variant a name without its enum's
-/// id, and `Null` names nothing.
+/// the kind and mode of a file type, and an enum variant a name without its
+/// enum's id.
 fn literal_type(value: &ConstValue) -> DataType {
     match value {
         ConstValue::Float(_) => DataType::Float,
         ConstValue::Int(_) => DataType::Int,
         ConstValue::Bool(_) => DataType::Bool,
         ConstValue::String(_) => DataType::String,
-        ConstValue::Null | ConstValue::FsPath(_) | ConstValue::FsPaths(_) | ConstValue::Enum(_) => {
+        ConstValue::FsPath(_) | ConstValue::FsPaths(_) | ConstValue::Enum(_) => {
             panic!("{value:?} names no type an output could declare")
         }
     }

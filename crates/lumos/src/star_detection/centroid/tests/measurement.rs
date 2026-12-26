@@ -122,7 +122,7 @@ fn moment_star_of_a_clean_star() {
 }
 
 /// Doubling the sky noise halves the SNR exactly: the flux is the same, and the noise the SNR
-/// reads, the mean of a uniform map over the stamp's outer ring, doubles bit for bit.
+/// reads, a uniform map's σ at the star's pixel, doubles bit for bit.
 #[test]
 fn snr_halves_when_the_noise_doubles() {
     let size = USize2::new(64, 64);

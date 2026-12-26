@@ -1,20 +1,17 @@
 //! [`ViewCapture`]: an image of the window the user asked for, from the command to the frame its
 //! screenshot lands in.
 
-use std::io::BufWriter;
 use std::path::PathBuf;
 
-use common::fs::{self, PublicationMode};
-use palantir::{Clipboard, Ui};
+use palantir::Ui;
 
-use crate::gui::app::error::ViewCaptureError;
 use crate::gui::app::screenshot_ask::{Landed, ScreenshotAsk};
 
 /// Where a captured image goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CaptureTarget {
     Clipboard,
-    /// A PNG file, replaced whole or left as it was.
+    /// A PNG file.
     Png(PathBuf),
 }
 
@@ -42,25 +39,7 @@ impl ViewCapture {
         self.asked.landed(ui)
     }
 
-    pub(crate) fn deliver(
-        self,
-        landed: Landed<'_>,
-        clipboard: &Clipboard,
-    ) -> Result<(), ViewCaptureError> {
-        let shot = match landed {
-            Landed::Shot(shot) => shot,
-            Landed::Refused(refusal) => return Err(ViewCaptureError::Refused(refusal)),
-        };
-        let image = shot.image();
-        match self.target {
-            CaptureTarget::Clipboard => {
-                clipboard.set_image(image);
-                Ok(())
-            }
-            CaptureTarget::Png(path) => fs::publish(&path, PublicationMode::Durable, |file| {
-                image.write_png(BufWriter::new(file))
-            })
-            .map_err(|source| ViewCaptureError::Save { path, source }),
-        }
+    pub(crate) fn into_target(self) -> CaptureTarget {
+        self.target
     }
 }

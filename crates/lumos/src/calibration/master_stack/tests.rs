@@ -156,7 +156,7 @@ fn flats_are_calibrated_before_they_are_combined() {
         }
         .run(ProgressMonitor::unattended())
         .unwrap();
-        let late = subtraction::without_bias(MasterRole::Flat, late, Some(&bias)).unwrap();
+        let late = subtraction::without_own_bias(MasterRole::Flat, late, Some(&bias)).unwrap();
         let ratio = corner_over_centre(&late);
         assert!(
             (ratio - 0.4853).abs() < 1e-4,

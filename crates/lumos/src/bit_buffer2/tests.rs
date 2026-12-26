@@ -78,7 +78,7 @@ fn slice_and_iteration_preserve_row_major_order() {
 }
 
 #[test]
-fn every_zero_dimension_is_empty_and_iterates_to_nothing() {
+fn every_zero_size_is_empty_and_iterates_to_nothing() {
     for (width, height) in [(0, 0), (0, 7), (7, 0), (0, usize::MAX), (usize::MAX, 0)] {
         let buffer = BitBuffer2::new_filled(USize2::new(width, height), true);
 
@@ -113,14 +113,14 @@ fn fill_count_clone_and_swap() {
 }
 
 #[test]
-fn construction_rejects_every_dimension_overflow_stage() {
+fn construction_rejects_every_size_overflow_stage() {
     for (width, height, expected) in [
         (usize::MAX, 1, "BitBuffer2 row stride overflow"),
-        (128, usize::MAX, "BitBuffer2 dimensions overflow"),
+        (128, usize::MAX, "BitBuffer2 size overflow"),
         (1, usize::MAX, "BitBuffer2 storage size overflow"),
     ] {
         let panic = catch_unwind(|| BitBuffer2::new_default(USize2::new(width, height)))
-            .expect_err("overflowing dimensions must panic");
+            .expect_err("an overflowing size must panic");
         assert!(
             panic_message(&*panic).contains(expected),
             "{width}x{height} did not report {expected}"

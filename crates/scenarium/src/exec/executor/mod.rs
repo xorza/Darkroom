@@ -29,6 +29,7 @@ use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::node_status::{NodeExecStatus, NodeStatus};
 use crate::exec::report::run_reporter::RunReporter;
 use crate::exec::schedule::{NodeState, RunSchedule};
+use crate::identity::PortId;
 use crate::runtime::ctx_manager::CtxManager;
 use crate::runtime::node_step::StepSink;
 
@@ -300,11 +301,10 @@ fn missing_inputs(
     if !schedule.states[node_idx].missing_required_inputs() {
         return None;
     }
-    let ports: Vec<usize> = program.inputs[program[node_idx].inputs]
+    let ports: Vec<PortId> = program.inputs[program[node_idx].inputs]
         .iter()
-        .enumerate()
-        .filter(|(_, input)| schedule.input_missing(input))
-        .map(|(port_idx, _)| port_idx)
+        .filter(|input| schedule.input_missing(input))
+        .map(|input| input.port)
         .collect();
     debug_assert!(
         !ports.is_empty(),

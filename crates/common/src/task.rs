@@ -2,6 +2,11 @@
 //! `clippy.toml` holds. A task on an async runtime that already runs is not a thread, and stays
 //! `tokio::spawn`.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one route to tokio's blocking pool"
+)]
+
 use std::panic;
 
 use tokio::task;

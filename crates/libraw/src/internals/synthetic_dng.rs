@@ -1,5 +1,5 @@
-//! DNG files made in code, for what LibRaw reads through its DNG decoders alone: 16-bit samples,
-//! black 0, white 65535.
+//! Camera files made in code, for what LibRaw reads through one decoder alone: DNG files of 16-bit
+//! samples, black 0, white 65535, and a Sony ARW.
 
 use common::USize2;
 
@@ -7,6 +7,13 @@ const HEADER_BYTES: usize = 8;
 const COMPRESSION: u16 = 259;
 const STRIP_OFFSETS: u16 = 273;
 const TILE_OFFSETS: u16 = 324;
+
+/// Whose file a directory is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Container {
+    Dng,
+    SonyArw,
+}
 
 /// A TIFF field type and the bytes one value of it takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +92,24 @@ pub fn linear(size: USize2, color: [u16; 3]) -> Vec<u8> {
         ],
         STRIP_OFFSETS,
         &[samples],
+        Container::Dng,
+    )
+}
+
+/// A Sony ARW 2 of `size` photosites, a byte each, every sample 0.
+pub fn sony_arw2(size: USize2) -> Vec<u8> {
+    file(
+        size,
+        vec![
+            Field::new(258, Kind::Short, [12]),
+            Field::new(COMPRESSION, Kind::Short, [32_767]),
+            Field::new(262, Kind::Short, [32_803]),
+            Field::new(277, Kind::Short, [1]),
+            Field::new(278, Kind::Long, [size.height as u32]),
+        ],
+        STRIP_OFFSETS,
+        &[vec![0; size.pixel_count()]],
+        Container::SonyArw,
     )
 }
 
@@ -114,18 +139,29 @@ pub fn lossless_jpeg(tile: USize2, values: &[u16]) -> Vec<u8> {
         TILE_OFFSETS
     };
     let size = USize2::new(tile.width * values.len(), tile.height);
-    file(size, fields, offsets, &streams)
+    file(size, fields, offsets, &streams, Container::Dng)
 }
 
-/// `chunks` of samples behind one directory of `fields` and those every DNG states, the offsets of
-/// the chunks under the tag `offsets` and their lengths under the length tag that pairs with it.
-fn file(size: USize2, mut fields: Vec<Field>, offsets: u16, chunks: &[Vec<u8>]) -> Vec<u8> {
+/// `chunks` of samples behind one directory of `fields` and those every file of its `container`
+/// states, the offsets of the chunks under the tag `offsets` and their lengths under the length tag
+/// that pairs with it.
+fn file(
+    size: USize2,
+    mut fields: Vec<Field>,
+    offsets: u16,
+    chunks: &[Vec<u8>],
+    container: Container,
+) -> Vec<u8> {
+    let make = match container {
+        Container::Dng => "Synthetic",
+        Container::SonyArw => "SONY",
+    };
     let lengths = if offsets == TILE_OFFSETS { 325 } else { 279 };
     fields.extend([
         Field::new(254, Kind::Long, [0]),
         Field::new(256, Kind::Long, [size.width as u32]),
         Field::new(257, Kind::Long, [size.height as u32]),
-        Field::text(271, "Synthetic"),
+        Field::text(271, make),
         Field::text(272, "Synthetic"),
         Field::new(offsets, Kind::Long, chunks.iter().map(|_| 0)),
         Field::new(
@@ -133,9 +169,13 @@ fn file(size: USize2, mut fields: Vec<Field>, offsets: u16, chunks: &[Vec<u8>]) 
             Kind::Long,
             chunks.iter().map(|chunk| chunk.len() as u32),
         ),
-        Field::new(50_706, Kind::Byte, [1, 4, 0, 0]),
-        Field::text(50_708, "Synthetic"),
     ]);
+    if container == Container::Dng {
+        fields.extend([
+            Field::new(50_706, Kind::Byte, [1, 4, 0, 0]),
+            Field::text(50_708, "Synthetic"),
+        ]);
+    }
     fields.sort_by_key(|field| field.tag);
     let beside = HEADER_BYTES + 2 + 12 * fields.len() + 4;
     let samples = beside + fields.iter().map(Field::beside).sum::<usize>();

@@ -120,7 +120,7 @@ fn the_median_filter_follows_interpolation() {
                 color: ColorProvenance::SensorRgb,
                 clipped: true,
                 demosaic,
-                row_order: RowOrder::TopDown,
+                row_order: Some(RowOrder::TopDown),
             }));
 
         let mut pool = DetectionResources::new(size);
@@ -133,14 +133,13 @@ fn the_median_filter_follows_interpolation() {
     }
 }
 
-/// Weights are `f/σ²` normalized: of channels measured at every pixel, `f` = 1, equal σ give a third each; σ 1/64, 1/64 and 1/16 give relative
-/// weights 1, 1 and 1/16, so 16/33, 16/33 and 1/33. A tiny σ does not overflow, since only the
-/// ratios enter. A channel with signal and no noise takes the whole weight, shared among such
-/// channels. A constant channel (`None`) weighs nothing: red alone of σ 0.25 beside two of one
-/// value takes it all; three constant channels share alike. Of a Bayer mosaic, whose colors hold a
-/// quarter, a half and a quarter of the photosites, equal σ weigh by those, and σ 0.02, 0.01 and
-/// 0.02 as ¼·¼, ½ and ¼·¼: 0.1, 0.8 and 0.1; where nothing tells the channels apart they split by the
-/// shares too.
+/// Weights are `f/σ²` normalized: of channels measured at every pixel, `f` = 1, equal σ give a
+/// third each; σ 1/64, 1/64 and 1/16 give relative weights 1, 1 and 1/16, so 16/33, 16/33 and 1/33.
+/// A tiny σ does not overflow, since only the ratios enter. A channel of no noise (`None`) weighs
+/// nothing: red alone of σ 0.25 beside two of one value takes it all; three such channels share
+/// alike. Of a Bayer mosaic, whose colors hold a quarter, a half and a quarter of the photosites,
+/// equal σ weigh by those, and σ 0.02, 0.01 and 0.02 as ¼·¼, ½ and ¼·¼: 0.1, 0.8 and 0.1; where
+/// nothing tells the channels apart they split by the shares too.
 #[test]
 fn detection_weights_are_inverse_variances() {
     let whole = [1.0; 3];
@@ -151,8 +150,6 @@ fn detection_weights_are_inverse_variances() {
         [16.0 / 33.0, 16.0 / 33.0, 1.0 / 33.0]
     );
     assert_eq!(all([1e-30, 1e-30, 4e-30]), all([1.0, 1.0, 4.0]));
-    assert_eq!(all([0.0, 0.25, 0.0]), [0.5, 0.0, 0.5]);
-    assert_eq!(all([0.0; 3]), [1.0 / 3.0; 3]);
     assert_eq!(
         inverse_variance_weights([Some(0.25), None, None], whole),
         [1.0, 0.0, 0.0]
@@ -164,7 +161,7 @@ fn detection_weights_are_inverse_variances() {
     assert_eq!(inverse_variance_weights([None; 3], whole), [1.0 / 3.0; 3]);
 
     let bayer = [0.25, 0.5, 0.25];
-    for flat in [[Some(0.01); 3], [Some(0.0); 3], [None; 3]] {
+    for flat in [[Some(0.01); 3], [None; 3]] {
         assert_eq!(inverse_variance_weights(flat, bayer), bayer);
     }
     let quiet_green = inverse_variance_weights([Some(0.02), Some(0.01), Some(0.02)], bayer);
@@ -196,6 +193,31 @@ fn a_demosaiced_frames_channel_noise_is_its_mosaics() {
         .derived
         .set_mosaic_noise(Some(stated([0.25, 0.0, 0.5])));
     assert_eq!(channel_noise(&image), [Some(0.25), None, Some(0.5)]);
+}
+
+/// A channel of one value but for one pixel measures no noise and weighs nothing: blue 0 with a
+/// pixel of 1, beside red and green of one sky and the same noise, which take a half each. Its
+/// noise of 0 would weigh it above both, and leave the plane that pixel alone. With green dead too,
+/// of one value, red takes the whole weight.
+#[test]
+fn a_channel_of_no_noise_weighs_nothing() {
+    let size = 256;
+    let mut rng = Rng::seeded(7);
+    let sky: Vec<f32> = (0..size * size)
+        .map(|_| 0.1 + 0.01 * rng.standard_normal() as f32)
+        .collect();
+    let mut blue = vec![0.0; size * size];
+    blue[size * size / 2] = 1.0;
+    let dead = vec![0.0; size * size];
+    for (green, weights) in [(sky.clone(), [0.5, 0.5, 0.0]), (dead, [1.0, 0.0, 0.0])] {
+        let image = LinearImage::from_planar_channels(
+            PlanarDesc::new((size, size), ChannelLayout::Rgb),
+            vec![sky.clone(), green, blue.clone()],
+        );
+        let noise = channel_noise(&image);
+        assert_eq!(noise[2], None);
+        assert_eq!(inverse_variance_weights(noise, [1.0; 3]), weights);
+    }
 }
 
 /// The weights read the white noise, not the spread: a red channel carrying a strong gradient on
@@ -232,7 +254,7 @@ fn detection_weights_ignore_signal() {
 #[test]
 fn prepare_rgb_equal_noise_is_mean() {
     // Distinct per-channel levels; a 4 × 4 frame is too small for the noise estimate, which reads
-    // 0 in every channel, so the weights are equal and the detection plane is the plain mean.
+    // none in any channel, so the weights are equal and the detection plane is the plain mean.
     let desc = PlanarDesc::new((4, 4), ChannelLayout::Rgb);
     let r = channel_with_mad(0.30, 0.02);
     let g = channel_with_mad(0.50, 0.02);
@@ -260,12 +282,12 @@ fn prepare_rgb_red_star_survives() {
     r[5] = 0.90; // bright red star, off the symmetric background
     let g = channel_with_mad(0.10, 0.01);
     let b = channel_with_mad(0.10, 0.01);
-    let image = LinearImage::from_planar_channels(desc, vec![r.clone(), g, b]);
+    let image = LinearImage::from_planar_channels(desc, vec![r, g, b]);
 
     let pool = DetectionResources::new(USize2::new(4, 4));
     let out = prepare(&image, &pool);
 
-    // A 4 × 4 frame is too small for the noise estimate, which reads 0 in every channel, so the
+    // A 4 × 4 frame is too small for the noise estimate, which reads none in any channel, so the
     // weights are equal and the star pixel is the mean (0.90 + 0.09 + 0.09)/3 = 0.36, to the
     // rounding of three products and two sums (4ε).
     assert!(
@@ -273,11 +295,6 @@ fn prepare_rgb_red_star_survives() {
         "red star pixel {}",
         out[5]
     );
-
-    // Green and blue of one value, a dead pair, hold nothing: red takes the whole weight.
-    let red_only = LinearImage::from_planar_channels(desc, vec![r, vec![0.0; 16], vec![0.0; 16]]);
-    let out = prepare(&red_only, &pool);
-    assert_eq!(out[5], 0.90);
 }
 
 /// Without decoder flags the test runs per channel at 0.95 of the ceiling: a star clipped in
@@ -330,7 +347,7 @@ fn demosaiced(size: USize2, mut pixels: Vec<f32>, mosaic: Mosaic, clip: f32) -> 
         color: ColorProvenance::SensorCfa,
         clipped: true,
         demosaic: DemosaicProvenance::None,
-        row_order: RowOrder::TopDown,
+        row_order: Some(RowOrder::TopDown),
     }));
     cfa.demosaic_measured(MarkesteijnPasses::One)
 }

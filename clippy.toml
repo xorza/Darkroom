@@ -32,7 +32,7 @@ disallowed-types = [
     { path = "std::arch::aarch64::uint32x4_t", reason = "vector code lives in the `simd` crate, the one place a platform difference lives", allow-invalid = true },
     { path = "std::arch::aarch64::uint64x1_t", reason = "vector code lives in the `simd` crate, the one place a platform difference lives", allow-invalid = true },
     { path = "std::arch::aarch64::uint64x2_t", reason = "vector code lives in the `simd` crate, the one place a platform difference lives", allow-invalid = true },
-    # I/O and thread creation go through `common`, which has its own `clippy.toml` without these.
+    # I/O and thread creation go through `common`, whose modules each expect the lint they wrap.
     { path = "std::fs::OpenOptions", reason = "open through `common::fs`, the one route to the file system" },
     { path = "std::thread::Builder", reason = "spawn a named thread through `common::thread`" },
     { path = "rayon::ThreadPoolBuilder", reason = "parallel work runs on rayon's global pool, through `common::par`" },
@@ -145,7 +145,7 @@ disallowed-methods = [
     { path = "std::sync::Condvar::wait_while", reason = "wait through `common::CondvarExt`, which panics on a poisoned lock" },
     { path = "std::sync::Condvar::wait_timeout", reason = "wait through `common::CondvarExt`, which panics on a poisoned lock" },
     { path = "std::sync::Condvar::wait_timeout_while", reason = "wait through `common::CondvarExt`, which panics on a poisoned lock" },
-    # I/O and thread creation go through `common`, which has its own `clippy.toml` without these.
+    # I/O and thread creation go through `common`, whose modules each expect the lint they wrap.
     { path = "std::fs::read", reason = "go through `common::fs`, the one route to the file system" },
     { path = "std::fs::read_to_string", reason = "go through `common::fs`, the one route to the file system" },
     { path = "std::fs::write", reason = "go through `common::fs`, the one route to the file system" },
@@ -243,7 +243,7 @@ disallowed-methods = [
     { path = "image::DynamicImage::save", reason = "encode into the file `common::fs::publish` hands over" },
     { path = "image::DynamicImage::save_with_format", reason = "encode into the file `common::fs::publish` hands over" },
     { path = "ort::session::builder::SessionBuilder::commit_from_file", reason = "read the model through `common::fs` and commit it from memory" },
-    # Parallel work goes through `common::par`, which `crates/common/clippy.toml` leaves unbanned.
+    # Parallel work goes through `common::par`, which expects the lint.
     { path = "rayon::iter::IntoParallelIterator::into_par_iter", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },
     { path = "rayon::iter::IntoParallelRefIterator::par_iter", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },
     { path = "rayon::iter::IntoParallelRefMutIterator::par_iter_mut", reason = "start a parallel loop through `common::par`, which refuses one in a loop's body" },

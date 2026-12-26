@@ -15,13 +15,18 @@ pub(super) mod multi_threshold;
 pub(super) mod pixel;
 pub(super) mod region;
 
-/// Squared Euclidean distance, the one peak-separation metric of the Voronoi assignment and every
-/// min-separation check.
+/// Squared Euclidean distance, the one metric of the Voronoi assignment and of [`too_near`].
 #[inline]
 const fn dist_sq(a: USizeVec2, b: USizeVec2) -> usize {
     let dx = a.x.abs_diff(b.x);
     let dy = a.y.abs_diff(b.y);
     dx * dx + dy * dy
+}
+
+/// Whether two peaks are nearer than `min_separation`, whose square saturates.
+#[inline]
+const fn too_near(a: USizeVec2, b: USizeVec2, min_separation: usize) -> bool {
+    dist_sq(a, b) < min_separation.saturating_mul(min_separation)
 }
 
 /// Index of the nearest peak to `pos` by squared Euclidean distance; the first peak wins ties.

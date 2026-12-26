@@ -13,10 +13,10 @@ use crate::decl::func::func_lambda::{Invocation, OutputDemand};
 use crate::exec::error::{ExecError, RunError};
 use crate::exec::idx::NodeIdx;
 use crate::exec::seeds::RunSeeds;
-use crate::identity::NodeId;
 use crate::identity::program_id::ProgramId;
+use crate::identity::{FuncId, NodeId, PortId};
 use crate::internals::calls::Calls;
-use crate::internals::engine::{ReportedRun, RunOutcome, TestEngine};
+use crate::internals::engine::{ReportedRun, RunRecord, TestEngine};
 use crate::internals::test_graph::{NodeSpec, TestGraph};
 use common::CancelToken;
 

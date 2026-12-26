@@ -241,6 +241,9 @@ mod tests {
             .input(2, InputDecl::optional("also", file(FileMode::Open)))
             .input(3, InputDecl::optional("write", file(FileMode::Save)))
             .input(6, InputDecl::optional("folder", DataType::Dir))
+            .input(7, InputDecl::optional("some", file(FileMode::OpenMany)))
+            .input(8, InputDecl::optional("none", file(FileMode::OpenMany)))
+            .input(9, InputDecl::optional("unset", file(FileMode::Open)))
             .build();
         let mut library = Library::default();
         library.add(func.clone());
@@ -288,6 +291,15 @@ mod tests {
                 .graph
                 .set_input_binding(port(n), Binding::Const(ConstValue::FsPath(value)));
         }
+        for (n, value) in [
+            (7, ConstValue::FsPaths(vec![path(&kept), path(&dropped)])),
+            (8, ConstValue::FsPaths(vec![path(&dropped)])),
+            (9, ConstValue::FsPath(String::new())),
+        ] {
+            compound
+                .graph
+                .set_input_binding(port(n), Binding::Const(value));
+        }
         let ghost = |value| InputState::Ghost(GhostBinding::from(Binding::Const(value)));
         compound.graph.set_input_state(
             port(4),
@@ -332,6 +344,17 @@ mod tests {
             "an output is always stripped"
         );
         assert_eq!(bindings.binding(port(6)), None, "a folder is no file");
+        assert_eq!(
+            bindings.binding(port(7)),
+            Some(&Binding::Const(ConstValue::FsPaths(vec![path(&kept)]))),
+            "a list keeps what is bundled"
+        );
+        assert_eq!(bindings.binding(port(8)), None, "a list left empty");
+        assert_eq!(
+            bindings.binding(port(9)),
+            Some(&Binding::Const(ConstValue::FsPath(String::new()))),
+            "an unset path names no file"
+        );
         assert_eq!(
             bindings.binding(written_inside),
             None,

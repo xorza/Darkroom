@@ -164,10 +164,10 @@ impl Theme {
     }
 
     /// The ink of a node's last-run `status` in its footer and its inspector: the muted ink for a
-    /// node that did not run, and for one a failure before it stopped.
+    /// node that did not run, and for one another's failure stopped.
     pub(crate) const fn exec_ink(&self, status: &ExecStatus) -> RgbaF32 {
         match status {
-            ExecStatus::None | ExecStatus::Skipped => self.ink.muted,
+            ExecStatus::None | ExecStatus::Skipped(_) => self.ink.muted,
             ExecStatus::Cached => self.status.info,
             ExecStatus::Executed(_) => self.status.success,
             ExecStatus::Running { .. } => self.status.busy,
@@ -184,7 +184,7 @@ impl Theme {
             ExecStatus::None
             | ExecStatus::Cached
             | ExecStatus::Executed(_)
-            | ExecStatus::Skipped => None,
+            | ExecStatus::Skipped(_) => None,
             ExecStatus::Running { .. } => Some(self.status.busy),
             ExecStatus::MissingInputs(_) => Some(self.status.warning),
             ExecStatus::Errored(_) => Some(self.status.error),

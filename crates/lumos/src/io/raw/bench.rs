@@ -73,6 +73,7 @@ impl RawSensor {
             cblack: &cblack,
             maximum: u32::from(WHITE),
             filters: RGGB,
+            pattern_origin: USizeVec2::ZERO,
             dng: None,
             masked: [0; 8],
         })

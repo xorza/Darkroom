@@ -5,8 +5,9 @@ use std::sync::mpsc::Receiver;
 use common::{TempDir, fs};
 use lens::MlModelPaths;
 use scenarium::{
-    Binding, CacheMode, Compound, CompoundId, ConstValue, GraphId, GraphSet, InputPort,
-    InstancePath, Interface, Keep, Node, NodeAddr, NodeId, ProgramId, WorkerReport,
+    Binding, CacheMode, Compound, CompoundId, ConstValue, EventPort, GraphId, GraphSet, InputPort,
+    InstancePath, Interface, Keep, Node, NodeAddr, NodeId, PortId, ProgramId, WorkerActivity,
+    WorkerReport,
 };
 
 use crate::core::document::Document;
@@ -15,6 +16,7 @@ use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_host::{CacheRootChange, RuntimeHost};
 use crate::core::wake;
+use crate::core::worker_bridge::RunAsk;
 use crate::core::worker_bridge::test_internals::HeldRun;
 use crate::core::worker_outbox::test_internals::reports_until;
 
@@ -213,7 +215,7 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
 fn a_swap_ends_the_outgoing_documents_run() {
     let mut held = HeldRun::new();
     let (mut host, woken) = host();
-    host.run_program(Arc::clone(&held.compiled));
+    host.run_program(Arc::clone(&held.compiled), RunAsk::Sinks);
     held.wait_entered();
 
     host.swap_document(None);
@@ -234,6 +236,90 @@ fn a_swap_ends_the_outgoing_documents_run() {
         "{reports:?}"
     );
     assert_eq!(held.after.count(), 0);
+}
+
+/// Run takes the place of a refresh, which would never end here: the refresh is cancelled, and the
+/// run asked for is over.
+#[test]
+fn a_run_asked_for_takes_the_place_of_a_refresh() {
+    let mut held = HeldRun::new();
+    let (mut host, woken) = host();
+    let refresh = RunAsk::Refresh(vec![held.held]);
+    host.run_program(Arc::clone(&held.compiled), refresh);
+    held.wait_entered();
+
+    host.run_once(&Document::default(), |_| true);
+    let reports = reports_until(
+        &woken,
+        |into| host.drain(into),
+        |report| matches!(report, WorkerReport::Fence(2)),
+    );
+    let ended: Vec<_> = reports
+        .iter()
+        .filter(|report| matches!(report, WorkerReport::Completed(_) | WorkerReport::Fence(_)))
+        .collect();
+    assert!(
+        matches!(
+            ended.as_slice(),
+            [WorkerReport::Completed(run), .., WorkerReport::Fence(2)] if run.cancelled
+        ),
+        "{reports:?}"
+    );
+}
+
+/// An edit reaches a running event loop of a document with no preview: what a tick prints follows
+/// the constant. The loop is on from its start until its stop, and a refresh after that asks for
+/// nothing.
+#[test]
+fn a_refresh_hands_a_running_event_loop_the_edited_document() {
+    let (mut host, woken) = host();
+    let mut document = Document::default();
+    let graph = document.graphs.main_mut();
+    let [frame, print] = ["Frame Event", "Print"]
+        .map(|name| graph.add_func_node(host.library.cur().by_name(name).unwrap()));
+    graph.set_input_binding(
+        InputPort::new(frame, PortId::new(1)),
+        Binding::from(ConstValue::Float(100.0)),
+    );
+    graph.subscribe(EventPort::new(frame, PortId::new(2)), print);
+    let say = |document: &mut Document, line: &str| {
+        document.graphs.main_mut().set_input_binding(
+            InputPort::new(print, PortId::new(1)),
+            Binding::from(ConstValue::String(line.to_owned())),
+        );
+    };
+    let looping = |event_loop| WorkerActivity {
+        run: None,
+        event_loop,
+    };
+    let until_said = |host: &mut RuntimeHost, line: &str| {
+        reports_until(
+            &woken,
+            |into| host.drain(into),
+            |report| {
+                matches!(report, WorkerReport::Completed(run)
+                    if run.activity == looping(true)
+                        && run.logs.iter().any(|log| log.message == line))
+            },
+        );
+    };
+
+    say(&mut document, "1");
+    host.start_event_loop(&document, |_| true);
+    until_said(&mut host, "1");
+    say(&mut document, "2");
+    host.refresh(&document, |_| true);
+    assert_eq!(host.runs_asked(), 2);
+    until_said(&mut host, "2");
+
+    host.stop_event_loop();
+    reports_until(
+        &woken,
+        |into| host.drain(into),
+        |report| matches!(report, WorkerReport::Activity(activity) if *activity == looping(false)),
+    );
+    host.refresh(&document, |_| true);
+    assert_eq!(host.runs_asked(), 2, "nothing shows by itself");
 }
 
 /// A compile alone makes no cache folder, as for the previews of a document that runs none, here
@@ -258,7 +344,7 @@ fn a_document_that_runs_nothing_makes_no_cache_folder() {
     assert!(with_preview.has_live_preview());
 
     for document in [&document, &with_preview] {
-        host.run_previews(document, |_| true);
+        host.refresh(document, |_| true);
         let gone = ProgramId::from(NodeId::unique());
         assert_eq!(host.run_node(document, |_| true, gone), Err(NoCompiledWork));
     }

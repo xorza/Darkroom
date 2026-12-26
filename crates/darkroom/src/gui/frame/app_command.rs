@@ -99,7 +99,7 @@ pub(crate) enum ViewCommand {
 
 /// Graph execution and the worker event loop. Commands only request work; worker status reports
 /// drive the toolbar's state.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunCommand {
     Once,
     /// Evaluate the upstream cone of every preview that is not disabled, as Run on Change does.

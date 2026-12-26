@@ -41,8 +41,8 @@ pub struct CombineReport {
     /// Frames a global normalization scaled by their bright pixels, as they had too few matched
     /// stars or were not registered: a gain the seeing moves, where the stars' is their own.
     pub pixel_gain_frames: u64,
-    /// Frames a global normalization took at a gain of 1, as neither stars nor bright pixels
-    /// measured one.
+    /// Frames a global normalization took at the gain their sample domains state, 1 where one
+    /// states none, as neither stars nor bright pixels measured one.
     pub assumed_gain_frames: u64,
     /// The inverse variance plane holds the background noise only: some frame did not state its
     /// gain, so the photon noise above the sky is missing.

@@ -1,5 +1,4 @@
-use crate::color::color_format::{ColorFormat, SampleType};
-use crate::color::sample::Sample;
+use crate::color::color_format::ColorFormat;
 use crate::ops::contrast_brightness::ContrastBrightness;
 
 /// Fold brightness and midpoint adjustment into one offset in storage units. For bitwise agreement,
@@ -9,7 +8,6 @@ use crate::ops::contrast_brightness::ContrastBrightness;
 pub(crate) struct ChannelAffine {
     pub(crate) scale: f32,
     pub(crate) offset: f32,
-    pub(crate) max: f32,
     /// The [`Clamp`]'s bounds in the storage type's units, `±∞` where it holds no end.
     ///
     /// [`Clamp`]: crate::ops::clamp::Clamp
@@ -19,16 +17,11 @@ pub(crate) struct ChannelAffine {
 
 impl ChannelAffine {
     pub(crate) fn new(params: ContrastBrightness, format: ColorFormat) -> Self {
-        let max = match format.sample_type {
-            SampleType::U8 => u8::FULL_SCALE_F32,
-            SampleType::U16 => u16::FULL_SCALE_F32,
-            SampleType::F32 => f32::FULL_SCALE_F32,
-        };
+        let max = format.sample_type.full_scale();
         let mid = max / 2.0;
         Self {
             scale: params.contrast,
             offset: mid * (1.0 - params.contrast) + params.brightness * max,
-            max,
             low: params.clamp.low(),
             high: params.clamp.high(max),
         }
@@ -43,7 +36,7 @@ pub(crate) mod internals {
 
     impl ChannelAffine {
         /// One channel value adjusted: the affine, [`hold`] to `[low, high]`, then narrowed by the
-        /// crate's rounding rule, which saturates an integer to `[0, max]` and keeps an `f32`.
+        /// crate's rounding rule, which saturates an integer to its full scale and keeps an `f32`.
         #[inline]
         pub(crate) fn apply<T: Sample>(self, value: T) -> T {
             let value = value.to_f32() * self.scale + self.offset;

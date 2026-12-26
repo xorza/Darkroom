@@ -23,8 +23,9 @@ use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
+use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
 use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
-use crate::gui::pane::graph_ui::node_ui::const_editor::Field;
+use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
@@ -40,8 +41,8 @@ use scenarium::{EventDecl, EventPort, Numbered, TriggerPort};
 /// Grid columns: inputs (hug), input values (hug, capped at `max_width` so a very long editor
 /// ellipsizes; every editor fills it), a fill spacer, then outputs (hug). Outputs sit in a hug
 /// column because a `fill` column contributes 0 to a hug-sized grid and would collapse, spilling
-/// them out of the node (palantir `grid_hug_grid_collapses_fill_tracks`). The spacer claims any
-/// width beyond the ports.
+/// them out of the node (palantir `grid_hug_grid_collapses_empty_fill_tracks`). The spacer claims
+/// any width beyond the ports.
 const COL_INPUT: u16 = 0;
 const COL_VALUE: u16 = 1;
 const COL_SPACER: u16 = 2;
@@ -210,13 +211,13 @@ fn grid_row(idx: usize) -> u16 {
     u16::try_from(idx).expect("a node's rows fit the grid's u16 index")
 }
 
-/// Opens `menu_id`'s context menu at the pointer on a frame the cell or its port circle was
+/// Opens `menu_wid`'s context menu at the pointer on a frame the cell or its port circle was
 /// secondary-clicked. The caller reads the click first, as the cell's `Response` borrows `ui`; the
 /// glyph consumes hits over its rect, so the cell alone misses a right-click on the circle (no
 /// bubbling).
-fn open_port_context_menu(ui: &mut Ui, menu_id: WidgetId) {
+fn open_port_context_menu(ui: &mut Ui, menu_wid: WidgetId) {
     if let Some(p) = ui.pointer_pos() {
-        Menu::open_at(ui, menu_id, p);
+        Menu::open_at(ui, menu_wid, p);
     }
 }
 
@@ -295,18 +296,20 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
             }
         });
     let glyph = cell.inner;
-    let menu_id = cell.response.id;
-    if cell.response.right.clicked() || glyph.is_some_and(|glyph| glyph.right.clicked()) {
-        open_port_context_menu(ui, menu_id);
+    let menu_wid = cell.response.id;
+    let acts = draw_ctx.pointer() == PointerClaim::Free;
+    if acts && (cell.response.right.clicked() || glyph.is_some_and(|glyph| glyph.right.clicked())) {
+        open_port_context_menu(ui, menu_wid);
     }
     // Double-click on the circle or label toggles the binding: clear it (a ghost included), or seed
     // the default const when unbound.
     //
     // Adding or removing a `Const` resizes the node. The intent drains at the end of this pass and
-    // a double-click earns a second pass, so the body re-arranges at its settled size with wires
-    // re-anchored before the frame paints.
+    // the edit owes a second, so the body re-arranges at its settled size before the frame paints;
+    // its wires follow a frame later.
     let read_only = node_ctx.read_only();
-    if !read_only
+    if acts
+        && !read_only
         && (cell.response.left.double_clicked()
             || glyph.is_some_and(|glyph| glyph.left.double_clicked()))
     {
@@ -329,7 +332,7 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
             ),
         }
     }
-    Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
+    Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
         let default = input.default();
         let can_set = !matches!(input.binding(), Some(Binding::Const(_))) && default.is_some();
         if MenuItem::new("Set constant")
@@ -387,20 +390,20 @@ fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>)
         InputField::Const(value) => Some(value),
         InputField::Empty => None,
         InputField::KeptConst(value) => {
-            value_column(ui, record.stage.ctx.words(), input, |ui| {
+            value_col(ui, record.stage.ctx.words(), input, |ui| {
                 kept_value(ui, node_ctx.theme(), value);
             });
             return;
         }
         InputField::Wired(_) | InputField::Unwired | InputField::KeptWire => return,
     };
-    let field = Field {
+    let field = ConstField {
         theme: node_ctx.const_editor_theme(),
-        id: wid::const_editor(node_ctx.graph_ctx.graph(), input.port()),
+        wid: wid::const_editor(node_ctx.graph_ctx.graph(), input.port()),
     };
     let words = record.stage.ctx.words();
     let out = &mut *record.stage.out;
-    value_column(ui, words, input, |ui| {
+    value_col(ui, words, input, |ui| {
         input_field::record(ui, out, input, value, field);
     });
 }
@@ -409,7 +412,7 @@ fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>)
 /// the widest editor); `min_size` keeps a floor. Disabled on an input that takes no edit, so the
 /// editor keeps its face and wears the disabled look, answering nothing, which the gate would
 /// refuse.
-fn value_column<R>(
+fn value_col<R>(
     ui: &mut Ui,
     words: Visibility,
     input: InputCtx<'_>,
@@ -465,11 +468,13 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .show(ui, theme)
         });
     let glyph = cell.inner;
-    let menu_id = cell.response.id;
-    // An output may feed many inputs, so a double-click on its circle clears each consumer; like
-    // the input side, the second pass re-arranges every node that lost a wire.
+    let menu_wid = cell.response.id;
+    // An output may feed many inputs, so a double-click on its circle clears each consumer; as on
+    // the input side, the second pass re-arranges every node that lost a wire, and the wires left
+    // follow a frame later.
     let read_only = node_ctx.read_only();
-    if !read_only && glyph.left.double_clicked() {
+    let acts = draw_ctx.pointer() == PointerClaim::Free;
+    if acts && !read_only && glyph.left.double_clicked() {
         record.stage.out.extend_graph(
             record.node.graph_ctx.graph(),
             node_ctx
@@ -479,12 +484,12 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .map(|(consumer, _)| GraphIntent::set_input(consumer, None)),
         );
     }
-    if cell.response.right.clicked() || glyph.right.clicked() {
-        open_port_context_menu(ui, menu_id);
+    if acts && (cell.response.right.clicked() || glyph.right.clicked()) {
+        open_port_context_menu(ui, menu_wid);
     }
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
-    Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
+    Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
         if let Some(func) = preview_func::registered(node_ctx.graph_ctx.library())
             && MenuItem::new("Add preview")
                 .disabled(read_only)
@@ -749,17 +754,21 @@ impl GhostRow<'_> {
             return;
         };
         let read_only = node_ctx.read_only();
-        if !read_only && (cell.response.left.double_clicked() || cell.inner.left.double_clicked()) {
+        let acts = record.stage.ctx.pointer() == PointerClaim::Free;
+        if acts
+            && !read_only
+            && (cell.response.left.double_clicked() || cell.inner.left.double_clicked())
+        {
             record
                 .stage
                 .out
                 .push_graph(graph, GraphIntent::set_input(input, None));
         }
-        let menu_id = cell.response.id;
-        if cell.response.right.clicked() || cell.inner.right.clicked() {
-            open_port_context_menu(ui, menu_id);
+        let menu_wid = cell.response.id;
+        if acts && (cell.response.right.clicked() || cell.inner.right.clicked()) {
+            open_port_context_menu(ui, menu_wid);
         }
-        Menu::for_id(menu_id).size(SizeSpec::HUG).show(ui, |ui| {
+        Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
             // Re-home: what the ghost held moves to an input of the node that takes it, in one
             // entry. Only the inputs the gate admits it on are offered.
             for target in rehome_targets(node_ctx, held) {

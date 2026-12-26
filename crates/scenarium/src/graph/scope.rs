@@ -52,7 +52,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The compound whose graph this is, or `None` for the main graph.
-    pub const fn owner(&self) -> Option<&'a CompoundDecl> {
+    pub(crate) const fn owner(&self) -> Option<&'a CompoundDecl> {
         self.owner
     }
 

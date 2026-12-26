@@ -3,6 +3,7 @@ use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
@@ -83,6 +84,18 @@ impl SubscriptionUi {
         self.state = GlyphDrag::latch(&geometry.events, |_| true)
             .map(InFlight::Event)
             .or_else(|| GlyphDrag::latch(&geometry.triggers, |_| true).map(InFlight::Trigger));
+    }
+
+    /// Drops the event wire when its node no longer declares the glyph it starts from.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
+        self.state = self.state.take().filter(|state| {
+            graph_ctx
+                .node(state.node())
+                .is_some_and(|node| match state {
+                    InFlight::Event(drag) => node.event(drag.from.event).is_some(),
+                    InFlight::Trigger(drag) => node.has_trigger(drag.from.trigger),
+                })
+        });
     }
 
     /// Drives the in-flight event wire: tracks the snapped opposite end, and commits
@@ -206,8 +219,31 @@ mod tests {
 
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::edit::graph_intent::GraphIntent;
+    use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
+    use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
+    use crate::gui::pane::graph_ui::gesture::subscription_ui::{InFlight, SubscriptionUi};
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
+
+    /// A pass past the frame's input drops an event wire whose start its node declares no more: the
+    /// plain func, a sink, has event 1 and its own trigger, and no event or trigger row 9.
+    #[test]
+    fn a_settle_drops_an_event_wire_off_an_undeclared_glyph() {
+        let mut fixture = DocumentFixture::default();
+        let node = fixture.node_at(glam::Vec2::ZERO);
+        let ctx = GraphCtxFixture::over(fixture);
+        let held = |state| {
+            let mut ui = SubscriptionUi { state: Some(state) };
+            ui.settle(ctx.graph_ctx());
+            ui.in_flight()
+        };
+        let event = |id| InFlight::Event(GlyphDrag::new(EventPort::new(node, PortId::new(id))));
+        assert!(held(event(1)));
+        assert!(!held(event(9)));
+        let trigger = |port| InFlight::Trigger(GlyphDrag::new(port));
+        assert!(held(trigger(TriggerPort::from(node))));
+        assert!(!held(trigger(TriggerPort::new(node, PortId::new(9)))));
+    }
 
     /// An instance whose interface declares a trigger shows it on its header, as a sink does; an
     /// event wire pulled from a node's event lands on the trigger and commits the subscription,

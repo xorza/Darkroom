@@ -174,17 +174,6 @@ impl Transform {
         }
     }
 
-    pub fn rotation_around(center: DVec2, angle: f64) -> Self {
-        let cos_a = angle.libm_cos();
-        let sin_a = angle.libm_sin();
-        let tx = center.x - cos_a * center.x + sin_a * center.y;
-        let ty = center.y - sin_a * center.x - cos_a * center.y;
-        Self {
-            matrix: DMat3::from_array([cos_a, -sin_a, tx, sin_a, cos_a, ty, 0.0, 0.0, 1.0]),
-            transform_type: TransformType::Euclidean,
-        }
-    }
-
     /// Bring `matrix` to `m[8] = 1`; `None` when that division would cost more precision than
     /// [`MIN_HOMOGENEOUS_SCALE`] allows, or an entry is not finite.
     ///
@@ -323,6 +312,28 @@ impl Transform {
     /// [`Self::try_inverse`] can represent.
     pub fn is_valid(&self) -> bool {
         self.try_inverse().is_some()
+    }
+}
+
+#[cfg(feature = "internals")]
+pub(crate) mod internals {
+    use common::Libm as _;
+    use glam::DVec2;
+
+    use crate::math::dmat3::DMat3;
+    use crate::registration::transform::{Transform, TransformType};
+
+    impl Transform {
+        pub fn rotation_around(center: DVec2, angle: f64) -> Self {
+            let cos_a = angle.libm_cos();
+            let sin_a = angle.libm_sin();
+            let tx = center.x - cos_a * center.x + sin_a * center.y;
+            let ty = center.y - sin_a * center.x - cos_a * center.y;
+            Self {
+                matrix: DMat3::from_array([cos_a, -sin_a, tx, sin_a, cos_a, ty, 0.0, 0.0, 1.0]),
+                transform_type: TransformType::Euclidean,
+            }
+        }
     }
 }
 

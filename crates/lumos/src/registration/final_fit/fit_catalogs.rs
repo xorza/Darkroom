@@ -212,6 +212,8 @@ impl FitCatalogs {
         let mut normalized = Vec::new();
         let mut pairs = WeightedPairs::default();
         let mut excess = 0.0;
+        // The first pass's residuals are about the seed, which these pairs did not fit.
+        let mut fitted = 0;
         for _ in 0..MAX_PASSES {
             self.candidates(&warp, gate, &mut candidates);
             let found = candidates.len();
@@ -227,7 +229,7 @@ impl FitCatalogs {
                     required: model.required_pairs(),
                 });
             }
-            excess = excess_variance(&candidates, &mut normalized);
+            excess = excess_variance(&candidates, fitted, &mut normalized);
 
             pairs.clear();
             for candidate in &candidates {
@@ -256,6 +258,7 @@ impl FitCatalogs {
                 .map(|&r| refit.apply(r).distance(warp.apply(r)))
                 .fold(0.0, f64::max);
             warp = refit;
+            fitted = model.parameter_count();
             if same_pairs && moved <= CONVERGED_PX {
                 break;
             }
@@ -284,10 +287,20 @@ impl FitCatalogs {
 /// least `σₑ²` whose raised σ puts the median residual at the Rayleigh median `√(2 ln 2)`; 0 where
 /// the pairs' own σ explains it. `dᵢ²/(vᵢ + σₑ²)` is above `2 ln 2` exactly where
 /// `dᵢ²/(2 ln 2) − vᵢ` is above `σₑ²`, so the median of the latter is it.
-fn excess_variance(candidates: &[Candidate], scratch: &mut Vec<f64>) -> f64 {
+///
+/// `fitted` is the count of parameters the residuals were fitted with, 0 where they are about the
+/// seed: the fit took that many of the pairs' `N = 2n` numbers to itself, so each `dᵢ²` counts
+/// `N/(N − fitted)` times. With no number left over the residuals say nothing, and it is 0.
+fn excess_variance(candidates: &[Candidate], fitted: usize, scratch: &mut Vec<f64>) -> f64 {
+    let numbers = 2 * candidates.len();
+    if numbers <= fitted {
+        return 0.0;
+    }
+    let unbiased = numbers as f64 / (numbers - fitted) as f64;
     scratch.clear();
     scratch.extend(candidates.iter().map(|candidate| {
-        candidate.distance * candidate.distance / MEDIAN_SQUARED_RESIDUAL - candidate.variance
+        candidate.distance * candidate.distance * unbiased / MEDIAN_SQUARED_RESIDUAL
+            - candidate.variance
     }));
     statistics::median_mut(scratch).max(0.0)
 }

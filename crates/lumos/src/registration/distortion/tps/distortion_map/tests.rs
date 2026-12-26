@@ -105,13 +105,6 @@ fn distortion_map_non_uniform_gradient() {
     // At (175, 100): dx = 175*0.05 = 8.75, dy = 100*0.02 = 2.0
     let d_right = map.interpolate(DVec2::new(175.0, 100.0));
 
-    assert!(
-        d_right.x > d_left.x,
-        "Right side dx ({}) should exceed left ({}) because distortion grows with x",
-        d_right.x,
-        d_left.x
-    );
-
     // The field is linear, which the spline holds exactly and bilinear interpolation reproduces.
     assert_near(d_left, DVec2::new(1.25, 2.0), EXACT_PX);
     assert_near(d_right, DVec2::new(8.75, 2.0), EXACT_PX);

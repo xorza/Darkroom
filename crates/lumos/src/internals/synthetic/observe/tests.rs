@@ -29,7 +29,7 @@ fn argmax_xy(pixels: &[f32], width: usize) -> Peak {
 #[test]
 fn the_forward_model_renders_a_scene_to_grade_against() {
     use crate::internals::synthetic::camera::Camera;
-    use crate::internals::synthetic::scene::{Placement, Scatter};
+    use crate::internals::synthetic::scene::{Scatter, StarPlacement};
 
     let size = USize2::new(512, 512);
     let scene = Scene::scatter(
@@ -37,7 +37,7 @@ fn the_forward_model_renders_a_scene_to_grade_against() {
         Scatter {
             count: 80,
             flux: (5.0, 200.0),
-            placement: Placement::Uniform { margin: 16.0 },
+            placement: StarPlacement::Uniform { margin: 16.0 },
             seed: 42,
         },
         BgField::Uniform { level: 0.05 },
@@ -108,7 +108,8 @@ fn flux_conserved_in_clean() {
 
 #[test]
 fn flat_applied_to_clean_truth() {
-    // Uniform 0.3 sky, vignette flat: clean = bg × flat, so center (≈0.3) > darkened corner.
+    // Uniform 0.3 sky under a vignette of 1 at the centre pixel and 0.5 at the corner: clean = bg ×
+    // flat.
     let scene = Scene {
         size: USize2::new(64, 64),
         sources: vec![],
@@ -127,15 +128,15 @@ fn flat_applied_to_clean_truth() {
     };
     let frame = render(&scene, &camera, &Observation::reference(1));
     let clean = frame.truth.clean.pixels();
-    assert!(
-        clean[32 * 64 + 32] > clean[0],
-        "vignette must darken corners"
-    );
-    assert!((clean[32 * 64 + 32] - 0.3).abs() < 0.02);
+    assert_eq!((clean[32 * 64 + 32], clean[0]), (0.3, 0.15));
 }
 
+/// A pixel's variance is its shot noise, 0.2/50 000, the dark current's, 0.05/50 000², and the read
+/// noise's, (3/50 000)²: a σ of 0.0020009. Over 16 384 pixels the sample σ scatters by 1/√(2·16
+/// 384) of it, 0.55 %, and the mean by 0.0020009/128 = 1.56e-5, about a sky of 0.2 and a dark
+/// pedestal of 0.05/50 000 = 1e-6; each is held to five of those.
 #[test]
-fn noise_raises_variance_but_keeps_mean() {
+fn noise_has_the_variance_of_its_parts_and_keeps_the_mean() {
     let scene = Scene {
         size: USize2::new(128, 128),
         sources: vec![],
@@ -146,10 +147,13 @@ fn noise_raises_variance_but_keeps_mean() {
     let s_ideal = pixel_stats(ideal.image.channel(0).pixels());
     let s_noisy = pixel_stats(noisy.image.channel(0).pixels());
     assert!(s_ideal.std < 1e-6, "ideal std {}", s_ideal.std);
-    assert!(s_noisy.std > 1e-3, "noisy std {}", s_noisy.std);
-    // Mean preserved (shot+read are zero-mean perturbations; dark adds ~0.05·1/50000 ≈ 1e-6).
     assert!(
-        (s_noisy.mean - 0.2).abs() < 2e-3,
+        (s_noisy.std / 0.002_000_9 - 1.0).abs() < 0.028,
+        "noisy std {}",
+        s_noisy.std
+    );
+    assert!(
+        (s_noisy.mean - 0.200_001).abs() < 7.8e-5,
         "noisy mean {}",
         s_noisy.mean
     );
@@ -281,7 +285,9 @@ fn bad_columns_raise_their_column() {
 #[test]
 fn exposure_scales_dark_cur() {
     // Dark pedestal = dark_rate·exposure/full_well. With read noise off and an empty sky, the
-    // mean pixel is that pedestal, so a 100× exposure scales it ~100×.
+    // mean pixel is that pedestal: 5·1/50 000 = 1e-4 and 5·100/50 000 = 0.01. The mean of 16 384
+    // Poisson counts of 5 and 500 scatters by √5/50 000/128 = 3.5e-7 and √500/50 000/128 = 3.5e-6,
+    // each held to five of those.
     let scene = Scene {
         size: USize2::new(128, 128),
         sources: vec![],
@@ -310,13 +316,6 @@ fn exposure_scales_dark_cur() {
     );
     let m_short = pixel_stats(short.image.channel(0).pixels()).mean;
     let m_long = pixel_stats(long.image.channel(0).pixels()).mean;
-    // 5·100/50000 = 0.01 for the long exposure; 1e-4 for the short.
-    assert!(
-        (m_long - 0.01).abs() < 1e-3,
-        "long-exposure dark mean {m_long}"
-    );
-    assert!(
-        m_long > m_short * 50.0,
-        "dark current must scale with exposure: {m_short} → {m_long}"
-    );
+    assert!((m_long - 0.01).abs() < 1.8e-5, "long: {m_long}");
+    assert!((m_short - 1e-4).abs() < 1.8e-6, "short: {m_short}");
 }

@@ -3,13 +3,16 @@ mod dark_scale;
 mod real_data;
 mod synthetic;
 
+use std::io::Cursor;
 use std::path::PathBuf;
 
 use common::{Buffer2, CancelToken, TempDir, USize2};
+use fits_well::FitsReader;
 use glam::USizeVec2;
 
 use crate::calibration::calibration_component::CalibrationComponent;
 use crate::calibration::calibration_masters::CalibrationMasters;
+use crate::calibration::calibration_masters::MasterParts;
 use crate::calibration::calibration_masters::additive::Additive;
 use crate::calibration::calibration_outcome::{CalibrationOutcome, DarkOutcome};
 use crate::calibration::calibration_set::CalibrationSet;
@@ -21,6 +24,7 @@ use crate::calibration::error::{CalibrationError, MasterMismatch};
 use crate::calibration::master_build::MastersConfig;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::prepared_flat::PreparedFlat;
+use crate::calibration::subtraction::SubtractionTarget;
 use crate::combine::stack_config::StackConfig;
 use crate::frame::capture_condition::CaptureCondition;
 use crate::frame::error::SettingMismatch;
@@ -37,6 +41,9 @@ use crate::image::metadata::calibration_state::CalibrationState;
 use crate::image::metadata::dark_comparison::DarkComparison;
 use crate::image::metadata::derived_facts::DerivedFacts;
 use crate::image::metadata::image_metadata::ImageMetadata;
+use crate::image::metadata::image_provenance::{
+    ColorProvenance, DemosaicProvenance, ImageProvenance, RowOrder, SourceProvenance,
+};
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::image::metadata::sample_domain::{Pedestal, SampleDomain, ScaleOrigin};
 use crate::image::metadata::temperature_difference::TemperatureDifference;
@@ -44,6 +51,7 @@ use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::ingest::ingest_config::IngestConfig;
 use crate::internals::assertions::assert_close;
 use crate::internals::cfa::{XTRANS_PATTERN, cfa_from_plane, constant_cfa, make_cfa};
+use crate::io::fits::cfa;
 use crate::io::load_ctx::LoadCtx;
 use crate::noise::QUANTIZATION_SIGMA_PER_STEP;
 use crate::progress::progress_monitor::ProgressMonitor;
@@ -129,6 +137,83 @@ fn a_bundle_spanning_two_patterns_is_refused() {
             master: CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Bggr)),
         })
     ));
+}
+
+/// A master stored from the other end than the light, or than the masters it lines up with, is
+/// refused, in place of being subtracted upside down. One that states no order cannot be told, so
+/// it is taken, and its own file states none either.
+#[test]
+fn a_master_stored_upside_down_is_refused() {
+    let frame = |level, row_order| {
+        let mut frame = constant_cfa(USize2::new(2, 2), level, CfaType::Mono);
+        let provenance = ImageProvenance {
+            source: SourceProvenance::CameraRaw,
+            color: ColorProvenance::Monochrome,
+            clipped: false,
+            demosaic: DemosaicProvenance::None,
+            row_order,
+        };
+        frame.metadata.derived.set_provenance(Some(provenance));
+        frame
+    };
+    let (top_down, bottom_up) = (Some(RowOrder::TopDown), Some(RowOrder::BottomUp));
+    let masters = |bias: Option<CfaImage>, dark| {
+        CalibrationMasters::from_images(
+            CalibrationSet {
+                bias,
+                dark: Some(dark),
+                ..CalibrationSet::default()
+            },
+            SigmaThreshold::DEFAULT,
+            &CancelToken::never(),
+        )
+    };
+    let dark = masters(None, frame(0.1, bottom_up)).unwrap();
+    assert_eq!(
+        dark.calibrate(&mut frame(0.5, top_down)),
+        Err(CalibrationError::RowOrderMismatch {
+            component: MasterRole::Dark,
+            expected: RowOrder::TopDown,
+            master: RowOrder::BottomUp,
+        })
+    );
+    assert!(dark.calibrate(&mut frame(0.5, bottom_up)).is_ok());
+
+    // The dark comes first in a set, and in a bundle.
+    let mismatch = CalibrationError::RowOrderMismatch {
+        component: MasterRole::Bias,
+        expected: RowOrder::BottomUp,
+        master: RowOrder::TopDown,
+    };
+    let refused = masters(Some(frame(0.05, top_down)), frame(0.1, bottom_up));
+    assert_eq!(refused.unwrap_err(), mismatch);
+    let mut thermal = frame(0.1, bottom_up);
+    thermal
+        .metadata
+        .derived
+        .set_calibration(CalibrationState::BIAS);
+    let refused = CalibrationMasters::assemble(MasterParts {
+        additive: Additive::BiasAndThermal {
+            bias: frame(0.05, top_down),
+            thermal,
+        },
+        flat: None,
+        defect_map: None,
+    });
+    assert_eq!(refused.unwrap_err(), mismatch);
+
+    let silent = frame(0.1, None);
+    let mut file = Cursor::new(Vec::new());
+    cfa::write(&silent, &mut file).unwrap();
+    let file = file.into_inner();
+    let reader = FitsReader::from_bytes(&file).unwrap();
+    assert!(!reader.hdus()[0].header.contains("ROWORDER").unwrap());
+    let silent = masters(None, silent).unwrap();
+    for order in [top_down, bottom_up] {
+        let mut light = frame(0.5, order);
+        assert!(silent.calibrate(&mut light).is_ok(), "{order:?}");
+        assert_eq!(light.data().pixels(), [0.4; 4], "{order:?}");
+    }
 }
 
 /// A dark whose files name no pattern takes the one its flat names: its hot pixel at (1, 0) is a
@@ -386,6 +471,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
             masters.calibrate(&mut light),
             Err(CalibrationError::SampleDomainMismatch {
                 component,
+                target: SubtractionTarget::Light,
                 frame: raw_domain(16_383.0),
                 master: fits_domain(1.0, None, ScaleOrigin::Assumed),
             })
@@ -418,6 +504,7 @@ fn calibrate_rejects_mismatched_cfa_before_mutation() {
             masters.calibrate(&mut light),
             Err(CalibrationError::SampleDomainMismatch {
                 component: MasterRole::Dark,
+                target: SubtractionTarget::Light,
                 frame: fits_domain(1.0, Some("Jy/beam"), ScaleOrigin::Declared),
                 master: fits_domain(1.0, Some("count/s"), ScaleOrigin::Declared),
             })
@@ -1334,6 +1421,7 @@ fn masters_are_matched_to_the_light_on_its_setting_and_filter() {
         dark(Some(800)).calibrate(&mut at_iso(0.5, Some(1600))),
         Err(CalibrationError::MasterMismatch {
             component: MasterRole::Dark,
+            target: SubtractionTarget::Light,
             source: MasterMismatch::Setting(SettingMismatch {
                 condition: CaptureCondition::Iso,
                 frame: 1600.0,
@@ -1420,6 +1508,7 @@ fn a_dark_is_matched_to_the_light() {
         unseparated.calibrate(&mut light(Some(300.0), Some(-10.0))),
         Err(CalibrationError::MasterMismatch {
             component: MasterRole::Dark,
+            target: SubtractionTarget::Light,
             source: MasterMismatch::Exposure {
                 frame: 300.0,
                 dark: 120.0
@@ -1682,6 +1771,7 @@ fn a_flat_dark_is_matched_to_the_flat() {
         .unwrap_err(),
         CalibrationError::MasterMismatch {
             component: MasterRole::FlatDark,
+            target: SubtractionTarget::Master(MasterRole::Flat),
             source: MasterMismatch::Exposure {
                 frame: 2.0,
                 dark: 1.0,
@@ -1702,6 +1792,90 @@ fn a_flat_dark_is_matched_to_the_flat() {
             dark: -8.5,
         })))
     );
+}
+
+/// A flat-dark of another setting than the bias keeps its bias and takes the offset out of the flat
+/// alone. Over two pixels of vignetting `v` = (3/4, 1) a flat of 1 s at ISO 100 reads
+/// `0.5·v + 3/64`, its flat-dark 3/64 of bias and dark signal: at ISO 800 the bias, 1/32, is not
+/// the flat-dark's, and the divisor is `v` over its mean 7/8, (6/7, 8/7). A bias of ISO 100 leaves
+/// the flat-dark 1/64 of dark signal and the flat loses both, 1/32 + 1/64 = 3/64: the same divisor.
+#[test]
+fn a_flat_dark_of_another_setting_than_the_bias_keeps_its_own() {
+    let size = USize2::new(2, 1);
+    let master = |samples: [f32; 2], iso, exposure| {
+        let mut master = make_cfa(size, samples.to_vec(), CfaType::Mono);
+        master.metadata.header.iso = Some(iso);
+        master.metadata.header.exposure_time = Some(exposure);
+        master
+    };
+    for bias_iso in [800, 100] {
+        let masters = bundle(CalibrationSet {
+            bias: Some(master([1.0 / 32.0; 2], bias_iso, 0.0)),
+            flat_dark: Some(master([3.0 / 64.0; 2], 100, 1.0)),
+            flat: Some(master([0.375 + 3.0 / 64.0, 0.5 + 3.0 / 64.0], 100, 1.0)),
+            ..Default::default()
+        });
+        let (_, divisor) = masters
+            .masters()
+            .find(|&(role, _)| role == MasterRole::Flat)
+            .unwrap();
+        for (pixel, expected) in [6.0 / 7.0, 8.0 / 7.0].into_iter().enumerate() {
+            assert_close!(
+                divisor.data()[pixel],
+                expected,
+                f32::EPSILON * expected,
+                "bias at ISO {bias_iso}, pixel {pixel}"
+            );
+        }
+    }
+}
+
+/// A dark of another setting than the bias keeps its bias, and the bias leaves the set. A dark of
+/// 1 s reads 3/64 at ISO 800, the bias 1/32.
+/// - The bias at ISO 100: a light of 1 s at ISO 800 loses the dark as it is, 0.5 + 3/64 → 0.5, and
+///   one of 2 s is refused, as the bias in the dark does not scale.
+/// - The bias at ISO 800: it stays, and the dark holds 3/64 − 1/32 = 1/64 of dark signal.
+#[test]
+fn a_dark_of_another_setting_than_the_bias_keeps_its_own() {
+    let size = USize2::new(2, 1);
+    let frame = |level, iso, exposure| {
+        let mut frame = constant_cfa(size, level, CfaType::Mono);
+        frame.metadata.header.iso = Some(iso);
+        frame.metadata.header.exposure_time = Some(exposure);
+        frame
+    };
+    let set = |bias_iso| {
+        bundle(CalibrationSet {
+            bias: Some(frame(1.0 / 32.0, bias_iso, 0.0)),
+            dark: Some(frame(3.0 / 64.0, 800, 1.0)),
+            ..Default::default()
+        })
+    };
+
+    let whole = set(100);
+    assert!(whole.additive.bias().is_none());
+    assert!(whole.dark_holds_bias());
+    let mut light = frame(0.5 + 3.0 / 64.0, 800, 1.0);
+    let outcome = whole.calibrate(&mut light).unwrap();
+    assert_eq!(light.data().pixels(), &[0.5; 2]);
+    assert!(matches!(outcome.dark, DarkOutcome::AsIs(_)), "{outcome:?}");
+    assert_eq!(
+        whole.calibrate(&mut frame(0.5, 800, 2.0)),
+        Err(CalibrationError::MasterMismatch {
+            component: MasterRole::Dark,
+            target: SubtractionTarget::Light,
+            source: MasterMismatch::Exposure {
+                frame: 2.0,
+                dark: 1.0,
+            },
+        })
+    );
+
+    let separated = set(800);
+    assert!(separated.additive.bias().is_some());
+    assert!(!separated.dark_holds_bias());
+    let dark = separated.additive.dark().unwrap();
+    assert_eq!(dark.data().pixels(), &[1.0 / 64.0; 2]);
 }
 
 /// Every flag a calibration sets is counted as it is set, and the counts equal a recount of the

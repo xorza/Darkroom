@@ -60,6 +60,11 @@ pub trait F32x8:
     #[must_use]
     fn copysign(self, sign: Self) -> Self;
 
+    /// Lane 3 in lanes 0–3 and lane 7 in lanes 4–7: the fourth channel of two interleaved pixels
+    /// beside each of their channels.
+    #[must_use]
+    fn spread_fourth(self) -> Self;
+
     /// The largest integer at or below each lane, exact.
     #[must_use]
     fn floor(self) -> Self;
@@ -91,9 +96,9 @@ pub trait F32x8:
     fn widen(self) -> Halves<Self::F64>;
 
     /// `self = mantissa · 2^exponent`, mantissa in `[0.5, 1)`, for lanes that hold a positive
-    /// normal number. Every other lane follows the same bit formula — the exponent field less 126,
-    /// and the bits with that field set to 126 — so it is garbage, but the same garbage on every
-    /// Isa.
+    /// normal number. Every other lane follows the same bit formula — the sign and exponent bits
+    /// less 126, and the bits with that field set to 126 — so it is garbage, but the same garbage
+    /// on every Isa.
     fn frexp(self) -> Frexp<Self>;
 
     fn store(self, lanes: &mut [f32; F32_LANES]);

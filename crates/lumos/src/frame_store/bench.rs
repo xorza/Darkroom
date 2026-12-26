@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::slice;
 
 use common::bench::{Kind, Scale};
-use common::{Buffer2, MappedFile, TempDir};
+use common::{Buffer2, CancelToken, MappedFile, TempDir};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 
 use crate::bench::scene::{FRAME, Field};
@@ -55,7 +55,12 @@ pub(crate) fn atomic(c: &mut Criterion) {
             let mut read = || {
                 for start in (0..FRAME.height).step_by(CHUNK_ROWS) {
                     let end = (start + CHUNK_ROWS).min(FRAME.height);
-                    copy.fill(frames, start * FRAME.width..end * FRAME.width);
+                    copy.fill(
+                        frames,
+                        start * FRAME.width..end * FRAME.width,
+                        &CancelToken::never(),
+                    )
+                    .expect("nothing cancels the read");
                 }
             };
             if cold {

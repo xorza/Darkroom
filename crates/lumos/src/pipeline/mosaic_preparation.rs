@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::calibration::cosmic_ray::cosmic_ray_config::CosmicRayConfig;
 use crate::calibration::cosmic_ray::cosmic_ray_detector::CosmicRayDetector;
 use crate::error::Cancelled;
-use crate::frame_store::storage_tier::StorageTier;
+use crate::frame_store::set_tier::FrameHome;
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
 use crate::ingest::file_set::Loaded;
@@ -24,14 +24,14 @@ pub(super) struct MosaicPreparation<'a> {
 
 /// Where a mosaic light came from and what its preparation works with: its place among the run's,
 /// the path it is named by, the decode policy and cancel token, the worker's cosmic-ray detector,
-/// and the tier its mosaic waits in for a drizzle, `None` when the run makes none.
+/// and where its mosaic waits for a drizzle, `None` when the run makes none.
 #[derive(Debug)]
 pub(super) struct MosaicLight<'a> {
     pub(super) idx: usize,
     pub(super) path: &'a Path,
     pub(super) ctx: &'a LoadCtx,
     pub(super) cosmic_ray: &'a mut CosmicRayDetector,
-    pub(super) drizzled: Option<&'a StorageTier>,
+    pub(super) drizzled: Option<FrameHome<'a>>,
 }
 
 impl MosaicPreparation<'_> {
@@ -68,7 +68,7 @@ impl MosaicPreparation<'_> {
         let noise = MosaicNoiseMeasure::of(&cfa).map(MosaicNoiseMeasure::measure);
         let mosaic = drizzled
             .filter(|_| cfa.sensor_pattern().and_then(CfaType::mosaic).is_some())
-            .map(|tier| ParkedImage::copied(tier, &cfa))
+            .map(|home| ParkedImage::copied(home, &cfa))
             .transpose()?;
         let image = cfa
             .demosaic(ctx.decode.xtrans_passes, noise, &ctx.cancel)

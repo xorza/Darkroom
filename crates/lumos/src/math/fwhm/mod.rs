@@ -23,9 +23,10 @@ pub(crate) const fn from_sigma(sigma: f32) -> f32 {
 }
 
 /// The FWHM of a 2-D Gaussian whose covariance has determinant `det` (px⁴): that of the circle of
-/// equal area, whose σ is the geometric mean of the principal ones, `√(σ₁·σ₂) = det^¼`. The one
-/// FWHM the moments and both profile fits report, so an elongated star reads the same width
-/// whichever measured it.
+/// equal area, whose σ is the geometric mean of the principal ones, `√(σ₁·σ₂) = det^¼`. The
+/// moments and the Gaussian fit both report it, so an elongated star reads the same width
+/// whichever measured it. Exact for a Gaussian; the moments of a profile with wings, a Moffat's,
+/// read wider than its half maximum.
 pub(crate) fn equal_area(det: f64) -> f32 {
     from_sigma(det.max(0.0).sqrt().sqrt() as f32)
 }

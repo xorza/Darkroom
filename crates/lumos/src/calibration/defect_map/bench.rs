@@ -42,7 +42,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
             let (bias, dark, flat) = (bias.unwrap(), dark.unwrap(), flat.unwrap());
             Detected {
                 dark,
-                flat: subtraction::without_bias(MasterRole::Flat, flat, Some(&bias)).unwrap(),
+                flat: subtraction::without_own_bias(MasterRole::Flat, flat, Some(&bias)).unwrap(),
             }
         });
         b.iter_with_large_drop(|| {

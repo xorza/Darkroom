@@ -47,9 +47,10 @@ pub(crate) struct SelectedFits {
     /// The sensor pattern of a single-plane image; a cube's mosaic keywords describe the frame
     /// before someone else's demosaic, so they say nothing about its planes.
     cfa: Option<SensorCfa>,
-    /// What lumos recorded of the samples, for an image it wrote and no program rewrote since, whose
-    /// checksum is then required to be valid. Without it the flags and the gain beside the image are
-    /// not read either: they describe samples another program wrote.
+    /// What lumos recorded of the samples, for an image it wrote and no program rewrote since, nor
+    /// compressed, as lumos writes plain images alone; its checksum is then required to be valid.
+    /// Without it the flags and the gain beside the image are not read either: they describe
+    /// samples another program wrote.
     record: Option<DomainRecord>,
     flags_hdu: Option<usize>,
     gain: Option<LocatedGain>,
@@ -140,7 +141,7 @@ impl SelectedFits {
         let image = reader
             .image(selected.idx)
             .map_err(|source| not_an_image(source, selected.idx))?;
-        let record = if lumos_cfa || lumos_linear {
+        let record = if (lumos_cfa || lumos_linear) && image.tiles().is_none() {
             domain_keywords::read(image.header(), &image.metadata())?
         } else {
             None
@@ -148,7 +149,7 @@ impl SelectedFits {
         let rule = HduRule {
             record: record.as_ref(),
             cube,
-            float_scale: ctx.decode.fits.float_scale,
+            float_scale: ctx.decode.float_scale,
             data_max: ctx.decode.fits.data_max,
         };
         let plan =
@@ -160,7 +161,7 @@ impl SelectedFits {
         let hdu = &reader.hdus()[selected.idx];
         // A Lumos linear image that names no mosaic has none, whatever the options say of others.
         let undeclared = if lumos_linear {
-            UndeclaredCfa::Infer
+            UndeclaredCfa::Mono
         } else {
             ctx.decode.fits.undeclared_cfa
         };
@@ -225,6 +226,12 @@ impl SelectedFits {
         self.cfa.filter(|cfa| cfa.cfa_type.mosaic().is_some())
     }
 
+    /// Whether the image is a plane taken as mono that nobody said is.
+    pub(super) fn infers_mono(&self) -> bool {
+        self.cfa
+            .is_some_and(|cfa| cfa.origin == CfaOrigin::Inferred)
+    }
+
     /// The pattern of a sensor frame, which a CFA load requires to be of one plane.
     pub(crate) fn require_cfa(&self) -> Result<SensorCfa, FitsLoadError> {
         self.cfa.ok_or_else(|| {
@@ -245,7 +252,7 @@ impl SelectedFits {
         self.frame_info(None)
     }
 
-    /// The frame as `cfa_type`: its dimensions, what its decode holds beside it over this file's
+    /// The frame as `cfa_type`: its size, what its decode holds beside it over this file's
     /// extensions — see [`FitsDecodePlan::beside_frame_bytes`] — and the gain it reads.
     fn frame_info(&self, cfa_type: Option<CfaType>) -> FrameInfo {
         FrameInfo {
@@ -336,9 +343,9 @@ impl ExtensionSample for f32 {
 }
 
 /// The planes of the extension at HDU `idx` of `reader` (flags, a flat gain, a mask or a quality
-/// plane), one per slice of its third axis or one for an image of two, read a chunk of rows of every
-/// plane at a time (see [`ExtensionChunks`]), summed as read, and refused unless the checksum is
-/// valid. No whole-unit buffer is read and copied out.
+/// plane), one per slice of its third axis or one for an image of two, read a chunk of rows at a
+/// time in the order they are stored (see [`ExtensionChunks`]), summed as read, and refused unless
+/// the checksum is valid. No whole-unit buffer is read and copied out.
 pub(crate) fn read_extension<T: ExtensionSample, R: Read + Seek>(
     reader: &mut StreamReader<R>,
     idx: usize,
@@ -352,12 +359,8 @@ fn read_extension_in_chunks<T: ExtensionSample, R: Read + Seek>(
     idx: usize,
     chunk_bytes: usize,
 ) -> Result<ArrayVec<Vec<T>, 3>, FitsLoadError> {
-    let chunks = ExtensionChunks::of(
-        reader.hdus()[idx].image_metadata()?.shape,
-        size_of::<T>(),
-        chunk_bytes,
-    );
     let mut image = reader.image(idx)?.with_checksums();
+    let chunks = ExtensionChunks::of(&image, chunk_bytes);
     let mut words = Vec::new();
     let mut planes: ArrayVec<Vec<T>, 3> = (0..chunks.planes())
         .map(|_| Vec::with_capacity(chunks.plane_len()))
@@ -365,10 +368,9 @@ fn read_extension_in_chunks<T: ExtensionSample, R: Read + Seek>(
     for ranges in chunks.regions() {
         let samples =
             T::of(tile_parallel::view(&mut image, ranges.as_slice(), &mut words)?.samples());
-        for (plane, run) in planes
-            .iter_mut()
-            .zip(samples.chunks_exact(samples.len() / chunks.planes()))
-        {
+        let read = plan::region_planes(&ranges);
+        let run_len = samples.len() / read.len();
+        for (plane, run) in planes[read].iter_mut().zip(samples.chunks_exact(run_len)) {
             plane.extend_from_slice(run);
         }
     }
@@ -380,11 +382,10 @@ fn read_extension_in_chunks<T: ExtensionSample, R: Read + Seek>(
 /// What reading the extension at HDU `idx` of `reader` holds beside the frame (see
 /// [`ExtensionChunks::read_bytes`]).
 fn extension_read_bytes<R: Read + Seek>(
-    reader: &StreamReader<R>,
+    reader: &mut StreamReader<R>,
     idx: usize,
 ) -> Result<u64, FitsLoadError> {
-    let metadata = reader.hdus()[idx].image_metadata()?;
-    Ok(ExtensionChunks::of(metadata.shape, metadata.bitpix.elem_size(), CHUNK_BYTES).read_bytes())
+    Ok(ExtensionChunks::of(&reader.image(idx)?, CHUNK_BYTES).read_bytes())
 }
 
 /// `source`, the error of opening HDU `idx`'s image, as a refusal when the HDU holds no image.
@@ -411,12 +412,12 @@ mod tests {
     use crate::io::fits::decode::selected_fits::{extension_read_bytes, read_extension_in_chunks};
     use crate::io::fits::error::FitsRefusal;
 
-    /// An extension is read a chunk of rows of every slice at a time straight into a plane per
-    /// slice, and its checksum is summed across every chunk. A 3 × 5 × 3 cube of `f32`, 36 B a
-    /// row of its three slices, read 72 B at a time: two rows, two rows, one, each split into the
-    /// three slices, which come back as written, stored plain or compressed in one tile of every
-    /// slice; a 3 × 5 byte plane read a row at a time is one plane. A flipped bit in the last
-    /// slice is refused, as every extension requires a valid checksum.
+    /// An extension is read a chunk of rows at a time straight into a plane per slice, and its
+    /// checksum is summed across every chunk. A 3 × 5 × 3 cube of `f32`, 12 B a row, read 24 B at a
+    /// time: two rows, two rows, one of each slice in turn, which come back as written; the cube
+    /// compressed in one tile of every slice, 36 B a row of the three, read 72 B at a time, each
+    /// chunk split into the slices; a 3 × 5 byte plane read a row at a time is one plane. A flipped
+    /// bit in the last slice is refused, as every extension requires a valid checksum.
     #[test]
     fn an_extension_reads_in_chunks_into_a_plane_per_slice() {
         let samples: Vec<f32> = (0..45).map(|idx| idx as f32).collect();
@@ -456,7 +457,7 @@ mod tests {
         let mut file = writer.into_inner();
 
         let mut reader = FitsReader::open(Cursor::new(file.as_slice())).unwrap();
-        let planes = read_extension_in_chunks::<f32, _>(&mut reader, 0, 72).unwrap();
+        let planes = read_extension_in_chunks::<f32, _>(&mut reader, 0, 24).unwrap();
         assert_eq!(planes.len(), 3);
         for (slice, plane) in planes.iter().enumerate() {
             assert_eq!(plane, &samples[slice * 15..(slice + 1) * 15]);
@@ -468,17 +469,22 @@ mod tests {
         for (slice, plane) in planes.iter().enumerate() {
             assert_eq!(plane, &samples[slice * 15..(slice + 1) * 15]);
         }
-        // What a read in `CHUNK_BYTES` chunks holds, one chunk of every row: the chunk's words
-        // rounded to 8 B, and the planes. The cube: its 180 B as 184, and 180 B of planes; the
-        // byte plane: 15 B as 16, and 15 B.
-        assert_eq!(extension_read_bytes(&reader, 0).unwrap(), 184 + 180);
-        assert_eq!(extension_read_bytes(&reader, 1).unwrap(), 16 + 15);
+        // What a read in `CHUNK_BYTES` chunks holds, a chunk of every row: the chunk's words
+        // rounded to 8 B, and the planes. The cube: a slice's 60 B as 64, and 180 B of planes; the
+        // byte plane: 15 B as 16, and 15 B; the cube of one tile: its 180 B as 184, and the planes.
+        for (idx, held) in [(0, 64 + 180), (1, 16 + 15), (2, 184 + 180)] {
+            assert_eq!(
+                extension_read_bytes(&mut reader, idx).unwrap(),
+                held,
+                "{idx}"
+            );
+        }
 
         // The last sample of the cube, 44.0, ends the first data block's 180 bytes.
         file[BLOCK_SIZE + 179] ^= 0x01;
         let mut reader = FitsReader::open(Cursor::new(file.as_slice())).unwrap();
         assert_eq!(
-            fits_refusal(read_extension_in_chunks::<f32, _>(&mut reader, 0, 72).unwrap_err()),
+            fits_refusal(read_extension_in_chunks::<f32, _>(&mut reader, 0, 24).unwrap_err()),
             FitsRefusal::ChecksumRequired {
                 hdu: 0,
                 report: ChecksumReport {

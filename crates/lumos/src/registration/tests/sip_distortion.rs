@@ -90,6 +90,9 @@ struct LensPair {
     cubic_px: f64,
     quintic_px: f64,
     dither: DVec2,
+    /// The position σ each star states; what its position is off by is drawn at
+    /// [`POS_SIGMA`](Self::POS_SIGMA).
+    stated_sigma: f64,
     seed: u64,
 }
 
@@ -121,6 +124,7 @@ impl LensPair {
         cubic_px: 40.0,
         quintic_px: 0.0,
         dither: DVec2::new(30.0, 0.0),
+        stated_sigma: Self::POS_SIGMA,
         seed: 1,
     };
 
@@ -142,7 +146,7 @@ impl LensPair {
         };
         for idx in 0..self.stars {
             let star = Star {
-                pos_sigma: Self::POS_SIGMA,
+                pos_sigma: self.stated_sigma,
                 ..Star::at(DVec2::ZERO)
                     .with_flux(1e4 / (idx + 1) as f32)
                     .with_fwhm(3.5)
@@ -270,6 +274,30 @@ fn without_a_lens_the_default_is_the_plain_fit() {
         // Every pair's residual with it, so the two warps agree at every star.
         assert_eq!(default.matches(), plain.matches(), "{stars}");
     }
+}
+
+/// A sparse frame's own noise is no lens. Twelve stars that state a tenth of the σ they are drawn
+/// at leave the noise for the fits to read, and a SIP fit that takes most of their numbers reads
+/// too little of it, by which each simpler model looks wrong: with the GRIC's scale from such a fit
+/// under half of these fields kept the rigid model they have.
+#[test]
+fn a_sparse_field_without_a_lens_keeps_the_rigid_model() {
+    let rigid = (0..40)
+        .filter(|&seed| {
+            let exposures = LensPair {
+                stars: 12,
+                cubic_px: 0.0,
+                stated_sigma: 0.01,
+                seed,
+                ..LensPair::DITHERED
+            }
+            .exposures();
+            let result = exposures.register(TransformModel::default());
+            let warp = result.warp();
+            warp.sip().is_none() && warp.linear().transform_type() == TransformType::Euclidean
+        })
+        .count();
+    assert!(rigid >= 30, "{rigid} of 40");
 }
 
 /// 150 stars show a lens in a handful at the corners, which the lower orders miss: they count for

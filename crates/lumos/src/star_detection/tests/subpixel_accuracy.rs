@@ -2,15 +2,15 @@
 //!
 //! Registration and stacking depend on recovering sub-pixel translations between exposures. These
 //! render a star field through the realistic [`Camera`], re-render it shifted by a known
-//! [`Observation`] translation, and verify the detector's centroids recover that shift to well
-//! under 0.1 px.
+//! [`Observation`] translation, and verify the detector's centroids recover that shift to the
+//! noise of the stars.
 
 use glam::DVec2;
 
 use crate::internals::synthetic::camera::Camera;
 use crate::internals::synthetic::metrics::{match_catalogs, score_detection};
 use crate::internals::synthetic::observe::{Observation, render};
-use crate::internals::synthetic::scene::{BgField, Placement, Scatter, Scene};
+use crate::internals::synthetic::scene::{BgField, Scatter, Scene, StarPlacement};
 use crate::registration::transform::Transform;
 use crate::star_detection::tests::{MATCH_RADIUS, detected_poss, synthetic_config, truth_poss};
 use common::USize2;
@@ -33,6 +33,11 @@ fn median_shift(reference: &[DVec2], shifted: &[DVec2]) -> DVec2 {
     DVec2::new(dx[dx.len() / 2], dy[dy.len() / 2])
 }
 
+/// The error of a recovered shift is the photon noise of 24 pairs. A star of flux 8, 4e5 electrons
+/// in a 50 000 e well, over a sky of 5 000 e a pixel has a centroid σ of (σ_psf/√4e5)·√1.91 =
+/// 0.0037 px at σ_psf = 4/2.3548 = 1.70, the second factor the sky's share; a pair's is √2 of it,
+/// 0.0053, and the median of 24 pairs has 1.253·0.0053/√24 = 0.00136 px an axis. 0.01 px is five of
+/// the two axes' length, 0.0019.
 #[test]
 fn subpixel_shift_recovered_across_offsets() {
     let scene = Scene::scatter(
@@ -40,7 +45,7 @@ fn subpixel_shift_recovered_across_offsets() {
         Scatter {
             count: 24,
             flux: (8.0, 14.0),
-            placement: Placement::Uniform { margin: 16.0 },
+            placement: StarPlacement::Uniform { margin: 16.0 },
             seed: 42,
         },
         BgField::Uniform { level: 0.1 },
@@ -72,7 +77,7 @@ fn subpixel_shift_recovered_across_offsets() {
         let shifted_det = detected_poss(&render(&scene, &camera, &shifted), &config);
         let recovered = median_shift(&ref_det, &shifted_det);
         assert!(
-            (recovered - shift).length() < 0.1,
+            (recovered - shift).length() < 0.01,
             "shift {shift:?} recovered {recovered:?} (error {:.4})",
             (recovered - shift).length()
         );

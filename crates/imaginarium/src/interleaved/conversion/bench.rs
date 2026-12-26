@@ -8,7 +8,7 @@ use criterion::{BenchmarkId, Criterion};
 use common::USize2;
 use common::bench::{Kind, Scale};
 
-use crate::bench::fixture::{self, Backend, Variant};
+use crate::bench::fixture::{self, BenchBackend, Variant};
 use crate::bench::scene::{self, FRAME};
 use crate::color::color_format::ColorFormat;
 use crate::interleaved::conversion::scalar;
@@ -28,7 +28,7 @@ pub(crate) fn atomic(c: &mut Criterion) {
                 InterleavedImage::new_zeroed(InterleavedDesc::new(USize2::new(FRAME.width, 1), to));
             group.throughput(fixture::throughput(FRAME.width, from.byte_len()));
             for variant in Variant::all(VectorConversion::of(from, to)) {
-                let id = BenchmarkId::new(Backend::Cpu.case(variant.id()), pair_id(from, to));
+                let id = BenchmarkId::new(BenchBackend::Cpu.case(variant.id()), pair_id(from, to));
                 group.bench_function(id, |b| {
                     let src = source
                         .get_or_insert_with(|| scene::sky(from, USize2::new(FRAME.width, 1), 1))
@@ -63,7 +63,7 @@ pub(crate) fn integration(c: &mut Criterion) {
         for to in pairs_from(from) {
             group.throughput(fixture::throughput(FRAME.pixel_count(), from.byte_len()));
             group.bench_function(
-                BenchmarkId::new(Backend::Cpu.id(), pair_id(from, to)),
+                BenchmarkId::new(BenchBackend::Cpu.id(), pair_id(from, to)),
                 |b| {
                     let source = source.get_or_insert_with(|| scene::sky(from, FRAME, 1));
                     b.iter_with_large_drop(|| black_box(&*source).convert_to(to));

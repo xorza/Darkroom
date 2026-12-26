@@ -6,9 +6,10 @@ use common::MutexExt;
 
 use super::*;
 use crate::async_lambda;
+use crate::data::data_type::FileMode;
+use crate::data::data_type::file_kind::{FileKind, FileKindId};
 use crate::decl::func::Func;
 use crate::decl::ports::InputDecl;
-use crate::identity::FuncId;
 use crate::library::library_builder::LibraryBuilder;
 
 /// A lambda's failure with a cause of its own.
@@ -116,5 +117,65 @@ async fn a_refused_input_is_named_as_its_declaration_names_it() {
         );
         let reads = mem::take(&mut *counts.lock_unpoisoned());
         assert_eq!(reads, Vec::from_iter(read), "{count}");
+    }
+}
+
+/// A required input of one file that holds no path fails its node by the input's name, before the
+/// lambda runs. A directory, a list and an optional file may name nothing.
+#[tokio::test]
+async fn a_required_file_that_is_not_set_is_refused_by_name() {
+    let kind = FileKindId::from_u128(0xf11e);
+    let file = |mode| DataType::File { kind, mode };
+    let unset = ConstValue::FsPath(String::new());
+    let refused = Some("\"Path\" names no file yet".to_owned());
+    for (input, value, expected) in [
+        (
+            InputDecl::required("Path", file(FileMode::Open)),
+            unset.clone(),
+            refused.clone(),
+        ),
+        (
+            InputDecl::required("Path", file(FileMode::Save)),
+            unset.clone(),
+            refused,
+        ),
+        (
+            InputDecl::required("Path", file(FileMode::OpenMany)),
+            ConstValue::FsPaths(Vec::new()),
+            None,
+        ),
+        (
+            InputDecl::optional("Path", file(FileMode::Open)),
+            unset.clone(),
+            None,
+        ),
+        (InputDecl::required("Path", DataType::Dir), unset, None),
+    ] {
+        let calls = Calls::default();
+        let counted = calls.clone();
+        let read = Func::builder(
+            FuncId::from_u128(0x4ead),
+            "Read",
+            async_lambda!(move |_| { counted = counted.clone() } => {
+                counted.bump();
+                Ok(())
+            }),
+        )
+        .sink()
+        .input(1, input.clone())
+        .build();
+        let mut library = LibraryBuilder::default();
+        library.add_file_kind(kind, FileKind::new("Text", ["txt"]));
+        library.add(read);
+        let mut g = TestGraph::over(library.build());
+        g.add_declared("Read");
+        g.constant("Read", 0, value);
+        let run = TestEngine::over(g).run_sinks().await;
+        assert_eq!(
+            run.error("Read").map(ToString::to_string),
+            expected,
+            "{input:?}"
+        );
+        assert_eq!(calls.count(), usize::from(expected.is_none()), "{input:?}");
     }
 }

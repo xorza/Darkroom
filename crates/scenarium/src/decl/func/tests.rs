@@ -10,7 +10,6 @@ use crate::decl::func::func_builder::FuncBuilder;
 use crate::decl::func::func_lambda::FuncLambda;
 use crate::decl::ports::error::{PortList, PortsError};
 use crate::decl::ports::{EventDecl, InputDecl, OutputDecl};
-use crate::decl::value_domain::value_variant::ValueVariant;
 use crate::identity::{FuncId, PortId};
 use crate::internals;
 
@@ -124,50 +123,27 @@ fn validate_rejects_invalid_identities_ports_and_defaults() {
     default_mismatch(InputDecl::optional("v", DataType::Bool).default(1.0));
     default_mismatch(
         InputDecl::optional("v", DataType::Custom(CustomTypeId::unique()))
-            .default(ConstValue::Enum("preset".into())),
+            .default(ConstValue::String("preset".into())),
     );
-    // Null means "explicitly unset" — only an optional input may declare it.
-    default_mismatch(InputDecl::required("v", DataType::Int).default(ConstValue::Null));
-    // With picker variants the default must be one of the offered picks.
-    default_mismatch(
-        InputDecl::optional("v", DataType::Int)
-            .variants(vec![ValueVariant::new("one", ConstValue::Int(1))])
-            .default(2i64),
-    );
-    // A single-path literal doesn't satisfy a multi-file picker port.
+    // A single-path literal doesn't satisfy a multi-file port.
     let files = DataType::File {
         kind: FileKindId::unique(),
         mode: FileMode::OpenMany,
     };
     default_mismatch(InputDecl::optional("v", files).default(ConstValue::FsPath("a.fits".into())));
 
-    // Well-formed declarations: exact kinds, a variant member, Null on an optional input, `Any`
-    // accepting any literal, and a picker whose variants are not of its type (a preset beside a
-    // wired config).
+    // Well-formed declarations: exact kinds, `Any` accepting any literal, and a pick of a custom
+    // type (a preset beside a wired config), which the library's build checks by name.
     let ok = Func::builder(FuncId::unique(), "ok", FuncLambda::stub())
         .input(1, InputDecl::optional("int", DataType::Int).default(2i64))
         .input(2, InputDecl::optional("any", DataType::Any).default("text"))
         .input(
             3,
-            InputDecl::optional("unset", DataType::Int).default(ConstValue::Null),
-        )
-        .input(
-            4,
-            InputDecl::optional("pick", DataType::Int)
-                .variants(vec![ValueVariant::new("one", ConstValue::Int(1))])
-                .default(1i64),
-        )
-        .input(
-            5,
             InputDecl::optional("paths", files).default(ConstValue::FsPaths(vec!["a.fits".into()])),
         )
         .input(
-            6,
-            InputDecl::required("preset", DataType::Bool)
-                .variants(vec![ValueVariant::new(
-                    "fast",
-                    ConstValue::Enum("fast".to_owned()),
-                )])
+            4,
+            InputDecl::required("preset", DataType::Custom(CustomTypeId::unique()))
                 .default(ConstValue::Enum("fast".to_owned())),
         )
         .output(1, OutputDecl::new("value", DataType::Int));

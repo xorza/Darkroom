@@ -201,7 +201,27 @@ a prototype timed and taken back out.
   it is and 43.2 to 43.9 ms zeroed; x86 63.2 to 63.8 ms and 64.4 to 65.1 ms, 2 % more.
 - **A folder watch that hears its own reads**: on Linux, a copy of the library scanner's loop over
   `notify` 9.0.1, its files read and not parsed, on a folder of two documents nobody touched, starts
-  3,533 scans in 60 s, one a frame at 60 Hz, and reads 397 MB. Every event is an open.
+  3,533 scans in 60 s, one a frame at 60 Hz, and reads 397 MB (base not recorded). Every event is an open.
 - **A sync on a network share, macOS**: on a WebDAV mount `F_FULLFSYNC` fails with `ENOTTY` (25) for a
   file and for a folder, and plain `fsync` succeeds for both. No SMB share was measured, and no macOS
   before 13.4 was at hand to start the packaged app on.
+- **An edit of 1,000 nodes**, `integration/edit/cpu` on the Mac, base `12240be1b`, in ms: delete all 6.48,
+  duplicate all 14.2, undo the delete 0.72. 70 % of the duplicate was the cycle walk of each wire. With a
+  fragment's nodes bound before what feeds them: 6.51, 5.29 and 0.73, all under a frame of 8 ms, so one
+  intent for all nodes was not built.
+- **A drizzle of a frame registered with SIP**, `drizzle/accumulate/frame` on the Mac, base `12240be1b`,
+  in ms, before and after a band scans the columns its outline spans and not whole rows. The base
+  at 90° was timed for one kernel:
+
+  | Kernel | as registered | turned 10° | turned 90° |
+  |---|---|---|---|
+  | Point, 0.8 | 409, 364 | 3,577, 392 | 11,983, 350 |
+  | Turbo, 0.8 | 503, 453 | 3,911, 484 | not run, 415 |
+  | Square, 0.8 | 830, 805 | 4,376, 918 | not run, 636 |
+  | Square, 1 | 955, 911 | 4,464, 1,020 | not run, 697 |
+  | Gaussian, 0.8 | 1,454, 1,528 | 4,408, 1,330 | not run, 998 |
+  | Lanczos, 1 | 1,278, 1,271 | 4,552, 1,122 | not run, 816 |
+- **Parking a light's mosaic and not its demosaiced frame**, to demosaic it again in the warp, on the Mac:
+  the spilled RGGB stack takes 12.1 s against 11.2 s, 8 % more, so it was not built. Part of a set stays in
+  memory, so fewer bytes are saved, and the second demosaic held in the warp leaves fewer frames there. For
+  X-Trans the second demosaic takes 209 to 572 ms and the bytes it saves about 130 ms.

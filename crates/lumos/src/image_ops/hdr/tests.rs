@@ -48,77 +48,6 @@ fn hdr_amount_zero_is_identity() {
     );
 }
 
-#[test]
-fn hdr_compresses_large_scale_contrast() {
-    // The dome lives in the residual (scales=3 captures >8 px structure); compressing it shrinks
-    // the center-vs-corner contrast while keeping it monotone.
-    let size = USize2::new(128, 128);
-    let px = dome(size);
-    let ci = size.idx_of(USizeVec2::new(size.width / 2, size.height / 2));
-    let in_contrast = px[ci] - px[0];
-    let mut img = mono_image(size, px);
-    Hdr {
-        scales: 3,
-        amount: 0.5,
-    }
-    .apply(&mut img)
-    .unwrap();
-    let out = img.channel(0).to_vec();
-    let out_contrast = out[ci] - out[0];
-    assert!(
-        out_contrast < in_contrast * 0.7,
-        "large-scale contrast compressed: {out_contrast} < {in_contrast}"
-    );
-    assert!(out_contrast > 0.0, "center stays brighter than the corner");
-}
-
-#[test]
-fn hdr_amount_controls_compression() {
-    let size = USize2::new(128, 128);
-    let px = dome(size);
-    let ci = size.idx_of(USizeVec2::new(size.width / 2, size.height / 2));
-    let contrast_at = |amount: f32| {
-        let mut img = mono_image(size, px.clone());
-        Hdr { scales: 3, amount }.apply(&mut img).unwrap();
-        let o = img.channel(0).to_vec();
-        o[ci] - o[0]
-    };
-    assert!(
-        contrast_at(0.8) < contrast_at(0.3),
-        "more amount = more compression"
-    );
-}
-
-#[test]
-fn hdr_preserves_fine_detail() {
-    // Dome + a 1-px ±0.03 checkerboard: the dome (residual) compresses, the texture is preserved.
-    let size = USize2::new(128, 128);
-    let mut px = dome(size);
-    for (i, p) in px.iter_mut().enumerate() {
-        *p += if (i % size.width + i / size.width).is_multiple_of(2) {
-            0.03
-        } else {
-            -0.03
-        };
-    }
-    let mut img = mono_image(size, px.clone());
-    Hdr {
-        scales: 3,
-        amount: 0.6,
-    }
-    .apply(&mut img)
-    .unwrap();
-    let out = img.channel(0).to_vec();
-    let tex_in: f32 = (0..size.width - 1).map(|x| (px[x + 1] - px[x]).abs()).sum();
-    let tex_out: f32 = (0..size.width - 1)
-        .map(|x| (out[x + 1] - out[x]).abs())
-        .sum();
-    assert!(
-        tex_out > 0.5 * tex_in,
-        "fine detail preserved: {tex_out} vs {tex_in}"
-    );
-}
-
 fn residual(plane: &Buffer2<f32>, scales: usize) -> Buffer2<f32> {
     let mut c_cur = plane.clone();
     let mut c_next = Buffer2::new_default(plane.size());
@@ -171,25 +100,49 @@ fn reference_hdr(px: &Buffer2<f32>, scales: usize, amount: f32) -> Vec<f32> {
         .collect()
 }
 
+/// The collapse gives what the explicit pyramid does at each amount, on the dome and on the dome
+/// under a checkerboard of ±0.03, which the detail layers keep.
+///
+/// The log plane lies in [ln 0.07, ln 1.03], under 2.66 in size. The reference rounds each of its
+/// three layer differences, their two sums, the residual's flattening twice and the final sum, each
+/// by up to an ulp of 2.66 (2ε of it); the collapse rounds a handful of times on its own. Each
+/// absolute error δ of the log is a relative δ of the output (at most 1), and `exp` and the clamp
+/// add 2ε: under (10·2·2.66 + 2)ε ≈ 56ε absolute.
 #[test]
 fn hdr_matches_explicit_pyramid_reference() {
     let size = USize2::new(64, 48);
-    let (scales, amount) = (3, 0.6);
-    let mut img = mono_image(size, dome(size));
-    let expected = reference_hdr(img.channel(0), scales, amount);
-    Hdr { scales, amount }.apply(&mut img).unwrap();
-    let out = img.channel(0);
-    // The log plane lies in [ln 0.1, 0], under 2.31 in size. The reference rounds each of its three
-    // layer differences, their two sums, the residual's flattening twice and the final sum, each
-    // by up to an ulp of 2.31 (2ε of it); the collapse rounds a handful of times on its own. Each
-    // absolute error δ of the log is a relative δ of the output (at most 1), and `exp` and the
-    // clamp add 2ε: under (10·2·2.31 + 2)ε ≈ 48ε absolute.
-    assert_close_slice!(
-        out.pixels(),
-        expected,
-        48.0 * f32::EPSILON,
-        "collapsed vs pyramid"
-    );
+    let scales = 3;
+    let smooth = dome(size);
+    let textured: Vec<f32> = smooth
+        .iter()
+        .enumerate()
+        .map(|(idx, value)| {
+            let at = size.point_of(idx);
+            value
+                + if (at.x + at.y).is_multiple_of(2) {
+                    0.03
+                } else {
+                    -0.03
+                }
+        })
+        .collect();
+    for (name, pixels, amount) in [
+        ("dome", &smooth, 0.3),
+        ("dome", &smooth, 0.5),
+        ("dome", &smooth, 0.6),
+        ("dome", &smooth, 0.8),
+        ("texture", &textured, 0.6),
+    ] {
+        let mut img = mono_image(size, pixels.clone());
+        let expected = reference_hdr(img.channel(0), scales, amount);
+        Hdr { scales, amount }.apply(&mut img).unwrap();
+        assert_close_slice!(
+            img.channel(0).pixels(),
+            expected,
+            56.0 * f32::EPSILON,
+            "{name} at {amount}"
+        );
+    }
 }
 
 /// A flat plane has no large-scale contrast to compress: whatever the amount, it comes back as
@@ -239,9 +192,9 @@ fn the_mean_leaves_fills_out() {
 
 /// Half a frame no other reached, as a master of the union of its lights has, leaves the sky beside
 /// it as it is: a flat sky of 0.25 comes out 0.25, mono and color, and each fill 0. The bound is
-/// that of the smoothing: six scales of two passes, each of up to five roundings, on the logs and on
-/// their mask, 120ε/2 of |ln 0.25| = 1.386 on average, twice for the mean, at half the amount: 90ε
-/// or so, and 96ε allowed.
+/// that of the smoothing: six scales of two passes, each of up to five roundings, on the logs and
+/// on their mask, and a division a scale, 126ε/2 of |ln 0.25| = 1.386 on average, twice for the
+/// mean, at half the amount: 90ε or so, and 96ε allowed.
 #[test]
 fn a_flat_sky_beside_fills_stays_flat() {
     let size = USize2::new(256, 64);

@@ -34,8 +34,8 @@ pub enum RawError {
     /// to 0 and truncating the rest.
     #[error("a floating-point DNG is not supported: LibRaw quantizes it to 16-bit integers")]
     FloatingPoint,
-    /// A header read of a file whose decoder settles the mosaic only as it decodes (Raspberry Pi
-    /// or Nokia sensor dump, Pentax 4-shot). The file loads, but must be decoded to be described.
+    /// A header read of a file whose decoder settles the mosaic only as it decodes (a Nokia
+    /// sensor dump). The file loads, but must be decoded to be described.
     #[error("the decoder settles this file's mosaic as it decodes, which a header read cannot")]
     MosaicSetAtDecode,
     #[error(transparent)]
@@ -67,7 +67,7 @@ impl From<Cancelled> for RawError {
 /// Every variant describes what the *file* claims, as libraw hands the values through verbatim.
 #[derive(Debug, thiserror::Error)]
 pub enum BlackLevelError {
-    #[error("invalid spatial black pattern dimensions: {width}x{height}")]
+    #[error("invalid spatial black pattern size: {width}x{height}")]
     SpatialPatternOverflow { width: u32, height: u32 },
 
     /// The spatial black pattern claims more entries than libraw's fixed table holds.

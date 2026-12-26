@@ -1,11 +1,10 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::Gpu;
-use crate::gpu::compute_kernel::{KernelJob, OutputStart};
+use crate::gpu::compute_kernel::{ComputeKernel, KernelJob, OutputStart};
 use crate::gpu::gpu_image::GpuImage;
 use crate::gpu::packed_layout::PackedLayout;
 use crate::ops::blend::Blend;
-use crate::ops::blend::pipeline;
 
 pub(super) fn apply(params: Blend, gpu: &Gpu, src: &GpuImage, dst: &mut GpuImage) {
     src.desc.assert_same(dst.desc, "src/dst");
@@ -18,12 +17,22 @@ pub(super) fn apply(params: Blend, gpu: &Gpu, src: &GpuImage, dst: &mut GpuImage
         _pad: 0,
         layout: PackedLayout::new(src.desc),
     };
-    pipeline::kernel(gpu).run(
+    let kernel = gpu
+        .kernels
+        .blend
+        .get_or_init(|| ComputeKernel::new(gpu, "blend", include_str!("../blend.wgsl"), 2));
+    kernel.run(
         gpu,
         KernelJob {
             params: bytemuck::bytes_of(&uniform),
             buffers: &[src.read_buffer(), dst.write_buffer()],
-            invocations: uniform.layout.words(),
+            // The shader takes an RGBA image by the pixel.
+            invocations: if src.desc.color_format().has_alpha() {
+                u32::try_from(src.desc.size().pixel_count())
+                    .expect("a GpuImage's pixels are fewer than its bytes, a u32")
+            } else {
+                uniform.layout.words()
+            },
             output: OutputStart::AsIs,
         },
     );

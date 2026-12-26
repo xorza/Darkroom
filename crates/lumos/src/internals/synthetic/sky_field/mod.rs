@@ -15,7 +15,7 @@ use glam::{USizeVec2, Vec2};
 pub(crate) struct Sky {
     pub(crate) level: f32,
     /// The Gaussian noise added per pixel; `None` for a noiseless sky.
-    pub(crate) noise: Option<SkyNoise>,
+    pub(crate) noise: Option<SyntheticSkyNoise>,
     /// Clamp to `[0, 1]` after adding noise. Leave off when the test injects values above the
     /// ceiling afterwards — cosmic rays, for one.
     pub(crate) clamp: bool,
@@ -23,7 +23,7 @@ pub(crate) struct Sky {
 
 /// Gaussian noise of `sigma`, deterministic in `seed`.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct SkyNoise {
+pub(crate) struct SyntheticSkyNoise {
     pub(crate) sigma: f32,
     pub(crate) seed: u64,
 }
@@ -54,7 +54,7 @@ impl SkyField {
         for &(center, peak) in peaks {
             SyntheticStar::new(center, peak, StarProfile::gaussian(sigma)).add_to(&mut pixels);
         }
-        if let Some(SkyNoise { sigma, seed }) = sky.noise {
+        if let Some(SyntheticSkyNoise { sigma, seed }) = sky.noise {
             patterns::add_gaussian_noise(pixels.pixels_mut(), sigma, seed);
         }
         if sky.clamp {

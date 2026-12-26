@@ -1,5 +1,10 @@
 //! The process environment: the one route to it outside `common`, as `clippy.toml` holds.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one route to the environment"
+)]
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 

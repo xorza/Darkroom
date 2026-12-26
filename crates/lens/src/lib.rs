@@ -4,13 +4,15 @@
 #![forbid(unsafe_code)]
 
 mod astro;
+mod blocking;
 mod choice;
 mod config_node;
 mod fs_watch;
 #[cfg(test)]
 mod func_outputs;
 mod image;
-mod node_spec;
+mod inputs;
+mod node_listing;
 mod random;
 #[cfg(test)]
 mod test_internals;

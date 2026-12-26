@@ -108,7 +108,7 @@ fn extract_candidates(
     // `validate()` doesn't know the image size, so a margin that swallows the image is caught only
     // here (no peak survives once `2 * edge_margin >= dim`). Warn so the empty result isn't read
     // as "no stars in the image".
-    if 2 * config.edge_margin >= size.width.min(size.height) {
+    if config.edge_margin >= size.width.min(size.height).div_ceil(2) {
         tracing::warn!(
             "edge_margin ({}) leaves no valid interior in a {}x{} image \
              (needs 2 * edge_margin < the smallest dimension); every detected region \

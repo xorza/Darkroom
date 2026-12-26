@@ -10,7 +10,7 @@ use crate::star_detection::star_detector::StarDetector;
 
 /// The stars and the size of an image no run stacks: masters of several filters, or of several
 /// nights, aligned to one anchor lie on one pixel grid.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Anchor {
     stars: Vec<Star>,
     size: USize2,

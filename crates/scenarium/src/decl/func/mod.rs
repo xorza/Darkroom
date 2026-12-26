@@ -18,6 +18,7 @@ pub(crate) mod func_decl;
 pub(crate) mod func_lambda;
 pub(crate) mod func_signature;
 mod macros;
+pub(crate) mod refused_value;
 
 use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::event_lambda::EventLambda;
@@ -95,7 +96,7 @@ impl Func {
         self.decl.sink
     }
 
-    pub const fn default_cache_mode(&self) -> CacheMode {
+    pub(crate) const fn default_cache_mode(&self) -> CacheMode {
         self.decl.default_cache_mode
     }
 

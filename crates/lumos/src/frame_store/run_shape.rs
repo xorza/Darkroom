@@ -6,8 +6,8 @@ use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::run_storage::{RunStorage, RunWrites};
 use crate::frame_store::storage_tier::StorageTier;
 use crate::memory::budget::Budget;
+use crate::memory::memory_stage::MemoryStage;
 use crate::memory::run_plan::{MAX_STAGES, RunPlan};
-use crate::memory::stage::Stage;
 
 /// What one run of `frame_count` frames holds and writes: its stages, the bytes it writes to its
 /// disk, and the bytes it holds beside its combine for the combine's whole pass. Every entry
@@ -15,7 +15,9 @@ use crate::memory::stage::Stage;
 #[derive(Debug, Clone)]
 pub(crate) struct RunShape {
     pub(crate) frame_count: usize,
-    pub(crate) stages: ArrayVec<Stage, MAX_STAGES>,
+    /// The bytes of its frames an earlier plan of the run left in memory for the first stage.
+    pub(crate) before_bytes: u64,
+    pub(crate) stages: ArrayVec<MemoryStage, MAX_STAGES>,
     pub(crate) writes: RunWrites,
     pub(crate) beside_bytes: usize,
 }
@@ -39,7 +41,7 @@ impl RunShape {
         budget: Budget,
         storage: RunStorage<'_>,
     ) -> Result<PlannedTier, FrameStoreError> {
-        let plan = RunPlan::of(self.frame_count, &self.stages, budget);
+        let plan = RunPlan::of(self.frame_count, self.before_bytes, &self.stages, budget);
         let tier = storage
             .tier(&plan, self.writes)?
             .holding_beside(self.beside_bytes);

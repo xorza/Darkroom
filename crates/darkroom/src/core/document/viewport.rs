@@ -16,6 +16,10 @@ pub(crate) struct Viewport {
 }
 
 impl Viewport {
+    /// The zooms a graph's canvas takes, both ends included.
+    pub(crate) const CANVAS_ZOOM_MIN: f32 = 0.1;
+    pub(crate) const CANVAS_ZOOM_MAX: f32 = 5.0;
+
     /// Invert the camera: a point in the surface's local space to the content point under it.
     /// The graph canvas calls its content space "world".
     pub(crate) fn to_world(self, local: Vec2) -> Vec2 {
@@ -40,7 +44,7 @@ impl Viewport {
     /// Whether this is a persistable graph camera, as `GraphViewValidationError::InvalidViewport`
     /// reports. The image viewer's is rebuilt each session and never validated.
     pub(crate) fn is_valid(self) -> bool {
-        self.pan.is_finite() && self.zoom.is_finite() && self.zoom > 0.0
+        self.pan.is_finite() && (Self::CANVAS_ZOOM_MIN..=Self::CANVAS_ZOOM_MAX).contains(&self.zoom)
     }
 }
 

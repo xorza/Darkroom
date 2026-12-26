@@ -54,17 +54,17 @@ fn stretch_stacked_light() {
         ("stf", Stretch::auto_stf()),
         ("asinh", Stretch::auto_asinh()),
         // GHS applied cold to linear data: the background sits at ~0, so the symmetry point is at 0
-        // and the strength D must be large (the b=-1 logarithmic family lifts the faint signal).
+        // and the strength must be large, a D of 5000 (the b=-1 logarithmic family lifts the faint signal).
         (
             "ghs",
             Stretch {
                 method: StretchMethod::Ghs {
                     black_point: 0.0,
-                    d: 5000.0,
-                    b: -1.0,
-                    sp: 0.0,
-                    lp: 0.0,
-                    hp: 1.0,
+                    strength: 8.517_393,
+                    local_intensity: -1.0,
+                    symmetry_point: 0.0,
+                    shadow_protection: 0.0,
+                    highlight_protection: 1.0,
                 },
                 color: ColorMode::ColorPreserving,
             },
@@ -104,11 +104,11 @@ fn stretch_stacked_light() {
     Stretch {
         method: StretchMethod::Ghs {
             black_point: 0.0,
-            d: 3.0,
-            b: 0.0,
-            sp: 0.3,
-            lp: 0.15,
-            hp: 0.9,
+            strength: 1.386_294,
+            local_intensity: 0.0,
+            symmetry_point: 0.3,
+            shadow_protection: 0.15,
+            highlight_protection: 0.9,
         },
         color: ColorMode::ColorPreserving,
     }

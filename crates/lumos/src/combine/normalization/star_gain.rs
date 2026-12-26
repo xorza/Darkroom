@@ -1,8 +1,9 @@
-//! [`StarGain`]: the gain between two frames, from the stars their registration matched.
+//! The gain between two frames, from the stars their registration matched.
 
 use arrayvec::ArrayVec;
 use common::Libm;
 
+use crate::combine::normalization::measured_gain::MeasuredGain;
 use crate::math::statistics::MEDIAN_ERROR;
 use crate::math::statistics::median_mad::MedianMad;
 use crate::registration::registration_result::RegistrationResult;
@@ -15,13 +16,6 @@ const MIN_PAIRS: usize = 10;
 /// ratio is no longer symmetric about its value.
 const MIN_SNR: f64 = 20.0;
 
-/// The gain that carries one channel of a frame onto the reference, and its relative standard error.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct StarGain {
-    pub(crate) gain: f32,
-    pub(crate) relative_error: f64,
-}
-
 /// One star's `ln(F_ref/F_frame)`, and that logarithm's variance by the two fluxes' own noise.
 #[derive(Debug, Clone, Copy)]
 struct LogRatio {
@@ -29,81 +23,72 @@ struct LogRatio {
     variance: f64,
 }
 
-impl StarGain {
-    /// One a channel, from the stars `registration` matched between `reference` and `frame`;
-    /// `None` when no channel has [`MIN_PAIRS`]. A channel with fewer takes the gain of the
-    /// channel that measured its own best: the exposure and the haze are the frame's, and the air
-    /// tells its colors apart by far less than a guess of 1 or a few bright pixels miss it by. So a
-    /// frame's channels never mix this gain with another's.
-    ///
-    /// A warp keeps a star's surface brightness, not its flux: a pixel of the reference is `|J|`
-    /// of the frame's, `J` the warp's Jacobian, so the warped star holds `F_frame/|J|`.
-    pub(crate) fn of(
-        reference: &StarPhotometry,
-        frame: &StarPhotometry,
-        registration: &RegistrationResult,
-    ) -> Option<ArrayVec<Self, 3>> {
-        let pairs = || {
-            registration.matches().iter().filter_map(|star_match| {
-                let theirs = &reference.stars[star_match.idxs.reference];
-                let ours = &frame.stars[star_match.idxs.target];
-                let area = registration.warp().jacobian(theirs.pos).determinant().abs();
-                Some((theirs.fluxes.as_ref()?, ours.fluxes.as_ref()?, area))
-            })
-        };
-        let channels = pairs().next()?.0.len();
-        let mut ratios = Vec::with_capacity(registration.matches().len());
-        let measured: ArrayVec<Option<Self>, 3> = (0..channels)
-            .map(|channel| {
-                ratios.clear();
-                ratios.extend(pairs().filter_map(|(theirs, ours, area)| {
-                    LogRatio::of(theirs[channel], ours[channel], area)
-                }));
-                Self::of_ratios(&mut ratios)
-            })
-            .collect();
-        let best = measured
-            .iter()
-            .flatten()
-            .copied()
-            .min_by(|a, b| a.relative_error.total_cmp(&b.relative_error))?;
-        Some(measured.iter().map(|own| own.unwrap_or(best)).collect())
-    }
-
-    /// The gain of `ratios`: their median, each weighed by the inverse of its scatter, which is the
-    /// least absolute deviation's own weight. A pair scatters by its fluxes' noise and by what the
-    /// pairs share beyond it, a flat's error or a PSF that changes over the frame, found as the
-    /// excess of their spread; without it a few bright stars, whose own noise is a thousandth,
-    /// would decide alone.
-    fn of_ratios(ratios: &mut [LogRatio]) -> Option<Self> {
-        if ratios.len() < MIN_PAIRS {
-            return None;
-        }
-        let mut column: Vec<f64> = ratios.iter().map(|ratio| ratio.value).collect();
-        let spread = MedianMad::of_mut(&mut column).sigma();
-        column.clear();
-        column.extend(ratios.iter().map(|ratio| ratio.variance));
-        let excess = (spread * spread - MedianMad::of_mut(&mut column).median).max(0.0);
-        ratios.sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
-        let precision = |ratio: &LogRatio| 1.0 / (ratio.variance + excess);
-        let half: f64 = ratios
-            .iter()
-            .map(|ratio| precision(ratio).sqrt())
-            .sum::<f64>()
-            / 2.0;
-        let mut below = 0.0;
-        let median = ratios
-            .iter()
-            .find(|ratio| {
-                below += precision(ratio).sqrt();
-                below >= half
-            })
-            .expect("the weights add up to twice their half");
-        Some(Self {
-            gain: median.value.libm_exp() as f32,
-            relative_error: MEDIAN_ERROR / ratios.iter().map(precision).sum::<f64>().sqrt(),
+/// One a channel, from the stars `registration` matched between `reference` and `frame`; `None`
+/// when no channel has [`MIN_PAIRS`]. A channel with fewer takes the gain of the channel that
+/// measured its own best ([`MeasuredGain::shared`]).
+///
+/// A warp keeps a star's surface brightness, not its flux: a pixel of the reference is `|J|` of the
+/// frame's, `J` the warp's Jacobian, so the warped star holds `F_frame/|J|`.
+pub(crate) fn measured(
+    reference: &StarPhotometry,
+    frame: &StarPhotometry,
+    registration: &RegistrationResult,
+) -> Option<ArrayVec<MeasuredGain, 3>> {
+    let pairs = || {
+        registration.matches().iter().filter_map(|star_match| {
+            let theirs = &reference.stars[star_match.idxs.reference];
+            let ours = &frame.stars[star_match.idxs.target];
+            let area = registration.warp().jacobian(theirs.pos).determinant().abs();
+            Some((theirs.fluxes.as_ref()?, ours.fluxes.as_ref()?, area))
         })
+    };
+    let channels = pairs().next()?.0.len();
+    let mut ratios = Vec::with_capacity(registration.matches().len());
+    let measured: ArrayVec<Option<MeasuredGain>, 3> = (0..channels)
+        .map(|channel| {
+            ratios.clear();
+            ratios.extend(pairs().filter_map(|(theirs, ours, area)| {
+                LogRatio::of(theirs[channel], ours[channel], area)
+            }));
+            of_ratios(&mut ratios)
+        })
+        .collect();
+    MeasuredGain::shared(&measured)
+}
+
+/// The gain of `ratios`: their median, each weighed by the inverse of its scatter, which is the
+/// least absolute deviation's own weight. A pair scatters by its fluxes' noise and by what the
+/// pairs share beyond it, a flat's error or a PSF that changes over the frame, found as the
+/// excess of their spread; without it a few bright stars, whose own noise is a thousandth,
+/// would decide alone.
+fn of_ratios(ratios: &mut [LogRatio]) -> Option<MeasuredGain> {
+    if ratios.len() < MIN_PAIRS {
+        return None;
     }
+    let mut col: Vec<f64> = ratios.iter().map(|ratio| ratio.value).collect();
+    let spread = MedianMad::of_mut(&mut col).sigma();
+    col.clear();
+    col.extend(ratios.iter().map(|ratio| ratio.variance));
+    let excess = (spread * spread - MedianMad::of_mut(&mut col).median).max(0.0);
+    ratios.sort_unstable_by(|a, b| a.value.total_cmp(&b.value));
+    let precision = |ratio: &LogRatio| 1.0 / (ratio.variance + excess);
+    let half: f64 = ratios
+        .iter()
+        .map(|ratio| precision(ratio).sqrt())
+        .sum::<f64>()
+        / 2.0;
+    let mut below = 0.0;
+    let median = ratios
+        .iter()
+        .find(|ratio| {
+            below += precision(ratio).sqrt();
+            below >= half
+        })
+        .expect("the weights add up to twice their half");
+    Some(MeasuredGain {
+        gain: median.value.libm_exp() as f32,
+        relative_error: MEDIAN_ERROR / ratios.iter().map(precision).sum::<f64>().sqrt(),
+    })
 }
 
 impl LogRatio {
@@ -123,7 +108,8 @@ mod tests {
     use glam::{DVec2, Vec2};
     use imaginarium::{ChannelLayout, PlanarDesc};
 
-    use crate::combine::normalization::star_gain::{LogRatio, MIN_PAIRS, StarGain};
+    use crate::combine::normalization::measured_gain::MeasuredGain;
+    use crate::combine::normalization::star_gain::{self, LogRatio, MIN_PAIRS};
     use crate::frame::admitted::Admitted;
     use crate::image::linear_image::LinearImage;
     use crate::internals::assertions::assert_close;
@@ -208,7 +194,7 @@ mod tests {
 
     /// The gains of a field of `count` stars seen as `exposure` onto it seen as [`REFERENCE`], under
     /// the registration that pairs them.
-    fn gains(exposure: Exposure, count: usize) -> Option<Vec<StarGain>> {
+    fn gains(exposure: Exposure, count: usize) -> Option<Vec<MeasuredGain>> {
         let stars = field(count);
         let warp = WarpTransform::from(Transform::similarity(DVec2::ZERO, 0.0, exposure.scale));
         let matches = (0..count)
@@ -220,7 +206,7 @@ mod tests {
                 residual: 0.0,
             })
             .collect();
-        StarGain::of(
+        star_gain::measured(
             &REFERENCE.measure(&stars, 1),
             &exposure.measure(&stars, 2),
             &RegistrationResult::new(warp, matches),
@@ -328,11 +314,11 @@ mod tests {
                 variance: if value > 0.045 { 1e-10 } else { 1e-5 },
             })
             .collect();
-        let gain = StarGain::of_ratios(&mut ratios).unwrap();
+        let gain = star_gain::of_ratios(&mut ratios).unwrap();
         assert_eq!(gain.gain, 1.0);
         let spread = MedianMad::of_mut(&mut values().collect::<Vec<f64>>()).sigma();
         let median_error = (std::f64::consts::PI / 2.0).sqrt() * spread / 11.0_f64.sqrt();
         assert_close!(gain.relative_error, median_error, 1e-3 * median_error);
-        assert!(StarGain::of_ratios(&mut ratios[..MIN_PAIRS - 1]).is_none());
+        assert!(star_gain::of_ratios(&mut ratios[..MIN_PAIRS - 1]).is_none());
     }
 }

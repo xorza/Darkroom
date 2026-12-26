@@ -31,11 +31,8 @@ impl SetCompoundName {
         self.name.unchanged()
     }
 
-    /// A rename measures again: an instance with no name of its own is titled by the compound, in
-    /// whichever graph places it.
     pub(super) const fn facts(&self) -> EditFacts {
         EditFacts {
-            renamed: true,
             touched: Touched::Graph(GraphId::Compound(self.id)),
             definition: true,
             ..EditFacts::NONE

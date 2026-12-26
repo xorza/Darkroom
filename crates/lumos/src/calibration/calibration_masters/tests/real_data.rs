@@ -77,19 +77,19 @@ fn builds_full_master_set() {
     let size = dark.data().size();
     assert!(
         size.width > 0 && size.height > 0,
-        "degenerate master dimensions {}x{}",
+        "degenerate master size {}x{}",
         size.width,
         size.height
     );
     assert_eq!(
         flat.data().size(),
         size,
-        "flat master dimensions differ from dark"
+        "flat master size differs from dark"
     );
     assert_eq!(
         bias.data().size(),
         size,
-        "bias master dimensions differ from dark"
+        "bias master size differs from dark"
     );
 
     // A defect map is derived whenever a dark or flat is present.

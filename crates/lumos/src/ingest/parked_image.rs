@@ -3,13 +3,13 @@
 use imaginarium::{PlanarDesc, PlanarImage};
 
 use crate::frame_store::error::FrameStoreError;
-use crate::frame_store::storage_tier::StorageTier;
+use crate::frame_store::set_tier::FrameHome;
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::frame::sealed::Planes;
 use crate::image::frame::{Frame, Samples};
 use crate::ingest::file_set::Loaded;
 
-/// A frame waiting for a later stage, held wherever the memory tier put it.
+/// A frame waiting for a later stage, held wherever its place in its set put it.
 ///
 /// The two variants are the whole difference between the all-RAM and the memory-bounded runs: the
 /// next stage reads either from RAM, a spilled frame read back whole first
@@ -24,12 +24,11 @@ pub(crate) enum ParkedImage<S: Samples = PlanarImage> {
 }
 
 impl<S: Samples + Clone> ParkedImage<S> {
-    /// A second `frame`, kept until a later stage beside what becomes of the first: in RAM on a
-    /// resident tier, else written to the scratch.
-    pub(crate) fn copied(tier: &StorageTier, frame: &Frame<S>) -> Result<Self, FrameStoreError> {
-        Ok(match tier.scratch() {
-            None => Self::Resident(frame.clone()),
-            Some(scratch) => Self::Spilled {
+    /// A second `frame`, kept at `home` until a later stage beside what becomes of the first.
+    pub(crate) fn copied(home: FrameHome<'_>, frame: &Frame<S>) -> Result<Self, FrameStoreError> {
+        Ok(match home {
+            FrameHome::Memory => Self::Resident(frame.clone()),
+            FrameHome::Disk(scratch) => Self::Spilled {
                 pattern: frame.pattern(),
                 stored: StoredImage::write(frame, frame.flags(), scratch)?,
             },
@@ -38,14 +37,14 @@ impl<S: Samples + Clone> ParkedImage<S> {
 }
 
 impl<S: Samples> ParkedImage<S> {
-    /// `frame` kept until a later stage: where it lies on a resident tier; on one that spills, in
-    /// the planes the decode cache keeps of it, when it keeps any, else written to the scratch.
+    /// `frame` kept at `home` until a later stage: where it lies, in memory; on the disk, in the
+    /// planes the decode cache keeps of it, when it keeps any, else written to the scratch.
     pub(crate) fn parked(
-        tier: &StorageTier,
+        home: FrameHome<'_>,
         frame: Loaded<Frame<S>>,
     ) -> Result<Self, FrameStoreError> {
         let Loaded { image, kept } = frame;
-        let StorageTier::Spilled { scratch, .. } = tier else {
+        let FrameHome::Disk(scratch) = home else {
             return Ok(Self::Resident(image));
         };
         Ok(Self::Spilled {
@@ -57,11 +56,11 @@ impl<S: Samples> ParkedImage<S> {
         })
     }
 
-    /// The frame where `tier` keeps one: a resident frame written to the scratch of a tier that
-    /// spills, any other as it lies.
-    pub(crate) fn into_tier(self, tier: &StorageTier) -> Result<Self, FrameStoreError> {
+    /// The frame moved to `home`: one in memory written to the scratch where that lies on the disk,
+    /// any other as it lies.
+    pub(crate) fn moved_to(self, home: FrameHome<'_>) -> Result<Self, FrameStoreError> {
         match self {
-            Self::Resident(image) => Self::parked(tier, Loaded { image, kept: None }),
+            Self::Resident(image) => Self::parked(home, Loaded { image, kept: None }),
             spilled @ Self::Spilled { .. } => Ok(spilled),
         }
     }
@@ -89,13 +88,12 @@ mod tests {
     use imaginarium::{ChannelLayout, PlanarDesc, PlanarImage};
 
     use crate::frame_store::run_scratch::RunScratch;
-    use crate::frame_store::storage_tier::{CombineBudget, StorageTier};
+    use crate::frame_store::set_tier::FrameHome;
     use crate::frame_store::stored_image::StoredImage;
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
     use crate::ingest::parked_image::ParkedImage;
-    use crate::memory::budget::Budget;
 
     /// A parked frame reaches its next stage read back whole: its planes in RAM, not the map's pages,
     /// holding what was parked, and its flags with them.
@@ -132,34 +130,29 @@ mod tests {
         assert_eq!(resident.flags().unwrap().count(QualityFlags::NO_DATA), 1);
     }
 
-    /// Moved to a tier that spills, a resident frame is written there, and one already written
-    /// stays the file it is; a resident tier takes either as it lies.
+    /// Moved to the disk, a frame in memory is written there, and one already written stays the
+    /// file it is; moved to memory, either stays as it lies.
     #[test]
-    fn a_frame_moves_to_the_tier_that_spills() {
+    fn a_frame_moves_to_the_disk_once() {
         let dir = TempDir::new("parked_tier");
-        let spilling = StorageTier::Spilled {
-            scratch: RunScratch::create(dir.path()).unwrap(),
-            combine: CombineBudget::new(Budget::of_memory(1 << 20, 1)),
-        };
-        let memory = StorageTier::Resident {
-            planned_peak_bytes: None,
-        };
+        let scratch = RunScratch::create(dir.path()).unwrap();
+        let disk = FrameHome::Disk(&scratch);
         let desc = PlanarDesc::new((3, 2), ChannelLayout::Mono);
         let samples = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         let resident =
             ParkedImage::Resident(LinearImage::from_planar_channels(desc, [samples.clone()]))
-                .into_tier(&memory)
+                .moved_to(FrameHome::Memory)
                 .unwrap();
         assert!(matches!(resident, ParkedImage::Resident(_)));
-        let spilled = resident.into_tier(&spilling).unwrap();
+        let spilled = resident.moved_to(disk).unwrap();
         let mapped = |parked: &ParkedImage| match parked {
             ParkedImage::Spilled { stored, .. } => stored.planes().next().unwrap().as_ptr(),
             ParkedImage::Resident(_) => panic!("the frame lies in memory"),
         };
         let file = mapped(&spilled);
-        let spilled = spilled.into_tier(&spilling).unwrap();
+        let spilled = spilled.moved_to(disk).unwrap();
         assert_eq!(mapped(&spilled), file);
-        let spilled = spilled.into_tier(&memory).unwrap();
+        let spilled = spilled.moved_to(FrameHome::Memory).unwrap();
         assert_eq!(mapped(&spilled), file);
         assert_eq!(spilled.into_resident().channel(0).pixels(), samples);
     }

@@ -4,7 +4,6 @@
 use palantir::{Modifiers, PointerButton, Response, ShortcutMods};
 
 use crate::gui::format::gesture_keys::GestureKeys;
-use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 
 /// What this frame's input means on the canvas, resolved once at the top of
 /// [`GraphUi::input`](crate::gui::pane::graph_ui::GraphUi::input) and read back by every controller
@@ -14,6 +13,16 @@ use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 pub(crate) struct CanvasInput {
     pub(crate) gesture: Option<CanvasGesture>,
     pub(crate) escape: Escape,
+    /// The window's other panes'.
+    pub(crate) others: PointerClaim,
+}
+
+/// Whether a gesture holds the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PointerClaim {
+    #[default]
+    Free,
+    Held,
 }
 
 impl CanvasInput {
@@ -140,17 +149,6 @@ pub(crate) enum Escape {
 pub(crate) enum EscapeScope {
     Gestures,
     Selection,
-}
-
-impl EscapeScope {
-    /// The scope over every pane in view, each by its gestures.
-    pub(crate) fn over<'a>(panes: impl IntoIterator<Item = &'a Gestures>) -> Self {
-        if panes.into_iter().any(Gestures::in_flight) {
-            Self::Gestures
-        } else {
-            Self::Selection
-        }
-    }
 }
 
 #[cfg(test)]

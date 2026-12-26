@@ -34,7 +34,7 @@ use crate::star_detection::star_detection_config::measurement_config::{
 /// let mut config = StarDetectionConfig::crowded_field();
 /// config.filter.min_snr = 20.0;
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct StarDetectionConfig {
     /// Background estimation and refinement settings.
     pub bg: BgConfig,

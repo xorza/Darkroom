@@ -7,7 +7,8 @@ use crate::image::metadata::sample_type_record::SampleTypeRecord;
 use crate::image::metadata::stack_record::StackRecord;
 
 /// What a source stated about the observation and the camera. No step that changes the samples
-/// changes it, but for the combine, which states a stack's own.
+/// changes it, but for the combine, which states a stack's own, and a new grid, which restates the
+/// pixel size.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ObservationHeader {
     pub object: Option<String>,
@@ -34,8 +35,9 @@ pub struct ObservationHeader {
     /// already carry it (LibRaw's `as_shot_wb_applied`). X-Trans and RAW metadata without a second
     /// green duplicate `G1`.
     ///
-    /// The samples keep the sensor's balance; the demosaic balances by these before interpolating,
-    /// as its direction decisions assume balanced channels, and divides them out after.
+    /// The samples keep the sensor's balance. The demosaic balances them before interpolating, as
+    /// its direction decisions assume balanced channels, and divides the balance out after: by the
+    /// gains the frame's stars show, and by these where they show none.
     pub camera_white_balance: Option<[f32; 4]>,
     /// Filter name (e.g. "Ha", "OIII", "L", "R").
     pub filter: Option<String>,

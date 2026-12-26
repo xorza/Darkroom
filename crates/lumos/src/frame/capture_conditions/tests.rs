@@ -12,8 +12,21 @@ fn a_set_shares_the_mean_of_values_that_agree() {
     assert_eq!(CaptureConditions::check_exposures(set), Ok(()));
     assert_eq!(
         CaptureConditions::shared(set),
-        CaptureConditions::stating(Some(903.5 / 3.0), Some(-29.25 / 3.0))
+        CaptureConditions::stating(Some(301.166_666_666_666_7), Some(-9.75))
     );
+}
+
+/// Frames that state one value share that value: the mean of three 0.1 and of ten −9.9, summed,
+/// would be 0.10000000000000002 and −9.900000000000002.
+#[test]
+fn equal_values_share_themselves() {
+    let exposures = [CaptureConditions::stating(Some(0.1), None); 3];
+    assert_eq!(
+        CaptureConditions::shared(exposures).exposure_time,
+        Some(0.1)
+    );
+    let temperatures = [CaptureConditions::stating(None, Some(-9.9)); 10];
+    assert_eq!(CaptureConditions::shared(temperatures).ccd_temp, Some(-9.9));
 }
 
 #[test]

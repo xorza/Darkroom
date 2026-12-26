@@ -36,6 +36,8 @@ pub(crate) struct StoredFrame {
     pub(crate) norm: Option<FrameNorm>,
     /// The median FWHM of its stars, in the set's pixels; `None` where no detection measured one.
     pub(crate) median_fwhm: Option<f32>,
+    /// The pixels of its source one of its own covers, 1 for a frame nothing warped.
+    pub(crate) pixel_area: f64,
 }
 
 impl StoredFrame {
@@ -75,7 +77,13 @@ impl StoredFrame {
             admitted,
             norm: None,
             median_fwhm: None,
+            pixel_area: 1.0,
         }
+    }
+
+    /// Whether the frame lies on the disk: its channels do or do not together.
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.image.channels.iter().any(StoredPlane::is_mapped)
     }
 
     pub(crate) fn flags(&self) -> Option<&StoredPlane<u8>> {
@@ -134,6 +142,7 @@ impl<S: Samples> FrameWrite<'_, Frame<S>> {
             admitted,
             norm: None,
             median_fwhm: None,
+            pixel_area: 1.0,
         })
     }
 }

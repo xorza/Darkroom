@@ -10,7 +10,7 @@ use crate::image::cfa::demosaic::xtrans::markesteijn::MarkesteijnPasses;
 use crate::image::flags::pixel_flags::DilationScratch;
 use crate::image::frame::{Frame, Samples};
 use crate::image::frame_desc;
-use crate::memory::footprint::Footprint;
+use crate::memory::memory_footprint::MemoryFootprint;
 use crate::noise::mosaic_noise_measure::MosaicNoiseMeasure;
 
 /// What a frame is, read from its header: its shape, its sensor's pattern — `None` for a frame of
@@ -61,9 +61,9 @@ impl FrameInfo {
 
     /// The frame's decode: its samples and its flag plane kept, which a decoder that flags
     /// saturation gives most frames, and the decoder's bytes on the way.
-    pub(crate) const fn decoded(self) -> Footprint {
+    pub(crate) const fn decoded(self) -> MemoryFootprint {
         let frame = frame_desc::decoded_byte_len(self.desc);
-        Footprint {
+        MemoryFootprint {
             kept: frame,
             peak: self.decoder.peak(frame),
         }
@@ -71,7 +71,7 @@ impl FrameInfo {
 
     /// What one such frame's way into a stack holds on `workers`: its decode, then its statistics
     /// beside the frame.
-    pub(crate) fn footprint(self, workers: usize) -> Footprint {
+    pub(crate) fn footprint(self, workers: usize) -> MemoryFootprint {
         self.decoded().beside(FrameStats::heap_bytes(
             self.desc,
             self.cfa_type.and_then(CfaType::mosaic),
@@ -85,10 +85,10 @@ impl FrameInfo {
     /// frame it makes.
     pub(crate) fn demosaiced(
         self,
-        way: Footprint,
+        way: MemoryFootprint,
         passes: MarkesteijnPasses,
         workers: usize,
-    ) -> Footprint {
+    ) -> MemoryFootprint {
         let cfa_type = self
             .cfa_type
             .expect("a frame that demosaics is a sensor frame");
@@ -101,7 +101,7 @@ impl FrameInfo {
             .map_or(0, |_| DilationScratch::heap_bytes(size, workers));
         let flags = frame_desc::flag_plane_byte_len(self.desc);
         let demosaic = Demosaic::of(cfa_type, passes).footprint(self.desc, workers);
-        way.beside(noise).beside(dilation).then(Footprint {
+        way.beside(noise).beside(dilation).then(MemoryFootprint {
             kept: demosaic.kept + flags,
             peak: demosaic.peak + flags,
         })

@@ -165,8 +165,8 @@ fn test_bilinear_half_pixel_average() {
     assert_eq!(out, &[0.125, 0.5, 0.625]);
 }
 
-/// RGBA alpha is interpolated like any other channel, not forced opaque.
-/// Bilinear at the midpoint of alpha 0 and alpha 1 yields exactly 0.5.
+/// RGBA alpha is interpolated, not forced opaque, and the color weighed by it: at the midpoint of
+/// clear black and opaque white the alpha is exactly 0.5 and the color white.
 #[test]
 fn test_rgba_alpha_is_interpolated() {
     let input = image_f32(
@@ -185,8 +185,58 @@ fn test_rgba_alpha_is_interpolated() {
         .apply_cpu(&input, &mut output);
 
     let out: &[f32] = bytemuck::cast_slice(output.bytes());
-    // Pixel 0 maps fully out of bounds; pixel 1 is the 0/1 midpoint.
-    assert_eq!(out, &[0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+    // Pixel 0 mixes the clear pixel with the outside; pixel 1 is the 0/1 midpoint.
+    assert_eq!(out, &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.5]);
+}
+
+/// Red beside a clear pixel, shifted by half a pixel: each output pixel is half red and half clear,
+/// all of it red at an alpha of 127.5, to the even 128. No black of the clear one shows.
+#[test]
+fn a_clear_pixel_lends_no_color() {
+    let input = image_u8(
+        USize2::new(2, 1),
+        ColorFormat::RGBA_U8,
+        vec![255, 0, 0, 255, 0, 0, 0, 0],
+    );
+    let mut output = InterleavedImage::new_zeroed(input.desc());
+    AffineWarp::new()
+        .translate(Vec2::new(0.5, 0.0))
+        .apply_cpu(&input, &mut output);
+    assert_eq!(output.bytes(), &[255, 0, 0, 128, 255, 0, 0, 128]);
+}
+
+/// An opaque RGBA image turns to the bits of the RGB one wherever no tap lies outside the image: at
+/// alphas that are equal the color takes the fractions as they are. A turn by 0.3 about the center
+/// keeps the 21 × 9 middle of 61 × 41 inside: its corners lie √(10.5² + 4.5²) = 11.4 from the
+/// center, and the nearest edge 20.5.
+#[test]
+fn an_opaque_image_mixes_as_one_without_alpha() {
+    let size = USize2::new(61, 41);
+    let warp = AffineWarp::new().rotate_around(0.3, Vec2::new(30.5, 20.5));
+    for (with_alpha, without) in [
+        (ColorFormat::RGBA_U8, ColorFormat::RGB_U8),
+        (ColorFormat::RGBA_U16, ColorFormat::RGB_U16),
+        (ColorFormat::RGBA_F32, ColorFormat::RGB_F32),
+    ] {
+        let rgb = create_test_image(without, size, 3);
+        let warped = |input: &InterleavedImage| {
+            let mut output = InterleavedImage::new_zeroed(input.desc());
+            warp.apply_cpu(input, &mut output);
+            output
+        };
+        let expected = warped(&rgb).convert_to(with_alpha);
+        let output = warped(&rgb.convert_to(with_alpha));
+        let pixel = with_alpha.byte_len();
+        for y in 16..25 {
+            let row = y * size.width * pixel;
+            let middle = row + 20 * pixel..row + 41 * pixel;
+            assert_eq!(
+                output.bytes()[middle.clone()],
+                expected.bytes()[middle],
+                "{with_alpha} row {y}"
+            );
+        }
+    }
 }
 
 /// A transform that maps every output pixel outside the input yields zeros, alpha included.
@@ -207,7 +257,10 @@ fn test_fully_out_of_bounds_is_zero_all_formats() {
     }
 }
 
-/// Nearest and bilinear differ when upsampling a gradient.
+/// Nearest doubles each pixel of a row. Bilinear samples it at 0.25, 0.75, 1.25 and 1.75, and at
+/// 0.25 of a height of one: ¾ of the row and ¼ of the outside. Between the centers at 0.5 and 1.5
+/// it gives 0, ¼ · 100 and ¾ · 100, and past the last ¾ · 100 + ¼ · 0, all times ¾: 0, 18.75,
+/// 56.25, 56.25.
 #[test]
 fn test_filter_modes_differ_on_upscale() {
     let input = image_u8(USize2::new(2, 1), ColorFormat::MONO_U8, vec![0, 100]);
@@ -226,7 +279,7 @@ fn test_filter_modes_differ_on_upscale() {
         .apply_cpu(&input, &mut bilinear);
 
     assert_eq!(nearest.bytes(), &[0, 0, 100, 100]);
-    assert_ne!(nearest.bytes(), bilinear.bytes());
+    assert_eq!(bilinear.bytes(), &[0, 19, 56, 56]);
 }
 
 /// Rotation exercises edge taps, including reads beyond the final pixel. Scaling changes the output
@@ -266,7 +319,7 @@ fn every_tier_matches_the_scalar_reference() {
 }
 
 /// A float image's NaN, infinities and out-of-range samples interpolate as the reference
-/// interpolates them, in every lane of the transposed loads.
+/// interpolates them, in every lane of the transposed loads, the alphas among them.
 #[test]
 fn special_floats_interpolate_as_the_reference() {
     let warp = AffineWarp::new()
@@ -274,9 +327,18 @@ fn special_floats_interpolate_as_the_reference() {
         .filter(FilterMode::Bilinear);
     for format in [ColorFormat::RGB_F32, ColorFormat::RGBA_F32] {
         let mut input = create_test_image(format, USize2::new(21, 9), 3);
-        let specials = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.5, 1.5, -0.0];
+        let specials = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -1.0,
+            1.5,
+            -0.0,
+            0.0,
+        ];
+        // Seven values every five samples: each reaches each channel.
         let samples: &mut [f32] = bytemuck::cast_slice_mut(input.bytes_mut());
-        for (sample, special) in samples.iter_mut().step_by(7).zip(specials.iter().cycle()) {
+        for (sample, special) in samples.iter_mut().step_by(5).zip(specials.iter().cycle()) {
             *sample = *special;
         }
         let mut scalar = InterleavedImage::new_zeroed(input.desc());

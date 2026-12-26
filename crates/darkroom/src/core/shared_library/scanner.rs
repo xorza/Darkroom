@@ -12,11 +12,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use common::{ErrorChain, FolderWatch, WatchDepth, thread};
+use common::{FolderWatch, FolderWatchError, WatchDepth};
 
-use crate::core::shared_library::{SharedLibrary, scan};
+use crate::core::off_frame::OffFrame;
+use crate::core::shared_library::{ScanProblem, SharedLibrary, scan};
 use crate::core::wake::Wake;
 
 /// The library folder's scan: the library the last one read, and the folder it follows. One scan
@@ -38,7 +38,7 @@ struct Followed {
     /// `None` until the first scan makes it, while a scan holds it, and where the system gives
     /// none: the folder is then read at start alone.
     watch: Option<FolderWatch>,
-    pending: Option<Receiver<Landed>>,
+    pending: Option<OffFrame<Landed>>,
 }
 
 /// What a scan's thread hands back.
@@ -71,7 +71,8 @@ impl LibraryScanner {
     }
 
     /// Follow `folder`, the preference as it stands: the next poll starts a new folder's scan and
-    /// watch; none drops both.
+    /// watch, and the library is [outdated](SharedLibrary::outdated) until it lands; none drops
+    /// both.
     pub(crate) fn follow(&mut self, folder: Option<&Path>) {
         if self.followed.as_ref().map(|followed| &*followed.folder) == folder {
             return;
@@ -79,6 +80,8 @@ impl LibraryScanner {
         // Emptied, a generation on, so no value cached off the old folder reads as current.
         self.library = SharedLibrary {
             generation: self.library.generation + 1,
+            has_folder: folder.is_some(),
+            outdated: folder.is_some(),
             ..SharedLibrary::default()
         };
         self.followed = folder.map(|folder| Followed {
@@ -114,20 +117,14 @@ impl LibraryScanner {
         let Some(followed) = &mut self.followed else {
             return false;
         };
-        let mut landed = false;
-        if let Some(pending) = &followed.pending {
-            match pending.try_recv() {
-                Ok(Landed { mut library, watch }) => {
-                    library.generation = self.library.generation + 1;
-                    library.outdated = followed.rescan_asked;
-                    self.library = library;
-                    followed.watch = watch;
-                    followed.pending = None;
-                    landed = true;
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => panic!("a library scan does not panic"),
-            }
+        let scanned = followed.pending.as_ref().and_then(OffFrame::poll);
+        let landed = scanned.is_some();
+        if let Some(Landed { mut library, watch }) = scanned {
+            library.generation = self.library.generation + 1;
+            library.outdated = followed.rescan_asked;
+            self.library = library;
+            followed.watch = watch;
+            followed.pending = None;
         }
         if followed.pending.is_none() && followed.changed.swap(false, Ordering::Relaxed) {
             followed.pending = Some(followed.start_scan(&self.wake));
@@ -137,38 +134,37 @@ impl LibraryScanner {
 }
 
 impl Followed {
-    /// Scan the folder on a thread of its own, which posts what it read and wakes the window. The
-    /// watch is there before the scan reads, so no change falls between them.
-    fn start_scan(&mut self, wake: &Wake) -> Receiver<Landed> {
-        let (post, landed) = mpsc::channel();
+    /// Scan the folder off the frame. The watch is there before the scan reads, so no change falls
+    /// between them.
+    fn start_scan(&mut self, wake: &Wake) -> OffFrame<Landed> {
         self.rescan_asked = false;
         let watch = self.watch.take();
-        let (folder, changed, wake) = (
+        let (folder, changed, on_change) = (
             self.folder.clone(),
             Arc::clone(&self.changed),
             Arc::clone(wake),
         );
-        thread::spawn("library-scan", move || {
-            let watch = watch.or_else(|| watch_folder(&folder, changed, Arc::clone(&wake)));
-            let library = scan(&folder);
-            // A scanner that follows another folder now reads no result.
-            post.send(Landed { library, watch }).ok();
-            wake();
-        });
-        landed
+        OffFrame::spawn("library-scan", Arc::clone(wake), move || {
+            let watch = watch.map_or_else(|| watch_folder(&folder, changed, on_change), Ok);
+            let mut library = scan(&folder);
+            let watch = watch
+                .map_err(|error| library.problems.push(ScanProblem::Unwatched(error)))
+                .ok();
+            Landed { library, watch }
+        })
     }
 }
 
 /// A watch of `folder` that marks it changed and wakes the window.
-fn watch_folder(folder: &Path, changed: Arc<AtomicBool>, wake: Wake) -> Option<FolderWatch> {
+fn watch_folder(
+    folder: &Path,
+    changed: Arc<AtomicBool>,
+    wake: Wake,
+) -> Result<FolderWatch, FolderWatchError> {
     FolderWatch::new(folder, WatchDepth::Folder, move || {
         changed.store(true, Ordering::Relaxed);
         wake();
     })
-    .inspect_err(|error| {
-        tracing::warn!(error = %ErrorChain::new(error), "the library folder is not watched");
-    })
-    .ok()
 }
 
 #[cfg(test)]
@@ -211,7 +207,8 @@ mod tests {
     }
 
     /// A followed folder empties the library a generation on, its scan lands one more, and a file
-    /// that takes its place in the folder afterwards is listed.
+    /// that takes its place in the folder afterwards is listed. Until the first scan lands nothing
+    /// is told of a compound, as it may be there.
     #[test]
     fn a_followed_folder_is_scanned_and_scanned_again_as_it_changes() {
         let dir = TempDir::new("darkroom-scanner");
@@ -226,8 +223,15 @@ mod tests {
         assert_eq!(scanner.library().generation, 0);
         scanner.follow(Some(&folder));
         assert_eq!(scanner.library().generation, 1);
+        assert!(scanner.library().has_folder());
+        let id = CompoundId::from_u128(1);
+        let listing =
+            |scanner: &LibraryScanner| format!("{:?}", scanner.library().listing(id, None));
+        assert_eq!(listing(&scanner), "Outdated");
         poll_until(&mut scanner, &wakes, |_| true);
         assert_eq!(scanner.library().generation, 2);
+        assert_eq!(listing(&scanner), "Absent");
+        assert!(scanner.library().has_folder());
         assert!(scanner.library().entries().is_empty());
 
         fs::rename(&written, folder.join("a.darkroom")).unwrap();
@@ -310,6 +314,7 @@ mod tests {
         scanner.follow(Some(dir.path()));
         assert!(!scanner.poll(), "a scan started has not landed");
         scanner.follow(None);
+        assert!(!scanner.library().has_folder());
         assert_eq!(scanner.library().generation, 2);
         wakes.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(!scanner.poll());

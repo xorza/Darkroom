@@ -15,7 +15,9 @@ mod snapshot;
 
 use std::path::PathBuf;
 
-use common::{CancelToken, TempDir};
+use common::{CancelToken, SerdeFormat, TempDir};
+use fits_well::header::Header;
+use fits_well::image::{Image, Scaling};
 use glam::DVec2;
 use imaginarium::{ChannelLayout, PlanarDesc};
 
@@ -24,6 +26,7 @@ use crate::calibration::calibration_set::CalibrationSet;
 use crate::calibration::defect_map::sigma_threshold::SigmaThreshold;
 use crate::calibration::master_role::MasterRole;
 use crate::calibration::master_stack::MasterStack;
+use crate::calibration::subtraction;
 use crate::calibration::subtractor::Subtractor;
 use crate::combine::stack_config::StackConfig;
 use crate::combine::stack_frame::StackFrame;
@@ -36,8 +39,10 @@ use crate::image::cfa::mosaic::Mosaic;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
+use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image_ops::stretch::{ColorMode, Stretch, StretchMethod};
 use crate::ingest::ingest_config::IngestConfig;
+use crate::internals;
 use crate::internals::cfa::{XTRANS_PATTERN, make_cfa};
 use crate::internals::characterization::snapshot::Snapshot;
 use crate::internals::synthetic::fixtures::star_field;
@@ -73,6 +78,12 @@ fn dither() -> Transform {
 
 fn warped(image: &LinearImage, transform: Transform) -> WarpResult {
     WarpConfig::default().warp(image, &WarpTransform::from(transform))
+}
+
+/// Every fact a decode states, by the digest of its RON: which one moved, a test of the decoder says.
+fn metadata_snapshot(snapshot: &mut Snapshot, name: &str, metadata: &ImageMetadata) {
+    let text = SerdeFormat::Ron.serialize(metadata).unwrap();
+    snapshot.digest(&format!("{name} metadata"), &text);
 }
 
 /// A decoded mosaic as a kept cache holds it: plane, decoder flags and quantization σ.
@@ -115,6 +126,24 @@ fn decode_snapshot() {
     let image = LoadCtx::default().linear(path).unwrap();
     let mut snapshot = Snapshot::default();
     image_snapshot(&mut snapshot, "image", &image);
+    metadata_snapshot(&mut snapshot, "image", &image.metadata);
+    // Normalized float samples whose header states its levels in ADU: a ramp of 0 to 1 less a
+    // pedestal of 100, saturated from 60000.
+    let ramp = (0..=1024)
+        .map(|step| step as f32 / 1024.0)
+        .collect::<Vec<_>>();
+    let ramp = Image::new([ramp.len(), 1], ramp, Scaling::IDENTITY).unwrap();
+    let mut header = Header::new();
+    header.set("PEDESTAL", 100.0).unwrap();
+    header.set("SATURATE", 60_000.0).unwrap();
+    let bytes = internals::fits::fits_bytes(ramp.view(), Some(&header));
+    let image = internals::fits::load_linear(&bytes, &LoadCtx::default()).unwrap();
+    image_snapshot(&mut snapshot, "float", &image);
+    snapshot.digest(
+        "float flags",
+        image.flags().map_or(&[][..], PixelFlags::bytes),
+    );
+    metadata_snapshot(&mut snapshot, "float", &image.metadata);
     snapshot.check("fits_linear");
 
     // A three-channel float TIFF written from the star field, read back as linear data.
@@ -132,6 +161,7 @@ fn decode_snapshot() {
     let image = LoadCtx::default().linear(&tiff).unwrap();
     let mut snapshot = Snapshot::default();
     image_snapshot(&mut snapshot, "image", &image);
+    metadata_snapshot(&mut snapshot, "image", &image.metadata);
     snapshot.check("float_tiff");
 
     // An RGGB mosaic FITS, read back as its sensor plane.
@@ -145,6 +175,7 @@ fn decode_snapshot() {
     let cfa = LoadCtx::default().cfa(&fits).unwrap();
     let mut snapshot = Snapshot::default();
     cfa_snapshot(&mut snapshot, "mosaic", &cfa);
+    metadata_snapshot(&mut snapshot, "mosaic", &cfa.metadata);
     snapshot.check("fits_cfa");
 }
 
@@ -217,21 +248,28 @@ fn calibrate_snapshot() {
     snapshot.check("demosaic");
 }
 
-/// The master stack a cached master is keyed by: a bias of 3 frames, a dark of 3 and a flat of 8
-/// with the bias taken from each frame, every role under its preset, stacked from RGGB mosaic FITS
-/// frames of 32 × 32 with Gaussian noise, a vignetted flat and a dark with hot pixels.
+/// The master stack a cached master is keyed by: a bias of 3 frames, a dark of 3, a flat-dark of 3
+/// at 1 s, and of 8 flats at 2 s one with the bias taken from each frame and one with the bias and
+/// the flat-dark's dark signal, every role under its preset, stacked from RGGB mosaic FITS frames
+/// of 32 × 32 with Gaussian noise, a vignetted flat and a dark with hot pixels.
 #[test]
 fn master_snapshot() {
     let size = USize2::new(32, 32);
     let bayer = CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb));
     let scratch = TempDir::new("lumos_master_snapshot");
     let mut rng = Rng::seeded(0x3A57);
-    let mut write = |name: String, level: &dyn Fn(usize) -> f32, sigma: f32| -> PathBuf {
+    let mut write = |name: String,
+                     exposure: Option<f64>,
+                     level: &dyn Fn(usize) -> f32,
+                     sigma: f32|
+     -> PathBuf {
         let pixels = (0..size.pixel_count())
             .map(|i| level(i) + sigma * rng.standard_normal() as f32)
             .collect();
         let path = scratch.join(name);
-        cfa::save(&path, &make_cfa(size, pixels, bayer)).unwrap();
+        let mut frame = make_cfa(size, pixels, bayer);
+        frame.metadata.header.exposure_time = exposure;
+        cfa::save(&path, &frame).unwrap();
         path
     };
     let vignette = |i: usize| {
@@ -239,12 +277,13 @@ fn master_snapshot() {
         1.0 - 0.3 * (x * x + y * y) / (2.0 * 15.5 * 15.5)
     };
     let bias: Vec<PathBuf> = (0..3)
-        .map(|k| write(format!("bias_{k}.fits"), &|_| 0.02, 0.002))
+        .map(|k| write(format!("bias_{k}.fits"), None, &|_| 0.02, 0.002))
         .collect();
     let darks: Vec<PathBuf> = (0..3)
         .map(|k| {
             write(
                 format!("dark_{k}.fits"),
+                None,
                 &|i| if i % 97 == 5 { 0.4 } else { 0.025 },
                 0.002,
             )
@@ -255,10 +294,14 @@ fn master_snapshot() {
             let level = 0.3 + 0.02 * k as f32;
             write(
                 format!("flat_{k}.fits"),
+                Some(2.0),
                 &|i| 0.02 + level * vignette(i),
                 0.004,
             )
         })
+        .collect();
+    let flat_darks: Vec<PathBuf> = (0..3)
+        .map(|k| write(format!("flat_dark_{k}.fits"), Some(1.0), &|_| 0.03, 0.002))
         .collect();
     let ingest = IngestConfig::with_cache_dir(scratch.join("cache"));
     let stack = |paths: &[PathBuf], role: MasterRole, subtract: &[Subtractor<'_>]| {
@@ -274,19 +317,24 @@ fn master_snapshot() {
     };
     let bias_master = stack(&bias, MasterRole::Bias, &[]);
     let dark_master = stack(&darks, MasterRole::Dark, &[]);
-    let flat_master = stack(
-        &flats,
-        MasterRole::Flat,
-        &[Subtractor {
-            role: MasterRole::Bias,
-            master: &bias_master,
-        }],
-    );
+    let flat_dark_master = subtraction::without_own_bias(
+        MasterRole::FlatDark,
+        stack(&flat_darks, MasterRole::FlatDark, &[]),
+        Some(&bias_master),
+    )
+    .unwrap();
+    let flat = |flat_dark| {
+        let subtractors = subtraction::flat_subtractors(Some(&bias_master), flat_dark);
+        stack(&flats, MasterRole::Flat, &subtractors)
+    };
+    let (flat_master, dark_flat_master) = (flat(None), flat(Some(&flat_dark_master)));
     let mut snapshot = Snapshot::default();
     for (name, master) in [
         ("bias", &bias_master),
         ("dark", &dark_master),
         ("flat", &flat_master),
+        ("flat-dark", &flat_dark_master),
+        ("flat less its flat-dark", &dark_flat_master),
     ] {
         cfa_snapshot(&mut snapshot, name, master);
     }
@@ -326,7 +374,7 @@ fn frame_stats_snapshot() {
 #[test]
 fn detect_snapshot() {
     let stars = detect(&field());
-    let column = |field: fn(&Star) -> f32| stars.iter().map(field).collect::<Vec<_>>();
+    let col = |field: fn(&Star) -> f32| stars.iter().map(field).collect::<Vec<_>>();
     let mut snapshot = Snapshot::default();
     snapshot
         .count("stars", stars.len())
@@ -338,12 +386,12 @@ fn detect_snapshot() {
             "y",
             &stars.iter().map(|star| star.pos.y).collect::<Vec<_>>(),
         )
-        .f32s("flux", &column(|star| star.flux))
-        .f32s("fwhm", &column(|star| star.fwhm))
-        .f32s("eccentricity", &column(|star| star.eccentricity))
-        .f32s("snr", &column(|star| star.snr))
-        .f32s("peak", &column(|star| star.peak))
-        .f32s("sharpness", &column(|star| star.sharpness));
+        .f32s("flux", &col(|star| star.flux))
+        .f32s("fwhm", &col(|star| star.fwhm))
+        .f32s("eccentricity", &col(|star| star.eccentricity))
+        .f32s("snr", &col(|star| star.snr))
+        .f32s("peak", &col(|star| star.peak))
+        .f32s("sharpness", &col(|star| star.sharpness));
     snapshot.check("detection");
 }
 
@@ -414,11 +462,11 @@ fn stretch_snapshot() {
             Stretch {
                 method: StretchMethod::Ghs {
                     black_point: 0.0,
-                    d: 5.0,
-                    b: 0.0,
-                    sp: 0.1,
-                    lp: 0.0,
-                    hp: 1.0,
+                    strength: 1.791_759,
+                    local_intensity: 0.0,
+                    symmetry_point: 0.1,
+                    shadow_protection: 0.0,
+                    highlight_protection: 1.0,
                 },
                 color: ColorMode::ColorPreserving,
             },
@@ -442,5 +490,6 @@ fn raw_decode_snapshot() {
     let cfa = raw::load_cfa(path, &LoadCtx::default()).unwrap();
     let mut snapshot = Snapshot::default();
     cfa_snapshot(&mut snapshot, "raw", &cfa);
+    metadata_snapshot(&mut snapshot, "raw", &cfa.metadata);
     snapshot.check("raw_cfa");
 }

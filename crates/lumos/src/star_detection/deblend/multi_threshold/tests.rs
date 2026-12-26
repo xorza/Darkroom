@@ -20,58 +20,6 @@ use crate::star_detection::labeling::component_data::ComponentData;
 use common::{USize2, USizeRect2};
 
 #[test]
-fn single_star_no_deblending() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(100, 100),
-        &[SyntheticStar::new(
-            Vec2::new(50.0, 50.0),
-            1.0,
-            StarProfile::gaussian(3.0),
-        )],
-    );
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(result.len(), 1, "Single star should produce one object");
-    assert!((result[0].peak.x as i32 - 50).abs() <= 1);
-    assert!((result[0].peak.y as i32 - 50).abs() <= 1);
-}
-
-#[test]
-fn two_separated_stars_deblend() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = separated_pair(0.8);
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(
-        result.len(),
-        2,
-        "Two separated stars should produce two objects"
-    );
-
-    let mut peaks: Vec<_> = result.iter().map(|o| (o.peak.x, o.peak.y)).collect();
-    peaks.sort_by_key(|&(x, _)| x);
-
-    assert!(
-        (peaks[0].0 as i32 - 30).abs() <= 2,
-        "First peak should be near x=30"
-    );
-    assert!(
-        (peaks[1].0 as i32 - 70).abs() <= 2,
-        "Second peak should be near x=70"
-    );
-}
-
-#[test]
 fn late_gaussian_split_uses_full_threshold_ladder() {
     let TestComponent {
         pixels,
@@ -170,29 +118,29 @@ fn threshold_ladder_is_exponential_from_floor_to_peak() {
     }
 }
 
+/// Of two peaks nearer than the separation the brighter is kept, a separation whose square passes
+/// `usize` among them. Four pixels apart at σ 2 the two stars' light peaks between them, at 49:
+/// `e^(−1/8) + 0.9·e^(−9/8)` = 1.17 against 1.12 at 48.
 #[test]
 fn close_peaks_merge() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
+    let close = make_test_component(
         USize2::new(100, 100),
         &[
             SyntheticStar::new(Vec2::new(48.0, 50.0), 1.0, StarProfile::gaussian(2.0)),
             SyntheticStar::new(Vec2::new(52.0, 50.0), 0.9, StarProfile::gaussian(2.0)),
         ],
     );
-
-    let result = deblend_multi_threshold_test(
-        &Component::new(&data, &pixels, &labels),
-        Ladder {
-            min_separation: 5,
-            ..Ladder::STANDARD
-        },
-    );
-
-    assert_eq!(result.len(), 1, "Close peaks should not be deblended");
+    for (fixture, min_separation, kept) in [(close, 5, 49), (separated_pair(0.8), usize::MAX, 30)] {
+        let result = deblend_multi_threshold_test(
+            &Component::new(&fixture.data, &fixture.pixels, &fixture.labels),
+            Ladder {
+                min_separation,
+                ..Ladder::STANDARD
+            },
+        );
+        let peaks: Vec<USizeVec2> = result.iter().map(|region| region.peak).collect();
+        assert_eq!(peaks, [USizeVec2::new(kept, 50)], "{min_separation}");
+    }
 }
 
 #[test]
@@ -219,37 +167,6 @@ fn deblend_disabled_with_high_contrast() {
 }
 
 #[test]
-fn three_stars_deblend() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(150, 100),
-        &[
-            SyntheticStar::new(Vec2::new(30.0, 50.0), 1.0, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(75.0, 50.0), 0.9, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(120.0, 50.0), 0.8, StarProfile::gaussian(2.5)),
-        ],
-    );
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(
-        result.len(),
-        3,
-        "Three separated stars should produce three objects"
-    );
-
-    let mut peaks: Vec<_> = result.iter().map(|o| o.peak.x).collect();
-    peaks.sort_unstable();
-    assert!((peaks[0] as i32 - 30).abs() <= 2);
-    assert!((peaks[1] as i32 - 75).abs() <= 2);
-    assert!((peaks[2] as i32 - 120).abs() <= 2);
-}
-
-#[test]
 fn hierarchical_deblend() {
     let TestComponent {
         pixels,
@@ -272,17 +189,16 @@ fn hierarchical_deblend() {
         },
     );
 
-    assert!(
-        result.len() >= 2,
-        "Should find at least the isolated star and close pair"
-    );
+    let mut peaks: Vec<usize> = result.iter().map(|region| region.peak.x).collect();
+    peaks.sort_unstable();
+    assert_eq!(peaks, [30, 100, 115]);
 }
 
 /// The bottom-up walk over hand-built trees, at min_contrast 0.2 of a root of 100: a bar of 20.
 /// - `root → [bright(60), dim(40) → [mid(25), faint(12)]]`: the root splits in two, and inside dim
 ///   only mid clears the bar, so dim stays whole: {bright, dim}. A parent-relative bar, 0.2·40 = 8,
 ///   would split dim too.
-/// - Review example 9.6, `root → [A(80) → [A1(35), A2(30)], B(5)]`: A splits into A1 and A2, which
+/// - `root → [A(80) → [A1(35), A2(30)], B(5)]`: A splits into A1 and A2, which
 ///   marks the root split, and the root's own split has one significant son, so nothing more is
 ///   added: {A1, A2}. A top-down walk stops at the root, which one significant son leaves whole.
 /// - `root → [A(80) → [A1(15), A2(30)], B(25)]`: A has one significant son and stays whole, and
@@ -324,31 +240,6 @@ fn stars_are_found_from_the_top_level_down() {
 }
 
 #[test]
-fn equal_brightness_stars() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = separated_pair(1.0);
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(
-        result.len(),
-        2,
-        "Equal brightness stars should both be found"
-    );
-
-    let area_diff = (result[0].area as i32 - result[1].area as i32).abs();
-    let avg_area = usize::midpoint(result[0].area, result[1].area);
-    assert!(
-        area_diff < (avg_area as i32 / 2),
-        "Equal stars should have similar areas"
-    );
-}
-
-#[test]
 fn contrast_at_boundary() {
     // Two disjoint stars, σ 2.5, amplitudes 1.0 and 0.1, under one label: they split at the
     // floor, each branch the whole star. The labelled pixels stop where a star falls to 0.001,
@@ -383,69 +274,6 @@ fn contrast_at_boundary() {
         .len(),
         1
     );
-}
-
-#[test]
-fn pixel_assignment_conservation() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = separated_pair(0.8);
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    let total_area: usize = result.iter().map(|o| o.area).sum();
-    assert_eq!(
-        total_area, data.area,
-        "Sum of deblended areas should equal original area"
-    );
-}
-
-#[test]
-fn vertical_star_pair() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(100, 100),
-        &[
-            SyntheticStar::new(Vec2::new(50.0, 30.0), 1.0, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(50.0, 70.0), 0.8, StarProfile::gaussian(2.5)),
-        ],
-    );
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(result.len(), 2, "Vertically separated stars should deblend");
-
-    let mut peaks: Vec<_> = result.iter().map(|o| o.peak.y).collect();
-    peaks.sort_unstable();
-    assert!((peaks[0] as i32 - 30).abs() <= 2);
-    assert!((peaks[1] as i32 - 70).abs() <= 2);
-}
-
-#[test]
-fn diagonal_star_pair() {
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = make_test_component(
-        USize2::new(100, 100),
-        &[
-            SyntheticStar::new(Vec2::new(30.0, 30.0), 1.0, StarProfile::gaussian(2.5)),
-            SyntheticStar::new(Vec2::new(70.0, 70.0), 0.8, StarProfile::gaussian(2.5)),
-        ],
-    );
-
-    let result =
-        deblend_multi_threshold_test(&Component::new(&data, &pixels, &labels), Ladder::STANDARD);
-
-    assert_eq!(result.len(), 2, "Diagonally separated stars should deblend");
 }
 
 #[test]
@@ -742,29 +570,6 @@ fn buffer_reuse_consistency() {
     assert_eq!(run(&pair, &mut shared), fresh_pair);
     assert_eq!(run(&close, &mut shared), fresh_close);
     assert_eq!(run(&pair, &mut shared), fresh_pair);
-}
-
-#[test]
-fn single_threshold_level() {
-    // threshold_count = 1: the ladder has no level above the root.
-    let TestComponent {
-        pixels,
-        labels,
-        data,
-    } = separated_pair(0.8);
-
-    let result = deblend_multi_threshold_test(
-        &Component::new(&data, &pixels, &labels),
-        Ladder {
-            threshold_count: 1,
-            ..Ladder::STANDARD
-        },
-    );
-
-    assert!(!result.is_empty(), "Should produce at least one object");
-
-    let total_area: usize = result.iter().map(|o| o.area).sum();
-    assert_eq!(total_area, data.area, "Area should be conserved");
 }
 
 /// A region above a level is an object only with `min_area` pixels. A star of

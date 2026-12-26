@@ -24,7 +24,8 @@ pub(crate) struct SampleLanes {
 }
 
 /// Each sample's noise model, the columns of [`NoiseCols`] for [`LANES`] pixels: all 0, a model of
-/// no noise, in a combine that gathers none, and 0 where a frame gives the pixel no sample.
+/// no noise, in a combine that gathers none, and unspecified where a frame gives the pixel no
+/// sample, to be read under the mask of [`SampleLanes::values`].
 #[derive(Debug, Default)]
 pub(crate) struct NoiseLanes {
     pub(crate) bg: Vec<Lanes>,

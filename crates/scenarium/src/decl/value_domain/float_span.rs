@@ -105,18 +105,6 @@ impl FloatSpan {
             _ => floored,
         }
     }
-
-    /// How far along a span with both ends `value` sits, 0 at the floor and 1 at the ceiling,
-    /// held to that; `None` for a span with no ceiling and for NaN.
-    pub fn fraction(self, value: f64) -> Option<f64> {
-        let max = self.max?;
-        if value.is_nan() {
-            return None;
-        }
-        // In halves, so a span past half the range of `f64` measures no infinite length.
-        let along = self.clamp(value) / 2.0 - self.min / 2.0;
-        Some((along / (max / 2.0 - self.min / 2.0)).clamp(0.0, 1.0))
-    }
 }
 
 /// What a file writes: the ends, which [`FloatSpan`]'s decode checks.

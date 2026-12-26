@@ -5,7 +5,7 @@ pub(crate) mod combiner;
 pub(crate) mod effective_gain;
 pub(crate) mod error;
 pub(crate) mod frame_read;
-mod measured_set;
+pub(crate) mod measured_set;
 pub(crate) mod normalization;
 pub(crate) mod pixel_coverage;
 pub(crate) mod pixel_samples;

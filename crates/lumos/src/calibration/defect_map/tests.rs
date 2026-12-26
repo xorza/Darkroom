@@ -766,7 +766,7 @@ fn xtrans_cold_pixel_detected() {
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "cannot feed a defect map")]
-fn correct_cfa_dimension_mismatch() {
+fn correct_cfa_size_mismatch() {
     let pixels = vec![10.0; 9];
     let mut image = make_cfa(USize2::new(3, 3), pixels, CfaType::Mono);
 
@@ -1020,10 +1020,10 @@ fn a_defect_with_every_neighbour_masked_is_not_repaired() {
 #[test]
 fn dead_columns_and_blocks_are_found_whole() {
     let size = USize2::new(192, 192);
-    let columns = (1..=8).map(|width| USizeRect2::new((70, 0).into(), (70 + width, 192).into()));
+    let cols = (1..=8).map(|width| USizeRect2::new((70, 0).into(), (70 + width, 192).into()));
     let blocks = [2, 3, 6, 10, 14]
         .map(|side| USizeRect2::new((101, 37).into(), (101 + side, 37 + side).into()));
-    let defects: Vec<USizeRect2> = columns.chain(blocks).collect();
+    let defects: Vec<USizeRect2> = cols.chain(blocks).collect();
     for cfa in [
         CfaType::Mono,
         CfaType::Mosaic(Mosaic::Bayer(BayerPattern::Rggb)),

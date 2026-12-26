@@ -4,7 +4,7 @@ use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::ops::preview::Preview;
 use crate::planar::planar_image::PlanarImage;
 use crate::test_internals::create_test_image;
-use common::USize2;
+use common::{Buffer2, USize2};
 
 fn img(w: usize, h: usize, fmt: ColorFormat, bytes: Vec<u8>) -> InterleavedImage {
     InterleavedImage::new_with_data(InterleavedDesc::new(USize2::new(w, h), fmt), bytes).unwrap()
@@ -24,6 +24,8 @@ fn bytes_of<T: bytemuck::Pod>(values: &[T]) -> Vec<u8> {
 ///   1 → 255, 0.2 → 51.
 /// - 2×2 → 1×1 averages all four pixels: (0 + 100 + 200 + 40) / 4 = 85, opaque alphas stay 255,
 ///   and mono broadcasts to RGB.
+/// - Each channel averages its own samples: (10 + 30) / 2 = 20, 30 and 40 in `u8`, and in `u16`
+///   (0 + 514) / 2 / 257 = 1, 2 and 3.
 /// - 3 → 2 tiles the source by integer floor into {0} and {1, 2}: 0 and (60 + 120) / 2 = 90.
 /// - A mean on a tie rounds to even: (1 + 2) / 2 = 1.5 → 2, (2 + 3) / 2 = 2.5 → 2, and in `u16`
 ///   (257 + 514) / 2 / 257 = 1.5 → 2.
@@ -32,7 +34,7 @@ fn bytes_of<T: bytemuck::Pod>(values: &[T]) -> Vec<u8> {
 ///   footprint of no alpha takes the plain mean: (10 + 30) / 2 = 20.
 #[test]
 fn a_preview_averages_each_footprint_as_computed_by_hand() {
-    let rows: [Row; 12] = [
+    let rows: [Row; 14] = [
         (
             ColorFormat::RGBA_U8,
             2,
@@ -82,6 +84,22 @@ fn a_preview_averages_each_footprint_as_computed_by_hand() {
             vec![0, 100, 200, 40],
             USize2::new(1, 1),
             vec![85, 85, 85, 255],
+        ),
+        (
+            ColorFormat::RGB_U8,
+            2,
+            1,
+            vec![10, 20, 30, 30, 40, 50],
+            USize2::new(1, 1),
+            vec![20, 30, 40, 255],
+        ),
+        (
+            ColorFormat::RGB_U16,
+            2,
+            1,
+            bytes_of(&[0u16, 257, 514, 514, 771, 1028]),
+            USize2::new(1, 1),
+            vec![1, 2, 3, 255],
         ),
         (
             ColorFormat::MONO_U8,
@@ -183,14 +201,34 @@ fn test_same_size_is_the_conversion() {
     }
 }
 
+/// A mapped preview is the preview of the mapped planes, byte for byte, reduced, at the same size
+/// and enlarged, each channel through its own map.
 #[test]
-fn test_all_formats_to_rgba8() {
-    for format in ColorFormat::ALL {
-        let src = create_test_image(format, USize2::new(17, 11), 3);
-        let out = Preview::new(USize2::new(8, 5)).to_rgba8(&src);
-        assert_eq!(out.desc().color_format(), ColorFormat::RGBA_U8);
-        assert_eq!(out.desc().size().width, 8);
-        assert_eq!(out.desc().size().height, 5);
-        assert_eq!(out.bytes().len(), 8 * 5 * 4);
+fn a_mapped_preview_is_the_preview_of_the_mapped_planes() {
+    let size = USize2::new(13, 7);
+    let planes = [0.0_f32, 0.1, 0.2]
+        .map(|offset| Buffer2::from_fn(size, |pos| (pos.y * 13 + pos.x) as f32 / 300.0 + offset));
+    let gains = [1.5, 2.0, 0.5];
+    let map = |channel: usize, src: &[f32], out: &mut [f32]| {
+        for (out, &sample) in out.iter_mut().zip(src) {
+            *out = sample * gains[channel];
+        }
+    };
+    for image in [
+        PlanarImage::new_mono(planes[1].clone()),
+        PlanarImage::new_rgb(planes),
+    ] {
+        let mut mapped = image.clone();
+        for (channel, mut plane) in mapped.planes_mut().enumerate() {
+            map(channel, image.channel(channel).pixels(), &mut plane);
+        }
+        for target in [(1, 1), (5, 3), (13, 7), (20, 9)] {
+            let preview = Preview::new(USize2::from(target));
+            assert_eq!(
+                preview.mapped_planes_to_rgba8(&image, map).bytes(),
+                preview.planes_to_rgba8(&mapped).bytes(),
+                "{target:?}"
+            );
+        }
     }
 }

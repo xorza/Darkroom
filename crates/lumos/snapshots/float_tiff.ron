@@ -1382,4 +1382,8 @@
             ],
         )),
     ),
+    (
+        label: "image metadata",
+        value: Digest("f144fd3323c1a8c8b9dda9c9dd10c1c779f77550e1c1600630635b8f815dd306"),
+    ),
 ])

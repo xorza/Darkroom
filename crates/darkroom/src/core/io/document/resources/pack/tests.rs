@@ -12,7 +12,7 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::edit::compound_intent::CompoundIntent;
-use crate::core::io::document::file_job::JobProgress;
+use crate::core::io::document::job_progress::JobProgress;
 use crate::core::io::document::resources::pack::{
     PackError, Repointed, copy_all, repointed, sources,
 };

@@ -4,6 +4,7 @@
 
 use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::sample::Sample;
+use bytemuck::Pod;
 use common::{Buffer2, USize2};
 use glam::USizeVec2;
 
@@ -26,7 +27,7 @@ pub(crate) enum ImagePixels {
     RGBA_F32(Buffer2<[f32; 4]>),
 }
 
-pub(crate) trait Stored<const N: usize>: Sample {
+pub(crate) trait StoredSample<const N: usize>: Sample {
     fn wrap(pixels: Buffer2<[Self; N]>) -> ImagePixels;
     fn unwrap(pixels: &ImagePixels) -> Option<&Buffer2<[Self; N]>>;
     fn unwrap_owned(pixels: ImagePixels) -> Option<Buffer2<[Self; N]>>;
@@ -34,7 +35,7 @@ pub(crate) trait Stored<const N: usize>: Sample {
 
 macro_rules! stored {
     ($n:literal, $t:ty, $variant:ident) => {
-        impl Stored<$n> for $t {
+        impl StoredSample<$n> for $t {
             fn wrap(pixels: Buffer2<[Self; $n]>) -> ImagePixels {
                 ImagePixels::$variant(pixels)
             }
@@ -85,7 +86,7 @@ macro_rules! with_pixels {
 
 /// Builds the variant of one format: [`build_for`] picks the types, the builder the contents.
 trait Build {
-    fn build<T: Stored<N>, const N: usize>(self) -> ImagePixels;
+    fn build<T: StoredSample<N>, const N: usize>(self) -> ImagePixels;
 }
 
 fn build_for(format: ColorFormat, builder: impl Build) -> ImagePixels {
@@ -108,39 +109,30 @@ struct Zeroed {
 }
 
 impl Build for Zeroed {
-    fn build<T: Stored<N>, const N: usize>(self) -> ImagePixels {
+    fn build<T: StoredSample<N>, const N: usize>(self) -> ImagePixels {
         T::wrap(Buffer2::new_filled(self.size, [T::zeroed(); N]))
     }
 }
 
-/// Pixels taken from bytes: a `u8` format keeps the allocation; `u16` and `f32` copy into
-/// storage aligned for their type.
+/// Pixels taken from the bytes or the samples of `values`, whose allocation is kept when it is one
+/// of whole pixels: aligned for the sample type, as a `Vec<u8>` promises of `u8` alone, and of a
+/// capacity that is a whole number of pixels. Any other is copied once.
 #[derive(Debug)]
-struct FromBytes {
+struct FromValues<T> {
     size: USize2,
-    bytes: Vec<u8>,
+    values: Vec<T>,
 }
 
-impl Build for FromBytes {
-    fn build<T: Stored<N>, const N: usize>(self) -> ImagePixels {
-        let pixels = bytemuck::try_cast_vec::<u8, [T; N]>(self.bytes)
-            .unwrap_or_else(|(_, bytes)| bytemuck::pod_collect_to_vec(&bytes));
-        T::wrap(Buffer2::new(self.size, pixels))
-    }
-}
-
-/// Pixels taken from typed samples, keeping their allocation.
-#[derive(Debug)]
-struct FromSamples<T> {
-    size: USize2,
-    samples: Vec<T>,
-}
-
-impl<T: Sample> Build for FromSamples<T> {
-    fn build<U: Stored<N>, const N: usize>(self) -> ImagePixels {
-        let pixels = bytemuck::try_cast_vec::<T, [U; N]>(self.samples)
-            .map_err(|(error, _)| error)
-            .expect("the samples are of the format's sample type, whole pixels of it");
+impl<T: Pod> Build for FromValues<T> {
+    fn build<U: StoredSample<N>, const N: usize>(self) -> ImagePixels {
+        // The copy pads a last, partial pixel with zeros, and so would hide a wrong length.
+        assert_eq!(
+            size_of_val(self.values.as_slice()),
+            self.size.pixel_count() * size_of::<[U; N]>(),
+            "the bytes of the pixels"
+        );
+        let pixels = bytemuck::try_cast_vec::<T, [U; N]>(self.values)
+            .unwrap_or_else(|(_, values)| bytemuck::pod_collect_to_vec(&values));
         U::wrap(Buffer2::new(self.size, pixels))
     }
 }
@@ -158,7 +150,13 @@ impl ImagePixels {
             T::TYPE,
             "samples of another type than {format}"
         );
-        build_for(format, FromSamples { size, samples })
+        build_for(
+            format,
+            FromValues {
+                size,
+                values: samples,
+            },
+        )
     }
 
     pub(crate) fn new_zeroed(format: ColorFormat, size: USize2) -> Self {
@@ -167,7 +165,13 @@ impl ImagePixels {
 
     /// Takes `bytes`, which must hold exactly the pixels of `size` in `format`.
     pub(crate) fn from_bytes(format: ColorFormat, size: USize2, bytes: Vec<u8>) -> Self {
-        build_for(format, FromBytes { size, bytes })
+        build_for(
+            format,
+            FromValues {
+                size,
+                values: bytes,
+            },
+        )
     }
 
     pub(crate) const fn format(&self) -> ColorFormat {
@@ -209,7 +213,7 @@ impl ImagePixels {
     }
 
     pub(crate) fn into_bytes(self) -> Vec<u8> {
-        fn bytes<T: bytemuck::Pod, const N: usize>(pixels: Buffer2<[T; N]>) -> Vec<u8> {
+        fn bytes<T: Pod, const N: usize>(pixels: Buffer2<[T; N]>) -> Vec<u8> {
             bytemuck::try_cast_vec(pixels.into_vec())
                 .unwrap_or_else(|(_, pixels)| bytemuck::cast_slice(&pixels).to_vec())
         }

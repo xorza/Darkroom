@@ -12,7 +12,6 @@ use crate::image::flags::quality_flags::QualityFlags;
 use crate::scratch_pool::{ScratchPool, Shapeless};
 use crate::unsafe_send_ptr::UnsafeSendPtr;
 use common::USize2;
-use glam::USizeVec2;
 
 /// Which pixels of an image carry which [`QualityFlags`].
 ///
@@ -31,7 +30,14 @@ impl PixelFlags {
         size: USize2,
         flags_at: impl Fn(usize) -> QualityFlags + Sync,
     ) -> Option<Self> {
-        let mut bits = Buffer2::new_default(size);
+        Self::written(Buffer2::new_default(size), flags_at)
+    }
+
+    /// [`Self::from_fn`] written over `bits`, a plane the caller allocated.
+    pub(crate) fn written(
+        mut bits: Buffer2<u8>,
+        flags_at: impl Fn(usize) -> QualityFlags + Sync,
+    ) -> Option<Self> {
         par::iter_mut(bits.pixels_mut())
             .enumerate()
             .for_each(|(idx, byte)| *byte = flags_at(idx).byte());
@@ -66,6 +72,34 @@ impl PixelFlags {
             })
             .reduce(FlagCounts::default, FlagCounts::merged);
         self.counts = self.counts.merged(added);
+    }
+
+    /// Take `flags` off every pixel whose row-major index satisfies `holds`, untallying the bits
+    /// cleared. The caller leaves a flag somewhere, as a plane of none is `None`.
+    pub(crate) fn clear_where(
+        &mut self,
+        flags: QualityFlags,
+        holds: impl Fn(usize) -> bool + Sync,
+    ) {
+        if !self.contains(flags) {
+            return;
+        }
+        let width = self.size().width.max(1);
+        let cleared = par::chunks_mut(self.bits.pixels_mut(), width)
+            .enumerate()
+            .map(|(y, row)| {
+                let mut cleared = FlagCounts::default();
+                for (x, byte) in row.iter_mut().enumerate() {
+                    if holds(y * width + x) {
+                        cleared.tally(QualityFlags::from_byte(flags.byte() & *byte));
+                        *byte &= !flags.byte();
+                    }
+                }
+                cleared
+            })
+            .reduce(FlagCounts::default, FlagCounts::merged);
+        self.counts = self.counts.less(cleared);
+        debug_assert!(self.counts.any(), "a plane of no flag");
     }
 
     /// OR `flags` into the pixels at `idxs`, tallying the bits set.
@@ -173,11 +207,6 @@ impl PixelFlags {
         QualityFlags::from_byte(self.bits.pixels()[idx])
     }
 
-    #[inline]
-    pub fn at_pos(&self, pos: USizeVec2) -> QualityFlags {
-        self.at(self.size().idx_of(pos))
-    }
-
     /// # Panics
     ///
     /// If `flag` is not a single flag.
@@ -264,9 +293,9 @@ fn dilate_bytes(
         let strip = Strip {
             plane,
             size,
-            columns: idx * strip..((idx + 1) * strip).min(width),
+            cols: idx * strip..((idx + 1) * strip).min(width),
         };
-        ors.or_columns(&strip, soft, reach);
+        ors.or_cols(&strip, soft, reach);
     });
 }
 
@@ -276,7 +305,7 @@ fn dilate_bytes(
 struct Strip {
     plane: UnsafeSendPtr<u8>,
     size: USize2,
-    columns: Range<usize>,
+    cols: Range<usize>,
 }
 
 impl Strip {
@@ -291,15 +320,13 @@ impl Strip {
     )]
     unsafe fn row(&self, y: usize) -> &mut [u8] {
         debug_assert!(y < self.size.height);
-        debug_assert!(self.columns.end <= self.size.width);
+        debug_assert!(self.cols.end <= self.size.width);
         // SAFETY: the caller upholds this function's contract; `y` and the columns lie inside the
         // plane, as the asserts above check in a debug build.
         unsafe {
             slice::from_raw_parts_mut(
-                self.plane
-                    .get()
-                    .add(y * self.size.width + self.columns.start),
-                self.columns.len(),
+                self.plane.get().add(y * self.size.width + self.cols.start),
+                self.cols.len(),
             )
         }
     }
@@ -351,8 +378,8 @@ impl BlockOrs {
     }
 
     /// [`Self::or_row`] down the columns of `strip`, a row being one element of the sequence.
-    fn or_columns(&mut self, strip: &Strip, soft: u8, reach: Reach) {
-        let (width, height) = (strip.columns.len(), strip.size.height);
+    fn or_cols(&mut self, strip: &Strip, soft: u8, reach: Reach) {
+        let (width, height) = (strip.cols.len(), strip.size.height);
         // SAFETY: each row borrowed below is dropped before the next is.
         let row = |y: usize| unsafe { strip.row(y) };
         let block = reach.len();
@@ -484,8 +511,13 @@ pub(crate) mod test_internals {
     use crate::image::flags::pixel_flags::PixelFlags;
     use crate::image::flags::quality_flags::QualityFlags;
     use common::USize2;
+    use glam::USizeVec2;
 
     impl PixelFlags {
+        pub(crate) fn at_pos(&self, pos: USizeVec2) -> QualityFlags {
+            self.at(self.size().idx_of(pos))
+        }
+
         /// The pixels where any of `planes` holds a non-finite sample, flagged
         /// [`QualityFlags::NO_DATA`]; `None` when none do.
         pub(crate) fn of_non_finite(size: USize2, planes: &[&[f32]]) -> Option<Self> {

@@ -555,7 +555,11 @@
     (
         label: "raw quantization sigma",
         value: F32s([
-            0.000018793953,
+            1.8793953e-5,
         ]),
+    ),
+    (
+        label: "raw metadata",
+        value: Digest("3ec197ffc2325527ae8ac7f343a35148be7fc6a75a7a61c45fa0a868c016d1d9"),
     ),
 ])

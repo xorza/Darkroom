@@ -7,16 +7,11 @@ pub(crate) mod quality_planes;
 pub(crate) mod run_report;
 pub(crate) mod weight_plane;
 
-use common::{Buffer2, par};
-use rayon::prelude::*;
 use std::path::Path;
 
 use crate::image::cfa::cfa_image::CfaImage;
 use crate::image::cfa::cfa_type::CfaType;
-use crate::image::flags::pixel_flags::PixelFlags;
-use crate::image::flags::quality_flags::QualityFlags;
 use crate::image::linear_image::LinearImage;
-use crate::image::metadata::derived_facts::Edit;
 use crate::image::quality_map::QualityMap;
 use crate::io::error::WriteError;
 use crate::io::load_ctx::LoadCtx;
@@ -163,87 +158,6 @@ impl StackProduct {
         }
     }
 
-    /// Hold every pixel of each channel that `empty(channel, idx)` names at `fill_value`, and each
-    /// quality plane there at [`PixelQuality::UNMEASURED`]. A plane every channel shares holds none
-    /// only where no channel does. A pixel with any channel filled is flagged
-    /// [`QualityFlags::NO_DATA`], as the combine flags one any channel of which no frame reached
-    /// (see [`PixelFlags`]).
-    pub(crate) fn fill_where(
-        &mut self,
-        empty: impl Fn(usize, usize) -> bool + Sync,
-        fill_value: f32,
-    ) {
-        let channels = self.image.channel_count();
-        let fill = |plane: &mut [f32], channel: Option<usize>, value: f32| {
-            par::iter_mut(plane).enumerate().for_each(|(idx, sample)| {
-                let filled = match channel {
-                    Some(channel) => empty(channel, idx),
-                    None => (0..channels).all(|channel| empty(channel, idx)),
-                };
-                if filled {
-                    *sample = value;
-                }
-            });
-        };
-        for channel in 0..channels {
-            fill(
-                self.image
-                    .channel_mut(channel, Edit::KeepsScale)
-                    .pixels_mut(),
-                Some(channel),
-                fill_value,
-            );
-        }
-        let unmeasured = PixelQuality::UNMEASURED;
-        let size = self.image.desc().size();
-        // A full coverage filled anywhere becomes the plane it stood for.
-        if matches!(self.coverage, Some(Coverage::Full))
-            && (0..size.pixel_count()).any(|idx| (0..channels).all(|channel| empty(channel, idx)))
-        {
-            self.coverage = Some(Coverage::PerPixel(QualityMap::Shared(Buffer2::new_filled(
-                size, 1.0,
-            ))));
-        }
-        let coverage = match &mut self.coverage {
-            Some(Coverage::PerPixel(map)) => Some(map),
-            Some(Coverage::Full) | None => None,
-        };
-        let maps = [
-            (coverage, unmeasured.coverage),
-            (
-                self.weight.as_mut().map(|weight| &mut weight.map),
-                unmeasured.weight,
-            ),
-            (self.inverse_variance.as_mut(), unmeasured.inverse_variance),
-            (self.dispersion.as_mut(), unmeasured.dispersion),
-        ];
-        for (map, value) in maps {
-            match map {
-                Some(QualityMap::Shared(plane)) => fill(plane.pixels_mut(), None, value),
-                Some(QualityMap::PerChannel(planes)) => {
-                    for (channel, plane) in planes.iter_mut().enumerate() {
-                        fill(plane.pixels_mut(), Some(channel), value);
-                    }
-                }
-                None => {}
-            }
-        }
-        let filled = |idx: usize| (0..channels).any(|channel| empty(channel, idx));
-        let flags = if let Some(mut flags) = self.image.take_flags() {
-            flags.or_where(QualityFlags::NO_DATA, filled);
-            Some(flags)
-        } else {
-            PixelFlags::from_fn(self.image.desc().size(), |idx| {
-                if filled(idx) {
-                    QualityFlags::NO_DATA
-                } else {
-                    QualityFlags::default()
-                }
-            })
-        };
-        self.image.set_flags(flags);
-    }
-
     /// Reinterpret a combined mosaic stack as the calibration master it is.
     ///
     /// # Panics
@@ -277,13 +191,11 @@ mod tests {
     use crate::image::cfa::bayer_pattern::BayerPattern;
     use crate::image::cfa::cfa_type::CfaType;
     use crate::image::cfa::mosaic::Mosaic;
-    use crate::image::flags::quality_flags::QualityFlags;
     use crate::image::linear_image::LinearImage;
     use crate::image::quality_map::QualityMap;
     use crate::stack_product::StackProduct;
     use crate::stack_product::coverage::Coverage;
     use crate::stack_product::run_report::RunReport;
-    use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
     use common::USize2;
 
     fn product(channels: usize, cfa_type: Option<CfaType>) -> StackProduct {
@@ -326,76 +238,6 @@ mod tests {
     #[should_panic(expected = "a CFA master is stacked from mosaic frames")]
     fn a_stack_of_demosaiced_frames_is_no_master() {
         product(1, None).into_cfa_master();
-    }
-
-    /// Of a 2×1 RGB product whose pixel 1 is empty in every channel and pixel 0 in channel 0
-    /// alone, the image reads the fill value at each empty sample, the per-channel planes 0 or NaN
-    /// there, the shared coverage only at pixel 1, and both pixels are flagged `NO_DATA`.
-    #[test]
-    fn filling_holds_each_plane_at_its_empty_value() {
-        let measured =
-            || QualityMap::PerChannel([0, 1, 2].map(|_| Buffer2::new((2, 1), vec![5.0; 2])));
-        let mut filled = StackProduct {
-            coverage: Some(Coverage::PerPixel(QualityMap::Shared(Buffer2::new(
-                (2, 1),
-                vec![1.0; 2],
-            )))),
-            weight: Some(WeightPlane {
-                map: measured(),
-                kind: WeightKind::Count,
-            }),
-            inverse_variance: Some(measured()),
-            dispersion: Some(measured()),
-            ..product(3, None)
-        };
-        filled.fill_where(|channel, idx| idx == 1 || channel == 0, -1.0);
-
-        assert_eq!(filled.image.channel(0).pixels(), &[-1.0, -1.0]);
-        assert_eq!(filled.image.channel(1).pixels(), &[1.0, -1.0]);
-        let plane =
-            |map: Option<&QualityMap>, channel| map.unwrap().channel(channel).pixels().to_vec();
-        for channel in 0..3 {
-            let kept = if channel == 0 { None } else { Some(5.0) };
-            let expect = |empty: f32| [kept.unwrap_or(empty), empty];
-            assert_eq!(
-                plane(filled.weight.as_ref().map(|weight| &weight.map), channel),
-                expect(0.0)
-            );
-            assert_eq!(
-                plane(filled.inverse_variance.as_ref(), channel),
-                expect(0.0)
-            );
-            let dispersion = plane(filled.dispersion.as_ref(), channel);
-            assert_eq!(dispersion[0].is_nan(), channel == 0, "channel {channel}");
-            assert!(dispersion[1].is_nan(), "channel {channel}");
-        }
-        let Some(Coverage::PerPixel(coverage)) = &filled.coverage else {
-            unreachable!()
-        };
-        assert_eq!(coverage.channel(0).pixels(), &[1.0, 0.0]);
-        let no_data = QualityFlags::NO_DATA.byte();
-        assert_eq!(filled.image.flags().unwrap().bytes(), &[no_data, no_data]);
-
-        let mut one_pixel = product(3, None);
-        one_pixel.fill_where(|channel, idx| idx == 1 && channel == 2, -1.0);
-        assert_eq!(one_pixel.image.flags().unwrap().bytes(), &[0, no_data]);
-
-        // A full coverage stays full where no pixel is empty in every channel.
-        let full = |empty: fn(usize, usize) -> bool| {
-            let mut product = StackProduct {
-                coverage: Some(Coverage::Full),
-                ..product(3, None)
-            };
-            product.fill_where(empty, -1.0);
-            product.coverage.unwrap()
-        };
-        assert!(matches!(full(|_, _| false), Coverage::Full));
-        assert!(matches!(
-            full(|channel, idx| idx == 1 && channel == 2),
-            Coverage::Full
-        ));
-        let filled = full(|_, idx| idx == 1);
-        assert_eq!(filled.per_pixel().unwrap().channel(0).pixels(), &[1.0, 0.0]);
     }
 
     #[test]

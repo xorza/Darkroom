@@ -5,8 +5,9 @@ use lumos::{
     AutoStretch, BgMode, ColorMode, Combine, ExtractBg, RegistrationConfig, Scnr, ScnrProtection,
     StackConfig, StarDetectionConfig, Stretch, StretchMethod,
 };
-use scenarium::{ConstValue, DynamicValue};
+use scenarium::{ConstValue, DynamicValue, Library, LibraryBuilder};
 
+use crate::astro::config;
 use crate::astro::config::preset::Preset;
 use crate::astro::config::processing::StretchKnobs;
 use crate::astro::config::stacking::{CombineMethodChoice, DetectionPreset, RegistrationPreset};
@@ -17,7 +18,7 @@ use crate::config_node::{ConfigValue, config_data_type};
 /// detailed config's wire type, and starts on the first pick.
 #[test]
 fn each_input_offers_its_variants_under_their_labels() {
-    fn offered<P: Preset>() -> Vec<(String, &'static str)> {
+    fn offered<P: Preset>(library: &Library) -> Vec<(&str, &str)> {
         let input = P::input("Pick");
         assert!(input.required && !input.const_only);
         assert_eq!(input.data_type, config_data_type::<P::Knobs>());
@@ -25,34 +26,26 @@ fn each_input_offers_its_variants_under_their_labels() {
             input.default_value,
             Some(ConstValue::Enum(P::VARIANTS[0].to_owned()))
         );
-        input
-            .domain
-            .variants()
+        let variants = library.variants(input.data_type).unwrap();
+        variants
             .iter()
-            .map(|variant| {
-                let ConstValue::Enum(name) = &variant.value else {
-                    panic!("a preset picks a variant of its enum");
-                };
-                let label = P::LABELS[P::VARIANTS.iter().position(|v| v == name).unwrap()];
-                assert_eq!(variant.label, label);
-                (name.clone(), label)
-            })
+            .map(|variant| (variant.name.as_str(), variant.label.as_str()))
             .collect()
     }
-    let names = |offered: Vec<(String, &'static str)>| -> Vec<String> {
+    fn names<'a>(offered: Vec<(&'a str, &'a str)>) -> Vec<&'a str> {
         offered.into_iter().map(|(name, _)| name).collect()
-    };
+    }
+    let mut library = LibraryBuilder::default();
+    config::register_builders(&mut library);
+    let library = library.build();
 
     assert_eq!(
-        offered::<AutoStretch>(),
-        [
-            ("asinh".to_owned(), "Auto Asinh"),
-            ("stf".to_owned(), "Auto STF")
-        ]
+        offered::<AutoStretch>(&library),
+        [("asinh", "Auto Asinh"), ("stf", "Auto STF")]
     );
-    assert_eq!(names(offered::<BgMode>()), ["subtract", "divide"]);
+    assert_eq!(names(offered::<BgMode>(&library)), ["subtract", "divide"]);
     assert_eq!(
-        names(offered::<ScnrProtection>()),
+        names(offered::<ScnrProtection>(&library)),
         [
             "average_neutral",
             "additive_mask",
@@ -61,7 +54,7 @@ fn each_input_offers_its_variants_under_their_labels() {
         ]
     );
     assert_eq!(
-        names(offered::<DetectionPreset>()),
+        names(offered::<DetectionPreset>(&library)),
         [
             "default",
             "wide_field",
@@ -71,11 +64,11 @@ fn each_input_offers_its_variants_under_their_labels() {
         ]
     );
     assert_eq!(
-        names(offered::<RegistrationPreset>()),
+        names(offered::<RegistrationPreset>(&library)),
         ["default", "fast", "precise", "wide_field", "wide_scale"]
     );
     assert_eq!(
-        names(offered::<CombineMethodChoice>()),
+        names(offered::<CombineMethodChoice>(&library)),
         ["sigma_clipped", "winsorized", "median", "mean"]
     );
 }

@@ -2,7 +2,7 @@
 
 use scenarium::Library;
 
-use crate::core::io::document::file_job::JobStatus;
+use crate::core::io::document::file_jobs::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::shared_library::SharedLibrary;
 use crate::gui::state::run_state::RunState;
@@ -29,7 +29,7 @@ pub(crate) struct AppCtx<'a> {
     /// A copy of the preference, so a command reads it with no borrow of the preferences the
     /// record edits.
     run_mode: RunMode,
-    /// The pack or export that runs off the frame.
+    /// The job that runs off the frame.
     job: Option<JobStatus>,
 }
 

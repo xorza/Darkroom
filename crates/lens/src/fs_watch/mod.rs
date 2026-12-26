@@ -29,19 +29,20 @@ struct WatchState {
     debounce: Duration,
     /// Pulsed by the watch at every change; the event lambda parks on `notified()`. `notify_one`
     /// keeps one permit when no waiter is parked, so a change between fires is never missed and a
-    /// burst is one wake-up.
+    /// burst is one wake-up, and [`Unfired`] gives the permit back when a loop stops in the quiet
+    /// window.
     signal: Arc<Notify>,
 }
 
 #[derive(Debug, thiserror::Error)]
 enum WatchError {
-    #[error("failed to inspect watch directory {path:?}")]
+    #[error("failed to inspect watch directory '{}'", path.display())]
     Inspect {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("watch path is not a directory: {path:?}")]
+    #[error("watch path is not a directory: '{}'", path.display())]
     NotDir { path: PathBuf },
     #[error(transparent)]
     Watch(#[from] FolderWatchError),
@@ -56,6 +57,26 @@ impl WatchState {
             debounce,
             signal,
         })
+    }
+}
+
+/// A change taken from the signal and not fired yet. Dropped so, as a stopped loop drops it, it goes
+/// back, and the next loop hears it, as tokio passes on the permit of a waiter dropped before it saw
+/// it. Refused: a counter of answered changes beside the signal, a second record of one fact.
+#[derive(Debug)]
+struct Unfired<'a>(Option<&'a Notify>);
+
+impl Unfired<'_> {
+    fn fired(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unfired<'_> {
+    fn drop(&mut self) {
+        if let Some(signal) = self.0 {
+            signal.notify_one();
+        }
     }
 }
 
@@ -176,9 +197,11 @@ pub fn fs_watch_library() -> LibraryBuilder {
                         match watch {
                             Some((signal, debounce)) => {
                                 signal.notified().await;
+                                let change = Unfired(Some(&signal));
                                 while !debounce.is_zero()
                                     && timeout(debounce, signal.notified()).await.is_ok()
                                 {}
+                                change.fired();
                             }
                             // No watch, as on an empty or invalid path: never fire.
                             None => future::pending::<()>().await,

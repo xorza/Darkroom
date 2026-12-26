@@ -7,11 +7,12 @@ use crate::calibration::calibration_outcome::CalibrationOutcome;
 use crate::combine::normalization::fit_side::FitSide;
 use crate::drizzle::drop_source::DropSource;
 use crate::frame::admitted::Admitted;
+use crate::frame::frame_facts::FrameFacts;
 use crate::frame::frame_norm::FrameNorm;
 use crate::frame::frame_quality::FrameQuality;
 use crate::frame_store::error::FrameStoreError;
 use crate::frame_store::frame_buffers::{FrameBuffers, NewFrame};
-use crate::frame_store::storage_tier::StorageTier;
+use crate::frame_store::set_tier::FrameHome;
 use crate::frame_store::stored_frame::{SetKind, StoredFrame};
 use crate::frame_store::stored_image::StoredImage;
 use crate::image::cfa::mosaic_plane::MosaicPlane;
@@ -28,8 +29,8 @@ use crate::star_detection::centroid::star_photometry::{MeasuredStar, StarFlux, S
 use crate::star_detection::star::Star;
 use crate::star_detection::star_detector::detection_result::DetectionDiagnostics;
 
-/// A light in memory for its warp, or as the reference, and its planes on the disk where a run
-/// that spills has them.
+/// A light in memory for its warp, or as the reference, and its planes on the disk where it has
+/// them there.
 #[derive(Debug)]
 pub(super) struct HeldImage {
     pub(super) image: LinearImage,
@@ -38,12 +39,14 @@ pub(super) struct HeldImage {
 
 impl HeldImage {
     /// `light` as its preparation left it, with the planes the decode cache keeps of it where
-    /// `tier` spills.
-    pub(super) fn of_loaded(tier: &StorageTier, light: Loaded<LinearImage>) -> Self {
+    /// `home` is on the disk.
+    pub(super) fn of_loaded(home: FrameHome<'_>, light: Loaded<LinearImage>) -> Self {
         let Loaded { image, kept } = light;
         Self {
             image,
-            parked: kept.filter(|_| tier.spills()).map(|kept| kept.image),
+            parked: kept
+                .filter(|_| matches!(home, FrameHome::Disk(_)))
+                .map(|kept| kept.image),
         }
     }
 
@@ -75,33 +78,34 @@ impl From<ParkedImage> for HeldImage {
 }
 
 /// What becomes of a light's own pixels once it is warped.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum OwnPixels<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OwnPixels {
     /// Nothing reads them again.
     Dropped,
     /// They wait for the drizzle where they lie, in memory with the caller or on the disk.
     Held,
-    /// They wait for the drizzle in the tier.
-    Kept(&'a StorageTier),
+    /// They wait for the drizzle where the warped light lies.
+    Kept,
 }
 
-impl OwnPixels<'_> {
-    /// What a light is drizzled from, where it is: its mosaic, else `held` itself.
+impl OwnPixels {
+    /// What a light whose warped form lies at `home` is drizzled from, where it is: its mosaic,
+    /// else `held` itself.
     pub(super) fn source(
         self,
         held: HeldImage,
         mosaic: Option<ParkedImage<MosaicPlane>>,
+        home: FrameHome<'_>,
     ) -> Result<Option<DropSource>, FrameStoreError> {
-        let tier = match self {
+        let home = match self {
             Self::Dropped => return Ok(None),
-            Self::Held => None,
-            Self::Kept(tier) => Some(tier),
+            // Memory takes a light as it lies.
+            Self::Held => FrameHome::Memory,
+            Self::Kept => home,
         };
-        Ok(Some(match (mosaic, tier) {
-            (Some(mosaic), Some(tier)) => DropSource::Mosaic(mosaic.into_tier(tier)?),
-            (Some(mosaic), None) => DropSource::Mosaic(mosaic),
-            (None, Some(tier)) => DropSource::Linear(held.into_parked().into_tier(tier)?),
-            (None, None) => DropSource::Linear(held.into_parked()),
+        Ok(Some(match mosaic {
+            Some(mosaic) => DropSource::Mosaic(mosaic.moved_to(home)?),
+            None => DropSource::Linear(held.into_parked().moved_to(home)?),
         }))
     }
 }
@@ -189,8 +193,13 @@ enum Place {
 }
 
 impl HeldReference {
-    /// `reference` on `grid`, its own pixels kept as `own` says, and its stars measured when
-    /// `photometry` asks.
+    /// Its place among the run's lights, and what it states.
+    pub(super) const fn facts(&self) -> (usize, &FrameFacts) {
+        (self.idx, &self.admitted.facts)
+    }
+
+    /// `reference` on `grid`, to be stored at `home`, its own pixels kept as `own` says, and its
+    /// stars measured when `photometry` asks.
     ///
     /// # Errors
     ///
@@ -198,7 +207,8 @@ impl HeldReference {
     pub(super) fn new(
         reference: ReferenceLight<'_>,
         grid: &MasterGrid,
-        own: OwnPixels<'_>,
+        home: FrameHome<'_>,
+        own: OwnPixels,
         photometry: bool,
     ) -> Result<Self, FrameStoreError> {
         let ReferenceLight {
@@ -222,7 +232,12 @@ impl HeldReference {
         let (frame, place) = if on_anchor.is_none() && grid.is_frame_of(image.desc()) {
             let HeldImage { image, parked } = held;
             let quality = FrameQuality::for_reference(image.flag_counts());
-            (NewFrame { image, quality }, Place::Own { parked, mosaic })
+            let frame = NewFrame {
+                image,
+                quality,
+                pixel_area: 1.0,
+            };
+            (frame, Place::Own { parked, mosaic })
         } else {
             let registration = if let Some(on_anchor) = on_anchor {
                 photometry = photometry.map(|light| on_anchor.photometry(&light));
@@ -237,7 +252,7 @@ impl HeldReference {
             let warp = registration.warp().expect("the reference is stacked");
             let mut warped = WarpResult::new(grid.desc());
             grid.warp_into(&mut warped, image, &warp);
-            let source = own.source(held, mosaic)?;
+            let source = own.source(held, mosaic, home)?;
             (
                 warped.into_new(),
                 Place::Warped {
@@ -266,14 +281,14 @@ impl HeldReference {
         FitSide::of_buffers(self.idx, &self.frame, &self.admitted)
     }
 
-    /// The reference stored in `tier`, combined through `norm`. What it is drizzled from, where it
+    /// The reference stored at `home`, combined through `norm`. What it is drizzled from, where it
     /// is, is kept as `own` says: of one stacked as it is, its mosaic, else a copy of its image,
     /// which the stored frame takes.
     pub(super) fn park(
         self,
-        tier: &StorageTier,
+        home: FrameHome<'_>,
         norm: Option<FrameNorm>,
-        own: OwnPixels<'_>,
+        own: OwnPixels,
     ) -> Result<ParkedLight, FrameStoreError> {
         let Self {
             idx,
@@ -290,11 +305,11 @@ impl HeldReference {
                 let source = match (own, mosaic) {
                     (OwnPixels::Dropped, _) => None,
                     (_, Some(mosaic)) => Some(DropSource::Mosaic(mosaic)),
-                    (_, None) => Some(DropSource::Linear(ParkedImage::copied(tier, &frame.image)?)),
+                    (_, None) => Some(DropSource::Linear(ParkedImage::copied(home, &frame.image)?)),
                 };
-                let stored = match parked {
-                    Some(planes) => planes.into_reference_frame(admitted),
-                    None => tier.store(frame, admitted, SetKind::Registered)?.frame,
+                let stored = match (parked, home) {
+                    (Some(planes), FrameHome::Disk(_)) => planes.into_reference_frame(admitted),
+                    _ => home.store(frame, admitted, SetKind::Registered)?.frame,
                 };
                 let origin = IVec2::ZERO;
                 (stored, source, FrameRegistration::Reference { origin })
@@ -303,7 +318,7 @@ impl HeldReference {
                 source,
                 registration,
             } => {
-                let stored = tier.store(frame, admitted, SetKind::Registered)?.frame;
+                let stored = home.store(frame, admitted, SetKind::Registered)?.frame;
                 (stored, source, registration)
             }
         };

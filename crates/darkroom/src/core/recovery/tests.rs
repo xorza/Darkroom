@@ -1,15 +1,18 @@
 use std::path::Path;
 use std::time::Duration;
 
-use common::{TempDir, fs};
+use common::{FileLock, TempDir, fs};
+use scenarium::Library;
 
 use crate::core::document::internals::DocumentFixture;
-use crate::core::open_document::{Loaded, OpenDocument};
+use crate::core::open_document::{LoadedDocument, OpenDocument};
 use crate::core::recovery::test_internals::leave_behind;
-use crate::core::recovery::{INTERVAL, OpenedRecovery, Recovery, WRITE_POLL};
+use crate::core::recovery::{
+    FOLDER_LOCK, INTERVAL, OpenedRecovery, Recovery, UnreadCopyError, WRITE_POLL,
+};
 
 fn opened(folder: &Path) -> Recovery {
-    let OpenedRecovery { recovery, left } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder).unwrap();
     assert!(left.is_empty(), "{left:?}");
     recovery
 }
@@ -31,42 +34,51 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     assert_eq!(INTERVAL, at(30));
 
     assert_eq!(
-        recovery.tick(&open, &library, at(5)),
+        recovery.tick(&open, &library, at(5)).due,
         None,
         "nothing unsaved"
     );
     open.set_dirty(true);
-    assert_eq!(recovery.tick(&open, &library, at(10)), Some(WRITE_POLL));
+    assert_eq!(recovery.tick(&open, &library, at(10)).due, Some(WRITE_POLL));
     recovery.finish_write();
-    assert_eq!(recovery.tick(&open, &library, at(11)), None);
+    assert_eq!(recovery.tick(&open, &library, at(11)).due, None);
     let written = fs::read(&file).unwrap();
     fs::remove_file(&file).unwrap();
-    assert_eq!(recovery.tick(&open, &library, at(100)), None);
+    assert_eq!(recovery.tick(&open, &library, at(100)).due, None);
     assert!(!fs::exists(&file), "no edit since");
 
     open.touch_definition();
-    assert_eq!(recovery.tick(&open, &library, at(100)), Some(WRITE_POLL));
+    assert_eq!(
+        recovery.tick(&open, &library, at(100)).due,
+        Some(WRITE_POLL)
+    );
     recovery.finish_write();
     open.touch_definition();
-    assert_eq!(recovery.tick(&open, &library, at(101)), Some(at(29)));
-    assert_eq!(recovery.tick(&open, &library, at(129)), Some(at(1)));
+    assert_eq!(recovery.tick(&open, &library, at(101)).due, Some(at(29)));
+    assert_eq!(recovery.tick(&open, &library, at(129)).due, Some(at(1)));
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    assert_eq!(recovery.tick(&open, &library, at(130)), Some(WRITE_POLL));
+    assert_eq!(
+        recovery.tick(&open, &library, at(130)).due,
+        Some(WRITE_POLL)
+    );
     recovery.finish_write();
     assert_eq!(
-        recovery.tick(&open, &library, at(131)),
+        recovery.tick(&open, &library, at(131)).due,
         Some(at(29)),
         "the write failed, and waits its turn"
     );
     fs::remove_dir(&file).unwrap();
-    assert_eq!(recovery.tick(&open, &library, at(160)), Some(WRITE_POLL));
+    assert_eq!(
+        recovery.tick(&open, &library, at(160)).due,
+        Some(WRITE_POLL)
+    );
     recovery.finish_write();
-    assert_eq!(recovery.tick(&open, &library, at(161)), None);
+    assert_eq!(recovery.tick(&open, &library, at(161)).due, None);
     assert_eq!(fs::read(&file).unwrap(), written, "the same document");
 
     open.set_dirty(false);
-    assert_eq!(recovery.tick(&open, &library, at(162)), None);
+    assert_eq!(recovery.tick(&open, &library, at(162)).due, None);
     assert!(!fs::exists(&file));
     drop(recovery);
     assert_eq!(
@@ -96,12 +108,15 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     // Work neither saved nor discarded, as after a crash.
     drop(live);
 
-    let OpenedRecovery { mut recovery, left } = Recovery::open(folder).unwrap();
+    let OpenedRecovery {
+        mut recovery, left, ..
+    } = Recovery::open(folder).unwrap();
     let [left] = left.try_into().expect("the one copy");
     assert_eq!(left.file_name(), Some("scene.darkroom"));
     drop(opened(folder));
 
-    let Loaded { open: restored, .. } = OpenDocument::restored(recovery.restore(left), &library);
+    let LoadedDocument { open: restored, .. } =
+        OpenDocument::restored(recovery.restore(left), &library);
     assert_eq!(restored.document(), open.document());
     assert_eq!(restored.path(), open.path());
     assert!(restored.is_dirty());
@@ -115,7 +130,7 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     assert!(fs::exists(&lost));
     fs::remove_dir(&own).unwrap();
     assert_eq!(
-        recovery.tick(&restored, &library, INTERVAL),
+        recovery.tick(&restored, &library, INTERVAL).due,
         Some(WRITE_POLL),
         "its turn"
     );
@@ -152,7 +167,7 @@ fn the_ten_newest_copies_are_kept_and_a_broken_one_is_not_offered() {
     fs::write(dir.join(format!("{id}.ron.12.3.tmp")), b"half").unwrap();
     fs::write(dir.join("notes.ron.12.3.tmp"), b"a person's").unwrap();
 
-    let OpenedRecovery { recovery, left } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder).unwrap();
     let names: Vec<_> = left.iter().map(|left| left.file_name().unwrap()).collect();
     assert_eq!(
         names,
@@ -178,7 +193,53 @@ fn the_ten_newest_copies_are_kept_and_a_broken_one_is_not_offered() {
 
     let broken = dir.join(format!("{id}.ron"));
     fs::write(&broken, b"no copy").unwrap();
-    let OpenedRecovery { left, .. } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { left, unread, .. } = Recovery::open(folder).unwrap();
     assert_eq!(left.len(), 9, "the newest is the broken one");
+    let [unread] = unread.try_into().expect("the broken one");
+    assert_eq!(unread.path, broken);
+    assert!(matches!(unread.error, UnreadCopyError::Load(_)));
     assert!(fs::exists(&broken));
+}
+
+/// A session's file that does not claim, here a folder where its lock belongs, costs its own copy
+/// alone: the good one beside it is offered. With the folder held by a launch that is stuck, none
+/// is offered and none is lost, and the session still has a copy of its own.
+#[test]
+fn a_bad_file_or_a_stuck_launch_costs_no_other_copy() {
+    let dir = TempDir::new("darkroom-recovery-stuck");
+    let folder = dir.path();
+    let mut open = OpenDocument::default();
+    open.set_dirty(true);
+    leave_behind(folder, &open, at(1000));
+    let id = "00000000-0000-4000-8000-000000000001";
+    fs::create_dir(folder.join(format!("{id}.lock"))).unwrap();
+
+    let OpenedRecovery {
+        recovery,
+        left,
+        unread,
+    } = Recovery::open(folder).unwrap();
+    let [left] = left.try_into().expect("the good copy");
+    let good = left.copy.file.clone();
+    let [unread] = unread.try_into().expect("the folder");
+    assert_eq!(unread.path, folder.join(format!("{id}.ron")));
+    assert!(matches!(unread.error, UnreadCopyError::Claim(_)));
+    drop(left);
+    drop(recovery);
+
+    let stuck = FileLock::try_lock(folder.join(FOLDER_LOCK))
+        .unwrap()
+        .unwrap();
+    let OpenedRecovery {
+        mut recovery,
+        left,
+        unread,
+    } = Recovery::open_within(folder, Duration::ZERO).unwrap();
+    assert!(left.is_empty());
+    assert!(unread.is_empty());
+    assert!(fs::exists(&good));
+    recovery.tick(&open, &Library::default(), at(0));
+    recovery.finish_write();
+    assert!(fs::exists(recovery.file()));
+    drop(stuck);
 }

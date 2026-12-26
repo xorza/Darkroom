@@ -30,7 +30,7 @@ use crate::core::io::document;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::open_document::{EditSource, Loaded, OpenDocument, Overwrite};
+use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
 use scenarium::{
     Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
@@ -648,7 +648,7 @@ fn wiring_the_library_refuses_is_removed_at_load() {
     assert!(declared.report.is_empty());
     assert!(!declared.open.dirty);
 
-    let refused = |loaded: &Loaded| {
+    let refused = |loaded: &LoadedDocument| {
         assert!(loaded.open.dirty);
         assert_eq!(
             loaded.open.document.graphs.main().wiring().bindings().len(),
@@ -771,7 +771,8 @@ fn the_sample_project_opens_clean() {
 
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
     let library = RuntimeLibrary::stock();
-    let Loaded { open, report } = OpenDocument::load(sample.clone(), library.cur()).unwrap();
+    let LoadedDocument { open, report } =
+        OpenDocument::load(sample.clone(), library.cur()).unwrap();
     assert!(report.is_empty(), "{report:?}");
     // Each compound it last shared with the library beside it both hold as they shared it: a change
     // to what a digest reads is saved into the sample with it.
@@ -875,7 +876,7 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
         OpenDocument::load(path.clone(), &library)
     };
 
-    let Loaded { open, report } = with_ratio("7.5").unwrap();
+    let LoadedDocument { open, report } = with_ratio("7.5").unwrap();
     let error = DockError::SplitSize {
         size: SplitSize::Ratio(7.5),
     };

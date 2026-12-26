@@ -1,9 +1,9 @@
 //! [`SensorChoice`]: the sensor a node's files are of where they name no color pattern.
 
 use common::IntrospectEnum;
-use lumos::{BayerPattern, IngestConfig, Mosaic, UndeclaredCfa};
+use lumos::{BayerPattern, DecodeConfig, IngestConfig, Mosaic, UndeclaredCfa};
 
-use crate::astro::config::full_scale::FullScale;
+use crate::astro::config::fits_full_scale::FitsFullScale;
 use crate::choice::Choice;
 
 /// Lumos's [`UndeclaredCfa`], with the four Bayer patterns named; an X-Trans file states its own.
@@ -29,12 +29,22 @@ impl SensorChoice {
     pub(crate) const DESCRIPTION: &str = "The sensor of FITS files that name no color pattern. Auto takes them as mono and refuses \
          a frame that shows a pattern. A file that names its pattern keeps it.";
 
+    /// How a file is read under this choice and `full_scale`.
+    pub(crate) fn decode(self, full_scale: FitsFullScale) -> DecodeConfig {
+        let mut decode = DecodeConfig {
+            float_scale: full_scale.into(),
+            ..DecodeConfig::default()
+        };
+        decode.fits.undeclared_cfa = self.into();
+        decode
+    }
+
     /// How a run reads its frames under this choice and `full_scale`.
-    pub(crate) fn ingest(self, full_scale: FullScale) -> IngestConfig {
-        let mut ingest = IngestConfig::default();
-        ingest.decode.fits.undeclared_cfa = self.into();
-        ingest.decode.fits.float_scale = full_scale.into();
-        ingest
+    pub(crate) fn ingest(self, full_scale: FitsFullScale) -> IngestConfig {
+        IngestConfig {
+            decode: self.decode(full_scale),
+            ..IngestConfig::default()
+        }
     }
 }
 
@@ -57,7 +67,7 @@ mod tests {
     use common::IntrospectEnum;
     use lumos::{BayerPattern, Mosaic, UndeclaredCfa};
 
-    use crate::astro::config::full_scale::FullScale;
+    use crate::astro::config::fits_full_scale::FitsFullScale;
     use crate::astro::config::sensor::SensorChoice;
 
     /// Each pick a graph stores reaches the FITS reader as its own sensor.
@@ -80,7 +90,7 @@ mod tests {
         for (variant, _, sensor) in expected {
             let ingest = SensorChoice::from_variant(variant)
                 .unwrap()
-                .ingest(FullScale::UNSET);
+                .ingest(FitsFullScale::UNSET);
             assert_eq!(ingest.decode.fits.undeclared_cfa, sensor, "{variant}");
         }
     }

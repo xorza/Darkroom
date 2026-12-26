@@ -118,7 +118,7 @@ impl TrimScratch {
 pub(crate) struct MethodScratch {
     /// A method's own copy of the window: the winsorized estimate's clamped one, a sigma clip's
     /// residuals.
-    pub(crate) column: Vec<f32>,
+    pub(crate) col: Vec<f32>,
     pub(crate) scores: NormalScores,
     pub(crate) gesd: GesdScratch,
     pub(crate) trim: TrimScratch,
@@ -148,8 +148,8 @@ impl ScratchBuffers {
         sorted.reserve(frame_count);
         survives.clear();
         survives.reserve_exact(frame_count);
-        methods.column.clear();
-        methods.column.reserve_exact(frame_count);
+        methods.col.clear();
+        methods.col.reserve_exact(frame_count);
         methods.scores.reserve(frame_count);
         methods.gesd.reserve(frame_count);
     }
@@ -175,12 +175,12 @@ mod tests {
         let mut scratch = ScratchBuffers::default();
         scratch.reserve(8);
         scratch.survives.extend([true; 8]);
-        scratch.methods.column.extend([1.0; 8]);
+        scratch.methods.col.extend([1.0; 8]);
         scratch.methods.gesd.prepare(0.05);
         let found = scratch.methods.gesd.critical_value(4);
         scratch.reserve(8);
         assert_eq!(scratch.survives.capacity(), 8);
-        assert_eq!(scratch.methods.column.capacity(), 8);
+        assert_eq!(scratch.methods.col.capacity(), 8);
         assert_eq!(scratch.methods.gesd.critical_values.capacity(), 9);
         assert_eq!(scratch.methods.gesd.critical_value(4), found);
     }

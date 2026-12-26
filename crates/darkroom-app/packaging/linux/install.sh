@@ -16,6 +16,8 @@ if [ -n "${DARKROOM_BIN:-}" ]; then
     exit 1
   fi
 fi
+# Read against the caller's folder, which the `cd` leaves.
+case "${PREFIX:-/}" in /*) ;; *) PREFIX=$PWD/$PREFIX ;; esac
 cd "$(dirname "$0")"
 
 # The entry's basename, the icon name, and the window's Wayland app_id / X11 WM_CLASS (in
