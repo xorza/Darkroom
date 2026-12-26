@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use glam::Vec2;
-use palantir::{Drag, Rect, Response};
+use palantir::{Drag, Response, WidgetId};
 
 use scenarium::NodeId;
 
@@ -26,6 +26,8 @@ pub(crate) struct PortLayer<K> {
     /// The glyph a drag started on this frame, noted as the walk records it. One press starts at
     /// most one drag, so the controllers latching off it need not probe every candidate glyph.
     started_drag: Option<K>,
+    /// The glyph the pointer is over with nothing on top of it, a held drag or not.
+    drop_target: Option<K>,
 }
 
 impl<K> Default for PortLayer<K> {
@@ -34,6 +36,7 @@ impl<K> Default for PortLayer<K> {
             live: HashMap::new(),
             offsets: HashMap::new(),
             started_drag: None,
+            drop_target: None,
         }
     }
 }
@@ -41,17 +44,26 @@ impl<K> Default for PortLayer<K> {
 impl<K: NodeKey> PortLayer<K> {
     /// Snapshots one widget's response `r` into `live`, and its offset from `node_min`, the layout
     /// corner its node had in the same frame, so any shared canvas-origin term cancels.
-    pub(super) fn record(&mut self, key: K, r: Response, node_min: Vec2) {
+    /// `drop_target` is [`Ui::drop_target`](palantir::Ui::drop_target)'s.
+    pub(super) fn record(
+        &mut self,
+        key: K,
+        r: Response,
+        node_min: Vec2,
+        drop_target: Option<WidgetId>,
+    ) {
         if let Some(rect) = r.layout_rect {
             self.offsets.insert(key, rect.center() - node_min);
         }
         if r.left.drag.started() && self.started_drag.is_none() {
             self.started_drag = Some(key);
         }
+        if drop_target == Some(r.id) {
+            self.drop_target = Some(key);
+        }
         self.live.insert(
             key,
             PortInfo {
-                screen_rect: r.rect,
                 hovered: r.hovered(),
                 drag: r.left.drag,
             },
@@ -68,6 +80,7 @@ impl<K: NodeKey> PortLayer<K> {
     pub(super) fn begin_frame(&mut self) {
         self.live.clear();
         self.started_drag = None;
+        self.drop_target = None;
     }
 
     /// The glyph's center in canvas-local pre-transform coords, its node placed as `view` has it:
@@ -79,21 +92,11 @@ impl<K: NodeKey> PortLayer<K> {
         Some(view.node_placements.get(&key.node())?.pos + offset)
     }
 
-    /// First key in `keys` whose widget contains `pointer` (screen coords), or `None`.
-    /// Geometrically at most one glyph sits under the pointer, so a rejected winner means "no
-    /// snap", not "keep looking". Tests the post-transform/clip rect, so it sees through palantir's
-    /// drag-capture hover suppression.
-    pub(crate) fn first_containing(
-        &self,
-        pointer: Vec2,
-        mut keys: impl Iterator<Item = K>,
-    ) -> Option<K> {
-        keys.find(|k| {
-            self.live
-                .get(k)
-                .and_then(|i| i.screen_rect)
-                .is_some_and(|r| r.contains(pointer))
-        })
+    /// The glyph a wire let go now lands on, or `None`: the topmost widget under the pointer, so a
+    /// glyph hidden behind another node is none. Read through a held drag, which keeps the hover on
+    /// the glyph it started from.
+    pub(crate) const fn drop_target(&self) -> Option<K> {
+        self.drop_target
     }
 
     /// The glyph a drag started on this frame, or `None`; each drag-source controller (wire,
@@ -122,9 +125,6 @@ impl<K: NodeKey> PortLayer<K> {
 
 #[derive(Clone, Copy, Debug)]
 struct PortInfo {
-    /// Post-transform/clip screen rect for pointer hit-test (snap), which bypasses palantir's
-    /// drag-capture hover suppression by reading geometry directly.
-    screen_rect: Option<Rect>,
     /// `true` when the port should paint with its hover color: filled from `response.hovered` in
     /// `rebuild`, and forced on via `set_hovered` for an active drag's snap target, which
     /// palantir's drag-capture suppression hides.

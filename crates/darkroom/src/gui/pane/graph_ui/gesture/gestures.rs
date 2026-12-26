@@ -243,7 +243,7 @@ impl Gestures {
         if self.may_act(input) {
             self.subscription_ui.latch(stage.ctx.geometry());
         }
-        self.subscription_ui.input(ui, stage);
+        self.subscription_ui.input(stage);
         let latching = input.gesture.filter(|_| self.may_act(input));
         self.selection_ui.input(ui, stage, latching);
         self.breaker_ui.input(ui, stage, latching);

@@ -84,8 +84,6 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
             field.max().y <= results.min.y + 0.5,
             "{label}: the results overlap the search field ({field:?} vs {results:?})",
         );
-        // Spanned from the field's top to the results' bottom rather than rebuilt from the terms
-        // `space_above_results` adds up: a term missing from both sides of a rebuilt sum cancels.
         // The inset is the theme's padding plus the panel's border, which palantir folds into the
         // padding on every side.
         let inset = menu.padding.sums().h + 2.0 * menu.panel.paint.border.width;
@@ -337,7 +335,6 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
         let palette = NodePalette {
             graph_ctx: fixture.graph_ctx_of(graph, palantir::Display::default()),
             pos: Vec2::ZERO,
-            scroll_cap: 100.0,
             opening: Opening::Standing,
             replacing: false,
             dropped: None,

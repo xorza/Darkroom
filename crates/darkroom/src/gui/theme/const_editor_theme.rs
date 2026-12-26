@@ -75,9 +75,9 @@ impl ConstEditorLooks {
 
 impl ConstEditorTheme {
     /// `button`'s resting box at `alpha` of the hover fill, worn by button, number and field alike
-    /// so every value surfaces together; number and field take the caret, selection and placeholder
-    /// of `theme`'s text field, and the number the range fill of its drag value, which holds the
-    /// figures over it at 4.5:1.
+    /// so every value surfaces together; number and field take the caret and placeholder of
+    /// `theme`'s text field, and the selection and range fill of its drag value, which hold the
+    /// text over them at 4.5:1 on each fill the box takes.
     fn with_box(button: &ButtonTheme, theme: &Theme, p: &palantir::Palette, alpha: f32) -> Self {
         let field = &theme.text_edit;
         let mut button = button.clone();
@@ -88,7 +88,7 @@ impl ConstEditorTheme {
             defaults: button.defaults,
             caret: field.caret,
             caret_width: field.caret_width,
-            selection: field.selection,
+            selection: theme.drag_value.selection,
             range_fill: theme.drag_value.range_fill,
             range_fill_disabled: theme.drag_value.range_fill_disabled,
         };

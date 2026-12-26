@@ -721,6 +721,7 @@ mod tests {
         DOCUMENT, DRAGGED, Editor, PUBLISHED, SETTLE_FRAMES, Scene, WholeEdit, open_document,
         preview_nodes,
     };
+    use crate::gui::pane::graph_ui::wid;
 
     /// The document opens with nothing to repair, and still holds what the cases move: 4 preview
     /// nodes, and the dragged node on the canvas. Its 65 paths, 60 frames, 2 models and 3 outputs,
@@ -784,10 +785,9 @@ mod tests {
             .filter(|(_, binding)| matches!(binding, Binding::Wire(_)))
             .count();
         assert_eq!(wires, 1998);
-        let geometry = editor.session.main_window.graph_panes[&GraphId::Main].geometry();
         let shown = graph
             .iter()
-            .filter_map(|node| geometry.node_screen_rect(node.node_id))
+            .filter_map(|node| frontend.rect(wid::body(GraphId::Main, node.node_id)))
             .filter(|rect| rect.size.w > 0.0)
             .count();
         assert_eq!(shown, 10);

@@ -9,7 +9,6 @@ use std::iter;
 use std::mem;
 
 use glam::Vec2;
-use palantir::widget::domain;
 use palantir::{Ui, WidgetId};
 use scenarium::NodeId;
 
@@ -112,21 +111,14 @@ impl NewNodeUi {
     /// whose drop opened it laid onto the port its row names, or the Replace dialog.
     pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
-        // Per-open work (the height arithmetic reads the display and a last-frame rect), which
-        // `show` would not skip, as its arguments are built first.
         if !self.menu.is_open() {
             return;
         }
         let opening = mem::take(&mut self.opening);
 
-        // Cap the palette height to the window so a short window scrolls the overflow. The popup's
-        // `max_size` bounds the whole popup; the inner `Scroll`'s own cap (`max_height` minus the
-        // space above it) keeps it from eating the search row's space, as a `Hug` scroll
-        // otherwise claims the full cap.
+        // The results scroll in what the cap leaves under the search row.
         let surface = ui.display().logical_rect();
         let max_height = popup_cap(graph_ctx.theme(), surface.size.h);
-        let scroll_cap =
-            (max_height - space_above_results(ui, graph_ctx.theme())).max(MIN_RESULTS_HEIGHT);
         let search = &mut self.search;
         // Rows are picked at the position the open captured, not where the pointer has drifted.
         let pos = self.world_pos;
@@ -143,7 +135,6 @@ impl NewNodeUi {
             let palette = NodePalette {
                 graph_ctx,
                 pos,
-                scroll_cap,
                 opening,
                 replacing,
                 dropped,
@@ -192,61 +183,16 @@ const POPUP_MAX_HEIGHT: f32 = 400.0;
 /// field and a few rows.
 const POPUP_MIN_HEIGHT: f32 = 120.0;
 
-/// Floor under the results area, so a window too short to leave the results room still shows a
-/// scrollable strip of rows.
-const MIN_RESULTS_HEIGHT: f32 = 80.0;
-
-/// Stable id for the palette's search field, which the height cap reads before the body that
-/// records it runs.
 pub(crate) fn search_field_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.palette.search")
 }
 
-/// Stable id for the row the search field sits in, whose top edge [`space_above_results`]
-/// measures from.
 pub(crate) fn search_row_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.palette.search_row")
 }
 
 pub(crate) fn results_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.palette.results")
-}
-
-/// Vertical space the palette claims above the scrolling results: the popup's own padding and
-/// border, plus everything laid out between the search row's top edge and the results' top edge.
-///
-/// The inner `Scroll` needs this subtracted from the popup's height cap because a stack hands
-/// every non-`Fill` child its full main extent: a `Hug` scroll offered the whole cap takes it, and
-/// the search row above then pushes the popup past the cap. `Sizing::FILL` is no way out: palantir
-/// clears a scroll's fit flag on any axis the caller didn't `Hug`, so a filled scroll reports zero
-/// desired height and the popup collapses onto its search row.
-///
-/// Every term is read off the last-frame rects and the theme slot the popup is built from, so
-/// restyling resizes the results area with it. Palantir folds a chrome's border into its padding
-/// unless the width paints nothing; that fold (`Chrome::border_inset`) is not public, so its gate
-/// is repeated here over the same public `domain` predicate.
-///
-/// The span between the rows is measured rather than re-summed from the field's height, the gap
-/// and the stack's gutter, as a sum must be kept in step with what `body` records. Only the first
-/// frame of the first open has no rects yet, and estimates the span from one line of body text.
-fn space_above_results(ui: &Ui, theme: &Theme) -> f32 {
-    let menu = &ui.theme().menu;
-    let field = ui.response_for(search_row_wid()).layout_rect;
-    let results = ui.response_for(results_wid()).layout_rect;
-    let rows = field.zip(results).map_or_else(
-        || {
-            let text = &ui.theme().text;
-            text.block_height(1) + theme.space.sm + menu.gap
-        },
-        |(field, results)| results.min.y - field.min.y,
-    );
-    let border = menu.panel.paint.border.width;
-    let border = if domain::is_invisible(border) {
-        0.0
-    } else {
-        border
-    };
-    menu.padding.sums().h + 2.0 * border + rows
 }
 
 #[cfg(test)]

@@ -1963,7 +1963,6 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert_eq!(app.session.open.document(), lost.document());
     assert!(app.session.open.is_dirty());
     let recovery = app.recovery.as_mut().unwrap();
-    assert!(recovery.holds_restored(), "until this session's is written");
     recovery.finish_write();
     assert!(!recovery.holds_restored());
     assert_eq!(

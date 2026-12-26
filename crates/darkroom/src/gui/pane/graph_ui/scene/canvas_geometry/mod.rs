@@ -29,10 +29,11 @@ pub(crate) mod port_layer;
 /// frame's drain moved.
 ///
 /// **The one place a node body's rect is polled, and a port glyph's one level down.**
-/// [`Self::rebuild`] reads each response once, so every caller agrees on where a node is: world
-/// coords for gestures sharing the canvas's space (cull, breaker, rubber band, view fitting),
-/// screen coords for those testing a raw pointer position. Nobody else calls
-/// `response_for(wid::body(..))`.
+/// [`Self::rebuild`] reads each response once, so every caller agrees on where a node is, in world
+/// coords (cull, breaker, rubber band, view fitting). Nobody else calls
+/// `response_for(wid::body(..))`. What lies under the pointer is not read off a rect, which sees
+/// through what lies on top: [`PortLayer::drop_target`] says it for a glyph, and
+/// [`Ui::is_drop_within`] for a body.
 #[derive(Default, Debug)]
 pub(crate) struct CanvasGeometry {
     pub(crate) ports: PortLayer<PortRef>,
@@ -61,13 +62,6 @@ pub(crate) struct CanvasGeometry {
     /// Only the size is cached, never the position: `NodeCtx::pos` is mirrored pre-record and a
     /// cached corner would be a frame behind.
     measured: HashMap<NodeId, Measured>,
-    /// Post-transform, clipped body rect per node, refilled every frame like `PortLayer::live`, for
-    /// tests against a raw pointer position. Read through [`Self::node_screen_rect`] and
-    /// [`Self::over_any_node`].
-    ///
-    /// Not a substitute for `measured`: it is scaled by zoom, cut at the canvas edge, and absent
-    /// exactly for the culled nodes that most need a size.
-    node_screen: HashMap<NodeId, Rect>,
     has_unmeasured: bool,
 }
 
@@ -101,19 +95,6 @@ impl CanvasGeometry {
         Some(Rect { min: pos, size })
     }
 
-    /// The node's post-transform, clipped body rect, the frame a raw `Ui::pointer_pos` lives in,
-    /// for the release-time drop tests. `None` for a node that didn't record last frame (never
-    /// shown, or culled off-screen), which reads as "not here".
-    pub(crate) fn node_screen_rect(&self, node_id: NodeId) -> Option<Rect> {
-        self.node_screen.get(&node_id).copied()
-    }
-
-    /// Whether `pointer` (screen coords) is over any node body: the "released into empty space"
-    /// half of a wire drop.
-    pub(crate) fn over_any_node(&self, pointer: Vec2) -> bool {
-        self.node_screen.values().any(|r| r.contains(pointer))
-    }
-
     /// Drops every cross-frame entry whose node `keep` rejects.
     ///
     /// `offsets` and `measured` deliberately outlive the scene, as a graph whose tab is merely
@@ -130,9 +111,9 @@ impl CanvasGeometry {
         self.measured.retain(|id, _| keep(*id));
     }
 
-    /// One walk over every node, and over the ports of each that recorded; the body poll is at once
-    /// the node's cached size and its screen rect. Clears and refills the per-frame snapshots
-    /// whole. `laid_out` is the definition revision the rects in `ui` were recorded from.
+    /// One walk over every node, and over the ports of each that recorded; the body poll is the
+    /// node's cached size. Clears and refills the per-frame snapshots whole. `laid_out` is the
+    /// definition revision the rects in `ui` were recorded from.
     pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, laid_out: Option<u64>) {
         self.ports.begin_frame();
         self.events.begin_frame();
@@ -140,15 +121,12 @@ impl CanvasGeometry {
         self.ghost_ports.begin_frame();
         self.ghost_events.begin_frame();
         self.ghost_triggers.begin_frame();
-        self.node_screen.clear();
         self.has_unmeasured = false;
         let cur = graph_ctx.open().definition_revision();
+        let drop_target = ui.drop_target();
         for (&node_id, placement) in &graph_ctx.view().node_placements {
             let resolve = || NodeCtx::resolve(graph_ctx, node_id, placement.pos);
             let body = ui.response_for(wid::body(graph_ctx.graph(), node_id));
-            if let Some(r) = body.rect {
-                self.node_screen.insert(node_id, r);
-            }
             // A node that didn't record has no glyph that did either: nothing to measure, and
             // nothing of it interacts. A culled node costs two lookups, not one per glyph, and is
             // resolved once per edit of a definition.
@@ -172,28 +150,30 @@ impl CanvasGeometry {
             for kind in [PortKind::Input, PortKind::Output] {
                 for port in n.ports(kind) {
                     let r = ui.response_for(wid::port_circle(graph_ctx.graph(), port));
-                    self.ports.record(port, r, node_min);
+                    self.ports.record(port, r, node_min, drop_target);
                 }
             }
             for ev in n.event_ports() {
                 let r = ui.response_for(wid::event_glyph(graph_ctx.graph(), ev));
-                self.events.record(ev, r, node_min);
+                self.events.record(ev, r, node_min, drop_target);
             }
             for ghost in n.ghost_trigger_ports() {
                 let r = ui.response_for(wid::ghost_trigger_glyph(graph_ctx.graph(), ghost));
-                self.ghost_triggers.record(ghost, r, node_min);
+                self.ghost_triggers.record(ghost, r, node_min, drop_target);
             }
             for trigger in n.trigger_ports() {
                 let r = ui.response_for(wid::trigger_glyph(graph_ctx.graph(), trigger));
-                self.triggers.record(trigger, r, node_min);
+                self.triggers.record(trigger, r, node_min, drop_target);
             }
             for ghost in n.ghost_inputs().chain(n.ghost_outputs()) {
                 let r = ui.response_for(wid::ghost_port(graph_ctx.graph(), ghost.port));
-                self.ghost_ports.record(ghost.port, r, node_min);
+                self.ghost_ports
+                    .record(ghost.port, r, node_min, drop_target);
             }
             for ghost in n.ghost_events() {
                 let r = ui.response_for(wid::ghost_event(graph_ctx.graph(), ghost.event));
-                self.ghost_events.record(ghost.event, r, node_min);
+                self.ghost_events
+                    .record(ghost.event, r, node_min, drop_target);
             }
         }
     }

@@ -4,7 +4,7 @@ use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::node_key::NodeKey;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
@@ -101,19 +101,23 @@ impl SubscriptionUi {
     /// Drives the in-flight event wire: tracks the snapped opposite end, and commits
     /// `SetSubscription { to: true }` on release over a valid target. The context's Esc drops the
     /// wire.
-    pub(crate) fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, CanvasCtx<'_>>) {
+    pub(crate) fn input(&mut self, stage: &mut Stage<'_, CanvasCtx<'_>>) {
         let ctx = stage.ctx;
         let geometry = ctx.geometry();
         let Some(mut state) = self.state.take().filter(|_| !ctx.cancelled()) else {
             return;
         };
+        // Any glyph of the other kind but the node's own, which it cannot subscribe to.
+        let own = state.node();
         let step = match &mut state {
             InFlight::Event(drag) => {
-                drag.snap = scan_trigger_target(ui, ctx, drag.from);
+                let target = geometry.triggers.drop_target();
+                drag.snap = target.filter(|trigger| trigger.node() != own);
                 drag.step(&geometry.events)
             }
             InFlight::Trigger(drag) => {
-                drag.snap = scan_event_target(ui, ctx, drag.from.node_id);
+                let target = geometry.events.drop_target();
+                drag.snap = target.filter(|event| event.node() != own);
                 drag.step(&geometry.triggers)
             }
         };
@@ -183,32 +187,6 @@ impl SubscriptionUi {
     }
 }
 
-/// The trigger under the pointer that's a valid drop for `event`: on a node other than the
-/// event's own, which a node cannot subscribe to.
-fn scan_trigger_target(ui: &mut Ui, ctx: CanvasCtx<'_>, event: EventPort) -> Option<TriggerPort> {
-    let pointer = ui.pointer_pos()?;
-    let candidates = ctx
-        .graph_ctx()
-        .nodes()
-        .filter(|n| n.node_id != event.node_id)
-        .flat_map(NodeCtx::trigger_ports);
-    ctx.geometry()
-        .triggers
-        .first_containing(pointer, candidates)
-}
-
-/// The event glyph under the pointer that's a valid drop for a wire dragged from a trigger on
-/// `subscriber`: any node's event other than that node's own. Mirror of [`scan_trigger_target`].
-fn scan_event_target(ui: &mut Ui, ctx: CanvasCtx<'_>, subscriber: NodeId) -> Option<EventPort> {
-    let pointer = ui.pointer_pos()?;
-    let candidates = ctx
-        .graph_ctx()
-        .nodes()
-        .filter(|n| n.node_id != subscriber)
-        .flat_map(NodeCtx::event_ports);
-    ctx.geometry().events.first_containing(pointer, candidates)
-}
-
 #[cfg(test)]
 mod tests {
     use palantir::PointerButton;
@@ -252,6 +230,7 @@ mod tests {
     fn an_event_wire_lands_on_an_instances_trigger() {
         let mut fixture = DocumentFixture::probes(0);
         let emitter = fixture.node_at(glam::Vec2::new(40.0, 40.0));
+        let cover = fixture.node_at(glam::Vec2::new(40.0, 500.0));
         let id = CompoundId::from_u128(1);
         let interface = Interface::default()
             .with_event_ports(EventPorts {
@@ -293,6 +272,20 @@ mod tests {
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(committed(&released), "{released:?}");
+
+        // Under another node, the event takes no wire.
+        let at = h.document().main_view.node_placements[&emitter].pos;
+        let cover = h.document_mut().main_view.node_placements.get_mut(&cover);
+        cover.unwrap().pos = at + glam::Vec2::new(30.0, 0.0);
+        h.prime(3);
+        h.advance_past_double_click();
+        h.ui.press(trigger, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(event_at);
+        h.frame();
+        h.ui.release(PointerButton::Left);
+        let released = h.frame();
+        assert!(released.is_empty(), "{released:?}");
 
         // The interface loses the trigger the wire is held from: the wire drops.
         h.advance_past_double_click();

@@ -172,7 +172,6 @@ pub(super) struct PalettePick {
 pub(super) struct NodePalette<'a> {
     pub(super) graph_ctx: GraphCtx<'a>,
     pub(super) pos: Vec2,
-    pub(super) scroll_cap: f32,
     pub(super) opening: Opening,
     /// Opened to pick a node that replaces another: library folder entries and an `Inputs` node
     /// are not listed.
@@ -308,8 +307,7 @@ impl NodePalette<'_> {
         let mut chosen = None;
         let mut results = Scroll::vertical()
             .id(new_node_ui::results_wid())
-            .size(SizeSpec::HUG)
-            .max_size((f32::INFINITY, self.scroll_cap));
+            .size(SizeSpec::HUG);
         // Only when the keys or the query moved the focus: a reveal every frame would pull the
         // list back from a wheel that scrolled the focused row away.
         if reveal {

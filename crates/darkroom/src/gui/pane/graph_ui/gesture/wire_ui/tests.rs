@@ -5,12 +5,11 @@ use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
-use crate::gui::pane::graph_ui::wid;
 
 #[test]
 #[should_panic(expected = "a wire committed a")]
 fn committing_a_same_kind_pair_is_a_broken_invariant_not_a_silent_drop() {
-    // `scan_snap_target` only offers `start.kind.opposite()`, so a same-kind pair reaching the
+    // `snap_target` only offers `start.kind.opposite()`, so a same-kind pair reaching the
     // commit means that broke upstream; dropping it would show as a wire that refuses to land.
     let (producer, consumer) = (NodeId::from_u128(1), NodeId::from_u128(2));
     wire(
@@ -128,8 +127,8 @@ fn a_wire_that_nobody_released_binds_nothing() {
 
 /// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
 /// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
-/// per-frame snap scan (a geometry hit test, as palantir hides `hovered` from every widget but the
-/// drag-capture owner), and the release edge, the layer's [`Drag::Stopped`](palantir::Drag::Stopped).
+/// per-frame snap target (what lies under the pointer, as palantir hides `hovered` from every widget
+/// but the drag-capture owner), and the release edge, the layer's [`Drag::Stopped`](palantir::Drag::Stopped).
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;
@@ -185,6 +184,105 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
         refused.is_empty(),
         "a drop that would close a cycle never snaps, so it binds nothing: {refused:?}"
     );
+}
+
+/// A wire let go over a port that another node covers lands on that node, so it binds nothing, and
+/// one over its own node's covered body sets no constant; both do where nothing lies on top.
+#[test]
+fn a_wire_lands_on_nothing_that_another_node_covers() {
+    use glam::Vec2;
+    use palantir::PointerButton;
+
+    for covered in [false, true] {
+        let mut h = CanvasHarness::new(DocumentFixture::probes(3));
+        let (producer, consumer, cover) = (h.node(0), h.node(1), h.node(2));
+        h.prime(2);
+        let output = PortRef::output(producer, PortId::new(1));
+        let input = PortRef::input(consumer, PortId::new(1));
+        let port = h.port_center(input);
+        let body = h.ui.rect(wid::body(GraphId::Main, consumer)).unwrap();
+        let on_body = Vec2::new(body.max().x - 12.0, body.max().y - 12.0);
+        for (from, at) in [(output, port), (input, on_body)] {
+            let placements = &mut h.document_mut().main_view.node_placements;
+            let pos = placements[&consumer].pos;
+            let at_cover = match (covered, from.kind) {
+                (false, _) => pos + Vec2::new(0.0, 400.0),
+                (true, PortKind::Output) => pos - Vec2::new(20.0, 50.0),
+                (true, PortKind::Input) => pos + Vec2::new(body.size.w * 0.6, 0.0),
+            };
+            placements.get_mut(&cover).unwrap().pos = at_cover;
+            h.prime(3);
+            h.advance_past_double_click();
+            h.ui.press(wid::port_circle(GraphId::Main, from), PointerButton::Left);
+            h.frame();
+            h.ui.drag_to(at);
+            h.frame();
+            let over_cover = h.ui.ui().is_drop_within(wid::body(GraphId::Main, cover));
+            assert_eq!(over_cover, covered, "premise: {from:?}");
+            h.ui.release(PointerButton::Left);
+            let released = h.frame();
+            let to = InputPort::new(consumer, PortId::new(1));
+            let landed = match (&*released, from.kind) {
+                ([], _) => false,
+                (
+                    [
+                        GraphIntent::SetInput {
+                            input,
+                            to: Some(Binding::Wire(source)),
+                        },
+                    ],
+                    PortKind::Output,
+                ) => {
+                    assert_eq!(*input, to);
+                    assert_eq!(*source, OutputPort::new(producer, PortId::new(1)));
+                    true
+                }
+                (
+                    [
+                        GraphIntent::SetInput {
+                            input,
+                            to: Some(Binding::Const(_)),
+                        },
+                    ],
+                    PortKind::Input,
+                ) => {
+                    assert_eq!(*input, to);
+                    true
+                }
+                _ => panic!("{from:?}: {released:?}"),
+            };
+            assert_eq!(landed, !covered, "{from:?}");
+        }
+    }
+}
+
+/// A wire let go over the bare canvas opens the palette on it, and one over the pane's header, which
+/// lies on the canvas, opens none.
+#[test]
+fn a_wire_let_go_on_the_header_opens_no_palette() {
+    use glam::Vec2;
+    use palantir::PointerButton;
+
+    use crate::gui::pane::graph_ui::pane_header;
+
+    for on_header in [true, false] {
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        h.prime(2);
+        let chip = h.ui.rect(pane_header::run_chip_wid(GraphId::Main));
+        let at = if on_header {
+            chip.expect("the header shows").center()
+        } else {
+            Vec2::new(600.0, 600.0)
+        };
+        let port = PortRef::output(h.node(0), PortId::new(1));
+        h.ui.press(wid::port_circle(GraphId::Main, port), PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(at);
+        h.frame();
+        h.ui.release(PointerButton::Left);
+        assert_eq!(h.frame().len(), 0);
+        assert_eq!(h.graph_ui.gestures.new_node_ui.in_flight(), !on_header);
+    }
 }
 
 /// A pass past the frame's input drops a wire whose start its node declares no more: the plain func
