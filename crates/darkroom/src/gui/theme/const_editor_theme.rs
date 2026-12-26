@@ -89,7 +89,6 @@ impl ConstEditorTheme {
             caret: field.caret,
             caret_width: field.caret_width,
             selection: field.selection,
-            placeholder: field.placeholder,
             range_fill: theme.drag_value.range_fill,
             range_fill_disabled: theme.drag_value.range_fill_disabled,
         };
@@ -99,7 +98,10 @@ impl ConstEditorTheme {
         }
         Self {
             button,
-            field: proportional.editor(),
+            field: TextEditTheme {
+                placeholder: field.placeholder,
+                ..proportional.editor()
+            },
             number,
             unset: p.text_muted,
             width: VALUE_EDITOR_WIDTH,
