@@ -1,6 +1,18 @@
-- move the macOS `application:openURLs:` hook (`crates/darkroom/src/platform/macos/open_files.rs`) into palantir's winit host as `App::open_files` once palantir moves past winit 0.30 and its `objc2-app-kit` 0.2
-- dropping a file on the canvas, once winit 0.31
+# TODO
 
-- redesign the status bar, maybe as a status log: today a standing message hides the running job, the last run's outcome and its Show link, and a long message pushes the counts and memory readout out of the window
-- a node that merges mono masters of several filters into a color image, as `Align To` of `Stack Lights` puts them on one grid
+## Canvas
+
 - visual node groups
+- drop a file on the canvas (needs winit 0.31)
+
+## Nodes
+
+- merge mono masters of several filters into a color image
+
+## Window
+
+- status bar as a log: a message hides the running job, a long one pushes out the counts
+
+## Platform
+
+- macOS open-files hook into palantir, as `App::open_files` (needs winit 0.31)
