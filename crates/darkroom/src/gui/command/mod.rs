@@ -23,11 +23,11 @@
 pub(crate) mod clip_commands;
 pub(crate) mod pane_kind;
 
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
-use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, UiCommands};
+use glam::Vec2;
+use palantir::{Commands, DockOperation, Key, Shortcut, ShortcutMods, TabGroup};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
@@ -40,10 +40,11 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
-use crate::gui::frame::pane_ask::PaneAsk;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
@@ -321,7 +322,7 @@ impl Command {
     }
 
     /// Whether the command leaves an open edit alone: it reads no value and hides no field. Any other
-    /// waits until the edit has committed.
+    /// commits it first.
     pub(crate) const fn keeps_edit(self) -> bool {
         match self {
             Self::ZoomIn
@@ -473,11 +474,19 @@ impl Command {
 
     /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
     /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
-    /// operation that shows it. The caller found the command available; one whose target went
-    /// since raises nothing.
-    pub(crate) fn raise(self, ctx: GraphCtx<'_>, out: &mut Requests, commands: &mut UiCommands) {
+    /// operation that shows it, and what only the graph's pane can do as what `canvas` makes of a
+    /// [`CanvasAction`]. `at` is the pointer's place. The caller found the command available; one
+    /// whose target went since raises nothing.
+    pub(crate) fn raise<A>(
+        self,
+        ctx: GraphCtx<'_>,
+        at: Option<Vec2>,
+        canvas: impl Fn(CanvasAction) -> A + 'static,
+        out: &mut Requests,
+        commands: &mut Commands<A>,
+    ) {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
-        let ask = |out: &mut Requests, ask: PaneAsk| out.push_app(AppCommand::Pane { graph, ask });
+        let frame = |framing| canvas(CanvasAction::Frame(framing));
         match self {
             Self::NewDocument => out.push_app(AppCommand::File(FileCommand::New)),
             Self::OpenDocument => out.push_app(AppCommand::File(FileCommand::Open)),
@@ -495,7 +504,9 @@ impl Command {
             Self::Copy => {
                 clip_commands::copy(commands, document, graph, library, ctx.selected());
             }
-            Self::Paste => ask(out, PaneAsk::Paste),
+            Self::Paste => {
+                commands.paste_text(move |text| canvas(CanvasAction::Paste { text, at }));
+            }
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
@@ -514,14 +525,14 @@ impl Command {
             }
             Self::Rename => {
                 if let Some(node_id) = only_live_node(ctx) {
-                    ask(out, PaneAsk::Rename(node_id));
+                    commands.send(canvas(CanvasAction::Rename(node_id)));
                 }
             }
-            Self::ZoomIn => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::In))),
-            Self::ZoomOut => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::Out))),
-            Self::ZoomToActual => ask(out, PaneAsk::Frame(ViewFraming::Actual)),
-            Self::ZoomToFit => ask(out, PaneAsk::Frame(ViewFraming::Fit)),
-            Self::ZoomToSelection => ask(out, PaneAsk::Frame(ViewFraming::Selection)),
+            Self::ZoomIn => commands.send(frame(ViewFraming::Step(ZoomStep::In))),
+            Self::ZoomOut => commands.send(frame(ViewFraming::Step(ZoomStep::Out))),
+            Self::ZoomToActual => commands.send(frame(ViewFraming::Actual)),
+            Self::ZoomToFit => commands.send(frame(ViewFraming::Fit)),
+            Self::ZoomToSelection => commands.send(frame(ViewFraming::Selection)),
             Self::ShowPane(kind) => out.push_show(kind.tab()),
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
@@ -550,10 +561,10 @@ impl Command {
                     ctx.run_mode().toggled(),
                 )));
             }
-            Self::AddNode => ask(out, PaneAsk::AddNode),
+            Self::AddNode => commands.send(canvas(CanvasAction::AddNode { at })),
             Self::ReplaceNode => {
                 if let Some(node_id) = replaceable(ctx) {
-                    ask(out, PaneAsk::Replace(node_id));
+                    commands.send(canvas(CanvasAction::Replace { node_id, at }));
                 }
             }
             Self::OpenCompound => {

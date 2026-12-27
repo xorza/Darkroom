@@ -11,29 +11,30 @@
 //!
 //! [`App`]: crate::gui::app::App
 
+use glam::Vec2;
+use palantir::{Commands, EditableLabel, Menu, OpenEdit, RecordPass, Window};
+use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
+
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
 use crate::core::open_document::{EditSource, OpenDocument};
-use crate::gui::command::{Availability, Command};
-use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::pane_ask::PaneAsk;
-use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
-use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::main_window::MainWindow;
-use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
-use crate::gui::ui_action::{Ui, UiAction};
-use palantir::{Menu, OpenEdit, RecordPass, UiCommands, Window};
-use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
-
 use crate::gui::app::awaited::Awaited;
 use crate::gui::app::document_dialog::DocumentDialog;
+use crate::gui::command::{Availability, Command};
+use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::frame::requests::Requests;
+use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::WindowParts;
+use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::main_window::MainWindow;
+use crate::gui::main_window::dock_panes;
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
+use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -74,15 +75,15 @@ impl Session {
         window: &Window,
         action: UiAction,
         stage: &mut Stage<'_, AppCtx<'_>>,
-        commands: &mut UiCommands,
+        commands: &mut Commands<UiAction>,
     ) {
         match action {
-            UiAction::Command(command) => {
+            UiAction::Command { command, at } => {
                 let active = self.open.document().active();
-                self.raise(window, active, command, stage, commands);
+                self.raise(window, active, command, at, stage, commands);
             }
-            UiAction::PaneCommand { graph, command } => {
-                self.raise(window, graph, command, stage, commands);
+            UiAction::PaneCommand { graph, command, at } => {
+                self.raise(window, graph, command, Some(at), stage, commands);
             }
             UiAction::App(command) => stage.out.push_app(command),
             UiAction::Document(request) => stage.out.document().push(request),
@@ -102,12 +103,19 @@ impl Session {
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
                     let doc = DocCtx::new(stage.ctx, &self.open);
                     let ctx = GraphCtx::of(doc, graph, window.display());
-                    self.main_window
-                        .answer_canvas(graph, action, &mut stage.with(ctx));
+                    self.main_window.answer_canvas(
+                        window,
+                        graph,
+                        action,
+                        &mut stage.with(ctx),
+                        commands,
+                    );
                 }
             }
             UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
-            UiAction::RenameTab(compound) => self.main_window.rename_tab(compound),
+            UiAction::RenameTab(compound) => {
+                EditableLabel::start_editing(commands, dock_panes::rename_wid(compound));
+            }
             UiAction::AddEvent(compound) => {
                 let add = |interface: &Interface| PortEdit::AddEvent {
                     port: PortId::mint(|id| {
@@ -268,8 +276,9 @@ impl Session {
         window: &Window,
         graph: GraphId,
         command: Command,
+        at: Option<Vec2>,
         stage: &mut Stage<'_, AppCtx<'_>>,
-        commands: &mut UiCommands,
+        commands: &mut Commands<UiAction>,
     ) {
         if !self.open.document().holds_tab(TabRef::Graph(graph)) {
             return;
@@ -281,12 +290,11 @@ impl Session {
         match command {
             Command::Undo => self.undo(stage.out),
             Command::Redo => self.redo(stage.out),
-            _ => command.raise(ctx, stage.out, commands),
+            _ => {
+                let canvas = move |action| UiAction::Canvas { graph, action };
+                command.raise(ctx, at, canvas, stage.out, commands);
+            }
         }
-    }
-
-    pub(crate) fn ask_pane(&mut self, graph: GraphId, ask: PaneAsk) {
-        self.main_window.ask(graph, ask);
     }
 
     /// Release the canvas's `NodeId`-keyed caches for nodes the document no longer holds. Driven
@@ -307,7 +315,10 @@ fn chords(ui: &mut Ui) {
             OpenEdit::Commit
         };
         for chord in command.chords() {
-            ui.on_shortcut_with(chord, edit, move |_| UiAction::Command(command));
+            ui.on_shortcut_with(chord, edit, move |press| UiAction::Command {
+                command,
+                at: press.pointer,
+            });
         }
     }
 }

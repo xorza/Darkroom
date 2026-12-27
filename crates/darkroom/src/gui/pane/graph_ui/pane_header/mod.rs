@@ -13,10 +13,9 @@
 mod crumbs;
 mod library_actions;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
-    Align, Button, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel, Sense,
-    SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Align, Button, Click, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel,
+    Sense, SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{GraphId, RunKind};
 
@@ -27,6 +26,7 @@ use crate::gui::format::percent::Percent;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::library_actions::LibraryActions;
 use crate::gui::pane::graph_ui::wid;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::{pill, support};
@@ -125,13 +125,17 @@ fn run_controls(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         Command::Run
     };
     // Run alone idles with a status-colored glyph; the event loop's sits muted beside it.
-    let raise = move |command| UiAction::PaneCommand { graph, command };
+    let raise = move |command, click: Click| UiAction::PaneCommand {
+        graph,
+        command,
+        at: click.at,
+    };
     Chip::command(run_chip_wid(graph), run)
         .selected(asked)
         .idle_glyph(theme.status.success)
         .ink(theme.status.busy)
         .show_icon(ui, theme, Icon::Run)
-        .on_click(ui, move |_| raise(run));
+        .on_click(ui, move |click| raise(run, click));
     Menu::context(&ui.response_for(run_chip_wid(graph))).show(ui, |ui| {
         command_menu::record(ui, RUN_MENU, graph_ctx, Unavailable::Greyed, raise);
     });
@@ -139,7 +143,7 @@ fn run_controls(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         .selected(activity.event_loop)
         .ink(theme.status.busy)
         .show_icon(ui, theme, Icon::RunEvents)
-        .on_click(ui, move |_| raise(Command::ToggleEvents));
+        .on_click(ui, move |click| raise(Command::ToggleEvents, click));
     // A preference, not a run in flight: the accent's on state, as a toggle's.
     Chip::command(
         wid::pane_header(graph).with("run_on_change"),
@@ -147,7 +151,7 @@ fn run_controls(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
     )
     .selected(graph_ctx.run_mode() == RunMode::OnChange)
     .show_icon(ui, theme, Icon::RunOnChange)
-    .on_click(ui, move |_| raise(Command::ToggleRunOnChange));
+    .on_click(ui, move |click| raise(Command::ToggleRunOnChange, click));
 }
 
 /// The zoom as a control: the camera's zoom in the monospace face, one width whatever its
@@ -193,7 +197,11 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
             ZOOM_MENU,
             graph_ctx,
             Unavailable::Greyed,
-            move |command| UiAction::PaneCommand { graph, command },
+            move |command, click| UiAction::PaneCommand {
+                graph,
+                command,
+                at: click.at,
+            },
         );
     });
 }

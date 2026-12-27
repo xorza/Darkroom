@@ -13,8 +13,6 @@
 //!   fields, which left a 16 px field as the one place a value changed; a second set of
 //!   editors, which would drift from the node's.
 
-use crate::core::edit::document_request::DocumentRequest;
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
     Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
@@ -23,9 +21,9 @@ use scenarium::{DataType, GraphId, LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
-use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -39,6 +37,7 @@ use crate::gui::port_ref::PortRef;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::support;
@@ -61,7 +60,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: Ins
                 .gap(theme.space.md)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
-                        body(ui, &mut stage.with(node), target);
+                        body(ui, &stage.with(node), target);
                     } else {
                         let style = support::muted_text(ui, theme, theme.font.body);
                         Text::new("Select one node to inspect it.")
@@ -81,7 +80,7 @@ fn inspected(ctx: GraphCtx<'_>, target: InspectTarget) -> Option<NodeCtx<'_>> {
     ctx.node(node_id)
 }
 
-fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
+fn body(ui: &mut Ui, stage: &Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
     let node = stage.ctx;
     let theme = node.theme();
     let logs = node.logs();
@@ -168,7 +167,6 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     };
     let inputs = node.inputs();
     if inputs.len() > 0 {
-        let out = &mut *stage.out;
         card(
             ui,
             theme,
@@ -189,7 +187,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                         type_label: type_label(input.data_type()),
                     }
                     .show(ui, theme, |ui| {
-                        input_value(ui, out, input, wid.with("value"));
+                        input_value(ui, input, wid.with("value"));
                     });
                 }
             },
@@ -236,7 +234,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             has_library_folder: node.graph_ctx.shared().has_folder(),
             read_only: document.read_only(GraphId::Compound(compound)),
         };
-        interface_card::show(ui, card, stage.out);
+        interface_card::show(ui, card);
     }
     // This node's lines from the last run, level-colored, capped to the most recent few, in a
     // card of their own so they read as the run's record, not as the node's fields.
@@ -470,7 +468,7 @@ impl InspectedPort<'_> {
 /// An input's value at the right of its row: a constant in the node's own field, which edits it,
 /// the empty field where one could sit, the producer a wire reads from, and a kept ghost's value
 /// dimmed. An input that takes no edit records its field disabled, its face kept.
-fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: WidgetId) {
+fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
     let theme = input.node().theme();
     let muted = support::muted_text(ui, theme, theme.font.body);
     let field = ConstField {
@@ -510,7 +508,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
         .size((Sizing::HUG, Sizing::FILL))
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
-        .show(ui, |ui| input_field::record(ui, out, input, value, field));
+        .show(ui, |ui| input_field::record(ui, input, value, field));
 }
 
 #[cfg(test)]
@@ -603,8 +601,9 @@ mod tests {
         }
     }
 
-    /// A value typed in one node's field and not entered goes with the node: the selection moves
-    /// to another by a key, and Enter there commits nothing on either.
+    /// A value typed in one node's field and not entered is that node's: the selection moves to
+    /// another by a key, which ends the edit on the first, and Enter then commits nothing on the
+    /// second.
     #[test]
     fn a_draft_does_not_pass_to_the_node_the_tab_shows_next() {
         use palantir::Key;
@@ -634,10 +633,12 @@ mod tests {
         h.ui.key(Key::Enter);
         h.frame();
         h.drain();
-        for port in ports {
-            let state = h.session.open.document().graphs.main().input_state(port);
-            assert_eq!(state, InputState::Live(three()));
-        }
+        let states = ports.map(|port| {
+            let main = h.session.open.document().graphs.main();
+            main.input_state(port)
+        });
+        let live = |int| InputState::Live(Binding::Const(ConstValue::Int(int)));
+        assert_eq!(states, [live(7), live(3)]);
     }
 
     /// A port row is 28 px high, its value boxed at the row's right edge, which is the card's

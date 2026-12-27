@@ -7,15 +7,14 @@
 //!   properties ([nodes](https://docs.blender.org/manual/en/latest/interface/controls/nodes/introduction.html)).
 //!   Refused: a summary of its own in the inspector, which read the input again and drifted.
 
-use crate::gui::ui_action::Ui;
-use crate::gui::ui_action::UiAction;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::app_command::PathPickTarget;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
+use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::UiAction;
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,7 +58,6 @@ impl<'a> InputField<'a> {
 /// raise the `SetInput` a commit means.
 pub(crate) fn record(
     ui: &mut Ui,
-    out: &mut Requests,
     input: InputCtx<'_>,
     value: Option<&ConstValue>,
     field: ConstField<'_>,
@@ -70,7 +68,7 @@ pub(crate) fn record(
     };
     let port = input.port();
     let graph = input.graph();
-    let edited = ConstEditor {
+    ConstEditor {
         field,
         library: input.library(),
         value,
@@ -81,9 +79,6 @@ pub(crate) fn record(
     .show(ui, move |to| {
         UiAction::edit(graph, GraphIntent::set_input(port, Binding::Const(to)))
     });
-    if let Some(to) = edited {
-        out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
-    }
 }
 
 #[cfg(test)]

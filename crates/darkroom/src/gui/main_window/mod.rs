@@ -10,13 +10,11 @@ pub(crate) mod dock_panes;
 pub(crate) mod menu_bar;
 pub(crate) mod status_bar;
 
-use crate::gui::frame::canvas_action::CanvasAction;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::gui::ui_action::Ui;
 use palantir::{
-    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, VAlign,
-    WidgetId,
+    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, UiCommands,
+    VAlign, WidgetId, Window,
 };
 use scenarium::{CompoundId, GraphId};
 
@@ -24,9 +22,9 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::open_document::OpenDocument;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::library_action::LibraryAction;
-use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
@@ -34,6 +32,7 @@ use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::image_viewer::ImageViewer;
+use crate::gui::ui_action::Ui;
 
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
 const MIN_PANE: f32 = 220.0;
@@ -56,8 +55,6 @@ pub(crate) struct MainWindow {
     recorded_size: Option<Size>,
     /// Kept so the navigation scan and the record reuse one buffer.
     dock_ops: Vec<DockOperation<TabRef>>,
-    /// The compound whose tab the next record opens the name of.
-    renaming: Option<CompoundId>,
 }
 
 impl MainWindow {
@@ -168,7 +165,6 @@ impl MainWindow {
             image_viewers,
             recorded_size: _,
             dock_ops,
-            renaming,
         } = self;
         Panel::vstack().size(SizeSpec::FILL).show(ui, |ui| {
             Panel::hstack()
@@ -185,7 +181,6 @@ impl MainWindow {
                 image_viewers,
                 preferences,
                 checker,
-                renaming: renaming.take(),
             };
             dock_ops.clear();
             DockView::emitting(Self::dock_wid(), &ctx.document().layout, dock_ops)
@@ -213,21 +208,18 @@ impl MainWindow {
             .answer_library(compound, action, stage);
     }
 
-    /// Have `graph`'s pane answer what a row over its canvas asked.
+    /// Have `graph`'s pane answer what a row over its canvas, or a command, asked. The pane of a tab
+    /// that has not shown yet keeps what waits for its first record.
     pub(crate) fn answer_canvas(
         &mut self,
+        window: &Window,
         graph: GraphId,
         action: CanvasAction,
         stage: &mut Stage<'_, GraphCtx<'_>>,
+        commands: &mut UiCommands,
     ) {
-        if let Some(pane) = self.graph_panes.get_mut(&graph) {
-            pane.answer(action, stage);
-        }
-    }
-
-    /// Edit `compound`'s name in the chip of its tab, as the next record shows it.
-    pub(crate) const fn rename_tab(&mut self, compound: CompoundId) {
-        self.renaming = Some(compound);
+        let pane = self.graph_panes.entry(graph).or_default();
+        pane.answer(window, action, stage, commands);
     }
 
     /// Frame the image of `target`'s viewer by `view`, or by the fit for `None`.
@@ -235,11 +227,6 @@ impl MainWindow {
         if let Some(viewer) = self.image_viewers.get_mut(&target) {
             viewer.frame(view);
         }
-    }
-
-    /// Hand `ask` to `graph`'s pane, which answers it at its next input stage.
-    pub(crate) fn ask(&mut self, graph: GraphId, ask: PaneAsk) {
-        self.graph_panes.entry(graph).or_default().ask(ask);
     }
 
     /// Release everything this window caches for a subject the document no longer holds: a

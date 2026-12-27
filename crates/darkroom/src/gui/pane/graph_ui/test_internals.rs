@@ -4,10 +4,8 @@
 //! A frame runs the phases `MainWindow` runs, `input` → `record`, so a test never exercises a
 //! frame the app never performs.
 
-use crate::gui::command::Availability;
-use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
-use crate::gui::ui_action::test_internals::{self, Harness};
-use crate::gui::ui_action::{Ui, UiAction};
+use std::{iter, mem, vec};
+
 use glam::{UVec2, Vec2};
 use palantir::{App, Commands, Frame, Menu, RecordPass, SizeSpec, Window, WindowSettings};
 use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
@@ -21,17 +19,21 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::EditSource;
+use crate::gui::command::Availability;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
-use std::{iter, vec};
+use crate::gui::ui_action::test_internals::{self, Harness};
+use crate::gui::ui_action::{Ui, UiAction};
 
 impl GraphUi {
     /// The canvas's cross-frame geometry cache, for tests that assert on what a record filled into
@@ -68,6 +70,8 @@ pub(crate) struct CanvasHarness {
     /// The document the canvas draws and the context it resolves through, which a test can edit
     /// between frames, as an undo edits it under a running gesture.
     pub(crate) ctx: GraphCtxFixture,
+    /// What the next frame asks of the pane, ahead of the actions of its rows.
+    pub(crate) asks: Vec<CanvasAction>,
     /// The held gesture of each edit the last [`Self::frame`] raised as part of one.
     pub(crate) gestures: Vec<GestureId>,
     /// The app commands the last [`Self::frame`] raised, apart from the intents it returns.
@@ -115,6 +119,7 @@ impl CanvasHarness {
             window: WindowSettings::default(),
             graph_ui: GraphUi::default(),
             ctx: GraphCtxFixture::over(fixture),
+            asks: Vec::new(),
             gestures: Vec::new(),
             commands: Vec::new(),
             view_ops: Vec::new(),
@@ -133,6 +138,7 @@ impl CanvasHarness {
             window,
             graph_ui,
             ctx,
+            asks,
             gestures,
             commands,
             view_ops,
@@ -141,7 +147,7 @@ impl CanvasHarness {
             shows,
             shown_previews,
         } = self;
-        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::No);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
         let mut out = frame.finish(ui);
         gestures.clear();
@@ -186,9 +192,10 @@ impl CanvasHarness {
             window,
             graph_ui,
             ctx,
+            asks,
             ..
         } = self;
-        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::Yes);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::Yes);
         ui.frame_app(&mut frame);
         let _ = frame.finish(ui);
     }
@@ -215,9 +222,10 @@ impl CanvasHarness {
             window,
             graph_ui,
             ctx,
+            asks,
             ..
         } = self;
-        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::No);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
         frame.recorded_at == Some(ui.ui().render_frame_idx())
     }
@@ -340,6 +348,7 @@ struct CanvasFrame<'a> {
     window: &'a WindowSettings,
     graph_ui: &'a mut GraphUi,
     ctx: &'a mut GraphCtxFixture,
+    asks: &'a mut Vec<CanvasAction>,
     applies: AppliesIntents,
     out: Requests,
     recorded_at: Option<u64>,
@@ -350,12 +359,14 @@ impl<'a> CanvasFrame<'a> {
         window: &'a WindowSettings,
         graph_ui: &'a mut GraphUi,
         ctx: &'a mut GraphCtxFixture,
+        asks: &'a mut Vec<CanvasAction>,
         applies: AppliesIntents,
     ) -> Self {
         Self {
             window,
             graph_ui,
             ctx,
+            asks,
             applies,
             out: Requests::default(),
             recorded_at: None,
@@ -392,13 +403,21 @@ impl App for CanvasFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
+        for ask in mem::take(self.asks) {
+            let ctx = self.ctx.graph_ctx_on(window.display());
+            let out = &mut self.out;
+            self.graph_ui
+                .answer(window, ask, &mut Stage { ctx, out }, commands);
+            self.apply();
+        }
         for action in actions {
             let ctx = self.ctx.graph_ctx_on(window.display());
             let out = &mut self.out;
             match action {
-                UiAction::Command(command) | UiAction::PaneCommand { command, .. } => {
+                UiAction::PaneCommand { graph, command, at } => {
                     if command.availability(ctx) != Availability::Unavailable {
-                        command.raise(ctx, out, commands);
+                        let canvas = move |action| UiAction::Canvas { graph, action };
+                        command.raise(ctx, Some(at), canvas, out, commands);
                     }
                 }
                 UiAction::App(command) => out.push_app(command),
@@ -412,10 +431,12 @@ impl App for CanvasFrame<'_> {
                     out.push_plan(graph, plan.expect("the row shows with the func"));
                 }
                 UiAction::Canvas { graph: _, action } => {
-                    self.graph_ui.answer(action, &mut Stage { ctx, out });
+                    self.graph_ui
+                        .answer(window, action, &mut Stage { ctx, out }, commands);
                 }
                 UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
-                UiAction::RenameTab(_)
+                UiAction::Command { .. }
+                | UiAction::RenameTab(_)
                 | UiAction::Interface { .. }
                 | UiAction::AddEvent(_)
                 | UiAction::FrameImage { .. } => panic!("no canvas raises {action:?}"),

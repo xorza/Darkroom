@@ -1,4 +1,3 @@
-use crate::gui::ui_action::{Ui, UiAction};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
@@ -6,6 +5,7 @@ use crate::gui::command_menu::{self, NODE_MENU, Unavailable};
 use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Right-click on a node body → a popup of the selection's commands, [`NODE_MENU`]. A right-click
 /// selects its node first, so each row acts on what the menu opened on, and a row whose command
@@ -47,7 +47,11 @@ impl NodeMenuUi {
                 NODE_MENU,
                 graph_ctx,
                 Unavailable::Hidden,
-                move |command| UiAction::PaneCommand { graph, command },
+                move |command, click| UiAction::PaneCommand {
+                    graph,
+                    command,
+                    at: click.at,
+                },
             );
         });
     }

@@ -6,11 +6,9 @@ pub(crate) mod node_palette;
 pub(crate) mod palette_rows;
 
 use std::iter;
-use std::mem;
 
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::WidgetId;
+use palantir::{Key, WidgetId};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
@@ -23,10 +21,11 @@ use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::canvas::Aim;
 use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{NodePalette, Opening};
+use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::NodePalette;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// What an open palette picks a node for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,7 +52,6 @@ pub(crate) struct NewNodeUi {
     /// The palette's search box, cleared on each open; filters and ranks the entries by name,
     /// category and description, case-insensitively.
     search: Search,
-    opening: Opening,
 }
 
 /// The palette's search text, its case-folded copy, and the rows it matched, together so the fold
@@ -65,12 +63,14 @@ struct Search {
     folded: String,
     rows: PaletteRows,
     focused: usize,
+    /// The list is to show the focused row: the query or a key moved it. A reveal every frame would
+    /// pull the list back from a wheel that scrolled the row away.
+    reveal: bool,
     at: ReadAt,
 }
 
 impl Search {
-    /// Folds this frame's text and reports whether the fold changed. Compared before it is
-    /// rebuilt, so an unchanged query costs no write.
+    /// Folds the text and reports whether the fold changed.
     fn fold(&mut self) -> bool {
         let lowered = || self.text.chars().flat_map(char::to_lowercase);
         if lowered().eq(self.folded.chars()) {
@@ -79,6 +79,26 @@ impl Search {
         self.folded.clear();
         self.folded.extend(lowered());
         true
+    }
+
+    /// List what `palette` has for the query, the first row focused.
+    fn list(&mut self, palette: &NodePalette<'_>) {
+        palette.filter(self);
+        self.focused = 0;
+        self.reveal = true;
+    }
+
+    /// List the rows anew where the definitions they were read off moved: the focus stays on its row,
+    /// or goes to the first where that row went.
+    fn follow(&mut self, palette: &NodePalette<'_>) {
+        if self.at == palette.graph_ctx.read_at() {
+            return;
+        }
+        let focused = self.rows.get(self.focused);
+        palette.filter(self);
+        self.focused = focused
+            .and_then(|listed| self.rows.pos(listed))
+            .unwrap_or(0);
     }
 }
 
@@ -89,24 +109,49 @@ impl NewNodeUi {
         self.purpose = Purpose::Add;
         self.search.text.clear();
         self.search.folded.clear();
-        self.opening = Opening::Standing;
     }
 
     pub(crate) const fn in_flight(&self) -> bool {
         self.menu.is_open()
     }
 
-    /// Opens the palette for `purpose` at the pane's [`Aim`].
-    pub(crate) fn open(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, purpose: Purpose) {
-        let Some(aim) = Aim::of(ui, graph_ctx) else {
-            return;
-        };
+    /// Opens the palette for `purpose` at `aim`.
+    pub(crate) fn open(&mut self, graph_ctx: GraphCtx<'_>, purpose: Purpose, aim: Aim) {
         self.world_pos = aim.world;
         self.purpose = purpose;
         self.menu.open_at(aim.window);
-        // Fresh open: empty the filter, filter afresh and focus the search field.
         self.search.text.clear();
-        self.opening = Opening::Fresh;
+        self.search.folded.clear();
+        let palette = self.palette(graph_ctx);
+        self.search.list(&palette);
+    }
+
+    /// The search field holds `query`.
+    pub(crate) fn search(&mut self, query: String, graph_ctx: GraphCtx<'_>) {
+        self.search.text = query;
+        if self.search.fold() {
+            let palette = self.palette(graph_ctx);
+            self.search.list(&palette);
+        }
+    }
+
+    /// Move the focused row by Up or Down.
+    pub(crate) fn walk(&mut self, key: Key) {
+        let search = &mut self.search;
+        let to = match key {
+            Key::ArrowDown => (search.focused + 1).min(search.rows.len().saturating_sub(1)),
+            Key::ArrowUp => search.focused.saturating_sub(1),
+            _ => return,
+        };
+        search.reveal |= to != search.focused;
+        search.focused = to;
+    }
+
+    /// Pick the focused row, which closes the palette.
+    pub(crate) fn submit(&mut self, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        if self.menu.is_open() && self.pick(self.search.focused, stage) {
+            self.close();
+        }
     }
 
     /// The menu closed. What the palette was open for stays, for the pick that closed it.
@@ -115,13 +160,12 @@ impl NewNodeUi {
     }
 
     /// Records the palette while open.
-    pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let graph_ctx = stage.ctx;
+    pub(crate) fn record(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         if !self.menu.is_open() {
             return;
         }
-        let opening = mem::take(&mut self.opening);
         let palette = self.palette(graph_ctx);
+        self.search.follow(&palette);
 
         // The results scroll in what the cap leaves under the search row.
         let surface = ui.display().logical_rect();
@@ -131,15 +175,8 @@ impl NewNodeUi {
             max_height: Some(max_height),
         };
         let search = &mut self.search;
-        let mut submitted = false;
-        self.menu.show(ui, graph_ctx.graph(), shape, |ui| {
-            submitted = palette.body(ui, search, opening);
-        });
-        if submitted && self.pick(self.search.focused, stage) {
-            self.close();
-            // The field reads its Enter as it records, so the palette is recorded already.
-            ui.request_relayout();
-        }
+        self.menu
+            .show(ui, graph_ctx.graph(), shape, |ui| palette.body(ui, search));
     }
 
     fn palette<'a>(&self, graph_ctx: GraphCtx<'a>) -> NodePalette<'a> {

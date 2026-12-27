@@ -192,7 +192,7 @@ impl NodeUi {
                             node: node_ctx,
                             stage: stage.with(draw_ctx),
                         };
-                        header::show(ui, &mut record);
+                        header::show(ui, &record);
                         port_row::show(ui, &mut record, row_tracks);
                         if node.preview() {
                             preview_row::show(ui, &record);

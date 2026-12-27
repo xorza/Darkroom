@@ -12,7 +12,6 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command_menu::{MenuRow, NODE_MENU};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
-use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
 const SURFACE: UVec2 = UVec2::new(1600, 900);
@@ -66,7 +65,7 @@ fn pick(h: &mut CanvasHarness, on: NodeId, command: Command) -> Vec<GraphIntent>
 }
 
 /// A ghost node neither runs nor copies, so its menu offers Delete, Replace with… and the
-/// inspector: Delete removes it, and Replace with… asks its pane for the palette and edits
+/// inspector: Delete removes it, and Replace with… opens the palette and edits
 /// nothing; a pick there raises the Replace dialog for the ghost node, not an added node.
 #[test]
 fn a_ghost_nodes_menu_offers_delete_and_replace() {
@@ -92,18 +91,7 @@ fn a_ghost_nodes_menu_offers_delete_and_replace() {
 
     let intents = pick(&mut h, ghost, Command::ReplaceNode);
     assert!(intents.is_empty(), "Replace with… edits nothing");
-    assert!(
-        matches!(
-            h.commands[..],
-            [AppCommand::Pane { graph: GraphId::Main, ask: PaneAsk::Replace(node_id) }]
-                if node_id == ghost
-        ),
-        "{:?}",
-        h.commands
-    );
-    // As `App` hands the ask to the pane.
-    h.graph_ui.ask(PaneAsk::Replace(ghost));
-    h.frame();
+    assert!(h.commands.is_empty(), "{:?}", h.commands);
     h.frame();
     assert!(
         h.graph_ui.gestures.new_node_ui.in_flight(),

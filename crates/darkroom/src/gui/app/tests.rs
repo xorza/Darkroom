@@ -2,16 +2,16 @@ use std::collections::BTreeSet;
 use std::path;
 use std::vec;
 
-use crate::gui::ui_action::test_internals::{self, Harness};
+use super::*;
 use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
 use lens::MlModelPaths;
+use palantir::App as _;
 use palantir::{AgentWindow, DragValue, Key, WidgetId, WindowCommand};
 use scenarium::{
     Compound, DataType, Func, InputPort, Interface, Manifest, Node, NodeId, OutputPort, PortId,
 };
 
-use super::*;
 use crate::core::clip::Clip;
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
@@ -32,7 +32,7 @@ use crate::gui::dialogs::DialogAnswer;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::library_folder_wid;
-use palantir::App as _;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Write an empty document to `path`.
 fn save_empty(path: &Path) {
@@ -2618,12 +2618,6 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
     };
 
     let mut t = Typed::new(dir.path(), QualityField::Inspector);
-    t.app.commit_open_edit();
-    frame(&mut t.ui, &mut t.app);
-    assert_eq!(t.quality(), 7, "a driver about to open another document");
-    assert!(t.edits());
-
-    let mut t = Typed::new(dir.path(), QualityField::Inspector);
     t.ui.request_close();
     t.answered();
     asked(&t, "the close button");
@@ -2657,8 +2651,6 @@ fn a_quit_keeps_the_preference_being_typed() {
     frame(&mut ui, &mut app);
     assert_eq!(app.preferences.library_folder, None);
     ui.key(Command::Quit.chord_keys());
-    frame(&mut ui, &mut app);
-    assert!(!app.quit_flag().is_raised(), "the field hands over first");
     frame(&mut ui, &mut app);
     assert!(app.quit_flag().is_raised());
     // On Windows it takes the working drive.

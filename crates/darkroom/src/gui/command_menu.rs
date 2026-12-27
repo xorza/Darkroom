@@ -9,12 +9,12 @@
 //! - **Recent documents list in File**, between Open and Save. Refused: a submenu, which palantir
 //!   has none of, for a list of ten.
 
-use crate::gui::ui_action::{Ui, UiAction};
-use palantir::{Configure, MenuItem, MenuSeparator};
+use palantir::{Click, Configure, MenuItem, MenuSeparator};
 
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command};
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuRow {
@@ -173,7 +173,7 @@ pub(crate) fn record(
     rows: &[MenuRow],
     ctx: GraphCtx<'_>,
     unavailable: Unavailable,
-    action: impl Fn(Command) -> UiAction + Copy + 'static,
+    action: impl Fn(Command, Click) -> UiAction + Copy + 'static,
 ) {
     // A separator waits for the row after it, so one never stands first, last or doubled where
     // rows are left out.
@@ -205,6 +205,7 @@ pub(crate) fn record(
         if let Some(keys) = command.keys() {
             item = item.shortcut_hint(keys);
         }
-        item.show(ui).on_click(ui, move |_| action(command));
+        item.show(ui)
+            .on_click(ui, move |click| action(command, click));
     }
 }

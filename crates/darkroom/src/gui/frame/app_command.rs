@@ -1,15 +1,16 @@
 //! [`AppCommand`]: what a surface asks of the shell. Data only: `App::run_command` does the work,
 //! as it owns the document, runtime, preferences and dialogs they bridge.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lens::MlModelPaths;
 use palantir::{Screenshot, ScreenshotError};
 use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
 
+use crate::core::io::document::LoadedFile;
+use crate::core::io::document::error::DocumentLoadError;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick};
-use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::path_type::PathType;
 
 /// What only the shell can do, run in `App::update`: each needs `&mut App`, a blocking dialog, or
@@ -22,6 +23,13 @@ pub(crate) enum AppCommand {
     Run(RunCommand),
     /// Pick a file for one of the ML nodes' models, in a blocking dialog.
     PickMlModel(MlModelKind),
+    /// Take `path` for one of the ML nodes' models, or none.
+    SetMlModel {
+        kind: MlModelKind,
+        path: Option<PathBuf>,
+    },
+    /// Look again at the file one of the ML nodes' models names.
+    RecheckMlModel(MlModelKind),
     /// Pick the library folder, in a blocking dialog.
     PickLibraryFolder,
     /// Write compound `compound`'s definition, and those it places, into the library file that
@@ -48,19 +56,19 @@ pub(crate) enum AppCommand {
     PickPath(PathPick),
     /// An image of the window, and the full-resolution image a viewer draws.
     View(ViewCommand),
-    /// Hand `ask` to `graph`'s pane, which answers it at its next input stage. It names its graph, so a
-    /// pane's chip asks its own pane and a menu the active one; the active graph read when the
-    /// command runs is whichever pane last took an edit.
-    Pane {
-        graph: GraphId,
-        ask: PaneAsk,
-    },
     /// As Ctrl+Z.
     Undo,
     /// As Ctrl+Shift+Z.
     Redo,
     /// Quit the app, through the unsaved-changes prompt.
     Quit,
+    /// Open the archive at `path`, unpacked by now, in place of the document that stands.
+    LandOpen {
+        path: PathBuf,
+        loaded: Result<Box<LoadedFile>, DocumentLoadError>,
+    },
+    /// Go on with the quit that waited for the export, written by now.
+    LandQuit,
     /// Set one choice of the preferences.
     Prefer(PreferenceEdit),
     /// Open a web page in the browser.
@@ -148,6 +156,13 @@ impl MlModelKind {
         match self {
             Self::Denoise => &mut paths.denoise,
             Self::StarRemoval => &mut paths.star_removal,
+        }
+    }
+
+    pub(crate) fn path(self, paths: &MlModelPaths) -> Option<&Path> {
+        match self {
+            Self::Denoise => paths.denoise.as_deref(),
+            Self::StarRemoval => paths.star_removal.as_deref(),
         }
     }
 }

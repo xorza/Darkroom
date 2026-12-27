@@ -1,15 +1,14 @@
 //! [`NodePalette`]: everything one new-node popup lists, and the rows and columns it records.
 
+use std::mem;
 use std::ops::Range;
 
-use crate::gui::ui_action::{Ui, UiAction};
-use palantir::{
-    Block, Chrome, Configure, Corners, EditEnd, FontWeight, Key, KeyboardWake, MenuSeparator,
-    Panel, Response, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle,
-    TextWrap, VAlign, WidgetId, fmt,
-};
-
 use glam::Vec2;
+use palantir::{
+    Block, Chrome, Configure, Corners, FontWeight, KeyboardWake, MenuSeparator, Panel, Response,
+    RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign,
+    WidgetId, fmt,
+};
 use scenarium::{
     Boundary, CompoundDecl, CompoundId, Func, GraphId, Library, Node, NodeId, Ports, SPECIAL_NODES,
     SpecialNode, Wiring,
@@ -29,6 +28,7 @@ use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
 };
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// One row of a category's palette list: a library `Func`, a built-in special node, or one of the
@@ -182,14 +182,6 @@ pub(super) struct NodePalette<'a> {
     pub(super) dropped: Option<DroppedEnd<'a>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Opening {
-    /// Opened this frame: the search field takes the focus, and the rows are filtered afresh.
-    Fresh,
-    #[default]
-    Standing,
-}
-
 impl<'a> NodePalette<'a> {
     const fn sources(&self) -> PaletteSources<'a> {
         PaletteSources {
@@ -238,17 +230,21 @@ impl<'a> NodePalette<'a> {
 }
 
 impl NodePalette<'_> {
-    /// Records the search field and the rows `search` matches, and moves the focused row on Up and
-    /// Down. Whether Enter asked for it.
-    pub(super) fn body(&self, ui: &mut Ui, search: &mut Search, opening: Opening) -> bool {
-        let opened = opening == Opening::Fresh;
+    /// Fill the rows of `search` with those its query matches.
+    pub(super) fn filter(&self, search: &mut Search) {
+        search
+            .rows
+            .refilter(self.sources(), self.entries(), &search.folded, self.dropped);
+        search.at = self.graph_ctx.read_at();
+    }
+
+    /// Records the search field and the rows `search` matches.
+    pub(super) fn body(&self, ui: &mut Ui, search: &mut Search) {
         let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let search_wid = new_node_ui::search_field_wid();
         let sources = self.sources();
+        let canvas = move |action| UiAction::Canvas { graph, action };
         // The search row: the field on the rows' left edge, and what the keys do at the right.
-        let mut submitted = false;
-        let mut reveal = opened;
         Panel::hstack()
             .id(new_node_ui::search_row_wid())
             .size((Sizing::fill(1.0), Sizing::HUG))
@@ -257,34 +253,20 @@ impl NodePalette<'_> {
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                let field = TextEdit::new(&mut search.text)
-                    .id(search_wid)
+                TextEdit::new(search.text.as_str())
+                    .id(new_node_ui::search_field_wid())
+                    .autofocus(true)
                     // The field filters the palette rather than editing a value, so Esc closes
                     // the whole popup instead of blurring it.
                     .escape_falls_through(true)
                     .placeholder("Search…")
                     .style(&theme.flat_text_edit)
                     .size((Sizing::fill(1.0), Sizing::HUG))
-                    .show(ui);
-                submitted = field.ended == Some(EditEnd::Submitted);
-                if opened {
-                    ui.set_focus(search_wid);
-                }
-                let asked = search.fold() || opened;
-                let at = self.graph_ctx.read_at();
-                if asked || search.at != at {
-                    let focused = search.rows.get(search.focused).filter(|_| !asked);
-                    search
-                        .rows
-                        .refilter(sources, self.entries(), &search.folded, self.dropped);
-                    search.at = at;
-                    // What moved the rows under a standing query leaves the focus on its row, or
-                    // on the first where that row went.
-                    search.focused = focused
-                        .and_then(|listed| search.rows.pos(listed))
-                        .unwrap_or(0);
-                    reveal |= asked;
-                }
+                    .show(ui)
+                    .on_change(ui, move |query| {
+                        canvas(CanvasAction::Search(query.to_owned()))
+                    })
+                    .on_end(ui, move |end| canvas(CanvasAction::EndSearch(end)));
                 let hint = if search.rows.len() == 0 {
                     "esc close"
                 } else if self.replacing {
@@ -296,24 +278,14 @@ impl NodePalette<'_> {
                 Text::new(hint).style(&style).show(ui);
             });
         MenuSeparator::new().show(ui);
-        // Read off the popup's own presses rather than `key_pressed`: the search field holds the
-        // focus and its scope takes the arrow keys.
-        let last = search.rows.len().saturating_sub(1);
-        for press in ui.keyboard_events(KeyboardWake::KEY) {
-            let to = match press.key {
-                Key::ArrowDown => (search.focused + 1).min(last),
-                Key::ArrowUp => search.focused.saturating_sub(1),
-                _ => continue,
-            };
-            reveal |= to != search.focused;
-            search.focused = to;
-        }
+        // The search field holds the focus and its scope takes the arrow keys.
+        ui.on_keys(KeyboardWake::NONE, move |press| {
+            canvas(CanvasAction::PaletteKey(press.key))
+        });
         let mut results = Scroll::vertical()
             .id(new_node_ui::results_wid())
             .size(SizeSpec::HUG);
-        // Only when the keys or the query moved the focus: a reveal every frame would pull the
-        // list back from a wheel that scrolled the focused row away.
-        if reveal {
+        if mem::take(&mut search.reveal) {
             results = results.reveal(row_wid(search.focused));
         }
         results.show(ui, |ui| {
@@ -349,16 +321,12 @@ impl NodePalette<'_> {
                                 grouped: search.rows.grouped(),
                             };
                             row.show(ui, theme)
-                                .on_click(ui, move |_| {
-                                    let action = CanvasAction::PickNode(idx);
-                                    UiAction::Canvas { graph, action }
-                                })
+                                .on_click(ui, move |_| canvas(CanvasAction::PickNode(idx)))
                                 .closes_overlay(ui);
                         }
                     }
                 });
         });
-        submitted
     }
 
     /// What a pick of `listed` raises; `None` where its entry is gone.

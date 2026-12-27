@@ -1,4 +1,3 @@
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Align, Configure, Grid, MenuBar, MenuItem, MenuSeparator, Panel, Sense, SizeSpec, Text,
     TextWrap, Track, VAlign, WidgetId, fmt,
@@ -10,6 +9,7 @@ use crate::gui::command_menu::{self, MENU_BAR, MenuRow, Unavailable};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// Top-of-window menu bar: palantir's [`MenuBar`] at the left, and the document's name, with a
@@ -24,7 +24,9 @@ use crate::gui::widgets::support;
 pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments) {
     let active = GraphCtx::of(ctx, ctx.active(), ui.display());
     let rows = |ui: &mut Ui, rows: &[MenuRow]| {
-        command_menu::record(ui, rows, active, Unavailable::Greyed, UiAction::Command);
+        command_menu::record(ui, rows, active, Unavailable::Greyed, |command, _| {
+            UiAction::Command { command, at: None }
+        });
     };
     Grid::new()
         .id(bar_wid())

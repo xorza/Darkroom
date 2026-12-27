@@ -8,8 +8,8 @@
 //! [`SessionHarness::frame`] returns the shell's commands of the update and of every record pass, in
 //! order, and runs none.
 
-use crate::gui::ui_action::UiAction;
-use crate::gui::ui_action::test_internals::{self, Harness};
+use std::{iter, vec};
+
 use glam::UVec2;
 use palantir::{App, ColorScheme, Commands, Frame, Window, WindowSettings};
 use scenarium::{GraphId, Library, RunSummary};
@@ -21,7 +21,6 @@ use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::status_log::StatusMessage;
 use crate::core::wake;
-use crate::gui::app::held_ask::{HeldAsk, HeldAsks};
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
@@ -32,7 +31,8 @@ use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
-use std::{iter, vec};
+use crate::gui::ui_action::UiAction;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Wide enough that the dock strip lays its chips out unwrapped.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
@@ -47,10 +47,9 @@ struct SessionFrame<'a> {
     library: &'a Library,
     run_state: &'a RunState,
     shared: &'a SharedLibrary,
-    preferences: &'a mut Preferences,
+    preferences: &'a Preferences,
     process_memory: u64,
     status_message: Option<StatusMessage<'a>>,
-    held: &'a mut HeldAsks,
     requests: &'a mut Requests,
     commands: Vec<AppCommand>,
 }
@@ -59,24 +58,6 @@ impl SessionFrame<'_> {
     fn take_commands(&mut self) {
         self.commands
             .extend(iter::from_fn(|| self.requests.pop_app()));
-    }
-
-    fn answer(&mut self, window: &Window, ask: HeldAsk, commands: &mut Commands<UiAction>) {
-        let HeldAsk::Action(action) = ask else {
-            panic!("a session is asked actions alone: {ask:?}");
-        };
-        let ctx = AppCtx::new(
-            self.theme,
-            self.library,
-            self.run_state,
-            self.shared,
-            self.preferences.run_mode,
-            None,
-        );
-        let out = &mut *self.requests;
-        self.session
-            .answer(window, action, &mut Stage { ctx, out }, commands);
-        self.take_commands();
     }
 }
 
@@ -89,20 +70,27 @@ impl App for SessionFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        for ask in self.held.take_ready() {
-            self.answer(window, ask, commands);
-        }
+        let ctx = AppCtx::new(
+            self.theme,
+            self.library,
+            self.run_state,
+            self.shared,
+            self.preferences.run_mode,
+            None,
+        );
+        let mut stage = Stage {
+            ctx,
+            out: &mut *self.requests,
+        };
         for action in actions {
-            if let Some(ask) = self.held.hold(window, HeldAsk::Action(action)) {
-                self.answer(window, ask, commands);
-            }
+            self.session.answer(window, action, &mut stage, commands);
         }
+        self.take_commands();
         self.requests.forgive_relayout();
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window.clone());
-        self.held.commit(ui);
         let ctx = AppCtx::new(
             self.theme,
             self.library,
@@ -151,7 +139,6 @@ pub(crate) struct SessionHarness {
     pub(crate) process_memory: u64,
     /// `App`'s status log in production.
     pub(crate) status_message: Option<StatusMessage<'static>>,
-    held: HeldAsks,
     /// `App`'s in production; a test seeds it as a widget does.
     pub(crate) requests: Requests,
     /// Whether the last [`Self::frame`] asked for another.
@@ -192,7 +179,6 @@ impl SessionHarness {
             preferences: Preferences::default(),
             process_memory: 0,
             status_message: None,
-            held: HeldAsks::default(),
             requests: Requests::default(),
             repaint_requested: false,
         }
@@ -235,7 +221,6 @@ impl SessionHarness {
             preferences,
             process_memory,
             status_message,
-            held,
             requests,
             repaint_requested,
         } = self;
@@ -255,22 +240,11 @@ impl SessionHarness {
             preferences,
             process_memory: *process_memory,
             status_message: *status_message,
-            held,
             requests,
             commands: Vec::new(),
         };
         *repaint_requested = ui.frame_app(&mut frame).repaint_requested;
         frame.commands
-    }
-
-    /// A frame, then the one that answers what it asked of a pane, handed over as `App` does.
-    pub(crate) fn frame_answered(&mut self) {
-        for command in self.frame() {
-            if let AppCommand::Pane { graph, ask } = command {
-                self.session.ask_pane(graph, ask);
-            }
-        }
-        self.frame();
     }
 
     /// `n` frames whose commands are discarded, as `Harness::prime`. Two is the minimum before

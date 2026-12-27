@@ -89,9 +89,10 @@ pub(crate) enum PortEdit {
     AddEvent {
         port: PortId,
     },
-    /// Give the interface the trigger an instance hears on its pin, or take it away. A blank name
-    /// keeps the trigger's own.
+    /// Give the interface the trigger an instance hears on its pin, or take it away.
     SetTrigger(Option<EventDecl>),
+    /// Name the trigger, trimmed; a blank name keeps its own.
+    RenameTrigger(String),
 }
 
 impl PortEdit {
@@ -177,15 +178,12 @@ impl PortEdit {
                     .events
                     .push(Numbered::new(port, EventDecl::new(name)));
             }
-            Self::SetTrigger(trigger) => {
-                let held = events.trigger.take();
-                events.trigger = trigger.and_then(|trigger| {
-                    let name = match trigger.name.trim() {
-                        "" => held?.name,
-                        named => named.to_owned(),
-                    };
-                    Some(EventDecl { name, ..trigger })
-                });
+            Self::SetTrigger(trigger) => events.trigger = trigger,
+            Self::RenameTrigger(name) => {
+                let name = name.trim();
+                if let Some(trigger) = events.trigger.as_mut().filter(|_| !name.is_empty()) {
+                    name.clone_into(&mut trigger.name);
+                }
             }
         }
         // The events go with the data ports, so an edit of one list keeps the others.
@@ -525,7 +523,7 @@ mod tests {
         .apply(&with, &Library::default());
         assert_eq!(events(&removed), strings(&["failed"]));
         let retriggered =
-            PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with, &Library::default());
+            PortEdit::RenameTrigger(" start ".to_owned()).apply(&with, &Library::default());
         assert_eq!(retriggered.trigger(), Some(&EventDecl::new("start")));
         assert_eq!(events(&retriggered), events(&with), "the events stay");
         for blank in ["", "  "] {
@@ -538,7 +536,7 @@ mod tests {
                 assert_eq!(cleared, with, "a blank name on {side:?} changes nothing");
             }
             assert_eq!(
-                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with, &Library::default()),
+                PortEdit::RenameTrigger(blank.to_owned()).apply(&with, &Library::default()),
                 with,
                 "a blank name keeps the trigger's own"
             );

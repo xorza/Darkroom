@@ -1,14 +1,14 @@
-use palantir::ColorScheme;
 use std::time::Duration;
 
+use super::*;
 use glam::UVec2;
+use palantir::ColorScheme;
 use palantir::{PointerButton, RgbaF32};
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
 
-use super::*;
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::frame::pane_ask::PaneAsk;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
@@ -173,7 +173,10 @@ fn a_replace_with_no_pointer_opens_the_palette() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(1));
     h.prime(2);
     let node = h.node(0);
-    h.graph_ui.ask(PaneAsk::Replace(node));
+    h.asks.push(CanvasAction::Replace {
+        node_id: node,
+        at: None,
+    });
     h.prime(3);
     assert!(h.graph_ui.gestures.new_node_ui.in_flight());
     let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
@@ -274,7 +277,7 @@ fn the_list_follows_the_focus_the_keys_move() {
     h.ui.right_click(Vec2::new(500.0, 100.0));
     h.prime(3);
     for _ in 0..30 {
-        h.ui.key(palantir::Key::ArrowDown);
+        h.ui.key(Key::ArrowDown);
         h.prime(1);
     }
     h.prime(2);

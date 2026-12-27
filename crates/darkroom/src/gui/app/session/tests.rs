@@ -1,5 +1,8 @@
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::gui::ui_action::test_internals::{self, Harness};
+use std::iter;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::internals::alloc_audit;
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
 use palantir::App as _;
@@ -7,11 +10,6 @@ use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton};
 use scenarium::{
     Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
 };
-use std::iter;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use common::internals::alloc_audit;
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
@@ -20,6 +18,7 @@ use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::preview_func;
@@ -36,6 +35,7 @@ use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
 use crate::gui::state::preview_store;
 use crate::gui::state::preview_store::StoredContent;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Frames to settle the scene before the window opens, once the document's run has ended. The
 /// caches that grow once — text shaping, palantir's widget tables, the record store's arenas — do
@@ -1049,7 +1049,7 @@ fn copy_and_paste_go_through_the_clipboard() {
         "the clipboard holds a clip"
     );
     test.ui.key(Command::Paste.chord_keys());
-    test.frame_answered();
+    test.frame();
     test.drain();
     let document = test.session.open.document();
     let instances = document

@@ -5,12 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, Separator, SizeSpec,
     VAlign, WidgetId,
 };
-
 use scenarium::{CacheMode, GraphId, Keep, NodeId, ProgramId, TriggerPort};
 
 use crate::core::document::compound_side::ReadOnly;
@@ -24,12 +22,14 @@ use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::pane::graph_ui::CanvasAction;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortKind;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::port_glyph::PortGlyph;
@@ -83,7 +83,7 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
 
 /// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
 /// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
-pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     let (theme, node) = (record.node.theme(), record.node);
     Panel::hstack()
         .id_salt("header")
@@ -326,30 +326,29 @@ fn cache_button_wid(graph: GraphId, node_id: NodeId) -> WidgetId {
 /// [`GraphIntent::RenameNode`]; a single click selects (the label would otherwise swallow the
 /// body's click). Read-only on a ghost node, whose record is a frozen snapshot, and in a compound
 /// that takes no edit.
-fn title(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+fn title(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     let node = record.node;
-    let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));
+    let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
     let title = EditableLabel::new(node.name())
-        .id(wid::rename(node.graph_ctx.graph(), node.node_id))
+        .id(wid::rename(graph, node_id))
         .style(&node.theme().flat_text_edit)
         .bold()
         .max_chars(format::NAME_MAX_CHARS)
         .editable(!node.ghost() && !node.read_only())
         .min_size((NODE_NAME_MIN_WIDTH, 0.0))
-        .show(ui);
-    if let Some(to) = title.committed_text {
-        record.stage.out.push_graph(
-            record.node.graph_ctx.graph(),
-            GraphIntent::RenameNode {
-                node_id: node.node_id,
-                to,
-            },
-        );
-    } else if !title.editing && title.response.clicked() {
-        record.stage.out.extend_graph(
-            record.node.graph_ctx.graph(),
-            GraphIntent::click(mode, node.graph_ctx.selected(), ItemId::Node(node.node_id)),
-        );
+        .show(ui)
+        .on_commit(ui, move |name| {
+            let to = name.to_owned();
+            UiAction::edit(graph, GraphIntent::RenameNode { node_id, to })
+        });
+    if !EditableLabel::is_editing(ui, title.id) {
+        title.on_click(ui, move |click| {
+            let action = CanvasAction::Click {
+                item: ItemId::Node(node_id),
+                mode: ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT)),
+            };
+            UiAction::Canvas { graph, action }
+        });
     }
 }
 

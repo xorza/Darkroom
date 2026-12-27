@@ -2,7 +2,6 @@
 
 use std::mem;
 
-use crate::gui::ui_action::Ui;
 use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge};
 use scenarium::{Node, NodeId};
 
@@ -14,6 +13,7 @@ use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::canvas::Aim;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::canvas_input::{
     CanvasGesture, CanvasInput, Escape, EscapeScope, PointerClaim,
@@ -33,6 +33,7 @@ use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::pane::graph_ui::wid;
+use crate::gui::ui_action::Ui;
 
 /// The controllers of the gestures in flight, which the canvas drives once a frame on the input
 /// stage and whose popups and previews it records. Apart from the geometry, so one borrows mutably
@@ -254,7 +255,10 @@ impl Gestures {
             .map(Purpose::Wire)
             .or_else(|| added.then_some(Purpose::Add))
         {
-            self.new_node_ui.open(ui, stage.ctx.graph_ctx(), purpose);
+            let graph_ctx = stage.ctx.graph_ctx();
+            if let Some(aim) = Aim::of(ui, graph_ctx, ui.peek_pointer_pos()) {
+                self.new_node_ui.open(graph_ctx, purpose, aim);
+            }
         }
 
         let mut actions = mem::take(&mut self.actions);

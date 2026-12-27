@@ -126,7 +126,7 @@ fn a_held_drag_goes_on_from_where_a_command_put_the_camera() {
     use scenarium::GraphId;
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::frame::pane_ask::PaneAsk;
+    use crate::gui::frame::canvas_action::CanvasAction;
     use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::{canvas, wid};
@@ -141,8 +141,8 @@ fn a_held_drag_goes_on_from_where_a_command_put_the_camera() {
     h.ui.drag_to(Vec2::new(700.0, 600.0));
     h.frame_applied();
     assert_eq!(camera(&h).pan, Vec2::new(100.0, 0.0));
-    h.graph_ui
-        .ask(PaneAsk::Frame(ViewFraming::Step(ZoomStep::In)));
+    h.asks
+        .push(CanvasAction::Frame(ViewFraming::Step(ZoomStep::In)));
     h.frame_applied();
     h.frame_applied();
     let zoomed = camera(&h);
@@ -169,7 +169,7 @@ fn a_held_drag_goes_on_from_where_a_command_put_the_camera() {
     h.ui.drag_to(from + Vec2::new(200.0, 0.0));
     h.frame_applied();
     assert_eq!(camera(&h).zoom, 2.0, "premise: 200 px double it");
-    h.graph_ui.ask(PaneAsk::Frame(ViewFraming::Actual));
+    h.asks.push(CanvasAction::Frame(ViewFraming::Actual));
     h.frame_applied();
     for x in [200.0, 210.0] {
         h.ui.drag_to(from + Vec2::new(x, 0.0));

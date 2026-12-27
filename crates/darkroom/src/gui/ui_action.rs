@@ -22,12 +22,18 @@ pub(crate) type Ui = palantir::Ui<UiAction>;
 /// does nothing.
 #[derive(Debug)]
 pub(crate) enum UiAction {
-    /// Raise a command against the active graph: its chord, or its row in the menu bar.
-    Command(Command),
-    /// Raise a command against `graph`: a chip of its pane, or a row of a menu there.
+    /// Raise a command against the active graph: its chord, `at` the pointer's place, or its row in
+    /// the menu bar, whose place says nothing of the canvas.
+    Command {
+        command: Command,
+        at: Option<Vec2>,
+    },
+    /// Raise a command against `graph`, `at` the pointer's place: a chip of its pane, or a row of a
+    /// menu there.
     PaneCommand {
         graph: GraphId,
         command: Command,
+        at: Vec2,
     },
     App(AppCommand),
     /// An edit or a navigation the widget spells whole.
@@ -72,25 +78,6 @@ impl UiAction {
     /// An edit of `graph`.
     pub(crate) const fn edit(graph: GraphId, intent: GraphIntent) -> Self {
         Self::Document(DocumentRequest::edit(graph, intent))
-    }
-
-    /// Whether the action leaves an open edit alone, as [`Command::keeps_edit`] says of a command.
-    pub(crate) const fn keeps_edit(&self) -> bool {
-        match self {
-            Self::Command(command) | Self::PaneCommand { command, .. } => command.keeps_edit(),
-            // An image lands a frame or more after its command, and reads no value.
-            Self::App(AppCommand::View(_)) | Self::FrameImage { .. } => true,
-            // A menu closes or opens over the document as it stands, and the field open as a node is
-            // picked is the palette's own, whose text the document does not hold.
-            Self::Canvas { .. } | Self::OpenPortMenu { .. } => true,
-            Self::App(_)
-            | Self::Document(_)
-            | Self::AddEvent(_)
-            | Self::AddPreview { .. }
-            | Self::RenameTab(_)
-            | Self::Interface { .. }
-            | Self::Library { .. } => false,
-        }
     }
 }
 

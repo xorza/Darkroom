@@ -5,11 +5,11 @@ use palantir::ImageHandle;
 use crate::core::io::preferences::Preferences;
 use crate::core::status_log::StatusMessage;
 
-/// What a window's record takes past its stage: the preferences its forms edit in place, and the
+/// What a window's record takes past its stage: the preferences its forms show, and the
 /// status bar's inputs.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WindowParts<'a> {
-    pub(crate) preferences: &'a mut Preferences,
+    pub(crate) preferences: &'a Preferences,
     pub(crate) status: StatusInputs<'a>,
     /// The tile of the image viewers' checkerboard.
     pub(crate) checker: &'a ImageHandle,

@@ -2,7 +2,8 @@
 
 /// A descriptor resolved at its call site into a `GraphIntent::SetViewport`, never queued itself.
 /// Here and not in the canvas, which resolves it, as a
-/// [`PaneAsk`](crate::gui::frame::pane_ask::PaneAsk) names it and this module imports no surface.
+/// [`CanvasAction`](crate::gui::frame::canvas_action::CanvasAction) names it and this module
+/// imports no surface.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ViewFraming {
     /// 1:1 zoom, centered on all nodes (world origin when empty): Zoom to 100%.

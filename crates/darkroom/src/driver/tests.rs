@@ -1,6 +1,3 @@
-use crate::driver::backend::Backend;
-use crate::driver::offscreen::Offscreen;
-use crate::gui::app::App;
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -13,6 +10,7 @@ use common::internals::alone::alone;
 use common::internals::make_socket;
 use common::{LogRing, MutexExt, TempDir, fs};
 use glam::{UVec2, Vec2, vec2};
+use lens::DisplayStretch;
 use palantir::PlayStep as PalantirAction;
 use palantir::{
     ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
@@ -26,8 +24,6 @@ use scenarium::{
 };
 use tracing::subscriber;
 
-use lens::DisplayStretch;
-
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
@@ -37,14 +33,17 @@ use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
+use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
+use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{EditorRegion, NODE_MARGIN, Shot};
 use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
 use crate::driver::{ActReport, offscreen};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
+use crate::gui::app::App;
 use crate::gui::command::Command;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;

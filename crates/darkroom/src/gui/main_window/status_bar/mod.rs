@@ -8,7 +8,11 @@
 //! - **The memory figures stand in cells**, each right-aligned in a box of its widest value's
 //!   width with a hairline before it, so no gap moves as a digit count changes.
 
-use crate::gui::ui_action::{Ui, UiAction};
+use std::collections::BTreeSet;
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
+
 use palantir::{
     Align, Chrome, Configure, DockOperation, Panel, PointerButton, Separator, SizeSpec, Sizing,
     Spacing, Text, TextStyle, VAlign, WidgetId, fmt,
@@ -21,21 +25,17 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::status_log::Severity;
 use crate::gui::format::bytes::Bytes;
-use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::frame::window_parts::StatusInputs;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, GestureHint};
 use crate::gui::state::run_state::run_outcome::RunOutcome;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
-use std::collections::BTreeSet;
-use std::fmt;
-use std::fmt::Display;
-use std::fmt::Formatter;
 
 /// A global id rather than a parent-scoped salt: the bar is a window singleton a test reaches.
 pub(crate) fn wid() -> WidgetId {
@@ -276,11 +276,9 @@ fn run_line(ui: &mut Ui, ctx: DocCtx<'_>, outcome: RunOutcome) {
                 },
             )
         })
-        .on_click(ui, move |_| {
-            UiAction::App(AppCommand::Pane {
-                graph,
-                ask: PaneAsk::Frame(ViewFraming::Selection),
-            })
+        .on_click(ui, move |_| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Frame(ViewFraming::Selection),
         });
 }
 

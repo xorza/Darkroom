@@ -1,17 +1,15 @@
 //! The Preferences tab's content: a settings form for [`Preferences`] (the behavior toggles, the
 //! lens ML model paths) in a centered, width-capped column of labeled sections.
 //!
-//! It edits the borrowed [`Preferences`] **in place**, and `App` finds the change after the record
-//! and persists it, so adding a preference is just another widget here. The "Browse…" buttons raise
-//! [`AppCommand::PickMlModel`], whose dialog blocks.
+//! A widget gives the [`PreferenceEdit`] it stands for, and `App` persists what changed. The
+//! "Browse…" buttons raise [`AppCommand::PickMlModel`], whose dialog blocks.
 
-use palantir::Recording;
 use std::borrow::Cow;
 use std::path::{self, Path, PathBuf};
 
-use crate::gui::ui_action::{Ui, UiAction};
 use common::fs;
 use lens::MlModelPaths;
+use palantir::Recording;
 use palantir::{
     Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, Panel,
     Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit, TextWrap,
@@ -25,6 +23,7 @@ use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::MlModelKind;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
@@ -39,7 +38,7 @@ pub(crate) struct PreferencesForm<'a> {
 }
 
 impl PreferencesForm<'_> {
-    pub(crate) fn show(self, ui: &mut Ui, preferences: &mut Preferences) {
+    pub(crate) fn show(self, ui: &mut Ui, preferences: &Preferences) {
         let theme = self.theme;
         Scroll::vertical()
             .id_salt("preferences_scroll")
@@ -103,7 +102,7 @@ impl PreferencesForm<'_> {
                                         download_label: "Download DeepSNR CLI \u{2197}",
                                         download_url: "https://starnetastro.com/cli-tools/deepsnr/",
                                     },
-                                    &mut preferences.ml_models,
+                                    &preferences.ml_models,
                                 );
                                 self.model_row(
                                     ui,
@@ -114,14 +113,14 @@ impl PreferencesForm<'_> {
                                         download_label: "Download StarNet CLI \u{2197}",
                                         download_url: "https://starnetastro.com/cli-tools/starnet/",
                                     },
-                                    &mut preferences.ml_models,
+                                    &preferences.ml_models,
                                 );
 
                                 self.caption(ui, "Library", LIBRARY_ROW);
-                                self.library_row(ui, &mut preferences.library_folder);
+                                self.library_row(ui, preferences.library_folder.as_deref());
 
                                 self.caption(ui, "Memory", MEMORY_ROW);
-                                self.headroom_row(ui, &mut preferences.memory_headroom);
+                                self.headroom_row(ui, preferences.memory_headroom);
                             });
                     });
             });
@@ -130,7 +129,7 @@ impl PreferencesForm<'_> {
     /// The memory left free for everything else: Automatic, or a size in GiB. The field shows only
     /// while Automatic is off, as a figure the automatic headroom does not use would read as its
     /// size; turning Automatic off starts it at [`SET_HEADROOM_GIB`].
-    fn headroom_row(&self, ui: &mut Ui, headroom: &mut MemoryHeadroom) {
+    fn headroom_row(&self, ui: &mut Ui, headroom: MemoryHeadroom) {
         let row = MEMORY_ROW + 1;
         let theme = self.theme;
         self.label(ui, "Keep free", row);
@@ -140,7 +139,7 @@ impl PreferencesForm<'_> {
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                Checkbox::new(*headroom == MemoryHeadroom::Auto)
+                Checkbox::new(headroom == MemoryHeadroom::Auto)
                     .label("Automatic")
                     .show(ui)
                     .on_change(ui, |auto| {
@@ -150,44 +149,40 @@ impl PreferencesForm<'_> {
                             MemoryHeadroom::Gib(SET_HEADROOM_GIB)
                         }))
                     });
-                let MemoryHeadroom::Gib(set) = *headroom else {
+                let MemoryHeadroom::Gib(set) = headroom else {
                     return;
                 };
-                // An `i64` draft, the integer a drag value binds; its range holds it in a `u32`.
-                let mut gib = i64::from(set);
-                let edited = DragValue::new(&mut gib)
+                // Once a gesture, not each step of a scrub: the change is a write of the file.
+                DragValue::new(i64::from(set))
                     .id(WidgetId::from_hash("darkroom.preferences.headroom"))
                     .range(1.0..=f64::from(MAX_HEADROOM_GIB))
                     .speed(0.1)
                     .suffix(" GiB")
-                    .show(ui);
-                // Once a gesture, not each step of a scrub: the change is a write of the file.
-                if edited.committed {
-                    let gib = u32::try_from(gib).expect("the field's range holds it in a u32");
-                    *headroom = MemoryHeadroom::Gib(gib);
-                }
+                    .show(ui)
+                    .on_commit(ui, |gib| {
+                        let gib = u32::try_from(gib).expect("the field's range holds it in a u32");
+                        prefer(PreferenceEdit::MemoryHeadroom(MemoryHeadroom::Gib(gib)))
+                    });
             });
     }
 
     /// The library folder: a path field, empty for none, and a Browse button that raises
     /// [`AppCommand::PickLibraryFolder`].
-    fn library_row(&self, ui: &mut Ui, folder: &mut Option<PathBuf>) {
+    fn library_row(&self, ui: &mut Ui, folder: Option<&Path>) {
         let row = LIBRARY_ROW + 1;
         self.label(ui, "Folder", row);
-        let shown = folder
-            .as_deref()
-            .map_or_else(Default::default, Path::to_string_lossy);
-        let response = TextEdit::buffered(shown)
+        let shown = folder.map_or_else(Default::default, Path::to_string_lossy);
+        TextEdit::new(shown)
             .id(library_folder_wid())
             .grid_cell((row, 1))
             .align(VAlign::Center)
             .size(SizeSpec::FILL_W)
             .min_size((PATH_FIELD_MIN, 0.0))
             .placeholder("/path/to/library")
-            .show(ui);
-        if let Some(text) = response.committed_text {
-            *folder = committed_path(text);
-        }
+            .show(ui)
+            .on_commit(ui, |text| {
+                prefer(PreferenceEdit::LibraryFolder(committed_path(text)))
+            });
         Button::new()
             .id_salt("browse_library")
             .label("Browse…")
@@ -238,8 +233,8 @@ impl PreferencesForm<'_> {
     /// blank commit unsets the model), a Browse button, and under the field an error line when the
     /// committed path is broken, then a download hint.
     ///
-    /// Writes the path `kind` names in `paths` and raises [`AppCommand::PickMlModel`] on Browse.
-    fn model_row(&self, ui: &mut Ui, row: ModelRow, paths: &mut MlModelPaths) {
+    /// Shows the path `kind` names in `paths` and raises [`AppCommand::PickMlModel`] on Browse.
+    fn model_row(&self, ui: &mut Ui, row: ModelRow, paths: &MlModelPaths) {
         let ModelRow {
             row: at,
             label: name,
@@ -247,22 +242,19 @@ impl PreferencesForm<'_> {
             ..
         } = row;
         let theme = self.theme;
-        let path = kind.path_mut(paths);
+        let path = kind.path(paths);
         let wid = path_field_wid(kind);
-        // The field is palantir's buffered `TextEdit`: it shows the stored path while idle, keeps
-        // an edit in progress and hands it over on commit. The problem is re-statted only when the
-        // stored path changes and on a commit.
+        // The problem is re-statted only when the stored path changes and as an edit ends: the file may
+        // have appeared or vanished, and Enter is the natural retry.
         ui.with_state::<PathField, _>(wid, |ui, field| {
-            if field.checked != *path {
-                field.check(path.as_deref());
+            if field.checked.as_deref() != path {
+                field.check(path);
             }
             let problem = field.problem;
             self.label(ui, name, at);
             // Borrowed for a UTF-8 path, every path that round-trips through this field.
-            let shown = path
-                .as_deref()
-                .map_or(Cow::Borrowed(""), Path::to_string_lossy);
-            let mut edit = TextEdit::buffered(shown)
+            let shown = path.map_or(Cow::Borrowed(""), Path::to_string_lossy);
+            let mut edit = TextEdit::new(shown)
                 .id(wid)
                 .grid_cell((at, 1))
                 .align(VAlign::Center)
@@ -272,16 +264,12 @@ impl PreferencesForm<'_> {
             if problem.is_some() {
                 edit = edit.style(&theme.field_error);
             }
-            let response = edit.show(ui);
-            if let Some(text) = response.committed_text {
-                *path = committed_path(text);
-            }
-            if response.committed {
-                // Re-stat on every commit, even of an unchanged path: the file may have appeared or
-                // vanished, and Enter is the natural retry. Uses the stored path, as the text is
-                // lossy for a non-UTF-8 name.
-                field.check(path.as_deref());
-            }
+            edit.show(ui)
+                .on_commit(ui, move |text| {
+                    let path = committed_path(text);
+                    UiAction::App(AppCommand::SetMlModel { kind, path })
+                })
+                .on_end(ui, move |_| UiAction::App(AppCommand::RecheckMlModel(kind)));
 
             Button::new()
                 .id_salt(("browse", name))
@@ -405,8 +393,8 @@ const PATH_FIELD_MIN: f32 = 280.0;
 /// unset, else the path typed, never trimmed, as a file name may start or end in a space. A
 /// relative one is taken against the working directory as it is committed, as a later launch has
 /// another.
-fn committed_path(text: String) -> Option<PathBuf> {
-    (!text.trim().is_empty()).then(|| path::absolute(&text).unwrap_or_else(|_| PathBuf::from(text)))
+fn committed_path(text: &str) -> Option<PathBuf> {
+    (!text.trim().is_empty()).then(|| path::absolute(text).unwrap_or_else(|_| PathBuf::from(text)))
 }
 
 /// What's wrong with a set model path, or `None` when it's healthy. Stats the filesystem, so never
@@ -444,7 +432,7 @@ impl PathField {
 /// Have the row of `kind` look at its file again: a pick may give the same path back, its file there
 /// by now.
 pub(crate) fn recheck(commands: &mut UiCommands, kind: MlModelKind) {
-    commands.change_state::<PathField>(path_field_wid(kind), |field| field.checked = None);
+    commands.change_state::<PathField>(path_field_wid(kind), |field| *field = PathField::default());
 }
 
 fn path_field_wid(kind: MlModelKind) -> WidgetId {
@@ -537,7 +525,7 @@ mod tests {
     fn a_blank_text_commits_no_path() {
         for (text, path) in [("", None), ("  ", None), (" a", Some(" a"))] {
             assert_eq!(
-                committed_path(text.to_owned()),
+                committed_path(text),
                 path.map(|path| path::absolute(path).unwrap()),
                 "{text:?}"
             );
@@ -607,11 +595,17 @@ mod tests {
             commands: &mut Commands<UiAction>,
         ) {
             for action in actions {
-                let UiAction::App(AppCommand::PickMlModel(kind)) = action else {
-                    panic!("the row picks alone: {action:?}");
-                };
-                self.picks.push(kind);
-                recheck(commands, kind);
+                match action {
+                    UiAction::App(AppCommand::PickMlModel(kind)) => {
+                        self.picks.push(kind);
+                        recheck(commands, kind);
+                    }
+                    UiAction::App(AppCommand::SetMlModel { kind, path }) => {
+                        *kind.path_mut(self.paths) = path;
+                    }
+                    UiAction::App(AppCommand::RecheckMlModel(kind)) => recheck(commands, kind),
+                    other => panic!("no model's row raises {other:?}"),
+                }
             }
         }
 
@@ -683,8 +677,14 @@ mod tests {
         let mut frame = |h: &mut Harness| {
             h.frame(|ui| {
                 let theme = &theme;
-                PreferencesForm { theme }.show(ui, &mut preferences);
+                PreferencesForm { theme }.show(ui, &preferences);
             });
+            for action in h.take_actions() {
+                let UiAction::App(AppCommand::Prefer(edit)) = action else {
+                    panic!("the field sets a preference: {action:?}");
+                };
+                preferences.set(edit);
+            }
             preferences.memory_headroom
         };
         let field = WidgetId::from_hash("darkroom.preferences.headroom");
@@ -748,11 +748,11 @@ mod tests {
             h.click(h.widgets(Some(label))[0].id);
             frame(&mut h, &mut preferences);
             let actions = h.take_actions();
-            let [UiAction::App(AppCommand::Prefer(handed))] = actions[..] else {
+            let [UiAction::App(AppCommand::Prefer(handed))] = &*actions else {
                 panic!("{label}: one choice: {actions:?}");
             };
-            assert_eq!(handed, edit, "{label}");
-            preferences.set(handed);
+            assert_eq!(*handed, edit, "{label}");
+            preferences.set(edit);
             frame(&mut h, &mut preferences);
         }
     }

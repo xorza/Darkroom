@@ -1,13 +1,13 @@
 //! [`Backend`]: what a driver runs the editor through, each verb written once over palantir's
 //! [`AgentWindow`]. `crates/darkroom/AGENTS.md`, "The editor harness", "One driver, two backends".
 
-use palantir::widget::Recorder;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::{AgentWindow, InspectedWidget, PlayError, TextEdit, UiCommands, Window};
+use palantir::widget::Recorder;
+use palantir::{AgentWindow, InspectedWidget, PlayError, UiCommands, Window};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
@@ -184,11 +184,12 @@ impl Backend {
             Self::Window(_) => UnsavedEdits::Refuse,
         };
         if unsaved == UnsavedEdits::Refuse {
-            let editing = self.with_app(|app, window, _| {
-                app.commit_open_edit();
-                TextEdit::open_field(window).is_some()
+            // An open field holds the focus, so with none there is no edit to wait for.
+            let focused = self.with_app(|_, window, commands| {
+                commands.commit_edit();
+                window.focused().is_some()
             })?;
-            if editing {
+            if focused {
                 self.settle("the commit of the open edit")?;
             }
         }

@@ -1,4 +1,3 @@
-use crate::core::document::tab_ref::TabRef;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -6,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::vec;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use common::{ErrorChain, process};
 use palantir::{
     Assets, ColorScheme, Commands, DebugOverlayConfig, Frame, Image, UiPreferences, Waker, Window,
@@ -18,6 +16,7 @@ use scenarium::FileMode;
 use scenarium::Library;
 use scenarium::{CompoundId, GraphId};
 
+use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -49,7 +48,6 @@ use crate::gui::app::discard_dialog::{DiscardPrompt, PendingTransition};
 use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::error::{DrivenOpenError, NonUnicodePath, ViewCaptureError};
 use crate::gui::app::export_dialog::ExportDialog;
-use crate::gui::app::held_ask::{HeldAsk, HeldAsks};
 use crate::gui::app::image_save::ImageSave;
 use crate::gui::app::quit_flag::QuitFlag;
 use crate::gui::app::recover_dialog::RecoverPrompt;
@@ -74,6 +72,7 @@ use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::Themes;
+use crate::gui::ui_action::{Ui, UiAction};
 
 mod awaited;
 mod confirm_dialog;
@@ -82,7 +81,6 @@ mod discard_dialog;
 mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
-mod held_ask;
 mod image_save;
 pub(crate) mod quit_flag;
 mod recover_dialog;
@@ -146,7 +144,6 @@ pub(crate) struct App {
     /// The document the desktop handed over since the last frame, which opens it; the last one, as
     /// each takes the open document's place.
     handed_over: Option<PathBuf>,
-    held: HeldAsks,
     /// The frame's request queue, lent to the session and drained of its app tier in
     /// [`Self::update`](palantir::App::update). A field only so the allocation is reused.
     requests: Requests,
@@ -282,7 +279,6 @@ impl App {
             image_save: None,
             memory_sampler: MemorySampler::default(),
             handed_over: None,
-            held: HeldAsks::default(),
             waker,
             requests: Requests::default(),
         };
@@ -376,6 +372,10 @@ impl App {
                 self.pick_ml_model(kind);
                 preferences::recheck(commands, kind);
             }
+            AppCommand::SetMlModel { kind, path } => {
+                *kind.path_mut(&mut self.preferences.ml_models) = path;
+            }
+            AppCommand::RecheckMlModel(kind) => preferences::recheck(commands, kind),
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
                 if self.refused_by_job() {
@@ -436,10 +436,11 @@ impl App {
                     capture(CaptureTarget::Png(path), commands);
                 }
             }
-            AppCommand::Pane { graph, ask } => self.session.ask_pane(graph, ask),
             AppCommand::Undo => self.session.undo(&mut self.requests),
             AppCommand::Redo => self.session.redo(&mut self.requests),
             AppCommand::Quit => self.guard_discard(PendingTransition::Quit),
+            AppCommand::LandOpen { path, loaded } => self.land_open(path, loaded),
+            AppCommand::LandQuit => self.land_quit(),
             AppCommand::Prefer(edit) => self.preferences.set(edit),
             // A missing opener logs and degrades: the link has no error to show.
             AppCommand::OpenUrl(url) => process::open_url(url, move |error| {
@@ -564,25 +565,6 @@ impl App {
     /// [`crate::platform::route_opened_documents`], in the next frame's update.
     pub(crate) fn hand_over(&mut self, path: PathBuf) {
         self.handed_over = Some(path);
-    }
-
-    /// Answer `ask` once the field being edited has committed, at once where none is.
-    fn ask(&mut self, window: &Window, ask: HeldAsk, commands: &mut Commands<UiAction>) {
-        if let Some(ask) = self.held.hold(window, ask) {
-            self.answer(window, ask, commands);
-        }
-    }
-
-    fn answer(&mut self, window: &Window, ask: HeldAsk, commands: &mut Commands<UiAction>) {
-        match ask {
-            HeldAsk::Action(action) => {
-                let (session, mut stage) = self.staged(window);
-                session.answer(window, action, &mut stage, commands);
-            }
-            HeldAsk::LandOpen { path, loaded } => self.land_open(path, loaded),
-            HeldAsk::LandQuit => self.land_quit(),
-        }
-        self.run_commands(commands);
     }
 
     /// The session beside the stage its input runs over.
@@ -805,7 +787,7 @@ impl App {
     }
 
     /// Take in the job that ended.
-    fn land_job(&mut self, window: &Window, commands: &mut Commands<UiAction>) {
+    fn land_job(&mut self, commands: &mut Commands<UiAction>) {
         let Some(result) = self.jobs.poll() else {
             return;
         };
@@ -838,7 +820,7 @@ impl App {
                     self.status.warn(StatusFamily::Job, line);
                     self.stay_open();
                 } else if self.session.awaited.as_ref().is_some_and(Awaited::is_quit) {
-                    self.ask(window, HeldAsk::LandQuit, commands);
+                    land(AppCommand::LandQuit, commands);
                 }
             }
             JobResult::Exported(Err(error)) => {
@@ -847,7 +829,7 @@ impl App {
                 self.stay_open();
             }
             JobResult::Opened { path, loaded } => {
-                self.ask(window, HeldAsk::LandOpen { path, loaded }, commands);
+                land(AppCommand::LandOpen { path, loaded }, commands);
             }
         }
     }
@@ -1399,7 +1381,7 @@ impl App {
         self.checker
             .refill(&mut self.assets, self.themes.shown(window));
         self.session.reconcile_caches();
-        self.land_job(window, commands);
+        self.land_job(commands);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
             self.image_save = None;
             self.report_view(saved);
@@ -1583,6 +1565,13 @@ fn unicode(path: PathBuf) -> Result<String, NonUnicodePath> {
         .map_err(|path| NonUnicodePath(PathBuf::from(path)))
 }
 
+/// Do `command`, of what comes from outside the window, once the open edit handed over what is typed
+/// in it, which may be of the document `command` replaces.
+fn land(command: AppCommand, commands: &mut Commands<UiAction>) {
+    commands.commit_edit();
+    commands.send(UiAction::App(command));
+}
+
 impl palantir::App for App {
     type Action = UiAction;
 
@@ -1592,18 +1581,16 @@ impl palantir::App for App {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        for ask in self.held.take_ready() {
-            self.answer(window, ask, commands);
-        }
         // What the last record raised, as a viewer its full-resolution image.
         self.run_commands(commands);
         self.sweep(window, commands);
         if let Some(path) = self.handed_over.take() {
-            let open = UiAction::App(AppCommand::OpenAt(path));
-            self.ask(window, HeldAsk::Action(open), commands);
+            land(AppCommand::OpenAt(path), commands);
         }
         for action in actions {
-            self.ask(window, HeldAsk::Action(action), commands);
+            let (session, mut stage) = self.staged(window);
+            session.answer(window, action, &mut stage, commands);
+            self.run_commands(commands);
         }
         self.run_commands(commands);
         // The record ahead lays out what these changed.
@@ -1628,12 +1615,7 @@ impl palantir::App for App {
 impl App {
     /// Record the window, under [`Self::window_settings`].
     fn show(&mut self, ui: &mut Ui) {
-        let (scheme, size) = (
-            self.preferences.color_scheme,
-            self.preferences.interface_size,
-        );
         ui.on_close_request(|| UiAction::App(AppCommand::Quit));
-        self.held.commit(ui);
         let (session, mut stage) = self.staged(ui);
         session.open_pass(ui, &mut stage);
 
@@ -1661,7 +1643,7 @@ impl App {
                 out: &mut self.requests,
             },
             WindowParts {
-                preferences: &mut self.preferences,
+                preferences: &self.preferences,
                 status: StatusInputs {
                     message: self.status.cur(),
                     process_memory: self.memory_sampler.sample(ui.now()),
@@ -1669,14 +1651,6 @@ impl App {
                 checker: self.checker.tile(),
             },
         );
-        // The Preferences tab edits the scheme and the size in place, and the next record says them.
-        if (
-            self.preferences.color_scheme,
-            self.preferences.interface_size,
-        ) != (scheme, size)
-        {
-            ui.request_repaint();
-        }
         // The next update runs what the record raised for the shell.
         if !self.requests.is_empty() {
             ui.request_repaint();
@@ -1708,11 +1682,6 @@ impl App {
 
     pub(crate) const fn run_state(&self) -> &RunState {
         &self.run_state
-    }
-
-    /// Have an open field hand over what is typed in it in the next record.
-    pub(crate) const fn commit_open_edit(&mut self) {
-        self.held.ask_commit();
     }
 
     pub(crate) const fn runs_asked(&self) -> u64 {

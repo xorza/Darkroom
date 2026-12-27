@@ -4,7 +4,6 @@
 //! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
 //! wire on is the shared [`PortGlyph`] widget's.
 
-use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{
     Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Response, Sense, SizeSpec, Spacing,
@@ -12,6 +11,7 @@ use palantir::{
 };
 use scenarium::Binding;
 use scenarium::{ConstValue, DataType};
+use scenarium::{EventDecl, EventPort, Numbered, TriggerPort};
 use scenarium::{GhostBinding, GhostSource, InputState};
 
 use crate::core::edit::document_request::DocumentRequest;
@@ -33,10 +33,10 @@ use crate::gui::port_ref::PortKind;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::port_glyph;
 use crate::gui::widgets::port_glyph::PortGlyph;
 use crate::gui::widgets::support;
-use scenarium::{EventDecl, EventPort, Numbered, TriggerPort};
 
 /// Grid columns: inputs (hug), input values (hug, capped at `max_width` so a very long editor
 /// ellipsizes; every editor fills it), a fill spacer, then outputs (hug). Outputs sit in a hug
@@ -370,7 +370,7 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
 /// Column 1: the inline const editor for an input bound to a `Const`, the empty field for one bound
 /// to nothing that could hold one, a ghost constant's kept value; a wired input's value is its
 /// wire.
-fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>) {
+fn value_cell(ui: &mut Ui, record: &NodeRecord<'_, '_>, input: InputCtx<'_>) {
     let node_ctx = record.node;
     let value = match InputField::of(input) {
         InputField::Const(value) => Some(value),
@@ -388,9 +388,8 @@ fn value_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>)
         wid: wid::const_editor(node_ctx.graph_ctx.graph(), input.port()),
     };
     let words = record.stage.ctx.words();
-    let out = &mut *record.stage.out;
     value_col(ui, words, input, |ui| {
-        input_field::record(ui, out, input, value, field);
+        input_field::record(ui, input, value, field);
     });
 }
 

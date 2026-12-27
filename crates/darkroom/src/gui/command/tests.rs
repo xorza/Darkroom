@@ -19,6 +19,7 @@ use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas;
 
 /// A command's place in the enum, a pane's once a kind. Exhaustive, so a new command does not
 /// compile until it has a place, which the test below holds [`Command::ALL`] to.
@@ -199,10 +200,29 @@ fn select_all_cut_and_paste() {
     assert_eq!(nodes(&h), [before[0], before[2]], "the cut node went");
 
     h.ui.key(Command::Paste.chord_keys());
-    h.frame_answered();
+    h.frame();
     let after = nodes(&h);
     assert_eq!(after.len(), 3, "the clip came back");
     assert!(!after.contains(&before[1]), "under an id of its own");
+
+    // Twice over the canvas, the second 60 px right and 40 up: the camera is at zoom 1.
+    let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let mut paste_at = |at: Vec2| {
+        let held = nodes(&h);
+        h.ui.hover(at);
+        h.ui.key(Command::Paste.chord_keys());
+        h.frame();
+        let new = nodes(&h).into_iter().find(|id| !held.contains(id)).unwrap();
+        h.session
+            .open
+            .document()
+            .main_view
+            .pos(ItemId::Node(new))
+            .unwrap()
+    };
+    let first = paste_at(canvas.min + Vec2::new(200.0, 300.0));
+    let second = paste_at(canvas.min + Vec2::new(260.0, 260.0));
+    assert_eq!(second - first, Vec2::new(60.0, -40.0), "at the pointer");
 }
 
 /// A pane's row is checked while its tab is open, and Close Tab closes the focused group's

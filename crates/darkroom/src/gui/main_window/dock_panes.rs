@@ -3,16 +3,15 @@
 //! The dock itself is palantir's ([`palantir::DockView`]). Adding a pane kind is a new arm in
 //! [`tab_label`] and one in [`DockPanes::body`].
 
-use palantir::widget::Recorder;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
+use palantir::widget::Recorder;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, ImageHandle,
+    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, ImageHandle,
     InternedStr, MenuItem, Size, SplitSide, SplitSize, TabChip, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
@@ -35,6 +34,7 @@ use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
 use crate::gui::state::run_state::{ExecStatus, NodeRunState};
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
@@ -42,11 +42,9 @@ pub(crate) struct DockPanes<'a> {
     pub(crate) stage: Stage<'a, DocCtx<'a>>,
     pub(crate) graph_panes: &'a mut BTreeMap<GraphId, GraphUi>,
     pub(crate) image_viewers: &'a mut HashMap<ViewTarget, ImageViewer>,
-    pub(crate) preferences: &'a mut Preferences,
+    pub(crate) preferences: &'a Preferences,
     /// The tile of the image viewers' checkerboard.
     pub(crate) checker: &'a ImageHandle,
-    /// The compound whose tab's chip is to open its editor.
-    pub(crate) renaming: Option<CompoundId>,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
@@ -195,14 +193,13 @@ impl DockTabs for DockPanes<'_> {
             return;
         };
         let editor = rename_wid(compound);
-        if self.read_only(compound) {
-            EditableLabel::stop_editing(ui, editor, EditEnd::Canceled);
-        } else if self.renaming == Some(compound) || ui.response_for(chip.id).left.double_clicked()
-        {
-            EditableLabel::start_editing(ui, editor);
-        }
-        if !EditableLabel::is_editing(ui, editor) {
+        // A label no record shows is swept, its edit with it.
+        if self.read_only(compound) || !EditableLabel::is_editing(ui, editor) {
             chip.show_label(ui);
+            if !self.read_only(compound) {
+                ui.response_for(chip.id)
+                    .on_double_click(ui, move |_| UiAction::RenameTab(compound));
+            }
             return;
         }
         let name = &self
@@ -214,16 +211,17 @@ impl DockTabs for DockPanes<'_> {
             .expect("a compound's pane closes with it")
             .decl
             .name;
-        let label = EditableLabel::new(name.as_str())
+        EditableLabel::new(name.as_str())
             .id(editor)
             .style(&self.stage.ctx.theme().flat_text_edit)
             .max_chars(format::NAME_MAX_CHARS)
-            .show(ui);
-        if let Some(to) = label.committed_text {
-            self.stage
-                .out
-                .push_compound(CompoundIntent::Rename { id: compound, to });
-        }
+            .show(ui)
+            .on_commit(ui, move |name| {
+                UiAction::Document(DocumentRequest::Compound(CompoundIntent::Rename {
+                    id: compound,
+                    to: name.to_owned(),
+                }))
+            });
     }
 
     fn has_tab_menu(&mut self, _tab: TabRef) -> bool {

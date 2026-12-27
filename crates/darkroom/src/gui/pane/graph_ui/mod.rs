@@ -23,10 +23,11 @@ pub(crate) mod selection;
 pub(crate) mod unsettled_ctx;
 pub(crate) mod wid;
 
-use crate::gui::frame::library_action::LibraryAction;
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Chrome, Configure, EditableLabel, Panel, Sense, SizeSpec, TranslateScale};
+use palantir::{
+    Chrome, Configure, EditEnd, EditableLabel, Panel, Sense, SizeSpec, TranslateScale, UiCommands,
+    Window,
+};
 use scenarium::{CompoundId, Graph};
 
 use crate::core::document::graph_revision::GraphRevision;
@@ -34,9 +35,10 @@ use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command::clip_commands;
 use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
-use crate::gui::frame::pane_ask::PaneAsk;
+use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
+use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::canvas::Aim;
@@ -57,6 +59,7 @@ use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::selection::Selection;
 use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
+use crate::gui::ui_action::Ui;
 
 /// The graph pane's UI state: cross-frame geometry, the `NodeUi`, the inspection panels and the
 /// in-flight gesture controllers.
@@ -88,10 +91,9 @@ pub(crate) struct GraphUi {
     node_ui: NodeUi,
     /// The controllers in flight, each dropped by [`Self::open_pass`] on a tab switch.
     pub(crate) gestures: Gestures,
-    /// What a command outside the canvas (status bar link, menu, chord) asked of this pane,
-    /// answered in the next input stage, which has the settled geometry. One slot: the last ask of
-    /// a frame wins.
-    ask: Option<PaneAsk>,
+    /// A framing a command asked for, until the pane and its nodes have a size. The last of a frame
+    /// wins.
+    framing: Option<ViewFraming>,
     /// The graph revision the node caches were last swept at; a node leaves only with a step that
     /// moves it.
     swept_at: Option<GraphRevision>,
@@ -104,10 +106,6 @@ pub(crate) struct GraphUi {
 }
 
 impl GraphUi {
-    pub(crate) const fn ask(&mut self, ask: PaneAsk) {
-        self.ask = Some(ask);
-    }
-
     /// Do what a chip of the band over the canvas asked of the library.
     pub(crate) fn answer_library(
         &mut self,
@@ -118,15 +116,62 @@ impl GraphUi {
         self.header.library.answer(compound, action, stage);
     }
 
-    /// Do what a row over the canvas asked.
-    pub(crate) fn answer(&mut self, action: CanvasAction, stage: &mut Stage<'_, GraphCtx<'_>>) {
+    /// Do what a row over the canvas, or a command, asked. Where the canvas is not shown nothing opens
+    /// on it.
+    pub(crate) fn answer(
+        &mut self,
+        window: &Window,
+        action: CanvasAction,
+        stage: &mut Stage<'_, GraphCtx<'_>>,
+        commands: &mut UiCommands,
+    ) {
+        let graph_ctx = stage.ctx;
+        let graph = graph_ctx.graph();
         let gestures = &mut self.gestures;
         match action {
+            CanvasAction::Frame(framing) => self.framing = Some(framing),
+            CanvasAction::AddNode { at } => {
+                if let Some(aim) = Aim::of(window, graph_ctx, at) {
+                    gestures.new_node_ui.open(graph_ctx, Purpose::Add, aim);
+                }
+            }
+            CanvasAction::Replace { node_id, at } => {
+                if graph_ctx.contains(node_id)
+                    && let Some(aim) = Aim::of(window, graph_ctx, at)
+                {
+                    let purpose = Purpose::Replace(node_id);
+                    gestures.new_node_ui.open(graph_ctx, purpose, aim);
+                }
+            }
+            CanvasAction::Paste { text, at } => {
+                if let Some(aim) = Aim::of(window, graph_ctx, at) {
+                    clip_commands::paste(&text, graph_ctx, aim.world, stage.out);
+                }
+            }
+            CanvasAction::Rename(node_id) => {
+                if let Some(node) = graph_ctx.node(node_id) {
+                    if let Some(to) = self.camera_showing(window, node) {
+                        stage.out.push_graph(graph, GraphIntent::SetViewport { to });
+                    }
+                    EditableLabel::start_editing(commands, wid::rename(graph, node_id));
+                }
+            }
             CanvasAction::CloseMenu(CanvasMenu::Palette) => gestures.new_node_ui.close(),
             CanvasAction::CloseMenu(CanvasMenu::Node) => gestures.node_menu.reset(),
             CanvasAction::CloseMenu(CanvasMenu::Tie) => gestures.tie_menu.reset(),
+            CanvasAction::Search(query) => gestures.new_node_ui.search(query, stage.ctx),
+            CanvasAction::PaletteKey(key) => gestures.new_node_ui.walk(key),
+            CanvasAction::EndSearch(end) => {
+                if end == EditEnd::Submitted {
+                    gestures.new_node_ui.submit(stage);
+                }
+            }
             CanvasAction::PickNode(idx) => {
                 gestures.new_node_ui.pick(idx, stage);
+            }
+            CanvasAction::Click { item, mode } => {
+                let clicked = GraphIntent::click(mode, stage.ctx.selected(), item);
+                stage.out.extend_graph(stage.ctx.graph(), clicked);
             }
         }
     }
@@ -193,57 +238,15 @@ impl GraphUi {
         }
         // Taking the table back `&mut` is what ends the stage above: nothing below may read it.
         self.finish_geometry(ui, stage);
-        self.answer_ask(ui, &mut stage.with(graph_ctx));
-    }
-
-    /// Answers a palette, a rename or a paste a command asked for; a framing is
-    /// [`Self::finish_geometry`]'s.
-    fn answer_ask(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let graph_ctx = stage.ctx;
-        match self.ask {
-            Some(PaneAsk::AddNode) => {
-                self.gestures.new_node_ui.open(ui, graph_ctx, Purpose::Add);
-            }
-            Some(PaneAsk::Paste) => {
-                if let Some(aim) = Aim::of(ui, graph_ctx) {
-                    clip_commands::paste(
-                        ui,
-                        graph_ctx.document(),
-                        graph_ctx.graph(),
-                        graph_ctx.library(),
-                        aim.world,
-                        stage.out,
-                    );
-                }
-            }
-            Some(PaneAsk::Replace(node_id)) => {
-                if graph_ctx.contains(node_id) {
-                    let purpose = Purpose::Replace(node_id);
-                    self.gestures.new_node_ui.open(ui, graph_ctx, purpose);
-                }
-            }
-            Some(PaneAsk::Rename(node_id)) => {
-                if let Some(node) = graph_ctx.node(node_id) {
-                    if let Some(to) = self.camera_showing(ui, node) {
-                        stage
-                            .out
-                            .push_graph(graph_ctx.graph(), GraphIntent::SetViewport { to });
-                    }
-                    EditableLabel::start_editing(ui, wid::rename(graph_ctx.graph(), node_id));
-                }
-            }
-            Some(PaneAsk::Frame(_)) | None => return,
-        }
-        self.ask = None;
     }
 
     /// The camera with the title of `node` at the pane's center, at the zoom it has; `None` for one
     /// in view. A field opens only on a node that records, and a command its node is out of view of
     /// moves the camera to it, as focusing an element of a page scrolls it into view
     /// ([`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus)).
-    fn camera_showing(&self, ui: &Ui, node: NodeCtx<'_>) -> Option<Viewport> {
+    fn camera_showing(&self, window: &Window, node: NodeCtx<'_>) -> Option<Viewport> {
         let camera = node.graph_ctx.camera();
-        let pane = canvas::size(ui, node.graph_ctx.graph())?;
+        let pane = canvas::size(window, node.graph_ctx.graph())?;
         let title = self
             .geometry
             .node_world_rect(node.node_id, node.pos)
@@ -270,18 +273,12 @@ impl GraphUi {
     }
 
     /// What opens every pass: a canvas back from being away drops the gesture state it left latched
-    /// (a held drag would resume under a pointer that moved on), forgets any ask but a framing, and
-    /// owes a relayout.
+    /// (a held drag would resume under a pointer that moved on) and owes a relayout.
     fn open_pass(&mut self, frame: u64, out: &mut Requests) {
         if self.appearing(frame) {
             self.gestures.reset();
             self.node_ui.reset();
             out.owe_relayout();
-            // A palette, a rename or a paste asked of a pane that went away is not owed on its
-            // return; a framing is.
-            if !matches!(self.ask, Some(PaneAsk::Frame(_))) {
-                self.ask = None;
-            }
         }
     }
 
@@ -298,12 +295,12 @@ impl GraphUi {
         self.gestures
             .subscription_ui
             .bake_snap_hover(&mut self.geometry);
-        // A pane just opened has no size yet, nor its nodes: the ask stays until it has both.
-        if let Some(PaneAsk::Frame(framing)) = self.ask
+        // A pane just opened has no size yet, nor its nodes.
+        if let Some(framing) = self.framing
             && !self.geometry.has_unmeasured()
             && let Some(pane) = canvas::size(ui, stage.ctx.graph())
         {
-            self.ask = None;
+            self.framing = None;
             let moved = framing.intent(pane, stage.ctx, &self.geometry);
             stage.out.extend_graph(stage.ctx.graph(), moved);
         }
@@ -322,7 +319,7 @@ impl GraphUi {
         if self.recorded_at.replace(drawn) != Some(drawn) {
             stage.out.owe_relayout();
         }
-        self.record_popups(ui, stage);
+        self.record_popups(ui, stage.ctx);
         // The band records after the canvas, so its pills hit-test above it.
         Panel::zstack()
             .id_salt("graph_pane")
@@ -333,12 +330,12 @@ impl GraphUi {
             });
     }
 
-    fn record_popups(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
+    fn record_popups(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         let gestures = &mut self.gestures;
-        gestures.new_node_ui.record(ui, stage);
+        gestures.new_node_ui.record(ui, graph_ctx);
         // The menu records every frame, as its popup's lifecycle depends on it.
-        gestures.node_menu.record(ui, stage.ctx);
-        gestures.tie_menu.record(ui, stage.ctx, &self.ties);
+        gestures.node_menu.record(ui, graph_ctx);
+        gestures.tie_menu.record(ui, graph_ctx, &self.ties);
     }
 
     fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
@@ -681,14 +678,14 @@ mod tests {
     fn a_settle_lands_a_framing_once() {
         use crate::core::document::internals::DocumentFixture;
         use crate::core::edit::document_request::DocumentRequest;
-        use crate::gui::frame::pane_ask::PaneAsk;
+
         use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         h.document_mut().main_view.viewport.zoom = 2.0;
         h.prime(2);
-        h.graph_ui.ask(PaneAsk::Frame(ViewFraming::Actual));
+        h.graph_ui.framing = Some(ViewFraming::Actual);
 
         let settle = |h: &mut CanvasHarness| {
             let mut out = Requests::default();
@@ -716,15 +713,14 @@ mod tests {
         );
     }
 
-    /// A pane answers a command's ask at its next input stage: Add Node opens the palette, Rename
-    /// the title's editor, each once. An ask of a pane that then went away is dropped on its
-    /// return, a framing kept.
+    /// A pane answers a command's ask at once: Add Node opens the palette, Rename the title's editor.
+    /// A framing waits for the pane to show.
     #[test]
-    fn a_pane_answers_an_ask_once_and_drops_a_stale_one() {
+    fn a_pane_answers_an_ask_and_keeps_a_framing() {
         use palantir::EditableLabel;
 
         use crate::core::document::internals::DocumentFixture;
-        use crate::gui::frame::pane_ask::PaneAsk;
+        use crate::gui::frame::canvas_action::CanvasAction;
         use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
@@ -732,39 +728,27 @@ mod tests {
         let node = h.node(0);
         h.prime(2);
 
-        h.graph_ui.ask(PaneAsk::AddNode);
+        h.asks.push(CanvasAction::AddNode { at: None });
         h.frame();
         assert!(h.graph_ui.gestures.new_node_ui.in_flight(), "the palette");
-        assert_eq!(h.graph_ui.ask, None, "answered once");
         h.ui.key(palantir::Key::Escape);
         h.frame();
         assert!(!h.graph_ui.gestures.new_node_ui.in_flight());
 
-        h.graph_ui.ask(PaneAsk::Rename(node));
+        h.asks.push(CanvasAction::Rename(node));
         h.frame();
         let title = wid::rename(GraphId::Main, node);
         assert!(
             EditableLabel::is_editing(h.ui.ui_mut(), title),
             "the editor"
         );
-        assert_eq!(h.graph_ui.ask, None);
 
         // Away, as while the dock shows another tab, then back.
         let away = h.ui.ui_mut().record_frame_idx();
-        for (ask, kept) in [
-            (PaneAsk::AddNode, None),
-            (PaneAsk::Paste, None),
-            (PaneAsk::Rename(node), None),
-            (
-                PaneAsk::Frame(ViewFraming::Fit),
-                Some(PaneAsk::Frame(ViewFraming::Fit)),
-            ),
-        ] {
-            h.graph_ui.ask(ask);
-            h.graph_ui.last_input_frame = Some(away.saturating_sub(2));
-            h.graph_ui.open_pass(away, &mut Requests::default());
-            assert_eq!(h.graph_ui.ask, kept, "{ask:?}");
-        }
+        h.graph_ui.framing = Some(ViewFraming::Fit);
+        h.graph_ui.last_input_frame = Some(away.saturating_sub(2));
+        h.graph_ui.open_pass(away, &mut Requests::default());
+        assert_eq!(h.graph_ui.framing, Some(ViewFraming::Fit));
     }
 
     /// Rename of a node out of view brings its title to the pane's center, at the zoom it has, and
@@ -772,6 +756,7 @@ mod tests {
     #[test]
     fn a_rename_brings_its_node_into_view() {
         use crate::core::document::internals::DocumentFixture;
+        use crate::gui::frame::canvas_action::CanvasAction;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
@@ -786,7 +771,7 @@ mod tests {
         ] {
             h.document_mut().main_view.viewport.pan = from;
             h.prime(2);
-            h.graph_ui.ask(PaneAsk::Rename(node));
+            h.asks.push(CanvasAction::Rename(node));
             h.frame_applied();
             assert_eq!(
                 h.document().main_view.viewport,
@@ -809,21 +794,22 @@ mod tests {
         use crate::core::clip::Clip;
         use crate::core::document::internals::DocumentFixture;
         use crate::core::document::item_id::ItemId;
+        use crate::gui::frame::canvas_action::CanvasAction;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let selection = [ItemId::Node(h.node(0))].into();
         let clip = Clip::copy(h.document(), GraphId::Main, &h.ctx.library, &selection).unwrap();
-        h.ui.ui_mut().clipboard().set_text(&clip.to_text());
+        let text = clip.to_text();
         h.document_mut().main_view.viewport = Viewport {
             pan: Vec2::new(10.0, 20.0),
             zoom: 2.0,
         };
         h.prime(2);
-        let pasted = |h: &mut CanvasHarness| -> Vec<Vec2> {
-            h.graph_ui.ask(PaneAsk::Paste);
+        let pasted = |h: &mut CanvasHarness, at| -> Vec<Vec2> {
+            let text = text.clone();
+            h.asks.push(CanvasAction::Paste { text, at });
             let raised = h.frame();
-            assert_eq!(h.graph_ui.ask, None, "answered once");
             let added = raised.iter().filter_map(|intent| match intent {
                 GraphIntent::AddNode { pos, .. } => Some(*pos),
                 _ => None,
@@ -832,9 +818,12 @@ mod tests {
         };
         let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
         let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
-        assert_eq!(pasted(&mut h), [(middle - Vec2::new(10.0, 20.0)) / 2.0]);
-        h.ui.hover(pane.min + Vec2::new(110.0, 220.0));
-        assert_eq!(pasted(&mut h), [Vec2::new(50.0, 100.0)]);
+        let center = (middle - Vec2::new(10.0, 20.0)) / 2.0;
+        assert_eq!(pasted(&mut h, None), [center]);
+        let over = pane.min + Vec2::new(110.0, 220.0);
+        assert_eq!(pasted(&mut h, Some(over)), [Vec2::new(50.0, 100.0)]);
+        let outside = pane.max() + Vec2::ONE;
+        assert_eq!(pasted(&mut h, Some(outside)), [center]);
     }
 
     /// The input stage runs only while the pane shows the graph, so the frame stamp tells the

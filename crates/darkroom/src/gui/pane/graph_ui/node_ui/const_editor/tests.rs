@@ -2,13 +2,11 @@ use super::*;
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Key;
-
-use crate::gui::ui_action::test_internals::{self, Harness};
 use scenarium::{CompoundId, GraphId, InputPort, NodeId, PortId};
 
 use crate::core::edit::port_edit::PortEdit;
-
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Whose constant each editor shows, which only a path's button reads.
 const TARGET: PathPickTarget = PathPickTarget::Input {
@@ -89,7 +87,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
             domain: &ValueDomain::Any,
             target: TARGET,
         };
-        assert!(editor.show(ui, set).is_none());
+        editor.show(ui, set);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -98,10 +96,9 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     assert_eq!(h.ui().focused(), None, "the click focuses nothing");
 }
 
-/// The text field commits through palantir's buffered `TextEdit`: Escape commits nothing and the
+/// The text field commits as palantir's `TextEdit` does: Escape commits nothing and the
 /// next session starts at the document value; Enter and a click elsewhere each commit what was
-/// typed once, and a blur after Enter commits nothing more. Commits are collected from every record
-/// pass, as a frame can run a second pass where the cancelled draft must not commit.
+/// typed once, and a blur after Enter commits nothing more.
 #[test]
 fn escape_drops_the_draft_and_enter_or_blur_commits() {
     #[derive(Debug)]
@@ -109,16 +106,16 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
         field: ConstField<'a>,
     }
     impl Probe<'_> {
-        /// Every commit any pass produced. The field fills a hugging host, taking its floor and
+        /// Every commit of the frame. The field fills a hugging host, taking its floor and
         /// leaving the harness's right side free to click.
-        fn frame(&self, h: &mut Harness) -> Vec<String> {
-            let mut commits = Vec::new();
+        fn frame(&self, h: &mut Harness) -> Vec<ConstValue> {
+            let field = self.field;
             h.frame(|ui| {
-                Panel::hstack()
-                    .id_salt("host")
-                    .show(ui, |ui| commits.extend(self.field.text(ui, "42")));
+                Panel::hstack().id_salt("host").show(ui, |ui| {
+                    field.text(ui, "42", |text| set(ConstValue::String(text.to_owned())));
+                });
             });
-            commits
+            handed(h)
         }
 
         fn focus(&self, h: &mut Harness) {
@@ -148,7 +145,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
     h.key(Key::Escape);
     assert_eq!(
         field.frame(&mut h),
-        Vec::<String>::new(),
+        Vec::<ConstValue>::new(),
         "Escape must not commit"
     );
     for later in 0..3 {
@@ -169,7 +166,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
     h.key(Key::Enter);
     assert_eq!(field.frame(&mut h).len(), 1, "Enter commits the draft once");
     h.click(elsewhere);
-    let commits: Vec<String> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
+    let commits: Vec<ConstValue> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
     assert!(
         commits.is_empty(),
         "a blur with no edit since Enter commits nothing: {commits:?}"
@@ -177,7 +174,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
 
     field.focus_and_type(&mut h);
     h.click(elsewhere);
-    let commits: Vec<String> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
+    let commits: Vec<ConstValue> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
     assert_eq!(commits.len(), 1, "a click elsewhere commits the draft once");
 }
 
@@ -274,26 +271,6 @@ fn int_speed_floors_then_scales() {
     assert_eq!(int_speed(i64::MIN), 2_f64.libm_powi(63) * 0.01);
 }
 
-/// A commit sets the tightest kind its text reads as, and one that reads back as the value it
-/// replaced sets nothing.
-#[test]
-fn an_any_field_commits_only_a_real_edit() {
-    let text = |value: &str| ConstValue::String(value.to_string());
-    for (value, committed, set) in [
-        (ConstValue::Int(5), "+5", None),
-        (ConstValue::Float(3.0), "3", Some(ConstValue::Int(3))),
-        (ConstValue::Int(42), "43", Some(ConstValue::Int(43))),
-        (text("a"), "b", Some(text("b"))),
-        (text("42"), "42.5", Some(ConstValue::Float(42.5))),
-    ] {
-        assert_eq!(
-            any_edit(committed, &value),
-            set,
-            "{committed:?} over {value:?}"
-        );
-    }
-}
-
 /// A number with a span commits inside it: 1.7 into [0, 1] lands 1.0, -3 lands 0.0. The field's
 /// fill shows its place in the span: a quarter of its width at 0.25, none for a span with no
 /// ceiling, following a scrub while held.
@@ -309,7 +286,6 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let commit = |h: &mut Harness, domain: &ValueDomain, value: f64, typed: &str| {
         let value = ConstValue::Float(value);
-        let mut committed = Vec::new();
         let mut record = |ui: &mut Ui| {
             let editor = ConstEditor {
                 field: ConstField {
@@ -322,7 +298,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
                 domain,
                 target: TARGET,
             };
-            committed.extend(editor.show(ui, set));
+            editor.show(ui, set);
         };
         h.frame(&mut record);
         let fill = h.rect(wid.with("fill")).map(|rect| rect.size.w);
@@ -335,7 +311,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.type_text(typed);
         h.key(Key::Enter);
         h.frame(&mut record);
-        (committed, fill)
+        (handed(h), fill)
     };
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
@@ -368,7 +344,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             domain: &span,
             target: TARGET,
         };
-        let _ = editor.show(ui, set);
+        editor.show(ui, set);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -420,7 +396,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
         };
         // At its own height, so the list has room below it.
         Panel::vstack().id_salt("column").show(ui, |ui| {
-            assert!(editor.show(ui, set).is_none());
+            editor.show(ui, set);
         });
     };
     h.frame(&mut record);
@@ -483,9 +459,9 @@ fn every_editor_fills_its_column() {
                 };
                 if with_picker {
                     let picker = DataType::Custom(config);
-                    let _ = editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui, set);
+                    editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui, set);
                 }
-                let _ = editor(
+                editor(
                     wids[1],
                     &ConstValue::Float(0.5),
                     DataType::Float,
@@ -493,7 +469,7 @@ fn every_editor_fills_its_column() {
                 )
                 .show(ui, set);
                 let text = ConstValue::String("hi".to_owned());
-                let _ = editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui, set);
+                editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui, set);
                 field(wids[3]).empty(ui);
             });
         });
@@ -536,7 +512,7 @@ fn a_checkbox_hands_over_the_other_value() {
                 domain: &ValueDomain::Any,
                 target: TARGET,
             };
-            assert!(editor.show(ui, set).is_none());
+            editor.show(ui, set);
         };
         h.frame(&mut record);
         assert!(handed(&mut h).is_empty(), "nothing asked");
