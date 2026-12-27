@@ -6,25 +6,17 @@ use std::collections::BTreeSet;
 use common::ErrorChain;
 use glam::Vec2;
 use palantir::UiCommands;
-use scenarium::{GraphId, Library};
 
 use crate::core::clip::Clip;
-use crate::core::document::Document;
 use crate::core::document::item_id::ItemId;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 
-/// Put the graph nodes of `selection` in `graph` on the clipboard as a clip, and hand back the
+/// Put the selected graph nodes of `ctx`'s graph on the clipboard as a clip, and hand back the
 /// nodes and ties it took, which a cut removes; nothing for a selection of no graph node.
-pub(crate) fn copy(
-    commands: &mut UiCommands,
-    document: &Document,
-    graph: GraphId,
-    library: &Library,
-    selection: &BTreeSet<ItemId>,
-) -> BTreeSet<ItemId> {
-    let Some(clip) = Clip::copy(document, graph, library, selection) else {
+pub(crate) fn copy(ctx: GraphCtx<'_>, commands: &mut UiCommands) -> BTreeSet<ItemId> {
+    let Some(clip) = Clip::copy(ctx.document(), ctx.graph(), ctx.library(), ctx.selected()) else {
         return BTreeSet::new();
     };
     commands.copy_text(clip.to_text());

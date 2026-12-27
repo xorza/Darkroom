@@ -64,10 +64,10 @@ use crate::gui::frame::dialog_choice::{
     ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, RecoverChoice, ReplaceChoice,
 };
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::pane::preferences;
 use crate::gui::path_type::PathType;
+use crate::gui::stage::Stage;
 use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
 use crate::gui::theme::checker::Checker;
@@ -565,8 +565,24 @@ impl App {
         self.handed_over = Some(path);
     }
 
+    /// What a frame reads, under the theme `window` shows in.
+    fn ctx(&self, window: &Window) -> AppCtx<'_> {
+        AppCtx::new(
+            self.themes.shown(window),
+            self.runtime.library.cur(),
+            &self.run_state,
+            self.library_scan.library(),
+            self.preferences.run_mode,
+            self.jobs.status(),
+        )
+    }
+
     /// The session beside the stage its input runs over.
-    fn staged(&mut self, window: &Window) -> (&mut Session, Stage<'_, AppCtx<'_>>) {
+    fn staged<'a>(
+        &'a mut self,
+        window: &'a Window,
+        commands: &'a mut Commands<UiAction>,
+    ) -> (&'a mut Session, Stage<'a, AppCtx<'a>>) {
         let ctx = AppCtx::new(
             self.themes.shown(window),
             self.runtime.library.cur(),
@@ -575,8 +591,13 @@ impl App {
             self.preferences.run_mode,
             self.jobs.status(),
         );
-        let out = &mut self.requests;
-        (&mut self.session, Stage { ctx, out })
+        let stage = Stage {
+            ctx,
+            window,
+            out: &mut self.requests,
+            commands,
+        };
+        (&mut self.session, stage)
     }
 
     /// The session ends, its unsaved work saved or given up: no launch offers it, and no later
@@ -1371,8 +1392,8 @@ impl App {
         );
         self.checker
             .refill(&mut self.assets, self.themes.shown(window));
-        let (session, mut stage) = self.staged(window);
-        session.open_update(window, &mut stage);
+        let (session, mut stage) = self.staged(window, commands);
+        session.open_update(&mut stage);
         self.land_job(commands);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
             self.image_save = None;
@@ -1578,13 +1599,13 @@ impl palantir::App for App {
             land(AppCommand::OpenAt(path), commands);
         }
         for action in actions {
-            let (session, mut stage) = self.staged(window);
-            session.answer(window, action, &mut stage, commands);
+            let (session, mut stage) = self.staged(window, commands);
+            session.answer(action, &mut stage);
             self.run_commands(commands);
         }
         self.run_commands(commands);
-        let (session, mut stage) = self.staged(window);
-        session.settle(window, &mut stage);
+        let (session, mut stage) = self.staged(window, commands);
+        session.settle(&mut stage);
         self.run_commands(commands);
         // Every edit of the update has owed by here, so one run answers them all.
         self.spend_run();
@@ -1630,18 +1651,9 @@ impl App {
             ui.request_repaint_after(due);
         }
 
-        // The frame's read-only world, composed once; everything below derives its context from it.
-        let ctx = AppCtx::new(
-            self.themes.shown(ui),
-            self.runtime.library.cur(),
-            &self.run_state,
-            self.library_scan.library(),
-            self.preferences.run_mode,
-            self.jobs.status(),
-        );
         self.session.record(
             ui,
-            ctx,
+            self.ctx(ui),
             WindowParts {
                 preferences: &self.preferences,
                 status: StatusInputs {

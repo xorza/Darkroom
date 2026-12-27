@@ -1079,11 +1079,11 @@ fn chained(assets: Assets, waker: Waker) -> Chained {
     }
 }
 
-fn wires_anchored(app: &mut App, window: &Window) -> usize {
+fn wires_anchored(app: &App, window: &Window) -> usize {
     use crate::gui::port_ref::PortRef;
 
-    let (session, stage) = app.staged(window);
-    let doc = DocCtx::new(stage.ctx, &session.open);
+    let session = &app.session;
+    let doc = DocCtx::new(app.ctx(window), &session.open);
     let graph_ctx = GraphCtx::of(doc, GraphId::Main, window.display());
     let geometry = CanvasScenes::of(window, graph_ctx)
         .expect("the canvas recorded")
@@ -1120,7 +1120,7 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
     let Chained { mut counted, .. } = chained(host.assets(), host.window().waker());
     host.frame(target.as_target(), &mut counted);
     assert_eq!(counted.passes.get(), 2, "the warmup and the pass past it");
-    assert_eq!(wires_anchored(&mut counted.app, host.window()), 3);
+    assert_eq!(wires_anchored(&counted.app, host.window()), 3);
 }
 
 /// What the pointer does on the canvas is on screen in its own frame, by one record: a click on a
@@ -1443,7 +1443,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
-    assert_eq!(wires_anchored(&mut counted.app, ui.window()), 3);
+    assert_eq!(wires_anchored(&counted.app, ui.window()), 3);
     // The node's body, which a hidden node does not list; a delete and its undo keep the id.
     let body = |ui: &Harness| {
         ui.widgets(None)
@@ -1471,7 +1471,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     for by_keyboard in [true, false] {
         delete(&mut ui, &mut counted);
         assert_eq!(
-            wires_anchored(&mut counted.app, ui.window()),
+            wires_anchored(&counted.app, ui.window()),
             1,
             "the other wire"
         );
@@ -1486,7 +1486,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
         assert_eq!(counted.passes.get(), 2, "by keyboard {by_keyboard}");
         assert!(body(&ui).is_some(), "by keyboard {by_keyboard}");
         assert_eq!(
-            wires_anchored(&mut counted.app, ui.window()),
+            wires_anchored(&counted.app, ui.window()),
             3,
             "by keyboard {by_keyboard}"
         );

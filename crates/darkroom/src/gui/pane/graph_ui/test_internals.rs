@@ -25,7 +25,7 @@ use crate::gui::command::Availability;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::{CanvasScene, CanvasScenes};
@@ -34,6 +34,7 @@ use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
+use crate::gui::stage::Stage;
 use crate::gui::ui_action::UiAction;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
@@ -401,6 +402,21 @@ impl<'a> CanvasFrame<'a> {
         self.out
     }
 
+    /// The pane beside the stage its input runs over.
+    fn staged<'f>(
+        &'f mut self,
+        window: &'f Window,
+        commands: &'f mut Commands<UiAction>,
+    ) -> (&'f mut GraphUi, Stage<'f, GraphCtx<'f>>) {
+        let stage = Stage {
+            ctx: self.ctx.graph_ctx_on(window.display()),
+            window,
+            out: &mut self.out,
+            commands,
+        };
+        (self.graph_ui, stage)
+    }
+
     fn apply(&mut self) {
         if self.applies == AppliesIntents::Yes {
             let facts = self
@@ -421,52 +437,46 @@ impl App for CanvasFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        let ctx = self.ctx.graph_ctx_on(window.display());
-        let out = &mut self.out;
-        self.graph_ui.land_framing(window, &mut Stage { ctx, out });
+        let (graph_ui, mut stage) = self.staged(window, commands);
+        graph_ui.land_framing(&mut stage);
         self.apply();
         for ask in mem::take(self.asks) {
-            let ctx = self.ctx.graph_ctx_on(window.display());
-            let out = &mut self.out;
-            self.graph_ui.answer(
-                window,
-                ask,
-                PointerClaim::Free,
-                &mut Stage { ctx, out },
-                commands,
-            );
+            let (graph_ui, mut stage) = self.staged(window, commands);
+            graph_ui.answer(ask, PointerClaim::Free, &mut stage);
             self.apply();
         }
         for action in actions {
-            let ctx = self.ctx.graph_ctx_on(window.display());
-            let out = &mut self.out;
+            let (graph_ui, mut stage) = self.staged(window, commands);
+            let (ctx, stage) = (stage.ctx, &mut stage);
             match action {
-                UiAction::PaneCommand { graph, command, at } => {
-                    if command.availability(ctx) != Availability::Unavailable {
-                        let canvas = move |action| UiAction::Canvas { graph, action };
-                        command.raise(ctx, Some(at), canvas, out, commands);
+                UiAction::PaneCommand { command, at, .. } => {
+                    if command.availability(ctx) != Availability::Unavailable
+                        && let Some(action) =
+                            command.raise(ctx, Some(at), stage.out, stage.commands)
+                    {
+                        graph_ui.answer(action, PointerClaim::Free, stage);
                     }
                 }
-                UiAction::App(command) => out.push_app(command),
-                UiAction::Document(request) => out.document().push(request),
+                UiAction::App(command) => stage.out.push_app(command),
+                UiAction::Document(request) => stage.out.document().push(request),
                 UiAction::Library { compound, action } => {
-                    self.graph_ui
-                        .answer_library(compound, action, &mut Stage { ctx, out });
+                    graph_ui.answer_library(compound, action, stage);
                 }
                 UiAction::AddPreview { graph, output, pos } => {
                     let plan = PreviewSpawn::plan(ctx.library(), graph, output, pos);
-                    out.push_plan(graph, plan.expect("the row shows with the func"));
+                    stage
+                        .out
+                        .push_plan(graph, plan.expect("the row shows with the func"));
                 }
-                UiAction::Canvas { graph: _, action } => {
-                    let stage = &mut Stage { ctx, out };
-                    self.graph_ui
-                        .answer(window, action, PointerClaim::Free, stage, commands);
+                UiAction::Canvas { action, .. } => {
+                    graph_ui.answer(action, PointerClaim::Free, stage);
                 }
                 UiAction::Escape(mods) => {
-                    if self.graph_ui.gestures.in_flight() {
-                        self.graph_ui.gestures.cancel(ctx, out);
+                    if graph_ui.gestures.in_flight() {
+                        graph_ui.gestures.cancel(ctx, stage.out);
                     } else if mods == Modifiers::NONE && !ctx.selected().is_empty() {
-                        out.push_graph(ctx.graph(), GraphIntent::clear_selection());
+                        let clear = GraphIntent::clear_selection();
+                        stage.out.push_graph(ctx.graph(), clear);
                     }
                 }
                 UiAction::Command { .. }
@@ -477,8 +487,8 @@ impl App for CanvasFrame<'_> {
             }
             self.apply();
         }
-        let ctx = self.ctx.graph_ctx_on(window.display());
-        self.graph_ui.settle(window, ctx, &mut self.out);
+        let (graph_ui, mut stage) = self.staged(window, commands);
+        graph_ui.settle(&mut stage);
         self.apply();
     }
 

@@ -10,6 +10,7 @@ pub(crate) mod node_key;
 pub(crate) mod pane;
 pub(crate) mod path_type;
 pub(crate) mod port_ref;
+pub(crate) mod stage;
 pub(crate) mod state;
 pub(crate) mod theme;
 pub(crate) mod ui_action;

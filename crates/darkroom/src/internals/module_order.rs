@@ -46,7 +46,7 @@ fn no_module_of_gui_imports_against_the_order() {
             &["graph_ctx"],
             &["command"],
             &["ui_action"],
-            &["command_menu"],
+            &["command_menu", "stage"],
             &["widgets"],
             &["pane"],
             &["main_window"],

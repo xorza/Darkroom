@@ -12,7 +12,7 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{Commands, EditableLabel, Key, Modifiers, OpenEdit, Window};
+use palantir::{EditableLabel, Key, Modifiers, OpenEdit};
 use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
 
 use crate::core::document::tab_ref::TabRef;
@@ -28,12 +28,12 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
 use crate::gui::main_window::dock_panes;
 use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
+use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Debug)]
@@ -60,36 +60,30 @@ impl Session {
     }
 
     /// Ready the window for the frame's actions; see [`MainWindow::open_update`].
-    pub(crate) fn open_update(&mut self, window: &Window, stage: &mut Stage<'_, AppCtx<'_>>) {
+    pub(crate) fn open_update(&mut self, stage: &mut Stage<'_, AppCtx<'_>>) {
         let ctx = DocCtx::new(stage.ctx, &self.open);
-        self.main_window.open_update(window, &mut stage.with(ctx));
+        self.main_window.open_update(&mut stage.with(ctx));
         self.drain(stage.ctx.library(), stage.out);
     }
 
     /// Have the panes follow the document the frame's actions left, once they and the shell's
     /// commands are done; see [`MainWindow::settle`]. Leaves the app tier queued for the shell.
-    pub(crate) fn settle(&mut self, window: &Window, stage: &mut Stage<'_, AppCtx<'_>>) {
+    pub(crate) fn settle(&mut self, stage: &mut Stage<'_, AppCtx<'_>>) {
         let ctx = DocCtx::new(stage.ctx, &self.open);
-        self.main_window.settle(window, &mut stage.with(ctx));
+        self.main_window.settle(&mut stage.with(ctx));
         self.drain(stage.ctx.library(), stage.out);
     }
 
     /// Take one thing a person asked for on a widget, ahead of the frame's record. Leaves the app
     /// tier queued in the stage's requests for the shell.
-    pub(crate) fn answer(
-        &mut self,
-        window: &Window,
-        action: UiAction,
-        stage: &mut Stage<'_, AppCtx<'_>>,
-        commands: &mut Commands<UiAction>,
-    ) {
+    pub(crate) fn answer(&mut self, action: UiAction, stage: &mut Stage<'_, AppCtx<'_>>) {
         match action {
             UiAction::Command { command, at } => {
                 let active = self.open.document().active();
-                self.raise(window, active, command, at, stage, commands);
+                self.raise(active, command, at, stage);
             }
             UiAction::PaneCommand { graph, command, at } => {
-                self.raise(window, graph, command, Some(at), stage, commands);
+                self.raise(graph, command, Some(at), stage);
             }
             UiAction::App(command) => stage.out.push_app(command),
             UiAction::Document(request) => stage.out.document().push(request),
@@ -100,7 +94,7 @@ impl Session {
                 let graph = GraphId::Compound(compound);
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
                     let doc = DocCtx::new(stage.ctx, &self.open);
-                    let ctx = GraphCtx::of(doc, graph, window.display());
+                    let ctx = GraphCtx::of(doc, graph, stage.window.display());
                     self.main_window
                         .answer_library(compound, action, &mut stage.with(ctx));
                 }
@@ -108,19 +102,13 @@ impl Session {
             UiAction::Canvas { graph, action } => {
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
                     let doc = DocCtx::new(stage.ctx, &self.open);
-                    let ctx = GraphCtx::of(doc, graph, window.display());
-                    self.main_window.answer_canvas(
-                        window,
-                        graph,
-                        action,
-                        &mut stage.with(ctx),
-                        commands,
-                    );
+                    let ctx = GraphCtx::of(doc, graph, stage.window.display());
+                    self.main_window.answer_canvas(action, &mut stage.with(ctx));
                 }
             }
-            UiAction::Escape(mods) => self.escape(window, mods, stage),
+            UiAction::Escape(mods) => self.escape(mods, stage),
             UiAction::RenameTab(compound) => {
-                EditableLabel::start_editing(commands, dock_panes::rename_wid(compound));
+                EditableLabel::start_editing(stage.commands, dock_panes::rename_wid(compound));
             }
             UiAction::AddEvent(compound) => {
                 let add = |interface: &Interface| PortEdit::AddEvent {
@@ -138,9 +126,7 @@ impl Session {
                 }
             }
             UiAction::Viewer { target, action } => {
-                let previews = stage.ctx.run_state().previews();
-                self.main_window
-                    .answer_viewer(window, target, action, previews);
+                self.main_window.answer_viewer(target, action, stage);
             }
         }
         self.drain(stage.ctx.library(), stage.out);
@@ -149,13 +135,13 @@ impl Session {
     /// Esc acts once for the window: it takes back what any canvas on screen holds, under any
     /// modifiers, as those of a held drag are its own; a plain one with nothing held clears the
     /// active graph's selection.
-    fn escape(&mut self, window: &Window, mods: Modifiers, stage: &mut Stage<'_, AppCtx<'_>>) {
+    fn escape(&mut self, mods: Modifiers, stage: &mut Stage<'_, AppCtx<'_>>) {
         let ctx = DocCtx::new(stage.ctx, &self.open);
-        if self.main_window.cancel(window, &mut stage.with(ctx)) || mods != Modifiers::NONE {
+        if self.main_window.cancel(&mut stage.with(ctx)) || mods != Modifiers::NONE {
             return;
         }
         let graph = ctx.active();
-        if !GraphCtx::of(ctx, graph, window.display())
+        if !GraphCtx::of(ctx, graph, stage.window.display())
             .selected()
             .is_empty()
         {
@@ -250,20 +236,23 @@ impl Session {
 
     /// Raise `command` against `graph`, where it is available there. Undo and Redo apply here, so the
     /// tab one brings forward records in this frame; every other command goes through
-    /// [`Command::raise`].
+    /// [`Command::raise`]. What it asks of the pane is answered here too, ahead of the actions that
+    /// came after it.
     fn raise(
         &mut self,
-        window: &Window,
         graph: GraphId,
         command: Command,
         at: Option<Vec2>,
         stage: &mut Stage<'_, AppCtx<'_>>,
-        commands: &mut Commands<UiAction>,
     ) {
         if !self.open.document().holds_tab(TabRef::Graph(graph)) {
             return;
         }
-        let ctx = GraphCtx::of(DocCtx::new(stage.ctx, &self.open), graph, window.display());
+        let ctx = GraphCtx::of(
+            DocCtx::new(stage.ctx, &self.open),
+            graph,
+            stage.window.display(),
+        );
         if command.availability(ctx) == Availability::Unavailable {
             return;
         }
@@ -271,8 +260,10 @@ impl Session {
             Command::Undo => self.undo(stage.out),
             Command::Redo => self.redo(stage.out),
             _ => {
-                let canvas = move |action| UiAction::Canvas { graph, action };
-                command.raise(ctx, at, canvas, stage.out, commands);
+                let stage = &mut stage.with(ctx);
+                if let Some(action) = command.raise(ctx, at, stage.out, stage.commands) {
+                    self.main_window.answer_canvas(action, stage);
+                }
             }
         }
     }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use palantir::{Click, Drag, DragPhase, Modifiers, PointerButton, UiCommands};
+use palantir::{Click, Drag, DragPhase, Modifiers, PointerButton};
 use scenarium::Node;
 
 use crate::core::document::item_id::ItemId;
@@ -33,6 +33,7 @@ use crate::gui::pane::graph_ui::probe::scribble::Scribble;
 use crate::gui::pane::graph_ui::probe::tie_line::TieLine;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::stage::Stage;
 
 /// The one drag that holds the pointer, the camera's beside it, and the canvas's menus.
 #[derive(Debug, Default)]
@@ -124,16 +125,15 @@ impl Gestures {
         grip: Grip,
         drag: Drag,
         others: PointerClaim,
-        ctx: CanvasCtx<'_>,
-        out: &mut Requests,
-        commands: &mut UiCommands,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
     ) {
+        let ctx = stage.ctx;
         if CameraGesture::takes(grip) {
-            self.camera.drag(grip, &drag, ctx, out);
+            self.camera.drag(grip, &drag, ctx, stage.out);
             return;
         }
         if drag.phase == DragPhase::Started && self.may_act(others) {
-            let gesture = HeldGesture::start(grip, &drag, ctx, out);
+            let gesture = HeldGesture::start(grip, &drag, ctx, stage.out);
             self.held = gesture.map(|gesture| Held {
                 grip,
                 last: drag,
@@ -149,15 +149,15 @@ impl Gestures {
             return;
         };
         match drag.phase {
-            DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, out),
+            DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, stage.out),
             DragPhase::Stopped => {
-                let dropped = held.gesture.release(&drag, ctx, out);
+                let dropped = held.gesture.release(&drag, ctx, stage.out);
                 self.held = None;
                 if let Some(port) = dropped {
                     let aim = Aim::of(ctx, Some(drag.at));
                     let purpose = Purpose::Wire(port);
                     self.new_node_ui
-                        .open(purpose, aim, ctx.graph_ctx(), commands);
+                        .open(purpose, aim, &mut stage.with(ctx.graph_ctx()));
                 }
             }
             // Nobody finished it.
@@ -171,10 +171,9 @@ impl Gestures {
         on: ClickTarget,
         button: PointerButton,
         click: Click,
-        ctx: CanvasCtx<'_>,
-        out: &mut Requests,
-        commands: &mut UiCommands,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
     ) {
+        let ctx = stage.ctx;
         let graph_ctx = ctx.graph_ctx();
         let graph = graph_ctx.graph();
         let item = match on {
@@ -183,10 +182,10 @@ impl Gestures {
                     Some(CanvasGesture::NewNode) => {
                         let aim = Aim::of(ctx, Some(click.at));
                         self.new_node_ui
-                            .open(Purpose::Add, aim, graph_ctx, commands);
+                            .open(Purpose::Add, aim, &mut stage.with(graph_ctx));
                     }
                     Some(CanvasGesture::Deselect) if !graph_ctx.selected().is_empty() => {
-                        out.push_graph(graph, GraphIntent::clear_selection());
+                        stage.out.push_graph(graph, GraphIntent::clear_selection());
                     }
                     _ => {}
                 }
@@ -202,7 +201,7 @@ impl Gestures {
                 ItemId::Node(node) => self.node_menu.open_on(click.at, graph_ctx, node),
                 ItemId::Tie(tie) => self.tie_menu.open_on(click.at, graph_ctx, tie),
             };
-            out.extend_graph(graph, selected);
+            stage.out.extend_graph(graph, selected);
             return;
         }
         // A double click on an instance enters its compound; its first click selected it.
@@ -210,11 +209,15 @@ impl Gestures {
             && let ItemId::Node(node) = item
             && let Some(compound) = graph_ctx.body().find(node).and_then(Node::compound)
         {
-            out.push_enter(compound, graph_ctx.through().map(|path| path.child(node)));
+            stage
+                .out
+                .push_enter(compound, graph_ctx.through().map(|path| path.child(node)));
             return;
         }
         let mode = ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT));
-        out.extend_graph(graph, GraphIntent::click(mode, graph_ctx.selected(), item));
+        stage
+            .out
+            .extend_graph(graph, GraphIntent::click(mode, graph_ctx.selected(), item));
     }
 
     /// Takes back what is held and closes every menu, as Esc does.

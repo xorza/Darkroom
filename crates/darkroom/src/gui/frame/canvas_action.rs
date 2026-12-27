@@ -25,8 +25,12 @@ pub(crate) enum CanvasAction {
         node_id: NodeId,
         at: Option<Vec2>,
     },
-    /// Paste the clip `text` holds, centered.
+    /// Ask the clipboard for its text, which comes as [`Self::PasteText`].
     Paste {
+        at: Option<Vec2>,
+    },
+    /// Paste the clip `text` holds, centered.
+    PasteText {
         text: String,
         at: Option<Vec2>,
     },

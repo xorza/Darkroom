@@ -79,9 +79,9 @@ use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::pane::graph_ui::canvas;
+use crate::gui::stage::Stage;
 use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
@@ -476,13 +476,15 @@ impl App for Editor {
                 self.preferences.run_mode,
                 None,
             ),
+            window,
             out: &mut self.requests,
+            commands,
         };
-        self.session.open_update(window, &mut stage);
+        self.session.open_update(&mut stage);
         for action in actions {
-            self.session.answer(window, action, &mut stage, commands);
+            self.session.answer(action, &mut stage);
         }
-        self.session.settle(window, &mut stage);
+        self.session.settle(&mut stage);
         self.run_commands();
     }
 

@@ -30,6 +30,7 @@ use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
 use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::gesture::new_node_ui;
 use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
@@ -320,6 +321,54 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
         ),
         "the chord is raised before the record, the chip during it: {commands:?}"
     );
+}
+
+/// A command only the canvas answers acts ahead of the input that came after it: a scroll pans
+/// under the zoom, and Esc closes the palette Add Node opened, in one frame as in two.
+#[test]
+fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
+    let outer = canvas::outer_wid(GraphId::Main);
+    let viewport = |zooms: bool, split: bool, scrolls: bool| {
+        let mut test = SessionHarness::new(DocumentFixture::probes(1));
+        test.prime(3);
+        if zooms {
+            test.ui.key(Command::ZoomIn.chord_keys());
+        }
+        if split {
+            test.frame();
+        }
+        if scrolls {
+            test.ui.scroll_pixels(outer, Vec2::new(0.0, -40.0));
+        }
+        test.frame();
+        test.session.open.document().view(GraphId::Main).viewport
+    };
+    let in_two = viewport(true, true, true);
+    assert_eq!(viewport(true, false, true), in_two);
+    assert_ne!(viewport(true, false, false), in_two, "the scroll counts");
+    assert_ne!(viewport(false, false, true), in_two, "the zoom counts");
+
+    for (split, escapes, open) in [
+        (false, false, true),
+        (true, true, false),
+        (false, true, false),
+    ] {
+        let mut test = SessionHarness::new(DocumentFixture::probes(1));
+        test.prime(3);
+        test.ui.hover(outer);
+        test.frame();
+        test.ui.key(Command::AddNode.chord_keys());
+        if split {
+            test.frame();
+        }
+        if escapes {
+            test.ui.key(Key::Escape);
+        }
+        test.frame();
+        test.frame();
+        let shown = test.ui.rect(new_node_ui::results_wid()).is_some();
+        assert_eq!(shown, open, "split {split}, escapes {escapes}");
+    }
 }
 
 /// A refresh or an event that starts under a press on the run chip leaves it Run, and a run asked

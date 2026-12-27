@@ -15,7 +15,6 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::CanvasMenu;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::gesture::aim::Aim;
@@ -24,6 +23,7 @@ use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::NodePalette;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
+use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 
@@ -117,22 +117,16 @@ impl NewNodeUi {
     }
 
     /// Opens the palette for `purpose` at `aim`.
-    pub(crate) fn open(
-        &mut self,
-        purpose: Purpose,
-        aim: Aim,
-        graph_ctx: GraphCtx<'_>,
-        commands: &mut UiCommands,
-    ) {
+    pub(crate) fn open(&mut self, purpose: Purpose, aim: Aim, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.world_pos = aim.world;
         self.purpose = purpose;
         self.menu.open_at(aim.window);
         self.search.text.clear();
         self.search.folded.clear();
-        let palette = self.palette(graph_ctx);
+        let palette = self.palette(stage.ctx);
         self.search.list(&palette);
         // One opened again before the last was gone from a record keeps that one's scroll.
-        Scroll::set_offset(commands, results_wid(), Vec2::ZERO);
+        Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
     }
 
     /// Lists the rows of an open palette anew where the definitions they were read off moved.
@@ -144,17 +138,12 @@ impl NewNodeUi {
     }
 
     /// The search field holds `query`.
-    pub(crate) fn search(
-        &mut self,
-        query: String,
-        graph_ctx: GraphCtx<'_>,
-        commands: &mut UiCommands,
-    ) {
+    pub(crate) fn search(&mut self, query: String, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.search.text = query;
         if self.search.fold() {
-            let palette = self.palette(graph_ctx);
+            let palette = self.palette(stage.ctx);
             self.search.list(&palette);
-            self.search.reveal(commands);
+            self.search.reveal(stage.commands);
         }
     }
 

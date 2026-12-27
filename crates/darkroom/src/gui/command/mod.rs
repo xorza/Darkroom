@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use glam::Vec2;
-use palantir::{Commands, DockOperation, Key, Shortcut, ShortcutMods, TabGroup};
+use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, UiCommands};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
@@ -474,19 +474,18 @@ impl Command {
 
     /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
     /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
-    /// operation that shows it, and what only the graph's pane can do as what `canvas` makes of a
-    /// [`CanvasAction`]. `at` is the pointer's place. The caller found the command available; one
-    /// whose target went since raises nothing.
-    pub(crate) fn raise<A>(
+    /// operation that shows it. What only the graph's pane can do comes back, for the caller to
+    /// have the pane answer. `at` is the pointer's place. The caller found the command available;
+    /// one whose target went since raises nothing.
+    #[must_use = "the pane answers it"]
+    pub(crate) fn raise(
         self,
         ctx: GraphCtx<'_>,
         at: Option<Vec2>,
-        canvas: impl Fn(CanvasAction) -> A + 'static,
         out: &mut Requests,
-        commands: &mut Commands<A>,
-    ) {
+        commands: &mut UiCommands,
+    ) -> Option<CanvasAction> {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
-        let frame = |framing| canvas(CanvasAction::Frame(framing));
         match self {
             Self::NewDocument => out.push_app(AppCommand::File(FileCommand::New)),
             Self::OpenDocument => out.push_app(AppCommand::File(FileCommand::Open)),
@@ -498,15 +497,13 @@ impl Command {
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
             Self::Cut => {
-                let taken = clip_commands::copy(commands, document, graph, library, ctx.selected());
+                let taken = clip_commands::copy(ctx, commands);
                 out.extend_graph(graph, GraphIntent::remove(&taken));
             }
             Self::Copy => {
-                clip_commands::copy(commands, document, graph, library, ctx.selected());
+                clip_commands::copy(ctx, commands);
             }
-            Self::Paste => {
-                commands.paste_text(move |text| canvas(CanvasAction::Paste { text, at }));
-            }
+            Self::Paste => return Some(CanvasAction::Paste { at }),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
@@ -524,15 +521,13 @@ impl Command {
                 );
             }
             Self::Rename => {
-                if let Some(node_id) = only_live_node(ctx) {
-                    commands.send(canvas(CanvasAction::Rename(node_id)));
-                }
+                return only_live_node(ctx).map(CanvasAction::Rename);
             }
-            Self::ZoomIn => commands.send(frame(ViewFraming::Step(ZoomStep::In))),
-            Self::ZoomOut => commands.send(frame(ViewFraming::Step(ZoomStep::Out))),
-            Self::ZoomToActual => commands.send(frame(ViewFraming::Actual)),
-            Self::ZoomToFit => commands.send(frame(ViewFraming::Fit)),
-            Self::ZoomToSelection => commands.send(frame(ViewFraming::Selection)),
+            Self::ZoomIn => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::In))),
+            Self::ZoomOut => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::Out))),
+            Self::ZoomToActual => return Some(CanvasAction::Frame(ViewFraming::Actual)),
+            Self::ZoomToFit => return Some(CanvasAction::Frame(ViewFraming::Fit)),
+            Self::ZoomToSelection => return Some(CanvasAction::Frame(ViewFraming::Selection)),
             Self::ShowPane(kind) => out.push_show(kind.tab()),
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
@@ -561,11 +556,10 @@ impl Command {
                     ctx.run_mode().toggled(),
                 )));
             }
-            Self::AddNode => commands.send(canvas(CanvasAction::AddNode { at })),
+            Self::AddNode => return Some(CanvasAction::AddNode { at }),
             Self::ReplaceNode => {
-                if let Some(node_id) = replaceable(ctx) {
-                    commands.send(canvas(CanvasAction::Replace { node_id, at }));
-                }
+                let replace = |node_id| CanvasAction::Replace { node_id, at };
+                return replaceable(ctx).map(replace);
             }
             Self::OpenCompound => {
                 if let Some(instance) = only_instance(ctx) {
@@ -625,6 +619,7 @@ impl Command {
                 }
             }
         }
+        None
     }
 }
 
