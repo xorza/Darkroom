@@ -185,9 +185,12 @@ arguments after a `--`; each submodule runs its own.
   `Display` too, which a chain prints twice; the cause in `Display` alone,
   which no caller can walk to
   ([error-handling project group](https://blog.rust-lang.org/inside-rust/2021/07/01/What-the-error-handling-project-group-is-working-towards.html)).
-- **One behavior in every build and on every platform**, unless the difference is speed alone or
-  the system decides it: a person's settings, what a device can hold. Refused: a diagnostic on in
-  debug alone.
+- **One behavior in every build.** Refused: a diagnostic on in debug alone.
+- **One behavior on every platform is the direction, not a strict rule**: of two designs, take the
+  one that behaves alike on more systems, and close a gap where that can be done well. One that
+  stays says why where it is decided: it is speed alone, the system decides it (a person's
+  settings, what a device can hold), or closing it costs more than it gives. The bits a computation
+  gives stay a rule, as the entries on `common::Libm` and the vector kernels say.
 - **No backward compatibility.** Change serialized shapes and the workspace
   crates' APIs freely: no migrations, compat shims, legacy deserializers or
   legacy-format tests. `palantir`'s public API waits for a go-ahead, as its

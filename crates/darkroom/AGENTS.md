@@ -23,9 +23,10 @@ desktop for an agent or a test.
 - **See the editor through MCP.** `darkroom_open` with `copy: true` unless you mean to edit the
   file, then `darkroom_state` and `darkroom_ui` for text, `darkroom_shot` when the look matters,
   `darkroom_act` for a batch of input, `darkroom_wait_run` for a run.
-- **A second pass is the last resort**: settle the state before it records, or in the pass that
-  reads it. A relayout, a second record pass or another frame stays only where it is the
-  idiomatic answer, with a comment at the site.
+- **A relayout, a redraw or a repaint asked for is the last resort**: settle the state before it
+  records, or in the pass that reads it, so the frame that brings a change shows it whole. A
+  relayout, a second record pass, another frame or a repaint past what changed stays only where it
+  is the idiomatic answer, with a comment at the site.
 - **Never sleep or count frames.** Each action waits until the editor settles; work off the frame
   reports through `App::is_busy` and wake the window through `Ui::waker`.
 - **Sizes come from the theme's scales**; a literal at a call site is a missing token.
