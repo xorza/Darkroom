@@ -152,9 +152,9 @@ pub(super) fn bundle_wid(idx: usize) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
 
     use crate::core::io::export::{ExportPath, ExportPathKind};
     use crate::gui::app::confirm_dialog::part_wid;
@@ -183,7 +183,7 @@ mod tests {
             bundled: vec![false; 4],
         };
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(900, 700));
+        let mut h = test_internals::harness(UVec2::new(900, 700));
         h.prime(2, |ui| {
             dialog.record(ui, &theme);
         });

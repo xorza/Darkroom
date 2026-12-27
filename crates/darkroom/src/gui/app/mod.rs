@@ -1,21 +1,22 @@
+use crate::core::document::tab_ref::TabRef;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use std::vec;
 
-use crate::gui::ui_action::Ui;
-use crate::gui::ui_action::UiAction;
-use common::ErrorChain;
+use crate::gui::ui_action::{Ui, UiAction};
+use common::{ErrorChain, process};
 use palantir::{
-    Assets, ColorScheme, DebugOverlayConfig, Frame, RecordPass, UiPreferences, Waker,
+    Assets, ColorScheme, Commands, DebugOverlayConfig, Frame, Image, UiPreferences, Waker, Window,
     WindowSettings,
 };
 use scenarium::Binding;
-use scenarium::CompoundId;
 use scenarium::ConstValue;
 use scenarium::FileMode;
 use scenarium::Library;
+use scenarium::{CompoundId, GraphId};
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
@@ -50,23 +51,23 @@ use crate::gui::app::discard_dialog::{
 use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialog};
 use crate::gui::app::error::{DrivenOpenError, NonUnicodePath, ViewCaptureError};
 use crate::gui::app::export_dialog::ExportDialog;
+use crate::gui::app::held_ask::{HeldAsk, HeldAsks};
 use crate::gui::app::image_save::ImageSave;
 use crate::gui::app::quit_flag::QuitFlag;
 use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
 use crate::gui::app::replace_dialog::ReplaceDialog;
-use crate::gui::app::screenshot_ask::Landed;
 use crate::gui::app::session::Session;
-use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
 use crate::gui::dialogs::dialog_start::DialogStart;
 use crate::gui::dialogs::{DialogFallback, Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand, ViewCommand,
+    AppCommand, CaptureTarget, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand,
+    ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::frame::held_ask::HeldAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::pane::preferences;
 use crate::gui::path_type::PathType;
 use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
@@ -80,18 +81,17 @@ mod discard_dialog;
 mod document_dialog;
 pub(crate) mod error;
 mod export_dialog;
+mod held_ask;
 mod image_save;
 pub(crate) mod quit_flag;
 mod recover_dialog;
 mod replace_dialog;
-pub(crate) mod screenshot_ask;
 pub(crate) mod session;
-pub(crate) mod view_capture;
 
 /// The editor shell: it owns the open document and the runtime services evaluating it, and lends
 /// the document to the [`Session`] that authors each frame, plus preferences, dialogs, theme and
-/// exit policy. `record` runs once per pass: the first drains external queues, and each runs
-/// `Session::open_pass` and `Session::record`.
+/// exit policy. `update` takes in what came since the last frame, from the person and from what runs
+/// off the frame, and `record`, once a pass, runs `Session::open_pass` and `Session::record`.
 #[derive(Debug)]
 pub(crate) struct App {
     /// Replaced as a unit when a different file is opened, as neither outlives the other.
@@ -136,8 +136,6 @@ pub(crate) struct App {
     recover: Option<RecoverPrompt>,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
-    /// The image of the window a View command waits on; a second command replaces the first.
-    capture: Option<ViewCapture>,
     /// The image a capture took, while it is written.
     image_save: Option<ImageSave>,
     /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
@@ -147,9 +145,11 @@ pub(crate) struct App {
     /// The document the desktop handed over since the last frame, which opens it; the last one, as
     /// each takes the open document's place.
     handed_over: Option<PathBuf>,
-    /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
-    /// its app tier once the pass is over. A field only so the allocation is reused.
+    held: HeldAsks,
+    /// The frame's request queue, lent to the session and drained of its app tier in
+    /// [`Self::update`](palantir::App::update). A field only so the allocation is reused.
     requests: Requests,
+    waker: Waker,
 }
 
 /// Whether a transition went through: a cancelled picker and a file that does not load drop it.
@@ -236,7 +236,7 @@ impl App {
             dialogs,
             debug_overlay,
         } = launch;
-        let wake = wake_of(waker);
+        let wake = wake_of(waker.clone());
         let themes = Themes::new();
         let window = WindowSettings {
             light: themes.load(ColorScheme::Light, &mut assets),
@@ -253,7 +253,11 @@ impl App {
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
         let jobs = FileJobs::new(Arc::clone(&wake));
-        let runtime = RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
+        let runtime = RuntimeHost::new(
+            Arc::clone(&wake),
+            &preferences.ml_models,
+            preferences.memory_headroom,
+        );
         let (recovery, left) = open_recovery(recovery.as_ref(), &mut status);
         let mut app = Self {
             session: Session::new(OpenDocument::new_document()),
@@ -274,10 +278,11 @@ impl App {
             recovery,
             recover: RecoverPrompt::new(left),
             dialogs,
-            capture: None,
             image_save: None,
             memory_sampler: MemorySampler::default(),
             handed_over: None,
+            held: HeldAsks::default(),
+            waker,
             requests: Requests::default(),
         };
         // The document the launch opened owes a run, as one a later open adopts does.
@@ -334,7 +339,7 @@ impl App {
     /// Run every queued command, in order; one a command queues runs too. Popped one at a time,
     /// as running one needs all of `self`. An edit that landed takes a warning about an earlier
     /// one down, asked before each command, as an undo run here lands one and queues its own.
-    fn run_commands(&mut self) {
+    fn run_commands(&mut self, commands: &mut Commands<UiAction>) {
         loop {
             if self.requests.take_edit_landed() {
                 self.status.succeeded(StatusFamily::Edit);
@@ -342,14 +347,12 @@ impl App {
             let Some(command) = self.requests.pop_app() else {
                 break;
             };
-            self.run_command(command);
+            self.run_command(command, commands);
         }
     }
 
-    /// Run a command the frame raised, once the pass is over: each needs `&mut App`, a blocking
-    /// dialog, or both. Only an edit can strand the canvas's cached geometry, and it owes that on
-    /// the requests.
-    fn run_command(&mut self, command: AppCommand) {
+    /// Run a command ahead of the record: each needs `&mut App`, a blocking dialog, or both.
+    fn run_command(&mut self, command: AppCommand, commands: &mut Commands<UiAction>) {
         match command {
             // Both replace the open document, so they clear the
             // unsaved-changes guard before doing anything.
@@ -368,7 +371,10 @@ impl App {
                 self.status.succeeded(StatusFamily::Edit);
                 self.run(run);
             }
-            AppCommand::PickMlModel(kind) => self.pick_ml_model(kind),
+            AppCommand::PickMlModel(kind) => {
+                self.pick_ml_model(kind);
+                preferences::recheck(commands, kind);
+            }
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
                 if self.refused_by_job() {
@@ -402,7 +408,14 @@ impl App {
             }
             AppCommand::PickPath(pick) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
-                self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
+                capture(CaptureTarget::Clipboard, commands);
+            }
+            AppCommand::View(ViewCommand::Captured { target, shot }) => {
+                let ended = match shot {
+                    Ok(shot) => self.deliver(shot.image().clone(), target, commands),
+                    Err(refusal) => Err(ViewCaptureError::Refused(refusal)),
+                };
+                self.report_view(ended);
             }
             AppCommand::View(ViewCommand::ConvertFull { program_id }) => {
                 self.run_state.previews_mut().convert_full(program_id);
@@ -413,7 +426,7 @@ impl App {
                 let name = SavedFile::PNG.file_name(stem.unwrap_or(UNTITLED));
                 let start = DialogStart::beside(path).named(name);
                 if let Some(path) = self.dialogs.save_path(SavedFile::PNG, &start) {
-                    self.capture = Some(ViewCapture::new(CaptureTarget::Png(path)));
+                    capture(CaptureTarget::Png(path), commands);
                 }
             }
             AppCommand::Pane { graph, ask } => self.session.ask_pane(graph, ask),
@@ -421,14 +434,20 @@ impl App {
             AppCommand::Redo => self.session.redo(&mut self.requests),
             AppCommand::Quit => self.guard_discard(PendingTransition::Quit),
             AppCommand::SetRunMode(mode) => self.preferences.run_mode = mode,
+            AppCommand::SetViewerBg(bg) => self.preferences.viewer.bg = bg,
+            AppCommand::SetViewerFilter(filter) => self.preferences.viewer.mag_filter = filter,
+            // A missing opener logs and degrades: the link has no error to show.
+            AppCommand::OpenUrl(url) => process::open_url(url, move |error| {
+                tracing::warn!("failed to open url {url}: {}", ErrorChain::new(&error));
+            }),
             AppCommand::Warn(line) => self.status.warn(StatusFamily::Edit, line),
         }
     }
 
     /// Mirror the window's geometry into the preferences, in memory only, so a save on quit
     /// writes it. A maximized window's is the one it returns to.
-    fn track_window_state(&mut self, ui: &Ui) {
-        let geom = ui.geometry();
+    fn track_window_state(&mut self, window: &Window) {
+        let geom = window.geometry();
         self.preferences.window = Some(WindowState {
             size: geom.inner_size,
             maximized: geom.placement.maximized,
@@ -537,53 +556,34 @@ impl App {
     }
 
     /// Open `path`, a document the desktop hands over through
-    /// [`crate::platform::route_opened_documents`], in the next frame: between two, no field can
-    /// commit what is typed in it.
+    /// [`crate::platform::route_opened_documents`], in the next frame's update.
     pub(crate) fn hand_over(&mut self, path: PathBuf) {
         self.handed_over = Some(path);
     }
 
-    /// The window's close button, which asks what File ▸ Quit does. The window never closes by
-    /// itself: a quit closes it, whichever way it was asked.
-    fn answer_close_request(&mut self, ui: &mut Ui) {
-        if ui.close_requested() {
-            ui.keep_open();
-            self.ask(ui, HeldAsk::App(AppCommand::Quit));
-        }
-    }
-
     /// Answer `ask` once the field being edited has committed, at once where none is.
-    fn ask(&mut self, ui: &mut Ui, ask: HeldAsk) {
-        if let Some(ask) = self.requests.hold(ui, ask) {
-            self.answer(ui, ask);
+    fn ask(&mut self, window: &Window, ask: HeldAsk, commands: &mut Commands<UiAction>) {
+        if let Some(ask) = self.held.hold(window, ask) {
+            self.answer(window, ask, commands);
         }
     }
 
-    fn answer(&mut self, ui: &Ui, ask: HeldAsk) {
+    fn answer(&mut self, window: &Window, ask: HeldAsk, commands: &mut Commands<UiAction>) {
         match ask {
-            HeldAsk::Chord(command) => {
-                let (session, mut stage) = self.staged(ui);
-                session.raise(ui, command, &mut stage);
+            HeldAsk::Action(action) => {
+                let (session, mut stage) = self.staged(window);
+                session.answer(window, action, &mut stage, commands);
             }
-            HeldAsk::App(command) => self.run_command(command),
             HeldAsk::LandOpen { path, loaded } => self.land_open(path, loaded),
             HeldAsk::LandQuit => self.land_quit(),
         }
-        self.run_commands();
-    }
-
-    /// Answer what waited for the edit the pass's record committed. It paints in a second pass.
-    fn release_held(&mut self, ui: &Ui) {
-        for ask in self.requests.take_held() {
-            self.answer(ui, ask);
-            self.requests.owe_relayout();
-        }
+        self.run_commands(commands);
     }
 
     /// The session beside the stage its input runs over.
-    fn staged(&mut self, ui: &Ui) -> (&mut Session, Stage<'_, AppCtx<'_>>) {
+    fn staged(&mut self, window: &Window) -> (&mut Session, Stage<'_, AppCtx<'_>>) {
         let ctx = AppCtx::new(
-            self.themes.shown(ui),
+            self.themes.shown(window),
             self.runtime.library.cur(),
             &self.run_state,
             self.library_scan.library(),
@@ -792,7 +792,7 @@ impl App {
     }
 
     /// Take in the job that ended.
-    fn land_job(&mut self, ui: &mut Ui) {
+    fn land_job(&mut self, window: &Window, commands: &mut Commands<UiAction>) {
         let Some(result) = self.jobs.poll() else {
             return;
         };
@@ -825,7 +825,7 @@ impl App {
                     self.status.warn(StatusFamily::Job, line);
                     self.stay_open();
                 } else if self.session.awaited.as_ref().is_some_and(Awaited::is_quit) {
-                    self.ask(ui, HeldAsk::LandQuit);
+                    self.ask(window, HeldAsk::LandQuit, commands);
                 }
             }
             JobResult::Exported(Err(error)) => {
@@ -834,7 +834,7 @@ impl App {
                 self.stay_open();
             }
             JobResult::Opened { path, loaded } => {
-                self.ask(ui, HeldAsk::LandOpen { path, loaded });
+                self.ask(window, HeldAsk::LandOpen { path, loaded }, commands);
             }
         }
     }
@@ -898,6 +898,14 @@ impl App {
     /// Open a file dialog for a path constant and apply what it answered as an edit, after
     /// authoring.
     fn pick_path(&mut self, pick: PathPick) {
+        let graph = match pick.target {
+            PathPickTarget::Input { graph, .. } => graph,
+            PathPickTarget::InterfaceDefault { compound, .. } => GraphId::Compound(compound),
+        };
+        let document = self.session.open.document();
+        if !document.holds_tab(TabRef::Graph(graph)) {
+            return;
+        }
         let extensions: Vec<&str> = pick
             .path_type
             .extensions(self.runtime.library.cur())
@@ -1356,9 +1364,9 @@ impl App {
         self.run(RunCommand::Previews);
     }
 
-    /// Take in what the host and the worker queued, for this pass's record to read.
-    fn sweep(&mut self, ui: &mut Ui) {
-        self.track_window_state(ui);
+    /// Take in what the host and the worker queued.
+    fn sweep(&mut self, window: &Window, commands: &mut Commands<UiAction>) {
+        self.track_window_state(window);
 
         // Everything derived from the run and the document is swept here, once a frame. These
         // caches outlive the scene on purpose (a closed tab must resolve its port centers the frame
@@ -1375,9 +1383,10 @@ impl App {
             &mut self.assets,
             self.session.open.document(),
         );
-        self.checker.refill(&mut self.assets, self.themes.shown(ui));
+        self.checker
+            .refill(&mut self.assets, self.themes.shown(window));
         self.session.reconcile_caches();
-        self.land_job(ui);
+        self.land_job(window, commands);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
             self.image_save = None;
             self.report_view(saved);
@@ -1442,33 +1451,24 @@ impl App {
         }
     }
 
-    /// Hand the image that landed this frame to the capture that asked for it.
-    fn deliver_capture(&mut self, ui: &Ui) {
-        let Some(landed) = self.capture.as_ref().and_then(|capture| capture.landed(ui)) else {
-            return;
-        };
-        let capture = self
-            .capture
-            .take()
-            .expect("the capture its image landed for");
-        let shot = match landed {
-            Landed::Shot(shot) => shot,
-            Landed::Refused(refusal) => {
-                return self.report_view(Err(ViewCaptureError::Refused(refusal)));
-            }
-        };
-        match capture.into_target() {
+    /// Put an image of the window where it was asked for: on the clipboard at once, in a file off the
+    /// frame, whose end [`Self::sweep`] reports.
+    fn deliver(
+        &mut self,
+        image: Image,
+        target: CaptureTarget,
+        commands: &mut Commands<UiAction>,
+    ) -> Result<(), ViewCaptureError> {
+        match target {
             CaptureTarget::Clipboard => {
-                ui.clipboard().set_image(shot.image());
-                self.report_view(Ok(()));
+                commands.copy_image(image);
+                Ok(())
             }
             CaptureTarget::Png(path) => {
                 // One still being written has had a dialog's time to end.
-                if let Some(before) = self.image_save.take() {
-                    self.report_view(before.land());
-                }
-                let image = shot.image().clone();
-                self.image_save = Some(ImageSave::start(image, path, wake_of(ui.waker())));
+                let before = self.image_save.take().map_or(Ok(()), ImageSave::land);
+                self.image_save = Some(ImageSave::start(image, path, wake_of(self.waker.clone())));
+                before
             }
         }
     }
@@ -1482,6 +1482,13 @@ impl App {
                 .error(StatusFamily::View, ErrorChain::new(&error).to_string()),
         }
     }
+}
+
+/// Ask for an image of the window as this frame paints it.
+fn capture(target: CaptureTarget, commands: &mut Commands<UiAction>) {
+    commands.screenshot(None, move |shot| {
+        UiAction::App(AppCommand::View(ViewCommand::Captured { target, shot }))
+    });
 }
 
 fn wake_of(waker: Waker) -> Wake {
@@ -1566,6 +1573,30 @@ fn unicode(path: PathBuf) -> Result<String, NonUnicodePath> {
 impl palantir::App for App {
     type Action = UiAction;
 
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        for ask in self.held.take_ready() {
+            self.answer(window, ask, commands);
+        }
+        // What the last record raised, as a viewer its full-resolution image.
+        self.run_commands(commands);
+        self.sweep(window, commands);
+        if let Some(path) = self.handed_over.take() {
+            let open = UiAction::App(AppCommand::OpenAt(path));
+            self.ask(window, HeldAsk::Action(open), commands);
+        }
+        for action in actions {
+            self.ask(window, HeldAsk::Action(action), commands);
+        }
+        self.run_commands(commands);
+        // The record ahead lays out what these changed.
+        self.requests.forgive_relayout();
+    }
+
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window_settings());
         self.show(ui);
@@ -1588,35 +1619,16 @@ impl App {
             self.preferences.color_scheme,
             self.preferences.interface_size,
         );
-        debug_assert!(
-            self.requests.holds_none(),
-            "the last pass left an ask waiting"
-        );
-        let pass = ui.record_pass();
-        // The warmup's record reads what the sweeps set up too. The first frame's next pass sweeps
-        // again, which costs a lookup per entry.
-        if pass != RecordPass::Second {
-            self.sweep(ui);
-            self.run_commands();
-            if let Some(path) = self.handed_over.take() {
-                self.ask(ui, HeldAsk::App(AppCommand::OpenAt(path)));
-            }
-        }
-        if pass == RecordPass::First {
-            self.deliver_capture(ui);
-            self.answer_close_request(ui);
-        }
+        ui.on_close_request(|| UiAction::App(AppCommand::Quit));
+        self.held.commit(ui);
         let (session, mut stage) = self.staged(ui);
         session.open_pass(ui, &mut stage);
 
-        self.run_commands();
-
         // Ahead of the session, so a menu open when the dialog comes up closes before it
-        // records, with no second pass. A close request and a file handed over raise one above.
+        // records, with no second pass.
         let asked = self.asks();
         if asked {
             self.record_dialog(ui);
-            self.run_commands();
         }
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
         // timer ticks; a long node emits no progress events.
@@ -1648,8 +1660,6 @@ impl App {
                 checker: self.checker.tile(),
             },
         );
-        self.run_commands();
-        self.release_held(ui);
         // The Preferences tab edits the scheme and the size in place, and the next record says them.
         if (
             self.preferences.color_scheme,
@@ -1658,15 +1668,9 @@ impl App {
         {
             ui.request_repaint();
         }
-        // A dialog the commands above raised records here, and a menu that recorded before it
-        // costs a second pass.
-        if !asked {
-            self.record_dialog(ui);
-            self.run_commands();
-        }
-        // Palantir runs frames until the image lands, and `deliver_capture` hands it over.
-        if let Some(capture) = &mut self.capture {
-            capture.ask(ui);
+        // The next update runs what the record raised for the shell.
+        if !self.requests.is_empty() {
+            ui.request_repaint();
         }
         // The app's one relayout request, past both tiers and the dialog: everything that can
         // strand `CanvasGeometry`'s cross-frame caches has owed by here.
@@ -1695,6 +1699,11 @@ impl App {
 
     pub(crate) const fn run_state(&self) -> &RunState {
         &self.run_state
+    }
+
+    /// Have an open field hand over what is typed in it in the next record.
+    pub(crate) const fn commit_open_edit(&mut self) {
+        self.held.ask_commit();
     }
 
     pub(crate) const fn runs_asked(&self) -> u64 {
@@ -1766,6 +1775,7 @@ pub(crate) mod test_internals {
     use scenarium::CompiledGraph;
 
     use crate::core::document::Document;
+
     use crate::core::io::preferences::run_mode::RunMode;
     use crate::core::worker_bridge::RunAsk;
     use crate::gui::app::{App, LaunchInputs};

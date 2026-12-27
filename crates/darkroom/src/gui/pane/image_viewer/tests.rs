@@ -2,10 +2,13 @@ use super::*;
 use common::USize2;
 use palantir::ColorScheme;
 use std::sync::Arc;
+use std::vec;
 
+use crate::gui::ui_action::test_internals::{self, Harness};
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
-use palantir::{FrameReport, Harness, Image};
+use palantir::{App, Commands, Frame, Window, WindowSettings};
+use palantir::{FrameReport, Image};
 use scenarium::{Binding, GraphId, InputPort, NodeId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -20,7 +23,7 @@ use crate::gui::theme::checker::Checker;
 /// rendered in every combination to check their order.
 #[test]
 fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
-    let h = Harness::builder(UVec2::ONE).mono().build();
+    let h = test_internals::mono_harness(UVec2::ONE);
     let handle = h
         .assets()
         .load_image(&Theme::new(ColorScheme::Dark).viewer.checker())
@@ -153,7 +156,7 @@ impl ViewerFixture {
     fn empty(surface: UVec2) -> Self {
         let mut fixture = DocumentFixture::default();
         let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
-        let h = Harness::builder(surface).mono().build();
+        let h = test_internals::mono_harness(surface);
         let theme = Theme::new(ColorScheme::Dark);
         let checker = Checker::load(&mut h.assets(), &theme);
         Self {
@@ -187,13 +190,57 @@ impl ViewerFixture {
             preferences,
             out,
         } = self;
-        h.frame(|ui| viewer.show(ui, inputs.pane(), ViewerWrites { preferences, out }))
+        h.frame_app(&mut ViewerFrame {
+            viewer,
+            inputs,
+            preferences,
+            out,
+        })
     }
 
     /// Click the control `key` of the following viewer's panel, and show the frame that hears it.
     fn click(&mut self, viewer: &mut ImageViewer, key: &'static str) {
         self.h.click(toolbar::controls_wid(ViewTarget::Active, key));
         self.frame(viewer);
+    }
+}
+
+/// One frame of the viewer, which takes its actions as the session and the shell do.
+#[derive(Debug)]
+struct ViewerFrame<'a> {
+    viewer: &'a mut ImageViewer,
+    inputs: &'a PaneInputs,
+    preferences: &'a mut ViewerPreferences,
+    out: &'a mut Requests,
+}
+
+impl App for ViewerFrame<'_> {
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        _: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        _: &mut Commands<UiAction>,
+    ) {
+        for action in actions {
+            match action {
+                UiAction::FrameImage { target, view } => {
+                    assert_eq!(target, ViewTarget::Active);
+                    self.viewer.frame(view);
+                }
+                UiAction::App(AppCommand::SetViewerBg(bg)) => self.preferences.bg = bg,
+                UiAction::App(AppCommand::SetViewerFilter(to)) => self.preferences.mag_filter = to,
+                UiAction::Document(request) => self.out.document().push(request),
+                action => panic!("no viewer raises {action:?}"),
+            }
+        }
+    }
+
+    fn record(&mut self, frame: Frame<'_, UiAction>) {
+        let ui = frame.begin(WindowSettings::default());
+        self.viewer
+            .show(ui, self.inputs.pane(), *self.preferences, self.out);
     }
 }
 
@@ -326,11 +373,7 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
     let mut passes = 0;
     let first = f.h.frame(|ui| {
         passes += 1;
-        let writes = ViewerWrites {
-            preferences: &mut f.preferences,
-            out: &mut f.out,
-        };
-        viewer.show(ui, f.inputs.pane(), writes);
+        viewer.show(ui, f.inputs.pane(), f.preferences, &mut f.out);
     });
 
     assert_eq!(
@@ -468,14 +511,12 @@ fn two_viewers_of_one_preview_move_apart() {
                 .size(SizeSpec::FILL)
                 .show(ui, |ui| {
                     for (idx, viewer) in viewers.iter_mut().enumerate() {
-                        let writes = ViewerWrites {
-                            preferences: &mut ViewerPreferences::default(),
-                            out: &mut Requests::default(),
-                        };
+                        let preferences = ViewerPreferences::default();
+                        let out = &mut Requests::default();
                         Panel::zstack()
                             .id_salt(idx)
                             .size(SizeSpec::FILL)
-                            .show(ui, |ui| viewer.show(ui, inputs.pane(), writes));
+                            .show(ui, |ui| viewer.show(ui, inputs.pane(), preferences, out));
                     }
                 });
         });
@@ -602,7 +643,7 @@ fn each_control_sets_what_it_says() {
 /// display pixel, so a 200 × 100 source cut to 100 × 50 texels draws 200 × 100.
 #[test]
 fn a_capped_texture_draws_at_its_sources_size() {
-    let h = Harness::builder(UVec2::new(800, 600)).mono().build();
+    let h = test_internals::mono_harness(UVec2::new(800, 600));
     let image = DrawableImage {
         handle: h
             .assets()

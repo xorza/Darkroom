@@ -4,15 +4,17 @@
 use std::path::PathBuf;
 
 use lens::MlModelPaths;
+use palantir::{ImageFilter, Screenshot, ScreenshotError};
 use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
 
+use crate::core::io::preferences::ViewerBg;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::path_type::PathType;
 
-/// A UI command deferred until after the pass that raises it: each needs `&mut App`, a blocking
-/// dialog, or both. Pane rearrangements use [`DockOperation`](palantir::DockOperation) instead.
-#[derive(Clone, Debug)]
+/// What only the shell can do, run in `App::update`: each needs `&mut App`, a blocking dialog, or
+/// both. Pane rearrangements use [`DockOperation`](palantir::DockOperation) instead.
+#[derive(Debug)]
 pub(crate) enum AppCommand {
     File(FileCommand),
     /// Open the document at this path, as a pick of a recent document asks.
@@ -42,7 +44,7 @@ pub(crate) enum AppCommand {
     PickPath(PathPick),
     /// An image of the window, and the full-resolution image a viewer draws.
     View(ViewCommand),
-    /// Hand `ask` to `graph`'s pane, which answers it at its next pass. It names its graph, so a
+    /// Hand `ask` to `graph`'s pane, which answers it at its next input stage. It names its graph, so a
     /// pane's chip asks its own pane and a menu the active one; the active graph read when the
     /// command runs is whichever pane last took an edit.
     Pane {
@@ -57,6 +59,12 @@ pub(crate) enum AppCommand {
     Quit,
     /// Set when a run starts unasked.
     SetRunMode(RunMode),
+    /// The backdrop every image viewer draws over.
+    SetViewerBg(ViewerBg),
+    /// How every image viewer samples a pixel past 100%.
+    SetViewerFilter(ImageFilter),
+    /// Open a web page in the browser.
+    OpenUrl(&'static str),
     /// Park a warning on the status bar: an edit the document's rules refused, or what an edit
     /// dropped, its causes included.
     Warn(String),
@@ -77,13 +85,26 @@ pub(crate) enum FileCommand {
     CancelJob,
 }
 
-/// What the window shows: an image of it as the next frame paints it, and the full-resolution
-/// image a viewer draws.
-#[derive(Clone, Copy, Debug)]
+/// Where an image of the window goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CaptureTarget {
+    Clipboard,
+    /// A PNG file.
+    Png(PathBuf),
+}
+
+/// What the window shows: an image of it as the frame paints it, and the full-resolution image a
+/// viewer draws.
+#[derive(Debug)]
 pub(crate) enum ViewCommand {
     CopyImage,
     /// Prompt for a file and save the image there as a PNG.
     SaveImage,
+    /// The image one of the two asked for, or why the window took no ask.
+    Captured {
+        target: CaptureTarget,
+        shot: Result<Screenshot, ScreenshotError>,
+    },
     /// Convert `program_id`'s stored image at full resolution, as [`PreviewStore::convert_full`]
     /// does: a viewer raises it for an image it found [`FullView::Unasked`].
     ///
@@ -116,7 +137,7 @@ pub(crate) enum RunCommand {
 }
 
 /// Which of the ML nodes' model files a Browse pick sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum MlModelKind {
     Denoise,
     StarRemoval,
@@ -132,7 +153,7 @@ impl MlModelKind {
 }
 
 /// A click on a path editor's pick button: what to set and the path type that chooses the dialog
-/// and its filter. The dialog can only run once the record pass is over.
+/// and its filter. The dialog blocks, so it runs in `App::update`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PathPick {
     pub(crate) target: PathPickTarget,

@@ -83,8 +83,9 @@ impl DocumentDialog {
 mod tests {
     use std::path::PathBuf;
 
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
-    use palantir::{ColorScheme, Harness, Key};
+    use palantir::{ColorScheme, Key};
     use scenarium::{Compound, CompoundId, GraphId, Interface, Library, Node, NodeId, NodeRemap};
 
     use crate::core::document::Document;
@@ -151,7 +152,7 @@ mod tests {
             (Key::Escape, ["dismissed"; 4]),
         ] {
             for (dialog, expected) in dialogs().into_iter().zip(answers) {
-                let mut h = Harness::new(UVec2::new(1200, 800));
+                let mut h = test_internals::harness(UVec2::new(1200, 800));
                 let mut step = DialogStep::Up(dialog);
                 for pressed in [false, false, true] {
                     if pressed {

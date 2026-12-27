@@ -11,29 +11,29 @@
 //!
 //! [`App`]: crate::gui::app::App
 
+use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::port_edit::PortEdit;
 use crate::core::open_document::{EditSource, OpenDocument};
 use crate::gui::command::{Availability, Command};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::held_ask::HeldAsk;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use crate::gui::ui_action::Ui;
-use palantir::RecordPass;
-use scenarium::{GraphId, Library};
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
+use crate::gui::ui_action::{Ui, UiAction};
+use palantir::{OpenEdit, RecordPass, UiCommands, Window};
+use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
 
 use crate::gui::app::awaited::Awaited;
 use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::window_parts::WindowParts;
-
-/// One bit a command, for the chords a frame's read found pressed.
-const _: () = assert!(Command::ALL.len() <= u64::BITS as usize);
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -67,25 +67,89 @@ impl Session {
         }
     }
 
-    /// The frame's input stage, once a frame ahead of the widgets: everything input means against
-    /// the document, drained so the pass's record sees it settled. Leaves the app tier queued
-    /// in the stage's requests for the shell, and owes what the stage stranded of the canvas's
-    /// cached geometry.
+    /// Take one thing a person asked for on a widget, ahead of the frame's record. Leaves the app
+    /// tier queued in the stage's requests for the shell.
+    pub(crate) fn answer(
+        &mut self,
+        window: &Window,
+        action: UiAction,
+        stage: &mut Stage<'_, AppCtx<'_>>,
+        commands: &mut UiCommands,
+    ) {
+        match action {
+            UiAction::Command(command) => {
+                let active = self.open.document().active();
+                self.raise(window, active, command, stage, commands);
+            }
+            UiAction::PaneCommand { graph, command } => {
+                self.raise(window, graph, command, stage, commands);
+            }
+            UiAction::App(command) => stage.out.push_app(command),
+            UiAction::Document(request) => stage.out.document().push(request),
+            UiAction::Interface { compound, edit } => {
+                self.edit_interface(compound, |_| edit, stage);
+            }
+            UiAction::Library { compound, action } => {
+                let graph = GraphId::Compound(compound);
+                if self.open.document().holds_tab(TabRef::Graph(graph)) {
+                    let doc = DocCtx::new(stage.ctx, &self.open);
+                    let ctx = GraphCtx::of(doc, graph, window.display());
+                    self.main_window
+                        .answer_library(compound, action, &mut stage.with(ctx));
+                }
+            }
+            UiAction::AddEvent(compound) => {
+                let add = |interface: &Interface| PortEdit::AddEvent {
+                    port: PortId::mint(|id| {
+                        let mut events = interface.events().iter();
+                        events.any(|event| event.id == id)
+                    }),
+                };
+                self.edit_interface(compound, add, stage);
+            }
+            UiAction::AddPreview { graph, output, pos } => {
+                let library = stage.ctx.library();
+                if let Some(plan) = PreviewSpawn::plan(library, graph, output, pos) {
+                    stage.out.push_plan(graph, plan);
+                }
+            }
+            UiAction::FrameImage { target, view } => self.main_window.frame_image(target, view),
+        }
+        self.drain(stage.ctx.library(), stage.out);
+    }
+
+    fn edit_interface(
+        &self,
+        compound: CompoundId,
+        edit: impl FnOnce(&Interface) -> PortEdit,
+        stage: &mut Stage<'_, AppCtx<'_>>,
+    ) {
+        if let Some(held) = self.open.document().graphs.compound(compound) {
+            let interface = &held.decl.interface;
+            let to = edit(interface).apply(interface, stage.ctx.library());
+            stage.out.push_compound(CompoundIntent::SetInterface {
+                id: compound,
+                to: Box::new(to),
+            });
+        }
+    }
+
+    /// The frame's input stage, once a frame ahead of the widgets: what input means to the dock and
+    /// the canvas, drained so the pass's record sees it settled. Leaves the app tier queued in the
+    /// stage's requests for the shell, and owes what the stage stranded of the canvas's cached
+    /// geometry.
     ///
     /// Each phase ends in a drain, so the next sees what the previous asked for, and takes a
     /// stage over a `GraphCtx` composed from the document as the drain left it.
     ///
-    /// 1. Navigation settles which tab is active: the frame's chords, an undo or a redo among
-    ///    them, and tab and chip clicks read off last frame's responses. First, so a switched-to
-    ///    tab records in the same present's first pass.
+    /// 1. Navigation settles which tab is active: tab and chip clicks read off last frame's
+    ///    responses. First, so a switched-to tab records in the same present's first pass.
     /// 2. Input reconciles pane visibility, rebuilds the canvas's projection, then emits the
     ///    input-derived graph mutations (drag, pan/zoom, wire commit). A canvas that just became
     ///    visible needs a relayout: it may never have recorded, and a dock op raises no geometry
     ///    signal of its own.
     fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        debug_assert!(stage.out.is_empty(), "the last frame left requests behind");
         let library = stage.ctx.library();
-        self.read_chords(ui, stage);
         self.main_window
             .scan_navigation(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));
         self.drain(library, stage.out);
@@ -176,8 +240,8 @@ impl Session {
         stage: &mut Stage<'_, AppCtx<'_>>,
         parts: WindowParts<'_>,
     ) {
-        debug_assert!(stage.out.is_empty(), "the last pass left requests behind");
         let library = stage.ctx.library();
+        chords(ui);
         self.main_window.record(
             ui,
             &mut stage.with(DocCtx::new(stage.ctx, &self.open)),
@@ -186,47 +250,29 @@ impl Session {
         self.drain(library, stage.out);
     }
 
-    /// Read every command's chord, and raise each that fired, one that reads what a field is editing
-    /// once the field has committed.
-    ///
-    /// Every chord is read every frame, pressed or not: the read also watches it, and palantir's
-    /// wake-gate delivers an off-focus press only for a chord watched the frame before. No focus
-    /// test: palantir classes Ctrl+Z, X, C, V and A, Delete and a typed letter as a focused
-    /// field's own, so those reads answer `false` while one is edited.
-    fn read_chords(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let mut fired = 0_u64;
-        for (idx, command) in Command::ALL.into_iter().enumerate() {
-            if command.chord_pressed(ui) {
-                fired |= 1 << idx;
-            }
+    /// Raise `command` against `graph`, where it is available there. Undo and Redo apply here, so the
+    /// tab one brings forward records in this frame; every other command goes through
+    /// [`Command::raise`].
+    fn raise(
+        &mut self,
+        window: &Window,
+        graph: GraphId,
+        command: Command,
+        stage: &mut Stage<'_, AppCtx<'_>>,
+        commands: &mut UiCommands,
+    ) {
+        if !self.open.document().holds_tab(TabRef::Graph(graph)) {
+            return;
         }
-        for (idx, command) in Command::ALL.into_iter().enumerate() {
-            if fired & (1 << idx) == 0 {
-                continue;
-            }
-            if command.keeps_edit() || stage.out.hold(ui, HeldAsk::Chord(command)).is_some() {
-                self.raise(ui, command, stage);
-            }
-        }
-    }
-
-    /// Raise `command` against the active graph, as its chord does, where it is available there, and
-    /// apply what it asks of the document.
-    ///
-    /// Undo and Redo apply here so the tab one brings forward records in this frame's first pass;
-    /// every other command goes through [`Command::raise`].
-    pub(crate) fn raise(&mut self, ui: &Ui, command: Command, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let doc = DocCtx::new(stage.ctx, &self.open);
-        let ctx = GraphCtx::of(doc, doc.active(), ui.display());
+        let ctx = GraphCtx::of(DocCtx::new(stage.ctx, &self.open), graph, window.display());
         if command.availability(ctx) == Availability::Unavailable {
             return;
         }
         match command {
             Command::Undo => self.undo(stage.out),
             Command::Redo => self.redo(stage.out),
-            _ => command.raise(ui, ctx, stage.out),
+            _ => command.raise(ctx, stage.out, commands),
         }
-        self.drain(stage.ctx.library(), stage.out);
     }
 
     pub(crate) fn ask_pane(&mut self, graph: GraphId, ask: PaneAsk) {
@@ -237,6 +283,22 @@ impl Session {
     /// once a frame by `App::sweep`, as [`Self::record`] runs twice on a frame with action input.
     pub(super) fn reconcile_caches(&mut self) {
         self.main_window.reconcile(&self.open);
+    }
+}
+
+/// Give every command its chord, ahead of the window's widgets, so a dialog over them holds the
+/// chords back. No focus test: palantir classes Ctrl+Z, X, C, V and A, Delete and a typed letter as a
+/// focused field's own, so none of these comes while one is edited.
+fn chords(ui: &mut Ui) {
+    for command in Command::ALL {
+        let edit = if command.keeps_edit() {
+            OpenEdit::Keep
+        } else {
+            OpenEdit::Commit
+        };
+        for chord in command.chords() {
+            ui.on_shortcut_with(chord, edit, move |_| UiAction::Command(command));
+        }
     }
 }
 

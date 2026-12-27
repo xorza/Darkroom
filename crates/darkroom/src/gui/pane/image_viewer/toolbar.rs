@@ -4,7 +4,7 @@
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use lens::{Choice, DisplayStretch};
 use palantir::{
     Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, VAlign,
@@ -16,7 +16,7 @@ use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
 use crate::core::preview_func;
-use crate::gui::frame::requests::Requests;
+use crate::gui::frame::app_command::AppCommand;
 use crate::gui::pane::image_viewer::PreviewDisplay;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::chip::Chip;
@@ -47,29 +47,29 @@ impl Controls<'_> {
     }
 
     /// The nearest/bilinear magnification toggle: accent-filled while nearest is active.
-    pub(super) fn filter_toggle(self, ui: &mut Ui, filter: &mut ImageFilter) {
-        let nearest = *filter == ImageFilter::Nearest;
-        let tooltip = if nearest {
-            "Zoom-in sampling: nearest — click for bilinear"
+    pub(super) fn filter_toggle(self, ui: &mut Ui, filter: ImageFilter) {
+        let nearest = filter == ImageFilter::Nearest;
+        let (tooltip, to) = if nearest {
+            (
+                "Zoom-in sampling: nearest — click for bilinear",
+                ImageFilter::Linear,
+            )
         } else {
-            "Zoom-in sampling: bilinear — click for nearest"
+            (
+                "Zoom-in sampling: bilinear — click for nearest",
+                ImageFilter::Nearest,
+            )
         };
-        if Chip::new(self.wid("filter"), tooltip)
+        Chip::new(self.wid("filter"), tooltip)
             .selected(nearest)
             .show_icon(ui, self.theme, Icon::Pixels)
-        {
-            *filter = if nearest {
-                ImageFilter::Linear
-            } else {
-                ImageFilter::Nearest
-            };
-        }
+            .on_click(ui, move |_| UiAction::App(AppCommand::SetViewerFilter(to)));
     }
 
     /// The Display toggle: on while the preview shows through the auto stretch. A click sets the
     /// preview node's Display, one undo step, so the card and every viewer of the node agree;
     /// disabled where the node takes no edit.
-    pub(super) fn stretch_toggle(self, ui: &mut Ui, display: PreviewDisplay, out: &mut Requests) {
+    pub(super) fn stretch_toggle(self, ui: &mut Ui, display: PreviewDisplay) {
         let auto = display.stretch == DisplayStretch::Auto;
         let (tooltip, to) = if auto {
             (
@@ -82,17 +82,17 @@ impl Controls<'_> {
                 DisplayStretch::Auto,
             )
         };
-        if Chip::new(self.wid("stretch"), tooltip)
+        let port = InputPort::new(display.node.node_id, preview_func::DISPLAY_PORT);
+        Chip::new(self.wid("stretch"), tooltip)
             .selected(auto)
             .disabled(display.read_only)
             .show_icon(ui, self.theme, Icon::Stretch)
-        {
-            let port = InputPort::new(display.node.node_id, preview_func::DISPLAY_PORT);
-            out.push_graph(
-                display.node.graph,
-                GraphIntent::set_input(port, Binding::Const(to.to_const())),
-            );
-        }
+            .on_click(ui, move |_| {
+                UiAction::edit(
+                    display.node.graph,
+                    GraphIntent::set_input(port, Binding::Const(to.to_const())),
+                )
+            });
     }
 }
 

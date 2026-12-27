@@ -7,7 +7,7 @@
 //!   not hold, in every graph, as one history entry. Refused: a dialog of its own, a mode to
 //!   enter and leave.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::WidgetId;
 use palantir::{
     Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, VAlign,
@@ -17,10 +17,9 @@ use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, N
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
-use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
+use crate::gui::frame::app_command::PathPickTarget;
 use crate::gui::frame::requests::Requests;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
-use crate::gui::path_type::PathType;
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
@@ -108,6 +107,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                         theme,
                         library,
                         wid,
+                        compound,
                         side,
                         caption,
                     };
@@ -136,30 +136,14 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                             RowDefault::Output,
                         )
                     });
-                    let events = interface.events();
-                    let asks = [
+                    let edits = [
                         section(InterfaceSide::Inputs, "Inputs").show(ui, inputs),
                         section(InterfaceSide::Outputs, "Outputs").show(ui, outputs),
                         section(InterfaceSide::Events, "Events")
-                            .show(ui, events.iter().map(event_row)),
-                        trigger_section(ui, theme, wid, interface.trigger()).map(RowAsk::Edit),
+                            .show(ui, interface.events().iter().map(event_row)),
+                        trigger_section(ui, card, interface.trigger()),
                     ];
-                    for ask in asks.into_iter().flatten() {
-                        match ask {
-                            RowAsk::Edit(made) => edit = Some(made),
-                            RowAsk::AddEvent => {
-                                edit = Some(PortEdit::AddEvent {
-                                    port: PortId::mint(|id| {
-                                        events.iter().any(|event| event.id == id)
-                                    }),
-                                });
-                            }
-                            RowAsk::PickDefault { port, path_type } => {
-                                let target = PathPickTarget::InterfaceDefault { compound, port };
-                                out.push_app(AppCommand::PickPath(PathPick { target, path_type }));
-                            }
-                        }
-                    }
+                    edit = edits.into_iter().flatten().last();
                 });
         });
     if let Some(edit) = edit {
@@ -170,18 +154,6 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
     }
 }
 
-/// What a section asks for.
-#[derive(Debug)]
-enum RowAsk {
-    Edit(PortEdit),
-    AddEvent,
-    /// A path for the port's default, from a dialog the shell runs.
-    PickDefault {
-        port: PortId,
-        path_type: PathType,
-    },
-}
-
 /// One side's caption and rows.
 #[derive(Clone, Copy, Debug)]
 struct Section<'a> {
@@ -189,6 +161,7 @@ struct Section<'a> {
     library: &'a Library,
     /// The card's id.
     wid: WidgetId,
+    compound: CompoundId,
     side: InterfaceSide,
     caption: &'static str,
 }
@@ -198,18 +171,20 @@ impl Section<'_> {
         port_wid(self.wid, self.side, port, part)
     }
 
+    /// The edit a value of a row gave this frame.
     fn show<'a>(
         self,
         ui: &mut Ui,
         rows: impl ExactSizeIterator<Item = PortRow<'a>>,
-    ) -> Option<RowAsk> {
+    ) -> Option<PortEdit> {
         let Self {
             theme,
+            compound,
             side,
             caption,
             ..
         } = self;
-        let mut ask = None;
+        let mut edit = None;
         let muted = support::muted_text(ui, theme, theme.font.caption);
         Panel::hstack()
             .id_salt(("caption", caption))
@@ -220,12 +195,11 @@ impl Section<'_> {
                 Text::new(caption).style(&muted).show(ui);
                 // A data port is made by a wire dropped on a boundary node; an event carries no
                 // type for a wire to give, so it is added here.
-                if side == InterfaceSide::Events
-                    && Link::new(self.port_wid(PortId::MIN, "add"), "+")
+                if side == InterfaceSide::Events {
+                    Link::new(self.port_wid(PortId::MIN, "add"), "+")
                         .tooltip("Add one")
                         .show(ui, theme)
-                {
-                    ask = Some(RowAsk::AddEvent);
+                        .on_click(ui, move |_| UiAction::AddEvent(compound));
                 }
             });
         let last = rows.len().saturating_sub(1);
@@ -234,9 +208,9 @@ impl Section<'_> {
                 first: idx == 0,
                 last: idx == last,
             };
-            ask = row.show(ui, self, edge).or(ask);
+            edit = row.show(ui, self, edge).or(edit);
         }
-        ask
+        edit
     }
 }
 
@@ -277,10 +251,19 @@ struct RowData<'a> {
 /// no moves, as an interface has one trigger at most.
 fn trigger_section(
     ui: &mut Ui,
-    theme: &Theme,
-    wid: WidgetId,
+    card: InterfaceCard<'_>,
     trigger: Option<&EventDecl>,
 ) -> Option<PortEdit> {
+    let InterfaceCard {
+        theme,
+        wid,
+        compound,
+        ..
+    } = card;
+    let set = move |trigger| UiAction::Interface {
+        compound,
+        edit: PortEdit::SetTrigger(trigger),
+    };
     let mut edit = None;
     let muted = support::muted_text(ui, theme, theme.font.caption);
     Panel::hstack()
@@ -290,12 +273,11 @@ fn trigger_section(
         .child_align(VAlign::Center)
         .show(ui, |ui| {
             Text::new("Trigger").style(&muted).show(ui);
-            if trigger.is_none()
-                && Link::new(trigger_wid(wid, "add"), "+")
+            if trigger.is_none() {
+                Link::new(trigger_wid(wid, "add"), "+")
                     .tooltip("Add the instance's trigger")
                     .show(ui, theme)
-            {
-                edit = Some(PortEdit::SetTrigger(Some(EventDecl::new("trigger"))));
+                    .on_click(ui, move |_| set(Some(EventDecl::new("trigger"))));
             }
         });
     let Some(trigger) = trigger else {
@@ -321,12 +303,10 @@ fn trigger_section(
                     ..trigger.clone()
                 })));
             }
-            if Link::new(trigger_wid(wid, "remove"), "\u{d7}")
+            Link::new(trigger_wid(wid, "remove"), "\u{d7}")
                 .tooltip("Remove the trigger, and every wire on it")
                 .show(ui, theme)
-            {
-                edit = Some(PortEdit::SetTrigger(None));
-            }
+                .on_click(ui, move |_| set(None));
         });
     edit
 }
@@ -340,11 +320,13 @@ fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
 }
 
 impl PortRow<'_> {
-    fn show(self, ui: &mut Ui, section: Section<'_>, edge: Edge) -> Option<RowAsk> {
+    /// The edit a value of the row gave this frame.
+    fn show(self, ui: &mut Ui, section: Section<'_>, edge: Edge) -> Option<PortEdit> {
         let Self { port, name, data } = self;
         let Section {
             theme,
             library,
+            compound,
             side,
             ..
         } = section;
@@ -365,11 +347,11 @@ impl PortRow<'_> {
                     .committed_text
                     && renamed != name
                 {
-                    edit = Some(RowAsk::Edit(PortEdit::Rename {
+                    edit = Some(PortEdit::Rename {
                         side,
                         port,
                         name: renamed,
-                    }));
+                    });
                 }
                 if let Some(data) = &data {
                     // The choices a port's type picks among: the scalars, then the library's types
@@ -388,27 +370,33 @@ impl PortRow<'_> {
                         .show(ui)
                         .changed
                     {
-                        edit = Some(RowAsk::Edit(PortEdit::Retype {
+                        edit = Some(PortEdit::Retype {
                             side,
                             port,
                             data_type: picked.0,
-                        }));
+                        });
                     }
                 }
                 for (part, label, shift, at_edge) in [
                     ("earlier", "\u{2191}", Shift::Earlier, edge.first),
                     ("later", "\u{2193}", Shift::Later, edge.last),
                 ] {
-                    if !at_edge && Link::new(wid(part), label).show(ui, theme) {
-                        edit = Some(RowAsk::Edit(PortEdit::Move { side, port, shift }));
+                    if !at_edge {
+                        Link::new(wid(part), label)
+                            .show(ui, theme)
+                            .on_click(ui, move |_| UiAction::Interface {
+                                compound,
+                                edit: PortEdit::Move { side, port, shift },
+                            });
                     }
                 }
-                if Link::new(wid("remove"), "\u{d7}")
+                Link::new(wid("remove"), "\u{d7}")
                     .tooltip("Remove this port, and every wire on it")
                     .show(ui, theme)
-                {
-                    edit = Some(RowAsk::Edit(PortEdit::Remove { side, port }));
-                }
+                    .on_click(ui, move |_| UiAction::Interface {
+                        compound,
+                        edit: PortEdit::Remove { side, port },
+                    });
             });
         if let Some(RowData {
             data_type,
@@ -424,6 +412,10 @@ impl PortRow<'_> {
                 .show(ui, |ui| {
                     let muted = support::muted_text(ui, theme, theme.font.caption);
                     Text::new("default").style(&muted).show(ui);
+                    let set = move |value| UiAction::Interface {
+                        compound,
+                        edit: PortEdit::Default { port, value },
+                    };
                     match &input.default_value {
                         Some(value) => {
                             let editor = ConstEditor {
@@ -435,30 +427,23 @@ impl PortRow<'_> {
                                 value,
                                 data_type,
                                 domain: &input.domain,
+                                target: PathPickTarget::InterfaceDefault { compound, port },
                             };
                             if let Some(to) = editor.show(ui) {
-                                edit = Some(match to {
-                                    ConstEdit::Set(to) => RowAsk::Edit(PortEdit::Default {
-                                        port,
-                                        value: Some(to),
-                                    }),
-                                    ConstEdit::PickPath(path_type) => {
-                                        RowAsk::PickDefault { port, path_type }
-                                    }
+                                edit = Some(PortEdit::Default {
+                                    port,
+                                    value: Some(to),
                                 });
                             }
-                            if Link::new(wid("clear_default"), "clear").show(ui, theme) {
-                                edit = Some(RowAsk::Edit(PortEdit::Default { port, value: None }));
-                            }
+                            Link::new(wid("clear_default"), "clear")
+                                .show(ui, theme)
+                                .on_click(ui, move |_| set(None));
                         }
                         None => {
-                            if let Some(seed) = library.default_const(input)
-                                && Link::new(wid("set_default"), "set").show(ui, theme)
-                            {
-                                edit = Some(RowAsk::Edit(PortEdit::Default {
-                                    port,
-                                    value: Some(seed),
-                                }));
+                            if let Some(seed) = library.default_const(input) {
+                                Link::new(wid("set_default"), "set")
+                                    .show(ui, theme)
+                                    .on_click(ui, move |_| set(Some(seed.clone())));
                             }
                         }
                     }

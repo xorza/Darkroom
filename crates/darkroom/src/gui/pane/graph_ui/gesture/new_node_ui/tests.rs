@@ -49,7 +49,7 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
         cap: f32,
     }
 
-    /// Records one palette open, with `restyle` applied to the live `Window::theme` first.
+    /// Records one palette open, in the stock dark theme with `restyle` applied.
     fn open_palette(restyle: impl Fn(&mut palantir::Theme)) -> Palette {
         // Enough rows in one category to overflow any sane cap.
         let library = bulk_library(60);
@@ -57,7 +57,9 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
             DocumentFixture::with_library(Graph::default(), library),
             SURFACE,
         );
-        restyle(h.ui.ui_mut().theme_mut());
+        let mut theme = palantir::Theme::stock(ColorScheme::Dark);
+        restyle(&mut theme);
+        h.window.dark = h.ui.assets().load_theme(theme).unwrap();
 
         h.frame();
         h.ui.right_click(Vec2::new(500.0, 400.0));

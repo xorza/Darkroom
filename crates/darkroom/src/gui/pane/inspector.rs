@@ -13,7 +13,8 @@
 //!   fields, which left a 16 px field as the one place a value changed; a second set of
 //!   editors, which would drift from the node's.
 
-use crate::gui::ui_action::Ui;
+use crate::core::edit::document_request::DocumentRequest;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
     Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
@@ -105,23 +106,22 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                         .text_wrap(TextWrap::Ellipsis)
                         .show(ui);
                     header::kind_mark(ui, node, base.with("kind_mark"));
-                    header::compound_mark(ui, node, base.with("compound_mark"), stage.out);
+                    header::compound_mark(ui, node, base.with("compound_mark"));
                     support::hspacer(ui, "inspector_title_spacer");
                     status_chip(ui, theme, base.with("status"), node.exec_status());
-                    if target == InspectTarget::Selection
-                        && !node.ghost()
-                        && IconButton::press(
+                    if target == InspectTarget::Selection && !node.ghost() {
+                        let held = TabRef::Inspector(InspectTarget::Node {
+                            addr: node.addr(),
+                            through: node.graph_ctx.through(),
+                        });
+                        IconButton::press(
                             Icon::Pin,
                             base.with("pin"),
                             theme.colors.accent,
                             "Pin — keep this node in its own tab",
                         )
                         .show(ui, theme)
-                    {
-                        stage.out.push_show(TabRef::Inspector(InspectTarget::Node {
-                            addr: node.addr(),
-                            through: node.graph_ctx.through(),
-                        }));
+                        .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
                     }
                 });
             // The kind line earns its row only when it says something the title doesn't: an

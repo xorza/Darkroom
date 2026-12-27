@@ -26,7 +26,7 @@ use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use palantir::{
@@ -38,6 +38,7 @@ use crate::core::document::Document;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
 use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
@@ -194,14 +195,6 @@ impl PreviewDisplay {
     }
 }
 
-/// What a viewer writes this frame: the shared viewer preferences its controls edit, and the
-/// queue it asks for its full-resolution image on.
-#[derive(Debug)]
-pub(crate) struct ViewerWrites<'a> {
-    pub(crate) preferences: &'a mut ViewerPreferences,
-    pub(crate) out: &'a mut Requests,
-}
-
 #[derive(Debug, Clone, Copy)]
 struct Shown<'a> {
     pane: ViewerPane<'a>,
@@ -225,7 +218,13 @@ impl ImageViewer {
     }
 
     const fn reset_framing(&mut self) {
-        self.view = None;
+        self.frame(None);
+    }
+
+    /// Frame the image by `view`, `None` being the fit. A held pan ends, which would put back the
+    /// view it latched on.
+    pub(crate) const fn frame(&mut self, view: Option<Viewport>) {
+        self.view = view;
         self.pan = None;
     }
 
@@ -253,14 +252,14 @@ impl ImageViewer {
     }
 
     /// Draws the viewer into the whole tab content: applies last frame's gestures, then paints the
-    /// image (or message), header and controls.
+    /// image (or message), header and controls. Asks for the full-resolution image on `out`.
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         pane_view: ViewerPane<'_>,
-        writes: ViewerWrites<'_>,
+        preferences: ViewerPreferences,
+        out: &mut Requests,
     ) {
-        let ViewerWrites { preferences, out } = writes;
         let ViewerPane {
             theme,
             previews,
@@ -312,7 +311,7 @@ impl ImageViewer {
                         pane: pane_view,
                         view,
                     };
-                    self.top_row(ui, shown, preferences, out);
+                    self.top_row(ui, shown, preferences);
                     self.probe_readout(ui, shown);
                 }
                 // Never drawn over a picture: the enum is either/or. On the readout pill, so the
@@ -352,13 +351,7 @@ impl ImageViewer {
     /// The row along the pane's top: the readout at the left, cut with an ellipsis where it would
     /// reach the control panel. One row lays both out, so the readout yields in the frame they
     /// share.
-    fn top_row(
-        &mut self,
-        ui: &mut Ui,
-        shown: Shown<'_>,
-        preferences: &mut ViewerPreferences,
-        out: &mut Requests,
-    ) {
+    fn top_row(&self, ui: &mut Ui, shown: Shown<'_>, preferences: ViewerPreferences) {
         let margin = shown.pane.theme.space.sm;
         Panel::hstack()
             .id(top_row_wid(self.target))
@@ -369,7 +362,7 @@ impl ImageViewer {
             .show(ui, |ui| {
                 self.header(ui, shown);
                 support::hspacer(ui, "viewer_top_spacer");
-                self.controls(ui, shown, preferences, out);
+                self.controls(ui, shown, preferences);
             });
     }
 
@@ -441,19 +434,15 @@ impl ImageViewer {
     /// The floating control panel in the pane's top-right corner, the viewer twin of the graph
     /// toolbar: the top pill frames the view (fit, 100%), the column below edits the shared
     /// backdrop and sampling preferences. Drawn after the image so buttons hit-test above the
-    /// gesture surface; framing clicks land next frame.
-    fn controls(
-        &mut self,
-        ui: &mut Ui,
-        shown: Shown<'_>,
-        preferences: &mut ViewerPreferences,
-        out: &mut Requests,
-    ) {
-        let (theme, pane) = (shown.pane.theme, shown.pane.size);
-        let controls = Controls {
-            target: self.target,
-            theme,
-        };
+    /// gesture surface.
+    fn controls(&self, ui: &mut Ui, shown: Shown<'_>, preferences: ViewerPreferences) {
+        let (theme, target) = (shown.pane.theme, self.target);
+        // Where 100% leaves the framing on screen, about the pane's center.
+        let actual = shown.pane.size.and_then(|pane| {
+            let v = self.effective_view(ui, shown.view.image(), Some(pane))?;
+            Some(camera::zoom_about_pane_center(v, 1.0, pane))
+        });
+        let controls = Controls { target, theme };
         Panel::vstack()
             .id(controls.wid("panel"))
             .size(SizeSpec::HUG)
@@ -462,45 +451,43 @@ impl ImageViewer {
             .show(ui, |ui| {
                 let framing = Panel::hstack().id(controls.wid("pill_framing"));
                 pill::dress(framing, theme).show(ui, |ui| {
-                    if shown.pane.pinnable
-                        && Chip::new(
+                    if shown.pane.pinnable {
+                        let held = TabRef::Viewer(ViewTarget::Node(self.program_id));
+                        Chip::new(
                             controls.wid("pin"),
                             "Pin — keep this preview in its own tab",
                         )
                         .show_icon(ui, theme, Icon::Pin)
-                    {
-                        out.push_show(TabRef::Viewer(ViewTarget::Node(self.program_id)));
+                        .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
                     }
-                    if Chip::new(controls.wid("fit"), "Fit to view").show_icon(ui, theme, Icon::Fit)
-                    {
-                        self.reset_framing();
-                    }
-                    if Chip::new(controls.wid("100"), "Zoom to 100%").show_icon(
+                    Chip::new(controls.wid("fit"), "Fit to view")
+                        .show_icon(ui, theme, Icon::Fit)
+                        .on_click(ui, move |_| UiAction::FrameImage { target, view: None });
+                    let to_actual = Chip::new(controls.wid("100"), "Zoom to 100%").show_icon(
                         ui,
                         theme,
                         Icon::ActualSize,
-                    ) && let Some(pane) = pane
-                        && let Some(v) = self.effective_view(ui, shown.view.image(), Some(pane))
-                    {
-                        self.view = Some(camera::zoom_about_pane_center(v, 1.0, pane));
-                        // A held pan would put back the view it latched on.
-                        self.pan = None;
+                    );
+                    if actual.is_some() {
+                        to_actual.on_click(ui, move |_| UiAction::FrameImage {
+                            target,
+                            view: actual,
+                        });
                     }
                 });
                 let appearance = Panel::vstack().id(controls.wid("pill_appearance"));
                 pill::dress(appearance, theme).show(ui, |ui| {
                     for (mode, key, tooltip) in BACKDROPS {
                         let selected = preferences.bg == mode;
-                        if Chip::new(controls.wid(key), tooltip).show(ui, theme, |ui, s, _| {
-                            Swatch { mode, selected }.draw(ui, s, theme);
-                        }) && !selected
-                        {
-                            preferences.bg = mode;
-                        }
+                        Chip::new(controls.wid(key), tooltip)
+                            .show(ui, theme, |ui, s, _| {
+                                Swatch { mode, selected }.draw(ui, s, theme);
+                            })
+                            .on_click(ui, move |_| UiAction::App(AppCommand::SetViewerBg(mode)));
                     }
                     pill::rule(ui, theme);
-                    controls.filter_toggle(ui, &mut preferences.mag_filter);
-                    controls.stretch_toggle(ui, shown.pane.display, out);
+                    controls.filter_toggle(ui, preferences.mag_filter);
+                    controls.stretch_toggle(ui, shown.pane.display);
                 });
             });
     }

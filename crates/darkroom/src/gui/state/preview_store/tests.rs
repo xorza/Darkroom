@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use std::vec;
 use std::{mem, thread};
 
 use common::MutexExt;
@@ -7,7 +8,7 @@ use imaginarium::InterleavedImage;
 
 use super::*;
 use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-use palantir::{App, Frame, Harness, OffscreenHost, WindowSettings};
+use palantir::{App, Commands, Frame, Harness, OffscreenHost, Window, WindowSettings};
 
 use lens::Choice;
 use scenarium::{
@@ -638,6 +639,14 @@ struct StoreApp<'a> {
 impl App for StoreApp<'_> {
     type Action = UiAction;
 
+    fn update(
+        &mut self,
+        _: &Window,
+        _: vec::Drain<'_, Self::Action>,
+        _: &mut Commands<Self::Action>,
+    ) {
+    }
+
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         if let Some(converted) = self.converted.take() {
             self.store.land_one(&mut self.assets, converted);
@@ -658,7 +667,7 @@ fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
     for loss in [false, true] {
         let node = ProgramId::from(NodeId::unique());
         let first = isolated_headless_test_gpu();
-        let mut host = OffscreenHost::builder(first.handles()).build();
+        let mut host = OffscreenHost::builder(first.handles()).actions().build();
         let mut target = first.target("darkroom.test.preview_store.full", UVec2::splat(8));
         let mut store = PreviewStore::new(wake::internals::noop());
         store.publish(

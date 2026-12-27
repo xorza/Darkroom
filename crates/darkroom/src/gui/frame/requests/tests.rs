@@ -20,7 +20,7 @@ fn close_preferences() -> DockOperation<TabRef> {
 }
 
 /// The document drain takes both of its tiers in order and leaves the app tier queued, so `App`
-/// still gets every command after the pass.
+/// still gets every command.
 #[test]
 fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
     let mut out = Requests::default();

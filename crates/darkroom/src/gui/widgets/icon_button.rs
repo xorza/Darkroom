@@ -1,9 +1,9 @@
 //! [`IconButton`]: the small bare button and the read-only mark a node's header carries.
 
-use crate::gui::ui_action::Ui;
+use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Sense, StatefulLook,
-    TextStyleOverrides, WidgetId, WidgetLook,
+    Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, Response, RgbaF32, Sense,
+    StatefulLook, TextStyleOverrides, WidgetId, WidgetLook,
 };
 
 use crate::gui::theme::Theme;
@@ -80,8 +80,8 @@ impl IconButton {
         self
     }
 
-    /// Record the button; `true` when a control was clicked this frame.
-    pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) -> bool {
+    /// Record the button. A mark is never clicked.
+    pub(crate) fn show(self, ui: &mut Recorder, theme: &Theme) -> Response {
         let Self {
             icon,
             wid,
@@ -108,9 +108,8 @@ impl IconButton {
             .show_with(ui, |ui, text| {
                 icon.draw(ui, Rect::new(inset, inset, side, side), text.color);
             });
-        let clicked = kind == Kind::Press && button.response.clicked();
         support::tooltip_after(ui, &button.response, Some(tooltip));
-        clicked
+        button.response
     }
 }
 

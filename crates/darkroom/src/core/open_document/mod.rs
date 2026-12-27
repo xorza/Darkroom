@@ -17,6 +17,7 @@
 
 pub(crate) mod load_report;
 
+use crate::core::document::tab_ref::TabRef;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -208,10 +209,15 @@ impl OpenDocument {
         debug_assert!(self.batch.is_empty(), "the last commit left steps behind");
         let mut run = BatchRun::default();
         for item in queued {
-            if source == EditSource::Pane
-                && let Some(graph) = item.graph()
-            {
-                self.document.activate(graph);
+            if let Some(graph) = item.graph() {
+                // A person clicks what the last frame showed, and an edit ahead of the click may
+                // have taken the graph out.
+                if !self.document.holds_tab(TabRef::Graph(graph)) {
+                    continue;
+                }
+                if source == EditSource::Pane {
+                    self.document.activate(graph);
+                }
             }
             match item {
                 DocumentRequest::Graph {
@@ -245,7 +251,11 @@ impl OpenDocument {
                 DocumentRequest::Enter { compound, through } => {
                     self.document.enter(compound, through);
                 }
-                DocumentRequest::Show(tab) => self.document.show_tab(tab),
+                DocumentRequest::Show(tab) => {
+                    if self.document.holds_tab(tab) {
+                        self.document.show_tab(tab);
+                    }
+                }
                 DocumentRequest::ShowPreview(program_id) => {
                     self.document.show_preview(program_id);
                 }

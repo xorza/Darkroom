@@ -9,8 +9,7 @@ use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
-use crate::gui::ui_action::Ui;
-use crate::gui::ui_action::UiAction;
+use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{
     Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, ImageHandle,
@@ -30,7 +29,7 @@ use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::GraphUi;
-use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane, ViewerWrites};
+use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
@@ -128,11 +127,7 @@ impl DockTabs for DockPanes<'_> {
                     .record(ui, &mut self.stage.with(graph_ctx));
             }
             TabRef::Preferences => {
-                PreferencesForm {
-                    theme: ctx.theme(),
-                    out: self.stage.out,
-                }
-                .show(ui, self.preferences);
+                PreferencesForm { theme: ctx.theme() }.show(ui, self.preferences);
             }
             TabRef::Reference => reference::show(ui, ctx.theme()),
             TabRef::Inspector(target) => {
@@ -171,8 +166,6 @@ impl DockTabs for DockPanes<'_> {
                 if viewer.program_id() != program_id {
                     *viewer = ImageViewer::new(target, program_id);
                 }
-                // Viewer-toolbar edits go through the same in-place preferences path as the
-                // Preferences tab.
                 let pane = ViewerPane {
                     theme: ctx.theme(),
                     title,
@@ -183,14 +176,7 @@ impl DockTabs for DockPanes<'_> {
                     pinnable: target == ViewTarget::Active,
                     display: PreviewDisplay::of(ctx.document(), program_id),
                 };
-                viewer.show(
-                    ui,
-                    pane,
-                    ViewerWrites {
-                        preferences: &mut self.preferences.viewer,
-                        out: self.stage.out,
-                    },
-                );
+                viewer.show(ui, pane, self.preferences.viewer, self.stage.out);
             }
         }
     }

@@ -116,9 +116,9 @@ fn keys_wid(grid_row: u16) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
 
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn every_rows_keys_start_at_one_edge() {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::builder(UVec2::new(600, 1600)).mono().build();
+        let mut h = test_internals::mono_harness(UVec2::new(600, 1600));
         h.prime(2, |ui| super::show(ui, &theme));
         let chords = Command::ALL
             .into_iter()

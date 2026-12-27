@@ -23,10 +23,11 @@ pub(crate) mod selection;
 pub(crate) mod unsettled_ctx;
 pub(crate) mod wid;
 
+use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{Chrome, Configure, EditableLabel, Panel, Sense, SizeSpec, TranslateScale};
-use scenarium::Graph;
+use scenarium::{CompoundId, Graph};
 
 use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::viewport::Viewport;
@@ -104,6 +105,16 @@ pub(crate) struct GraphUi {
 impl GraphUi {
     pub(crate) const fn ask(&mut self, ask: PaneAsk) {
         self.ask = Some(ask);
+    }
+
+    /// Do what a chip of the band over the canvas asked of the library.
+    pub(crate) fn answer_library(
+        &mut self,
+        compound: CompoundId,
+        action: LibraryAction,
+        stage: &mut Stage<'_, GraphCtx<'_>>,
+    ) {
+        self.header.library.answer(compound, action, stage);
     }
 
     pub(crate) fn sweep(&mut self, graph: &Graph, revision: GraphRevision) {
@@ -304,17 +315,16 @@ impl GraphUi {
             .size(SizeSpec::FILL)
             .show(ui, |ui| {
                 self.record_canvas(ui, stage);
-                self.header.show(ui, stage);
+                self.header.show(ui, stage.ctx);
             });
     }
 
     fn record_popups(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let gestures = &mut self.gestures;
         gestures.new_node_ui.record(ui, stage);
-        // The menu records every frame, as its popup's lifecycle depends on it. Picks go onto the
-        // requests, so a frame with a menu pick and a chip click raises both.
-        gestures.node_menu.record(ui, stage);
-        gestures.tie_menu.record(ui, stage, &self.ties);
+        // The menu records every frame, as its popup's lifecycle depends on it.
+        gestures.node_menu.record(ui, stage.ctx);
+        gestures.tie_menu.record(ui, stage.ctx, &self.ties);
     }
 
     fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {

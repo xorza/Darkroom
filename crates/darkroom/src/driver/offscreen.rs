@@ -12,6 +12,7 @@ use palantir::{
 use crate::driver::error::DriverError;
 use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
 use crate::gui::app::{App, LaunchInputs};
+use crate::gui::ui_action::UiAction;
 
 /// The UI time one frame takes, as the harness's own settle steps it.
 const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -23,7 +24,7 @@ pub(crate) struct Offscreen {
     /// What the window paints with, which a lost device's replacement opens again.
     display: DisplayKind,
     /// Boxed: it holds a whole `Ui`, kilobytes a driver need not carry inline.
-    harness: Box<Harness>,
+    harness: Box<Harness<UiAction>>,
 }
 
 /// A window of `size` on a device that makes textures up to `limit` per side, which a smaller
@@ -46,6 +47,7 @@ impl Offscreen {
         // The harness's own settles step a frame as this driver's do.
         let harness = Box::new(
             Harness::builder(config.size)
+                .actions::<UiAction>()
                 .system_scale(config.scale)
                 .frame_dt(FRAME)
                 .settle_frames(SETTLE_FRAMES)

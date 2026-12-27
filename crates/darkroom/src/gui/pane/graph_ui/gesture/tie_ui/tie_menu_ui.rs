@@ -1,13 +1,12 @@
 //! [`TieMenuUi`]: the menu a right-click on a tie opens. `crates/darkroom/AGENTS.md`, "Wire ties",
 //! "One wire leaves through the tie's menu", holds the decision.
 
-use crate::gui::ui_action::Ui;
-use palantir::{InternedStr, MenuItem, MenuSeparator, fmt};
+use crate::gui::ui_action::{Ui, UiAction};
+use palantir::{Configure, InternedStr, MenuItem, MenuSeparator, fmt};
 
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
@@ -19,14 +18,6 @@ use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 pub(crate) struct TieMenuUi {
     menu: ItemMenu<TieId>,
     lit: Option<WireKey>,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum MenuChoice {
-    Release(WireKey),
-    Pin,
-    Free,
-    Remove,
 }
 
 impl TieMenuUi {
@@ -54,20 +45,12 @@ impl TieMenuUi {
         self.menu.open_on(ui, graph_ctx, tie)
     }
 
-    /// Records the menu and turns this frame's pick into its intent. `ties` is the last pass's
-    /// layout, whose band angle a Pin keeps.
-    pub(crate) fn record(
-        &mut self,
-        ui: &mut Ui,
-        stage: &mut Stage<'_, GraphCtx<'_>>,
-        ties: &TieLayout,
-    ) {
-        let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
-        let view = graph_ctx.view();
+    /// Records the menu. `ties` is the last pass's layout, whose band angle a Pin keeps.
+    pub(crate) fn record(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, ties: &TieLayout) {
+        let (view, graph) = (graph_ctx.view(), graph_ctx.graph());
         let mut lit = None;
         self.menu.retain(|tie| view.ties.contains_key(&tie));
-        let pick = self.menu.show(ui, "tie_menu", |ui, tie| {
-            let mut chosen = None;
+        self.menu.show(ui, "tie_menu", |ui, tie| {
             for (&wire, route) in &view.routes {
                 if !route.contains(tie) {
                     continue;
@@ -77,51 +60,34 @@ impl TieMenuUi {
                 if entry.hovered() {
                     lit = Some(wire);
                 }
-                if entry.clicked() {
-                    chosen = Some(MenuChoice::Release(wire));
-                }
+                entry.on_click(ui, move |_| {
+                    UiAction::edit(graph, GraphIntent::ReleaseWire { tie, wire })
+                });
             }
             MenuSeparator::new().show(ui);
             let pinned = view
                 .ties
                 .get(&tie)
                 .is_some_and(|placed| matches!(placed.angle, TieAngle::Pinned(_)));
-            let (label, choice) = if pinned {
-                ("Free angle", MenuChoice::Free)
+            let set = move |angle| UiAction::edit(graph, GraphIntent::SetTieAngle { tie, angle });
+            if pinned {
+                MenuItem::new("Free angle")
+                    .show(ui)
+                    .on_click(ui, move |_| set(TieAngle::Auto));
             } else {
-                ("Pin angle", MenuChoice::Pin)
-            };
-            if MenuItem::new(label).show(ui).clicked() {
-                chosen = Some(choice);
+                let band = ties.band(tie);
+                let row = MenuItem::new("Pin angle").disabled(band.is_none()).show(ui);
+                if let Some(band) = band {
+                    let angle = TieAngle::Pinned(knob_angle(band.axis, 0.0, AngleSnap::Free));
+                    row.on_click(ui, move |_| set(angle));
+                }
             }
             MenuSeparator::new().show(ui);
-            if MenuItem::new("Remove tie").show(ui).clicked() {
-                chosen = Some(MenuChoice::Remove);
-            }
-            chosen
+            MenuItem::new("Remove tie").show(ui).on_click(ui, move |_| {
+                UiAction::edit(graph, GraphIntent::RemoveTie { tie })
+            });
         });
         self.lit = lit;
-        let Some(pick) = pick else {
-            return;
-        };
-        let tie = pick.target;
-        let angle = |angle| GraphIntent::SetTieAngle { tie, angle };
-        let intent = match pick.choice {
-            MenuChoice::Release(wire) => GraphIntent::ReleaseWire { tie, wire },
-            MenuChoice::Pin => {
-                let Some(band) = ties.band(tie) else {
-                    return;
-                };
-                angle(TieAngle::Pinned(knob_angle(
-                    band.axis,
-                    0.0,
-                    AngleSnap::Free,
-                )))
-            }
-            MenuChoice::Free => angle(TieAngle::Auto),
-            MenuChoice::Remove => GraphIntent::RemoveTie { tie },
-        };
-        out.push_graph(graph_ctx.graph(), intent);
     }
 }
 

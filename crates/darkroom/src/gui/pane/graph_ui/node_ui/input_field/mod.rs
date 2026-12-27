@@ -11,10 +11,10 @@ use crate::gui::ui_action::Ui;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
+use crate::gui::frame::app_command::PathPickTarget;
 use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,8 +55,7 @@ impl<'a> InputField<'a> {
 }
 
 /// Record the editor of `input`'s constant, `value`, or its empty field, as `field` names it, and
-/// raise what a commit means: a `SetInput` of the new constant, or, for a path's pick button, the
-/// dialog only the shell can run.
+/// raise the `SetInput` a commit means.
 pub(crate) fn record(
     ui: &mut Ui,
     out: &mut Requests,
@@ -76,19 +75,11 @@ pub(crate) fn record(
         value,
         data_type: input.data_type(),
         domain: input.domain(),
+        target: PathPickTarget::Input { graph, port },
     }
     .show(ui);
-    match edited {
-        None => {}
-        Some(ConstEdit::Set(to)) => {
-            out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
-        }
-        Some(ConstEdit::PickPath(path_type)) => {
-            out.push_app(AppCommand::PickPath(PathPick {
-                target: PathPickTarget::Input { graph, port },
-                path_type,
-            }));
-        }
+    if let Some(to) = edited {
+        out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
     }
 }
 

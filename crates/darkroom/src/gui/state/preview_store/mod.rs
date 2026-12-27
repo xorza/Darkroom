@@ -6,7 +6,7 @@
 //! convert from it; a non-image as formatted text. Until then the card shows what it showed before.
 //!
 //! The store changes only through `&mut`. A viewer that finds its full texture unasked raises a
-//! command the app applies after the record pass. Refused: a `RefCell` and a job sender in each
+//! command the app applies in its next update. Refused: a `RefCell` and a job sender in each
 //! image, which let the record pass change the store it reads.
 //!
 //! [`PreviewConverter`]: preview_converter::PreviewConverter

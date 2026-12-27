@@ -1,6 +1,6 @@
+use crate::gui::ui_action::test_internals::{self, Harness};
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
-use palantir::Harness;
 
 use super::*;
 use crate::core::document::internals::DocumentFixture;
@@ -28,7 +28,7 @@ fn memory_label_leads_with_the_process_then_the_cache() {
 #[test]
 fn the_readout_holds_its_width_as_its_figures_change() {
     let theme = Theme::new(ColorScheme::Dark);
-    let mut h = Harness::new(UVec2::new(1600, 100));
+    let mut h = test_internals::harness(UVec2::new(1600, 100));
     let root = WidgetId::from_hash("readout_root");
     let width = |h: &mut Harness, process: u64, cached: u64| {
         h.frame(|ui| {

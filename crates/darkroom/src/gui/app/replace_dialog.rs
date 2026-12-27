@@ -110,9 +110,9 @@ fn port_row(ui: &mut Ui, theme: &Theme, idx: usize, port: &PlannedPort) {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
     use scenarium::{CompoundId, GraphId, Node, NodeId, NodeRemap};
 
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
@@ -140,7 +140,7 @@ mod tests {
     fn the_title_names_the_node_it_replaces() {
         let theme = Theme::new(ColorScheme::Dark);
         let dialog = replacing("Denoise");
-        let mut h = Harness::new(UVec2::new(900, 700));
+        let mut h = test_internals::harness(UVec2::new(900, 700));
         h.prime(2, |ui| {
             dialog.record(ui, &theme);
         });

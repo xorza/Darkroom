@@ -400,7 +400,7 @@ impl Driver {
             Action::Answer(answer) => {
                 let answer = answer.clone();
                 self.backend
-                    .with_app(move |app, _| app.dialogs_mut().queue(answer))?;
+                    .with_app(move |app, _, _| app.dialogs_mut().queue(answer))?;
                 self.backend.settle(&step)
             }
         }

@@ -1,7 +1,7 @@
 //! Inline editor for `Binding::Const(ConstValue)` on an input port.
 //!
-//! Renders next to the port label and returns a [`ConstEdit`] when the user changes it, which the
-//! host turns into an edit of the constant it shows: a node's input or an interface's default.
+//! Renders next to the port label and returns the constant the user changed it to, which the host
+//! turns into an edit of the one it shows: a node's input or an interface's default.
 //!
 //! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the chosen path
 //! or paths). `Enum` and `Custom` render as a dropdown over the type's variants. `Any` renders as a
@@ -16,7 +16,7 @@
 
 use std::fmt::{self as std_fmt, Display, Formatter};
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use common::Libm;
 use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
@@ -26,6 +26,7 @@ use scenarium::{ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, 
 
 use crate::gui::format::path_preview::PathPreview;
 use crate::gui::format::shown_value::{ShownValue, UNSET, float_decimals};
+use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::widgets::support;
@@ -42,15 +43,8 @@ pub(crate) struct ConstEditor<'a> {
     pub(crate) data_type: DataType,
     /// A span bounds a number's field and shows how far along it the value sits.
     pub(crate) domain: &'a ValueDomain,
-}
-
-/// What an editor asks of its host, which knows whose constant it edits.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ConstEdit {
-    Set(ConstValue),
-    /// The path's pick button was pressed: the dialog blocks, so the shell runs it once the pass is
-    /// over.
-    PickPath(PathType),
+    /// Which constant it is, for the dialog a path's pick button opens.
+    pub(crate) target: PathPickTarget,
 }
 
 /// Where one editor records: its stable id and the theme its visual axes come off.
@@ -78,14 +72,15 @@ impl<S> Clone for DropdownOptions<'_, S> {
 impl<S> Copy for DropdownOptions<'_, S> {}
 
 impl ConstEditor<'_> {
-    /// Renders the editor; returns what a commit or a click this frame asks for.
-    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstEdit> {
+    /// Renders the editor; returns the constant a commit gave this frame.
+    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstValue> {
         let ConstEditor {
             field,
             library,
             value,
             data_type,
             domain,
+            target,
         } = self;
         // A type the library does not register (kept as written by a compound's interface) has no
         // editor; its constant shows as written.
@@ -95,7 +90,7 @@ impl ConstEditor<'_> {
         }
         // The widget follows the declared port type, not the stored literal's kind: the next commit
         // stores the declared kind.
-        let edited = match data_type {
+        match data_type {
             // An untyped port infers the literal's kind from the text (see `parse_any`), keyed on
             // the port type so typing "42" then "hello" flips `Int` → `String`.
             DataType::Any => field.any_smart(ui, value),
@@ -151,7 +146,10 @@ impl ConstEditor<'_> {
                     .min_size((field.theme.width, 0.0))
                     .show(ui);
                 support::tooltip_after(ui, &button, tooltip);
-                return button.clicked().then_some(ConstEdit::PickPath(path_type));
+                button.on_click(ui, move |_| {
+                    UiAction::App(AppCommand::PickPath(PathPick { target, path_type }))
+                });
+                None
             }
             // The names live on the library's type, not on the value or the id-only `DataType`. A
             // custom type's are what a pick-or-wire input takes in place of a wire.
@@ -172,8 +170,7 @@ impl ConstEditor<'_> {
                 )?;
                 Some(ConstValue::Enum(picked.name.clone()))
             }
-        };
-        edited.map(ConstEdit::Set)
+        }
     }
 }
 

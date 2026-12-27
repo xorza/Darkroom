@@ -1,9 +1,9 @@
 //! [`Chip`]: the square glyph button a toolbar pill carries.
 
-use crate::gui::ui_action::Ui;
+use palantir::widget::Recorder;
 use palantir::{
-    Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Shortcut, StatefulLook,
-    TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
+    Button, ButtonTheme, Chrome, Configure, Corners, Rect, Response, RgbaF32, Shortcut,
+    StatefulLook, TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
 };
 
 use crate::gui::command::Command;
@@ -81,7 +81,7 @@ impl Chip {
         self
     }
 
-    pub(crate) fn show_icon(self, ui: &mut Ui, theme: &Theme, icon: Icon) -> bool {
+    pub(crate) fn show_icon(self, ui: &mut Recorder, theme: &Theme, icon: Icon) -> Response {
         let toolbar = theme.icon.toolbar;
         self.show(ui, theme, |ui, _, color| {
             let (inset, side) = (toolbar.inset, toolbar.icon);
@@ -89,13 +89,12 @@ impl Chip {
         })
     }
 
-    /// Draw the chip; returns whether it was clicked this frame.
     pub(crate) fn show(
         self,
-        ui: &mut Ui,
+        ui: &mut Recorder,
         theme: &Theme,
-        draw_glyph: impl FnOnce(&mut Ui, f32, RgbaF32),
-    ) -> bool {
+        draw_glyph: impl FnOnce(&mut Recorder, f32, RgbaF32),
+    ) -> Response {
         let s = theme.icon.toolbar.side();
         let style = self.style(theme);
         let button = Button::new()
@@ -106,13 +105,12 @@ impl Chip {
             .selected(self.selected)
             .disabled(self.disabled)
             .show_with(ui, |ui, text| draw_glyph(ui, s, text.color));
-        let clicked = button.response.clicked();
         let tooltip: TextInput<'_> = match self.shortcut {
             Some(shortcut) => fmt!(ui, "{} \u{b7} {shortcut}", self.tooltip).into(),
             None => self.tooltip.into(),
         };
         support::tooltip_after(ui, &button.response, Some(tooltip));
-        clicked
+        button.response
     }
 
     /// The chip's looks: off, the card's fill lifting under the pointer under the idle glyph;

@@ -1,7 +1,7 @@
+use crate::gui::ui_action::test_internals::{self, Harness};
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
 use palantir::App as _;
-use palantir::Harness;
 use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton};
 use scenarium::{
     Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
@@ -63,7 +63,7 @@ const AUDITED_FRAMES: usize = 64;
 /// `Vec` doubling or a map rehash, fails on the frame that performed it.
 #[test]
 fn a_settled_frame_records_without_allocating() {
-    let mut ui = Harness::new(UVec2::new(1200, 800));
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
     let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     let library = app.runtime.library.cur();
     let func = library.by_name("Brightness / Contrast").unwrap();
@@ -143,8 +143,8 @@ fn a_menu_chord_leaves_the_others_watched() {
 /// A click on a preview card makes it the active preview and shows the viewer that follows it
 /// inside the record that read the click, in a sidebar at the graph's right, the graph keeping
 /// the focus. The tab is drawn by the pass after that one, and a viewer asks for its
-/// full-resolution conversion as it draws, so the frame the click opened it raises the one ask,
-/// with the thumbnail standing in until the texture lands.
+/// full-resolution conversion as it draws, so the frame the click opened it asks for it and
+/// nothing else, with the thumbnail standing in until the texture lands.
 #[test]
 fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut fixture = DocumentFixture::default();
@@ -186,13 +186,17 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         "the conversion runs off the frame, so the click frame draws the \
          thumbnail in its place"
     );
-    let [AppCommand::View(ViewCommand::ConvertFull { program_id: asked })] = commands[..] else {
-        panic!("the click frame raised {commands:?}, not the one ask");
-    };
-    assert_eq!(asked, node);
+    assert!(!commands.is_empty());
+    // One a record pass: an image asked for twice converts once.
+    for command in &commands {
+        assert!(
+            matches!(command, AppCommand::View(ViewCommand::ConvertFull { program_id }) if *program_id == node),
+            "{command:?}"
+        );
+    }
     // As `App::run_command` applies it; nothing else asks before the settle,
     // so a conversion that lands is the one that frame asked for.
-    test.run_state.previews_mut().convert_full(asked);
+    test.run_state.previews_mut().convert_full(node);
     test.run_state.previews_mut().settle(&mut test.ui.assets());
     assert!(
         resident(&test),
@@ -318,30 +322,42 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
 }
 
 /// A refresh or an event that starts under a press on the run chip leaves it Run, and a run asked
-/// for makes it Cancel Run.
+/// for makes it Cancel Run once the chip shows it: a release on a chip that still shows Run
+/// cancels nothing.
 #[test]
 fn the_run_chip_cancels_only_a_run_asked_for() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
     let chip = pane_header::run_chip_wid(GraphId::Main);
     let at = test.ui.rect(chip).unwrap().center();
-    for (kind, expected) in [
-        (RunKind::Unasked, RunCommand::Once),
-        (RunKind::Asked, RunCommand::Cancel),
+    for (kind, shown, expected) in [
+        (RunKind::Unasked, true, Some(RunCommand::Once)),
+        (RunKind::Asked, true, Some(RunCommand::Cancel)),
+        (RunKind::Asked, false, None),
     ] {
         test.run_state.set_activity(WorkerActivity::default());
+        test.ui.ui_mut().request_repaint();
+        test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
         test.run_state.set_activity(WorkerActivity {
             run: Some(kind),
             event_loop: false,
         });
+        if shown {
+            test.ui.ui_mut().request_repaint();
+            test.frame();
+        }
         test.ui.release(PointerButton::Left);
         let commands = test.frame();
-        assert!(
-            matches!(commands[..], [AppCommand::Run(command)] if command == expected),
-            "{kind:?}: {commands:?}"
-        );
+        let asked: Vec<_> = commands
+            .iter()
+            .map(|command| match command {
+                AppCommand::Run(command) => *command,
+                other => panic!("the chip raises a run alone: {other:?}"),
+            })
+            .collect();
+        assert_eq!(asked, Vec::from_iter(expected), "{kind:?}, shown {shown}");
     }
 }
 

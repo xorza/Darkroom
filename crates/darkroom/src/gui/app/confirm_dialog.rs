@@ -156,9 +156,10 @@ fn title_measure(theme: &Theme) -> f32 {
 #[cfg(test)]
 mod tests {
     use crate::gui::ui_action::Ui;
+    use crate::gui::ui_action::test_internals::{self, Harness};
     use glam::{UVec2, Vec2};
     use palantir::WidgetId;
-    use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Harness, Key, Rect};
+    use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Key, Rect};
 
     use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
     use crate::gui::theme::Theme;
@@ -216,7 +217,7 @@ mod tests {
     #[test]
     fn the_last_button_ends_the_footer_in_the_accent_and_return_picks_it() {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(1200, 800));
+        let mut h = test_internals::harness(UVec2::new(1200, 800));
         let long = "Save changes to “a file name long enough to run well past the title's \
                     measure.darkroom” before quitting?";
         let answer = |h: &mut Harness| h.frame_value(|ui| show(ui, &theme, long));
@@ -314,7 +315,7 @@ mod tests {
         h.key(Key::Enter);
         assert_eq!(answer(&mut h), Some(Answer::Save));
 
-        let mut h = Harness::new(UVec2::new(1200, 800));
+        let mut h = test_internals::harness(UVec2::new(1200, 800));
         assert_eq!(answer(&mut h), None);
         assert_eq!(answer(&mut h), None);
         h.key(Key::Escape);

@@ -4,10 +4,13 @@
 //! A frame runs the phases `MainWindow` runs, `input` → `record`, so a test never exercises a
 //! frame the app never performs.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::command::Availability;
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
+use crate::gui::ui_action::test_internals::{self, Harness};
+use crate::gui::ui_action::{Ui, UiAction};
 use glam::{UVec2, Vec2};
+use palantir::{App, Commands, Frame, RecordPass, SizeSpec, Window, WindowSettings};
 use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
-use palantir::{Harness, RecordPass, SizeSpec};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
 use crate::core::document::Document;
@@ -28,7 +31,7 @@ use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
-use std::iter;
+use std::{iter, vec};
 
 impl GraphUi {
     /// The canvas's cross-frame geometry cache, for tests that assert on what a record filled into
@@ -60,6 +63,7 @@ const PROBE_STEP: f32 = 2.0;
 #[derive(Debug)]
 pub(crate) struct CanvasHarness {
     pub(crate) ui: Harness,
+    pub(crate) window: WindowSettings,
     pub(crate) graph_ui: GraphUi,
     /// The document the canvas draws and the context it resolves through, which a test can edit
     /// between frames, as an undo edits it under a running gesture.
@@ -81,29 +85,34 @@ impl CanvasHarness {
     /// [`SURFACE`] with mono metrics, which a canvas test wants unless it is about measured text or
     /// the surface itself. Takes a [`DocumentFixture`] or anything that converts into one.
     pub(crate) fn new(fixture: impl Into<DocumentFixture>) -> Self {
-        Self::over(Harness::builder(SURFACE).mono().build(), fixture)
+        Self::over(test_internals::mono_harness(SURFACE), fixture)
     }
 
     pub(crate) fn sized(fixture: impl Into<DocumentFixture>, surface: UVec2) -> Self {
-        Self::over(Harness::builder(surface).mono().build(), fixture)
+        Self::over(test_internals::mono_harness(surface), fixture)
     }
 
     /// [`SURFACE`], still mono, on a display at `scale`, for tests about where the canvas lands on
     /// physical pixels.
     pub(crate) fn scaled(fixture: impl Into<DocumentFixture>, scale: SystemScale) -> Self {
         Self::over(
-            Harness::builder(SURFACE).mono().system_scale(scale).build(),
+            palantir::Harness::builder(SURFACE)
+                .actions()
+                .mono()
+                .system_scale(scale)
+                .build(),
             fixture,
         )
     }
 
     pub(crate) fn shaping_text(fixture: impl Into<DocumentFixture>, surface: UVec2) -> Self {
-        Self::over(Harness::new(surface), fixture)
+        Self::over(test_internals::harness(surface), fixture)
     }
 
     fn over(ui: Harness, fixture: impl Into<DocumentFixture>) -> Self {
         Self {
             ui,
+            window: WindowSettings::default(),
             graph_ui: GraphUi::default(),
             ctx: GraphCtxFixture::over(fixture),
             gestures: Vec::new(),
@@ -121,6 +130,7 @@ impl CanvasHarness {
     pub(crate) fn frame(&mut self) -> Vec<GraphIntent> {
         let Self {
             ui,
+            window,
             graph_ui,
             ctx,
             gestures,
@@ -131,8 +141,8 @@ impl CanvasHarness {
             shows,
             shown_previews,
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
-        ui.frame(|ui| frame.record(ui));
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::No);
+        ui.frame_app(&mut frame);
         let mut out = frame.finish(ui);
         gestures.clear();
         view_ops.clear();
@@ -172,10 +182,14 @@ impl CanvasHarness {
     /// intents back unapplied instead, so a test reads exactly what a gesture raised.
     pub(crate) fn frame_applied(&mut self) {
         let Self {
-            ui, graph_ui, ctx, ..
+            ui,
+            window,
+            graph_ui,
+            ctx,
+            ..
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::Yes);
-        ui.frame(|ui| frame.record(ui));
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::Yes);
+        ui.frame_app(&mut frame);
         let _ = frame.finish(ui);
     }
 
@@ -197,10 +211,14 @@ impl CanvasHarness {
     /// enough), reporting whether a record pass ran. [`Self::frame`] panics on those.
     pub(crate) fn try_frame(&mut self) -> bool {
         let Self {
-            ui, graph_ui, ctx, ..
+            ui,
+            window,
+            graph_ui,
+            ctx,
+            ..
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
-        ui.frame(|ui| frame.record(ui));
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, AppliesIntents::No);
+        ui.frame_app(&mut frame);
         frame.recorded_at == Some(ui.ui().render_frame_idx())
     }
 
@@ -319,6 +337,7 @@ enum AppliesIntents {
 /// raised, as a later pass has no edges to raise anything from.
 #[derive(Debug)]
 struct CanvasFrame<'a> {
+    window: &'a WindowSettings,
     graph_ui: &'a mut GraphUi,
     ctx: &'a mut GraphCtxFixture,
     applies: AppliesIntents,
@@ -328,11 +347,13 @@ struct CanvasFrame<'a> {
 
 impl<'a> CanvasFrame<'a> {
     fn new(
+        window: &'a WindowSettings,
         graph_ui: &'a mut GraphUi,
         ctx: &'a mut GraphCtxFixture,
         applies: AppliesIntents,
     ) -> Self {
         Self {
+            window,
             graph_ui,
             ctx,
             applies,
@@ -362,12 +383,48 @@ impl<'a> CanvasFrame<'a> {
     }
 }
 
-impl CanvasFrame<'_> {
-    fn record(&mut self, recorder: &mut Ui) {
+impl App for CanvasFrame<'_> {
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        for action in actions {
+            let ctx = self.ctx.graph_ctx_on(window.display());
+            let out = &mut self.out;
+            match action {
+                UiAction::Command(command) | UiAction::PaneCommand { command, .. } => {
+                    if command.availability(ctx) != Availability::Unavailable {
+                        command.raise(ctx, out, commands);
+                    }
+                }
+                UiAction::App(command) => out.push_app(command),
+                UiAction::Document(request) => out.document().push(request),
+                UiAction::Library { compound, action } => {
+                    self.graph_ui
+                        .answer_library(compound, action, &mut Stage { ctx, out });
+                }
+                UiAction::AddPreview { graph, output, pos } => {
+                    let plan = PreviewSpawn::plan(ctx.library(), graph, output, pos);
+                    out.push_plan(graph, plan.expect("the row shows with the func"));
+                }
+                UiAction::Interface { .. }
+                | UiAction::AddEvent(_)
+                | UiAction::FrameImage { .. } => panic!("no canvas raises {action:?}"),
+            }
+            self.apply();
+        }
+        self.out.forgive_relayout();
+    }
+
+    fn record(&mut self, frame: Frame<'_, UiAction>) {
+        let recorder = frame.begin(self.window.clone());
         let mut later_pass = Requests::default();
         let ctx = self.ctx.graph_ctx_on(recorder.display());
         let out = if recorder.record_pass() == RecordPass::First {
-            self.out = Requests::default();
             let escape = Gestures::escape_scope([&self.graph_ui.gestures]);
             self.graph_ui.input(
                 recorder,

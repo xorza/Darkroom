@@ -17,12 +17,14 @@ use palantir::{
     Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, VAlign,
     WidgetId,
 };
-use scenarium::GraphId;
+use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::document::viewport::Viewport;
 use crate::core::open_document::OpenDocument;
 use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::WindowParts;
@@ -171,7 +173,7 @@ impl MainWindow {
                 .child_align(VAlign::Bottom)
                 .chrome(Chrome::new(fill))
                 .show(ui, |ui| {
-                    menu_bar::show(ui, stage, &preferences.recent);
+                    menu_bar::show(ui, ctx, &preferences.recent);
                 });
             let mut panes = DockPanes {
                 stage: stage.with(ctx),
@@ -189,8 +191,28 @@ impl MainWindow {
             for op in dock_ops.drain(..) {
                 stage.out.push_view(op);
             }
-            status_bar::show(ui, stage, status);
+            status_bar::show(ui, ctx, status);
         });
+    }
+
+    /// Have `compound`'s pane answer what its band asked of the library.
+    pub(crate) fn answer_library(
+        &mut self,
+        compound: CompoundId,
+        action: LibraryAction,
+        stage: &mut Stage<'_, GraphCtx<'_>>,
+    ) {
+        self.graph_panes
+            .entry(GraphId::Compound(compound))
+            .or_default()
+            .answer_library(compound, action, stage);
+    }
+
+    /// Frame the image of `target`'s viewer by `view`, or by the fit for `None`.
+    pub(crate) fn frame_image(&mut self, target: ViewTarget, view: Option<Viewport>) {
+        if let Some(viewer) = self.image_viewers.get_mut(&target) {
+            viewer.frame(view);
+        }
     }
 
     /// Hand `ask` to `graph`'s pane, which answers it at its next input stage.

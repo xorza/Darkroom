@@ -1,9 +1,8 @@
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::command::menu::{self, NODE_MENU, Unavailable};
-use crate::gui::frame::stage::Stage;
+use crate::gui::command_menu::{self, NODE_MENU, Unavailable};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
 
@@ -37,14 +36,18 @@ impl NodeMenuUi {
         self.menu.open_on(ui, graph_ctx, node)
     }
 
-    /// Records the menu, and raises the command of a picked row onto the stage's requests. Opening
-    /// is [`Self::open_on`]'s.
-    pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
+    /// Records the menu. Opening is [`Self::open_on`]'s.
+    pub(crate) fn record(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
+        let graph = graph_ctx.graph();
         self.menu.retain(|node_id| graph_ctx.contains(node_id));
         self.menu.show(ui, "node_body_menu", |ui, _| {
-            menu::record(ui, NODE_MENU, graph_ctx, out, Unavailable::Hidden);
-            None::<()>
+            command_menu::record(
+                ui,
+                NODE_MENU,
+                graph_ctx,
+                Unavailable::Hidden,
+                move |command| UiAction::PaneCommand { graph, command },
+            );
         });
     }
 }

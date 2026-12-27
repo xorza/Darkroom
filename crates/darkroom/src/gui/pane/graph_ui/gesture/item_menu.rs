@@ -12,7 +12,7 @@ use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShap
 
 /// A context popup latched by a right-click on a canvas item, a node body or a tie. Wraps
 /// [`AnchoredMenu`] with the item `K` the menu was opened on, which the open latched frames before
-/// the pick that needs it. The caller owns where a pick goes (an `AppCommand` or a `GraphIntent`).
+/// the pick that needs it.
 #[derive(Debug)]
 pub(crate) struct ItemMenu<K> {
     menu: AnchoredMenu,
@@ -80,27 +80,23 @@ impl<K: Copy> ItemMenu<K> {
     }
 
     /// Shows the menu, see [`AnchoredMenu::show`] for the close rules. `body` records the items
-    /// against the item the open latched and returns the pick, paired with that item.
-    pub(crate) fn show<T>(
+    /// against the item the open latched, each with the action it raises.
+    pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         id_salt: &'static str,
-        body: impl FnOnce(&mut Ui, K) -> Option<T>,
-    ) -> Option<Pick<K, T>> {
-        let target = self.target?;
+        body: impl FnOnce(&mut Ui, K),
+    ) {
+        let Some(target) = self.target else {
+            return;
+        };
         let shape = PopupShape {
             id_salt,
             max_height: None,
         };
-        let choice = self.menu.show(ui, shape, |ui| body(ui, target))?;
-        Some(Pick { target, choice })
+        self.menu.show(ui, shape, |ui| {
+            body(ui, target);
+            None::<()>
+        });
     }
-}
-
-/// A pick from a [`ItemMenu`], carrying the item the menu was opened on, latched frames earlier
-/// rather than read off the pointer or the selection at click time.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Pick<K, T> {
-    pub(crate) target: K,
-    pub(crate) choice: T,
 }

@@ -1,9 +1,9 @@
 //! [`ZoomRange`]: the zoom algebra a pannable, zoomable surface folds its scroll and pinch input
 //! through, each surface with its own range.
 
-use crate::gui::ui_action::Ui;
 use common::Libm;
 use glam::Vec2;
+use palantir::widget::Recorder;
 use palantir::{Modifiers, Response, ScrollDelta, Size, ZoomFactor};
 
 use crate::core::document::viewport::Viewport;
@@ -37,7 +37,7 @@ pub(crate) struct ScrollFrame {
 
 impl ScrollFrame {
     /// The frame `resp` reports, under the modifiers held now.
-    pub(crate) fn of(ui: &Ui, resp: &Response) -> Self {
+    pub(crate) fn of(ui: &Recorder, resp: &Response) -> Self {
         Self {
             delta: resp.scroll,
             pivot: resp.pointer_local,

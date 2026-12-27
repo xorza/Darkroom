@@ -3,12 +3,13 @@
 //! It stands between the port rows and the footer, whose last line is [`image_facts`]; selection,
 //! dragging, the breaker and the input wire come from the node machinery.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Align, Configure, CursorIcon, Fit, ImagePaint, Justify, Panel, Sense, Shape, SizeSpec, Sizing,
     Text, TextWrap, VAlign, fmt,
 };
 
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -34,10 +35,9 @@ fn stored(node: NodeCtx<'_>) -> Option<&StoredContent> {
 }
 
 /// Draws one preview node's value area.
-pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
-    let node_ctx = record.node;
-    let theme = node_ctx.theme();
-    let node = node_ctx;
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+    let node = record.node;
+    let theme = node.theme();
     let stored = stored(node);
     let has_image = stored.and_then(StoredContent::image).is_some();
     // A picture reads at any zoom; the line that stands in for one is words.
@@ -84,11 +84,13 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
     // The card's one action: show this node's value at full resolution in the viewer that follows
     // the active preview. Navigation, not a graph edit, as the pane arrangement is the dock's.
-    if content.clicked() {
+    if has_image {
         let program_id = node
             .program_id()
             .expect("an image is stored only under a program node");
-        record.stage.out.push_show_preview(program_id);
+        content.on_click(ui, move |_| {
+            UiAction::Document(DocumentRequest::ShowPreview(program_id))
+        });
     }
 }
 

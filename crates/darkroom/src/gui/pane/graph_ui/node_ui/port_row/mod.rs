@@ -4,17 +4,17 @@
 //! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
 //! wire on is the shared [`PortGlyph`] widget's.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{
     Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Sense, SizeSpec, Spacing, Text,
     TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
-use scenarium::NodeId;
 use scenarium::{ConstValue, DataType};
 use scenarium::{GhostBinding, GhostSource, InputState};
 
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::core::preview_func;
@@ -25,7 +25,6 @@ use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
-use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
@@ -334,51 +333,35 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
         }
     }
     Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
+        let (graph, port) = (node_ctx.graph_ctx.graph(), input.port());
+        let set =
+            move |to: Option<Binding>| UiAction::edit(graph, GraphIntent::set_input(port, to));
         let default = input.default();
         let can_set = !matches!(input.binding(), Some(Binding::Const(_))) && default.is_some();
-        if MenuItem::new("Set constant")
+        let row = MenuItem::new("Set constant")
             .disabled(read_only || !can_set)
-            .show(ui)
-            .left
-            .clicked()
-            && let Some(value) = default
-        {
-            record.stage.out.push_graph(
-                record.node.graph_ctx.graph(),
-                GraphIntent::set_input(input.port(), Binding::Const(value)),
-            );
+            .show(ui);
+        if let Some(value) = default {
+            row.on_click(ui, move |_| set(Some(Binding::Const(value.clone()))));
         }
         // A ghost the graph can hold again, as its loop is gone, comes back as the wire or the
         // constant it was, through the gate as any bind.
         if let Some(ghost) = input.ghost() {
-            let graph_ctx = record.node.graph_ctx;
+            let graph_ctx = node_ctx.graph_ctx;
             let restorable = graph_ctx
                 .body()
                 .admit_ghost(graph_ctx.scope(), input.port())
                 .is_ok();
-            if MenuItem::new("Restore")
+            let held = ghost.binding();
+            MenuItem::new("Restore")
                 .disabled(read_only || !restorable)
                 .show(ui)
-                .left
-                .clicked()
-            {
-                record.stage.out.push_graph(
-                    graph_ctx.graph(),
-                    GraphIntent::set_input(input.port(), ghost.binding()),
-                );
-            }
+                .on_click(ui, move |_| set(Some(held.clone())));
         }
-        if MenuItem::new("Clear binding")
+        MenuItem::new("Clear binding")
             .disabled(read_only || (input.binding().is_none() && input.ghost().is_none()))
             .show(ui)
-            .left
-            .clicked()
-        {
-            record.stage.out.push_graph(
-                record.node.graph_ctx.graph(),
-                GraphIntent::set_input(input.port(), None),
-            );
-        }
+            .on_click(ui, move |_| set(None));
     });
 }
 
@@ -491,12 +474,7 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
     Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
-        if let Some(func) = preview_func::registered(node_ctx.graph_ctx.library())
-            && MenuItem::new("Add preview")
-                .disabled(read_only)
-                .show(ui)
-                .clicked()
-        {
+        if preview_func::registered(node_ctx.graph_ctx.library()).is_some() {
             // Off the port once its center is known (after the first frame); otherwise at the
             // origin.
             let pos = draw_ctx
@@ -504,15 +482,11 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .ports
                 .center(node_ctx.graph_ctx.view(), port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
-            let spawn = PreviewSpawn {
-                port: output.port(),
-                pos,
-                node_id: NodeId::unique(),
-            };
-            let graph = record.node.graph_ctx.graph();
-            let mut plan = Plan::default();
-            plan.graph(graph, spawn.intents(func));
-            record.stage.out.push_plan(graph, plan);
+            let (graph, output) = (node_ctx.graph_ctx.graph(), output.port());
+            MenuItem::new("Add preview")
+                .disabled(read_only)
+                .show(ui)
+                .on_click(ui, move |_| UiAction::AddPreview { graph, output, pos });
         }
     });
 }
@@ -773,35 +747,28 @@ impl GhostRow<'_> {
             // Re-home: what the ghost held moves to an input of the node that takes it, in one
             // entry. Only the inputs the gate admits it on are offered.
             for target in rehome_targets(node_ctx, held) {
-                let binding = held.binding();
-                if MenuItem::new(fmt!(ui, "Move to {}", target.name()))
+                let (to, binding) = (target.port(), held.binding());
+                MenuItem::new(fmt!(ui, "Move to {}", target.name()))
                     .disabled(read_only)
                     .show(ui)
-                    .left
-                    .clicked()
-                {
-                    let mut plan = Plan::default();
-                    plan.graph(
-                        graph,
-                        [
-                            GraphIntent::set_input(target.port(), binding),
-                            GraphIntent::set_input(input, None),
-                        ],
-                    );
-                    record.stage.out.push_plan(graph, plan);
-                }
+                    .on_click(ui, move |_| {
+                        let mut plan = Plan::default();
+                        plan.graph(
+                            graph,
+                            [
+                                GraphIntent::set_input(to, binding.clone()),
+                                GraphIntent::set_input(input, None),
+                            ],
+                        );
+                        UiAction::Document(DocumentRequest::Plan { graph, plan })
+                    });
             }
-            if MenuItem::new("Clear")
+            MenuItem::new("Clear")
                 .disabled(read_only)
                 .show(ui)
-                .left
-                .clicked()
-            {
-                record
-                    .stage
-                    .out
-                    .push_graph(graph, GraphIntent::set_input(input, None));
-            }
+                .on_click(ui, move |_| {
+                    UiAction::edit(graph, GraphIntent::set_input(input, None))
+                });
         });
     }
 }

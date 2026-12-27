@@ -197,9 +197,10 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### Input
 
-- **An ask commits the open edit first**, through one gate, `Requests::hold`: a chord, the close
+- **An ask commits the open edit first**, through one gate, `HeldAsks::hold`: a chord, the close
   button, a document the desktop hands over and an archive that lands each wait until the field
-  being edited has handed over its text, in the same pass, and the edit goes on. As AppKit has a
+  being edited has handed over its text, which the next frame's update answers, and the edit goes
+  on. As AppKit has a
   document send its editors `commitEditing`
   ([NSEditorRegistration](https://developer.apple.com/documentation/appkit/nseditorregistration)); a
   WPF shortcut that skips this loses the edit

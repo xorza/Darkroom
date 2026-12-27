@@ -3,20 +3,19 @@
 //!
 //! It edits the borrowed [`Preferences`] **in place**, and `App` finds the change after the record
 //! and persists it, so adding a preference is just another widget here. The "Browse…" buttons raise
-//! [`AppCommand::PickMlModel`] so `App` can open the blocking dialog after authoring has released
-//! its borrows.
+//! [`AppCommand::PickMlModel`], whose dialog blocks.
 
 use palantir::Recording;
 use std::borrow::Cow;
 use std::path::{self, Path, PathBuf};
 
-use crate::gui::ui_action::Ui;
-use common::{ErrorChain, fs, process};
+use crate::gui::ui_action::{Ui, UiAction};
+use common::fs;
 use lens::MlModelPaths;
 use palantir::{
     Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, Panel,
     Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit, TextWrap,
-    Track, VAlign, WidgetId,
+    Track, UiCommands, VAlign, WidgetId,
 };
 
 use crate::core::io::preferences::Preferences;
@@ -24,7 +23,6 @@ use crate::core::io::preferences::interface_size::InterfaceSize;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::MlModelKind;
-use crate::gui::frame::requests::Requests;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
@@ -33,16 +31,14 @@ use crate::gui::widgets::support;
 /// Cap on the settings column, so the form reads as a column on a wide window.
 const COL_WIDTH: f32 = 720.0;
 
-/// The preferences form for one record pass: the theme it paints with and
-/// the sink its Browse buttons raise their picks into.
+/// The preferences form for one record pass.
 #[derive(Debug)]
 pub(crate) struct PreferencesForm<'a> {
     pub(crate) theme: &'a Theme,
-    pub(crate) out: &'a mut Requests,
 }
 
 impl PreferencesForm<'_> {
-    pub(crate) fn show(mut self, ui: &mut Ui, preferences: &mut Preferences) {
+    pub(crate) fn show(self, ui: &mut Ui, preferences: &mut Preferences) {
         let theme = self.theme;
         Scroll::vertical()
             .id_salt("preferences_scroll")
@@ -166,9 +162,9 @@ impl PreferencesForm<'_> {
             });
     }
 
-    /// The library folder: a path field, empty for none, and a Browse button that queues
+    /// The library folder: a path field, empty for none, and a Browse button that raises
     /// [`AppCommand::PickLibraryFolder`].
-    fn library_row(&mut self, ui: &mut Ui, folder: &mut Option<PathBuf>) {
+    fn library_row(&self, ui: &mut Ui, folder: &mut Option<PathBuf>) {
         let row = LIBRARY_ROW + 1;
         self.label(ui, "Folder", row);
         let shown = folder
@@ -185,17 +181,13 @@ impl PreferencesForm<'_> {
         if let Some(text) = response.committed_text {
             *folder = committed_path(text);
         }
-        if Button::new()
+        Button::new()
             .id_salt("browse_library")
             .label("Browse…")
             .grid_cell((row, 2))
             .align(VAlign::Center)
             .show(ui)
-            .left
-            .clicked()
-        {
-            self.out.push_app(AppCommand::PickLibraryFolder);
-        }
+            .on_click(ui, |_| UiAction::App(AppCommand::PickLibraryFolder));
     }
 
     /// The scheme: a segmented track of System, Light and Dark, each with its icon, all in view, as
@@ -239,8 +231,8 @@ impl PreferencesForm<'_> {
     /// blank commit unsets the model), a Browse button, and under the field an error line when the
     /// committed path is broken, then a download hint.
     ///
-    /// Writes the path `kind` names in `paths` and queues [`AppCommand::PickMlModel`] on Browse.
-    fn model_row(&mut self, ui: &mut Ui, row: ModelRow, paths: &mut MlModelPaths) {
+    /// Writes the path `kind` names in `paths` and raises [`AppCommand::PickMlModel`] on Browse.
+    fn model_row(&self, ui: &mut Ui, row: ModelRow, paths: &mut MlModelPaths) {
         let ModelRow {
             row: at,
             label: name,
@@ -249,7 +241,7 @@ impl PreferencesForm<'_> {
         } = row;
         let theme = self.theme;
         let path = kind.path_mut(paths);
-        let wid = path_field_wid(name);
+        let wid = path_field_wid(kind);
         // The field is palantir's buffered `TextEdit`: it shows the stored path while idle, keeps
         // an edit in progress and hands it over on commit. The problem is re-statted only when the
         // stored path changes and on a commit.
@@ -284,19 +276,13 @@ impl PreferencesForm<'_> {
                 field.check(path.as_deref());
             }
 
-            if Button::new()
+            Button::new()
                 .id_salt(("browse", name))
                 .label("Browse…")
                 .grid_cell((at, 2))
                 .align(VAlign::Center)
                 .show(ui)
-                .left
-                .clicked()
-            {
-                // The dialog may give the same path back, its file there by now.
-                field.checked = None;
-                self.out.push_app(AppCommand::PickMlModel(kind));
-            }
+                .on_click(ui, move |_| UiAction::App(AppCommand::PickMlModel(kind)));
 
             Panel::vstack()
                 .id_salt(("notes", name))
@@ -444,8 +430,14 @@ impl PathField {
     }
 }
 
-fn path_field_wid(label: &str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.preferences.ml_model_path", label))
+/// Have the row of `kind` look at its file again: a pick may give the same path back, its file there
+/// by now.
+pub(crate) fn recheck(commands: &mut UiCommands, kind: MlModelKind) {
+    commands.change_state::<PathField>(path_field_wid(kind), |field| field.checked = None);
+}
+
+fn path_field_wid(kind: MlModelKind) -> WidgetId {
+    WidgetId::from_hash(("darkroom.preferences.ml_model_path", kind))
 }
 
 /// The CLI tools ship as a zip of self-contained binaries plus the model weights; only the `.onnx`
@@ -503,17 +495,12 @@ fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
         .size(SizeSpec::FILL_W)
         .child_align(VAlign::Top)
         .show(ui, |ui| {
-            // The destination shows under the pointer, as the text does not spell it out. A missing
-            // opener logs and degrades: the link has no error to show.
-            if Link::new(wid, link_label)
+            // The destination shows under the pointer, as the text does not spell it out.
+            Link::new(wid, link_label)
                 .tooltip(url)
                 .size(theme.font.caption)
                 .show(ui, theme)
-            {
-                process::open_url(url, move |error| {
-                    tracing::warn!("failed to open url {url}: {}", ErrorChain::new(&error));
-                });
-            }
+                .on_click(ui, move |_| UiAction::App(AppCommand::OpenUrl(url)));
             Text::new(DOWNLOAD_HINT)
                 .style(&support::muted_text(ui, theme, theme.font.caption))
                 .text_wrap(TextWrap::Wrap)
@@ -525,11 +512,14 @@ fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec;
+
     use glam::{UVec2, Vec2};
     use palantir::{Key, Modifiers, PointerButton};
 
+    use crate::gui::ui_action::test_internals::{self, Harness};
     use common::{TempDir, TempFile, internals};
-    use palantir::Harness;
+    use palantir::{App, Commands, Frame, Window, WindowSettings};
 
     /// A blank text unsets a path; any other is the path typed, absolute, its spaces kept.
     #[test]
@@ -588,18 +578,48 @@ mod tests {
         }
     }
 
-    /// A model's row alone, as its section shows it, on `paths`.
-    fn model_frame(h: &mut Harness, row: ModelRow, paths: &mut MlModelPaths) -> Requests {
-        let theme = Theme::new(ColorScheme::Dark);
-        let mut out = Requests::default();
-        h.frame(|ui| {
-            PreferencesForm {
-                theme: &theme,
-                out: &mut out,
+    /// A model's row alone, as its section shows it, whose pick gives the same path again.
+    #[derive(Debug)]
+    struct ModelRowApp<'a> {
+        row: ModelRow,
+        paths: &'a mut MlModelPaths,
+        picks: Vec<MlModelKind>,
+    }
+
+    impl App for ModelRowApp<'_> {
+        type Action = UiAction;
+
+        fn update(
+            &mut self,
+            _: &Window,
+            actions: vec::Drain<'_, UiAction>,
+            commands: &mut Commands<UiAction>,
+        ) {
+            for action in actions {
+                let UiAction::App(AppCommand::PickMlModel(kind)) = action else {
+                    panic!("the row picks alone: {action:?}");
+                };
+                self.picks.push(kind);
+                recheck(commands, kind);
             }
-            .model_row(ui, row, paths);
-        });
-        out
+        }
+
+        fn record(&mut self, frame: Frame<'_, UiAction>) {
+            let ui = frame.begin(WindowSettings::default());
+            let theme = &Theme::new(ColorScheme::Dark);
+            PreferencesForm { theme }.model_row(ui, self.row, self.paths);
+        }
+    }
+
+    /// One frame of the row, and what its button picked in it.
+    fn model_frame(h: &mut Harness, row: ModelRow, paths: &mut MlModelPaths) -> Vec<MlModelKind> {
+        let mut app = ModelRowApp {
+            row,
+            paths,
+            picks: Vec::new(),
+        };
+        h.frame_app(&mut app);
+        app.picks
     }
 
     const DENOISE: ModelRow = ModelRow {
@@ -612,7 +632,7 @@ mod tests {
 
     fn problem(h: &Harness) -> Option<&'static str> {
         h.ui()
-            .state::<PathField>(path_field_wid(DENOISE.label))?
+            .state::<PathField>(path_field_wid(DENOISE.kind))?
             .problem
     }
 
@@ -625,7 +645,7 @@ mod tests {
             denoise: Some(file.path().to_path_buf()),
             star_removal: None,
         };
-        let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
+        let mut h = test_internals::mono_harness(UVec2::new(800, 200));
         model_frame(&mut h, DENOISE, &mut paths);
         model_frame(&mut h, DENOISE, &mut paths);
         assert_eq!(problem(&h), Some("File not found"));
@@ -634,12 +654,8 @@ mod tests {
         assert_eq!(problem(&h), Some("File not found"), "no stat a frame");
 
         h.click(h.widgets(Some("Browse"))[0].id);
-        let mut out = model_frame(&mut h, DENOISE, &mut paths);
-        assert!(matches!(
-            out.pop_app(),
-            Some(AppCommand::PickMlModel(MlModelKind::Denoise))
-        ));
-        model_frame(&mut h, DENOISE, &mut paths);
+        let picked = model_frame(&mut h, DENOISE, &mut paths);
+        assert_eq!(picked, [MlModelKind::Denoise]);
         assert_eq!(problem(&h), None);
     }
 
@@ -652,16 +668,11 @@ mod tests {
             memory_headroom: MemoryHeadroom::Gib(2),
             ..Preferences::default()
         };
-        let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
+        let mut h = test_internals::mono_harness(UVec2::new(800, 200));
         let mut frame = |h: &mut Harness| {
-            let mut out = Requests::default();
             h.frame(|ui| {
                 let theme = &theme;
-                PreferencesForm {
-                    theme,
-                    out: &mut out,
-                }
-                .show(ui, &mut preferences);
+                PreferencesForm { theme }.show(ui, &mut preferences);
             });
             preferences.memory_headroom
         };
@@ -691,13 +702,13 @@ mod tests {
     /// shows its problem; a blank commit unsets the model, which has none.
     #[test]
     fn escape_restores_the_path_and_enter_commits_it() {
-        let wid = path_field_wid(DENOISE.label);
+        let wid = path_field_wid(DENOISE.kind);
         let committed = Some(path::absolute("/a.onnx").unwrap());
         let mut paths = MlModelPaths {
             denoise: committed.clone(),
             ..MlModelPaths::default()
         };
-        let mut h = Harness::builder(UVec2::new(800, 200)).mono().build();
+        let mut h = test_internals::mono_harness(UVec2::new(800, 200));
         let mut frame = |h: &mut Harness, paths: &mut MlModelPaths| {
             model_frame(h, DENOISE, paths);
         };

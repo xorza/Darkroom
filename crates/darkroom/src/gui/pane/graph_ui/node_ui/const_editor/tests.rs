@@ -3,9 +3,16 @@ use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Key;
 
-use palantir::Harness;
+use crate::gui::ui_action::test_internals::{self, Harness};
+use scenarium::{GraphId, InputPort, NodeId, PortId};
 
 use crate::gui::theme::Theme;
+
+/// Whose constant each editor shows, which only a path's button reads.
+const TARGET: PathPickTarget = PathPickTarget::Input {
+    graph: GraphId::Main,
+    port: InputPort::new(NodeId::from_u128(1), PortId::new(1)),
+};
 
 /// An input with nothing in it shows [`UNSET`] and takes no click; the row around it gets the
 /// press.
@@ -17,7 +24,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
         theme: &theme.const_editor.rest,
         wid,
     };
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let mut record = |ui: &mut Ui| {
         field.empty(ui);
     };
@@ -42,7 +49,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     let library = Library::default();
     let wid = WidgetId::from_hash("const_editor::unknown");
     let value = ConstValue::Enum("Bicubic".to_string());
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
@@ -53,6 +60,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
             value: &value,
             data_type: DataType::Enum(EnumId::from_u128(78)),
             domain: &ValueDomain::Any,
+            target: TARGET,
         };
         assert!(editor.show(ui).is_none());
     };
@@ -106,7 +114,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
             wid: WidgetId::from_hash("const_editor::commit_rules"),
         },
     };
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     field.frame(&mut h);
 
     field.focus_and_type(&mut h);
@@ -271,7 +279,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     let library = Library::default();
     let wid = WidgetId::from_hash("const_editor::spanned");
     let span = ValueDomain::Float(FloatSpan::between(0.0, 1.0));
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let commit = |h: &mut Harness, domain: &ValueDomain, value: f64, typed: &str| {
         let value = ConstValue::Float(value);
         let mut committed = Vec::new();
@@ -285,6 +293,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
                 value: &value,
                 data_type: DataType::Float,
                 domain,
+                target: TARGET,
             };
             committed.extend(editor.show(ui));
         };
@@ -301,7 +310,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.frame(&mut record);
         (committed, fill)
     };
-    let set = |value| ConstEdit::Set(ConstValue::Float(value));
+    let set = |value| ConstValue::Float(value);
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
     assert_eq!(committed, [set(1.0)]);
@@ -327,6 +336,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             value: &value,
             data_type: DataType::Float,
             domain: &span,
+            target: TARGET,
         };
         let _ = editor.show(ui);
     };
@@ -366,7 +376,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     let wid = WidgetId::from_hash("const_editor::enum");
     let value = ConstValue::Enum("maximum_mask".to_owned());
     let mut picked = Vec::new();
-    let mut h = Harness::builder(UVec2::new(300, 200)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(300, 200));
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
@@ -377,6 +387,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
             value: &value,
             data_type: DataType::Enum(protection),
             domain: &ValueDomain::Any,
+            target: TARGET,
         };
         // At its own height, so the list has room below it.
         Panel::vstack().id_salt("column").show(ui, |ui| {
@@ -399,12 +410,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     };
     h.click(row.id);
     h.frame(&mut record);
-    assert_eq!(
-        picked,
-        [ConstEdit::Set(ConstValue::Enum(
-            "average_neutral".to_owned()
-        ))]
-    );
+    assert_eq!(picked, [ConstValue::Enum("average_neutral".to_owned())]);
 }
 
 /// Every editor in a column takes the column's width so the boxes line up on both edges: a picker
@@ -427,7 +433,7 @@ fn every_editor_fills_its_column() {
     let library = library.build();
     let wide = ConstValue::Enum("wide".to_owned());
     let wids = ["picker", "float", "text", "empty"].map(WidgetId::from_hash);
-    let mut h = Harness::builder(UVec2::new(600, 200)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(600, 200));
     let widths = |h: &mut Harness, with_picker: bool| {
         h.frame(&mut |ui: &mut Ui| {
             Panel::vstack().id_salt("column").show(ui, |ui| {
@@ -441,6 +447,7 @@ fn every_editor_fills_its_column() {
                     value,
                     data_type,
                     domain,
+                    target: TARGET,
                 };
                 if with_picker {
                     let picker = DataType::Custom(config);

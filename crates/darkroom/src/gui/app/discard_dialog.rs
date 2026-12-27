@@ -137,9 +137,9 @@ fn dont_ask_wid() -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals::{self, Harness};
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
     use palantir::Key;
 
     use super::*;
@@ -152,7 +152,7 @@ mod tests {
         let prompt = DiscardPrompt {
             transition: PendingTransition::Quit,
         };
-        let mut h = Harness::new(UVec2::new(800, 600));
+        let mut h = test_internals::harness(UVec2::new(800, 600));
         let show = |h: &mut Harness| h.frame_value(|ui| prompt.record(ui, &theme, None));
         let answered = |choice, dont_ask_again| {
             Some(DiscardOutcome {

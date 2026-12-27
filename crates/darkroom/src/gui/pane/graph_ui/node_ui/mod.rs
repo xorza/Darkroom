@@ -195,7 +195,7 @@ impl NodeUi {
                         header::show(ui, &mut record);
                         port_row::show(ui, &mut record, row_tracks);
                         if node.preview() {
-                            preview_row::show(ui, &mut record);
+                            preview_row::show(ui, &record);
                         }
                         node_footer::show(ui, node_ctx, draw_ctx.words());
                     });

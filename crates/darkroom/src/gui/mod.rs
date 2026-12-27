@@ -1,5 +1,6 @@
 pub(crate) mod app;
 pub(crate) mod command;
+pub(crate) mod command_menu;
 pub(crate) mod dialogs;
 pub(crate) mod format;
 pub(crate) mod frame;

@@ -3,7 +3,7 @@
 //!
 //! [`Icon`]: crate::gui::widgets::icon::Icon
 
-use crate::gui::ui_action::Ui;
+use palantir::widget::Recorder;
 use palantir::{Border, Rect, RgbaF32, Shape};
 
 use crate::core::io::preferences::ViewerBg;
@@ -20,7 +20,7 @@ impl Swatch {
     /// A square the toolbar icon's size centered in the `s`-sized box, filled with the mode
     /// itself (mini checker for `Checker`), rounded as a mark, and ringed at one width whose ink
     /// alone says whether it is on.
-    pub(super) fn draw(self, ui: &mut Ui, s: f32, theme: &Theme) {
+    pub(super) fn draw(self, ui: &mut Recorder, s: f32, theme: &Theme) {
         let Self { mode, selected } = self;
         let d = theme.icon.toolbar.icon;
         let o = (s - d) * 0.5;

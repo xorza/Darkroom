@@ -1,8 +1,8 @@
 //! The small sensing glyph a wire terminates on: a filled circle or a
 //! rounded triangle in a generously grown hit box, with a hover tooltip.
 
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
+use palantir::widget::Recorder;
 use palantir::{
     Border, Configure, Panel, Rect, Response, RgbaF32, Sense, Shape, Spacing, TextInput, WidgetId,
 };
@@ -139,7 +139,7 @@ impl<'a> PortGlyph<'a> {
     /// glyph never reaches the cell. A ring, an [`outline`](Self::outline) or a
     /// [`hollow`](Self::hollow) circle's, strokes at the theme's `stroke.line`, and a triangle
     /// rounds at `radius.mark`.
-    pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
+    pub(crate) fn show(self, ui: &mut Recorder, theme: &Theme) -> Response {
         let Self {
             wid,
             glyph,
@@ -190,7 +190,7 @@ impl Painted {
 
     /// Paint into the `size`-sided square at [`Self::inset`] within the
     /// [`Self::hit`]-sided box, a ring at `ring` wide and a triangle's corners at `corner`.
-    fn draw(self, ui: &mut Ui, ring: f32, corner: f32) {
+    fn draw(self, ui: &mut Recorder, ring: f32, corner: f32) {
         let Self { shape, size, fill } = self;
         let inset = self.inset();
         match shape {

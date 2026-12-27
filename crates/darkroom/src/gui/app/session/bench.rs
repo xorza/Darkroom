@@ -40,6 +40,7 @@ use imaginarium::PlanarImage;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use std::vec;
 
 use criterion::{BatchSize, Criterion};
 use glam::Vec2;
@@ -49,7 +50,7 @@ use palantir::bench::kind::{Kind, Scale};
 use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
 use palantir::internals::Timing;
 use palantir::{
-    App, Assets, ColorScheme, Frame, Harness, HarnessDepth, Key, PointerButton, RecordPass,
+    App, Assets, ColorScheme, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window,
     WindowSettings,
 };
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
@@ -443,7 +444,7 @@ impl Editor {
     fn run_commands(&mut self) {
         while let Some(command) = self.requests.pop_app() {
             let AppCommand::View(ViewCommand::ConvertFull { program_id }) = command else {
-                panic!("a frame with no input raises only a viewer's ask: {command:?}");
+                panic!("a frame of a scenario raises only a viewer's ask: {command:?}");
             };
             if self.converts_full() {
                 self.run_state.previews_mut().convert_full(program_id);
@@ -452,19 +453,40 @@ impl Editor {
     }
 }
 
-/// The sweeps, the input stage and the record passes as `App` runs them.
+/// The update and the record passes as `App` runs them.
 impl App for Editor {
     type Action = UiAction;
 
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        self.run_commands();
+        self.run_state
+            .previews_mut()
+            .reconcile(self.session.open.document());
+        self.session.reconcile_caches();
+        for action in actions {
+            let ctx = AppCtx::new(
+                &self.theme,
+                self.library.cur(),
+                &self.run_state,
+                &self.shared,
+                self.preferences.run_mode,
+                None,
+            );
+            let out = &mut self.requests;
+            self.session
+                .answer(window, action, &mut Stage { ctx, out }, commands);
+        }
+        self.run_commands();
+        self.requests.forgive_relayout();
+    }
+
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window.clone());
-        let pass = ui.record_pass();
-        if pass != RecordPass::Second {
-            self.run_state
-                .previews_mut()
-                .reconcile(self.session.open.document());
-            self.session.reconcile_caches();
-        }
         let ctx = AppCtx::new(
             &self.theme,
             self.library.cur(),
@@ -478,28 +500,18 @@ impl App for Editor {
             out: &mut self.requests,
         };
         self.session.open_pass(ui, &mut stage);
-        self.run_commands();
-        let ctx = AppCtx::new(
-            &self.theme,
-            self.library.cur(),
-            &self.run_state,
-            &self.shared,
-            self.preferences.run_mode,
-            None,
-        );
         self.session.record(
             ui,
-            &mut Stage {
-                ctx,
-                out: &mut self.requests,
-            },
+            &mut stage,
             WindowParts {
                 preferences: &mut self.preferences,
                 status: StatusInputs::default(),
                 checker: self.checker.tile(),
             },
         );
-        self.run_commands();
+        if !self.requests.is_empty() {
+            ui.request_repaint();
+        }
         self.requests.spend_relayout(ui);
     }
 }
@@ -565,7 +577,7 @@ fn stacked_frame(level: f32) -> DynamicValue {
 
 /// The input of frame `n` of `scenario`. Each press leaves the double-click span behind, so each is
 /// its own click. The focus goes to the text const on the first frame it shows.
-fn play_input(scenario: Scenario, frontend: &mut Harness, n: u32) {
+fn play_input(scenario: Scenario, frontend: &mut Harness<UiAction>, n: u32) {
     match scenario {
         // The first frames lay the canvas out, so a press has a rect to land in.
         Scenario::Click if n < 2 => {}
@@ -687,6 +699,7 @@ fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
             match backend {
                 Backend::Cpu => case.measure(&mut group, || {
                     let mut frontend = Harness::builder(BENCH_SURFACE)
+                        .actions()
                         .system_scale(BENCH_DPR)
                         .depth(HarnessDepth::Compose)
                         .build();
@@ -702,6 +715,7 @@ fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
                     let gpu = backends.device(Timing::PassOnly);
                     let target = gpu.target("darkroom.editor_frame", BENCH_SURFACE);
                     let mut host = OffscreenHost::builder(gpu.handles())
+                        .actions()
                         .collect_gpu_stats(false)
                         .swapchain_present()
                         .build();
@@ -785,6 +799,7 @@ mod tests {
     #[test]
     fn the_large_graph_shows_ten_of_its_thousand_nodes() {
         let mut frontend = Harness::builder(BENCH_SURFACE)
+            .actions()
             .system_scale(BENCH_DPR)
             .build();
         let mut editor = Editor::new(Scene::Large, frontend.assets());

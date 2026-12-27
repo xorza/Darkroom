@@ -39,22 +39,21 @@ fn no_module_of_gui_imports_against_the_order() {
     ModuleOrder {
         within: "gui",
         tiers: &[
-            &["dialogs", "node_key", "path_type", "state", "ui_action"],
+            &["dialogs", "node_key", "path_type", "state"],
             &["format", "port_ref"],
             &["theme"],
             &["frame"],
             &["graph_ctx"],
             &["command"],
+            &["ui_action"],
+            &["command_menu"],
             &["widgets"],
             &["pane"],
             &["main_window"],
             &["app"],
         ],
         outside: &[],
-        // A chord held until the open field commits is a command, told apart from the other asks
-        // held beside it. Refused: a queue of chords of its own, which loses their order among
-        // those.
-        kept: &[("frame", "command")],
+        kept: &[],
     }
     .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
 }

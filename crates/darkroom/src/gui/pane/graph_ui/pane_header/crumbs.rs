@@ -8,7 +8,7 @@
 //!   Grasshopper's users report "no visual sign of entanglement"
 //!   ([forum](https://discourse.mcneel.com/t/cluster-disentangled-without-notice/57955)).
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath};
 
@@ -16,8 +16,8 @@ use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::shared_library::{LibraryEntry, Listing};
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::MAIN;
 use crate::gui::pane::graph_ui::pane_header::library_actions::{LibraryActions, listing};
@@ -89,11 +89,10 @@ pub(super) fn for_each_crumb<'a>(
 /// The path down to `compound`'s pane, its count of uses and its standing against the library.
 pub(super) fn show(
     ui: &mut Ui,
-    stage: &mut Stage<'_, GraphCtx<'_>>,
+    graph_ctx: GraphCtx<'_>,
     compound: CompoundId,
     library: &mut LibraryActions,
 ) {
-    let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
     let theme = graph_ctx.theme();
     let document = graph_ctx.document();
     let muted = support::muted_text(ui, theme, theme.font.body);
@@ -116,11 +115,13 @@ pub(super) fn show(
                     .show(ui);
             }
             CrumbTarget::Main => {
-                if Link::new(crumb_wid(compound, idx), crumb.name).show(ui, theme) {
-                    out.push_view(DockOperation::OpenTab {
-                        tab: TabRef::Graph(GraphId::Main),
+                Link::new(crumb_wid(compound, idx), crumb.name)
+                    .show(ui, theme)
+                    .on_click(ui, |_| {
+                        UiAction::Document(DocumentRequest::View(DockOperation::OpenTab {
+                            tab: TabRef::Graph(GraphId::Main),
+                        }))
                     });
-                }
             }
             // Keyed by the pane, not the graph it leads to: two panes inside one enclosing
             // compound each show a link to it.
@@ -128,9 +129,14 @@ pub(super) fn show(
                 compound: enclosing,
                 through,
             } => {
-                if Link::new(crumb_wid(compound, idx), crumb.name).show(ui, theme) {
-                    out.push_enter(enclosing, Some(through));
-                }
+                Link::new(crumb_wid(compound, idx), crumb.name)
+                    .show(ui, theme)
+                    .on_click(ui, move |_| {
+                        UiAction::Document(DocumentRequest::Enter {
+                            compound: enclosing,
+                            through: Some(through),
+                        })
+                    });
             }
         }
         idx += 1;

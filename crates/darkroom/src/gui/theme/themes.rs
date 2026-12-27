@@ -1,6 +1,6 @@
 //! [`Themes`]: darkroom's theme in each scheme, and the one a frame shows.
 
-use crate::gui::ui_action::Ui;
+use palantir::Window;
 use palantir::{Assets, ColorScheme, LoadedTheme};
 
 use crate::gui::theme::Theme;
@@ -29,9 +29,9 @@ impl Themes {
         }
     }
 
-    /// The theme of the scheme `ui` shows this frame, the one palantir's own widgets paint in.
-    pub(crate) fn shown(&self, ui: &Ui) -> &Theme {
-        self.get(ui.color_scheme())
+    /// The theme of the scheme `window` shows in, the one palantir's own widgets paint in.
+    pub(crate) const fn shown(&self, window: &Window) -> &Theme {
+        self.get(window.color_scheme())
     }
 
     /// `scheme`'s widget theme as palantir shows it, so its own widgets paint as darkroom's do.

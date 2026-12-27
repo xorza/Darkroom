@@ -12,7 +12,7 @@
 //!   caller hands it: the window's for the menu bar and the chords, the pane's own for a node's
 //!   menu.
 //! - **One label and one chord a command.** Refused: Ctrl+Y beside Ctrl+Shift+Z. Delete keeps
-//!   Backspace beside it, read with it: a laptop keyboard may hold no Delete key.
+//!   Backspace beside it: a laptop keyboard may hold no Delete key.
 //! - **The camera's commands are Sketch's**, Zoom to 100%, to Fit and to Selection on Ctrl+0, 1
 //!   and 2 ([shortcuts](https://go.sketch.com/docs/shortcuts/mac)): Ctrl+digit is an
 //!   accelerator, so it fires while a field has the focus and hangs on no keyboard layout.
@@ -21,14 +21,12 @@
 //!   classes as focus travel.
 
 pub(crate) mod clip_commands;
-pub(crate) mod menu;
 pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
-use crate::gui::ui_action::Ui;
 use common::ErrorChain;
-use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup};
+use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, UiCommands};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
@@ -264,17 +262,11 @@ impl Command {
         self.spec().keys
     }
 
-    /// Whether the command's chord is pressed this frame. Read every frame for every command,
-    /// pressed or not: the read also watches the chord, and palantir's wake-gate delivers an
-    /// off-focus press only for a chord watched the frame before.
-    pub(crate) fn chord_pressed(self, ui: &mut Ui) -> bool {
-        let Some(keys) = self.keys() else {
-            return false;
-        };
-        let pressed = ui.shortcut_pressed(keys);
-        // Backspace removes the selection too: a laptop keyboard may hold no Delete key.
-        let backspace = matches!(self, Self::Delete) && ui.shortcut_pressed(Key::Backspace);
-        pressed || backspace
+    /// Every chord that raises the command: its [`Self::keys`], and Backspace for Delete, as a
+    /// laptop keyboard may hold no Delete key.
+    pub(crate) fn chords(self) -> impl Iterator<Item = Shortcut> {
+        let backspace = matches!(self, Self::Delete).then(|| Shortcut::key(Key::Backspace));
+        self.keys().into_iter().chain(backspace)
     }
 
     /// Whether the command edits the graph it acts on, which a locked or followed compound
@@ -479,10 +471,10 @@ impl Command {
     }
 
     /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
-    /// history, run and view as [`AppCommand`]s for `App` after the pass, a pane as the dock
+    /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
     /// operation that shows it. The caller found the command available; one whose target went
     /// since raises nothing.
-    pub(crate) fn raise(self, ui: &Ui, ctx: GraphCtx<'_>, out: &mut Requests) {
+    pub(crate) fn raise(self, ctx: GraphCtx<'_>, out: &mut Requests, commands: &mut UiCommands) {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
         let ask = |out: &mut Requests, ask: PaneAsk| out.push_app(AppCommand::Pane { graph, ask });
         match self {
@@ -496,11 +488,11 @@ impl Command {
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
             Self::Cut => {
-                let taken = clip_commands::copy(ui, document, graph, library, ctx.selected());
+                let taken = clip_commands::copy(commands, document, graph, library, ctx.selected());
                 out.extend_graph(graph, GraphIntent::remove(&taken));
             }
             Self::Copy => {
-                clip_commands::copy(ui, document, graph, library, ctx.selected());
+                clip_commands::copy(commands, document, graph, library, ctx.selected());
             }
             Self::Paste => ask(out, PaneAsk::Paste),
             // Duplicate drops the wires from producers outside the selection.

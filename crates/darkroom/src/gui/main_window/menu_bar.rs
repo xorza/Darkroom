@@ -1,4 +1,4 @@
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Align, Configure, Grid, MenuBar, MenuItem, MenuSeparator, Panel, Sense, SizeSpec, Text,
     TextWrap, Track, VAlign, WidgetId, fmt,
@@ -6,11 +6,9 @@ use palantir::{
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::core::open_document::UNTITLED;
-use crate::gui::command::menu::{self, MENU_BAR, MenuRow, Unavailable};
+use crate::gui::command_menu::{self, MENU_BAR, MenuRow, Unavailable};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::widgets::support;
 
@@ -23,9 +21,11 @@ use crate::gui::widgets::support;
 ///
 /// The menus are [`MENU_BAR`]'s, each row a [`Command`](crate::gui::command::Command) raised
 /// against the active graph.
-pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, recent: &RecentDocuments) {
-    let ctx = stage.ctx;
+pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments) {
     let active = GraphCtx::of(ctx, ctx.active(), ui.display());
+    let rows = |ui: &mut Ui, rows: &[MenuRow]| {
+        command_menu::record(ui, rows, active, Unavailable::Greyed, UiAction::Command);
+    };
     Grid::new()
         .id(bar_wid())
         .size(SizeSpec::FILL_W)
@@ -45,13 +45,13 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, recent: &Rece
                                 .rows
                                 .split(|row| matches!(row, MenuRow::RecentDocuments));
                             let first = parts.next().expect("a split yields a first part");
-                            menu::record(ui, first, active, stage.out, Unavailable::Greyed);
+                            rows(ui, first);
                             for rest in parts {
                                 MenuSeparator::new().show(ui);
-                                if recent_rows(ui, recent, stage.out) {
+                                if recent_rows(ui, recent) {
                                     MenuSeparator::new().show(ui);
                                 }
-                                menu::record(ui, rest, active, stage.out, Unavailable::Greyed);
+                                rows(ui, rest);
                             }
                         });
                     }
@@ -62,7 +62,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, recent: &Rece
 
 /// One row a recent document, its file's name with its folder as the tooltip; a pick opens it
 /// through the unsaved-changes prompt. Returns whether any was listed.
-fn recent_rows(ui: &mut Ui, recent: &RecentDocuments, out: &mut Requests) -> bool {
+fn recent_rows(ui: &mut Ui, recent: &RecentDocuments) -> bool {
     let mut any = false;
     for (idx, path) in recent.iter().enumerate() {
         any = true;
@@ -70,9 +70,12 @@ fn recent_rows(ui: &mut Ui, recent: &RecentDocuments, out: &mut Requests) -> boo
         let label = fmt!(ui, "{}", name.display());
         // By its place, as two folders may hold one name.
         let row = MenuItem::new(label).id_salt(("recent", idx)).show(ui);
-        if row.clicked() {
-            out.push_app(AppCommand::OpenAt(path.to_path_buf()));
-        }
+        // Its path rather than its place, as a save can move the list ahead of the pick. A copy a
+        // row while the menu is open.
+        let opened = path.to_path_buf();
+        row.on_click(ui, move |_| {
+            UiAction::App(AppCommand::OpenAt(opened.clone()))
+        });
         let folder = path.parent().map(|folder| fmt!(ui, "{}", folder.display()));
         support::tooltip_after(ui, &row, folder);
     }
@@ -138,8 +141,8 @@ mod tests {
     use crate::core::document::viewport::Viewport;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::command::menu::{MENU_BAR, MenuRow};
     use crate::gui::command::{Availability, Command};
+    use crate::gui::command_menu::{MENU_BAR, MenuRow};
     use crate::gui::frame::app_command::AppCommand;
     use crate::gui::frame::app_ctx::AppCtx;
     use crate::gui::frame::doc_ctx::DocCtx;

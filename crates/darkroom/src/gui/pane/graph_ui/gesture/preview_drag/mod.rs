@@ -16,11 +16,12 @@ use std::rc::Rc;
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::Modifiers;
-use scenarium::{Binding, Func, InputPort, NodeId, OutputPort, Wiring};
+use scenarium::{Binding, Func, GraphId, InputPort, Library, NodeId, OutputPort, Wiring};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
+use crate::core::edit::plan::Plan;
 use crate::core::preview_func;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::gesture::group_drag::{Grab, GrabStart};
@@ -84,6 +85,20 @@ pub(crate) struct PreviewSpawn {
 }
 
 impl PreviewSpawn {
+    /// A new preview of `port` at `pos` in `graph`; `None` where the library holds no preview func.
+    pub(crate) fn plan(
+        library: &Library,
+        graph: GraphId,
+        port: OutputPort,
+        pos: Vec2,
+    ) -> Option<Plan> {
+        let func = preview_func::registered(library)?;
+        let node_id = NodeId::unique();
+        let mut plan = Plan::default();
+        plan.graph(graph, Self { port, pos, node_id }.intents(func));
+        Some(plan)
+    }
+
     /// The two intents that spawn the preview `func` declares, together so one undo removes node
     /// and wire.
     pub(crate) fn intents(self, func: &Func) -> [GraphIntent; 2] {

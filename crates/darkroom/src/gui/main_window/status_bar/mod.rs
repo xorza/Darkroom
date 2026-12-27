@@ -8,7 +8,7 @@
 //! - **The memory figures stand in cells**, each right-aligned in a box of its widest value's
 //!   width with a hairline before it, so no gap moves as a digit count changes.
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Align, Chrome, Configure, DockOperation, Panel, PointerButton, Separator, SizeSpec, Sizing,
     Spacing, Text, TextStyle, VAlign, WidgetId, fmt,
@@ -17,13 +17,13 @@ use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::status_log::Severity;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::pane_ask::PaneAsk;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::frame::window_parts::StatusInputs;
 use crate::gui::pane::graph_ui::canvas;
@@ -42,9 +42,8 @@ pub(crate) fn wid() -> WidgetId {
     WidgetId::from_hash("darkroom.status_bar")
 }
 
-/// Draw the bottom status bar. A link in its run line raises its edits on the stage's requests.
-pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, status: StatusInputs<'_>) {
-    let ctx = stage.ctx;
+/// Draw the bottom status bar.
+pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: StatusInputs<'_>) {
     let theme = ctx.theme();
     let ram = MemoryLabel::resolve(status.process_memory, ctx.run_state().cache_ram_bytes());
     // A row's height, and its text at the inset of a menu title's on the band above.
@@ -69,7 +68,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, status: Statu
                 let style = support::muted_text(ui, theme, theme.font.body);
                 Text::new(fmt!(ui, "{job}")).style(&style).show(ui);
             } else if let Some(outcome) = ctx.run_state().outcome() {
-                run_line(ui, stage, outcome);
+                run_line(ui, ctx, outcome);
             } else if ui.response_for(canvas::outer_wid(ctx.active())).hovered() {
                 gesture_hints(ui, theme);
             }
@@ -227,8 +226,7 @@ fn cell_wid(word: &'static str) -> WidgetId {
 
 /// What the last run came to, in the ink of its worst case, and — when a node needs a look —
 /// a link that selects it and frames it.
-fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome) {
-    let ctx = stage.ctx;
+fn run_line(ui: &mut Ui, ctx: DocCtx<'_>, outcome: RunOutcome) {
     let theme = ctx.theme();
     let color = match RunTone::of(outcome) {
         RunTone::Failed => theme.status.error,
@@ -255,25 +253,35 @@ fn run_line(ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>, outcome: RunOutcome)
         return;
     };
     let text = fmt!(ui, "Show {name}");
-    if Link::new(cause_link_wid(), text).show(ui, theme) {
-        match graph {
-            GraphId::Compound(compound) => stage.out.push_enter(compound, Some(cause.path())),
-            // Its tab is pinned, so there is one to bring to the front.
-            GraphId::Main => stage.out.push_view(DockOperation::ActivateTab {
-                tab: TabRef::Graph(GraphId::Main),
-            }),
-        }
-        stage.out.push_graph(
-            graph,
-            GraphIntent::SetSelection {
-                to: BTreeSet::from([ItemId::Node(cause.node_id())]),
-            },
-        );
-        stage.out.push_app(AppCommand::Pane {
-            graph,
-            ask: PaneAsk::Frame(ViewFraming::Selection),
+    let (path, node_id) = (cause.path(), cause.node_id());
+    Link::new(cause_link_wid(), text)
+        .show(ui, theme)
+        .on_click(ui, move |_| {
+            UiAction::Document(match graph {
+                GraphId::Compound(compound) => DocumentRequest::Enter {
+                    compound,
+                    through: Some(path),
+                },
+                // Its tab is pinned, so there is one to bring to the front.
+                GraphId::Main => DocumentRequest::View(DockOperation::ActivateTab {
+                    tab: TabRef::Graph(GraphId::Main),
+                }),
+            })
+        })
+        .on_click(ui, move |_| {
+            UiAction::edit(
+                graph,
+                GraphIntent::SetSelection {
+                    to: BTreeSet::from([ItemId::Node(node_id)]),
+                },
+            )
+        })
+        .on_click(ui, move |_| {
+            UiAction::App(AppCommand::Pane {
+                graph,
+                ask: PaneAsk::Frame(ViewFraming::Selection),
+            })
         });
-    }
 }
 
 fn cause_link_wid() -> WidgetId {
