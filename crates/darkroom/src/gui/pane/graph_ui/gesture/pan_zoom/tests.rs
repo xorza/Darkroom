@@ -154,7 +154,7 @@ fn the_canvas_draws_a_fractional_pan_on_whole_physical_px() {
         "the canvas starts on a pixel"
     );
 
-    let display = h.ui.frame_value(|ui| ui.display());
+    let display = h.ui.window().display();
     assert_eq!(
         h.ctx.graph_ctx_on(display).camera(),
         Viewport {

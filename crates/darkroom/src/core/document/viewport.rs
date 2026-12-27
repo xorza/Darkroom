@@ -65,11 +65,12 @@ mod tests {
     use crate::core::document::viewport::Viewport;
 
     fn display(scale: f32, pixel_snap: bool) -> Display {
-        Harness::builder(UVec2::new(64, 64))
+        let mut harness = Harness::builder(UVec2::new(64, 64))
             .system_scale(SystemScale::new(scale).unwrap())
             .pixel_snap(pixel_snap)
-            .build()
-            .frame_value(|ui| ui.display())
+            .build();
+        harness.frame(|_| {});
+        harness.window().display()
     }
 
     /// The pan lands on whole physical px, half away from zero: at 2× 10.3 → 20.6 physical → 21
