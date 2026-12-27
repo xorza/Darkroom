@@ -138,7 +138,7 @@ impl MainWindow {
                 .min_pane(MIN_PANE)
                 .overflow(TabOverflow::Menu)
                 .show(ui, &mut panes)
-                .on_operation(ui, |op| UiAction::Document(DocumentRequest::View(op)));
+                .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
             status_bar::show(ui, ctx, status);
         });
     }

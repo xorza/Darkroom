@@ -1,5 +1,5 @@
 use glam::Vec2;
-use palantir::{Key, PointerButton, ZoomFactor};
+use palantir::{Key, PointerButton, WheelDelta, ZoomFactor};
 use scenarium::GraphId;
 
 use crate::core::document::internals::DocumentFixture;
@@ -82,7 +82,7 @@ fn a_scroll_during_a_pan_stays() {
     let on = to + Vec2::X;
     h.ui.drag_to(on);
     expect(&mut h, Vec2::new(76.0, -30.0));
-    h.ui.scroll_pixels(on, Vec2::new(0.0, -40.0));
+    h.ui.scroll(on, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
     expect(&mut h, Vec2::new(76.0, 10.0));
     expect(&mut h, Vec2::new(76.0, 10.0));
     h.ui.key(Key::Escape);
@@ -112,7 +112,7 @@ fn a_scroll_during_a_zoom_drag_stays() {
     h.ui.drag_to(to);
     h.frame_applied();
     assert_eq!(camera(&h), at(300.0, 200.0, 0.5));
-    h.ui.scroll_pixels(to, Vec2::new(0.0, -40.0));
+    h.ui.scroll(to, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
     h.frame_applied();
     assert_eq!(camera(&h), at(300.0, 240.0, 0.5));
     h.ui.drag_to(to + Vec2::ONE);

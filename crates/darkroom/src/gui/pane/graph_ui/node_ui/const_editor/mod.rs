@@ -147,7 +147,7 @@ impl ConstEditor<'_> {
                 };
                 let cur = &named(value.as_enum().expect(ADMITTED)).name;
                 let options = variants.iter().map(|variant| Arc::clone(&variant.name));
-                ComboBox::labeled(cur, options, |name| named(name).label.as_str())
+                ComboBox::new(cur, options, |name| named(name).label.as_str())
                     .id(field.wid)
                     .button_style(&field.theme.button)
                     .size(SizeSpec::FILL)

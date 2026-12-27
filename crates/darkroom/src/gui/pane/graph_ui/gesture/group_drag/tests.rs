@@ -1,5 +1,5 @@
 use glam::Vec2;
-use palantir::{Key, Modifiers, PointerButton, ZoomFactor};
+use palantir::{Key, Modifiers, PointerButton, WheelDelta, ZoomFactor};
 use scenarium::{InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -82,7 +82,7 @@ fn a_dragged_node_stays_under_the_pointer_as_the_camera_moves() {
     };
     let pos = |h: &CanvasHarness, node| h.document().main_view.node_placements[&node].pos;
     let scroll_100_down = |h: &mut CanvasHarness, at: Vec2| {
-        h.ui.scroll_pixels(at, Vec2::new(0.0, 100.0));
+        h.ui.scroll(at, WheelDelta::pixels(Vec2::new(0.0, 100.0)));
     };
 
     for scrolled_at_latch in [false, true] {

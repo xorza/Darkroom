@@ -40,7 +40,7 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme) {
                 .size(SizeSpec::FILL_W)
                 .max_size((COL_MAX_WIDTH, f32::INFINITY))
                 .padding(theme.pane_padding())
-                .cols([Track::FILL, Track::HUG])
+                .cols(&[Track::FILL, Track::HUG])
                 .rows(&ROWS[..row_count])
                 .gap(theme.space.md)
                 .line_gap(line_gap(theme))

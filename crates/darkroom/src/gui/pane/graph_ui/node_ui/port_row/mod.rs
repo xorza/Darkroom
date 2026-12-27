@@ -79,7 +79,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
     Grid::new()
         .id_salt("ports")
         .size(SizeSpec::FILL_W)
-        .cols([
+        .cols(&[
             Track::HUG,
             Track::HUG.with_max(theme.const_editor.rest.max_width),
             Track::FILL,
@@ -218,7 +218,7 @@ fn grid_row(idx: usize) -> u16 {
 /// Opens `menu`'s context menu where `response` is secondary-clicked: the cell's or its port
 /// circle's, as the glyph consumes hits over its rect and nothing bubbles to the cell.
 fn opens_port_menu(ui: &mut Ui, response: Response, graph: GraphId, menu: WidgetId) {
-    response.on_secondary_click(ui, move |click| UiAction::Canvas {
+    response.on_right_click(ui, move |click| UiAction::Canvas {
         graph,
         action: CanvasAction::OpenPortMenu { menu, at: click.at },
     });

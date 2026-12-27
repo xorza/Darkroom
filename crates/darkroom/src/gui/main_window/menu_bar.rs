@@ -31,8 +31,8 @@ pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments) {
     Grid::new()
         .id(bar_wid())
         .size(SizeSpec::FILL_W)
-        .cols([Track::FILL, Track::HUG, Track::FILL])
-        .rows([Track::HUG])
+        .cols(&[Track::FILL, Track::HUG, Track::FILL])
+        .rows(&[Track::HUG])
         .show(ui, |ui| {
             MenuBar::new()
                 .id(menus_wid())

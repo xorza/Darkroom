@@ -27,7 +27,8 @@ pub(crate) mod wid;
 
 use glam::Vec2;
 use palantir::{
-    Chrome, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size, SizeSpec, TranslateScale,
+    Chrome, ClipMode, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size, SizeSpec,
+    TranslateScale,
 };
 use scenarium::{Binding, CompoundId, GraphId, InputPort, InputState};
 
@@ -298,14 +299,14 @@ impl GraphUi {
         // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` pans
         // (zooms about the cursor under the command key), `PINCH` zooms about the cursor.
         //
-        // `.clip_rect()` pins the inner subtree's `paint_rect`s to the outer rect: without it, at
+        // The rect clip pins the inner subtree's `paint_rect`s to the outer rect: without it, at
         // high zoom one off-screen node panel's screen rect can dwarf the surface and trip
         // `Damage::Full` every pan/zoom tick.
         let outer = Panel::canvas()
             .id(canvas::outer_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
-            .clip_rect()
+            .clip(ClipMode::Rect)
             .chrome(Chrome::new(theme.canvas.bg))
             .show(ui, |ui| {
                 if let Some(pane) = pane {

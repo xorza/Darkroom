@@ -6,7 +6,7 @@ use common::internals::alloc_audit;
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
 use palantir::App as _;
-use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton};
+use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton, WheelDelta};
 use scenarium::{
     Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
 };
@@ -338,7 +338,8 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
             test.frame();
         }
         if scrolls {
-            test.ui.scroll_pixels(outer, Vec2::new(0.0, -40.0));
+            test.ui
+                .scroll(outer, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
         }
         test.frame();
         test.session.open.document().view(GraphId::Main).viewport

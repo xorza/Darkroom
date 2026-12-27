@@ -55,7 +55,7 @@ impl PreferencesForm<'_> {
                             .id_salt("preferences_form")
                             .size(SizeSpec::FILL_W)
                             .max_size((COL_WIDTH, f32::INFINITY))
-                            .cols([Track::HUG, Track::FILL, Track::HUG])
+                            .cols(&[Track::HUG, Track::FILL, Track::HUG])
                             .rows(&form_rows(theme))
                             .gap(theme.space.sm)
                             .line_gap(theme.space.xs)
@@ -221,7 +221,7 @@ impl PreferencesForm<'_> {
     fn interface_size_row(&self, ui: &mut Ui, size: InterfaceSize) {
         let row = APPEARANCE_ROW + 2;
         self.label(ui, "Interface size", row);
-        ComboBox::labeled(&size, InterfaceSize::OFFERED, |size| size.label())
+        ComboBox::new(&size, InterfaceSize::OFFERED, |size| size.label())
             .id(interface_size_wid())
             .grid_cell((row, 1))
             .align(Align::LEFT)
@@ -518,7 +518,7 @@ mod tests {
 
     use crate::gui::ui_action::test_internals::{self, Harness};
     use common::{TempDir, TempFile, internals};
-    use palantir::{App, Commands, Frame, Window, WindowSettings};
+    use palantir::{App, Commands, Frame, WheelDelta, Window, WindowSettings};
 
     /// A blank text unsets a path; any other is the path typed, absolute, its spaces kept.
     #[test]
@@ -693,7 +693,10 @@ mod tests {
         let pane = Rect::new(0.0, 0.0, 800.0, 200.0);
         let at = h.rect(field).expect("the form shows the field").center();
         assert!(!pane.contains(at), "past the pane's end");
-        h.scroll_pixels(Vec2::new(400.0, 100.0), Vec2::new(0.0, 2000.0));
+        h.scroll(
+            Vec2::new(400.0, 100.0),
+            WheelDelta::pixels(Vec2::new(0.0, 2000.0)),
+        );
         frame(&mut h);
         frame(&mut h);
         let at = h.rect(field).expect("the form shows the field").center();

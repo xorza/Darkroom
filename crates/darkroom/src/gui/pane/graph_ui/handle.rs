@@ -58,5 +58,5 @@ fn clicks(ui: &mut Ui, shown: Response, graph: GraphId, on: ClickTarget) {
     };
     shown
         .on_click(ui, clicked(PointerButton::Left))
-        .on_secondary_click(ui, clicked(PointerButton::Right));
+        .on_right_click(ui, clicked(PointerButton::Right));
 }

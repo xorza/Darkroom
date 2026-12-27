@@ -27,7 +27,7 @@ use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use lens::DisplayStretch;
 use palantir::{
-    Align, Chrome, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
+    Align, Chrome, ClipMode, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
     ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, Window, fmt,
 };
 use scenarium::{Library, NodeAddr, ProgramId};
@@ -333,7 +333,7 @@ impl ImageViewer {
             .id(pane_wid(self.target))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
-            .clip_rect()
+            .clip(ClipMode::Rect)
             .chrome(Chrome::new(fill))
             .show(ui, |ui| {
                 if preferences.bg == ViewerBg::Checker

@@ -328,7 +328,7 @@ impl PortRow<'_> {
                             library.type_name(data_type)
                         }
                     };
-                    ComboBox::labeled(&data.data_type, types, label)
+                    ComboBox::new(&data.data_type, types, label)
                         .id(wid("type"))
                         .button_style(&field.button)
                         .show(ui)
