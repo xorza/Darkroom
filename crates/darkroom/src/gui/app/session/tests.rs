@@ -1,3 +1,4 @@
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::ui_action::test_internals::{self, Harness};
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
@@ -395,7 +396,10 @@ fn the_run_chip_menu_switches_run_on_change() {
     assert!(test.frame().is_empty(), "the menu opens and raises nothing");
     test.ui.click(Locator::text("Run on Change"));
     assert!(
-        matches!(test.frame()[..], [AppCommand::SetRunMode(RunMode::Manual)]),
+        matches!(
+            test.frame()[..],
+            [AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))]
+        ),
         "the toggle raises the other mode"
     );
 }

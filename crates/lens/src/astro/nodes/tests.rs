@@ -283,7 +283,7 @@ fn every_preset_input_takes_a_pick_or_its_builders_config() {
         let picks = lib.variants(input.data_type).unwrap();
         assert_eq!(
             input.default_value,
-            Some(ConstValue::Enum(picks[0].name.clone())),
+            Some(ConstValue::Enum(picks[0].name.to_string())),
             "{node} {name} starts on its first pick"
         );
         let built = lib.by_name(builder).unwrap();

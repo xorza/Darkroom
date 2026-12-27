@@ -8,6 +8,7 @@
 //!   Refused: a summary of its own in the inspector, which read the input again and drifted.
 
 use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::UiAction;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;
@@ -77,7 +78,9 @@ pub(crate) fn record(
         domain: input.domain(),
         target: PathPickTarget::Input { graph, port },
     }
-    .show(ui);
+    .show(ui, move |to| {
+        UiAction::edit(graph, GraphIntent::set_input(port, Binding::Const(to)))
+    });
     if let Some(to) = edited {
         out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
     }

@@ -1,3 +1,4 @@
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use glam::Vec2;
 use palantir::ColorScheme;
 use scenarium::{Compound, CompoundId, GraphId, InstancePath, Interface, Node, NodeId};
@@ -259,9 +260,10 @@ fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
 
     let commands = press(&mut h, wid::pane_header(graph).with("run_on_change"));
     assert!(
-        commands
-            .iter()
-            .any(|command| matches!(command, AppCommand::SetRunMode(RunMode::Manual))),
+        commands.iter().any(|command| matches!(
+            command,
+            AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))
+        )),
         "{commands:?}"
     );
 

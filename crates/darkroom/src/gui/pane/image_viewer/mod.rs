@@ -20,6 +20,7 @@ mod camera;
 mod glyph;
 mod toolbar;
 
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use lens::DisplayStretch;
 use scenarium::{Library, NodeAddr, ProgramId};
 use std::fmt;
@@ -483,7 +484,9 @@ impl ImageViewer {
                             .show(ui, theme, |ui, s, _| {
                                 Swatch { mode, selected }.draw(ui, s, theme);
                             })
-                            .on_click(ui, move |_| UiAction::App(AppCommand::SetViewerBg(mode)));
+                            .on_click(ui, move |_| {
+                                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(mode)))
+                            });
                     }
                     pill::rule(ui, theme);
                     controls.filter_toggle(ui, preferences.mag_filter);

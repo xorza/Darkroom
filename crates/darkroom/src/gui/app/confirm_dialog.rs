@@ -182,7 +182,7 @@ mod tests {
             theme,
             |_| {},
             |ui| {
-                Checkbox::new(&mut false)
+                Checkbox::new(false)
                     .id(leading_wid())
                     .label("Don't ask again")
                     .show(ui);

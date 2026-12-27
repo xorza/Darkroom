@@ -4,7 +4,9 @@ use palantir::ColorScheme;
 use palantir::Key;
 
 use crate::gui::ui_action::test_internals::{self, Harness};
-use scenarium::{GraphId, InputPort, NodeId, PortId};
+use scenarium::{CompoundId, GraphId, InputPort, NodeId, PortId};
+
+use crate::core::edit::port_edit::PortEdit;
 
 use crate::gui::theme::Theme;
 
@@ -13,6 +15,31 @@ const TARGET: PathPickTarget = PathPickTarget::Input {
     graph: GraphId::Main,
     port: InputPort::new(NodeId::from_u128(1), PortId::new(1)),
 };
+
+/// An action that carries `value`, for [`handed`] to take out again.
+const fn set(value: ConstValue) -> UiAction {
+    UiAction::Interface {
+        compound: CompoundId::from_u128(1),
+        edit: PortEdit::Default {
+            port: PortId::new(1),
+            value: Some(value),
+        },
+    }
+}
+
+/// The constants the editors' rows gave.
+fn handed(h: &mut Harness) -> Vec<ConstValue> {
+    let actions = h.take_actions().into_iter();
+    actions
+        .map(|action| match action {
+            UiAction::Interface {
+                edit: PortEdit::Default { value, .. },
+                ..
+            } => value.expect("an editor hands over a constant"),
+            other => panic!("no editor raises {other:?}"),
+        })
+        .collect()
+}
 
 /// An input with nothing in it shows [`UNSET`] and takes no click; the row around it gets the
 /// press.
@@ -62,7 +89,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
             domain: &ValueDomain::Any,
             target: TARGET,
         };
-        assert!(editor.show(ui).is_none());
+        assert!(editor.show(ui, set).is_none());
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -295,7 +322,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
                 domain,
                 target: TARGET,
             };
-            committed.extend(editor.show(ui));
+            committed.extend(editor.show(ui, set));
         };
         h.frame(&mut record);
         let fill = h.rect(wid.with("fill")).map(|rect| rect.size.w);
@@ -310,16 +337,19 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.frame(&mut record);
         (committed, fill)
     };
-    let set = |value| ConstValue::Float(value);
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
-    assert_eq!(committed, [set(1.0)]);
+    assert_eq!(committed, [ConstValue::Float(1.0)]);
     assert_eq!(fill, Some(50.0));
     let (committed, _) = commit(&mut h, &span, 0.5, "-3");
-    assert_eq!(committed, [set(0.0)]);
+    assert_eq!(committed, [ConstValue::Float(0.0)]);
     let unbounded = ValueDomain::Float(FloatSpan::at_least(0.0));
     let (committed, fill) = commit(&mut h, &unbounded, 0.5, "7");
-    assert_eq!(committed, [set(7.0)], "no ceiling to hold it under");
+    assert_eq!(
+        committed,
+        [ConstValue::Float(7.0)],
+        "no ceiling to hold it under"
+    );
     assert_eq!(fill, None, "no far end to fill toward");
 
     // A scrub moves the fill while it is held, before the commit moves the document's value:
@@ -338,7 +368,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             domain: &span,
             target: TARGET,
         };
-        let _ = editor.show(ui);
+        let _ = editor.show(ui, set);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -375,7 +405,6 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     let library = library.build();
     let wid = WidgetId::from_hash("const_editor::enum");
     let value = ConstValue::Enum("maximum_mask".to_owned());
-    let mut picked = Vec::new();
     let mut h = test_internals::mono_harness(UVec2::new(300, 200));
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
@@ -391,7 +420,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
         };
         // At its own height, so the list has room below it.
         Panel::vstack().id_salt("column").show(ui, |ui| {
-            picked.extend(editor.show(ui));
+            assert!(editor.show(ui, set).is_none());
         });
     };
     h.frame(&mut record);
@@ -410,7 +439,10 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     };
     h.click(row.id);
     h.frame(&mut record);
-    assert_eq!(picked, [ConstValue::Enum("average_neutral".to_owned())]);
+    assert_eq!(
+        handed(&mut h),
+        [ConstValue::Enum("average_neutral".to_owned())]
+    );
 }
 
 /// Every editor in a column takes the column's width so the boxes line up on both edges: a picker
@@ -451,7 +483,7 @@ fn every_editor_fills_its_column() {
                 };
                 if with_picker {
                     let picker = DataType::Custom(config);
-                    let _ = editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui);
+                    let _ = editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui, set);
                 }
                 let _ = editor(
                     wids[1],
@@ -459,9 +491,9 @@ fn every_editor_fills_its_column() {
                     DataType::Float,
                     &ValueDomain::Any,
                 )
-                .show(ui);
+                .show(ui, set);
                 let text = ConstValue::String("hi".to_owned());
-                let _ = editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
+                let _ = editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui, set);
                 field(wids[3]).empty(ui);
             });
         });
@@ -482,4 +514,34 @@ fn every_editor_fills_its_column() {
     assert_eq!(float_w, floor);
     assert_eq!(text_w, floor);
     assert_eq!(empty_w, floor);
+}
+
+/// A checkbox hands over the value it does not hold.
+#[test]
+fn a_checkbox_hands_over_the_other_value() {
+    let theme = Theme::new(ColorScheme::Dark);
+    let library = Library::default();
+    let wid = WidgetId::from_hash("const_editor::bool");
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
+    for cur in [false, true] {
+        let mut record = |ui: &mut Ui| {
+            let editor = ConstEditor {
+                field: ConstField {
+                    theme: &theme.const_editor.rest,
+                    wid,
+                },
+                library: &library,
+                value: &ConstValue::Bool(cur),
+                data_type: DataType::Bool,
+                domain: &ValueDomain::Any,
+                target: TARGET,
+            };
+            assert!(editor.show(ui, set).is_none());
+        };
+        h.frame(&mut record);
+        assert!(handed(&mut h).is_empty(), "nothing asked");
+        h.click(wid);
+        h.frame(&mut record);
+        assert_eq!(handed(&mut h), [ConstValue::Bool(!cur)]);
+    }
 }

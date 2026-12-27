@@ -7,6 +7,7 @@
 //!   not hold, in every graph, as one history entry. Refused: a dialog of its own, a mode to
 //!   enter and leave.
 
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::ui_action::{Ui, UiAction};
 use palantir::WidgetId;
 use palantir::{
@@ -77,8 +78,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
             Text::new("Interface")
                 .style(&support::caption_text(ui, theme))
                 .show(ui);
-            let mut marked = shared;
-            let checkbox = Checkbox::new(&mut marked)
+            let checkbox = Checkbox::new(shared)
                 .id(shared_wid(wid))
                 .label("Share through the library folder")
                 .show(ui);
@@ -87,13 +87,14 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
             } else {
                 "No library folder is set in Preferences"
             };
-            support::tooltip_after(ui, &checkbox.response, Some(tooltip));
-            if checkbox.changed {
-                out.push_compound(CompoundIntent::SetShared {
-                    id: compound,
-                    shared: marked,
-                });
-            }
+            support::tooltip_after(ui, &checkbox, Some(tooltip));
+            checkbox.on_change(ui, move |shared| {
+                let id = compound;
+                UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetShared {
+                    id,
+                    shared,
+                }))
+            });
             // A locked or library-following compound takes no interface edit: its ports show
             // disabled, as the gate would refuse each edit. Its library mark above is not its
             // interface and stays.
@@ -358,24 +359,26 @@ impl PortRow<'_> {
                     // by name, walked where read rather than collected each frame.
                     let types = SCALARS
                         .into_iter()
-                        .chain(library.data_types().iter().copied())
-                        .map(|data_type| (data_type, library.type_name(data_type)));
-                    let mut picked = types
-                        .clone()
-                        .find(|(option, _)| *option == data.data_type)
-                        .unwrap_or((data.data_type, data.type_name));
-                    if ComboBox::labeled(&mut picked, types, |option| option.1)
+                        .chain(library.data_types().iter().copied());
+                    let label = |&data_type: &DataType| {
+                        if data_type == data.data_type {
+                            data.type_name
+                        } else {
+                            library.type_name(data_type)
+                        }
+                    };
+                    ComboBox::labeled(&data.data_type, types, label)
                         .id(wid("type"))
                         .button_style(&field.button)
                         .show(ui)
-                        .changed
-                    {
-                        edit = Some(PortEdit::Retype {
-                            side,
-                            port,
-                            data_type: picked.0,
+                        .on_change(ui, move |data_type| UiAction::Interface {
+                            compound,
+                            edit: PortEdit::Retype {
+                                side,
+                                port,
+                                data_type,
+                            },
                         });
-                    }
                 }
                 for (part, label, shift, at_edge) in [
                     ("earlier", "\u{2191}", Shift::Earlier, edge.first),
@@ -429,7 +432,7 @@ impl PortRow<'_> {
                                 domain: &input.domain,
                                 target: PathPickTarget::InterfaceDefault { compound, port },
                             };
-                            if let Some(to) = editor.show(ui) {
+                            if let Some(to) = editor.show(ui, move |value| set(Some(value))) {
                                 edit = Some(PortEdit::Default {
                                     port,
                                     value: Some(to),

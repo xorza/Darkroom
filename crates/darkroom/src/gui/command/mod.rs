@@ -23,6 +23,7 @@
 pub(crate) mod clip_commands;
 pub(crate) mod pane_kind;
 
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
@@ -545,7 +546,9 @@ impl Command {
                 out.push_app(AppCommand::Run(command));
             }
             Self::ToggleRunOnChange => {
-                out.push_app(AppCommand::SetRunMode(ctx.run_mode().toggled()));
+                out.push_app(AppCommand::Prefer(PreferenceEdit::RunMode(
+                    ctx.run_mode().toggled(),
+                )));
             }
             Self::AddNode => ask(out, PaneAsk::AddNode),
             Self::ReplaceNode => {

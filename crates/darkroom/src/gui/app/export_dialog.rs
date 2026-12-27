@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
@@ -11,7 +11,8 @@ use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, ExportPathKind, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
-use crate::gui::frame::dialog_choice::{DialogChoice, ExportChoice};
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, ExportChoice};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
@@ -59,8 +60,13 @@ impl ExportDialog {
             .collect()
     }
 
+    /// Whether the export carries the file of path `idx`.
+    pub(super) fn bundle(&mut self, idx: usize, on: bool) {
+        self.bundled[idx] = on;
+    }
+
     /// Record the dialog over this frame.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) {
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let title = ui.fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
         let note = if self.paths.is_empty() {
             "It holds no path."
@@ -91,9 +97,7 @@ impl ExportDialog {
             theme,
             |ui| {
                 scroll_list(ui, NAME, |ui| {
-                    for (idx, (path, picked)) in
-                        self.paths.iter().zip(&mut self.bundled).enumerate()
-                    {
+                    for (idx, (path, &picked)) in self.paths.iter().zip(&self.bundled).enumerate() {
                         path_row(ui, theme, idx, path, picked);
                     }
                 });
@@ -104,7 +108,7 @@ impl ExportDialog {
 }
 
 /// One path's row: the tick that bundles it, or why an export strips it, the path, and its size.
-fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &mut bool) {
+fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: bool) {
     Panel::hstack()
         .id(WidgetId::from_hash(("darkroom.export.path", idx)))
         .size(SizeSpec::FILL_W)
@@ -117,7 +121,10 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &
                     Checkbox::new(picked)
                         .id(bundle_wid(idx))
                         .label("bundle")
-                        .show(ui);
+                        .show(ui)
+                        .on_change(ui, move |on| {
+                            UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx, on }))
+                        });
                 }
                 ExportPathKind::Folder => {
                     Text::new("folder, stripped").style(&muted).show(ui);
@@ -147,6 +154,7 @@ pub(super) fn bundle_wid(idx: usize) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::frame::dialog_choice::DialogTick;
     use crate::gui::ui_action::UiAction;
     use crate::gui::ui_action::test_internals;
     use glam::UVec2;
@@ -196,6 +204,12 @@ mod tests {
         h.frame(|ui| {
             dialog.record(ui, &theme);
         });
+        let ticks = h.take_actions();
+        let [UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx: 1, on: true }))] = ticks[..]
+        else {
+            panic!("one tick: {ticks:?}");
+        };
+        dialog.bundle(1, true);
         h.click(part_wid(NAME, "export"));
         h.frame(|ui| dialog.record(ui, &theme));
         let actions = h.take_actions();

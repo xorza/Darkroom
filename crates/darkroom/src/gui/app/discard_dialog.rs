@@ -3,12 +3,13 @@
 
 use std::path::PathBuf;
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{Checkbox, Configure, WidgetId};
 
 use crate::gui::app::awaited::Unpacked;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
-use crate::gui::frame::dialog_choice::{DialogChoice, DiscardChoice};
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, DiscardChoice};
 use crate::gui::theme::Theme;
 
 const NAME: &str = "discard";
@@ -33,7 +34,7 @@ impl DiscardPrompt {
     /// The prompt over this frame, naming the document `file_name` (`None` for one never saved).
     ///
     /// The footer checkbox follows Windows task dialogs.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
         let tail = self.transition.prompt_tail();
         let title = match file_name {
             Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
@@ -60,10 +61,13 @@ impl DiscardPrompt {
             theme,
             |_| {},
             |ui| {
-                Checkbox::new(&mut self.dont_ask_again)
+                Checkbox::new(self.dont_ask_again)
                     .id(dont_ask_wid())
                     .label("Don't ask again")
-                    .show(ui);
+                    .show(ui)
+                    .on_change(ui, |on| {
+                        UiAction::App(AppCommand::Tick(DialogTick::DontAskAgain(on)))
+                    });
             },
         );
     }
@@ -107,23 +111,29 @@ mod tests {
     use palantir::ColorScheme;
 
     use super::*;
+    use crate::gui::app::document_dialog::DocumentDialog;
 
-    /// A tick answers nothing, and the prompt holds it for the answer.
+    /// A tick is handed over and answers nothing, and the prompt shows what it holds.
     #[test]
     fn the_checkbox_holds_while_the_dialog_is_up() {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut prompt = DiscardPrompt::new(PendingTransition::Quit);
+        let mut dialog = DocumentDialog::Discard(DiscardPrompt::new(PendingTransition::Quit));
         let mut h = test_internals::harness(UVec2::new(800, 600));
-        let mut show = |h: &mut Harness| {
-            h.frame(|ui| prompt.record(ui, &theme, None));
-            prompt.dont_ask_again
+        let show = |h: &mut Harness, dialog: &DocumentDialog| {
+            h.frame(|ui| dialog.record(ui, &theme, None));
         };
-        assert!(!show(&mut h));
-        assert!(!show(&mut h));
-        h.click(dont_ask_wid());
-        assert!(show(&mut h));
-        assert!(show(&mut h));
-        assert!(h.take_actions().is_empty());
+        show(&mut h, &dialog);
+        for on in [true, false] {
+            show(&mut h, &dialog);
+            h.click(dont_ask_wid());
+            show(&mut h, &dialog);
+            let actions = h.take_actions();
+            let [UiAction::App(AppCommand::Tick(tick))] = actions[..] else {
+                panic!("one tick, no answer: {actions:?}");
+            };
+            assert_eq!(tick, DialogTick::DontAskAgain(on));
+            dialog.tick(tick);
+        }
     }
 
     /// A document Finder hands over is guarded exactly like one the user picked.

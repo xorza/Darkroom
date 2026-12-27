@@ -4,12 +4,11 @@
 use std::path::PathBuf;
 
 use lens::MlModelPaths;
-use palantir::{ImageFilter, Screenshot, ScreenshotError};
+use palantir::{Screenshot, ScreenshotError};
 use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
 
-use crate::core::io::preferences::ViewerBg;
-use crate::core::io::preferences::run_mode::RunMode;
-use crate::gui::frame::dialog_choice::DialogChoice;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick};
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::path_type::PathType;
 
@@ -42,6 +41,8 @@ pub(crate) enum AppCommand {
     },
     /// Answer the dialog that is up.
     Answer(DialogChoice),
+    /// Set a checkbox of the dialog that is up.
+    Tick(DialogTick),
     /// Pick a path for a constant, in a blocking dialog filtered by the pick's path type; what it
     /// answers lands as an ordinary undoable edit. Raised by a path editor's pick button.
     PickPath(PathPick),
@@ -60,12 +61,8 @@ pub(crate) enum AppCommand {
     Redo,
     /// Quit the app, through the unsaved-changes prompt.
     Quit,
-    /// Set when a run starts unasked.
-    SetRunMode(RunMode),
-    /// The backdrop every image viewer draws over.
-    SetViewerBg(ViewerBg),
-    /// How every image viewer samples a pixel past 100%.
-    SetViewerFilter(ImageFilter),
+    /// Set one choice of the preferences.
+    Prefer(PreferenceEdit),
     /// Open a web page in the browser.
     OpenUrl(&'static str),
     /// Park a warning on the status bar: an edit the document's rules refused, or what an edit

@@ -6,6 +6,7 @@ use crate::gui::app::conflict_dialog::ConflictPrompt;
 use crate::gui::app::discard_dialog::DiscardPrompt;
 use crate::gui::app::export_dialog::ExportDialog;
 use crate::gui::app::replace_dialog::ReplaceDialog;
+use crate::gui::frame::dialog_choice::DialogTick;
 use crate::gui::theme::Theme;
 
 /// The dialog over the open document: one at a time, held by its
@@ -26,12 +27,21 @@ pub(super) enum DocumentDialog {
 impl DocumentDialog {
     /// Record the dialog over this frame, a prompt about unsaved edits naming the document
     /// `file_name`, `None` for one never saved.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
         match self {
             Self::Discard(prompt) => prompt.record(ui, theme, file_name),
             Self::Conflict(prompt) => prompt.record(ui, theme),
             Self::Export(dialog) => dialog.record(ui, theme),
             Self::Replace(dialog) => dialog.record(ui, theme),
+        }
+    }
+
+    /// Hold `tick` for the answer, where it is this dialog's.
+    pub(super) fn tick(&mut self, tick: DialogTick) {
+        match (self, tick) {
+            (Self::Discard(prompt), DialogTick::DontAskAgain(on)) => prompt.dont_ask_again = on,
+            (Self::Export(dialog), DialogTick::Bundle { idx, on }) => dialog.bundle(idx, on),
+            _ => {}
         }
     }
 }
@@ -104,9 +114,9 @@ mod tests {
             DialogChoice::Replace(ReplaceChoice::Cancel),
         ];
         for (key, answers) in [(Key::Enter, defaults), (Key::Escape, dismissals)] {
-            for (mut dialog, expected) in dialogs().into_iter().zip(answers) {
+            for (dialog, expected) in dialogs().into_iter().zip(answers) {
                 let mut h = test_internals::harness(UVec2::new(1200, 800));
-                let mut frame = |h: &mut Harness| h.frame(|ui| dialog.record(ui, &theme, None));
+                let frame = |h: &mut Harness| h.frame(|ui| dialog.record(ui, &theme, None));
                 frame(&mut h);
                 frame(&mut h);
                 assert!(h.take_actions().is_empty(), "answered with no input");

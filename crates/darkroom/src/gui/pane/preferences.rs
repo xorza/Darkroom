@@ -21,6 +21,7 @@ use palantir::{
 use crate::core::io::preferences::Preferences;
 use crate::core::io::preferences::interface_size::InterfaceSize;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::MlModelKind;
 use crate::gui::theme::Theme;
@@ -61,29 +62,33 @@ impl PreferencesForm<'_> {
                             .line_gap(theme.space.xs)
                             .show(ui, |ui| {
                                 self.caption(ui, "Appearance", APPEARANCE_ROW);
-                                self.scheme_row(ui, &mut preferences.color_scheme);
-                                self.interface_size_row(ui, &mut preferences.interface_size);
+                                self.scheme_row(ui, preferences.color_scheme);
+                                self.interface_size_row(ui, preferences.interface_size);
 
                                 self.caption(ui, "Behavior", BEHAVIOR_ROW);
-                                let toggles = [
+                                let toggles: [(_, _, fn(bool) -> _); 3] = [
                                     (
-                                        &mut preferences.load_last_document,
+                                        preferences.load_last_document,
                                         "Load last document on startup",
+                                        PreferenceEdit::LoadLastDocument,
                                     ),
                                     (
-                                        &mut preferences.confirm_unsaved_changes,
+                                        preferences.confirm_unsaved_changes,
                                         "Ask to save unsaved changes",
+                                        PreferenceEdit::ConfirmUnsavedChanges,
                                     ),
                                     (
-                                        &mut preferences.relative_paths,
+                                        preferences.relative_paths,
                                         "Save paths inside the project folder as relative",
+                                        PreferenceEdit::RelativePaths,
                                     ),
                                 ];
-                                for (row, (value, label)) in (BEHAVIOR_ROW + 1..).zip(toggles) {
-                                    Checkbox::new(value)
+                                for (row, (on, label, edit)) in (BEHAVIOR_ROW + 1..).zip(toggles) {
+                                    Checkbox::new(on)
                                         .label(label)
                                         .grid_cell((row, 1))
-                                        .show(ui);
+                                        .show(ui)
+                                        .on_change(ui, move |on| prefer(edit(on)));
                                 }
 
                                 // ML models: caller-supplied ONNX files the ml_denoise / remove_stars nodes
@@ -135,14 +140,16 @@ impl PreferencesForm<'_> {
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                let mut auto = *headroom == MemoryHeadroom::Auto;
-                if Checkbox::new(&mut auto).label("Automatic").show(ui).changed {
-                    *headroom = if auto {
-                        MemoryHeadroom::Auto
-                    } else {
-                        MemoryHeadroom::Gib(SET_HEADROOM_GIB)
-                    };
-                }
+                Checkbox::new(*headroom == MemoryHeadroom::Auto)
+                    .label("Automatic")
+                    .show(ui)
+                    .on_change(ui, |auto| {
+                        prefer(PreferenceEdit::MemoryHeadroom(if auto {
+                            MemoryHeadroom::Auto
+                        } else {
+                            MemoryHeadroom::Gib(SET_HEADROOM_GIB)
+                        }))
+                    });
                 let MemoryHeadroom::Gib(set) = *headroom else {
                     return;
                 };
@@ -191,12 +198,11 @@ impl PreferencesForm<'_> {
     }
 
     /// The scheme: a segmented track of System, Light and Dark, each with its icon, all in view, as
-    /// macOS's Appearance setting shows them. A pick writes `scheme` in place; the app hands it to
-    /// palantir from the next frame.
-    fn scheme_row(&self, ui: &mut Ui, scheme: &mut Preference<ColorScheme>) {
+    /// macOS's Appearance setting shows them.
+    fn scheme_row(&self, ui: &mut Ui, scheme: Preference<ColorScheme>) {
         let row = APPEARANCE_ROW + 1;
         self.label(ui, "Theme", row);
-        RadioGroup::new(scheme)
+        RadioGroup::new(&scheme)
             .id(scheme_wid())
             .axis(Axis::X)
             .look(RadioLook::Segment(None))
@@ -212,19 +218,20 @@ impl PreferencesForm<'_> {
                             scheme_icon(pick).draw(ui, Rect::new(0.0, 0.0, side, side), text.color);
                         });
                 }
-            });
+            })
+            .on_change(ui, |scheme| prefer(PreferenceEdit::ColorScheme(scheme)));
     }
 
-    /// The interface size dropdown. A pick writes `size` in place; the app applies it from the next
-    /// frame.
-    fn interface_size_row(&self, ui: &mut Ui, size: &mut InterfaceSize) {
+    /// The interface size dropdown.
+    fn interface_size_row(&self, ui: &mut Ui, size: InterfaceSize) {
         let row = APPEARANCE_ROW + 2;
         self.label(ui, "Interface size", row);
-        ComboBox::labeled(size, InterfaceSize::OFFERED, |size| size.label())
+        ComboBox::labeled(&size, InterfaceSize::OFFERED, |size| size.label())
             .id(interface_size_wid())
             .grid_cell((row, 1))
             .align(Align::LEFT)
-            .show(ui);
+            .show(ui)
+            .on_change(ui, |size| prefer(PreferenceEdit::InterfaceSize(size)));
     }
 
     /// One model-path row: a label, a path field (Enter or click-away commits, Escape drops, a
@@ -333,6 +340,10 @@ impl PreferencesForm<'_> {
             .align(VAlign::Center)
             .show(ui);
     }
+}
+
+const fn prefer(edit: PreferenceEdit) -> UiAction {
+    UiAction::App(AppCommand::Prefer(edit))
 }
 
 /// The form's grid rows that start each section, a caption then its rows; a model takes two
@@ -695,6 +706,55 @@ mod tests {
         assert_eq!(frame(&mut h), MemoryHeadroom::Gib(2), "held at 4");
         h.release(PointerButton::Left);
         assert_eq!(frame(&mut h), MemoryHeadroom::Gib(4));
+    }
+
+    /// Each control over a choice hands over its own, which the form then shows; Automatic turned
+    /// off starts the memory at [`SET_HEADROOM_GIB`].
+    #[test]
+    fn a_pick_hands_over_the_choice_it_shows() {
+        let theme = Theme::new(ColorScheme::Dark);
+        let mut preferences = Preferences {
+            color_scheme: Preference::System,
+            memory_headroom: MemoryHeadroom::Auto,
+            ..Preferences::default()
+        };
+        let mut h = test_internals::mono_harness(UVec2::new(800, 1200));
+        let frame = |h: &mut Harness, preferences: &mut Preferences| {
+            h.frame(|ui| PreferencesForm { theme: &theme }.show(ui, preferences));
+        };
+        frame(&mut h, &mut preferences);
+        let set_gib = MemoryHeadroom::Gib(SET_HEADROOM_GIB);
+        let dark = Preference::Fixed(ColorScheme::Dark);
+        for (label, edit) in [
+            ("Dark", PreferenceEdit::ColorScheme(dark)),
+            (
+                "Load last document on startup",
+                PreferenceEdit::LoadLastDocument(false),
+            ),
+            (
+                "Ask to save unsaved changes",
+                PreferenceEdit::ConfirmUnsavedChanges(false),
+            ),
+            (
+                "Save paths inside the project folder as relative",
+                PreferenceEdit::RelativePaths(false),
+            ),
+            ("Automatic", PreferenceEdit::MemoryHeadroom(set_gib)),
+            (
+                "Automatic",
+                PreferenceEdit::MemoryHeadroom(MemoryHeadroom::Auto),
+            ),
+        ] {
+            h.click(h.widgets(Some(label))[0].id);
+            frame(&mut h, &mut preferences);
+            let actions = h.take_actions();
+            let [UiAction::App(AppCommand::Prefer(handed))] = actions[..] else {
+                panic!("{label}: one choice: {actions:?}");
+            };
+            assert_eq!(handed, edit, "{label}");
+            preferences.set(handed);
+            frame(&mut h, &mut preferences);
+        }
     }
 
     /// Escape drops the draft: the path and field go back to the committed value and nothing is

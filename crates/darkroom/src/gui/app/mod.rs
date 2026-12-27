@@ -408,6 +408,11 @@ impl App {
                 }
             }
             AppCommand::Answer(choice) => self.answer_dialog(choice, commands),
+            AppCommand::Tick(tick) => {
+                if let Some(dialog) = &mut self.session.dialog {
+                    dialog.tick(tick);
+                }
+            }
             AppCommand::PickPath(pick) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
                 capture(CaptureTarget::Clipboard, commands);
@@ -435,9 +440,7 @@ impl App {
             AppCommand::Undo => self.session.undo(&mut self.requests),
             AppCommand::Redo => self.session.redo(&mut self.requests),
             AppCommand::Quit => self.guard_discard(PendingTransition::Quit),
-            AppCommand::SetRunMode(mode) => self.preferences.run_mode = mode,
-            AppCommand::SetViewerBg(bg) => self.preferences.viewer.bg = bg,
-            AppCommand::SetViewerFilter(filter) => self.preferences.viewer.mag_filter = filter,
+            AppCommand::Prefer(edit) => self.preferences.set(edit),
             // A missing opener logs and degrades: the link has no error to show.
             AppCommand::OpenUrl(url) => process::open_url(url, move |error| {
                 tracing::warn!("failed to open url {url}: {}", ErrorChain::new(&error));

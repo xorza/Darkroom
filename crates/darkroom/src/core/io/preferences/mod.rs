@@ -1,6 +1,7 @@
 pub(crate) mod error;
 pub(crate) mod interface_size;
 pub(crate) mod memory_headroom;
+pub(crate) mod preference_edit;
 pub(crate) mod preferences_store;
 pub(crate) mod recent_documents;
 pub(crate) mod run_mode;

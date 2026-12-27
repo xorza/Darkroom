@@ -15,6 +15,7 @@
 //! clobber partial input (typing "3." would reformat to "3").
 
 use std::fmt::{self as std_fmt, Display, Formatter};
+use std::sync::Arc;
 
 use crate::gui::ui_action::{Ui, UiAction};
 use common::Libm;
@@ -22,7 +23,7 @@ use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
     TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, ValueDomain};
+use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain};
 
 use crate::gui::format::path_preview::PathPreview;
 use crate::gui::format::shown_value::{ShownValue, UNSET, float_decimals};
@@ -55,25 +56,14 @@ pub(crate) struct ConstField<'a> {
     pub(crate) wid: WidgetId,
 }
 
-#[derive(Debug)]
-struct DropdownOptions<'a, S> {
-    options: &'a [S],
-    label: fn(&S) -> &str,
-    cur: &'a S,
-}
-
-/// Hand-written: `derive` would demand `S: Copy`.
-impl<S> Clone for DropdownOptions<'_, S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S> Copy for DropdownOptions<'_, S> {}
-
 impl ConstEditor<'_> {
-    /// Renders the editor; returns the constant a commit gave this frame.
-    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstValue> {
+    /// Renders the editor, whose pick gives the action `set` makes of the constant; returns the one
+    /// a typed or dragged commit gave this frame.
+    pub(crate) fn show(
+        self,
+        ui: &mut Ui,
+        set: impl Fn(ConstValue) -> UiAction + 'static,
+    ) -> Option<ConstValue> {
         let ConstEditor {
             field,
             library,
@@ -112,9 +102,11 @@ impl ConstEditor<'_> {
             }
             DataType::Bool => {
                 let cur = value.as_bool().expect(ADMITTED);
-                let mut draft = cur;
-                Checkbox::new(&mut draft).id(field.wid).show(ui);
-                (draft != cur).then_some(ConstValue::Bool(draft))
+                Checkbox::new(cur)
+                    .id(field.wid)
+                    .show(ui)
+                    .on_change(ui, move |on| set(ConstValue::Bool(on)));
+                None
             }
             DataType::String => {
                 let cur = value.as_string().expect(ADMITTED);
@@ -154,45 +146,28 @@ impl ConstEditor<'_> {
             // The names live on the library's type, not on the value or the id-only `DataType`. A
             // custom type's are what a pick-or-wire input takes in place of a wire.
             DataType::Enum(_) | DataType::Custom(_) => {
-                let cur = value.as_enum().expect(ADMITTED);
                 let variants = library.variants(data_type).expect(ADMITTED);
-                let cur = variants
-                    .iter()
-                    .find(|variant| variant.name == cur)
-                    .expect(ADMITTED);
-                let picked = field.combo(
-                    ui,
-                    DropdownOptions {
-                        options: variants,
-                        label: |variant: &EnumVariant| variant.label.as_str(),
-                        cur,
-                    },
-                )?;
-                Some(ConstValue::Enum(picked.name.clone()))
+                let named = |name: &str| {
+                    let mut variants = variants.iter();
+                    let variant = variants.find(|variant| *variant.name == *name);
+                    variant.expect(ADMITTED)
+                };
+                let cur = &named(value.as_enum().expect(ADMITTED)).name;
+                let options = variants.iter().map(|variant| Arc::clone(&variant.name));
+                ComboBox::labeled(cur, options, |name| named(name).label.as_str())
+                    .id(field.wid)
+                    .button_style(&field.theme.button)
+                    .size(SizeSpec::FILL)
+                    .min_size((field.theme.width, 0.0))
+                    .show(ui)
+                    .on_change(ui, move |name| set(ConstValue::Enum(name.to_string())));
+                None
             }
         }
     }
 }
 
 impl ConstField<'_> {
-    /// A dropdown over `pick`'s options, returning the newly picked one, or `None`. Generic over
-    /// the row so no `Vec<&str>` of labels is built per frame.
-    fn combo<'o, S: PartialEq>(self, ui: &mut Ui, pick: DropdownOptions<'o, S>) -> Option<&'o S> {
-        let DropdownOptions {
-            options,
-            label,
-            mut cur,
-        } = pick;
-        let changed = ComboBox::labeled(&mut cur, options.iter(), |option| label(option))
-            .id(self.wid)
-            .button_style(&self.theme.button)
-            .size(SizeSpec::FILL)
-            .min_size((self.theme.width, 0.0))
-            .show(ui)
-            .changed;
-        changed.then_some(cur)
-    }
-
     /// Editor for an untyped (`Any`) port: one text field reinterpreted as the tightest
     /// [`ConstValue`] (see [`parse_any`], [`any_edit`]).
     fn any_smart(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstValue> {

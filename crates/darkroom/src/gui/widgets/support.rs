@@ -130,9 +130,9 @@ pub(crate) const fn flush_button(unselected: StatefulLook, selected: StatefulLoo
 /// records none. `Option` rather than an empty-string sentinel: "no tooltip" differs from "a blank
 /// tooltip". A `&'static str` stays borrowed until the bubble records, and a
 /// [`fmt!`](palantir::fmt) one is already in the pass's arena.
-pub(crate) fn tooltip_after<'a>(
+pub(crate) fn tooltip_after<'a, E>(
     ui: &mut Recorder,
-    trigger: &'a Response,
+    trigger: &'a Response<E>,
     tooltip: Option<impl Into<TextInput<'a>>>,
 ) {
     if let Some(tooltip) = tooltip {

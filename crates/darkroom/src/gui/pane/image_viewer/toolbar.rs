@@ -4,6 +4,7 @@
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
 
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::ui_action::{Ui, UiAction};
 use lens::{Choice, DisplayStretch};
 use palantir::{
@@ -63,7 +64,9 @@ impl Controls<'_> {
         Chip::new(self.wid("filter"), tooltip)
             .selected(nearest)
             .show_icon(ui, self.theme, Icon::Pixels)
-            .on_click(ui, move |_| UiAction::App(AppCommand::SetViewerFilter(to)));
+            .on_click(ui, move |_| {
+                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to)))
+            });
     }
 
     /// The Display toggle: on while the preview shows through the auto stretch. A click sets the

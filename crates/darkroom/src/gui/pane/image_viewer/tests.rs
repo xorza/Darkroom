@@ -229,8 +229,12 @@ impl App for ViewerFrame<'_> {
                     assert_eq!(target, ViewTarget::Active);
                     self.viewer.frame(view);
                 }
-                UiAction::App(AppCommand::SetViewerBg(bg)) => self.preferences.bg = bg,
-                UiAction::App(AppCommand::SetViewerFilter(to)) => self.preferences.mag_filter = to,
+                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(bg))) => {
+                    self.preferences.bg = bg;
+                }
+                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to))) => {
+                    self.preferences.mag_filter = to;
+                }
                 UiAction::Document(request) => self.out.document().push(request),
                 action => panic!("no viewer raises {action:?}"),
             }
