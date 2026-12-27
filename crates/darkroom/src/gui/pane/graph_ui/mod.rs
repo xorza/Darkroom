@@ -159,8 +159,10 @@ impl GraphUi {
             CanvasAction::CloseMenu(CanvasMenu::Palette) => gestures.new_node_ui.close(),
             CanvasAction::CloseMenu(CanvasMenu::Node) => gestures.node_menu.reset(),
             CanvasAction::CloseMenu(CanvasMenu::Tie) => gestures.tie_menu.reset(),
-            CanvasAction::Search(query) => gestures.new_node_ui.search(query, stage.ctx),
-            CanvasAction::PaletteKey(key) => gestures.new_node_ui.walk(key),
+            CanvasAction::Search(query) => {
+                gestures.new_node_ui.search(query, stage.ctx, commands);
+            }
+            CanvasAction::PaletteKey(key) => gestures.new_node_ui.walk(key, commands),
             CanvasAction::EndSearch(end) => {
                 if end == EditEnd::Submitted {
                     gestures.new_node_ui.submit(stage);

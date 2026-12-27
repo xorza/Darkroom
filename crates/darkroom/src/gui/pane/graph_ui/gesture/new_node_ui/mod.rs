@@ -8,7 +8,7 @@ pub(crate) mod palette_rows;
 use std::iter;
 
 use glam::Vec2;
-use palantir::{Key, WidgetId};
+use palantir::{Key, Scroll, UiCommands, WidgetId};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
@@ -63,9 +63,6 @@ struct Search {
     folded: String,
     rows: PaletteRows,
     focused: usize,
-    /// The list is to show the focused row: the query or a key moved it. A reveal every frame would
-    /// pull the list back from a wheel that scrolled the row away.
-    reveal: bool,
     at: ReadAt,
 }
 
@@ -85,7 +82,11 @@ impl Search {
     fn list(&mut self, palette: &NodePalette<'_>) {
         palette.filter(self);
         self.focused = 0;
-        self.reveal = true;
+    }
+
+    /// Have the list show the focused row, as the query or a key moved it.
+    fn reveal(&self, commands: &mut UiCommands) {
+        Scroll::reveal(commands, results_wid(), node_palette::row_wid(self.focused));
     }
 
     /// List the rows anew where the definitions they were read off moved: the focus stays on its row,
@@ -127,24 +128,32 @@ impl NewNodeUi {
     }
 
     /// The search field holds `query`.
-    pub(crate) fn search(&mut self, query: String, graph_ctx: GraphCtx<'_>) {
+    pub(crate) fn search(
+        &mut self,
+        query: String,
+        graph_ctx: GraphCtx<'_>,
+        commands: &mut UiCommands,
+    ) {
         self.search.text = query;
         if self.search.fold() {
             let palette = self.palette(graph_ctx);
             self.search.list(&palette);
+            self.search.reveal(commands);
         }
     }
 
     /// Move the focused row by Up or Down.
-    pub(crate) fn walk(&mut self, key: Key) {
+    pub(crate) fn walk(&mut self, key: Key, commands: &mut UiCommands) {
         let search = &mut self.search;
         let to = match key {
             Key::ArrowDown => (search.focused + 1).min(search.rows.len().saturating_sub(1)),
             Key::ArrowUp => search.focused.saturating_sub(1),
             _ => return,
         };
-        search.reveal |= to != search.focused;
-        search.focused = to;
+        if to != search.focused {
+            search.focused = to;
+            search.reveal(commands);
+        }
     }
 
     /// Pick the focused row, which closes the palette.
@@ -174,7 +183,7 @@ impl NewNodeUi {
             menu: CanvasMenu::Palette,
             max_height: Some(max_height),
         };
-        let search = &mut self.search;
+        let search = &self.search;
         self.menu
             .show(ui, graph_ctx.graph(), shape, |ui| palette.body(ui, search));
     }

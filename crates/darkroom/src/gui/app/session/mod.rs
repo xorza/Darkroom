@@ -152,29 +152,17 @@ impl Session {
         }
     }
 
-    /// The frame's input stage, once a frame ahead of the widgets: what input means to the dock and
-    /// the canvas, drained so the pass's record sees it settled. Leaves the app tier queued in the
-    /// stage's requests for the shell, and owes what the stage stranded of the canvas's cached
-    /// geometry.
+    /// The frame's input stage, once a frame ahead of the widgets: what input means to the canvas,
+    /// drained so the pass's record sees it settled. Leaves the app tier queued in the stage's
+    /// requests for the shell, and owes what the stage stranded of the canvas's cached geometry.
     ///
-    /// Each phase ends in a drain, so the next sees what the previous asked for, and takes a
-    /// stage over a `GraphCtx` composed from the document as the drain left it.
-    ///
-    /// 1. Navigation settles which tab is active: tab and chip clicks read off last frame's
-    ///    responses. First, so a switched-to tab records in the same present's first pass.
-    /// 2. Input reconciles pane visibility, rebuilds the canvas's projection, then emits the
-    ///    input-derived graph mutations (drag, pan/zoom, wire commit). A canvas that just became
-    ///    visible needs a relayout: it may never have recorded, and a dock op raises no geometry
-    ///    signal of its own.
+    /// It reconciles pane visibility, rebuilds the canvas's projection, then emits the input-derived
+    /// graph mutations (drag, pan/zoom, wire commit). A canvas that just became visible needs a
+    /// relayout: it may never have recorded, and a dock op raises no geometry signal of its own.
     fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let library = stage.ctx.library();
-        self.main_window
-            .scan_navigation(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));
-        self.drain(library, stage.out);
-
         self.main_window
             .input(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));
-        self.drain(library, stage.out);
+        self.drain(stage.ctx.library(), stage.out);
     }
 
     /// Apply what the frame raised against the document, and owe what that strands.

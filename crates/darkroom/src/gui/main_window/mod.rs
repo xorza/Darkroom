@@ -13,14 +13,15 @@ pub(crate) mod status_bar;
 use std::collections::{BTreeMap, HashMap};
 
 use palantir::{
-    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, UiCommands,
-    VAlign, WidgetId, Window,
+    Chrome, Configure, DockView, Panel, Size, SizeSpec, TabOverflow, UiCommands, VAlign, WidgetId,
+    Window,
 };
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::open_document::OpenDocument;
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -32,7 +33,7 @@ use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::image_viewer::ImageViewer;
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
 const MIN_PANE: f32 = 220.0;
@@ -53,30 +54,12 @@ pub(crate) struct MainWindow {
     pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
     /// The window's logical size at the last record pass; see [`Self::record`].
     recorded_size: Option<Size>,
-    /// Kept so the navigation scan and the record reuse one buffer.
-    dock_ops: Vec<DockOperation<TabRef>>,
 }
 
 impl MainWindow {
-    /// Shared by the dock's scan and record; every pane's id derives from it.
+    /// Every pane's id derives from it.
     pub(crate) fn dock_wid() -> WidgetId {
         WidgetId::from_hash("darkroom.dock")
-    }
-
-    /// Navigation scan: surface tab activate/close/drag-drop from *last* frame's chip responses.
-    /// Runs at the top of the frame so a switch applies before the record: no first-frame gap.
-    ///
-    /// The panes' own input reads are the input stage's, over the arrangement this phase's drain
-    /// settles. The ops are handed to the frame's queue, where dock ops travel beside graph
-    /// edits, stay out of undo, and are validated before a save.
-    pub(crate) fn scan_navigation(&mut self, ui: &mut Ui, stage: &mut Stage<'_, DocCtx<'_>>) {
-        let ops = &mut self.dock_ops;
-        ops.clear();
-        let layout = &stage.ctx.document().layout;
-        DockView::scan(ui, Self::dock_wid(), layout, ops);
-        for op in ops.drain(..) {
-            stage.out.push_view(op);
-        }
     }
 
     /// Input stage: input-derived graph mutations for the already-settled active graph, after
@@ -164,7 +147,6 @@ impl MainWindow {
             graph_panes,
             image_viewers,
             recorded_size: _,
-            dock_ops,
         } = self;
         Panel::vstack().size(SizeSpec::FILL).show(ui, |ui| {
             Panel::hstack()
@@ -182,15 +164,12 @@ impl MainWindow {
                 preferences,
                 checker,
             };
-            dock_ops.clear();
-            DockView::emitting(Self::dock_wid(), &ctx.document().layout, dock_ops)
+            DockView::new(&ctx.document().layout)
+                .id(Self::dock_wid())
                 .min_pane(MIN_PANE)
                 .overflow(TabOverflow::Menu)
-                .show(ui, &mut panes);
-            // Ratio drags and split-menu picks.
-            for op in dock_ops.drain(..) {
-                stage.out.push_view(op);
-            }
+                .show(ui, &mut panes)
+                .on_operation(ui, |op| UiAction::Document(DocumentRequest::View(op)));
             status_bar::show(ui, ctx, status);
         });
     }

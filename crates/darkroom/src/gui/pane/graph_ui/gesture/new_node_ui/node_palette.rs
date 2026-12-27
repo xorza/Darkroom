@@ -1,6 +1,5 @@
 //! [`NodePalette`]: everything one new-node popup lists, and the rows and columns it records.
 
-use std::mem;
 use std::ops::Range;
 
 use glam::Vec2;
@@ -239,7 +238,7 @@ impl NodePalette<'_> {
     }
 
     /// Records the search field and the rows `search` matches.
-    pub(super) fn body(&self, ui: &mut Ui, search: &mut Search) {
+    pub(super) fn body(&self, ui: &mut Ui, search: &Search) {
         let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
         let sources = self.sources();
@@ -282,12 +281,9 @@ impl NodePalette<'_> {
         ui.on_keys(KeyboardWake::NONE, move |press| {
             canvas(CanvasAction::PaletteKey(press.key))
         });
-        let mut results = Scroll::vertical()
+        let results = Scroll::vertical()
             .id(new_node_ui::results_wid())
             .size(SizeSpec::HUG);
-        if mem::take(&mut search.reveal) {
-            results = results.reveal(row_wid(search.focused));
-        }
         results.show(ui, |ui| {
             Panel::vstack()
                 .id_salt("new_node_rows")
