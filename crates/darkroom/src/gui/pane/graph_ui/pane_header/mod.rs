@@ -15,7 +15,7 @@ mod library_actions;
 
 use palantir::{
     Align, Button, Click, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel,
-    Sense, SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Sense, SizeSpec, Spacing, Text, TextRun, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{GraphId, RunKind};
 
@@ -70,7 +70,7 @@ impl PaneHeader {
                         run_controls(ui, graph_ctx);
                         Panel::hstack()
                             .id(wid::pane_header(graph).with("path"))
-                            .padding(Spacing::xy(theme.space.xs, 0.0))
+                            .padding((theme.space.xs, 0.0))
                             .gap(theme.space.sm)
                             .child_align(VAlign::Center)
                             .show(ui, |ui| match graph {
@@ -180,12 +180,9 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         // glyph over a rounding.
         .text_wrap(TextWrap::SingleLine)
         // Its own padding, which the width counts, in place of the theme's.
-        .padding(Spacing::xy(theme.space.sm, 0.0))
+        .padding((theme.space.sm, 0.0))
         // As tall as a chip, so its pill lines up with the controls' pill.
-        .size((
-            Sizing::fixed(label_w + 2.0 * theme.space.sm),
-            Sizing::fixed(theme.icon.toolbar.side()),
-        ))
+        .size((label_w + 2.0 * theme.space.sm, theme.icon.toolbar.side()))
         .sense(Sense::CLICK | Sense::DRAG)
         .focusable(false)
         .show(ui);

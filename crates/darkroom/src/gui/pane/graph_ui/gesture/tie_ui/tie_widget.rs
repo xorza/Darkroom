@@ -4,7 +4,7 @@
 
 use common::Libm;
 use glam::Vec2;
-use palantir::{Configure, Modifiers, Panel, Sense, Sizing};
+use palantir::{Configure, Modifiers, Panel, Sense};
 use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
@@ -168,13 +168,13 @@ fn record_tiles(ui: &mut Ui, graph: GraphId, tie: TieId, axes: BandAxes) {
     Panel::canvas()
         .id(wid::tie_body(graph, tie))
         .at(bounds.min)
-        .size((Sizing::fixed(bounds.size.w), Sizing::fixed(bounds.size.h)))
+        .size(bounds.size)
         .show(ui, |ui| {
             for (idx, tile) in axes.hit_tiles().enumerate() {
                 let tile = Panel::zstack()
                     .id(wid::tie_tile(graph, tie, idx))
                     .at(tile.min - bounds.min)
-                    .size((Sizing::fixed(tile.size.w), Sizing::fixed(tile.size.h)))
+                    .size(tile.size)
                     .sense(Sense::CLICK | Sense::DRAG)
                     .show(ui, |_| {})
                     .response;

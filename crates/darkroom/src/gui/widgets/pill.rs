@@ -15,7 +15,7 @@ pub(crate) fn dress(panel: Panel, theme: &Theme) -> Panel {
     panel
         .size(SizeSpec::HUG)
         .gap(theme.space.xs)
-        .padding(Spacing::all(theme.space.xs))
+        .padding(theme.space.xs)
         .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL)
         .chrome(theme.pill.clone())
 }

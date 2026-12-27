@@ -71,7 +71,7 @@ impl ConfirmDialog<'_> {
                 Panel::vstack()
                     .id(part_wid(name, "message"))
                     .size(SizeSpec::FILL_W)
-                    .padding(Spacing::all(inset))
+                    .padding(inset)
                     .gap(theme.space.sm)
                     .show(ui, |ui| {
                         Text::new(title)
@@ -91,7 +91,7 @@ impl ConfirmDialog<'_> {
                 Panel::hstack()
                     .id(part_wid(name, "footer"))
                     .size(SizeSpec::FILL_W)
-                    .padding(Spacing::xy(inset, theme.space.lg))
+                    .padding((inset, theme.space.lg))
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
                     .chrome(theme.footer_chrome(theme.float_inner_radius()))

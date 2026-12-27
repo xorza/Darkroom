@@ -5,9 +5,9 @@
 use palantir::Window;
 use palantir::widget::Recorder;
 use palantir::{
-    AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, Corners, FontFamily,
-    FontWeight, Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing,
-    StatefulLook, TextInput, TextRun, TextStyle, Tooltip, WidgetLook,
+    AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, FontFamily, FontWeight,
+    Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing, StatefulLook, TextInput,
+    TextRun, TextStyle, Tooltip, WidgetLook,
 };
 
 use glam::Vec2;
@@ -90,7 +90,7 @@ pub(crate) fn dot_cell(ui: &mut Recorder, salt: &'static str, theme: &Theme, hue
     Block::new()
         .id_salt(salt)
         .size(side)
-        .chrome(Chrome::rounded(hue, Corners::all(side * 0.5)))
+        .chrome(Chrome::rounded(hue, side * 0.5))
         .show(ui);
 }
 

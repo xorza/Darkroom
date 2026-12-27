@@ -6,8 +6,7 @@
 
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, VAlign,
-    WidgetId,
+    Configure, ImageFilter, Panel, RgbaF32, Sizing, Text, TextInput, TextWrap, VAlign, WidgetId,
 };
 use scenarium::{Binding, InputPort};
 
@@ -124,9 +123,9 @@ impl Readout<'_> {
             max_width,
         } = self;
         panel
-            .size((Sizing::HUG, Sizing::fixed(pill::height(theme))))
+            .size((Sizing::HUG, pill::height(theme)))
             .max_size((max_width, f32::INFINITY))
-            .padding(Spacing::xy(theme.space.md, 0.0))
+            .padding((theme.space.md, 0.0))
             .child_align(VAlign::Center)
             .chrome(theme.pill.clone())
             .show(ui, |ui| {

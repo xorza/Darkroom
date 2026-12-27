@@ -1,7 +1,7 @@
 //! What an empty graph says at its center: how to add its first node.
 
 use glam::Vec2;
-use palantir::{Align, Configure, Panel, Size, Sizing, Text, WidgetId, fmt};
+use palantir::{Align, Configure, Panel, Size, Text, WidgetId, fmt};
 use scenarium::GraphId;
 
 use crate::gui::command::Command;
@@ -19,7 +19,7 @@ pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme, pane: Size) {
     Panel::zstack()
         .id(wid(graph))
         .at(Vec2::ZERO)
-        .size((Sizing::fixed(pane.w), Sizing::fixed(pane.h)))
+        .size(pane)
         .child_align(Align::CENTER)
         .show(ui, |ui| {
             Text::new(fmt!(ui, "{keys} or a double-click adds a node"))

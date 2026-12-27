@@ -44,7 +44,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let words = record.draw_ctx.words();
     let content = Panel::vstack()
         .id(wid::preview_image(node.graph_ctx.graph(), node.node_id))
-        .size((Sizing::FILL, Sizing::fixed(PREVIEW_CONTENT_HEIGHT)))
+        .size((Sizing::FILL, PREVIEW_CONTENT_HEIGHT))
         // The header's and footer's inset, so the image's left edge lines up with the title.
         .padding(card::band_padding(theme))
         .child_align(Align::CENTER)

@@ -12,7 +12,7 @@
 use std::fmt;
 use std::path::Path;
 
-use palantir::{Configure, Spacing, Text, TextWrap, WidgetId, fmt};
+use palantir::{Configure, Text, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath, NodeId};
 
 use crate::core::document::compound_side::ReadOnly;
@@ -189,7 +189,7 @@ impl LibraryActions {
         Text::new(question)
             .style(&support::muted_text(ui, theme, theme.font.body))
             .text_wrap(TextWrap::Ellipsis)
-            .padding(Spacing::xy(theme.space.xs, 0.0))
+            .padding((theme.space.xs, 0.0))
             .show(ui);
         Chip::new(library_wid(compound, "publish_yes"), "Publish")
             .show_icon(ui, theme, Icon::Check)

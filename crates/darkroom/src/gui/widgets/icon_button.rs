@@ -2,8 +2,8 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, Response, RgbaF32, Sense,
-    StatefulLook, TextStyleOverrides, WidgetId, WidgetLook,
+    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Sense, StatefulLook,
+    TextStyleOverrides, WidgetId, WidgetLook,
 };
 
 use crate::gui::theme::Theme;
@@ -118,7 +118,7 @@ fn look(theme: &Theme, fill: Option<RgbaF32>, ink: RgbaF32) -> WidgetLook {
     WidgetLook {
         chrome: Chrome::rounded(
             fill.map_or(Brush::TRANSPARENT, Brush::from),
-            Corners::all(theme.radius.control),
+            theme.radius.control,
         ),
         text: TextStyleOverrides::NONE.with_color(ink),
     }

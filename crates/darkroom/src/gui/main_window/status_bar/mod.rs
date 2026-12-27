@@ -50,9 +50,9 @@ pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: StatusInputs<'_>) {
     let inset = theme.surround_inset() + theme.space.md;
     Panel::hstack()
         .id(wid())
-        .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
+        .size((Sizing::FILL, theme.row_height()))
         .child_align(VAlign::Center)
-        .padding(Spacing::xy(inset, 0.0))
+        .padding((inset, 0.0))
         .gap(theme.space.sm)
         .chrome(Chrome::new(theme.colors.surround_bg))
         .show(ui, |ui| {
@@ -204,16 +204,13 @@ impl<T: Display> Cell<T> {
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 Separator::vertical()
-                    .size((
-                        Sizing::fixed(theme.stroke.hairline),
-                        Sizing::fixed(theme.font.body),
-                    ))
+                    .size((theme.stroke.hairline, theme.font.body))
                     .margin(Spacing::new(0.0, 0.0, theme.space.sm, 0.0))
                     .show(ui);
                 Text::new(word).style(&styles.words).show(ui);
                 Text::new(fmt!(ui, "{value}"))
                     .style(&styles.figures)
-                    .size((Sizing::fixed(width), Sizing::HUG))
+                    .size((width, Sizing::HUG))
                     .text_align(Align::RIGHT)
                     .show(ui);
             });

@@ -217,8 +217,7 @@ impl Theme {
     /// A card's chrome at rest: its fill, the card radius and the resting shadow. A node adds its
     /// border and trades the shadow for a status frame.
     pub(crate) fn card_chrome(&self) -> Chrome {
-        Chrome::rounded(self.card.fill, Corners::all(self.radius.card))
-            .with_shadow(self.elevation.resting)
+        Chrome::rounded(self.card.fill, self.radius.card).with_shadow(self.elevation.resting)
     }
 
     /// The corner radius of a footer strip seated flush inside a card's stroke: the card's radius
@@ -311,10 +310,7 @@ impl Theme {
         let metrics = metrics(&elevation);
         let palantir = palantir_bridge::theme(&pal, &metrics, &icon);
         let primary_button = ButtonTheme::accent(&pal, &metrics);
-        let pill = Chrome::rounded(
-            colors.surround_bg.with_alpha(PILL_ALPHA),
-            Corners::all(radius.float),
-        );
+        let pill = Chrome::rounded(colors.surround_bg.with_alpha(PILL_ALPHA), radius.float);
         let field_error = error_bordered(&palantir.text_edit, status.error);
         let mono_button = monospaced(&palantir.button);
         Self {

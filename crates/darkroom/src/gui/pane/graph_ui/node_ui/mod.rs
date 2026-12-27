@@ -11,8 +11,8 @@ pub(crate) mod run_status;
 use std::mem;
 
 use palantir::{
-    Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Sizing, Spacing,
-    Text, TextStyle, TextWrap, Track, Visibility,
+    Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Text, TextStyle,
+    TextWrap, Track, Visibility,
 };
 
 use crate::core::document::graph_view::StackedNode;
@@ -218,8 +218,8 @@ fn standing_title(ui: &mut Ui, node: NodeCtx<'_>, size: Size) {
     };
     Panel::zstack()
         .id_salt("standing_title")
-        .size((Sizing::fixed(size.w), Sizing::fixed(size.h)))
-        .padding(Spacing::xy(scaled(theme.space.sm), inset))
+        .size(size)
+        .padding((scaled(theme.space.sm), inset))
         .child_align(align)
         .show(ui, |ui| {
             Text::new(node.name())

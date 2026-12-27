@@ -2,8 +2,8 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Button, ButtonTheme, Chrome, Configure, Corners, Rect, Response, RgbaF32, Shortcut,
-    StatefulLook, TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
+    Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, StatefulLook,
+    TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
 };
 
 use crate::gui::command::Command;
@@ -119,7 +119,7 @@ impl Chip {
     fn style(&self, theme: &Theme) -> ButtonTheme {
         let ink = self.ink.unwrap_or(theme.colors.accent);
         let look = |fill: RgbaF32, glyph: RgbaF32| WidgetLook {
-            chrome: Chrome::rounded(fill, Corners::all(theme.radius.card)),
+            chrome: Chrome::rounded(fill, theme.radius.card),
             text: TextStyleOverrides::NONE.with_color(glyph),
         };
         let rest = look(theme.card.fill, self.idle_glyph.unwrap_or(theme.ink.muted));

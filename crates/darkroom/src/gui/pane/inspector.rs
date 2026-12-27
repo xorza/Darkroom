@@ -92,7 +92,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
             // mark after the title as on the node.
             Panel::hstack()
                 .id(base.with("title"))
-                .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
+                .size((Sizing::FILL, theme.row_height()))
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -266,7 +266,7 @@ fn card(
     Panel::vstack()
         .id(wid)
         .size(SizeSpec::FILL_W)
-        .padding(Spacing::xy(theme.space.md, theme.space.sm))
+        .padding((theme.space.md, theme.space.sm))
         .chrome(theme.card_chrome())
         .show(ui, |ui| {
             Panel::hstack()
@@ -319,10 +319,10 @@ fn status_chip(ui: &mut Ui, theme: &Theme, wid: WidgetId, status: &ExecStatus) {
     Panel::hstack()
         .id(wid)
         .size(SizeSpec::HUG)
-        .padding(Spacing::xy(theme.space.sm, theme.space.xxs))
+        .padding((theme.space.sm, theme.space.xxs))
         .chrome(Chrome::rounded(
             color::wash(theme.exec_ink(status), theme.tint.soft, theme.canvas.bg),
-            Corners::all(theme.radius.control),
+            theme.radius.control,
         ))
         .show(ui, |ui| RunStatus::new(status).show(ui, theme));
 }
@@ -340,14 +340,14 @@ fn error_callout(ui: &mut Ui, theme: &Theme, wid: WidgetId, message: &str) {
         .gap(pad)
         .chrome(Chrome::rounded(
             color::wash(error, theme.tint.faint, theme.canvas.bg),
-            Corners::all(theme.radius.card),
+            theme.radius.card,
         ))
         // The bar runs the callout's height, and its rounded clip curves the bar's ends with it.
         .clip(ClipMode::Rounded)
         .show(ui, |ui| {
             Block::new()
                 .id_salt("inspector_error_bar")
-                .size((Sizing::fixed(theme.stroke.line), Sizing::FILL))
+                .size((theme.stroke.line, Sizing::FILL))
                 .chrome(Chrome::new(error))
                 .show(ui);
             Text::new(message)
@@ -441,7 +441,7 @@ impl InspectedPort<'_> {
         } = self;
         Panel::hstack()
             .id(wid)
-            .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
+            .size((Sizing::FILL, theme.row_height()))
             .gap(theme.space.sm)
             .child_align(VAlign::Center)
             .show(ui, |ui| {

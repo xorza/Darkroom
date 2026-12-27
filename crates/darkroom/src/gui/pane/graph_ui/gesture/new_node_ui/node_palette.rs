@@ -247,7 +247,7 @@ impl NodePalette<'_> {
             .id(new_node_ui::search_row_wid())
             .size((Sizing::fill(1.0), Sizing::HUG))
             .min_size((LIST_WIDTH, 0.0))
-            .padding(Spacing::xy(theme.space.sm, theme.space.xs))
+            .padding((theme.space.sm, theme.space.xs))
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
@@ -282,7 +282,7 @@ impl NodePalette<'_> {
         results.show(ui, |ui| {
             Panel::vstack()
                 .id_salt("new_node_rows")
-                .size((Sizing::fixed(LIST_WIDTH), Sizing::HUG))
+                .size((LIST_WIDTH, Sizing::HUG))
                 .show(ui, |ui| {
                     if search.rows.len() == 0 {
                         no_match(ui, theme, &search.text, self.dropped);
@@ -410,7 +410,7 @@ impl Row<'_> {
                 };
                 Block::new()
                     .id_salt("focus_bar")
-                    .size((Sizing::fixed(theme.stroke.line), Sizing::HUG))
+                    .size((theme.stroke.line, Sizing::HUG))
                     .chrome(Chrome::new(bar))
                     .show(ui);
                 Panel::vstack()
@@ -535,7 +535,7 @@ fn no_match(ui: &mut Ui, theme: &Theme, query: &str, dropped: Option<DroppedEnd<
     Panel::vstack()
         .id_salt("no_match")
         .size(SizeSpec::FILL_W)
-        .padding(Spacing::all(theme.space.sm))
+        .padding(theme.space.sm)
         .gap(theme.space.xs)
         .show(ui, |ui| {
             if query.is_empty() && dropped.is_some() {

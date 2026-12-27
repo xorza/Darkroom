@@ -8,9 +8,7 @@
 //!   enter and leave.
 
 use palantir::WidgetId;
-use palantir::{
-    Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, VAlign,
-};
+use palantir::{Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Text, TextEdit, VAlign};
 use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId};
 
 use crate::core::document::compound_side::ReadOnly;
@@ -69,7 +67,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>) {
     Panel::vstack()
         .id(wid)
         .size(SizeSpec::FILL_W)
-        .padding(Spacing::xy(theme.space.md, theme.space.sm))
+        .padding((theme.space.md, theme.space.sm))
         .gap(theme.space.xs)
         .chrome(theme.card_chrome())
         .show(ui, |ui| {
