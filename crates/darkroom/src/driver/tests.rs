@@ -3,7 +3,7 @@ use crate::driver::offscreen::Offscreen;
 use crate::gui::app::App;
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::panic::{self, AssertUnwindSafe};
+use std::panic::{self, AssertUnwindSafe, Location};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -2362,10 +2362,11 @@ fn a_theme_pick_turns_the_scheme() {
     );
 }
 
-/// A window that runs no frame says why, from the case palantir's player gave: a native dialog, a
-/// hidden window, or a plain timeout that keeps its time and asks no one to show anything.
+/// A window that never settles names the line that asks, where one does; one that runs no frame says
+/// why, from the case palantir's player gave: a native dialog, a hidden window, or a plain timeout
+/// that keeps its time and asks no one to show anything.
 #[test]
-fn a_window_that_runs_no_frame_says_why() {
+fn a_window_that_does_not_settle_or_runs_no_frame_says_why() {
     let played = |error| DriverError::played("the step", error).to_string();
     assert_eq!(
         played(PlayError::Blocked),
@@ -2381,5 +2382,21 @@ fn a_window_that_runs_no_frame_says_why() {
             waited: Duration::from_millis(1500),
         }),
         "the window ran no frame within 1.5 s; its thread is busy, or hangs",
+    );
+
+    let from = Location::caller();
+    let unsettled = |asked_from| {
+        played(PlayError::Unsettled {
+            frames_recorded: 5,
+            asked_from,
+        })
+    };
+    assert_eq!(
+        unsettled(None),
+        "the editor still asked for frames 5 frames after the step",
+    );
+    assert_eq!(
+        unsettled(Some(from)),
+        format!("the editor still asked for frames 5 frames after the step, last at {from}"),
     );
 }

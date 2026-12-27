@@ -1,6 +1,7 @@
 //! Why a driver call failed, each case with what an agent needs to correct the call.
 
 use std::io;
+use std::panic::Location;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -25,8 +26,16 @@ pub enum DriverError {
         "the editor quit (File ▸ Quit, Ctrl+Q or the window's close button), and the session ended"
     )]
     Quit,
-    #[error("the editor still asked for frames {frames_recorded} frames after {step}")]
-    Unsettled { step: String, frames_recorded: u32 },
+    #[error(
+        "the editor still asked for frames {frames_recorded} frames after {step}{}",
+        .asked_from.map_or_else(String::new, |from| format!(", last at {from}"))
+    )]
+    Unsettled {
+        step: String,
+        frames_recorded: u32,
+        /// Where the editor last asked, `None` where something else drove the frames.
+        asked_from: Option<&'static Location<'static>>,
+    },
     #[error("the editor did not settle within {} s after {step}", .waited.as_secs_f32())]
     UnsettledInTime { step: String, waited: Duration },
     #[error("{region} covers none of the window; pick a region inside it")]
@@ -159,9 +168,13 @@ impl DriverError {
     pub(crate) fn played(step: &str, error: PlayError) -> Self {
         match error {
             PlayError::Locate(error) => Self::Locate(error),
-            PlayError::Unsettled { frames_recorded } => Self::Unsettled {
+            PlayError::Unsettled {
+                frames_recorded,
+                asked_from,
+            } => Self::Unsettled {
                 step: step.to_string(),
                 frames_recorded,
+                asked_from,
             },
             PlayError::Untypable { found } => Self::Untypable { found },
             PlayError::ShortDrag { travel } => Self::ShortDrag { travel },
