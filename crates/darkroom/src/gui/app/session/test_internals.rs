@@ -9,8 +9,9 @@
 //! it runs twice, as in production. [`SessionHarness::frame`] returns the commands of every pass,
 //! in order.
 
+use crate::gui::ui_action::Ui;
 use glam::UVec2;
-use palantir::{App, ColorScheme, Harness, Ui, WindowToken};
+use palantir::{ColorScheme, Harness};
 use scenarium::{GraphId, Library, RunSummary};
 
 use crate::core::document::internals::DocumentFixture;
@@ -30,6 +31,7 @@ use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
+use crate::gui::theme::checker::Checker;
 use std::iter;
 
 /// Wide enough that the dock strip lays its chips out unwrapped.
@@ -40,6 +42,7 @@ const SURFACE: UVec2 = UVec2::new(1200, 800);
 struct SessionFrame<'a> {
     session: &'a mut Session,
     theme: &'a Theme,
+    checker: &'a Checker,
     library: &'a Library,
     run_state: &'a RunState,
     shared: &'a SharedLibrary,
@@ -50,8 +53,8 @@ struct SessionFrame<'a> {
     commands: Vec<AppCommand>,
 }
 
-impl App for SessionFrame<'_> {
-    fn record(&mut self, _: WindowToken, ui: &mut Ui) {
+impl SessionFrame<'_> {
+    fn record(&mut self, ui: &mut Ui) {
         let ctx = AppCtx::new(
             self.theme,
             self.library,
@@ -79,6 +82,7 @@ impl App for SessionFrame<'_> {
                     message: self.status_message,
                     process_memory: self.process_memory,
                 },
+                checker: self.checker.tile(),
             },
         );
         for ask in self.requests.take_held() {
@@ -104,6 +108,7 @@ pub(crate) struct SessionHarness {
     pub(crate) session: Session,
     pub(crate) library: Library,
     pub(crate) theme: Theme,
+    checker: Checker,
     /// `App`'s in production; a test writes one here to make a node look executed.
     pub(crate) run_state: RunState,
     /// `App`'s library scan in production.
@@ -135,15 +140,17 @@ impl SessionHarness {
         let mut ui = Harness::new(SURFACE);
         // As `App::new` does before frame 1: without it a geometry assertion measures palantir's
         // stock theme rather than darkroom's.
-        ui.ui_mut()
-            .set_scheme_theme(ColorScheme::Dark, theme.palantir.clone())
-            .unwrap();
+        let mut assets = ui.assets();
+        let dark = assets.load_theme(theme.palantir.clone()).unwrap();
+        ui.edit_settings(|settings| settings.dark = dark);
+        let checker = Checker::load(&mut assets, &theme);
         Self {
             ui,
             session: Session::new(OpenDocument::over(fixture.document)),
             library: fixture.library,
             theme,
             run_state: RunState::new(wake::internals::noop()),
+            checker,
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
             process_memory: 0,
@@ -183,6 +190,7 @@ impl SessionHarness {
             session,
             library,
             theme,
+            checker,
             run_state,
             shared,
             preferences,
@@ -199,6 +207,7 @@ impl SessionHarness {
         let mut frame = SessionFrame {
             session,
             theme,
+            checker,
             library,
             run_state,
             shared,
@@ -208,7 +217,7 @@ impl SessionHarness {
             requests,
             commands: Vec::new(),
         };
-        *repaint_requested = ui.frame_app(&mut frame).repaint_requested;
+        *repaint_requested = ui.frame(|ui| frame.record(ui)).repaint_requested;
         frame.commands
     }
 

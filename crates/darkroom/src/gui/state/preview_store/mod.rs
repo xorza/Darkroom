@@ -23,7 +23,7 @@ use common::{ErrorChain, USize2};
 use glam::{USizeVec2, UVec2};
 use imaginarium::{ColorFormat, InterleavedDesc, PixelSample};
 use lens::{DisplayStretch, Image};
-use palantir::{Image as Raster, ImageHandle, Ui};
+use palantir::{Assets, Image as Raster, ImageHandle};
 use scenarium::{DynamicValue, ProgramId};
 
 use crate::core::document::Document;
@@ -148,6 +148,9 @@ pub(crate) struct DrawablePreview {
     /// The card's thumbnail; holds the native metadata the full texture shares.
     pub(crate) preview: DrawableImage,
     full: FullImage,
+    /// The size of the full texture, which the device's texture limit caps. A device that replaces
+    /// a lost one lands the image again, at its own limit.
+    full_texels: UVec2,
     /// The store's count of syncs when a viewer last showed the image; 0 for one none showed.
     last_viewed: u64,
     /// The published value both textures are converted from. A lost device takes every texture, and
@@ -275,7 +278,7 @@ impl PreviewStore {
     /// of an app whose [`ImageHandle::is_resident`] reads false. Its full texture comes back
     /// unasked, so a viewer asks again at the new device's texture limit. An image whose node
     /// already converts waits for that conversion.
-    pub(crate) fn land(&mut self, ui: &Ui) {
+    pub(crate) fn land(&mut self, assets: &mut Assets) {
         let Self {
             entries,
             converting,
@@ -309,26 +312,26 @@ impl PreviewStore {
                     converting,
                     jobs: converter.jobs(),
                 },
-                ui,
+                assets,
                 converted,
             );
         }
     }
 
     /// Queue the full-resolution conversion of `program_id`'s image, its longest edge capped to
-    /// `max_dim`, as a viewer asks for one it found [`FullView::Unasked`]. Does nothing for an
-    /// image asked already, or a value that is no image or is gone.
+    /// what a texture holds, as a viewer asks for one it found [`FullView::Unasked`]. Does nothing
+    /// for an image asked already, or a value that is no image or is gone.
     ///
     /// Lazy because the full raster is the source's own resolution (hundreds of MiB of RGBA8 for a
     /// full-sensor frame).
-    pub(crate) fn convert_full(&mut self, program_id: ProgramId, max_dim: Option<NonZeroU32>) {
+    pub(crate) fn convert_full(&mut self, program_id: ProgramId) {
         let Some(StoredContent::Image(image)) = self.entries.get_mut(&program_id) else {
             return;
         };
         if !matches!(image.full, FullImage::Unasked) {
             return;
         }
-        let texels = capped_target(image.preview.native_size, max_dim);
+        let texels = image.full_texels;
         image.full = FullImage::Converting { texels };
         self.converter.jobs().send(Job {
             program_id,
@@ -515,19 +518,19 @@ struct Landing<'a> {
 }
 
 /// Land one finished conversion, or retire it when it no longer has a place.
-fn accept(landing: Landing<'_>, ui: &Ui, converted: Converted) {
+fn accept(landing: Landing<'_>, assets: &mut Assets, converted: Converted) {
     let Converted {
         program_id,
         ticket,
         outcome,
     } = converted;
     match outcome {
-        Outcome::Card(card) => land_card(landing, ui, program_id, ticket, card),
+        Outcome::Card(card) => land_card(landing, assets, program_id, ticket, card),
         Outcome::Full(raster) => match landing.entries.get_mut(&program_id) {
             Some(StoredContent::Image(image))
                 if image.ticket == ticket && matches!(image.full, FullImage::Converting { .. }) =>
             {
-                image.land_full(ui, raster);
+                image.land_full(assets, raster);
             }
             _ => landing.jobs.retire(raster.ok().map(Retired::Full)),
         },
@@ -536,7 +539,13 @@ fn accept(landing: Landing<'_>, ui: &Ui, converted: Converted) {
 
 /// Land `program_id`'s card from publish `ticket`, unless the node has no pending conversion (its
 /// value was removed or swept) or a removal voided this publish.
-fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticket, card: Card) {
+fn land_card(
+    landing: Landing<'_>,
+    assets: &mut Assets,
+    program_id: ProgramId,
+    ticket: Ticket,
+    card: Card,
+) {
     let Landing {
         entries,
         converting,
@@ -576,7 +585,7 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
                 native_size,
                 native_format,
             } = thumbnail;
-            match ui.load_image(&raster) {
+            match assets.load_image(&raster) {
                 Ok(handle) => StoredContent::Image(DrawablePreview {
                     preview: DrawableImage {
                         texels: handle.size(),
@@ -585,6 +594,7 @@ fn land_card(landing: Landing<'_>, ui: &Ui, program_id: ProgramId, ticket: Ticke
                         native_format,
                     },
                     source_bytes: source.ram_bytes(),
+                    full_texels: capped_target(native_size, assets.max_image_dimension()),
                     full: FullImage::Unasked,
                     last_viewed: 0,
                     source,
@@ -616,13 +626,13 @@ impl FullImage {
 
 impl DrawablePreview {
     /// What a viewer draws: until the full texture lands, the thumbnail stands in at the full
-    /// texture's size, which `ui`'s texture limit caps.
+    /// texture's size.
     ///
     /// A failure is stored, so a broken image is diagnosed once, not retried every frame.
-    pub(crate) fn full(&self, ui: &Ui) -> Result<FullView, &DrawablePreviewError> {
+    pub(crate) fn full(&self) -> Result<FullView, &DrawablePreviewError> {
         match &self.full {
             FullImage::Unasked => Ok(FullView::Unasked(DrawableImage {
-                texels: capped_target(self.preview.native_size, ui.max_image_dimension()),
+                texels: self.full_texels,
                 ..self.preview.clone()
             })),
             FullImage::Resident(handle) => Ok(FullView::Ready(DrawableImage {
@@ -658,8 +668,8 @@ impl DrawablePreview {
     }
 
     /// Upload the raster over the next frames, as a whole one would hold this frame.
-    fn land_full(&mut self, ui: &Ui, raster: Result<Raster, DrawablePreviewError>) {
-        self.full = match raster.and_then(|raster| Ok(ui.stream_image(raster)?)) {
+    fn land_full(&mut self, assets: &mut Assets, raster: Result<Raster, DrawablePreviewError>) {
+        self.full = match raster.and_then(|raster| Ok(assets.stream_image(raster)?)) {
             Ok(handle) => FullImage::Uploading(handle),
             Err(error) => FullImage::Failed(error),
         };
@@ -738,7 +748,12 @@ pub(crate) mod internals {
 
         /// Land `card` as `program_id`'s newest publish on the calling thread, for a bench timing
         /// the landing alone.
-        pub(crate) fn land_converted(&mut self, ui: &Ui, program_id: ProgramId, card: Card) {
+        pub(crate) fn land_converted(
+            &mut self,
+            assets: &mut Assets,
+            program_id: ProgramId,
+            card: Card,
+        ) {
             let ticket = self.last_ticket.next();
             self.last_ticket = ticket;
             self.converting.insert(
@@ -754,7 +769,7 @@ pub(crate) mod internals {
                     converting: &mut self.converting,
                     jobs: self.converter.jobs(),
                 },
-                ui,
+                assets,
                 program_id,
                 ticket,
                 card,
@@ -770,25 +785,25 @@ pub(crate) mod test_internals {
 
     impl PreviewStore {
         /// Wait for every conversion in flight, and land each.
-        pub(crate) fn settle(&mut self, ui: &Ui) {
+        pub(crate) fn settle(&mut self, assets: &mut Assets) {
             while self.in_flight() {
-                self.land_next(ui);
+                self.land_next(assets);
             }
         }
 
-        pub(crate) fn land_next(&mut self, ui: &Ui) {
+        pub(crate) fn land_next(&mut self, assets: &mut Assets) {
             let converted = self.converter.wait();
-            self.land_one(ui, converted);
+            self.land_one(assets, converted);
         }
 
-        pub(crate) fn land_one(&mut self, ui: &Ui, converted: Converted) {
+        pub(crate) fn land_one(&mut self, assets: &mut Assets, converted: Converted) {
             accept(
                 Landing {
                     entries: &mut self.entries,
                     converting: &mut self.converting,
                     jobs: self.converter.jobs(),
                 },
-                ui,
+                assets,
                 converted,
             );
         }

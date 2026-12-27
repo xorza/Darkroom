@@ -15,7 +15,8 @@
 //! - **An authored thing is keyed by its graph and its node id, a run-time thing by its program
 //!   id**, as a copy of a definition keeps its node ids, so two open panes can hold the same one.
 
-use palantir::{Ui, WidgetId};
+use crate::gui::ui_action::Ui;
+use palantir::WidgetId;
 use scenarium::{GraphId, NodeId, TriggerPort};
 
 use scenarium::{EventPort, InputPort};

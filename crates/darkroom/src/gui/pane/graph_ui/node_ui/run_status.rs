@@ -1,8 +1,7 @@
 //! [`RunStatus`]: the last run's word on a node, as its footer and the inspector's chip draw it.
 
-use palantir::{
-    Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, Ui, VAlign, fmt,
-};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, VAlign, fmt};
 use scenarium::NodeStep;
 
 use crate::gui::format::elapsed::Elapsed;

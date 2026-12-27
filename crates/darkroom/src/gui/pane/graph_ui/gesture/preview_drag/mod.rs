@@ -13,8 +13,9 @@
 
 use std::rc::Rc;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Modifiers, Ui};
+use palantir::Modifiers;
 use scenarium::{Binding, Func, InputPort, NodeId, OutputPort, Wiring};
 
 use crate::core::document::item_id::ItemId;
@@ -28,7 +29,7 @@ use crate::gui::pane::graph_ui::wid;
 /// Whether the modifier reserving an output-port drag for spawning a preview is held. The one
 /// place that chord is decided: [`start`] claims an output drag under it and `WireUi` drops the
 /// output column under the same condition, so the two cannot both claim, or neither.
-pub(crate) const fn modifier_held(ui: &mut Ui) -> bool {
+pub(crate) fn modifier_held(ui: &mut Ui) -> bool {
     ui.modifiers().contains(Modifiers::CTRL)
 }
 

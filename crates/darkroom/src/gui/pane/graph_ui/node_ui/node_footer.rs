@@ -3,7 +3,8 @@
 //! preview, which has no output, ends in the facts of its image. Recorded on every node, "Not run"
 //! before its first run, so a run's end changes no node's height.
 
-use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, Ui, VAlign, Visibility, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, Visibility, fmt};
 
 use crate::gui::format::bytes::Bytes;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;

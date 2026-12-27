@@ -1,8 +1,9 @@
 //! [`IconButton`]: the small bare button and the read-only mark a node's header carries.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Brush, Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Sense, StatefulLook,
-    TextStyleOverrides, Ui, WidgetId, WidgetLook,
+    TextStyleOverrides, WidgetId, WidgetLook,
 };
 
 use crate::gui::theme::Theme;

@@ -1,4 +1,5 @@
-use palantir::{LineCap, LineJoin, Shape, Stroke, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{LineCap, LineJoin, Shape, Stroke};
 
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;

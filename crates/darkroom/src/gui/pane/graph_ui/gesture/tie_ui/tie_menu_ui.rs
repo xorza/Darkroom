@@ -1,7 +1,8 @@
 //! [`TieMenuUi`]: the menu a right-click on a tie opens. `crates/darkroom/AGENTS.md`, "Wire ties",
 //! "One wire leaves through the tie's menu", holds the decision.
 
-use palantir::{InternedStr, MenuItem, MenuSeparator, Ui, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{InternedStr, MenuItem, MenuSeparator, fmt};
 
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};

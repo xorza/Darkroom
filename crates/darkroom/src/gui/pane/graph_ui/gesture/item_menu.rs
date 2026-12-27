@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;

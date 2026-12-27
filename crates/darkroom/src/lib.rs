@@ -78,18 +78,18 @@ fn run_with(
     }
     let host = WinitHost::builder(MAIN_WINDOW)
         .window(window)
-        .build(move |ui, handle| {
-            ui.set_debug_overlay(overlay);
-
+        .build(move |assets, handle| {
             let native_dialog = NativeDialogFlag::default();
             let dialogs = Dialogs::new(DialogFallback::Native(native_dialog.clone()));
             let app = App::new(
-                ui,
+                assets,
+                handle.waker(MAIN_WINDOW),
                 LaunchInputs {
                     preferences,
                     document,
                     recovery,
                     dialogs,
+                    debug_overlay: overlay,
                 },
             );
             serve(WindowLink::new(

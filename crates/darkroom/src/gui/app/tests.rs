@@ -90,13 +90,14 @@ fn archive_of_a_picture(dir: &Path) -> PathBuf {
 }
 
 /// An app that keeps recovery copies in `folder`.
-fn launch_recovering(ui: &mut Harness, folder: &Path) -> App {
+fn launch_recovering(ui: &Harness, folder: &Path) -> App {
     launch_with_copies(ui, folder, LeftCopies::Offer)
 }
 
-fn launch_with_copies(ui: &mut Harness, folder: &Path, left: LeftCopies) -> App {
+fn launch_with_copies(ui: &Harness, folder: &Path, left: LeftCopies) -> App {
     App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.ui().waker(),
         LaunchInputs {
             recovery: Some(RecoveryInputs {
                 folder: folder.to_path_buf(),
@@ -151,8 +152,8 @@ fn a_picked_folder_becomes_the_interface_default() {
     // Absolute on every system, as a dialog answers.
     let dir = TempDir::new("darkroom-interface-default");
     let picked = dir.join("in");
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     let [held, gone] = [1, 2].map(CompoundId::from_u128);
     let port = PortId::new(1);
     let interface = Interface::new(Ports {
@@ -201,8 +202,8 @@ fn a_picked_model_sets_its_own_path_alone() {
             },
         ),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = Harness::new(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.preferences.ml_models = MlModelPaths {
             denoise: None,
             star_removal: None,
@@ -226,8 +227,8 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         (DiscardChoice::Save, false),
         (DiscardChoice::Cancel, false),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = Harness::new(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.session.open.set_dirty(true);
         app.open_document_at(handed.clone());
         assert_eq!(app.session.open.path(), None);
@@ -258,7 +259,7 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
     // open they held back does not happen, and the failure shows.
     let gone = dir.join("gone").join("scene.darkroom");
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     app.session.open.set_path(gone.clone());
     app.session.open.set_dirty(true);
     app.open_document_at(handed);
@@ -298,7 +299,7 @@ fn a_save_goes_on_with_what_it_was_for() {
         let copy = dir.join(format!("copy{idx}.darkroom"));
         save_empty(&scene);
         let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.open_document_at(scene.clone());
         app.session.open.set_dirty(true);
         if changed {
@@ -356,8 +357,8 @@ fn a_dropped_transition_keeps_the_prompt_on() {
         (DialogAnswer::Path(broken), false),
         (DialogAnswer::Path(next), true),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = Harness::new(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.session.open.set_dirty(true);
         app.dialogs.queue(picked.clone());
         app.apply_discard_outcome(
@@ -392,7 +393,7 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
         closed
     };
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     let scene = dir.join("scene.darkroom");
     save_empty(&scene);
     app.open_document_at(scene.clone());
@@ -436,7 +437,7 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
 
     for dirty in [false, true] {
         let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = launch_recovering(&mut ui, &folder);
+        let mut app = launch_recovering(&ui, &folder);
         app.preferences.confirm_unsaved_changes = false;
         app.session.open.set_dirty(true);
         frame(&mut ui, &mut app);
@@ -462,9 +463,10 @@ fn a_launch_owes_a_run_for_its_document() {
 
     let dir = TempDir::new("darkroom-launch-run");
     let path = fixture::previews_beside_a_save(dir.path());
-    let mut ui = Harness::new(UVec2::new(800, 600));
+    let ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.ui().waker(),
         LaunchInputs {
             document: Some(path.clone()),
             ..LaunchInputs::offscreen()
@@ -500,7 +502,7 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
         let mut launch = LaunchInputs::offscreen();
         launch.preferences.preferences = preferences;
         launch.document = document;
-        App::new(ui.ui_mut(), launch)
+        App::new(ui.assets(), ui.ui().waker(), launch)
     };
 
     // The argument, the last document and whether it is reopened; what opens, what stays the last
@@ -611,7 +613,7 @@ fn an_archive_unpacks_beside_the_open_document() {
         (true, Some("cancel"), false),
     ] {
         let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.session.open.set_dirty(true);
         app.open_document_at(archive.clone());
         let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
@@ -662,7 +664,7 @@ fn an_unpack_gives_way_to_a_cancel_and_to_another_document() {
     let plain = dir.join("plain.darkroom");
     save_empty(&plain);
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     for stop in [
         AppCommand::File(FileCommand::CancelJob),
         AppCommand::OpenAt(plain.clone()),
@@ -711,7 +713,7 @@ fn a_later_archive_wins_over_the_job_that_runs() {
     ] {
         fs::remove_dir_all(resources::folder(&second)).ok();
         let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         match kind {
             JobKind::Open => app.run_command(AppCommand::OpenAt(first.clone())),
             JobKind::Pack => app.jobs.start_pack(sources.clone(), dir.join("packed")),
@@ -770,7 +772,7 @@ fn a_quit_waits_for_the_export_that_runs() {
             _ => dir.join("a.darkroom"),
         };
         let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         start_export(&mut app, &to);
         app.run_command(AppCommand::Quit);
         assert!(!app.quit_flag().is_raised(), "{meanwhile:?}");
@@ -825,7 +827,7 @@ fn a_capture_asks_frames_and_a_quit_closes_the_window() {
     use crate::gui::frame::app_command::ViewCommand;
 
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     assert!(!ui.frame_app(&mut app).repaint_requested, "nothing waits");
     assert!(!app.is_busy());
     app.run_command(AppCommand::View(ViewCommand::CopyImage));
@@ -860,8 +862,8 @@ fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
     let dir = TempDir::new("darkroom-driven-open");
     let document = dir.join("scene.darkroom");
     save_empty(&document);
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = Harness::new(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
     assert_eq!(app.session.open.path(), Some(document.as_path()));
 
@@ -941,7 +943,8 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
         let mut dialogs = Dialogs::new(DialogFallback::Refuse);
         dialogs.queue(DialogAnswer::Path(document.clone()));
         let mut app = App::new(
-            ui.ui_mut(),
+            ui.assets(),
+            ui.ui().waker(),
             LaunchInputs {
                 preferences: store.clone().open(),
                 dialogs,
@@ -1009,9 +1012,12 @@ struct CountedPasses {
 }
 
 impl palantir::App for CountedPasses {
-    fn record(&mut self, window: palantir::WindowToken, ui: &mut Ui) {
+    type Action = UiAction;
+
+    fn record(&mut self, frame: Frame<'_, UiAction>) {
+        let ui = frame.begin(self.app.window_settings());
         self.passes += 1;
-        palantir::App::record(&mut self.app, window, ui);
+        self.app.show(ui);
         if mem::take(&mut self.undo_after_pass) {
             let _edit = self.app.session.open.undo();
             ui.request_relayout();
@@ -1027,8 +1033,8 @@ struct Chained {
     node: NodeId,
 }
 
-fn chained(ui: &mut Ui) -> Chained {
-    let mut app = App::offscreen(ui);
+fn chained(assets: Assets, waker: Waker) -> Chained {
+    let mut app = App::offscreen(assets, waker);
     let library = app.runtime.library.cur();
     let func = |name| library.by_name(name).expect("a func of the editor's");
     let (brightness, convert) = (func("Brightness / Contrast"), func("Convert"));
@@ -1088,7 +1094,7 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
     let gpu = headless_test_gpu();
     let target = gpu.target("darkroom.test.cold", UVec2::new(1600, 1000));
     let mut host = OffscreenHost::builder(gpu.handles()).build();
-    let Chained { mut counted, .. } = chained(host.ui_mut());
+    let Chained { mut counted, .. } = chained(host.assets(), host.ui().waker());
     host.frame(target.as_target(), &mut counted);
     assert_eq!(counted.passes, 2, "the warmup and the pass past it");
     assert_eq!(wires_anchored(&counted.app), 3);
@@ -1104,7 +1110,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
     use crate::gui::pane::graph_ui::{canvas, wid};
 
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, node } = chained(ui.ui_mut());
+    let Chained { mut counted, node } = chained(ui.assets(), ui.ui().waker());
     let document = counted.app.session.open.document();
     let moved_from = document.main_view.node_placements[&node].pos;
     ui.ui_mut().request_repaint();
@@ -1210,7 +1216,8 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
     let store = PreferencesStore::File(file.clone());
     let mut ui = Harness::new(UVec2::new(800, 600));
     let mut app = App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.ui().waker(),
         LaunchInputs {
             preferences: store.clone().open(),
             ..LaunchInputs::offscreen()
@@ -1300,7 +1307,7 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
     use crate::gui::command::Command;
 
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, .. } = chained(ui.ui_mut());
+    let Chained { mut counted, .. } = chained(ui.assets(), ui.ui().waker());
     ui.ui_mut().request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
@@ -1344,7 +1351,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
     for by_keyboard in [false, true] {
         let mut ui = Harness::new(UVec2::new(800, 600));
         let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
+            app: App::offscreen(ui.assets(), ui.ui().waker()),
             passes: 0,
             undo_after_pass: false,
         };
@@ -1363,7 +1370,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
             // Tab reaches the first title and shows the ring, so the menu takes focus.
             ui.key(Key::Tab);
             ui.frame_app(&mut counted);
-            assert_eq!(ui.ui().focus(), Some(file));
+            assert_eq!(ui.ui().focused(), Some(file));
             ui.key(Key::Enter);
         } else {
             ui.click(file);
@@ -1372,7 +1379,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
         ui.frame_app(&mut counted);
         assert_eq!(ui.widgets(Some("Save As")).len(), 1, "the menu is open");
         assert_eq!(
-            ui.ui().focus().is_some_and(|focus| focus != file),
+            ui.ui().focused().is_some_and(|focus| focus != file),
             by_keyboard,
             "by keyboard {by_keyboard}: the keyboard's menu takes the focus"
         );
@@ -1384,7 +1391,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
         assert_eq!(counted.passes, 1, "by keyboard {by_keyboard}");
         assert_eq!(ui.widgets(Some("Save As")).len(), 0, "the menu closed");
         assert_eq!(
-            ui.ui().focus(),
+            ui.ui().focused(),
             Some(widget(&ui, "Save")),
             "by keyboard {by_keyboard}: Return presses Save"
         );
@@ -1411,7 +1418,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     use crate::gui::pane::graph_ui::wid;
 
     let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, node } = chained(ui.ui_mut());
+    let Chained { mut counted, node } = chained(ui.assets(), ui.ui().waker());
     ui.ui_mut().request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
@@ -1487,7 +1494,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     use crate::core::document::graph_view::NodePlacement;
 
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     app.run_command(AppCommand::File(FileCommand::PackResources));
     assert!(
         app.status
@@ -1657,7 +1664,7 @@ fn a_dialog_goes_with_its_document() {
     save_empty(&next);
     let compound = CompoundId::from_u128(1);
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     for dialog in ["discard", "export", "replace"] {
         let open = preview_in_a_compound(app.runtime.library.cur(), compound);
         app.adopt_document(open);
@@ -1700,7 +1707,7 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
     for locked in [true, false] {
         let mut ui = Harness::new(UVec2::new(1200, 800));
         let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
+            app: App::offscreen(ui.assets(), ui.ui().waker()),
             passes: 0,
             undo_after_pass: false,
         };
@@ -1751,7 +1758,7 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
 
     let compound = CompoundId::from_u128(1);
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     let open = preview_in_a_compound(app.runtime.library.cur(), compound);
     app.adopt_document(open);
     let edit = |app: &mut App, graph, intent| {
@@ -1848,7 +1855,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     let line = |app: &App| app.status.cur().map(|message| message.line.to_owned());
 
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     app.adopt_document(OpenDocument::over(following(&ours, Some(3))));
     app.preferences.library_folder = Some(folder);
     settle(&mut ui, &mut app);
@@ -1939,7 +1946,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     leave_behind(&folder, &lost, Duration::from_secs(2000));
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     let title = |ui: &Harness, named: &str| !ui.widgets(Some(named)).is_empty();
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
@@ -1976,7 +1983,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
 
     leave_behind(&folder, &lost, Duration::from_secs(500));
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "a new document"));
@@ -1993,7 +2000,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert_eq!(copies(&folder), 1, "for the launch after");
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "scene.darkroom"), "asked again");
@@ -2024,7 +2031,7 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
     leave_behind(&folder, &lost, Duration::from_secs(1000));
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_with_copies(&mut ui, &folder, LeftCopies::Leave);
+    let mut app = launch_with_copies(&ui, &folder, LeftCopies::Leave);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(!app.asks());
@@ -2037,7 +2044,7 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
     drop(app);
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     for (named, left) in [("a new document", 1), ("scene.darkroom", 0)] {
         frame(&mut ui, &mut app);
         frame(&mut ui, &mut app);
@@ -2065,7 +2072,7 @@ fn a_restored_document_asks_before_it_writes_over_a_newer_file() {
     fs::write(&scene, b"newer").unwrap();
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     press(&mut ui, &mut app, "recover", "restore");
     assert_eq!(app.session.open.path(), Some(scene.as_path()));
     app.run_command(AppCommand::File(FileCommand::Save));
@@ -2084,7 +2091,7 @@ fn a_session_runs_with_no_recovery_folder() {
     let file = dir.join("file");
     fs::write(&file, b"in the way").unwrap();
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = launch_recovering(&mut ui, &file.join("recovery"));
+    let mut app = launch_recovering(&ui, &file.join("recovery"));
     assert!(app.recovery.is_none());
     let line = app.status.cur().expect("the failure stands").line;
     let start = "unsaved work has no recovery copy in this session: ";
@@ -2106,7 +2113,7 @@ fn a_recovery_copy_that_fails_says_so() {
     let broken = "00000000-0000-4000-8000-000000000001.ron";
     fs::write(folder.join(broken), b"no copy").unwrap();
     let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut app = launch_recovering(&ui, &folder);
     let line = |app: &App| app.status.cur().map(|message| message.line.to_owned());
     let unread = format!("1 recovery copy in {} was not read", folder.display());
     assert_eq!(line(&app).as_ref(), Some(&unread));
@@ -2162,7 +2169,7 @@ fn an_export_writes_its_file_and_says_what_stopped_it() {
         (false, "absent/plain.darkroom", false),
     ] {
         let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         let library = app.runtime.library.cur();
         let load = library.by_name("Load Image").unwrap();
         let mut inner = Compound::new("Inner", Interface::default());
@@ -2221,8 +2228,8 @@ fn each_dialog_starts_at_what_it_asks_about() {
     let dir = TempDir::new("darkroom-dialog-starts");
     let scene = dir.join("s.darkroom");
     let compound = CompoundId::from_u128(1);
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = Harness::new(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     let library = app.runtime.library.cur();
     let mut fixture = DocumentFixture::default();
     let load = library.by_name("Load Image").unwrap();
@@ -2308,7 +2315,7 @@ fn a_saved_image_holds_the_window() {
     let gpu = headless_test_gpu();
     let target = gpu.target("darkroom.test.save-image", size);
     let mut host = OffscreenHost::builder(gpu.handles()).build();
-    let mut app = App::offscreen(host.ui_mut());
+    let mut app = App::offscreen(host.assets(), host.ui().waker());
     for (path, written) in [
         (dir.join("a.png"), true),
         (dir.join("absent").join("a.png"), false),
@@ -2345,7 +2352,7 @@ fn a_paste_of_an_unknown_func_says_so() {
     .to_text();
 
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     frame(&mut ui, &mut app);
     ui.ui_mut().clipboard().set_text(&text);
     ui.key(Command::Paste.chord_keys());
@@ -2394,7 +2401,7 @@ impl Typed {
     /// As [`Self::new`], the field open over the 3 with nothing typed yet.
     fn opened(dir: &Path, field: QualityField) -> Self {
         let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         let library = app.runtime.library.cur();
         let mut fixture = DocumentFixture::default();
         let node_id = fixture.add(library.by_name("Save Image").unwrap());
@@ -2446,7 +2453,8 @@ impl Typed {
 
     /// Whether the field is open and holds the focus.
     fn edits(&self) -> bool {
-        DragValue::is_editing(self.ui.ui(), self.field) && self.ui.ui().focus() == Some(self.field)
+        DragValue::is_editing(self.ui.ui(), self.field)
+            && self.ui.ui().focused() == Some(self.field)
     }
 
     fn quality(&self) -> i64 {
@@ -2474,7 +2482,7 @@ fn erasing_on_a_focused_number_leaves_its_node() {
         let mut t = Typed::opened(dir.path(), QualityField::Node);
         t.ui.key(Key::Enter);
         frame(&mut t.ui, &mut t.app);
-        assert_eq!(t.ui.ui().focus(), Some(t.field), "{key:?}");
+        assert_eq!(t.ui.ui().focused(), Some(t.field), "{key:?}");
         assert!(!t.edits(), "{key:?}");
 
         t.ui.key(Key::ArrowUp);
@@ -2597,7 +2605,7 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
 #[test]
 fn a_quit_keeps_the_preference_being_typed() {
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     app.document_mut().show_tab(PaneKind::Preferences.tab());
     for _ in 0..3 {
         frame(&mut ui, &mut app);

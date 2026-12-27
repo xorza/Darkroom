@@ -3,15 +3,18 @@
 //! The dock itself is palantir's ([`palantir::DockView`]). Adding a pane kind is a new arm in
 //! [`tab_label`] and one in [`DockPanes::body`].
 
+use palantir::widget::Recorder;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
+use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::UiAction;
 use glam::Vec2;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, InternedStr,
-    MenuItem, Size, SplitSide, SplitSize, TabChip, Ui, WidgetId, fmt,
+    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, ImageHandle,
+    InternedStr, MenuItem, Size, SplitSide, SplitSize, TabChip, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
 
@@ -40,6 +43,8 @@ pub(crate) struct DockPanes<'a> {
     pub(crate) graph_panes: &'a mut BTreeMap<GraphId, GraphUi>,
     pub(crate) image_viewers: &'a mut HashMap<ViewTarget, ImageViewer>,
     pub(crate) preferences: &'a mut Preferences,
+    /// The tile of the image viewers' checkerboard.
+    pub(crate) checker: &'a ImageHandle,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
@@ -104,7 +109,9 @@ impl DockPanes<'_> {
 impl DockTabs for DockPanes<'_> {
     type Tab = TabRef;
 
-    fn label(&mut self, ui: &mut Ui, tab: TabRef) -> InternedStr {
+    type Action = UiAction;
+
+    fn label(&mut self, ui: &mut Recorder, tab: TabRef) -> InternedStr {
         let ctx = self.stage.ctx;
         fmt!(ui, "{}", tab_label(ctx.document(), ctx.library(), tab))
     }
@@ -170,6 +177,7 @@ impl DockTabs for DockPanes<'_> {
                     theme: ctx.theme(),
                     title,
                     previews,
+                    checker: self.checker,
                     status,
                     size: size.map(Vec2::from),
                     pinnable: target == ViewTarget::Active,

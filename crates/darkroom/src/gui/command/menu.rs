@@ -9,7 +9,8 @@
 //! - **Recent documents list in File**, between Open and Save. Refused: a submenu, which palantir
 //!   has none of, for a list of ten.
 
-use palantir::{Configure, MenuItem, MenuSeparator, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, MenuItem, MenuSeparator};
 
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command};

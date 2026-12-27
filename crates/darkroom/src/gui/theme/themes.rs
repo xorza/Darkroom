@@ -1,6 +1,7 @@
 //! [`Themes`]: darkroom's theme in each scheme, and the one a frame shows.
 
-use palantir::{ColorScheme, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{Assets, ColorScheme, LoadedTheme};
 
 use crate::gui::theme::Theme;
 
@@ -29,15 +30,14 @@ impl Themes {
     }
 
     /// The theme of the scheme `ui` shows this frame, the one palantir's own widgets paint in.
-    pub(crate) const fn shown(&self, ui: &Ui) -> &Theme {
+    pub(crate) fn shown(&self, ui: &Ui) -> &Theme {
         self.get(ui.color_scheme())
     }
 
-    /// Hand palantir each scheme's widget theme, so its own widgets paint in the scheme it shows.
-    pub(crate) fn install(&self, ui: &mut Ui) {
-        for scheme in ColorScheme::ALL {
-            ui.set_scheme_theme(scheme, self.get(scheme).palantir.clone())
-                .expect("darkroom's theme names no press effect");
-        }
+    /// `scheme`'s widget theme as palantir shows it, so its own widgets paint as darkroom's do.
+    pub(crate) fn load(&self, scheme: ColorScheme, assets: &mut Assets) -> LoadedTheme {
+        assets
+            .load_theme(self.get(scheme).palantir.clone())
+            .expect("darkroom's theme names no press effect")
     }
 }

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
 use crate::gui::app::discard_dialog::PendingTransition;

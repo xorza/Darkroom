@@ -13,9 +13,10 @@
 mod crumbs;
 mod library_actions;
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Button, ClipMode, Configure, CursorIcon, FontFamily, FontWeight, Menu, Panel, Sense,
-    SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
+    SizeSpec, Sizing, Spacing, Text, TextRun, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{GraphId, RunKind};
 

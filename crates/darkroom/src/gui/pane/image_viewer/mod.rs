@@ -26,11 +26,12 @@ use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
+use crate::gui::ui_action::Ui;
 use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use palantir::{
     Align, Chrome, Configure, Fit, ImageDownsample, ImageFilter, ImageHandle, ImagePaint, Panel,
-    PointerButton, Sense, Shape, SizeSpec, Spacing, Ui, WidgetId, fmt,
+    PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, fmt,
 };
 
 use crate::core::document::Document;
@@ -71,9 +72,6 @@ pub(crate) struct ImageViewer {
     /// source pixel).
     view: Option<Viewport>,
     pan: Option<PanDrag>,
-    /// Lazily registered checkerboard tile for the `Checker` backdrop. The backdrop choice and
-    /// magnification filter live in [`ViewerPreferences`], shared by every viewer tab.
-    checker: Option<ImageHandle>,
     /// How the shown image shrinks: area averaging keeps its source brightness. The editor bench
     /// alone sets another.
     downsample: ImageDownsample,
@@ -117,10 +115,10 @@ enum ShownSource<'a> {
 }
 
 impl<'a> ShownSource<'a> {
-    fn resolve(source: Option<&'a StoredContent>, ui: &Ui) -> Self {
+    fn resolve(source: Option<&'a StoredContent>) -> Self {
         match source {
             None => Self::Nothing,
-            Some(StoredContent::Image(image)) => match image.full(ui) {
+            Some(StoredContent::Image(image)) => match image.full() {
                 Ok(view) => Self::Image(view),
                 Err(error) => Self::NoImage(error),
             },
@@ -164,6 +162,8 @@ pub(crate) struct ViewerPane<'a> {
     /// The tab's title, never empty — [`node_label`] supplies the fallback.
     pub(crate) title: &'a str,
     pub(crate) previews: &'a PreviewStore,
+    /// The tile of the checkerboard backdrop.
+    pub(crate) checker: &'a ImageHandle,
     /// The node's last-run status, which says why a viewer with nothing to show has nothing.
     pub(crate) status: &'a ExecStatus,
     pub(crate) size: Option<Vec2>,
@@ -216,7 +216,6 @@ impl ImageViewer {
             source_size: None,
             view: None,
             pan: None,
-            checker: None,
             downsample: ImageDownsample::Mean,
         }
     }
@@ -265,6 +264,7 @@ impl ImageViewer {
         let ViewerPane {
             theme,
             previews,
+            checker,
             status,
             size: pane,
             ..
@@ -272,11 +272,10 @@ impl ImageViewer {
         // A full texture no one asked for is asked for here, which scopes the conversion to viewers
         // on screen. The thumbnail stands in until it lands, and the converter wakes the host, so
         // no later frame is owed.
-        let source = ShownSource::resolve(previews.get(self.program_id), ui);
+        let source = ShownSource::resolve(previews.get(self.program_id));
         if let ShownSource::Image(FullView::Unasked(_)) = source {
             out.push_app(AppCommand::View(ViewCommand::ConvertFull {
                 program_id: self.program_id,
-                max_dim: ui.max_image_dimension(),
             }));
         }
         self.sync_source(source.image().map(|view| view.image().native_size));
@@ -293,7 +292,7 @@ impl ImageViewer {
                 if preferences.bg == ViewerBg::Checker
                     && let Some(pane) = pane
                 {
-                    self.draw_checker(ui, theme, pane);
+                    Self::draw_checker(ui, theme, checker.clone(), pane);
                 }
                 if let Some(view) = source.image() {
                     let shown = view.image();
@@ -302,10 +301,10 @@ impl ImageViewer {
                         .mag_filter(preferences.mag_filter)
                         .downsample(self.downsample);
                     match self.effective_view(ui, shown, pane) {
-                        Some(v) => ui.add_shape(
-                            Shape::rect().at(camera::draw_rect(logical_size(shown, ui), v)),
-                            image.fit(Fit::Fill),
-                        ),
+                        Some(v) => {
+                            let at = camera::draw_rect(logical_size(shown, ui), v);
+                            ui.add_shape(Shape::rect().at(at), image.fit(Fit::Fill))
+                        }
                         // No framing yet: palantir's own contain draws what the fit would.
                         None => ui.add_shape(Shape::rect(), image.fit(Fit::Contain)),
                     };
@@ -338,27 +337,12 @@ impl ImageViewer {
             });
     }
 
-    /// The checkerboard tile, filled again where a lost device took its texture: the theme holds
-    /// its texels, so the image needs no copy to survive the loss. Kept across a turn of the
-    /// scheme, as both schemes paint one checker (`theme::tests::both_schemes_paint_one_checker`).
-    fn checker_tile(&mut self, ui: &Ui, theme: &Theme) -> ImageHandle {
-        const FITS: &str = "checker image fits every supported GPU";
-        let handle = self
-            .checker
-            .get_or_insert_with(|| ui.load_image(&glyph::checker_image(theme)).expect(FITS));
-        if !handle.is_resident() {
-            handle.update(&glyph::checker_image(theme)).expect(FITS);
-        }
-        handle.clone()
-    }
-
     /// The screen-fixed checkerboard backdrop across the pane, from one tiled 2×2 texture;
     /// `Nearest` keeps the squares crisp.
-    fn draw_checker(&mut self, ui: &mut Ui, theme: &Theme, pane: Vec2) {
-        let handle = self.checker_tile(ui, theme);
+    fn draw_checker(ui: &mut Ui, theme: &Theme, tile: ImageHandle, pane: Vec2) {
         ui.add_shape(
             Shape::rect(),
-            ImagePaint::new(handle)
+            ImagePaint::new(tile)
                 .tile(Vec2::ZERO, pane / (2.0 * theme.viewer.checker_square))
                 .min_filter(ImageFilter::Nearest)
                 .mag_filter(ImageFilter::Nearest),

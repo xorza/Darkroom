@@ -1,6 +1,7 @@
+use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Configure, Grid, MenuBar, MenuItem, MenuSeparator, Panel, Sense, SizeSpec, Text,
-    TextWrap, Track, Ui, VAlign, WidgetId, fmt,
+    TextWrap, Track, VAlign, WidgetId, fmt,
 };
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;

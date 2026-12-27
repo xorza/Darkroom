@@ -16,10 +16,11 @@
 
 use std::fmt::{self as std_fmt, Display, Formatter};
 
+use crate::gui::ui_action::Ui;
 use common::Libm;
 use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
-    TextInput, TextWrap, Ui, VAlign, WidgetId, fmt,
+    TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, ValueDomain};
 

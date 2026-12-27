@@ -3,7 +3,8 @@
 
 use std::fmt::Display;
 
-use palantir::{Spacing, Text, Ui, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{Spacing, Text, fmt};
 
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;

@@ -4,9 +4,10 @@
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
 
+use crate::gui::ui_action::Ui;
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, Ui, VAlign,
+    Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, VAlign,
     WidgetId,
 };
 use scenarium::{Binding, InputPort};

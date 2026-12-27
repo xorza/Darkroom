@@ -314,15 +314,15 @@ fn themes_hand_out_each_schemes_theme() {
         );
     }
     let mut h = palantir::Harness::new(glam::UVec2::new(64, 64));
-    themes.install(h.ui_mut());
+    let mut assets = h.assets();
     for scheme in ColorScheme::ALL {
-        let ui = h.ui_mut();
-        ui.set_preferences(palantir::UiPreferences {
-            scheme: palantir::Preference::Fixed(scheme),
-            ..ui.preferences()
+        let loaded = themes.load(scheme, &mut assets);
+        h.edit_settings(|settings| {
+            *settings.theme_mut(scheme) = loaded;
+            settings.preferences.scheme = palantir::Preference::Fixed(scheme);
         });
         h.frame(|_| {});
-        let ui = h.ui_mut();
+        let ui = h.ui();
         assert_eq!(ui.color_scheme(), scheme);
         assert_eq!(themes.shown(ui).canvas.bg, Palette::load(scheme).canvas_bg);
     }
@@ -504,6 +504,23 @@ fn both_schemes_paint_one_checker() {
     let [light, dark] = [ColorScheme::Light, ColorScheme::Dark].map(|s| Theme::new(s).viewer);
     assert_eq!(light.checker_light, dark.checker_light);
     assert_eq!(light.checker_dark, dark.checker_dark);
+}
+
+/// The tile is the theme's two checker inks, `#4d4d4d` and `#333333`, as one period.
+#[test]
+fn the_checker_is_one_2x2_period() {
+    const L: u8 = 0x4d;
+    const D: u8 = 0x33;
+    #[rustfmt::skip]
+    let expected = [
+        L, L, L, 255,  D, D, D, 255,
+        D, D, D, 255,  L, L, L, 255,
+    ];
+    assert_eq!(
+        Theme::new(ColorScheme::Dark).viewer.checker(),
+        palantir::Image::from_srgba8(glam::UVec2::splat(2), expected.to_vec())
+            .expect("2×2 RGBA8 is 16 bytes")
+    );
 }
 
 /// palantir's recipes read the theme's own steps, and palantir's

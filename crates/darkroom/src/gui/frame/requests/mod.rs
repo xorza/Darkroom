@@ -3,8 +3,9 @@
 use std::collections::VecDeque;
 use std::mem;
 
+use crate::gui::ui_action::Ui;
 use common::ErrorChain;
-use palantir::{DockOperation, TextEdit, Ui};
+use palantir::{DockOperation, TextEdit};
 use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
 
 use crate::core::document::tab_ref::TabRef;

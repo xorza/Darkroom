@@ -3,9 +3,10 @@
 
 use std::fmt::{self, Debug, Formatter};
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Button, Configure, InternedStr, Modal, OverlayClose, Panel, Scroll, SizeSpec, Spacing, Text,
-    TextWrap, Ui, VAlign, WidgetId,
+    TextWrap, VAlign, WidgetId,
 };
 
 use crate::gui::theme::Theme;
@@ -154,9 +155,10 @@ fn title_measure(theme: &Theme) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::Ui;
     use glam::{UVec2, Vec2};
+    use palantir::WidgetId;
     use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Harness, Key, Rect};
-    use palantir::{Ui, WidgetId};
 
     use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
     use crate::gui::theme::Theme;

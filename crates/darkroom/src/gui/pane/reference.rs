@@ -2,8 +2,9 @@
 //! keys, read from the tables the menus and the canvas act by, so the page cannot name a key
 //! the editor does not read.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
-    Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track, Ui,
+    Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track,
     WidgetId, fmt,
 };
 

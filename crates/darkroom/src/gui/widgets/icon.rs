@@ -1,9 +1,10 @@
 //! [`Icon`]: every glyph a node, a toolbar and the image viewer draw, as one set.
 
+use palantir::widget::Recorder;
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
 use common::LibmVec2;
-use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke, Ui};
+use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke};
 
 use glam::Vec2;
 
@@ -71,7 +72,7 @@ pub(crate) enum Icon {
 
 impl Icon {
     /// Paint the icon into the square `box_` of the current panel's space, in `color`.
-    pub(crate) fn draw(self, ui: &mut Ui, box_: Rect, color: RgbaF32) {
+    pub(crate) fn draw(self, ui: &mut Recorder, box_: Rect, color: RgbaF32) {
         let k = box_.size.w.min(box_.size.h) / GRID;
         let origin = box_.min + (Vec2::new(box_.size.w, box_.size.h) - Vec2::splat(GRID * k)) * 0.5;
         let pen = Pen {
@@ -265,12 +266,12 @@ impl Pen {
         Rect::new(min.x, min.y, w * self.k, h * self.k)
     }
 
-    fn line(self, ui: &mut Ui, a: impl Into<Vec2>, b: impl Into<Vec2>) {
+    fn line(self, ui: &mut Recorder, a: impl Into<Vec2>, b: impl Into<Vec2>) {
         ui.add_shape(Shape::line(self.at(a), self.at(b)), self.stroke);
     }
 
     /// An open stroke through `points`; at most five, the most any icon draws in one stroke.
-    fn open(self, ui: &mut Ui, points: &[(f32, f32)]) {
+    fn open(self, ui: &mut Recorder, points: &[(f32, f32)]) {
         let mut placed = [Vec2::ZERO; 5];
         for (to, &from) in placed.iter_mut().zip(points) {
             *to = self.at(from);
@@ -279,7 +280,7 @@ impl Pen {
     }
 
     /// A closed stroke through `points` and back to the first; at most six.
-    fn closed(self, ui: &mut Ui, points: &[(f32, f32)]) {
+    fn closed(self, ui: &mut Recorder, points: &[(f32, f32)]) {
         let mut placed = [Vec2::ZERO; 7];
         for (to, &from) in placed.iter_mut().zip(points) {
             *to = self.at(from);
@@ -288,23 +289,30 @@ impl Pen {
         ui.add_shape(Shape::polyline(&placed[..=points.len()]), self.stroke);
     }
 
-    fn circle(self, ui: &mut Ui, center: impl Into<Vec2>, radius: f32) {
+    fn circle(self, ui: &mut Recorder, center: impl Into<Vec2>, radius: f32) {
         ui.add_shape(Shape::circle().at(self.around(center, radius)), self.stroke);
     }
 
-    fn arc(self, ui: &mut Ui, center: impl Into<Vec2>, radius: f32, start_angle: f32, sweep: f32) {
+    fn arc(
+        self,
+        ui: &mut Recorder,
+        center: impl Into<Vec2>,
+        radius: f32,
+        start_angle: f32,
+        sweep: f32,
+    ) {
         ui.add_shape(
             Shape::arc(start_angle, sweep).at(self.around(center, radius)),
             self.stroke,
         );
     }
 
-    fn dot(self, ui: &mut Ui, center: impl Into<Vec2>, radius: f32) {
+    fn dot(self, ui: &mut Recorder, center: impl Into<Vec2>, radius: f32) {
         ui.add_shape(support::dot(self.at(center), radius * self.k), self.color);
     }
 
     /// A rounded-rect outline, its stroke centered on the rect's edge as a polyline's is.
-    fn frame(self, ui: &mut Ui, rect: (f32, f32, f32, f32), radius: f32) {
+    fn frame(self, ui: &mut Recorder, rect: (f32, f32, f32, f32), radius: f32) {
         let half = STROKE * 0.5;
         let (x, y, w, h) = rect;
         let outer = self.rect((x - half, y - half, w + STROKE, h + STROKE));
@@ -314,7 +322,7 @@ impl Pen {
         );
     }
 
-    fn fill(self, ui: &mut Ui, rect: (f32, f32, f32, f32), radius: f32) {
+    fn fill(self, ui: &mut Recorder, rect: (f32, f32, f32, f32), radius: f32) {
         ui.add_shape(
             Shape::rect().at(self.rect(rect)).corners(radius * self.k),
             self.color,

@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
-use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-use palantir::{FrameReport, Harness, Image, OffscreenHost};
+use palantir::{FrameReport, Harness, Image};
 use scenarium::{Binding, GraphId, InputPort, NodeId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -14,25 +13,7 @@ use crate::core::preview_func;
 use crate::core::wake;
 use crate::gui::state::preview_store;
 use crate::gui::state::run_state::SkipCause;
-
-/// A new device holds none of the old one's textures, and the next draw fills the same handle
-/// again.
-#[test]
-fn a_checker_tile_fills_again_on_a_new_device() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let first = isolated_headless_test_gpu();
-    let mut host = OffscreenHost::builder(first.handles()).build();
-    let mut viewer = ImageViewer::new(ViewTarget::Active, viewer_node());
-    let tile = viewer.checker_tile(host.ui(), &theme);
-    assert!(tile.is_resident());
-
-    let device = headless_test_gpu();
-    host.recover(device.handles());
-    assert!(!tile.is_resident());
-
-    assert!(viewer.checker_tile(host.ui(), &theme).is_resident());
-    assert!(tile.is_resident());
-}
+use crate::gui::theme::checker::Checker;
 
 /// The header line: the fixed head, then the conditional clauses (the capped-texture note,
 /// the still-converting note and the zoom readout, with two significant digits under 10 %),
@@ -41,8 +22,8 @@ fn a_checker_tile_fills_again_on_a_new_device() {
 fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
     let h = Harness::builder(UVec2::ONE).mono().build();
     let handle = h
-        .ui()
-        .load_image(&glyph::checker_image(&Theme::new(ColorScheme::Dark)))
+        .assets()
+        .load_image(&Theme::new(ColorScheme::Dark).viewer.checker())
         .expect("a 2x2 checker fits every supported GPU");
     // The texture is the 2×2 checker throughout; `native_size` against
     // `texels` is what says whether the view is capped below its source.
@@ -122,6 +103,7 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
 struct PaneInputs {
     node: ProgramId,
     store: PreviewStore,
+    checker: Checker,
     theme: Theme,
     size: Vec2,
     pinnable: bool,
@@ -134,6 +116,7 @@ impl PaneInputs {
             theme: &self.theme,
             title: "img",
             previews: &self.store,
+            checker: self.checker.tile(),
             status: &ExecStatus::None,
             size: Some(self.size),
             pinnable: self.pinnable,
@@ -162,7 +145,7 @@ impl ViewerFixture {
             preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
             DisplayStretch::Linear,
         );
-        inputs.store.settle(fixture.h.ui());
+        inputs.store.settle(&mut fixture.h.assets());
         Self { inputs, ..fixture }
     }
 
@@ -170,12 +153,16 @@ impl ViewerFixture {
     fn empty(surface: UVec2) -> Self {
         let mut fixture = DocumentFixture::default();
         let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+        let h = Harness::builder(surface).mono().build();
+        let theme = Theme::new(ColorScheme::Dark);
+        let checker = Checker::load(&mut h.assets(), &theme);
         Self {
-            h: Harness::builder(surface).mono().build(),
+            h,
             inputs: PaneInputs {
                 node,
                 store: PreviewStore::new(wake::internals::noop()),
-                theme: Theme::new(ColorScheme::Dark),
+                checker,
+                theme,
                 size: surface.as_vec2(),
                 pinnable: false,
                 display: PreviewDisplay {
@@ -256,9 +243,7 @@ fn sync_source_refits_only_for_size_changes_or_removal() {
 /// hint says why from the node's last run, each case its own line.
 #[test]
 fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
-    let h = Harness::builder(UVec2::ONE).mono().build();
-
-    let nothing = ShownSource::resolve(None, h.ui());
+    let nothing = ShownSource::resolve(None);
     assert!(
         matches!(nothing, ShownSource::Nothing),
         "an absent entry is its own state, not a failure: {nothing:?}"
@@ -307,7 +292,7 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
 
     let size = USize2::new(1 << 33, 1);
     let errored = StoredContent::Error(DrawablePreviewError::EdgeTooLong { size });
-    let resolved = ShownSource::resolve(Some(&errored), h.ui());
+    let resolved = ShownSource::resolve(Some(&errored));
     assert!(resolved.image().is_none());
     assert_eq!(
         resolved.hint(&ExecStatus::None).unwrap().to_string(),
@@ -317,7 +302,7 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
     // A good non-image value is not a failure, and reads as one thing a
     // viewer can't show rather than as that value's own formatting.
     let text = StoredContent::Text("7".to_owned());
-    let resolved = ShownSource::resolve(Some(&text), h.ui());
+    let resolved = ShownSource::resolve(Some(&text));
     assert!(resolved.image().is_none());
     assert_eq!(
         resolved.hint(&ExecStatus::None).unwrap().to_string(),
@@ -365,7 +350,7 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         zoom: 2.0,
     };
     viewer.view = Some(framing);
-    f.inputs.store.settle(f.h.ui());
+    f.inputs.store.settle(&mut f.h.assets());
     f.frame(&mut viewer);
     assert_eq!(viewer.source_size, Some(UVec2::new(512, 256)));
     assert_eq!(
@@ -405,7 +390,7 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     let mut probe = None;
     f.h.frame(|ui| {
         let pane = f.inputs.pane();
-        let source = ShownSource::resolve(pane.previews.get(f.inputs.node), ui);
+        let source = ShownSource::resolve(pane.previews.get(f.inputs.node));
         let view = source.image().expect("an image is stored");
         let framing = viewer
             .effective_view(ui, view.image(), pane.size)
@@ -620,7 +605,7 @@ fn a_capped_texture_draws_at_its_sources_size() {
     let h = Harness::builder(UVec2::new(800, 600)).mono().build();
     let image = DrawableImage {
         handle: h
-            .ui()
+            .assets()
             .load_image(&Image::blank(UVec2::new(100, 50)))
             .expect("fits every GPU"),
         texels: UVec2::new(100, 50),

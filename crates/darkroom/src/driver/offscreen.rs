@@ -44,7 +44,7 @@ impl Offscreen {
             None => HarnessDepth::Record,
         };
         // The harness's own settles step a frame as this driver's do.
-        let mut harness = Box::new(
+        let harness = Box::new(
             Harness::builder(config.size)
                 .system_scale(config.scale)
                 .frame_dt(FRAME)
@@ -53,7 +53,11 @@ impl Offscreen {
                 .depth(depth)
                 .build(),
         );
-        let app = App::new(harness.ui_mut(), LaunchInputs::offscreen());
+        let app = App::new(
+            harness.assets(),
+            harness.ui().waker(),
+            LaunchInputs::offscreen(),
+        );
         Ok(Self {
             app,
             display: config.display,
@@ -119,14 +123,13 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
 
 #[cfg(test)]
 pub(crate) mod test_internals {
-    use palantir::Ui;
-
     use crate::driver::offscreen::Offscreen;
     use crate::gui::app::App;
+    use palantir::widget::Recorder;
 
     impl Offscreen {
         /// `f` against the app and the frame it last ran, for a test that reads what no report says.
-        pub(crate) fn with_app<R>(&self, f: impl FnOnce(&App, &Ui) -> R) -> R {
+        pub(crate) fn with_app<R>(&self, f: impl FnOnce(&App, &Recorder) -> R) -> R {
             f(&self.app, self.harness.ui())
         }
 

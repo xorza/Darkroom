@@ -7,8 +7,9 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Ui, WidgetId};
+use palantir::WidgetId;
 use scenarium::NodeId;
 
 use crate::core::document::graph_view::GraphView;

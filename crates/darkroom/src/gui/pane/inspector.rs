@@ -13,9 +13,10 @@
 //!   fields, which left a 16 px field as the one place a value changed; a second set of
 //!   editors, which would drift from the node's.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
-    Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
+    Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{DataType, GraphId, LogLevel, NodeAddr};
 

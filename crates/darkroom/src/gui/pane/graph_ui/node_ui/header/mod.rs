@@ -5,9 +5,10 @@
 
 use std::collections::BTreeSet;
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, Separator, SizeSpec,
-    Ui, VAlign, WidgetId,
+    VAlign, WidgetId,
 };
 
 use scenarium::{CacheMode, GraphId, Keep, NodeId, TriggerPort};

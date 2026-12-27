@@ -14,7 +14,7 @@ use darkroom::driver::locator::{EditorTarget, Locator, Side};
 use darkroom::driver::shot::EditorRegion;
 use darkroom::driver::state::Detail;
 use glam::Vec2;
-use palantir::Action as PalantirAction;
+use palantir::PlayStep as PalantirAction;
 use palantir::{PointerButton, Rect, Shortcut, ShortcutMods, WheelDelta, ZoomFactor};
 use serde::Deserialize;
 
@@ -446,7 +446,7 @@ mod tests {
     use darkroom::driver::locator::{EditorTarget, Locator, Side};
     use darkroom::driver::shot::EditorRegion;
     use glam::Vec2;
-    use palantir::Action as PalantirAction;
+    use palantir::PlayStep as PalantirAction;
     use palantir::{PointerButton, Rect, ShortcutMods, WheelDelta, ZoomFactor};
     use serde_json::{Value, json};
 

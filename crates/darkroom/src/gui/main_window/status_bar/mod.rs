@@ -8,9 +8,10 @@
 //! - **The memory figures stand in cells**, each right-aligned in a box of its widest value's
 //!   width with a hairline before it, so no gap moves as a digit count changes.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Chrome, Configure, DockOperation, Panel, PointerButton, Separator, SizeSpec, Sizing,
-    Spacing, Text, TextStyle, Ui, VAlign, WidgetId, fmt,
+    Spacing, Text, TextStyle, VAlign, WidgetId, fmt,
 };
 use scenarium::GraphId;
 

@@ -1,4 +1,4 @@
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 use scenarium::{Binding, Boundary, GraphId, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::edit::compound_intent::CompoundIntent;

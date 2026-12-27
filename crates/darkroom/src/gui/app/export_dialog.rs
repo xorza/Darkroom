@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;

@@ -6,15 +6,17 @@
 //! [`AppCommand::PickMlModel`] so `App` can open the blocking dialog after authoring has released
 //! its borrows.
 
+use palantir::Recording;
 use std::borrow::Cow;
 use std::path::{self, Path, PathBuf};
 
+use crate::gui::ui_action::Ui;
 use common::{ErrorChain, fs, process};
 use lens::MlModelPaths;
 use palantir::{
     Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, Panel,
     Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit, TextWrap,
-    Track, Ui, VAlign, WidgetId,
+    Track, VAlign, WidgetId,
 };
 
 use crate::core::io::preferences::Preferences;

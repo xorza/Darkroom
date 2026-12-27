@@ -6,8 +6,9 @@
 //! recorded. The transform between them is
 //! [`Viewport::to_world`](crate::core::document::viewport::Viewport::to_world).
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Ui, WidgetId};
+use palantir::WidgetId;
 use scenarium::GraphId;
 
 use crate::core::document::viewport::Viewport;

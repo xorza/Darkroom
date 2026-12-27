@@ -12,8 +12,9 @@ pub(crate) mod status_bar;
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::gui::ui_action::Ui;
 use palantir::{
-    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, Ui, VAlign,
+    Chrome, Configure, DockOperation, DockView, Panel, Size, SizeSpec, TabOverflow, VAlign,
     WidgetId,
 };
 use scenarium::GraphId;
@@ -141,6 +142,7 @@ impl MainWindow {
         let WindowParts {
             preferences,
             status,
+            checker,
         } = parts;
         let ctx = stage.ctx;
         // A pane reads its size off the last arranged pass, so a pass at a new window size draws
@@ -176,6 +178,7 @@ impl MainWindow {
                 graph_panes,
                 image_viewers,
                 preferences,
+                checker,
             };
             dock_ops.clear();
             DockView::emitting(Self::dock_wid(), &ctx.document().layout, dock_ops)

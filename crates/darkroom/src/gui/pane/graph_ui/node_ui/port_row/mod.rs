@@ -4,10 +4,11 @@
 //! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
 //! wire on is the shared [`PortGlyph`] widget's.
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{
     Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Sense, SizeSpec, Spacing, Text,
-    TextStyle, TextWrap, Track, Ui, VAlign, Visibility, WidgetId, fmt,
+    TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
 use scenarium::NodeId;

@@ -6,7 +6,8 @@
 pub(crate) mod tie_menu_ui;
 pub(crate) mod tie_widget;
 
-use palantir::{LineCap, Shape, Stroke, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{LineCap, Shape, Stroke};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;

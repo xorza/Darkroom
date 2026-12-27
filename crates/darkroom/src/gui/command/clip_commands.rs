@@ -3,9 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::gui::ui_action::Ui;
 use common::ErrorChain;
 use glam::Vec2;
-use palantir::Ui;
 use scenarium::{GraphId, Library};
 
 use crate::core::clip::Clip;

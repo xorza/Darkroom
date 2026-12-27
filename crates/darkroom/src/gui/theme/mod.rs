@@ -11,6 +11,7 @@ pub(crate) mod app_colors;
 pub(crate) mod badge_colors;
 pub(crate) mod canvas_theme;
 pub(crate) mod card_theme;
+pub(crate) mod checker;
 pub(crate) mod color;
 pub(crate) mod const_editor_theme;
 pub(crate) mod elevation_scale;

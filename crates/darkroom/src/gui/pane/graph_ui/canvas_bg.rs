@@ -1,7 +1,8 @@
+use crate::gui::ui_action::Ui;
 use common::Libm;
 use common::LibmVec2;
 use glam::Vec2;
-use palantir::{Configure, Mesh, Panel, RgbaF32, Shape, SizeSpec, TranslateScale, Ui};
+use palantir::{Configure, Mesh, Panel, RgbaF32, Shape, SizeSpec, TranslateScale};
 use scenarium::GraphId;
 
 use crate::core::document::viewport::Viewport;

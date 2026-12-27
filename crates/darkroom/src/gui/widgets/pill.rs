@@ -2,7 +2,8 @@
 //! [`Chip`](crate::gui::widgets::chip::Chip) buttons ride on, used by the graph canvas toolbar and
 //! the image viewer's control panel.
 
-use palantir::{Configure, Panel, Sense, Separator, SizeSpec, Spacing, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, Panel, Sense, Separator, SizeSpec, Spacing};
 
 use crate::gui::theme::Theme;
 

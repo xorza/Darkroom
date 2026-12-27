@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Rect, Size, Ui};
+use palantir::{Rect, Size};
 use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
 
 use crate::core::document::wire_key::{DataWire, WireKey};
@@ -19,7 +20,7 @@ pub(crate) mod port_layer;
 
 /// The canvas's response-derived geometry: a per-frame snapshot of every port-ish glyph plus the
 /// cross-frame node-size cache, all filled by one [`Self::rebuild`] pass polling
-/// [`Ui::response_for`] on deterministic widget ids. Rebuilt in
+/// [`Recorder::response_for`](palantir::widget::Recorder::response_for) on deterministic widget ids. Rebuilt in
 /// [`crate::gui::pane::graph_ui::GraphUi::input`] and reused by
 /// [`crate::gui::pane::graph_ui::GraphUi::record`]. Each glyph snapshot keeps the few fields read
 /// of it, not the whole `Response`; a glyph that did not record answers every question with no.
@@ -33,7 +34,7 @@ pub(crate) mod port_layer;
 /// coords (cull, breaker, rubber band, view fitting). Nobody else calls
 /// `response_for(wid::body(..))`. What lies under the pointer is not read off a rect, which sees
 /// through what lies on top: [`PortLayer::drop_target`] says it for a glyph, and
-/// [`Ui::is_drop_within`] for a body.
+/// [`Recorder::is_drop_within`](palantir::widget::Recorder::is_drop_within) for a body.
 #[derive(Default, Debug)]
 pub(crate) struct CanvasGeometry {
     pub(crate) ports: PortLayer<PortRef>,

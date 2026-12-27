@@ -3,7 +3,7 @@
 use common::FloatExt;
 use glam::Vec2;
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;

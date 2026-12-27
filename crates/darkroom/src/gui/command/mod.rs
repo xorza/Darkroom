@@ -26,8 +26,9 @@ pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
+use crate::gui::ui_action::Ui;
 use common::ErrorChain;
-use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
+use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;

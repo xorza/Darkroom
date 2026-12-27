@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Border, Drag, Modifiers, Paint, Rect, Shape, Ui};
+use palantir::{Border, Drag, Modifiers, Paint, Rect, Shape};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;

@@ -2,10 +2,11 @@
 
 use std::ops::Range;
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Block, Chrome, Configure, Corners, EditEnd, FontWeight, Key, KeyboardWake, MenuSeparator,
     Panel, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap,
-    Ui, VAlign, WidgetId, fmt,
+    VAlign, WidgetId, fmt,
 };
 
 use glam::Vec2;

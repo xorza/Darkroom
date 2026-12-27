@@ -1,9 +1,11 @@
 //! The unsaved-changes guard: the transition that would replace or discard the open document,
 //! held while its prompt is up, whose answer `App` applies right after the dialog records.
 
+use palantir::Recording;
 use std::path::PathBuf;
 
-use palantir::{Checkbox, Configure, Ui, WidgetId};
+use crate::gui::ui_action::Ui;
+use palantir::{Checkbox, Configure, WidgetId};
 
 use crate::gui::app::awaited::Unpacked;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};

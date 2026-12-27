@@ -1,6 +1,6 @@
 //! [`DocumentDialog`]: the dialog over the open document.
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};

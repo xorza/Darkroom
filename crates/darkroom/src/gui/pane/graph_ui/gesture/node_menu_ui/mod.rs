@@ -1,4 +1,4 @@
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;

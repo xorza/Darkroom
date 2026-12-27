@@ -1,7 +1,6 @@
 //! [`AppCommand`]: what a surface asks of the shell. Data only: `App::run_command` does the work,
 //! as it owns the document, runtime, preferences and dialogs they bridge.
 
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use lens::MlModelPaths;
@@ -85,15 +84,13 @@ pub(crate) enum ViewCommand {
     CopyImage,
     /// Prompt for a file and save the image there as a PNG.
     SaveImage,
-    /// Convert `program_id`'s stored image at full resolution, its longest edge capped to
-    /// `max_dim`, as [`PreviewStore::convert_full`] does: a viewer raises it for an image it
-    /// found [`FullView::Unasked`].
+    /// Convert `program_id`'s stored image at full resolution, as [`PreviewStore::convert_full`]
+    /// does: a viewer raises it for an image it found [`FullView::Unasked`].
     ///
     /// [`PreviewStore::convert_full`]: crate::gui::state::preview_store::PreviewStore::convert_full
     /// [`FullView::Unasked`]: crate::gui::state::preview_store::FullView::Unasked
     ConvertFull {
         program_id: ProgramId,
-        max_dim: Option<NonZeroU32>,
     },
 }
 

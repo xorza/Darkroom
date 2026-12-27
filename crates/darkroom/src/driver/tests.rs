@@ -13,7 +13,7 @@ use common::internals::alone::alone;
 use common::internals::make_socket;
 use common::{LogRing, MutexExt, TempDir, fs};
 use glam::{UVec2, Vec2, vec2};
-use palantir::Action as PalantirAction;
+use palantir::PlayStep as PalantirAction;
 use palantir::{
     ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
     ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
@@ -2314,7 +2314,11 @@ fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
 #[test]
 fn an_interface_size_pick_scales_the_ui() {
     let mut driver = driver();
-    let scale = |driver: &mut Driver| driver.offscreen().with_app(|_, ui| ui.user_scale().get());
+    let scale = |driver: &mut Driver| {
+        driver
+            .offscreen()
+            .with_app(|_, ui| ui.display().user_scale().get())
+    };
     assert_eq!(scale(&mut driver), 1.0, "premise: the default size");
     driver
         .play_all(&[

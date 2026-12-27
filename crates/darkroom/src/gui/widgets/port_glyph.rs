@@ -1,10 +1,10 @@
 //! The small sensing glyph a wire terminates on: a filled circle or a
 //! rounded triangle in a generously grown hit box, with a hover tooltip.
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{
-    Border, Configure, Panel, Rect, Response, RgbaF32, Sense, Shape, Spacing, TextInput, Ui,
-    WidgetId,
+    Border, Configure, Panel, Rect, Response, RgbaF32, Sense, Shape, Spacing, TextInput, WidgetId,
 };
 
 use crate::gui::theme::Theme;

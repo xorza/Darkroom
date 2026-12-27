@@ -7,7 +7,7 @@
 //!   properties ([nodes](https://docs.blender.org/manual/en/latest/interface/controls/nodes/introduction.html)).
 //!   Refused: a summary of its own in the inspector, which read the input again and drifted.
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::graph_intent::GraphIntent;

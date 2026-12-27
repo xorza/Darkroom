@@ -64,7 +64,7 @@ const AUDITED_FRAMES: usize = 64;
 #[test]
 fn a_settled_frame_records_without_allocating() {
     let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
     let library = app.runtime.library.cur();
     let func = library.by_name("Brightness / Contrast").unwrap();
     let mut fixture = DocumentFixture::default();
@@ -88,7 +88,7 @@ fn a_settled_frame_records_without_allocating() {
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    app.run_state.previews_mut().settle(ui.ui());
+    app.run_state.previews_mut().settle(&mut ui.assets());
     // Each frame asked, as a wake asks one: a frame nothing asked for paints only and records
     // nothing, which would audit nothing.
     let full_frame = |ui: &mut Harness, app: &mut App| {
@@ -155,7 +155,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    test.run_state.previews_mut().settle(test.ui.ui());
+    test.run_state.previews_mut().settle(&mut test.ui.assets());
     test.prime(2);
 
     let resident = |test: &SessionHarness| {
@@ -186,20 +186,14 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         "the conversion runs off the frame, so the click frame draws the \
          thumbnail in its place"
     );
-    let [
-        AppCommand::View(ViewCommand::ConvertFull {
-            program_id: asked,
-            max_dim,
-        }),
-    ] = commands[..]
-    else {
+    let [AppCommand::View(ViewCommand::ConvertFull { program_id: asked })] = commands[..] else {
         panic!("the click frame raised {commands:?}, not the one ask");
     };
     assert_eq!(asked, node);
     // As `App::run_command` applies it; nothing else asks before the settle,
     // so a conversion that lands is the one that frame asked for.
-    test.run_state.previews_mut().convert_full(asked, max_dim);
-    test.run_state.previews_mut().settle(test.ui.ui());
+    test.run_state.previews_mut().convert_full(asked);
+    test.run_state.previews_mut().settle(&mut test.ui.assets());
     assert!(
         resident(&test),
         "the pass that drew the new tab queued its conversion"

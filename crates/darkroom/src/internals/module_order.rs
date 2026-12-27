@@ -39,7 +39,7 @@ fn no_module_of_gui_imports_against_the_order() {
     ModuleOrder {
         within: "gui",
         tiers: &[
-            &["dialogs", "node_key", "path_type", "state"],
+            &["dialogs", "node_key", "path_type", "state", "ui_action"],
             &["format", "port_ref"],
             &["theme"],
             &["frame"],

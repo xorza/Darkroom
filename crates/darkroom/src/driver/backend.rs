@@ -1,12 +1,13 @@
 //! [`Backend`]: what a driver runs the editor through, each verb written once over palantir's
 //! [`AgentWindow`]. `crates/darkroom/AGENTS.md`, "The editor harness", "One driver, two backends".
 
+use palantir::widget::Recorder;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::{AgentWindow, InspectedWidget, PlayError, TextEdit, Ui};
+use palantir::{AgentWindow, InspectedWidget, PlayError, TextEdit};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
@@ -55,7 +56,7 @@ impl Backend {
     /// hidden window answers and its next settle ends as it would have.
     pub(crate) fn read<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&App, &Ui) -> R + Send + 'static,
+        f: impl FnOnce(&App, &Recorder) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {
@@ -70,7 +71,7 @@ impl Backend {
     /// window's thread ends the process, as any panic there does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&mut App, &mut Ui) -> R + Send + 'static,
+        f: impl FnOnce(&mut App, &mut Recorder) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {

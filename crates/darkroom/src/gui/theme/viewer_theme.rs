@@ -1,6 +1,7 @@
 //! [`ViewerTheme`]: what the image viewer paints past the shared widgets.
 
-use palantir::{RgbaF32, SpaceSteps};
+use glam::UVec2;
+use palantir::{Image, RgbaF32, SpaceSteps};
 
 use crate::gui::theme::inks::Inks;
 use crate::gui::theme::palette::Palette;
@@ -32,5 +33,14 @@ impl ViewerTheme {
             checker_square: space.sm,
             swatch_ring: ink.muted.with_alpha(SWATCH_RING_ALPHA),
         }
+    }
+
+    /// The 2×2 checkerboard tile in the checker inks: one full period, stamped across the pane
+    /// through `ImagePaint::tile` and `ImageFilter::Nearest`.
+    pub(crate) fn checker(&self) -> Image {
+        let [light, dark] = [self.checker_light, self.checker_dark].map(RgbaF32::to_srgba8);
+        let mut tile = Image::blank(UVec2::splat(2));
+        tile.fill_with(|at| if (at.x + at.y) % 2 == 0 { light } else { dark });
+        tile
     }
 }

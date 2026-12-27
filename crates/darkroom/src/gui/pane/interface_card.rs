@@ -7,9 +7,10 @@
 //!   not hold, in every graph, as one history entry. Refused: a dialog of its own, a mode to
 //!   enter and leave.
 
+use crate::gui::ui_action::Ui;
 use palantir::WidgetId;
 use palantir::{
-    Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, Ui, VAlign,
+    Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, VAlign,
 };
 use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId};
 

@@ -1,5 +1,7 @@
 //! [`WindowParts`]: what one record of the window takes past its stage.
 
+use palantir::ImageHandle;
+
 use crate::core::io::preferences::Preferences;
 use crate::core::status_log::StatusMessage;
 
@@ -9,6 +11,8 @@ use crate::core::status_log::StatusMessage;
 pub(crate) struct WindowParts<'a> {
     pub(crate) preferences: &'a mut Preferences,
     pub(crate) status: StatusInputs<'a>,
+    /// The tile of the image viewers' checkerboard.
+    pub(crate) checker: &'a ImageHandle,
 }
 
 /// The status bar's inputs that `App` owns beside the run projection.

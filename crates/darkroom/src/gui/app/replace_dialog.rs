@@ -1,7 +1,8 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};

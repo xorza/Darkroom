@@ -1,7 +1,8 @@
 //! [`ScreenshotAsk`]: how far one ask for a screenshot got, from the frame that asks to the one
 //! its image lands in.
 
-use palantir::{Rect, Screenshot, ScreenshotError, ScreenshotId, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{Rect, Screenshot, ScreenshotError, ScreenshotId};
 
 /// One ask for an image of the window, made once, by the record pass of a frame.
 #[derive(Clone, Copy, Debug, Default)]

@@ -10,9 +10,10 @@ pub(crate) mod run_status;
 
 use std::mem;
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Sizing, Spacing,
-    Text, TextStyle, TextWrap, Track, Ui, Visibility,
+    Text, TextStyle, TextWrap, Track, Visibility,
 };
 use scenarium::NodeId;
 

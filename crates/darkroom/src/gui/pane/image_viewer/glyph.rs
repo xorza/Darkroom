@@ -3,22 +3,11 @@
 //!
 //! [`Icon`]: crate::gui::widgets::icon::Icon
 
-use palantir::{Border, Rect, RgbaF32, Shape, Ui};
-
-use glam::UVec2;
+use crate::gui::ui_action::Ui;
+use palantir::{Border, Rect, RgbaF32, Shape};
 
 use crate::core::io::preferences::ViewerBg;
 use crate::gui::theme::Theme;
-
-/// The 2×2 checkerboard tile in the theme's checker inks — one full checker period, stamped
-/// across the pane via `ImagePaint::tile` + `ImageFilter::Nearest`.
-pub(super) fn checker_image(theme: &Theme) -> palantir::Image {
-    let [light, dark] =
-        [theme.viewer.checker_light, theme.viewer.checker_dark].map(RgbaF32::to_srgba8);
-    let mut tile = palantir::Image::blank(UVec2::splat(2));
-    tile.fill_with(|at| if (at.x + at.y) % 2 == 0 { light } else { dark });
-    tile
-}
 
 /// A backdrop mode's swatch, ringed with the selection accent while `selected`.
 #[derive(Debug, Clone, Copy)]
@@ -86,24 +75,5 @@ mod tests {
         assert_eq!(flat_fill(&theme, ViewerBg::Black), Some(RgbaF32::BLACK));
         assert_eq!(flat_fill(&theme, ViewerBg::White), Some(RgbaF32::WHITE));
         assert_eq!(flat_fill(&theme, ViewerBg::Checker), None);
-    }
-
-    /// The tile is the theme's two checker inks, `#4d4d4d` and `#333333`, as one period.
-    #[test]
-    fn checker_image_is_one_2x2_period() {
-        const L: u8 = 0x4d;
-        const D: u8 = 0x33;
-        let image = checker_image(&Theme::new(ColorScheme::Dark));
-        // Row-major light/dark, dark/light — one full checker period.
-        #[rustfmt::skip]
-        let expected = [
-            L, L, L, 255,  D, D, D, 255,
-            D, D, D, 255,  L, L, L, 255,
-        ];
-        assert_eq!(
-            image,
-            palantir::Image::from_srgba8(UVec2::splat(2), expected.to_vec())
-                .expect("2×2 RGBA8 is 16 bytes")
-        );
     }
 }

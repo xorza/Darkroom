@@ -2,10 +2,11 @@
 //! a dot and layout spacers. A toolbar's pill lives in [`pill`](crate::gui::widgets::pill), its
 //! chips in [`chip`](crate::gui::widgets::chip).
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, Corners, FontFamily,
     FontWeight, Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing,
-    StatefulLook, TextInput, TextRun, TextStyle, Tooltip, Ui, WidgetLook,
+    StatefulLook, TextInput, TextRun, TextStyle, Tooltip, WidgetLook,
 };
 
 use glam::Vec2;

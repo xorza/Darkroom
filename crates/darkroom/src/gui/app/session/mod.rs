@@ -23,7 +23,8 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use palantir::{RecordPass, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::RecordPass;
 use scenarium::{GraphId, Library};
 
 use crate::gui::app::awaited::Awaited;

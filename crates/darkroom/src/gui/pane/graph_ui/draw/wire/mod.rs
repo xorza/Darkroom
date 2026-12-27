@@ -14,7 +14,8 @@ use std::ops::Range;
 
 use glam::Vec2;
 
-use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke};
 use scenarium::GhostSource;
 
 use crate::core::document::wire_key::DataWire;

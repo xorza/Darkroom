@@ -2,7 +2,8 @@
 
 use std::mem;
 
-use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge, Ui};
+use crate::gui::ui_action::Ui;
+use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge};
 use scenarium::{Node, NodeId};
 
 use crate::core::document::item_id::ItemId;

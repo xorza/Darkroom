@@ -1,7 +1,8 @@
 //! [`Link`]: text that does something when clicked, in the link ink.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
-    Button, ButtonTheme, Chrome, Configure, TextInput, TextStyleOverrides, Ui, WidgetId, WidgetLook,
+    Button, ButtonTheme, Chrome, Configure, TextInput, TextStyleOverrides, WidgetId, WidgetLook,
 };
 
 use crate::gui::theme::Theme;

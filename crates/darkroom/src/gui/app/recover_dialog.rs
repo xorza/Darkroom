@@ -1,6 +1,6 @@
 //! The recover prompt: what a crashed session left unsaved, one copy at a time, the newest first.
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::core::recovery::LeftBehind;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};

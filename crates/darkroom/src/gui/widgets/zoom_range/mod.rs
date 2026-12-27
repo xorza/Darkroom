@@ -1,9 +1,10 @@
 //! [`ZoomRange`]: the zoom algebra a pannable, zoomable surface folds its scroll and pinch input
 //! through, each surface with its own range.
 
+use crate::gui::ui_action::Ui;
 use common::Libm;
 use glam::Vec2;
-use palantir::{Modifiers, Response, ScrollDelta, Size, Ui, ZoomFactor};
+use palantir::{Modifiers, Response, ScrollDelta, Size, ZoomFactor};
 
 use crate::core::document::viewport::Viewport;
 

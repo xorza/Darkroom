@@ -44,7 +44,7 @@ impl<K> Default for PortLayer<K> {
 impl<K: NodeKey> PortLayer<K> {
     /// Snapshots one widget's response `r` into `live`, and its offset from `node_min`, the layout
     /// corner its node had in the same frame, so any shared canvas-origin term cancels.
-    /// `drop_target` is [`Ui::drop_target`](palantir::Ui::drop_target)'s.
+    /// `drop_target` is [`Ui::drop_target`](palantir::widget::Recorder::drop_target)'s.
     pub(super) fn record(
         &mut self,
         key: K,

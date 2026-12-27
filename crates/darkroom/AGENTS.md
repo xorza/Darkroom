@@ -28,7 +28,7 @@ desktop for an agent or a test.
   relayout, a second record pass, another frame or a repaint past what changed stays only where it
   is the idiomatic answer, with a comment at the site.
 - **Never sleep or count frames.** Each action waits until the editor settles; work off the frame
-  reports through `App::is_busy` and wake the window through `Ui::waker`.
+  reports through `App::is_busy` and wake the window through `Window::waker`.
 - **Sizes come from the theme's scales**; a literal at a call site is a missing token.
 - **One formatter per kind of value**, shared by the canvas and the inspector.
 - **A tint over a known ground is `color::wash`**; `with_alpha` only over content the code does

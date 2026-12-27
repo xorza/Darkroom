@@ -3,9 +3,10 @@
 //! It stands between the port rows and the footer, whose last line is [`image_facts`]; selection,
 //! dragging, the breaker and the input wire come from the node machinery.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Configure, CursorIcon, Fit, ImagePaint, Justify, Panel, Sense, Shape, SizeSpec, Sizing,
-    Text, TextWrap, Ui, VAlign, fmt,
+    Text, TextWrap, VAlign, fmt,
 };
 
 use crate::gui::format::bytes::Bytes;
@@ -161,7 +162,7 @@ mod tests {
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(h.ui.ui());
+        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
         h.prime(2);
         // 2 × 1 RGB8 is 6 bytes.
         let facts = "Not run 2 \u{d7} 1 RGB u8 Source 6 B";
@@ -183,7 +184,7 @@ mod tests {
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(h.ui.ui());
+        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
         h.prime(2);
         assert!(
             h.shown_previews.is_empty(),

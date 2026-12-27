@@ -23,8 +23,9 @@ pub(crate) mod selection;
 pub(crate) mod unsettled_ctx;
 pub(crate) mod wid;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Chrome, Configure, EditableLabel, Panel, Sense, SizeSpec, TranslateScale, Ui};
+use palantir::{Chrome, Configure, EditableLabel, Panel, Sense, SizeSpec, TranslateScale};
 use scenarium::Graph;
 
 use crate::core::document::graph_revision::GraphRevision;
@@ -72,7 +73,7 @@ pub(crate) struct GraphUi {
     /// The record frame [`Self::input`] last ran on, or `None` before its first.
     ///
     /// Input runs only while a pane shows the graph, so a gap means the canvas was away. Counted by
-    /// [`Ui::record_frame_idx`], not [`Ui::render_frame_idx`], which also counts paint-only frames
+    /// [`Window::record_frame_idx`](palantir::Window::record_frame_idx), not [`Window::render_frame_idx`](palantir::Window::render_frame_idx), which also counts paint-only frames
     /// (an idle caret blink) and would open a false gap that drops in-flight gestures.
     last_input_frame: Option<u64>,
     bg: CanvasBg,
@@ -122,7 +123,7 @@ impl GraphUi {
     /// raises no edit fact.
     ///
     /// The previous frame and *this* frame (the input stage and a settle read the same
-    /// [`Ui::record_frame_idx`]) both mean *still here*; only a wider gap is an absence.
+    /// [`Window::record_frame_idx`](palantir::Window::record_frame_idx)) both mean *still here*; only a wider gap is an absence.
     fn appearing(&mut self, frame: u64) -> bool {
         let appearing = self
             .last_input_frame

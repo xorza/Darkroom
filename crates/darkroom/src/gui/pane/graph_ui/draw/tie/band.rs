@@ -4,8 +4,9 @@
 use common::Libm;
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{LineCap, Rect, RgbaF32, Shape, Size, Stroke, Ui};
+use palantir::{LineCap, Rect, RgbaF32, Shape, Size, Stroke};
 
 use crate::gui::pane::graph_ui::scene::tie_layout::{Band, SLOT_SPACING};
 use crate::gui::theme::Theme;

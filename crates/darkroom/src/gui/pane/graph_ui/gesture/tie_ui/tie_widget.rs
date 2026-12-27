@@ -4,10 +4,10 @@
 
 use common::Libm;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{
-    Configure, Modifiers, Panel, PointerAction, PointerButton, PointerEdge, Sense, Sizing, Ui,
-    WidgetId,
+    Configure, Modifiers, Panel, PointerAction, PointerButton, PointerEdge, Sense, Sizing, WidgetId,
 };
 use scenarium::GraphId;
 

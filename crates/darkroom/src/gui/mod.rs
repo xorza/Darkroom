@@ -11,6 +11,7 @@ pub(crate) mod path_type;
 pub(crate) mod port_ref;
 pub(crate) mod state;
 pub(crate) mod theme;
+pub(crate) mod ui_action;
 pub(crate) mod widgets;
 
 use palantir::WindowToken;

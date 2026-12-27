@@ -8,8 +8,9 @@ pub(crate) mod palette_rows;
 use std::iter;
 use std::mem;
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Ui, WidgetId};
+use palantir::WidgetId;
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;

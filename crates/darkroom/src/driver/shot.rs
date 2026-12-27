@@ -1,10 +1,11 @@
 //! [`Shot`]: a picture of the window as a user's capture gives it, sized for an agent to read,
 //! with a legend of where each node and port is in it.
 
+use palantir::widget::Recorder;
 use std::path::PathBuf;
 
 use glam::UVec2;
-use palantir::{AgentWindow, Found, Image, LocateError, PlayError, Rect, Screenshot, Ui};
+use palantir::{AgentWindow, Found, Image, LocateError, PlayError, Rect, Screenshot};
 use serde::Serialize;
 
 use crate::core::document::tab_ref::TabRef;
@@ -77,12 +78,17 @@ pub struct LegendPort {
 
 impl EditorRegion {
     /// The logical rect to ask a screenshot of, `None` for the whole window.
-    pub(crate) fn rect(&self, app: &App, ui: &Ui) -> Result<Option<Rect>, DriverError> {
+    pub(crate) fn rect(&self, app: &App, ui: &Recorder) -> Result<Option<Rect>, DriverError> {
         self.resolve(app, ui, None)
     }
 
     /// [`Self::rect`] of the match at `nth`, or of the only one for none.
-    fn resolve(&self, app: &App, ui: &Ui, nth: Option<usize>) -> Result<Option<Rect>, DriverError> {
+    fn resolve(
+        &self,
+        app: &App,
+        ui: &Recorder,
+        nth: Option<usize>,
+    ) -> Result<Option<Rect>, DriverError> {
         match self {
             Self::Window => {
                 self.refuse_past_one(nth)?;
@@ -160,7 +166,7 @@ impl EditorRegion {
 
 /// The pane rect of the group that shows whose visible tab is named `name`: the one at `nth`, or
 /// the only one for none.
-fn pane(app: &App, ui: &Ui, name: &str, nth: Option<usize>) -> Result<Rect, DriverError> {
+fn pane(app: &App, ui: &Recorder, name: &str, nth: Option<usize>) -> Result<Rect, DriverError> {
     let document = app.open_document().document();
     let layout = &document.layout;
     let locator = format!("{:?}", EditorRegion::Pane(name.to_string()));
@@ -232,7 +238,7 @@ impl ShotCapture {
 
     /// `picture`, a fit of `screenshot`, with the legend of `app`'s nodes as `ui`'s frame lays
     /// them out, placed in it.
-    fn of(screenshot: &Screenshot, picture: Image, app: &App, ui: &Ui) -> Self {
+    fn of(screenshot: &Screenshot, picture: Image, app: &App, ui: &Recorder) -> Self {
         let legend = legend(screenshot, picture.size(), app, ui);
         Self { picture, legend }
     }
@@ -259,7 +265,7 @@ impl ShotCapture {
 
 /// The nodes each graph's pane shows, as `ui`'s frame lays them out, each placed in a picture of
 /// `picture` texels that fits `screenshot`.
-fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Ui) -> Vec<LegendNode> {
+fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Recorder) -> Vec<LegendNode> {
     let place = |rect: Option<Rect>| {
         let placed = screenshot.place(locator::visible(rect)?, picture)?;
         Some([placed.min.x, placed.min.y, placed.size.w, placed.size.h])

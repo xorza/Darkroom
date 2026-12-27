@@ -12,7 +12,8 @@
 use std::fmt;
 use std::path::Path;
 
-use palantir::{Configure, Spacing, Text, TextWrap, Ui, WidgetId, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{Configure, Spacing, Text, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::compound_side::ReadOnly;

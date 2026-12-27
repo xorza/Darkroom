@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use palantir::Ui;
+use crate::gui::ui_action::Ui;
 
 use crate::gui::app::screenshot_ask::{Landed, ScreenshotAsk};
 

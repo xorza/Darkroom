@@ -39,7 +39,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 use std::time::Instant;
 
-use palantir::Ui;
+use palantir::Assets;
 
 use crate::core::document::Document;
 use crate::core::runtime_host::RuntimeHost;
@@ -341,14 +341,14 @@ impl RunState {
     ///
     /// Runs from `App::sweep`, once a frame (every sweep is idempotent, while `record` runs *twice*
     /// on a frame carrying action input), before the session rebuilds its scene.
-    pub(crate) fn sync(&mut self, feed: RunFeed<'_>, ui: &Ui, document: &Document) {
+    pub(crate) fn sync(&mut self, feed: RunFeed<'_>, assets: &mut Assets, document: &Document) {
         let RunFeed { runtime, status } = feed;
         let mut drained = mem::take(&mut self.drained);
         runtime.drain(&mut drained);
         self.apply_reports(drained.reports.drain(..), status);
         self.queue_published(drained.published.drain(), document);
         self.drained = drained;
-        self.previews.land(ui);
+        self.previews.land(assets);
         self.previews.reconcile(document);
     }
 

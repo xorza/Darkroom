@@ -1,8 +1,9 @@
 //! [`Chip`]: the square glyph button a toolbar pill carries.
 
+use crate::gui::ui_action::Ui;
 use palantir::{
     Button, ButtonTheme, Chrome, Configure, Corners, Rect, RgbaF32, Shortcut, StatefulLook,
-    TextInput, TextStyleOverrides, Ui, WidgetId, WidgetLook, fmt,
+    TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
 };
 
 use crate::gui::command::Command;

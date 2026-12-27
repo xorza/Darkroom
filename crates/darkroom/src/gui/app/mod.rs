@@ -4,8 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::UiAction;
 use common::ErrorChain;
-use palantir::{RecordPass, Ui, UiPreferences};
+use palantir::{
+    Assets, ColorScheme, DebugOverlayConfig, Frame, RecordPass, UiPreferences, Waker,
+    WindowSettings,
+};
 use scenarium::Binding;
 use scenarium::CompoundId;
 use scenarium::ConstValue;
@@ -65,6 +70,7 @@ use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::path_type::PathType;
 use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
+use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::Themes;
 
 mod awaited;
@@ -105,6 +111,10 @@ pub(crate) struct App {
     status: StatusLog,
     /// The theme in each scheme; a frame reads the one `Ui` shows.
     themes: Themes,
+    checker: Checker,
+    assets: Assets,
+    /// The window's settings no preference says.
+    window: WindowSettings,
     /// A quit asked, which closes the window as the pass ends.
     quitting: QuitFlag,
     /// Persisted session state. A form edits it in place and [`Self::sync_preferences`] finds the
@@ -173,6 +183,7 @@ pub(crate) struct LaunchInputs {
     pub(crate) recovery: Option<RecoveryInputs>,
     /// Where path picks are answered.
     pub(crate) dialogs: Dialogs,
+    pub(crate) debug_overlay: DebugOverlayConfig,
 }
 
 /// The recovery copies as a launch takes them.
@@ -200,18 +211,19 @@ impl LaunchInputs {
             document: None,
             recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
+            debug_overlay: DebugOverlayConfig::default(),
         }
     }
 }
 
 impl App {
     /// Build the app before the first frame: open the startup document (the `launch` one, else the
-    /// preferred), assemble runtime services, and push the resolved palantir theme onto `Ui`. A
-    /// document restore failure degrades to an empty document and is kept in the status log.
+    /// preferred), assemble runtime services, and load palantir's half of the themes. A document
+    /// restore failure degrades to an empty document and is kept in the status log.
     ///
-    /// Handed to [`palantir::WinitHost::run`], which calls it once the `Ui` and host handle exist;
-    /// the driver calls it over its own host.
-    pub(crate) fn new(ui: &mut Ui, launch: LaunchInputs) -> Self {
+    /// The window's host calls it with its loads and the window's `waker`; the driver calls it
+    /// over its own host.
+    pub(crate) fn new(mut assets: Assets, waker: Waker, launch: LaunchInputs) -> Self {
         let LaunchInputs {
             preferences:
                 OpenedPreferences {
@@ -222,8 +234,16 @@ impl App {
             document,
             recovery,
             dialogs,
+            debug_overlay,
         } = launch;
-        let wake = wake_of(ui);
+        let wake = wake_of(waker);
+        let themes = Themes::new();
+        let window = WindowSettings {
+            light: themes.load(ColorScheme::Light, &mut assets),
+            dark: themes.load(ColorScheme::Dark, &mut assets),
+            debug_overlay,
+            ..WindowSettings::default()
+        };
         // `preferences` is loaded in `run` before the window exists, so its saved geometry sizes
         // the window.
         let mut status = StatusLog::default();
@@ -242,7 +262,10 @@ impl App {
             library_scan,
             jobs,
             status,
-            themes: Themes::new(),
+            checker: Checker::load(&mut assets, themes.get(ColorScheme::Dark)),
+            themes,
+            assets,
+            window,
             quitting: QuitFlag::default(),
             synced_preferences: preferences.clone(),
             saved_preferences: preferences.clone(),
@@ -259,16 +282,21 @@ impl App {
         };
         // The document the launch opened owes a run, as one a later open adopts does.
         app.requests.owe_run();
-        // Onto the Ui before frame 1, so palantir's own widgets paint right, in the scheme the
-        // preferences pick, and the first frame is at the remembered size.
-        app.themes.install(ui);
-        ui.set_preferences(UiPreferences {
-            scheme: app.preferences.color_scheme,
-            ..ui.preferences()
-        });
-        ui.set_user_scale(app.preferences.interface_size.user_scale());
         app.open_at_launch(document);
         app
+    }
+
+    /// What the window shows under: darkroom's themes, in the scheme and at the size the
+    /// preferences pick.
+    fn window_settings(&self) -> WindowSettings {
+        WindowSettings {
+            preferences: UiPreferences {
+                scheme: self.preferences.color_scheme,
+                ..self.window.preferences
+            },
+            user_scale: self.preferences.interface_size.user_scale(),
+            ..self.window.clone()
+        }
     }
 
     /// Open the file the command line named, its `argument`, else the last document where the
@@ -376,13 +404,8 @@ impl App {
             AppCommand::View(ViewCommand::CopyImage) => {
                 self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
             }
-            AppCommand::View(ViewCommand::ConvertFull {
-                program_id,
-                max_dim,
-            }) => {
-                self.run_state
-                    .previews_mut()
-                    .convert_full(program_id, max_dim);
+            AppCommand::View(ViewCommand::ConvertFull { program_id }) => {
+                self.run_state.previews_mut().convert_full(program_id);
             }
             AppCommand::View(ViewCommand::SaveImage) => {
                 let path = self.session.open.path();
@@ -405,7 +428,7 @@ impl App {
     /// Mirror the window's geometry into the preferences, in memory only, so a save on quit
     /// writes it. A maximized window's is the one it returns to.
     fn track_window_state(&mut self, ui: &Ui) {
-        let geom = ui.window_geometry();
+        let geom = ui.geometry();
         self.preferences.window = Some(WindowState {
             size: geom.inner_size,
             maximized: geom.placement.maximized,
@@ -1349,9 +1372,10 @@ impl App {
                 runtime: &mut self.runtime,
                 status: &mut self.status,
             },
-            ui,
+            &mut self.assets,
             self.session.open.document(),
         );
+        self.checker.refill(&mut self.assets, self.themes.shown(ui));
         self.session.reconcile_caches();
         self.land_job(ui);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
@@ -1444,7 +1468,7 @@ impl App {
                     self.report_view(before.land());
                 }
                 let image = shot.image().clone();
-                self.image_save = Some(ImageSave::start(image, path, wake_of(ui)));
+                self.image_save = Some(ImageSave::start(image, path, wake_of(ui.waker())));
             }
         }
     }
@@ -1460,8 +1484,7 @@ impl App {
     }
 }
 
-fn wake_of(ui: &Ui) -> Wake {
-    let waker = ui.waker();
+fn wake_of(waker: Waker) -> Wake {
     Arc::new(move || waker.wake())
 }
 
@@ -1541,7 +1564,30 @@ fn unicode(path: PathBuf) -> Result<String, NonUnicodePath> {
 }
 
 impl palantir::App for App {
-    fn record(&mut self, _win: palantir::WindowToken, ui: &mut Ui) {
+    type Action = UiAction;
+
+    fn record(&mut self, frame: Frame<'_, UiAction>) {
+        let ui = frame.begin(self.window_settings());
+        self.show(ui);
+    }
+
+    /// A preview converts on its thread, and a job and an image's save each run on one of their
+    /// own, which wakes the window when its result lands.
+    fn is_busy(&self) -> bool {
+        self.run_state.previews().in_flight()
+            || self.jobs.status().is_some()
+            || self.image_save.is_some()
+            || self.library_scan.is_scanning()
+    }
+}
+
+impl App {
+    /// Record the window, under [`Self::window_settings`].
+    fn show(&mut self, ui: &mut Ui) {
+        let (scheme, size) = (
+            self.preferences.color_scheme,
+            self.preferences.interface_size,
+        );
         debug_assert!(
             self.requests.holds_none(),
             "the last pass left an ask waiting"
@@ -1599,24 +1645,18 @@ impl palantir::App for App {
                     message: self.status.cur(),
                     process_memory: self.memory_sampler.sample(ui.now()),
                 },
+                checker: self.checker.tile(),
             },
         );
         self.run_commands();
         self.release_held(ui);
-        // The Preferences tab edits the size in place; palantir takes a new one from the next
-        // frame, and only a new one, as each re-rasterizes every glyph.
-        let interface = self.preferences.interface_size.user_scale();
-        if ui.user_scale() != interface {
-            ui.set_user_scale(interface);
-        }
-        // The scheme pick too, which palantir adopts at the next frame's start, darkroom's own
-        // widgets with it, as they read the scheme `Ui` shows.
-        let scheme = self.preferences.color_scheme;
-        if ui.preferences().scheme != scheme {
-            ui.set_preferences(UiPreferences {
-                scheme,
-                ..ui.preferences()
-            });
+        // The Preferences tab edits the scheme and the size in place, and the next record says them.
+        if (
+            self.preferences.color_scheme,
+            self.preferences.interface_size,
+        ) != (scheme, size)
+        {
+            ui.request_repaint();
         }
         // A dialog the commands above raised records here, and a menu that recorded before it
         // costs a second pass.
@@ -1640,15 +1680,6 @@ impl palantir::App for App {
         } else {
             self.tick_recovery(ui);
         }
-    }
-
-    /// A preview converts on its thread, and a job and an image's save each run on one of their
-    /// own, which wakes the window when its result lands.
-    fn is_busy(&self) -> bool {
-        self.run_state.previews().in_flight()
-            || self.jobs.status().is_some()
-            || self.image_save.is_some()
-            || self.library_scan.is_scanning()
     }
 }
 
@@ -1731,7 +1762,7 @@ impl App {
 pub(crate) mod test_internals {
     use std::sync::Arc;
 
-    use palantir::Ui;
+    use palantir::{Assets, Waker};
     use scenarium::CompiledGraph;
 
     use crate::core::document::Document;
@@ -1762,8 +1793,8 @@ pub(crate) mod test_internals {
 
         /// An app launched with [`LaunchInputs::offscreen`], for a test that drives it frame by
         /// frame.
-        pub(crate) fn offscreen(ui: &mut Ui) -> Self {
-            Self::new(ui, LaunchInputs::offscreen())
+        pub(crate) fn offscreen(assets: Assets, waker: Waker) -> Self {
+            Self::new(assets, waker, LaunchInputs::offscreen())
         }
     }
 }

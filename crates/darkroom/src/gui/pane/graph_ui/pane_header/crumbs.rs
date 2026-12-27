@@ -8,7 +8,8 @@
 //!   Grasshopper's users report "no visual sign of entanglement"
 //!   ([forum](https://discourse.mcneel.com/t/cluster-disentangled-without-notice/57955)).
 
-use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, Ui, WidgetId, fmt};
+use crate::gui::ui_action::Ui;
+use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;

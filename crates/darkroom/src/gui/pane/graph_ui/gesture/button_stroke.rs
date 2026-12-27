@@ -1,7 +1,8 @@
 //! [`ButtonStroke`]: a stroke across the bare canvas, held by the button that latched it.
 
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Drag, PointerButton, Ui};
+use palantir::{Drag, PointerButton};
 
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;

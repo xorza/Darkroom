@@ -4,9 +4,10 @@
 //! A frame runs the phases `MainWindow` runs, `input` → `record`, so a test never exercises a
 //! frame the app never performs.
 
+use crate::gui::ui_action::Ui;
 use glam::{UVec2, Vec2};
-use palantir::{App, Harness, RecordPass, SizeSpec, WindowToken};
-use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, Ui, WidgetId};
+use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
+use palantir::{Harness, RecordPass, SizeSpec};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
 use crate::core::document::Document;
@@ -131,7 +132,7 @@ impl CanvasHarness {
             shown_previews,
         } = self;
         let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
-        ui.frame_app(&mut frame);
+        ui.frame(|ui| frame.record(ui));
         let mut out = frame.finish(ui);
         gestures.clear();
         view_ops.clear();
@@ -174,7 +175,7 @@ impl CanvasHarness {
             ui, graph_ui, ctx, ..
         } = self;
         let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::Yes);
-        ui.frame_app(&mut frame);
+        ui.frame(|ui| frame.record(ui));
         let _ = frame.finish(ui);
     }
 
@@ -199,7 +200,7 @@ impl CanvasHarness {
             ui, graph_ui, ctx, ..
         } = self;
         let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
-        ui.frame_app(&mut frame);
+        ui.frame(|ui| frame.record(ui));
         frame.recorded_at == Some(ui.ui().render_frame_idx())
     }
 
@@ -361,8 +362,8 @@ impl<'a> CanvasFrame<'a> {
     }
 }
 
-impl App for CanvasFrame<'_> {
-    fn record(&mut self, _: WindowToken, recorder: &mut Ui) {
+impl CanvasFrame<'_> {
+    fn record(&mut self, recorder: &mut Ui) {
         let mut later_pass = Requests::default();
         let ctx = self.ctx.graph_ctx_on(recorder.display());
         let out = if recorder.record_pass() == RecordPass::First {

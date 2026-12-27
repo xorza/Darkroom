@@ -1,5 +1,6 @@
+use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Configure, Menu, SizeSpec, Ui};
+use palantir::{Configure, Menu, SizeSpec};
 
 /// Shared open/close lifecycle and look for the canvas's anchored context popups. Owns only the
 /// surface-space anchor and the dismiss bookkeeping; each caller stores its own per-open extras
