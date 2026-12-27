@@ -441,16 +441,16 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
         .document_mut()
         .layout
         .apply(DockOperation::CloseTab { tab });
-    test.session.reconcile_caches();
+    test.frame();
     assert!(
         test.session.main_window.image_viewers.is_empty(),
         "closing the tab drops its navigation state"
     );
 }
 
-/// A wire's ends sit on their ports the frame after an edit that resizes its node: the double click
-/// that clears a wired input owes the frame that measures the card, which owes none more; an edit
-/// made outside a pass is measured by the frame that draws it.
+/// A wire's ends sit on their ports in the frame an edit resizes its node, which measures the card in
+/// a second pass and owes no frame more: the double click that clears a wired input, and an edit made
+/// between frames.
 #[test]
 fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
     use scenarium::{DataType, FuncId, InputDecl, OutputDecl, internals};
@@ -477,7 +477,7 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let off = |h: &SessionHarness| {
             let view = &h.session.open.document().main_view;
             assert_eq!(view.viewport.zoom, 1.0);
-            let center = h.session.geometry().ports.center(view, output).unwrap();
+            let center = h.geometry().ports.center(view, output).unwrap();
             let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap().min;
             let circle = h.ui.rect(wid::port_circle(GraphId::Main, output)).unwrap();
             (circle.center() - canvas - view.viewport.pan - center).length()
@@ -488,8 +488,6 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
 
         if clicked {
             h.ui.double_click(wid::port_circle(GraphId::Main, PortRef::from(input)));
-            h.frame();
-            assert!(h.repaint_requested, "the card is not measured yet");
         } else {
             h.apply(GraphIntent::set_input(input, None));
         }
@@ -497,61 +495,52 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let wiring = h.session.open.document().graphs.main().wiring();
         assert_eq!(wiring.binding(input), None);
         assert!(off(&h) < 1e-3, "clicked {clicked}: {}", off(&h));
-        assert!(!h.requests.owes_relayout());
-        h.frame();
         assert!(!h.repaint_requested, "clicked {clicked}");
         settled.push(h.ui.rect(wid::port_circle(GraphId::Main, output)));
     }
     assert_eq!(settled[0], settled[1]);
 }
 
-/// Every route an edit takes owes what it strands, and spending clears it: a rename strands the
-/// geometry through the queue, through one edit, through its undo and through its redo, and a
-/// selection strands nothing on any of them.
+/// A canvas a tab covers drops the drag held on it: shown again, it moves nothing under the button
+/// still down.
 #[test]
-fn each_edit_route_owes_what_it_strands() {
+fn a_covered_canvas_drops_what_was_held_on_it() {
+    use palantir::{DockOperation, PointerButton};
+
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let node_id = test
-        .session
-        .open
-        .document()
-        .graphs
-        .main()
-        .iter()
-        .next()
-        .unwrap()
-        .node_id;
-    let rename = |to: &str| GraphIntent::RenameNode {
-        node_id,
-        to: to.to_owned(),
+    let node = test.session.open.document().graphs.main().iter().next();
+    let node = node.unwrap().node_id;
+    let place = |test: &SessionHarness| {
+        let view = &test.session.open.document().main_view;
+        view.node_placements[&node].pos
     };
-    let select = || GraphIntent::SetSelection {
-        to: [ItemId::Node(node_id)].into_iter().collect(),
+    let apply = |test: &mut SessionHarness, op| {
+        test.session.open.document_mut().layout.apply(op);
+        test.prime(2);
     };
-    let owed_then_clear = |test: &mut SessionHarness| {
-        let owed = test.requests.owes_relayout();
-        test.ui.frame(|ui| test.requests.spend_relayout(ui));
-        owed
+    test.prime(2);
+    let footer = wid::footer(GraphId::Main, node);
+    let from = test.ui.rect(footer).unwrap().center();
+    test.ui.press(from, PointerButton::Left);
+    test.frame();
+    test.ui.drag_to(from + Vec2::new(40.0, 0.0));
+    test.frame();
+    let dragged = place(&test);
+    let held = |test: &SessionHarness| {
+        let pane = &test.session.main_window.graph_panes[&GraphId::Main];
+        pane.gestures.holds_pointer()
     };
+    assert!(held(&test), "premise");
 
-    test.apply(select());
-    assert!(!owed_then_clear(&mut test), "one edit, a selection");
-    test.requests.push_graph(GraphId::Main, select());
-    test.drain();
-    assert!(!owed_then_clear(&mut test), "the queue, a selection");
-
-    test.apply(rename("one"));
-    assert!(owed_then_clear(&mut test), "one edit, a rename");
-    test.requests.push_graph(GraphId::Main, rename("two"));
-    test.drain();
-    assert!(owed_then_clear(&mut test), "the queue, a rename");
-    assert!(test.undo());
-    assert!(owed_then_clear(&mut test), "an undo of a rename");
-    let SessionHarness {
-        session, requests, ..
-    } = &mut test;
-    session.redo(requests);
-    assert!(owed_then_clear(&mut test), "a redo of a rename");
+    let tab = TabRef::Preferences;
+    apply(&mut test, DockOperation::OpenTab { tab });
+    assert_eq!(test.ui.rect(footer), None, "premise: the tab covers it");
+    assert!(!held(&test));
+    apply(&mut test, DockOperation::CloseTab { tab });
+    assert!(test.ui.rect(footer).is_some());
+    test.ui.drag_to(from + Vec2::new(90.0, 0.0));
+    test.frame();
+    assert_eq!(place(&test), dragged);
 }
 
 /// A window resized in one step draws its panes for the new size in that frame: a node only the
@@ -721,10 +710,8 @@ fn a_held_gesture_holds_the_pointer_in_every_pane() {
     test.frame();
     test.ui.drag_to(bare + Vec2::new(40.0, 0.0));
     test.frame();
-    let breaker = &test.session.main_window.graph_panes[&right]
-        .gestures
-        .breaker_ui;
-    assert!(!breaker.in_flight());
+    let gestures = &test.session.main_window.graph_panes[&right].gestures;
+    assert!(!gestures.holds_pointer());
     test.ui.release(PointerButton::Right);
     test.frame();
     test.ui.right_click(port);

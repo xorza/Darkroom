@@ -21,8 +21,8 @@ use crate::gui::theme::hover::Hover;
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
 /// position in the paint stack, and what it declares. The leaf of the context chain.
 ///
-/// A [`GraphCtx`] is all it takes to resolve one, so the hit sweep, the input stage and the record
-/// all read nodes through this type. Facts only a record has settled, the effective selection and
+/// A [`GraphCtx`] is all it takes to resolve one, so the hit sweep, the update and the record all
+/// read nodes through this type. Facts only a record has settled, the effective selection and
 /// the cull region, stay on [`DrawCtx`](crate::gui::pane::graph_ui::draw_ctx::DrawCtx).
 ///
 /// `Copy`, and the borrows are taken once at [`Self::resolve`]: one library lookup per node.

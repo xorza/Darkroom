@@ -2,15 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use crate::gui::frame::canvas_action::CanvasMenu;
-use crate::gui::ui_action::Ui;
+use glam::Vec2;
 use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::graph_ctx::GraphCtx;
-
 use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
+use crate::gui::ui_action::Ui;
 
 /// A context popup latched by a right-click on a canvas item, a node body or a tie. Wraps
 /// [`AnchoredMenu`] with the item `K` the menu was opened on, which the open latched frames before
@@ -45,8 +45,7 @@ impl<K: Copy> ItemMenu<K> {
     }
 
     /// Closes the menu when the document no longer `holds` its target, as a Delete or an undo
-    /// leaves it while the popup stays open, so its picks would apply to nothing. Called before
-    /// each [`Self::show`].
+    /// leaves it while the popup stays open, so its picks would apply to nothing.
     pub(crate) fn retain(&mut self, holds: impl FnOnce(K) -> bool) {
         if self.menu.is_open()
             && let Some(target) = self.target
@@ -56,23 +55,18 @@ impl<K: Copy> ItemMenu<K> {
         }
     }
 
-    /// Opens on `target`, anchored at the pointer, and selects it if it is not part of the
-    /// selection, so the chosen action targets a coherent set ("select then act"). Returns that
-    /// selection edit, committed well before the pick lands frames later.
-    ///
-    /// `target` comes from a click on its widget, so the document holds it at the open;
-    /// [`Self::retain`] keeps that true while the popup stays.
+    /// Opens on `target`, right-clicked at `at` in the window, and selects it if it is not part of
+    /// the selection, so the chosen action targets a coherent set ("select then act"). Returns that
+    /// selection edit.
     pub(crate) fn open_on(
         &mut self,
-        ui: &mut Ui,
+        at: Vec2,
         graph_ctx: GraphCtx<'_>,
         target: K,
     ) -> Option<GraphIntent>
     where
         K: Into<ItemId>,
     {
-        // `None` only when the pointer left the window between the click and this read.
-        let at = ui.pointer_pos()?;
         self.target = Some(target);
         self.menu.open_at(at);
         let item = target.into();

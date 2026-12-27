@@ -29,6 +29,9 @@ use crate::gui::app::export_dialog::bundle_wid;
 use crate::gui::command::Command;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;
+use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::library_folder_wid;
@@ -1072,14 +1075,18 @@ fn chained(assets: Assets, waker: Waker) -> Chained {
     }
 }
 
-fn wires_anchored(app: &App) -> usize {
+fn wires_anchored(app: &mut App, window: &Window) -> usize {
     use crate::gui::port_ref::PortRef;
 
-    let geometry = app.session.geometry();
-    let view = &app.session.open.document().main_view;
-    app.session
-        .open
-        .document()
+    let (session, stage) = app.staged(window);
+    let doc = DocCtx::new(stage.ctx, &session.open);
+    let graph_ctx = GraphCtx::of(doc, GraphId::Main, window.display());
+    let geometry = CanvasScenes::of(window, graph_ctx)
+        .expect("the canvas recorded")
+        .geometry();
+    let document = session.open.document();
+    let view = &document.main_view;
+    document
         .graphs
         .main()
         .wiring()
@@ -1109,14 +1116,14 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
     let Chained { mut counted, .. } = chained(host.assets(), host.ui().waker());
     host.frame(target.as_target(), &mut counted);
     assert_eq!(counted.passes, 2, "the warmup and the pass past it");
-    assert_eq!(wires_anchored(&counted.app), 3);
+    assert_eq!(wires_anchored(&mut counted.app, host.ui()), 3);
 }
 
-/// The input stage acts on a frame's input once, over the frame's two passes: a click on a
-/// node's body selects, on bare canvas clears, a right click opens the node's menu, and a
-/// drag's latch and stop move a node, or a rubber band, once.
+/// What the pointer does on the canvas is on screen in its own frame, by one record: a click on a
+/// node's body selects, on bare canvas clears, a right click opens the node's menu, and a drag's
+/// latch and stop move a node, or a rubber band.
 #[test]
-fn the_input_stage_acts_once_over_a_frames_two_passes() {
+fn the_canvas_answers_the_pointer_in_one_record() {
     use palantir::{Locator, PointerButton};
 
     use crate::gui::pane::graph_ui::{canvas, wid};
@@ -1145,7 +1152,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
 
     assert_eq!(
         click(&mut ui, &mut counted, body.into(), PointerButton::Left),
-        2,
+        1,
         "a click on a body"
     );
     assert_eq!(selected(&counted), 1, "the click selected");
@@ -1153,14 +1160,14 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
     let bare = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
     assert_eq!(
         click(&mut ui, &mut counted, bare.into(), PointerButton::Left),
-        2,
+        1,
         "a click on bare canvas"
     );
     assert_eq!(selected(&counted), 0, "the click cleared it");
 
     assert_eq!(
         click(&mut ui, &mut counted, body.into(), PointerButton::Right),
-        2,
+        1,
         "a right click on a body"
     );
     assert_eq!(selected(&counted), 1, "the right click selected");
@@ -1187,7 +1194,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         .rect(wid::footer(GraphId::Main, node))
         .expect("the node shows")
         .center();
-    assert_eq!(drag(&mut ui, &mut counted, footer), [2, 2], "a node's drag");
+    assert_eq!(drag(&mut ui, &mut counted, footer), [1, 1], "a node's drag");
     assert_eq!(
         counted
             .app
@@ -1201,7 +1208,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         "the node followed"
     );
     let band = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
-    assert_eq!(drag(&mut ui, &mut counted, band), [2, 2], "a band's drag");
+    assert_eq!(drag(&mut ui, &mut counted, band), [1, 1], "a band's drag");
 
     let title = ui
         .widgets(Some("File"))
@@ -1432,7 +1439,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
-    assert_eq!(wires_anchored(&counted.app), 3);
+    assert_eq!(wires_anchored(&mut counted.app, ui.ui()), 3);
     // The node's body, which a hidden node does not list; a delete and its undo keep the id.
     let body = |ui: &Harness| {
         ui.widgets(None)
@@ -1459,7 +1466,11 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
 
     for by_keyboard in [true, false] {
         delete(&mut ui, &mut counted);
-        assert_eq!(wires_anchored(&counted.app), 1, "the other wire");
+        assert_eq!(
+            wires_anchored(&mut counted.app, ui.ui()),
+            1,
+            "the other wire"
+        );
         if by_keyboard {
             ui.key(Command::Undo.chord_keys());
         } else {
@@ -1470,7 +1481,11 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
         let report = ui.frame_app(&mut counted);
         assert_eq!(counted.passes, 2, "by keyboard {by_keyboard}");
         assert!(body(&ui).is_some(), "by keyboard {by_keyboard}");
-        assert_eq!(wires_anchored(&counted.app), 3, "by keyboard {by_keyboard}");
+        assert_eq!(
+            wires_anchored(&mut counted.app, ui.ui()),
+            3,
+            "by keyboard {by_keyboard}"
+        );
         assert!(!report.repaint_requested, "by keyboard {by_keyboard}");
     }
 }
@@ -1693,9 +1708,8 @@ fn a_dialog_goes_with_its_document() {
     );
 }
 
-/// A Replace confirmed in a compound locked while its dialog was up is refused in the click's two
-/// passes, its reason on the status line; one that lands leaves neither a relayout nor a run
-/// owed past its frame.
+/// A Replace confirmed in a compound locked while its dialog was up is refused in the click's
+/// frame, its reason on the status line; one that lands leaves no run owed past its frame.
 #[test]
 fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
     let compound = CompoundId::from_u128(1);
@@ -1719,8 +1733,7 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
         ui.key(Key::Enter);
         counted.passes = 0;
         ui.frame_app(&mut counted);
-        // The wires of a changed graph end where the first pass puts the ports.
-        assert_eq!(counted.passes, if locked { 1 } else { 2 });
+        assert_eq!(counted.passes, 1);
         let app = &mut counted.app;
         assert!(app.session.dialog.is_none(), "answered");
         let refusal = EditRefusal::ReadOnly {
@@ -1741,7 +1754,6 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
             held.iter().any(|node| node.func_id() == Some(load.id())),
             !locked
         );
-        assert!(!app.requests.owes_relayout());
         assert!(!app.requests.take_run());
     }
 }

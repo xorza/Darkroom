@@ -5,7 +5,6 @@ use std::mem;
 
 use common::ErrorChain;
 use palantir::DockOperation;
-use palantir::widget::Recorder;
 use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::tab_ref::TabRef;
@@ -30,16 +29,10 @@ use crate::gui::frame::app_command::AppCommand;
 ///
 /// Nothing is dropped or reordered within a tier. Across tiers there is no order to keep.
 ///
-/// It also holds what the frame owes palantir's layout engine: any level that strands the canvas's
-/// cross-frame geometry says so here, and `App` spends it once. A debt outlives the drains and
-/// goes from the input stage to the record that spends it. Refused: a value each level returns,
-/// which came up six levels by hand and which a test app could drop.
 #[derive(Debug, Default)]
 pub(crate) struct Requests {
     document: DocumentQueue,
     app: VecDeque<AppCommand>,
-    /// Whether anything stranded the canvas's cross-frame geometry since the last spend.
-    relayout_owed: bool,
     /// Whether a document opened or an edit changed what a run reads since the last spend; Run on
     /// Change runs for it once a frame however many edits landed.
     run_owed: bool,
@@ -130,11 +123,6 @@ impl Requests {
         self.app.pop_front()
     }
 
-    /// Owe a relayout: something remeasured, so the cached geometry read next frame would be stale.
-    pub(crate) const fn owe_relayout(&mut self) {
-        self.relayout_owed = true;
-    }
-
     pub(crate) fn land(&mut self, facts: EditFacts) {
         self.owe_after(facts);
         if let Some(refusal) = facts.refused {
@@ -160,11 +148,8 @@ impl Requests {
         }
     }
 
-    /// Owe what the edit that reported `facts` strands: a relayout if it changed a definition,
-    /// which all that sizes a node is part of, a run if it changed what a run reads; and note that
-    /// it landed. A move owes neither, as a drag lands one each frame.
+    /// Owe a run if the edit that reported `facts` changed what a run reads, and note that it landed.
     pub(crate) const fn owe_after(&mut self, facts: EditFacts) {
-        self.relayout_owed |= facts.definition;
         self.run_owed |= facts.program;
         self.edit_landed |= facts.committed && facts.refused.is_none();
     }
@@ -184,37 +169,6 @@ impl Requests {
     /// what a run reads.
     pub(crate) const fn take_run(&mut self) -> bool {
         mem::replace(&mut self.run_owed, false)
-    }
-
-    /// Ask `ui` for the relayout owed, if one is; one pass answers however many levels owed it. A
-    /// wire reads its port's rect, which only a layout gives, so a node's first record cannot draw
-    /// its wires: the sizing pass egui's `Grid` takes through `request_discard`.
-    pub(crate) fn spend_relayout(&mut self, ui: &mut Recorder) {
-        if mem::take(&mut self.relayout_owed) {
-            ui.request_relayout();
-        }
-    }
-
-    /// Drop the relayout owed by what a record is yet to show.
-    pub(crate) const fn forgive_relayout(&mut self) {
-        self.relayout_owed = false;
-    }
-
-    /// Whether no tier holds a request.
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.document.is_empty() && self.app.is_empty()
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod test_internals {
-    use crate::gui::frame::requests::Requests;
-
-    impl Requests {
-        /// Whether a relayout is owed and not spent.
-        pub(crate) const fn owes_relayout(&self) -> bool {
-            self.relayout_owed
-        }
     }
 }
 

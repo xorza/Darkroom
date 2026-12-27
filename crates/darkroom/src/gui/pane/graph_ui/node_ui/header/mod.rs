@@ -21,8 +21,10 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
+use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::pane::graph_ui::CanvasAction;
+use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
@@ -44,14 +46,14 @@ const NODE_NAME_MIN_WIDTH: f32 = 40.0;
 /// drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
 /// feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
 /// dimmed, where nothing starts or lands.
-fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let (theme, graph, own) = (
         node.theme(),
         node.graph_ctx.graph(),
         TriggerPort::from(node.node_id),
     );
-    let geometry = record.stage.ctx.geometry();
+    let geometry = record.draw_ctx.geometry();
     let (wid, ink, hovered, tooltip) = if node.has_own_trigger() {
         (
             wid::trigger_glyph(graph, own),
@@ -71,7 +73,7 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     } else {
         return;
     };
-    PortGlyph::arrow(
+    let glyph = PortGlyph::arrow(
         wid,
         theme.port.size,
         theme.port.paint(Hover::from(hovered), ink),
@@ -79,15 +81,18 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     .margin(theme.port_margin(PortKind::Input, theme.port.radius()))
     .tooltip(tooltip)
     .show(ui, theme);
+    if node.has_own_trigger() {
+        handle::drags(ui, glyph, graph, Grip::Trigger(own));
+    }
 }
 
 /// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
 /// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
-pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let (theme, node) = (record.node.theme(), record.node);
     Panel::hstack()
         .id_salt("header")
-        .visibility(record.stage.ctx.words())
+        .visibility(record.draw_ctx.words())
         .size(SizeSpec::FILL_W)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
@@ -138,7 +143,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
         });
     // The rule goes with the words: a node at the title level reads as one face.
     Separator::horizontal()
-        .visibility(record.stage.ctx.words())
+        .visibility(record.draw_ctx.words())
         .show(ui);
 }
 
@@ -326,7 +331,7 @@ fn cache_button_wid(graph: GraphId, node_id: NodeId) -> WidgetId {
 /// [`GraphIntent::RenameNode`]; a single click selects (the label would otherwise swallow the
 /// body's click). Read-only on a ghost node, whose record is a frozen snapshot, and in a compound
 /// that takes no edit.
-fn title(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+fn title(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
     let title = EditableLabel::new(node.name())
@@ -342,12 +347,14 @@ fn title(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
             UiAction::edit(graph, GraphIntent::RenameNode { node_id, to })
         });
     if !EditableLabel::is_editing(ui, title.id) {
-        title.on_click(ui, move |click| {
-            let action = CanvasAction::Click {
-                item: ItemId::Node(node_id),
+        let item = ItemId::Node(node_id);
+        handle::drags(ui, title, graph, Grip::Item(item));
+        title.on_click(ui, move |click| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Select {
+                item,
                 mode: ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT)),
-            };
-            UiAction::Canvas { graph, action }
+            },
         });
     }
 }

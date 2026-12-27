@@ -1,9 +1,9 @@
-use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use std::sync::Arc;
 
-use scenarium::{GraphId, NodeId, PortId};
-
 use super::*;
+use scenarium::{NodeId, PortId};
+
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 
 /// "Add preview" spawns a node already reading the port it was raised from, offset clear of it, as
 /// one batch, so a single undo removes the node and its wire.

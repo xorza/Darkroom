@@ -4,13 +4,15 @@
 //! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. The sensing glyph each cell terminates a
 //! wire on is the shared [`PortGlyph`] widget's.
 
+use std::iter;
+
 use glam::Vec2;
 use palantir::{
     Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Response, Sense, SizeSpec, Spacing,
     Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
-use scenarium::{ConstValue, DataType};
+use scenarium::{ConstValue, DataType, GraphId, InputPort};
 use scenarium::{EventDecl, EventPort, Numbered, TriggerPort};
 use scenarium::{GhostBinding, GhostSource, InputState};
 
@@ -20,11 +22,13 @@ use crate::core::edit::plan::Plan;
 use crate::core::preview_func;
 use crate::gui::format::shown_value::ShownValue;
 use crate::gui::format::type_label::TypeLabel;
+use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
-use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
+use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
@@ -48,7 +52,7 @@ const COL_VALUE: u16 = 1;
 const COL_SPACER: u16 = 2;
 const COL_OUTPUT: u16 = COL_SPACER + 1;
 
-pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, row_tracks: &mut Vec<Track>) {
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Track>) {
     let (theme, node) = (record.node.theme(), record.node);
     // Events list under the outputs in the same column, a row per output and per event; ghost ports
     // list under the declared ones on their side.
@@ -151,7 +155,7 @@ impl PortLabel<'_> {
     }
 }
 
-fn input_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+fn input_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     for input in node.inputs() {
         input_label_cell(ui, record, input);
@@ -180,7 +184,7 @@ fn input_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
 }
 
-fn output_cells(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+fn output_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let output_count = node.port_count(PortKind::Output);
     for output in node.outputs() {
@@ -213,10 +217,19 @@ fn grid_row(idx: usize) -> u16 {
 
 /// Opens `menu`'s context menu where `response` is secondary-clicked: the cell's or its port
 /// circle's, as the glyph consumes hits over its rect and nothing bubbles to the cell.
-fn opens_port_menu(ui: &mut Ui, response: Response, menu: WidgetId) {
-    response.on_secondary_click(ui, move |click| UiAction::OpenPortMenu {
-        menu,
-        at: click.at,
+fn opens_port_menu(ui: &mut Ui, response: Response, graph: GraphId, menu: WidgetId) {
+    response.on_secondary_click(ui, move |click| UiAction::Canvas {
+        graph,
+        action: CanvasAction::OpenPortMenu { menu, at: click.at },
+    });
+}
+
+/// A double click on `response` toggles what `port` holds: clear it, a ghost included, or seed the
+/// default constant when unbound.
+fn toggles_binding(ui: &mut Ui, response: Response, graph: GraphId, port: InputPort) {
+    response.on_double_click(ui, move |_| UiAction::Canvas {
+        graph,
+        action: CanvasAction::ToggleBinding(port),
     });
 }
 
@@ -229,8 +242,8 @@ fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
 
 /// Column 0: the input port circle and label, plus the right-click binding menu. The circle's
 /// `WidgetId` is `wid::port_circle(port)`, so `CanvasGeometry`, snap and draw reconstruct it.
-fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCtx<'_>) {
-    let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
+fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
+    let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
     let theme = node_ctx.theme();
     let port = input.port_ref();
     let tooltip = PortTooltip {
@@ -296,46 +309,19 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
         });
     let glyph = cell.inner;
     let menu_wid = cell.response.id;
-    let acts = draw_ctx.pointer() == PointerClaim::Free;
-    if acts {
-        opens_port_menu(ui, cell.response, menu_wid);
-        if let Some(glyph) = glyph {
-            opens_port_menu(ui, glyph, menu_wid);
+    let read_only = node_ctx.read_only();
+    let graph = node_ctx.graph_ctx.graph();
+    for response in iter::once(cell.response).chain(glyph) {
+        opens_port_menu(ui, response, graph, menu_wid);
+        if !read_only {
+            toggles_binding(ui, response, graph, input.port());
         }
     }
-    // Double-click on the circle or label toggles the binding: clear it (a ghost included), or seed
-    // the default const when unbound.
-    //
-    // Adding or removing a `Const` resizes the node. The intent drains at the end of this pass and
-    // the edit owes a second, so the body re-arranges at its settled size before the frame paints;
-    // its wires follow a frame later.
-    let read_only = node_ctx.read_only();
-    if acts
-        && !read_only
-        && (cell.response.left.double_clicked()
-            || glyph.is_some_and(|glyph| glyph.left.double_clicked()))
-    {
-        match input.binding() {
-            None if input.ghost().is_some() => record.stage.out.push_graph(
-                record.node.graph_ctx.graph(),
-                GraphIntent::set_input(input.port(), None),
-            ),
-            None => {
-                if let Some(default) = input.default() {
-                    record.stage.out.push_graph(
-                        record.node.graph_ctx.graph(),
-                        GraphIntent::set_input(input.port(), Binding::Const(default)),
-                    );
-                }
-            }
-            Some(_) => record.stage.out.push_graph(
-                record.node.graph_ctx.graph(),
-                GraphIntent::set_input(input.port(), None),
-            ),
-        }
+    if let Some(glyph) = glyph {
+        handle::drags(ui, glyph, graph, Grip::Port(port));
     }
     Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
-        let (graph, port) = (node_ctx.graph_ctx.graph(), input.port());
+        let port = input.port();
         let set =
             move |to: Option<Binding>| UiAction::edit(graph, GraphIntent::set_input(port, to));
         let default = input.default();
@@ -370,13 +356,13 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
 /// Column 1: the inline const editor for an input bound to a `Const`, the empty field for one bound
 /// to nothing that could hold one, a ghost constant's kept value; a wired input's value is its
 /// wire.
-fn value_cell(ui: &mut Ui, record: &NodeRecord<'_, '_>, input: InputCtx<'_>) {
+fn value_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
     let node_ctx = record.node;
     let value = match InputField::of(input) {
         InputField::Const(value) => Some(value),
         InputField::Empty => None,
         InputField::KeptConst(value) => {
-            value_col(ui, record.stage.ctx.words(), input, |ui| {
+            value_col(ui, record.draw_ctx.words(), input, |ui| {
                 kept_value(ui, node_ctx.theme(), value);
             });
             return;
@@ -387,7 +373,7 @@ fn value_cell(ui: &mut Ui, record: &NodeRecord<'_, '_>, input: InputCtx<'_>) {
         theme: node_ctx.const_editor_theme(),
         wid: wid::const_editor(node_ctx.graph_ctx.graph(), input.port()),
     };
-    let words = record.stage.ctx.words();
+    let words = record.draw_ctx.words();
     value_col(ui, words, input, |ui| {
         input_field::record(ui, input, value, field);
     });
@@ -416,8 +402,8 @@ fn value_col<R>(
 
 /// Column 3: the output label and circle; the fill column pins it right and the circle overhangs
 /// the edge.
-fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'_>) {
-    let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
+fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
+    let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
     let theme = node_ctx.theme();
     let port = output.port_ref();
     let data_type = output.data_type();
@@ -444,7 +430,7 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
             PortLabel {
                 name: output.name(),
                 tooltip,
-                words: record.stage.ctx.words(),
+                words: record.draw_ctx.words(),
             }
             .show(ui, theme);
             PortGlyph::circle(wid, theme.port.size, fill)
@@ -454,25 +440,18 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
         });
     let glyph = cell.inner;
     let menu_wid = cell.response.id;
-    // An output may feed many inputs, so a double-click on its circle clears each consumer; as on
-    // the input side, the second pass re-arranges every node that lost a wire, and the wires left
-    // follow a frame later.
+    // An output may feed many inputs, so a double-click on its circle clears each consumer.
     let read_only = node_ctx.read_only();
-    let acts = draw_ctx.pointer() == PointerClaim::Free;
-    if acts && !read_only && glyph.left.double_clicked() {
-        record.stage.out.extend_graph(
-            record.node.graph_ctx.graph(),
-            node_ctx
-                .graph_ctx
-                .wires()
-                .filter(|(_, producer)| *producer == output.port())
-                .map(|(consumer, _)| GraphIntent::set_input(consumer, None)),
-        );
+    let (graph, output) = (node_ctx.graph_ctx.graph(), output.port());
+    if !read_only {
+        glyph.on_double_click(ui, move |_| UiAction::Canvas {
+            graph,
+            action: CanvasAction::ClearConsumers(output),
+        });
     }
-    if acts {
-        opens_port_menu(ui, cell.response, menu_wid);
-        opens_port_menu(ui, glyph, menu_wid);
-    }
+    handle::drags(ui, glyph, graph, Grip::Port(port));
+    opens_port_menu(ui, cell.response, graph, menu_wid);
+    opens_port_menu(ui, glyph, graph, menu_wid);
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
     Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
@@ -484,7 +463,6 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .ports
                 .center(node_ctx.graph_ctx.view(), port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
-            let (graph, output) = (node_ctx.graph_ctx.graph(), output.port());
             MenuItem::new("Add preview")
                 .disabled(read_only)
                 .show(ui)
@@ -507,9 +485,9 @@ struct EventRow<'a> {
 }
 
 impl EventRow<'_> {
-    fn show(self, ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+    fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
         let Self { row, event } = self;
-        let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
+        let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let theme = node_ctx.theme();
         let node_id = node_ctx.node_id;
         let margin = theme.port_margin(PortKind::Output, theme.port.radius());
@@ -534,10 +512,11 @@ impl EventRow<'_> {
                     .style(&label_style(ui, theme))
                     .visibility(draw_ctx.words())
                     .show(ui);
-                PortGlyph::arrow(wid, theme.port.size, fill)
+                let glyph = PortGlyph::arrow(wid, theme.port.size, fill)
                     .margin(margin)
                     .tooltip(tooltip)
                     .show(ui, theme);
+                handle::drags(ui, glyph, node_ctx.graph_ctx.graph(), Grip::Event(ev));
             });
     }
 }
@@ -552,9 +531,9 @@ struct TriggerRow<'a> {
 }
 
 impl TriggerRow<'_> {
-    fn show(self, ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+    fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
         let Self { row, trigger, name } = self;
-        let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
+        let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let theme = node_ctx.theme();
         let margin = theme.port_margin(PortKind::Input, theme.port.radius());
         let wid = wid::trigger_glyph(node_ctx.graph_ctx.graph(), trigger);
@@ -571,10 +550,12 @@ impl TriggerRow<'_> {
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                PortGlyph::arrow(wid, theme.port.size, fill)
+                let glyph = PortGlyph::arrow(wid, theme.port.size, fill)
                     .margin(margin)
                     .tooltip(tooltip)
                     .show(ui, theme);
+                let graph = node_ctx.graph_ctx.graph();
+                handle::drags(ui, glyph, graph, Grip::Trigger(trigger));
                 Text::new(name)
                     .style(&label_style(ui, theme))
                     .visibility(draw_ctx.words())
@@ -601,9 +582,9 @@ struct GhostRow<'a> {
 }
 
 impl GhostRow<'_> {
-    fn show(self, ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+    fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
         let Self { row, ghost } = self;
-        let (node_ctx, draw_ctx) = (record.node, record.stage.ctx);
+        let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let (graph_ctx, theme) = (node_ctx.graph_ctx, node_ctx.theme());
         let graph = graph_ctx.graph();
         let geometry = draw_ctx.geometry();
@@ -731,20 +712,12 @@ impl GhostRow<'_> {
             return;
         };
         let read_only = node_ctx.read_only();
-        let acts = record.stage.ctx.pointer() == PointerClaim::Free;
-        if acts
-            && !read_only
-            && (cell.response.left.double_clicked() || cell.inner.left.double_clicked())
-        {
-            record
-                .stage
-                .out
-                .push_graph(graph, GraphIntent::set_input(input, None));
-        }
         let menu_wid = cell.response.id;
-        if acts {
-            opens_port_menu(ui, cell.response, menu_wid);
-            opens_port_menu(ui, cell.inner, menu_wid);
+        for response in [cell.response, cell.inner] {
+            opens_port_menu(ui, response, graph, menu_wid);
+            if !read_only {
+                toggles_binding(ui, response, graph, input);
+            }
         }
         Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
             // Re-home: what the ghost held moves to an input of the node that takes it, in one

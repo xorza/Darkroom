@@ -5,8 +5,7 @@
 //! nothing. [`SessionHarness::frame`] drives a real record pass, the only way to exercise
 //! hit-testing, response routing and pane scoping.
 //!
-//! [`SessionHarness::frame`] returns the shell's commands of the update and of every record pass, in
-//! order, and runs none.
+//! [`SessionHarness::frame`] returns the shell's commands of the update, in order, and runs none.
 
 use std::{iter, vec};
 
@@ -24,9 +23,12 @@ use crate::core::wake;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
@@ -54,7 +56,18 @@ struct SessionFrame<'a> {
     commands: Vec<AppCommand>,
 }
 
-impl SessionFrame<'_> {
+impl<'a> SessionFrame<'a> {
+    const fn ctx(&self) -> AppCtx<'a> {
+        AppCtx::new(
+            self.theme,
+            self.library,
+            self.run_state,
+            self.shared,
+            self.preferences.run_mode,
+            None,
+        )
+    }
+
     fn take_commands(&mut self) {
         self.commands
             .extend(iter::from_fn(|| self.requests.pop_app()));
@@ -70,43 +83,23 @@ impl App for SessionFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        let ctx = AppCtx::new(
-            self.theme,
-            self.library,
-            self.run_state,
-            self.shared,
-            self.preferences.run_mode,
-            None,
-        );
         let mut stage = Stage {
-            ctx,
+            ctx: self.ctx(),
             out: &mut *self.requests,
         };
+        self.session.open_update(window, &mut stage);
         for action in actions {
             self.session.answer(window, action, &mut stage, commands);
         }
+        self.session.settle(window, &mut stage);
         self.take_commands();
-        self.requests.forgive_relayout();
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window.clone());
-        let ctx = AppCtx::new(
-            self.theme,
-            self.library,
-            self.run_state,
-            self.shared,
-            self.preferences.run_mode,
-            None,
-        );
-        let mut stage = Stage {
-            ctx,
-            out: &mut *self.requests,
-        };
-        self.session.open_pass(ui, &mut stage);
         self.session.record(
             ui,
-            &mut stage,
+            self.ctx(),
             WindowParts {
                 preferences: self.preferences,
                 status: StatusInputs {
@@ -116,8 +109,6 @@ impl App for SessionFrame<'_> {
                 checker: self.checker.tile(),
             },
         );
-        self.take_commands();
-        self.requests.spend_relayout(ui);
     }
 }
 
@@ -143,13 +134,6 @@ pub(crate) struct SessionHarness {
     pub(crate) requests: Requests,
     /// Whether the last [`Self::frame`] asked for another.
     pub(crate) repaint_requested: bool,
-}
-
-impl Session {
-    /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
-    pub(crate) fn geometry(&self) -> &CanvasGeometry {
-        self.main_window.graph_panes[&GraphId::Main].geometry()
-    }
 }
 
 impl SessionHarness {
@@ -184,6 +168,23 @@ impl SessionHarness {
         }
     }
 
+    /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
+    pub(crate) fn geometry(&self) -> &CanvasGeometry {
+        let window = self.ui.ui();
+        let app = AppCtx::new(
+            &self.theme,
+            &self.library,
+            &self.run_state,
+            &self.shared,
+            self.preferences.run_mode,
+            None,
+        );
+        let doc = DocCtx::new(app, &self.session.open);
+        let ctx = GraphCtx::of(doc, GraphId::Main, window.display());
+        let scene = CanvasScenes::of(window, ctx).expect("the canvas recorded");
+        scene.geometry()
+    }
+
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
         self.run_state
@@ -206,8 +207,7 @@ impl SessionHarness {
         took
     }
 
-    /// One editor frame, `App::sweep`'s work then its record passes; returns every pass's
-    /// commands.
+    /// One editor frame, `App::sweep`'s work then its update and record; returns its commands.
     pub(crate) fn frame(&mut self) -> Vec<AppCommand> {
         let Self {
             ui,
@@ -225,10 +225,9 @@ impl SessionHarness {
             repaint_requested,
         } = self;
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
-        // the document and the window's caches. The rest of the sync drains a `RuntimeHost` this
+        // the document. The rest of the sync drains a `RuntimeHost` this
         // harness has no reason to build.
         run_state.previews_mut().reconcile(session.open.document());
-        session.reconcile_caches();
         let mut frame = SessionFrame {
             window,
             session,

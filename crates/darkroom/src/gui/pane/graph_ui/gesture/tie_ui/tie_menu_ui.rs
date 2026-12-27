@@ -1,7 +1,7 @@
 //! [`TieMenuUi`]: the menu a right-click on a tie opens. `crates/darkroom/AGENTS.md`, "Wire ties",
 //! "One wire leaves through the tie's menu", holds the decision.
 
-use crate::gui::ui_action::{Ui, UiAction};
+use glam::Vec2;
 use palantir::{Configure, InternedStr, MenuItem, MenuSeparator, fmt};
 
 use crate::core::document::tie::{TieAngle, TieId};
@@ -12,45 +12,50 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Right-click on a tie: release one of its wires, pin or free its angle, or remove it. A
 /// Release entry under the pointer lights its strand, so the pick names the wire it shows.
 #[derive(Default, Debug)]
 pub(crate) struct TieMenuUi {
     menu: ItemMenu<TieId>,
-    lit: Option<WireKey>,
 }
 
 impl TieMenuUi {
     pub(crate) const fn reset(&mut self) {
         self.menu.reset();
-        self.lit = None;
     }
 
     pub(crate) const fn in_flight(&self) -> bool {
         self.menu.is_open()
     }
 
-    pub(crate) const fn lit(&self) -> Option<WireKey> {
-        self.lit
-    }
-
-    /// Opens the menu on `tie`, which the input stage just saw right-clicked; see
-    /// [`ItemMenu::open_on`]. Returns the selection edit, when it needs one.
+    /// See [`ItemMenu::open_on`].
     pub(crate) fn open_on(
         &mut self,
-        ui: &mut Ui,
+        at: Vec2,
         graph_ctx: GraphCtx<'_>,
         tie: TieId,
     ) -> Option<GraphIntent> {
-        self.menu.open_on(ui, graph_ctx, tie)
+        self.menu.open_on(at, graph_ctx, tie)
     }
 
-    /// Records the menu. `ties` is the last pass's layout, whose band angle a Pin keeps.
-    pub(crate) fn record(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, ties: &TieLayout) {
+    /// Closes the menu of a tie that is gone.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
+        self.menu
+            .retain(|tie| graph_ctx.view().ties.contains_key(&tie));
+    }
+
+    /// Records the menu and returns the wire its row under the pointer releases. `ties` is the
+    /// pass's layout, whose band angle a Pin keeps.
+    pub(crate) fn record(
+        &self,
+        ui: &mut Ui,
+        graph_ctx: GraphCtx<'_>,
+        ties: &TieLayout,
+    ) -> Option<WireKey> {
         let (view, graph) = (graph_ctx.view(), graph_ctx.graph());
         let mut lit = None;
-        self.menu.retain(|tie| view.ties.contains_key(&tie));
         self.menu.show(ui, graph, CanvasMenu::Tie, |ui, tie| {
             for (&wire, route) in &view.routes {
                 if !route.contains(tie) {
@@ -88,7 +93,7 @@ impl TieMenuUi {
                 UiAction::edit(graph, GraphIntent::RemoveTie { tie })
             });
         });
-        self.lit = lit;
+        lit
     }
 }
 

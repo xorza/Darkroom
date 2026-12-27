@@ -17,7 +17,7 @@ use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::shared_library::{LibraryEntry, Listing};
+use crate::core::shared_library::Listing;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::MAIN;
 use crate::gui::pane::graph_ui::pane_header::library_actions::{LibraryActions, listing};
@@ -91,7 +91,7 @@ pub(super) fn show(
     ui: &mut Ui,
     graph_ctx: GraphCtx<'_>,
     compound: CompoundId,
-    library: &mut LibraryActions,
+    library: &LibraryActions,
 ) {
     let theme = graph_ctx.theme();
     let document = graph_ctx.document();
@@ -154,7 +154,7 @@ pub(super) fn show(
             .show(ui);
     }
     let listing = listing(graph_ctx, compound);
-    let standing = standing(listing, side, |entry| library.state(graph_ctx, entry));
+    let standing = standing(listing, side, || library.state());
     if let Some(standing) = standing {
         Text::new(fmt!(ui, "\u{b7} {standing}"))
             .style(&muted)
@@ -170,10 +170,10 @@ pub(super) fn show(
 fn standing(
     listing: Listing<'_>,
     side: &CompoundSide,
-    state: impl FnOnce(&LibraryEntry) -> SyncState,
+    state: impl FnOnce() -> SyncState,
 ) -> Option<&'static str> {
     match listing {
-        Listing::One(entry) if !side.follows => Some(state(entry).label()),
+        Listing::One(_) if !side.follows => Some(state().label()),
         Listing::OpenFile => Some("this is the library's file"),
         Listing::Several => Some("in several versions in the library"),
         Listing::Absent if side.follows => Some("not found in the library"),
@@ -211,7 +211,7 @@ mod tests {
                 follows,
                 ..CompoundSide::new(&Graph::default())
             };
-            let said = |listing| standing(listing, &side, |_| unreachable!("no entry is listed"));
+            let said = |listing| standing(listing, &side, || unreachable!("no entry is listed"));
             assert_eq!(said(Listing::Absent), absent, "{follows} {shared}");
             assert_eq!(said(Listing::Outdated), None, "{follows} {shared}");
         }

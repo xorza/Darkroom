@@ -1,16 +1,14 @@
 //! [`NodeRecord`]: one node body's record pass.
 
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 
-/// One node body as the record pass draws it: the node, and the stage of the canvas pass it sits
-/// in.
+/// One node body as the record pass draws it: the node, and the canvas pass it sits in.
 ///
 /// `Ui` stays outside: palantir hands each nested panel's body its own `Ui`, so a context holding
 /// one could not ride into the closures recording the children.
 #[derive(Debug)]
-pub(super) struct NodeRecord<'a, 'o> {
+pub(super) struct NodeRecord<'a> {
     pub(super) node: NodeCtx<'a>,
-    pub(super) stage: Stage<'o, DrawCtx<'a>>,
+    pub(super) draw_ctx: DrawCtx<'a>,
 }

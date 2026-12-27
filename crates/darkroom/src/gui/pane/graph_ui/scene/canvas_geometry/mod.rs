@@ -3,8 +3,8 @@ use std::fmt::Debug;
 
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Rect, Size};
-use scenarium::{EventPort, NodeId, Subscription, TriggerPort};
+use palantir::{Rect, Size, WidgetId};
+use scenarium::{EventPort, GraphId, NodeId, Subscription, TriggerPort};
 
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::gui::graph_ctx::GraphCtx;
@@ -18,35 +18,27 @@ use crate::gui::port_ref::{PortKind, PortRef};
 
 pub(crate) mod port_layer;
 
-/// The canvas's response-derived geometry: a per-frame snapshot of every port-ish glyph plus the
-/// cross-frame node-size cache, all filled by one [`Self::rebuild`] pass polling
-/// [`Recorder::response_for`](palantir::widget::Recorder::response_for) on deterministic widget ids. Rebuilt in
-/// [`crate::gui::pane::graph_ui::GraphUi::input`] and reused by
-/// [`crate::gui::pane::graph_ui::GraphUi::record`]. Each glyph snapshot keeps the few fields read
-/// of it, not the whole `Response`; a glyph that did not record answers every question with no.
+/// Where the nodes' glyphs stand and how large the nodes are, read off the layout of the last pass
+/// by one [`Self::rebuild`] on deterministic widget ids.
 ///
 /// Where a glyph sits is not stored: a center is its node's position in the view the caller reads
-/// plus the glyph's measured offset ([`PortLayer::center`]), so nothing has to move with a node the
-/// frame's drain moved.
+/// plus the glyph's measured offset ([`PortLayer::center`]), so nothing has to move with a node an
+/// action moved. A pass that measured it otherwise than its own layout does records again
+/// ([`Self::expect`]).
 ///
-/// **The one place a node body's rect is polled, and a port glyph's one level down.**
-/// [`Self::rebuild`] reads each response once, so every caller agrees on where a node is, in world
-/// coords (cull, breaker, rubber band, view fitting). Nobody else calls
-/// `response_for(wid::body(..))`. What lies under the pointer is not read off a rect, which sees
-/// through what lies on top: [`PortLayer::drop_target`] says it for a glyph, and
-/// [`Recorder::is_drop_within`](palantir::widget::Recorder::is_drop_within) for a body.
+/// **A node's rect is asked here, and a port glyph's one level down**, so every caller agrees on
+/// where a node is, in world coords (cull, breaker, rubber band, view fitting). What lies under the
+/// pointer is not read off a rect, which sees through what lies on top:
+/// [`Drag::over`](palantir::Drag::over) says it.
 #[derive(Default, Debug)]
 pub(crate) struct CanvasGeometry {
     pub(crate) ports: PortLayer<PortRef>,
-    /// Event glyphs (the white triangles under a node's outputs), keyed by [`EventPort`]; the drag
-    /// source for event wires.
+    /// Event glyphs (the white triangles under a node's outputs), keyed by [`EventPort`].
     pub(crate) events: PortLayer<EventPort>,
     /// Trigger glyphs, keyed by [`TriggerPort`]: a node's own, the arrow on the header of a sink
-    /// and of an instance with a trigger, and the `Outputs` node's rows. The drop target for
-    /// event wires.
+    /// and of an instance with a trigger, and the `Outputs` node's rows.
     pub(crate) triggers: PortLayer<TriggerPort>,
-    /// Ghost ports' hollow dots, where a ghost wire ends. A layer of its own, so no wire drag
-    /// starts on one or snaps to one.
+    /// Ghost ports' hollow dots, where a ghost wire ends.
     pub(crate) ghost_ports: PortLayer<PortRef>,
     /// Ghost events' glyphs; [`Self::ghost_ports`] for a ghost subscription's emitter end.
     pub(crate) ghost_events: PortLayer<EventPort>,
@@ -60,8 +52,7 @@ pub(crate) struct CanvasGeometry {
     /// culled node after an edit, a frame that draws the whole graph. Read through
     /// [`Self::node_world_rect`].
     ///
-    /// Only the size is cached, never the position: `NodeCtx::pos` is mirrored pre-record and a
-    /// cached corner would be a frame behind.
+    /// Only the size is cached, never the position, which the document has.
     measured: HashMap<NodeId, Measured>,
     has_unmeasured: bool,
 }
@@ -112,31 +103,29 @@ impl CanvasGeometry {
         self.measured.retain(|id, _| keep(*id));
     }
 
-    /// One walk over every node, and over the ports of each that recorded; the body poll is the
-    /// node's cached size. Clears and refills the per-frame snapshots whole. `laid_out` is the
-    /// definition revision the rects in `ui` were recorded from.
+    /// One walk over every node, and over the glyphs of each that recorded; the body's rect is the
+    /// node's cached size. `laid_out` is the definition revision the rects in `ui` were recorded
+    /// from.
     pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, laid_out: Option<u64>) {
-        self.ports.begin_frame();
-        self.events.begin_frame();
-        self.triggers.begin_frame();
-        self.ghost_ports.begin_frame();
-        self.ghost_events.begin_frame();
-        self.ghost_triggers.begin_frame();
+        self.ports.begin_pass();
+        self.events.begin_pass();
+        self.triggers.begin_pass();
+        self.ghost_ports.begin_pass();
+        self.ghost_events.begin_pass();
+        self.ghost_triggers.begin_pass();
         self.has_unmeasured = false;
+        let graph = graph_ctx.graph();
         let cur = graph_ctx.open().definition_revision();
-        let drop_target = ui.drop_target();
         for (&node_id, placement) in &graph_ctx.view().node_placements {
             let resolve = || NodeCtx::resolve(graph_ctx, node_id, placement.pos);
-            let body = ui.response_for(wid::body(graph_ctx.graph(), node_id));
             // A node that didn't record has no glyph that did either: nothing to measure, and
             // nothing of it interacts. A culled node costs two lookups, not one per glyph, and is
             // resolved once per edit of a definition.
-            let Some(rect) = body.layout_rect else {
+            let Some(rect) = ui.layout_rect(wid::body(graph, node_id)) else {
                 self.keep_unchanged(node_id, cur, resolve);
                 continue;
             };
             let n = resolve();
-            let node_min = rect.min;
             let before = self.measured.get(&node_id).and_then(|held| held.of);
             let of = before
                 .filter(|of| laid_out == Some(of.definitions))
@@ -148,34 +137,60 @@ impl CanvasGeometry {
                 });
             let size = rect.size;
             self.measured.insert(node_id, Measured { size, of });
-            for kind in [PortKind::Input, PortKind::Output] {
-                for port in n.ports(kind) {
-                    let r = ui.response_for(wid::port_circle(graph_ctx.graph(), port));
-                    self.ports.record(port, r, node_min, drop_target);
+            for glyph in glyphs(n) {
+                let shown = ui.response_for(glyph.wid(graph));
+                if let Some(at) = shown.layout_rect {
+                    self.measure(glyph, at.center() - rect.min);
+                }
+                if shown.hovered() {
+                    self.hover(glyph);
                 }
             }
-            for ev in n.event_ports() {
-                let r = ui.response_for(wid::event_glyph(graph_ctx.graph(), ev));
-                self.events.record(ev, r, node_min, drop_target);
-            }
-            for ghost in n.ghost_trigger_ports() {
-                let r = ui.response_for(wid::ghost_trigger_glyph(graph_ctx.graph(), ghost));
-                self.ghost_triggers.record(ghost, r, node_min, drop_target);
-            }
-            for trigger in n.trigger_ports() {
-                let r = ui.response_for(wid::trigger_glyph(graph_ctx.graph(), trigger));
-                self.triggers.record(trigger, r, node_min, drop_target);
-            }
-            for ghost in n.ghost_inputs().chain(n.ghost_outputs()) {
-                let r = ui.response_for(wid::ghost_port(graph_ctx.graph(), ghost.port));
-                self.ghost_ports
-                    .record(ghost.port, r, node_min, drop_target);
-            }
-            for ghost in n.ghost_events() {
-                let r = ui.response_for(wid::ghost_event(graph_ctx.graph(), ghost.event));
-                self.ghost_events
-                    .record(ghost.event, r, node_min, drop_target);
-            }
+        }
+    }
+
+    /// Say where this pass took `node`, which it recorded, and its glyphs to stand, so that a layout
+    /// which puts one elsewhere records again: its wires are on its ports in the frame it changes.
+    pub(crate) fn expect(&self, ui: &mut Ui, node: NodeCtx<'_>) {
+        let graph = node.graph_ctx.graph();
+        let body = wid::body(graph, node.node_id);
+        let size = self.measured.get(&node.node_id).map(|held| held.size);
+        ui.expect_center(body, body, size.map(|size| Vec2::from(size) * 0.5));
+        for glyph in glyphs(node) {
+            ui.expect_center(glyph.wid(graph), body, self.offset(glyph));
+        }
+    }
+
+    fn measure(&mut self, glyph: Glyph, offset: Vec2) {
+        match glyph {
+            Glyph::Port(port) => self.ports.measure(port, offset),
+            Glyph::Event(event) => self.events.measure(event, offset),
+            Glyph::Trigger(trigger) => self.triggers.measure(trigger, offset),
+            Glyph::GhostPort(port) => self.ghost_ports.measure(port, offset),
+            Glyph::GhostEvent(event) => self.ghost_events.measure(event, offset),
+            Glyph::GhostTrigger(trigger) => self.ghost_triggers.measure(trigger, offset),
+        }
+    }
+
+    const fn hover(&mut self, glyph: Glyph) {
+        match glyph {
+            Glyph::Port(port) => self.ports.hover(port),
+            Glyph::Event(event) => self.events.hover(event),
+            Glyph::Trigger(trigger) => self.triggers.hover(trigger),
+            Glyph::GhostPort(port) => self.ghost_ports.hover(port),
+            Glyph::GhostEvent(event) => self.ghost_events.hover(event),
+            Glyph::GhostTrigger(trigger) => self.ghost_triggers.hover(trigger),
+        }
+    }
+
+    fn offset(&self, glyph: Glyph) -> Option<Vec2> {
+        match glyph {
+            Glyph::Port(port) => self.ports.offset(port),
+            Glyph::Event(event) => self.events.offset(event),
+            Glyph::Trigger(trigger) => self.triggers.offset(trigger),
+            Glyph::GhostPort(port) => self.ghost_ports.offset(port),
+            Glyph::GhostEvent(event) => self.ghost_events.offset(event),
+            Glyph::GhostTrigger(trigger) => self.ghost_triggers.offset(trigger),
         }
     }
 
@@ -263,6 +278,47 @@ impl CanvasGeometry {
             }
         }
     }
+}
+
+/// A glyph of a node that a wire ends on, by the layer that holds it.
+#[derive(Clone, Copy, Debug)]
+enum Glyph {
+    Port(PortRef),
+    Event(EventPort),
+    Trigger(TriggerPort),
+    GhostPort(PortRef),
+    GhostEvent(EventPort),
+    GhostTrigger(TriggerPort),
+}
+
+impl Glyph {
+    fn wid(self, graph: GraphId) -> WidgetId {
+        match self {
+            Self::Port(port) => wid::port_circle(graph, port),
+            Self::Event(event) => wid::event_glyph(graph, event),
+            Self::Trigger(trigger) => wid::trigger_glyph(graph, trigger),
+            Self::GhostPort(port) => wid::ghost_port(graph, port),
+            Self::GhostEvent(event) => wid::ghost_event(graph, event),
+            Self::GhostTrigger(trigger) => wid::ghost_trigger_glyph(graph, trigger),
+        }
+    }
+}
+
+/// Every glyph `node` shows.
+fn glyphs(node: NodeCtx<'_>) -> impl Iterator<Item = Glyph> {
+    let ports = [PortKind::Input, PortKind::Output];
+    let ports = ports.into_iter().flat_map(move |kind| node.ports(kind));
+    let ghosts = node.ghost_inputs().chain(node.ghost_outputs());
+    ports
+        .map(Glyph::Port)
+        .chain(node.event_ports().map(Glyph::Event))
+        .chain(node.trigger_ports().map(Glyph::Trigger))
+        .chain(ghosts.map(|ghost| Glyph::GhostPort(ghost.port)))
+        .chain(
+            node.ghost_events()
+                .map(|ghost| Glyph::GhostEvent(ghost.event)),
+        )
+        .chain(node.ghost_trigger_ports().map(Glyph::GhostTrigger))
 }
 
 /// The center of `key` in the layer its wire ends in, of `[live, ghost]`. A committed wire joins

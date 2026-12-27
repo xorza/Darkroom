@@ -1,18 +1,13 @@
-//! The in-flight gesture controllers, plus the machinery they share.
+//! What a drag over the canvas does while it is held, and the menus over it.
 //!
-//! Each owns one gesture's cross-frame state, consumes only the
-//! [`CanvasGesture`](crate::gui::pane::graph_ui::canvas_input::CanvasGesture) variant the canvas
-//! classified for it, and emits intents rather than editing the document, so the precedence among
-//! them lives in one match upstairs.
-//!
-//! [`gestures`] holds and drives them in order. The shared halves: [`group_drag`], the
-//! press-frame position snapshot behind every node drag; [`glyph_drag`], a drag from one glyph to
-//! another; [`item_menu`] over [`anchored_menu`], the popups; and [`button_stroke`], a stroke held
-//! by the button that latched it. A gesture in flight is an `Option` of its state.
+//! Each gesture owns the state one drag keeps from step to step and emits intents rather than
+//! editing the document. [`gestures`] holds the one in flight and hands it each step. The shared
+//! halves: [`group_drag`], behind every node drag; [`glyph_drag`], a drag from one glyph to another;
+//! and [`item_menu`] over [`anchored_menu`], the popups.
 
+pub(crate) mod aim;
 pub(crate) mod anchored_menu;
 pub(crate) mod breaker_ui;
-pub(crate) mod button_stroke;
 pub(crate) mod gestures;
 pub(crate) mod glyph_drag;
 pub(crate) mod group_drag;

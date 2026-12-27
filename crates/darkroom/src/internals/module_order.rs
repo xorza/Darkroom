@@ -63,14 +63,13 @@ fn no_module_of_the_graph_pane_imports_against_the_order() {
     ModuleOrder {
         within: "gui::pane::graph_ui",
         tiers: &[
-            &["canvas", "canvas_input", "selection", "wid"],
+            &["canvas", "canvas_input", "handle", "selection", "wid"],
             &["canvas_bg", "empty_hint", "scene"],
-            &["draw_ctx", "unsettled_ctx"],
+            &["draw_ctx", "probe"],
+            &["draw", "node_ui"],
+            &["canvas_scene"],
             &["canvas_ctx"],
-            &["probe"],
-            &["draw"],
             &["gesture"],
-            &["node_ui"],
             &["pane_header"],
         ],
         outside: &["test_internals"],

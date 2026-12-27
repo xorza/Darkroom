@@ -21,8 +21,8 @@
 //! - **`drag`**: one node moves, and the wires on it reroute.
 //! - **`preview`**: the preview node the viewer shows publishes a new 24 MP image, as a run
 //!   publishes one.
-//! - **`click`**, CPU alone: a press and a release in turn on bare canvas, which the input stage
-//!   handles, so each frame records once.
+//! - **`click`**, CPU alone: a press and a release in turn on bare canvas, which the update
+//!   answers, so each frame records once.
 //! - **`typing`**, CPU alone: a key and a Backspace in turn in a text const, which a record reads,
 //!   so each frame records twice.
 //!
@@ -33,7 +33,7 @@
 //! the intents a command raises and their commit, or an undo.
 //!
 //! A scenario changes the editor as production does: the camera and the drag are one held
-//! gesture of edit intents through `Session::apply_edit`, whose relayout the frame takes.
+//! gesture of edit intents through `Session::apply_edit`, ahead of the frame.
 
 use common::{Buffer2, USize2};
 use imaginarium::PlanarImage;
@@ -467,22 +467,23 @@ impl App for Editor {
         self.run_state
             .previews_mut()
             .reconcile(self.session.open.document());
-        self.session.reconcile_caches();
-        for action in actions {
-            let ctx = AppCtx::new(
+        let mut stage = Stage {
+            ctx: AppCtx::new(
                 &self.theme,
                 self.library.cur(),
                 &self.run_state,
                 &self.shared,
                 self.preferences.run_mode,
                 None,
-            );
-            let out = &mut self.requests;
-            self.session
-                .answer(window, action, &mut Stage { ctx, out }, commands);
+            ),
+            out: &mut self.requests,
+        };
+        self.session.open_update(window, &mut stage);
+        for action in actions {
+            self.session.answer(window, action, &mut stage, commands);
         }
+        self.session.settle(window, &mut stage);
         self.run_commands();
-        self.requests.forgive_relayout();
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
@@ -495,24 +496,15 @@ impl App for Editor {
             self.preferences.run_mode,
             None,
         );
-        let mut stage = Stage {
-            ctx,
-            out: &mut self.requests,
-        };
-        self.session.open_pass(ui, &mut stage);
         self.session.record(
             ui,
-            &mut stage,
+            ctx,
             WindowParts {
-                preferences: &mut self.preferences,
+                preferences: &self.preferences,
                 status: StatusInputs::default(),
                 checker: self.checker.tile(),
             },
         );
-        if !self.requests.is_empty() {
-            ui.request_repaint();
-        }
-        self.requests.spend_relayout(ui);
     }
 }
 

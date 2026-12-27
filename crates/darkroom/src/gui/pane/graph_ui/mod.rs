@@ -1,36 +1,38 @@
 //! The graph pane: the band over it, the pan/zoom canvas, and everything recorded on it.
 //!
-//! [`scene`] is what a pass reads, [`gesture`] turns input into intents, [`draw`] draws between the
-//! node bodies and [`node_ui`] is the body itself. [`canvas`] holds the two nested canvases' ids
-//! and the coordinate space between them.
+//! [`scene`] is what a pass reads, [`gesture`] turns drags and clicks into intents, [`draw`] draws
+//! between the node bodies and [`node_ui`] is the body itself. [`canvas`] holds the two nested
+//! canvases' ids and the coordinate space between them; [`handle`] gives what a pointer takes hold
+//! of its rows.
 //!
-//! This file is [`GraphUi`]: its cross-frame state, the two phases that drive it
-//! ([`GraphUi::input`] and [`GraphUi::record`]) and the cache sweep ([`GraphUi::retain_nodes`]).
+//! This file is [`GraphUi`]: the state the update writes and the record reads. What a record keeps
+//! for the next one, and for the actions ahead of it, is [`CanvasScene`].
 
 pub(crate) mod canvas;
 pub(crate) mod canvas_bg;
 pub(crate) mod canvas_ctx;
 pub(crate) mod canvas_input;
+pub(crate) mod canvas_scene;
 pub(crate) mod draw;
 pub(crate) mod draw_ctx;
 pub(crate) mod empty_hint;
 pub(crate) mod gesture;
+pub(crate) mod handle;
 pub(crate) mod node_ui;
 pub(crate) mod pane_header;
 pub(crate) mod probe;
 pub(crate) mod scene;
 pub(crate) mod selection;
-pub(crate) mod unsettled_ctx;
 pub(crate) mod wid;
 
 use glam::Vec2;
 use palantir::{
-    Chrome, Configure, EditEnd, EditableLabel, Panel, Sense, SizeSpec, TranslateScale, UiCommands,
-    Window,
+    Chrome, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size, SizeSpec, TranslateScale,
+    UiCommands, Window,
 };
-use scenarium::{CompoundId, Graph};
+use scenarium::{Binding, CompoundId, GraphId, InputPort, InputState};
 
-use crate::core::document::graph_revision::GraphRevision;
+use crate::core::document::tie::TieAngle;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command::clip_commands;
@@ -41,67 +43,34 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::pane::graph_ui::canvas::Aim;
-use crate::gui::pane::graph_ui::canvas_bg::CanvasBg;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{Escape, EscapeScope, PointerClaim};
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScene;
 use crate::gui::pane::graph_ui::draw::wire::{WireEmphasis, WirePass, WireSet};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
+use crate::gui::pane::graph_ui::gesture::aim::Aim;
+use crate::gui::pane::graph_ui::gesture::gestures::{Gestures, HeldGesture, PointerClaim};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::Purpose;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::TiePass;
-use crate::gui::pane::graph_ui::node_ui::{NodePass, NodeUi};
+use crate::gui::pane::graph_ui::gesture::{breaker_ui, tie_ui};
 use crate::gui::pane::graph_ui::pane_header::PaneHeader;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
+use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
+use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
 use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
-use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
-use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::selection::Selection;
-use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
 use crate::gui::ui_action::Ui;
 
-/// The graph pane's UI state: cross-frame geometry, the `NodeUi`, the inspection panels and the
-/// in-flight gesture controllers.
+/// The graph pane's UI state: the gestures in flight, the menus, a framing that waits for its
+/// layout and what the header asks of the library.
 ///
 /// One per graph a tab shows; two can be on screen, so what one key or pointer does across panes is
 /// `MainWindow`'s.
-///
-/// **Bare-canvas gesture arbitration.**
-/// [`CanvasGesture::classify`](canvas_input::CanvasGesture::classify) resolves once per frame, in
-/// `input`, which gesture latches; each controller consumes only its own variant. Scroll and pinch
-/// coexist with the latch gestures, so they stay in `CameraGesture::input`. Node panels and port
-/// circles hit-test first in the inner canvas, so a gesture reaches the bare canvas only when it
-/// missed them.
 #[derive(Default, Debug)]
 pub(crate) struct GraphUi {
-    /// The record frame [`Self::input`] last ran on, or `None` before its first.
-    ///
-    /// Input runs only while a pane shows the graph, so a gap means the canvas was away. Counted by
-    /// [`Window::record_frame_idx`](palantir::Window::record_frame_idx), not [`Window::render_frame_idx`](palantir::Window::render_frame_idx), which also counts paint-only frames
-    /// (an idle caret blink) and would open a false gap that drops in-flight gestures.
-    last_input_frame: Option<u64>,
-    bg: CanvasBg,
-    /// Port centers, node sizes and world rects, rebuilt in [`Self::input`]. Outlives the scene (a
-    /// culled node's ports still resolve off it), so [`Self::retain_nodes`] sweeps it. Tests read
-    /// it through `internals`' `GraphUi::geometry`.
-    geometry: CanvasGeometry,
-    ties: TieLayout,
-    /// The body of each node; keeps focus hysteresis and scratch, no gesture.
-    node_ui: NodeUi,
-    /// The controllers in flight, each dropped by [`Self::open_pass`] on a tab switch.
     pub(crate) gestures: Gestures,
-    /// A framing a command asked for, until the pane and its nodes have a size. The last of a frame
+    /// A framing a command asked for, until the pane and its nodes have a size. The last one asked
     /// wins.
     framing: Option<ViewFraming>,
-    /// The graph revision the node caches were last swept at; a node leaves only with a step that
-    /// moves it.
-    swept_at: Option<GraphRevision>,
-    /// The definition revision the last record drew, which the rects of the next input stage are
-    /// laid out from.
-    recorded_at: Option<u64>,
-    /// Whether another pane held the pointer when this one last read its input.
-    others: PointerClaim,
     header: PaneHeader,
 }
 
@@ -116,42 +85,52 @@ impl GraphUi {
         self.header.library.answer(compound, action, stage);
     }
 
-    /// Do what a row over the canvas, or a command, asked. Where the canvas is not shown nothing opens
-    /// on it.
+    /// Do what a row over the canvas, or a command, asked. Where the canvas has not recorded, or its
+    /// tab is behind another, nothing opens on it. `others` is what the other panes hold: beside a
+    /// gesture that holds the pointer a second button selects, opens and starts nothing.
     pub(crate) fn answer(
         &mut self,
         window: &Window,
         action: CanvasAction,
+        others: PointerClaim,
         stage: &mut Stage<'_, GraphCtx<'_>>,
         commands: &mut UiCommands,
     ) {
-        let graph_ctx = stage.ctx;
+        let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
         let graph = graph_ctx.graph();
+        let canvas = CanvasCtx::of(window, graph_ctx);
+        let may_act = self.gestures.may_act(others);
         let gestures = &mut self.gestures;
         match action {
-            CanvasAction::Frame(framing) => self.framing = Some(framing),
+            CanvasAction::Frame(framing) => {
+                self.framing = Some(framing);
+                self.land_framing(window, stage);
+            }
             CanvasAction::AddNode { at } => {
-                if let Some(aim) = Aim::of(window, graph_ctx, at) {
-                    gestures.new_node_ui.open(graph_ctx, Purpose::Add, aim);
+                if let Some(ctx) = canvas {
+                    let aim = Aim::of(ctx, at);
+                    let palette = &mut gestures.new_node_ui;
+                    palette.open(Purpose::Add, aim, graph_ctx, commands);
                 }
             }
             CanvasAction::Replace { node_id, at } => {
-                if graph_ctx.contains(node_id)
-                    && let Some(aim) = Aim::of(window, graph_ctx, at)
+                if let Some(ctx) = canvas
+                    && graph_ctx.contains(node_id)
                 {
-                    let purpose = Purpose::Replace(node_id);
-                    gestures.new_node_ui.open(graph_ctx, purpose, aim);
+                    let (purpose, aim) = (Purpose::Replace(node_id), Aim::of(ctx, at));
+                    let palette = &mut gestures.new_node_ui;
+                    palette.open(purpose, aim, graph_ctx, commands);
                 }
             }
             CanvasAction::Paste { text, at } => {
-                if let Some(aim) = Aim::of(window, graph_ctx, at) {
-                    clip_commands::paste(&text, graph_ctx, aim.world, stage.out);
+                if let Some(ctx) = canvas {
+                    clip_commands::paste(&text, graph_ctx, Aim::of(ctx, at).world, out);
                 }
             }
             CanvasAction::Rename(node_id) => {
                 if let Some(node) = graph_ctx.node(node_id) {
-                    if let Some(to) = self.camera_showing(window, node) {
-                        stage.out.push_graph(graph, GraphIntent::SetViewport { to });
+                    if let Some(to) = canvas.and_then(|ctx| camera_showing(ctx, node)) {
+                        out.push_graph(graph, GraphIntent::SetViewport { to });
                     }
                     EditableLabel::start_editing(commands, wid::rename(graph, node_id));
                 }
@@ -159,8 +138,56 @@ impl GraphUi {
             CanvasAction::CloseMenu(CanvasMenu::Palette) => gestures.new_node_ui.close(),
             CanvasAction::CloseMenu(CanvasMenu::Node) => gestures.node_menu.reset(),
             CanvasAction::CloseMenu(CanvasMenu::Tie) => gestures.tie_menu.reset(),
+            CanvasAction::Drag { grip, drag } => {
+                if let Some(ctx) = canvas {
+                    gestures.drag(grip, drag, others, ctx, out, commands);
+                }
+            }
+            CanvasAction::Scroll(scroll) => {
+                if let Some(ctx) = canvas {
+                    gestures.camera.scroll(scroll, ctx, out);
+                }
+            }
+            CanvasAction::Click { on, button, click } if may_act => {
+                if let Some(ctx) = canvas {
+                    gestures.click(on, button, click, ctx, out, commands);
+                }
+            }
+            CanvasAction::Select { item, mode } if may_act => {
+                if graph_ctx.view().holds(item) {
+                    let selected = GraphIntent::click(mode, graph_ctx.selected(), item);
+                    out.extend_graph(graph, selected);
+                }
+            }
+            CanvasAction::ToggleBinding(port) if may_act => {
+                out.extend_graph(graph, toggled_binding(graph_ctx, port));
+            }
+            CanvasAction::ClearConsumers(output) if may_act => {
+                out.extend_graph(
+                    graph,
+                    graph_ctx
+                        .wires()
+                        .filter(|(_, producer)| *producer == output)
+                        .map(|(consumer, _)| GraphIntent::set_input(consumer, None)),
+                );
+            }
+            CanvasAction::FreeAngle(tie) if may_act => {
+                if graph_ctx.view().ties.contains_key(&tie) {
+                    let angle = TieAngle::Auto;
+                    out.push_graph(graph, GraphIntent::SetTieAngle { tie, angle });
+                }
+            }
+            CanvasAction::OpenPortMenu { menu, at } if may_act => {
+                Menu::open_at(commands, menu, at);
+            }
+            CanvasAction::Click { .. }
+            | CanvasAction::Select { .. }
+            | CanvasAction::ToggleBinding(_)
+            | CanvasAction::ClearConsumers(_)
+            | CanvasAction::FreeAngle(_)
+            | CanvasAction::OpenPortMenu { .. } => {}
             CanvasAction::Search(query) => {
-                gestures.new_node_ui.search(query, stage.ctx, commands);
+                gestures.new_node_ui.search(query, graph_ctx, commands);
             }
             CanvasAction::PaletteKey(key) => gestures.new_node_ui.walk(key, commands),
             CanvasAction::EndSearch(end) => {
@@ -171,195 +198,96 @@ impl GraphUi {
             CanvasAction::PickNode(idx) => {
                 gestures.new_node_ui.pick(idx, stage);
             }
-            CanvasAction::Click { item, mode } => {
-                let clicked = GraphIntent::click(mode, stage.ctx.selected(), item);
-                stage.out.extend_graph(stage.ctx.graph(), clicked);
-            }
         }
     }
 
-    pub(crate) fn sweep(&mut self, graph: &Graph, revision: GraphRevision) {
-        if self.swept_at != Some(revision) {
-            self.retain_nodes(graph);
-            self.swept_at = Some(revision);
-        }
-    }
-
-    /// See [`CanvasGeometry::retain_nodes`].
-    pub(crate) fn retain_nodes(&mut self, graph: &Graph) {
-        self.geometry.retain_nodes(|node_id| graph.holds(node_id));
-    }
-
-    /// Whether this input stage is the canvas's first after being away, or its first ever. That
-    /// edge owes a relayout: a canvas that never recorded has no cached geometry, and a dock op
-    /// raises no edit fact.
-    ///
-    /// The previous frame and *this* frame (the input stage and a settle read the same
-    /// [`Window::record_frame_idx`](palantir::Window::record_frame_idx)) both mean *still here*; only a wider gap is an absence.
-    fn appearing(&mut self, frame: u64) -> bool {
-        let appearing = self
-            .last_input_frame
-            .is_none_or(|last| last.saturating_add(1) < frame);
-        self.last_input_frame = Some(frame);
-        appearing
-    }
-
-    pub(crate) fn input(
-        &mut self,
-        ui: &mut Ui,
-        escape: EscapeScope,
-        others: PointerClaim,
-        stage: &mut Stage<'_, GraphCtx<'_>>,
-    ) {
+    /// Lands a pending framing once the canvas has a size, and its nodes where the framing reads
+    /// them. A pane just opened has neither until it records.
+    pub(crate) fn land_framing(&mut self, window: &Window, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
-        self.open_pass(ui.record_frame_idx(), stage.out);
-        // One classification for the whole frame; each controller applies it to its own state, and
-        // one with nothing in flight does nothing.
-        let input = self.gestures.read_input(ui, graph_ctx, escape, others);
-        self.others = others;
-        let camera = self
-            .gestures
-            .camera
-            .input(ui, &mut stage.with(UnsettledCtx::new(graph_ctx, input)));
-        // The record draws through the camera this frame leaves, so every later controller reads
-        // the pointer through it.
-        let graph_ctx = graph_ctx.with_camera(camera.landed(ui.display()));
-        let unsettled = UnsettledCtx::new(graph_ctx, input);
-        self.gestures
-            .before_geometry(ui, &mut stage.with(unsettled));
-        self.geometry.rebuild(ui, graph_ctx, self.recorded_at);
-        self.gestures.input(
-            ui,
-            &mut stage.with(CanvasCtx::new(unsettled, &self.geometry)),
-            &self.ties,
-        );
-        if input.escape == Escape::Deselects && !graph_ctx.selected().is_empty() {
-            stage
-                .out
-                .push_graph(graph_ctx.graph(), GraphIntent::clear_selection());
-        }
-        // Taking the table back `&mut` is what ends the stage above: nothing below may read it.
-        self.finish_geometry(ui, stage);
-    }
-
-    /// The camera with the title of `node` at the pane's center, at the zoom it has; `None` for one
-    /// in view. A field opens only on a node that records, and a command its node is out of view of
-    /// moves the camera to it, as focusing an element of a page scrolls it into view
-    /// ([`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus)).
-    fn camera_showing(&self, window: &Window, node: NodeCtx<'_>) -> Option<Viewport> {
-        let camera = node.graph_ctx.camera();
-        let pane = canvas::size(window, node.graph_ctx.graph())?;
-        let title = self
-            .geometry
-            .node_world_rect(node.node_id, node.pos)
-            .map_or(node.pos, |rect| {
-                rect.min + Vec2::new(rect.size.w * 0.5, 0.0)
-            });
-        let shown = title * camera.zoom + camera.pan;
-        let inside = shown.cmpge(Vec2::ZERO).all() && shown.cmplt(pane).all();
-        (!inside).then(|| Viewport {
-            pan: pane * 0.5 - title * camera.zoom,
-            zoom: camera.zoom,
-        })
-    }
-
-    /// Readies the canvas for a record pass no input stage ran just before (the one past the first
-    /// frame's warmup, and a second pass): rebuilds the geometry and lands a framing the last
-    /// record raised. Refused: replaying the input stage, which ran each gesture again on a level
-    /// read.
-    pub(crate) fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        self.open_pass(ui.record_frame_idx(), stage.out);
-        self.geometry.rebuild(ui, stage.ctx, self.recorded_at);
-        self.gestures.settle(stage.ctx);
-        self.finish_geometry(ui, stage);
-    }
-
-    /// What opens every pass: a canvas back from being away drops the gesture state it left latched
-    /// (a held drag would resume under a pointer that moved on) and owes a relayout.
-    fn open_pass(&mut self, frame: u64, out: &mut Requests) {
-        if self.appearing(frame) {
-            self.gestures.reset();
-            self.node_ui.reset();
-            out.owe_relayout();
-        }
-    }
-
-    /// What follows a rebuilt geometry on any path: snapped ports read as hovered, a pending
-    /// framing lands, and a node with no measured size owes a relayout. Such a node records hidden
-    /// until its rects let its wires draw, so this ends with the next record.
-    fn finish_geometry(&mut self, ui: &Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        if self.geometry.has_unmeasured() {
-            stage.out.owe_relayout();
-        }
-        // Both wire gestures have settled their snap targets, and the flags this writes are
-        // document-unique, so the draw reads finished geometry.
-        self.gestures.wire_ui.bake_snap_hover(&mut self.geometry);
-        self.gestures
-            .subscription_ui
-            .bake_snap_hover(&mut self.geometry);
-        // A pane just opened has no size yet, nor its nodes.
         if let Some(framing) = self.framing
-            && !self.geometry.has_unmeasured()
-            && let Some(pane) = canvas::size(ui, stage.ctx.graph())
+            && let Some(ctx) = CanvasCtx::of(window, graph_ctx)
+            && (!framing.reads_nodes() || ctx.scene().has_measured(graph_ctx))
         {
             self.framing = None;
-            let moved = framing.intent(pane, stage.ctx, &self.geometry);
-            stage.out.extend_graph(stage.ctx.graph(), moved);
+            let camera = framing.camera(ctx.pane_size(), graph_ctx, ctx.scene().geometry());
+            let moved = camera.map(|to| GraphIntent::SetViewport { to });
+            stage.out.extend_graph(graph_ctx.graph(), moved);
         }
     }
 
-    /// Records one graph pane: its popups, the canvas and the band over it, scoped to `graph_ctx`.
-    /// Requests land on the stage in the order raised.
-    ///
-    /// The first record of a definition owes a pass, as the wires it draws end where the last one
-    /// put their ports: this debt gets an edit measured, where the drain's
-    /// ([`Requests::owe_after`]) gets it recorded. So a wire is off its port for one frame at most,
-    /// after an edit a widget raised. Refused: finer facts of an edit, a list each step has to keep
-    /// right.
-    pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let drawn = stage.ctx.open().definition_revision();
-        if self.recorded_at.replace(drawn) != Some(drawn) {
-            stage.out.owe_relayout();
+    /// Follow the document the frame's actions left, ahead of the record.
+    pub(crate) fn settle(&mut self, window: &Window, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+        let canvas = CanvasCtx::of(window, graph_ctx);
+        self.gestures.settle(graph_ctx, canvas, out);
+        if let GraphId::Compound(compound) = graph_ctx.graph() {
+            self.header.library.settle(graph_ctx, compound);
         }
-        self.record_popups(ui, stage.ctx);
+    }
+
+    /// Records one graph pane: its popups, the canvas and the band over it, scoped to `graph_ctx`,
+    /// with what it reads off the layout kept in `scene`.
+    pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, scene: &mut CanvasScene) {
+        scene.open_pass(ui, graph_ctx);
+        self.gestures.mark_snap(&mut scene.geometry);
+        let pane = ui.tracked_size(canvas::outer_wid(graph_ctx.graph()));
+        // A framing that waited for this layout shows in this very pass, and the update ahead of the
+        // next frame writes it.
+        let mut shown = graph_ctx;
+        if let Some(framing) = self.framing {
+            ui.request_repaint();
+            if let Some(pane) = pane
+                && let Some(camera) = framing.camera(Vec2::from(pane), graph_ctx, &scene.geometry)
+            {
+                shown = graph_ctx.with_camera(camera.landed(ui.display()));
+            }
+        }
+        let graph_ctx = shown;
+        scene.draw_through(graph_ctx);
+
+        let menus = &self.gestures;
+        menus.new_node_ui.record(ui, graph_ctx);
+        // The menu records every frame, as its popup's lifecycle depends on it.
+        menus.node_menu.record(ui, graph_ctx);
+        scene.lit = menus.tie_menu.record(ui, graph_ctx, &scene.ties);
         // The band records after the canvas, so its pills hit-test above it.
         Panel::zstack()
             .id_salt("graph_pane")
             .size(SizeSpec::FILL)
             .show(ui, |ui| {
-                self.record_canvas(ui, stage);
-                self.header.show(ui, stage.ctx);
+                self.record_canvas(ui, graph_ctx, scene, pane);
+                self.header.show(ui, graph_ctx);
             });
     }
 
-    fn record_popups(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-        let gestures = &mut self.gestures;
-        gestures.new_node_ui.record(ui, graph_ctx);
-        // The menu records every frame, as its popup's lifecycle depends on it.
-        gestures.node_menu.record(ui, graph_ctx);
-        gestures.tie_menu.record(ui, graph_ctx, &self.ties);
-    }
-
-    fn record_canvas(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let graph_ctx = stage.ctx;
-        let geometry = &self.geometry;
-        self.ties.rebuild(graph_ctx.view(), |wire| {
-            WireSpan::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))
-        });
+    /// `pane` is the canvas's size as last laid out.
+    fn record_canvas(
+        &self,
+        ui: &mut Ui,
+        graph_ctx: GraphCtx<'_>,
+        scene: &mut CanvasScene,
+        pane: Option<Size>,
+    ) {
+        let CanvasScene {
+            geometry,
+            ties,
+            cut,
+            tied,
+            lit,
+            bg,
+            node_ui,
+            ..
+        } = scene;
+        let (geometry, ties) = (&*geometry, &*ties);
         let theme = graph_ctx.theme();
         let viewport = graph_ctx.camera();
+        let held = self.gestures.held();
         // The selection to paint: the live rubber-band preview while a band is in flight, else
         // the committed set. The preview stays out of the document, so no edit is recorded.
-        let gestures = &mut self.gestures;
-        let held = gestures.held_item();
-        let pointer = match self.others {
-            PointerClaim::Held => PointerClaim::Held,
-            PointerClaim::Free => Gestures::pointer_claim([&*gestures]),
+        let selected = match held {
+            Some(HeldGesture::Band(band)) => Selection::swept(band.preview()),
+            _ => Selection::Committed(graph_ctx.selected()),
         };
-        let selected = gestures.selection_ui.preview().map_or_else(
-            || Selection::Committed(graph_ctx.selected()),
-            Selection::swept,
-        );
 
         // Outer canvas: covers the pane, paints the background and owns input routing for the bare
         // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` pans
@@ -368,95 +296,133 @@ impl GraphUi {
         // `.clip_rect()` pins the inner subtree's `paint_rect`s to the outer rect: without it, at
         // high zoom one off-screen node panel's screen rect can dwarf the surface and trip
         // `Damage::Full` every pan/zoom tick.
-        Panel::canvas()
+        let outer = Panel::canvas()
             .id(canvas::outer_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
             .clip_rect()
             .chrome(Chrome::new(theme.canvas.bg))
             .show(ui, |ui| {
-                self.bg.draw(ui, graph_ctx.graph(), theme, viewport);
-                let shown = graph_ctx.document().graphs.graph(graph_ctx.graph());
-                if shown.is_empty() && shown.ghost_nodes().next().is_none() {
-                    empty_hint::show(ui, graph_ctx.graph(), theme);
+                if let Some(pane) = pane {
+                    bg.draw(ui, graph_ctx, pane);
+                    let shown = graph_ctx.body();
+                    if shown.is_empty() && shown.ghost_nodes().next().is_none() {
+                        empty_hint::show(ui, graph_ctx.graph(), theme, pane);
+                    }
                 }
                 Panel::canvas()
                     .id(canvas::inner_wid(graph_ctx.graph()))
                     .size(SizeSpec::FILL)
                     .transform(TranslateScale::new(viewport.pan, viewport.zoom))
                     .show(ui, |ui| {
-                        let cull = CullRegion::new(
-                            ui.response_for(canvas::outer_wid(graph_ctx.graph()))
-                                .layout_rect
-                                .map(|rect| rect.size),
-                            &viewport,
-                            theme.elevation.card_reach(),
-                        );
                         // Built outside the probe scope so both passes read the same refs.
                         let draw_ctx = DrawCtx {
                             graph_ctx,
                             geometry,
                             selected,
-                            cull,
+                            cull: CullRegion::new(pane, &viewport, theme.elevation.card_reach()),
                             detail: DetailLevel::at(viewport.zoom, theme.font.body),
-                            held,
-                            pointer,
+                            held: self.gestures.held_item(),
                         };
-                        gestures.selection_ui.record(ui, draw_ctx);
-                        {
-                            let mut probe = gestures.breaker_ui.probe();
-                            let mut tie_line = gestures.tie_ui.probe();
-                            // One emphasis resolution for both wire families: any wire gesture
-                            // fades the standing set.
-                            let set = if gestures.wire_ui.in_flight()
-                                || gestures.subscription_ui.in_flight()
-                                || probe.is_active()
-                                || tie_line.is_active()
-                            {
-                                WireSet::Faded
-                            } else {
-                                WireSet::Standing
-                            };
-                            let emphasis = WireEmphasis::resolve(theme.canvas.bg, set);
-                            // Both renderers share these inputs. Event wires sit under the node
-                            // bodies like data wires and share the breaker probe, so they are all
-                            // cuttable.
-                            let mut wires = WirePass {
-                                draw_ctx,
-                                probe: &mut probe,
-                                tie_line: &mut tie_line,
-                                lit: gestures.tie_menu.lit(),
-                                emphasis: &emphasis,
-                                ties: &self.ties,
-                            };
-                            // Under the live wires, so a live wire crossing a ghost reads whole.
-                            wires.draw_ghost_wires(ui);
-                            wires.draw_data_wires(ui);
-                            wires.draw_event_wires(ui);
-                            // Over the wires they gather, under the node bodies, which win a press
-                            // over a band.
-                            TiePass {
-                                draw_ctx,
-                                ties: &self.ties,
-                                line: &mut tie_line,
-                            }
-                            .record(ui);
-                            // Back-to-front by depth (`GraphView::paint_order`), so a clicked node
-                            // raises.
-                            self.node_ui.draw_all(
-                                ui,
-                                &mut NodePass {
-                                    stage: stage.with(draw_ctx),
-                                    probe: &mut probe,
-                                },
-                            );
+                        if let Some(HeldGesture::Band(band)) = held {
+                            band.record(ui, draw_ctx);
                         }
-                        gestures.breaker_ui.record(ui, draw_ctx);
-                        gestures.tie_ui.record(ui, draw_ctx);
-                        gestures.wire_ui.record(ui, draw_ctx);
-                        gestures.subscription_ui.record(ui, draw_ctx);
+                        let (scribble, line) = match held {
+                            Some(HeldGesture::Cut(scribble)) => (Some(scribble), None),
+                            Some(HeldGesture::Tie(line)) => (None, Some(line)),
+                            _ => (None, None),
+                        };
+                        let mut probe = BreakerProbe::new(scribble, cut);
+                        let mut tie_line = TieProbe::new(line, tied);
+                        // One emphasis resolution for both wire families: any wire gesture fades the
+                        // standing set.
+                        let set = match held {
+                            Some(
+                                HeldGesture::Wire(_)
+                                | HeldGesture::Event(_)
+                                | HeldGesture::Cut(_)
+                                | HeldGesture::Tie(_),
+                            ) => WireSet::Faded,
+                            _ => WireSet::Standing,
+                        };
+                        let emphasis = WireEmphasis::resolve(theme.canvas.bg, set);
+                        // Both renderers share these inputs. Event wires sit under the node bodies
+                        // like data wires and share the breaker probe, so they are all cuttable.
+                        let mut wires = WirePass {
+                            draw_ctx,
+                            probe: &mut probe,
+                            tie_line: &mut tie_line,
+                            lit: *lit,
+                            emphasis: &emphasis,
+                            ties,
+                        };
+                        // Under the live wires, so a live wire crossing a ghost reads whole.
+                        wires.draw_ghost_wires(ui);
+                        wires.draw_data_wires(ui);
+                        wires.draw_event_wires(ui);
+                        // Over the wires they gather, under the node bodies, which win a press over
+                        // a band.
+                        TiePass {
+                            draw_ctx,
+                            ties,
+                            line: &mut tie_line,
+                        }
+                        .record(ui);
+                        // Back-to-front by depth (`GraphView::paint_order`), so a clicked node
+                        // raises.
+                        node_ui.draw_all(ui, draw_ctx, &mut probe);
+                        match held {
+                            Some(HeldGesture::Cut(scribble)) => {
+                                breaker_ui::record(scribble, ui, draw_ctx);
+                            }
+                            Some(HeldGesture::Tie(line)) => {
+                                tie_ui::record(line, tied, ui, draw_ctx);
+                            }
+                            Some(HeldGesture::Wire(wire)) => wire.record(ui, draw_ctx),
+                            Some(HeldGesture::Event(wire)) => wire.record(ui, draw_ctx),
+                            Some(
+                                HeldGesture::Band(_) | HeldGesture::Group(_) | HeldGesture::Knob(_),
+                            )
+                            | None => {}
+                        }
                     });
-            });
+            })
+            .response;
+        handle::canvas(ui, outer, graph_ctx.graph());
+    }
+}
+
+/// The camera with the title of `node` at the pane's center, at the zoom it has; `None` for one in
+/// view. A field opens only on a node that records, and a command its node is out of view of moves
+/// the camera to it, as focusing an element of a page scrolls it into view
+/// ([`focus()`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/focus)).
+fn camera_showing(ctx: CanvasCtx<'_>, node: NodeCtx<'_>) -> Option<Viewport> {
+    let (camera, pane) = (ctx.graph_ctx().camera(), ctx.pane_size());
+    let title = ctx
+        .scene()
+        .geometry()
+        .node_world_rect(node.node_id, node.pos)
+        .map_or(node.pos, |rect| {
+            rect.min + Vec2::new(rect.size.w * 0.5, 0.0)
+        });
+    let shown = title * camera.zoom + camera.pan;
+    let inside = shown.cmpge(Vec2::ZERO).all() && shown.cmplt(pane).all();
+    (!inside).then(|| Viewport {
+        pan: pane * 0.5 - title * camera.zoom,
+        zoom: camera.zoom,
+    })
+}
+
+/// Clears what `port` holds, a ghost included, or gives a bare one its default constant, where it
+/// takes one.
+fn toggled_binding(graph_ctx: GraphCtx<'_>, port: InputPort) -> Option<GraphIntent> {
+    let node = graph_ctx.node(port.node_id)?;
+    match graph_ctx.body().input_state(port) {
+        InputState::Unbound => {
+            let default = node.input(port.port)?.default()?;
+            Some(GraphIntent::set_input(port, Binding::Const(default)))
+        }
+        InputState::Live(_) | InputState::Ghost(_) => Some(GraphIntent::set_input(port, None)),
     }
 }
 
@@ -465,11 +431,6 @@ pub(crate) mod test_internals;
 
 #[cfg(test)]
 mod tests {
-    use scenarium::GraphId;
-
-    use glam::UVec2;
-    use palantir::Harness;
-
     use super::*;
 
     /// A zoom at the title level: 14 px body text lands at 5.6 px, under the legible 6.
@@ -495,15 +456,10 @@ mod tests {
             let graph_ctx = h.ctx.graph_ctx();
             let rects = [producer, consumer].map(|node_id| {
                 let pos = graph_ctx.node(node_id).unwrap().pos;
-                h.graph_ui.geometry.node_world_rect(node_id, pos).unwrap()
+                h.geometry().node_world_rect(node_id, pos).unwrap()
             });
-            let centers = ports.map(|port| {
-                h.graph_ui
-                    .geometry
-                    .ports
-                    .center(graph_ctx.view(), port)
-                    .unwrap()
-            });
+            let centers =
+                ports.map(|port| h.geometry().ports.center(graph_ctx.view(), port).unwrap());
             (rects, centers)
         };
         h.prime(2);
@@ -563,11 +519,11 @@ mod tests {
         assert_eq!(probe.ui.rect(empty_hint::wid(GraphId::Main)), None);
     }
 
-    /// A frame's input stage: a body click selects, as a click on the title does once, a right
+    /// A body click selects, as a click on the title does once, a right
     /// click opens the menu, a bare click selects nothing, a bare right click opens the palette,
     /// and a click past an open menu closes it.
     #[test]
-    fn the_stage_acts_on_a_click_by_where_it_lands() {
+    fn a_click_acts_by_where_it_lands() {
         use palantir::PointerButton;
         use scenarium::NodeId;
 
@@ -675,55 +631,54 @@ mod tests {
         assert!(h.entries.is_empty(), "{:?}", h.entries);
     }
 
-    /// A settle lands a framing the record raised: a reset from zoom 2 moves the camera, once.
+    /// A framing asked of a canvas yet to record waits for its layout: the frame that first shows the
+    /// canvas draws through it, the next update writes it, and it lands once. On a canvas laid out it
+    /// lands in the update that asks. The one probe fits at 1:1, its center at the pane's.
     #[test]
-    fn a_settle_lands_a_framing_once() {
+    fn a_framing_waits_for_the_layout_and_lands_once() {
         use crate::core::document::internals::DocumentFixture;
-        use crate::core::edit::document_request::DocumentRequest;
-
+        use crate::gui::frame::canvas_action::CanvasAction;
         use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
+        let camera = |h: &CanvasHarness| h.document().main_view.viewport;
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
-        h.document_mut().main_view.viewport.zoom = 2.0;
-        h.prime(2);
-        h.graph_ui.framing = Some(ViewFraming::Actual);
-
-        let settle = |h: &mut CanvasHarness| {
-            let mut out = Requests::default();
-            let ui = h.ui.ui_mut();
-            let ctx = h.ctx.graph_ctx_on(ui.display());
-            h.graph_ui.settle(ui, &mut Stage { ctx, out: &mut out });
-            assert!(!out.owes_relayout());
-            out
+        let stored = camera(&h);
+        h.asks.push(CanvasAction::Frame(ViewFraming::Fit));
+        h.frame_applied();
+        let node = h.node(0);
+        let world = h.node_world_rect(node).unwrap().center();
+        let fit = Viewport {
+            pan: h.pane_size() * 0.5 - world,
+            zoom: 1.0,
         };
-        let mut out = settle(&mut h);
-        let requests: Vec<_> = out.document().drain().collect();
-        assert!(matches!(
-            requests[..],
-            [DocumentRequest::Graph {
-                graph: GraphId::Main,
-                intent: GraphIntent::SetViewport { .. },
-                gesture: None,
-            }],
-        ));
-        let mut again = settle(&mut h);
-        assert_eq!(
-            again.document().drain().count(),
-            0,
-            "the framing lands once"
+        assert_eq!(camera(&h), stored, "the document waits");
+        let drawn = h.scene().camera();
+        assert_eq!(drawn.zoom, 1.0);
+        // Landed on whole pixels.
+        assert!(
+            (drawn.pan - fit.pan).abs().max_element() <= 0.5,
+            "{drawn:?}"
         );
+        h.frame_applied();
+        assert_eq!(camera(&h), fit);
+
+        let doubled = Viewport { zoom: 2.0, ..fit };
+        h.document_mut().main_view.viewport = doubled;
+        h.frame_applied();
+        assert_eq!(camera(&h), doubled, "the framing landed once");
+        h.asks.push(CanvasAction::Frame(ViewFraming::Fit));
+        h.frame_applied();
+        assert_eq!(camera(&h), fit, "in the frame that asks");
     }
 
     /// A pane answers a command's ask at once: Add Node opens the palette, Rename the title's editor.
-    /// A framing waits for the pane to show.
     #[test]
-    fn a_pane_answers_an_ask_and_keeps_a_framing() {
+    fn a_pane_answers_an_ask_at_once() {
         use palantir::EditableLabel;
 
         use crate::core::document::internals::DocumentFixture;
         use crate::gui::frame::canvas_action::CanvasAction;
-        use crate::gui::frame::view_framing::ViewFraming;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
@@ -740,17 +695,7 @@ mod tests {
         h.asks.push(CanvasAction::Rename(node));
         h.frame();
         let title = wid::rename(GraphId::Main, node);
-        assert!(
-            EditableLabel::is_editing(h.ui.ui_mut(), title),
-            "the editor"
-        );
-
-        // Away, as while the dock shows another tab, then back.
-        let away = h.ui.ui_mut().record_frame_idx();
-        h.graph_ui.framing = Some(ViewFraming::Fit);
-        h.graph_ui.last_input_frame = Some(away.saturating_sub(2));
-        h.graph_ui.open_pass(away, &mut Requests::default());
-        assert_eq!(h.graph_ui.framing, Some(ViewFraming::Fit));
+        assert!(EditableLabel::is_editing(h.ui.ui(), title), "the editor");
     }
 
     /// Rename of a node out of view brings its title to the pane's center, at the zoom it has, and
@@ -765,7 +710,7 @@ mod tests {
         let node = h.node(0);
         h.prime(2);
         let rect = h.node_world_rect(node).unwrap();
-        let pane = canvas::size(h.ui.ui_mut(), GraphId::Main).unwrap();
+        let pane = h.pane_size();
         let title = rect.min + Vec2::new(rect.size.w * 0.5, 0.0);
         for (from, to) in [
             (Vec2::ZERO, Vec2::ZERO),
@@ -780,7 +725,7 @@ mod tests {
                 Viewport { pan: to, zoom: 1.0 }
             );
             assert!(EditableLabel::is_editing(
-                h.ui.ui_mut(),
+                h.ui.ui(),
                 wid::rename(GraphId::Main, node)
             ));
             assert!(h.ui.rect(wid::body(GraphId::Main, node)).is_some());
@@ -826,42 +771,5 @@ mod tests {
         assert_eq!(pasted(&mut h, Some(over)), [Vec2::new(50.0, 100.0)]);
         let outside = pane.max() + Vec2::ONE;
         assert_eq!(pasted(&mut h, Some(outside)), [center]);
-    }
-
-    /// The input stage runs only while the pane shows the graph, so the frame stamp tells the
-    /// canvas it was away. Only a gap reads as an appearance. The repeat is the trap: a frame that
-    /// owes a relayout records twice under one frame id, and reading that as an appearance would
-    /// reset a drag mid-gesture.
-    #[test]
-    fn appearing_is_a_frame_gap_not_a_repeat_or_a_step() {
-        let mut h = Harness::builder(UVec2::ONE).mono().build();
-        let mut graph_ui = GraphUi::default();
-
-        assert!(
-            graph_ui.appearing(h.ui().record_frame_idx()),
-            "a canvas that has never recorded is appearing"
-        );
-        assert!(
-            !graph_ui.appearing(h.ui().record_frame_idx()),
-            "a second pass of the same frame is the same appearance, not a new one"
-        );
-
-        h.frame(|_| {});
-        assert!(
-            !graph_ui.appearing(h.ui().record_frame_idx()),
-            "the next consecutive frame is the steady state"
-        );
-
-        // Two frames the canvas sat out — the dock showed another tab.
-        h.frame(|_| {});
-        h.frame(|_| {});
-        assert!(
-            graph_ui.appearing(h.ui().record_frame_idx()),
-            "a gap means it was away and is back"
-        );
-        assert!(
-            !graph_ui.appearing(h.ui().record_frame_idx()),
-            "and the reappearance is reported once, not per pass"
-        );
     }
 }

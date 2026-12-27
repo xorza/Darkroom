@@ -12,7 +12,6 @@ use palantir::{Rect, Size};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
@@ -53,17 +52,21 @@ const SCRUB_DOUBLING_PX: f32 = 200.0;
 const RUNG_SLACK: f32 = 1e-3;
 
 impl ViewFraming {
-    /// The `SetViewport` intent this framing implies, or `None` when there's nothing to frame: an
-    /// empty selection, nothing to fit, or a step past the ladder's end. `pane` is the size of the
-    /// canvas on screen; node extents come from the geometry's cross-frame size cache, positions
-    /// from `NodeCtx::pos`.
-    pub(crate) fn intent(
+    /// Whether the size of the nodes is part of it.
+    pub(crate) const fn reads_nodes(self) -> bool {
+        !matches!(self, Self::Step(_))
+    }
+
+    /// The camera this framing gives, or `None` when there's nothing to frame: an empty selection,
+    /// nothing to fit, or a step past the ladder's end. `pane` is the size of the canvas on screen;
+    /// node extents come from the geometry's cross-frame size cache, positions from `NodeCtx::pos`.
+    pub(crate) fn camera(
         self,
         pane: Vec2,
         graph_ctx: GraphCtx<'_>,
         geometry: &CanvasGeometry,
-    ) -> Option<GraphIntent> {
-        let to = match self {
+    ) -> Option<Viewport> {
+        Some(match self {
             Self::Actual => actual_target(geometry, graph_ctx, pane),
             Self::Fit => fit_target(item_bounds(geometry, graph_ctx, Bounded::All)?, pane),
             Self::Selection => {
@@ -73,8 +76,7 @@ impl ViewFraming {
                 fit_target(item_bounds(geometry, graph_ctx, Bounded::Selected)?, pane)
             }
             Self::Step(step) => step_target(graph_ctx.view().viewport, step, pane)?,
-        };
-        Some(GraphIntent::SetViewport { to })
+        })
     }
 }
 

@@ -12,7 +12,7 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{Commands, EditableLabel, Menu, OpenEdit, RecordPass, Window};
+use palantir::{Commands, EditableLabel, Key, Modifiers, OpenEdit, Window};
 use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
 
 use crate::core::document::tab_ref::TabRef;
@@ -59,13 +59,19 @@ impl Session {
         }
     }
 
-    /// Open a pass, ahead of its [`Self::record`]: the frame's first reads its input, and any other
-    /// readies the panes alone.
-    pub(crate) fn open_pass(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        match ui.record_pass() {
-            RecordPass::First => self.input(ui, stage),
-            RecordPass::Warmup | RecordPass::Second => self.settle(ui, stage),
-        }
+    /// Ready the window for the frame's actions; see [`MainWindow::open_update`].
+    pub(crate) fn open_update(&mut self, window: &Window, stage: &mut Stage<'_, AppCtx<'_>>) {
+        let ctx = DocCtx::new(stage.ctx, &self.open);
+        self.main_window.open_update(window, &mut stage.with(ctx));
+        self.drain(stage.ctx.library(), stage.out);
+    }
+
+    /// Have the panes follow the document the frame's actions left, once they and the shell's
+    /// commands are done; see [`MainWindow::settle`]. Leaves the app tier queued for the shell.
+    pub(crate) fn settle(&mut self, window: &Window, stage: &mut Stage<'_, AppCtx<'_>>) {
+        let ctx = DocCtx::new(stage.ctx, &self.open);
+        self.main_window.settle(window, &mut stage.with(ctx));
+        self.drain(stage.ctx.library(), stage.out);
     }
 
     /// Take one thing a person asked for on a widget, ahead of the frame's record. Leaves the app
@@ -112,7 +118,7 @@ impl Session {
                     );
                 }
             }
-            UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
+            UiAction::Escape(mods) => self.escape(window, mods, stage),
             UiAction::RenameTab(compound) => {
                 EditableLabel::start_editing(commands, dock_panes::rename_wid(compound));
             }
@@ -131,9 +137,30 @@ impl Session {
                     stage.out.push_plan(graph, plan);
                 }
             }
-            UiAction::FrameImage { target, view } => self.main_window.frame_image(target, view),
+            UiAction::Viewer { target, action } => {
+                let previews = stage.ctx.run_state().previews();
+                self.main_window
+                    .answer_viewer(window, target, action, previews);
+            }
         }
         self.drain(stage.ctx.library(), stage.out);
+    }
+
+    /// Esc acts once for the window: it takes back what any canvas on screen holds, under any
+    /// modifiers, as those of a held drag are its own; a plain one with nothing held clears the
+    /// active graph's selection.
+    fn escape(&mut self, window: &Window, mods: Modifiers, stage: &mut Stage<'_, AppCtx<'_>>) {
+        let ctx = DocCtx::new(stage.ctx, &self.open);
+        if self.main_window.cancel(window, &mut stage.with(ctx)) || mods != Modifiers::NONE {
+            return;
+        }
+        let graph = ctx.active();
+        if !GraphCtx::of(ctx, graph, window.display())
+            .selected()
+            .is_empty()
+        {
+            stage.out.push_graph(graph, GraphIntent::clear_selection());
+        }
     }
 
     fn edit_interface(
@@ -152,20 +179,7 @@ impl Session {
         }
     }
 
-    /// The frame's input stage, once a frame ahead of the widgets: what input means to the canvas,
-    /// drained so the pass's record sees it settled. Leaves the app tier queued in the stage's
-    /// requests for the shell, and owes what the stage stranded of the canvas's cached geometry.
-    ///
-    /// It reconciles pane visibility, rebuilds the canvas's projection, then emits the input-derived
-    /// graph mutations (drag, pan/zoom, wire commit). A canvas that just became visible needs a
-    /// relayout: it may never have recorded, and a dock op raises no geometry signal of its own.
-    fn input(&mut self, ui: &mut Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        self.main_window
-            .input(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));
-        self.drain(stage.ctx.library(), stage.out);
-    }
-
-    /// Apply what the frame raised against the document, and owe what that strands.
+    /// Apply what was raised against the document.
     fn drain(&mut self, library: &Library, requests: &mut Requests) {
         let facts = self.open.drain_requests(requests.document(), library);
         requests.land(facts);
@@ -226,34 +240,12 @@ impl Session {
         )));
     }
 
-    /// Ready the panes for a pass with no input to read, ahead of its [`Self::record`]: the
-    /// warmup, and a second pass, which reads the rects of the pass before it.
-    fn settle(&mut self, ui: &Ui, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let library = stage.ctx.library();
-        self.main_window
-            .settle(ui, &mut stage.with(DocCtx::new(stage.ctx, &self.open)));
-        self.drain(library, stage.out);
-    }
-
-    /// One record pass against `stage`'s context: authors the widget tree, drains what it raises
-    /// against the document, leaves the app tier queued for the shell, and owes what the pass
-    /// stranded of the canvas's cached geometry. Resizes driven by something other than an
-    /// `UndoStep`, as the header's elapsed-time label growing as a run reports, are not covered:
-    /// they leave `CanvasGeometry`'s offsets stale for one frame rather than buying a pass.
-    pub(crate) fn record(
-        &mut self,
-        ui: &mut Ui,
-        stage: &mut Stage<'_, AppCtx<'_>>,
-        parts: WindowParts<'_>,
-    ) {
-        let library = stage.ctx.library();
+    /// One record pass against `ctx`: authors the widget tree.
+    pub(crate) fn record(&self, ui: &mut Ui, ctx: AppCtx<'_>, parts: WindowParts<'_>) {
         chords(ui);
-        self.main_window.record(
-            ui,
-            &mut stage.with(DocCtx::new(stage.ctx, &self.open)),
-            parts,
-        );
-        self.drain(library, stage.out);
+        ui.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
+        self.main_window
+            .record(ui, DocCtx::new(ctx, &self.open), parts);
     }
 
     /// Raise `command` against `graph`, where it is available there. Undo and Redo apply here, so the
@@ -283,12 +275,6 @@ impl Session {
                 command.raise(ctx, at, canvas, stage.out, commands);
             }
         }
-    }
-
-    /// Release the canvas's `NodeId`-keyed caches for nodes the document no longer holds. Driven
-    /// once a frame by `App::sweep`, as [`Self::record`] runs twice on a frame with action input.
-    pub(super) fn reconcile_caches(&mut self) {
-        self.main_window.reconcile(&self.open);
     }
 }
 

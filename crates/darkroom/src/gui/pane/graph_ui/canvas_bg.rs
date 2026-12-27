@@ -1,13 +1,12 @@
-use crate::gui::ui_action::Ui;
 use common::Libm;
 use common::LibmVec2;
 use glam::Vec2;
-use palantir::{Configure, Mesh, Panel, RgbaF32, Shape, SizeSpec, TranslateScale};
-use scenarium::GraphId;
+use palantir::{Configure, Mesh, Panel, RgbaF32, Shape, Size, SizeSpec, TranslateScale};
 
 use crate::core::document::viewport::Viewport;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// Target on-screen dot spacing range, as a multiple of the theme's base spacing. A power-of-2
 /// multiplier wraps the world spacing into `[base, 2·base]` px. `MAX = 2·MIN` keeps the valid-`k`
@@ -44,24 +43,17 @@ struct Lattice {
 
 impl CanvasBg {
     /// Draws the backdrop in the outer-canvas (screen-local) frame, beneath every wire and node.
-    pub(super) fn draw(&mut self, ui: &mut Ui, graph: GraphId, theme: &Theme, viewport: Viewport) {
-        let Viewport { pan, zoom } = viewport;
+    pub(super) fn draw(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, pane: Size) {
+        let Viewport { pan, zoom } = graph_ctx.camera();
+        let theme = graph_ctx.theme();
         let spacing = theme.canvas.dot_spacing;
         if zoom <= f32::EPSILON || spacing <= f32::EPSILON {
             return;
         }
-        // Last frame's canvas size; a stale size on resize is invisible. Absent on frame 1.
-        let Some(size) = ui
-            .response_for(canvas::outer_wid(graph))
-            .layout_rect
-            .map(|r| Vec2::new(r.size.w, r.size.h))
-        else {
-            return;
-        };
         let scale = zoom * wrap_multiplier(zoom);
         let wanted = Lattice {
-            cols: dots_across(size.x, spacing),
-            rows: dots_across(size.y, spacing),
+            cols: dots_across(pane.w, spacing),
+            rows: dots_across(pane.h, spacing),
             spacing,
             radius: theme.canvas.dot_radius,
             color: theme.canvas.dot,
@@ -73,7 +65,7 @@ impl CanvasBg {
         }
         let mesh = &self.mesh;
         Panel::canvas()
-            .id(canvas::dots_wid(graph))
+            .id(canvas::dots_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
             .transform(TranslateScale::new(
                 lattice_origin(pan, spacing * scale),

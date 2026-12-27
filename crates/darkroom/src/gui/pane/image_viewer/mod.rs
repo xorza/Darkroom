@@ -5,10 +5,9 @@
 //! a preview, which piles tabs up. A viewer borrows its node's texture from the preview store and
 //! keeps only navigation state.
 //!
-//! The store converts the full RGBA8 texture on demand, when a viewer first asks for it while
-//! recording. A pane records only while its tab is visible, so a viewer behind another asks for
-//! none until activated; one activated mid-record frames itself at full size in that pass, the
-//! thumbnail standing in until the texture lands. The store keeps the textures last viewed, up to
+//! The store converts the full RGBA8 texture on demand, when a viewer on screen first asks for it. A
+//! viewer behind another tab asks for none until activated; one just activated frames itself at full
+//! size at once, the thumbnail standing in until the texture lands. The store keeps the textures last viewed, up to
 //! 512 MiB with those on screen, so two previews compared in one viewer flip at once; an older one
 //! converts again when it is viewed again.
 //!
@@ -31,8 +30,8 @@ use crate::gui::ui_action::{Ui, UiAction};
 use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use palantir::{
-    Align, Chrome, Configure, Fit, ImageDownsample, ImageFilter, ImageHandle, ImagePaint, Panel,
-    PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, fmt,
+    Align, Chrome, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
+    ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, Window, fmt,
 };
 
 use crate::core::document::Document;
@@ -46,6 +45,7 @@ use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::format::shown_value::float_decimals;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::requests::Requests;
+use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::image_viewer::camera::VIEWER_ZOOM;
 use crate::gui::pane::image_viewer::glyph::Swatch;
 use crate::gui::pane::image_viewer::toolbar::{BACKDROPS, Controls, Readout};
@@ -57,10 +57,9 @@ use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
-use crate::gui::widgets::pan_drag;
 use crate::gui::widgets::pill;
 use crate::gui::widgets::support;
-use crate::gui::widgets::zoom_range::{self, ScrollFrame};
+use crate::gui::widgets::zoom_range::ScrollFrame;
 
 /// One image-viewer tab's state: what it shows and how it's framed; never persisted.
 #[derive(Debug)]
@@ -218,15 +217,82 @@ impl ImageViewer {
         self.program_id
     }
 
-    const fn reset_framing(&mut self) {
-        self.frame(None);
-    }
-
     /// Frame the image by `view`, `None` being the fit. A held pan ends, which would put back the
     /// view it latched on.
-    pub(crate) const fn frame(&mut self, view: Option<Viewport>) {
+    const fn frame(&mut self, view: Option<Viewport>) {
         self.view = view;
         self.pan = None;
+    }
+
+    /// Follow what `previews` holds for the node, ahead of the record: another size of image starts
+    /// over at the fit, and a full texture no one asked for is asked for on `out`, which scopes the
+    /// conversion to viewers on screen. The thumbnail stands in until it lands.
+    pub(crate) fn settle(&mut self, previews: &PreviewStore, out: &mut Requests) {
+        let source = ShownSource::resolve(previews.get(self.program_id));
+        if let ShownSource::Image(FullView::Unasked(_)) = source {
+            out.push_app(AppCommand::View(ViewCommand::ConvertFull {
+                program_id: self.program_id,
+            }));
+        }
+        let source_size = source.image().map(|view| view.image().native_size);
+        if source_size != self.source_size {
+            self.frame(None);
+            self.source_size = source_size;
+        }
+    }
+
+    /// Do what a row over the image asked: a drag and a scroll pan, and a scroll under the command
+    /// key and a pinch zoom about the cursor. The fit materializes into an explicit viewport on the
+    /// first of them.
+    pub(crate) fn answer(
+        &mut self,
+        window: &Window,
+        action: ViewerAction,
+        previews: &PreviewStore,
+    ) {
+        if action == ViewerAction::Fit {
+            self.frame(None);
+            return;
+        }
+        let source = ShownSource::resolve(previews.get(self.program_id));
+        let Some(shown) = source.image().map(FullView::image) else {
+            return;
+        };
+        let Some(pane) = window.layout_rect(pane_wid(self.target)) else {
+            return;
+        };
+        let size = Vec2::from(pane.size);
+        let Some(now) = self.effective_view(window, shown, Some(size)) else {
+            return;
+        };
+        match action {
+            ViewerAction::Fit => unreachable!("returned above"),
+            ViewerAction::Actual => {
+                self.frame(Some(camera::zoom_about_pane_center(now, 1.0, size)));
+            }
+            ViewerAction::Drag { button, drag } => {
+                if drag.phase == DragPhase::Started && self.pan.is_none() {
+                    let anchor = now.pan;
+                    self.pan = Some(PanDrag { button, anchor });
+                }
+                let held = self.pan.as_ref().filter(|pan| pan.button == button);
+                if let Some(&PanDrag { anchor, .. }) = held {
+                    let pan = anchor + drag.travel;
+                    self.view = Some(Viewport { pan, ..now });
+                    if drag.ended() {
+                        self.pan = None;
+                    }
+                }
+            }
+            ViewerAction::Scroll(scroll) => {
+                let mut to = now;
+                VIEWER_ZOOM.fold_scroll(&mut to, ScrollFrame::new(window, scroll, pane.size));
+                if let Some(held) = &mut self.pan {
+                    held.anchor += to.pan - now.pan;
+                }
+                self.view = Some(to);
+            }
+        }
     }
 
     /// The framing to draw with: the explicit viewport, else the recomputed fit; the single source
@@ -237,29 +303,20 @@ impl ImageViewer {
     /// picture there, as [`camera::fit_viewport`] matches it.
     fn effective_view(
         &self,
-        ui: &Ui,
+        window: &Window,
         image: &DrawableImage,
         pane: Option<Vec2>,
     ) -> Option<Viewport> {
         self.view
-            .or_else(|| Some(camera::fit_viewport(logical_size(image, ui), pane?)))
+            .or_else(|| Some(camera::fit_viewport(logical_size(image, window), pane?)))
     }
 
-    fn sync_source(&mut self, source_size: Option<UVec2>) {
-        if source_size != self.source_size {
-            self.reset_framing();
-            self.source_size = source_size;
-        }
-    }
-
-    /// Draws the viewer into the whole tab content: applies last frame's gestures, then paints the
-    /// image (or message), header and controls. Asks for the full-resolution image on `out`.
+    /// Draws the viewer into the whole tab content: the image (or message), header and controls.
     pub(crate) fn show(
-        &mut self,
+        &self,
         ui: &mut Ui,
         pane_view: ViewerPane<'_>,
         preferences: ViewerPreferences,
-        out: &mut Requests,
     ) {
         let ViewerPane {
             theme,
@@ -269,20 +326,10 @@ impl ImageViewer {
             size: pane,
             ..
         } = pane_view;
-        // A full texture no one asked for is asked for here, which scopes the conversion to viewers
-        // on screen. The thumbnail stands in until it lands, and the converter wakes the host, so
-        // no later frame is owed.
         let source = ShownSource::resolve(previews.get(self.program_id));
-        if let ShownSource::Image(FullView::Unasked(_)) = source {
-            out.push_app(AppCommand::View(ViewCommand::ConvertFull {
-                program_id: self.program_id,
-            }));
-        }
-        self.sync_source(source.image().map(|view| view.image().native_size));
-        self.apply_gestures(ui, source.image().map(FullView::image), pane);
 
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
-        Panel::zstack()
+        let surface = Panel::zstack()
             .id(pane_wid(self.target))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
@@ -334,6 +381,23 @@ impl ImageViewer {
                     }
                     .show(ui, theme);
                 }
+            })
+            .response;
+        let target = self.target;
+        for button in [PointerButton::Left, PointerButton::Middle] {
+            surface.on_drag(ui, button, move |drag| UiAction::Viewer {
+                target,
+                action: ViewerAction::Drag { button, drag },
+            });
+        }
+        surface
+            .on_scroll(ui, move |scroll| UiAction::Viewer {
+                target,
+                action: ViewerAction::Scroll(scroll),
+            })
+            .on_double_click(ui, move |_| UiAction::Viewer {
+                target,
+                action: ViewerAction::Fit,
             });
     }
 
@@ -438,11 +502,7 @@ impl ImageViewer {
     /// gesture surface.
     fn controls(&self, ui: &mut Ui, shown: Shown<'_>, preferences: ViewerPreferences) {
         let (theme, target) = (shown.pane.theme, self.target);
-        // Where 100% leaves the framing on screen, about the pane's center.
-        let actual = shown.pane.size.and_then(|pane| {
-            let v = self.effective_view(ui, shown.view.image(), Some(pane))?;
-            Some(camera::zoom_about_pane_center(v, 1.0, pane))
-        });
+        let ask = move |action| move |_| UiAction::Viewer { target, action };
         let controls = Controls { target, theme };
         Panel::vstack()
             .id(controls.wid("panel"))
@@ -463,18 +523,10 @@ impl ImageViewer {
                     }
                     Chip::new(controls.wid("fit"), "Fit to view")
                         .show_icon(ui, theme, Icon::Fit)
-                        .on_click(ui, move |_| UiAction::FrameImage { target, view: None });
-                    let to_actual = Chip::new(controls.wid("100"), "Zoom to 100%").show_icon(
-                        ui,
-                        theme,
-                        Icon::ActualSize,
-                    );
-                    if actual.is_some() {
-                        to_actual.on_click(ui, move |_| UiAction::FrameImage {
-                            target,
-                            view: actual,
-                        });
-                    }
+                        .on_click(ui, ask(ViewerAction::Fit));
+                    Chip::new(controls.wid("100"), "Zoom to 100%")
+                        .show_icon(ui, theme, Icon::ActualSize)
+                        .on_click(ui, ask(ViewerAction::Actual));
                 });
                 let appearance = Panel::vstack().id(controls.wid("pill_appearance"));
                 pill::dress(appearance, theme).show(ui, |ui| {
@@ -493,51 +545,6 @@ impl ImageViewer {
                     controls.stretch_toggle(ui, shown.pane.display);
                 });
             });
-    }
-
-    /// Folds last frame's gestures into the viewport: drag and scroll pan, command-scroll and pinch
-    /// zoom about the cursor, double-click resets to fit. The fit materializes into an explicit
-    /// viewport on the first adjusting gesture.
-    fn apply_gestures(&mut self, ui: &Ui, shown: Option<&DrawableImage>, pane: Option<Vec2>) {
-        let Some(shown) = shown else {
-            return;
-        };
-        let resp = ui.response_for(pane_wid(self.target));
-        let Some(pane) = pane else {
-            return;
-        };
-        if resp.left.double_clicked() {
-            self.reset_framing();
-            return;
-        }
-        let started = [PointerButton::Left, PointerButton::Middle]
-            .into_iter()
-            .find(|&button| resp.button(button).drag.started());
-        if self.view.is_none() && started.is_none() && !zoom_range::scrolled(&resp) {
-            return;
-        }
-        let Some(mut v) = self.effective_view(ui, shown, Some(pane)) else {
-            return;
-        };
-
-        if self.pan.is_none() {
-            self.pan = started.map(|button| PanDrag {
-                button,
-                anchor: v.pan,
-            });
-        }
-        let scroll = |v: &mut Viewport| {
-            VIEWER_ZOOM.fold_scroll(v, ScrollFrame::of(ui, &resp));
-        };
-        if let Some(pan) = &mut self.pan
-            && let Some(delta) = resp.button(pan.button).drag.delta()
-        {
-            pan_drag::fold(&mut pan.anchor, delta, &mut v, scroll);
-        } else {
-            self.pan = None;
-            scroll(&mut v);
-        }
-        self.view = Some(v);
     }
 }
 
@@ -657,7 +664,7 @@ pub(crate) fn node_label<'a>(
 /// An image's 1:1 logical footprint on the current display (one source pixel per physical pixel),
 /// the space every viewport in this module is expressed in: the source's, so a texture capped below
 /// it reads the source's zoom.
-fn logical_size(image: &DrawableImage, ui: &Ui) -> Vec2 {
+fn logical_size(image: &DrawableImage, ui: &Window) -> Vec2 {
     image.native_size.as_vec2() / ui.display().scale_factor()
 }
 

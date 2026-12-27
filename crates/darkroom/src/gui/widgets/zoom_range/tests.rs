@@ -1,5 +1,5 @@
 use glam::UVec2;
-use palantir::{Harness, Rect, WheelDelta, WidgetId};
+use palantir::{Harness, WheelDelta};
 
 use super::*;
 
@@ -142,29 +142,10 @@ fn zoom_about_ignores_non_positive_or_non_finite_factor() {
     }
 }
 
-/// A frame scrolls when any of the three scroll channels carries input, and not otherwise.
+/// A frame reads the scroll's delta and pointer and the theme's line height, and the command key
+/// alone selects the zoom: Shift, which turns a wheel sideways, does not.
 #[test]
-fn a_frame_scrolls_on_any_scroll_channel() {
-    let idle = Response::idle(WidgetId::from_hash("probe"));
-    assert!(!scrolled(&idle));
-
-    let mut pixels = idle;
-    pixels.scroll.wheel.pixels = Vec2::new(0.0, 3.0);
-    let mut notches = idle;
-    notches.scroll.wheel.notches.y = -1.0;
-    let mut sideways = idle;
-    sideways.scroll.wheel.notches.x = 1.0;
-    let mut pinch = idle;
-    pinch.scroll.zoom = ZoomFactor::new(1.1).unwrap();
-    for resp in [pixels, notches, sideways, pinch] {
-        assert!(scrolled(&resp), "{:?}", resp.scroll);
-    }
-}
-
-/// A frame reads the response's delta, pointer and rect and the theme's line height, and the
-/// command key alone selects the zoom: Shift, which turns a wheel sideways, does not.
-#[test]
-fn a_scroll_frame_reads_its_surface_and_the_command_key() {
+fn a_scroll_frame_reads_the_scroll_and_the_command_key() {
     let delta = ScrollDelta {
         wheel: WheelDelta {
             pixels: Vec2::new(1.0, 2.0),
@@ -172,14 +153,7 @@ fn a_scroll_frame_reads_its_surface_and_the_command_key() {
         },
         ..ScrollDelta::default()
     };
-    let mut resp = Response {
-        scroll: delta,
-        pointer_local: Some(Vec2::new(3.0, 4.0)),
-        layout_rect: Some(Rect::new(5.0, 6.0, 70.0, 80.0)),
-        ..Response::idle(WidgetId::from_hash("probe"))
-    };
-
-    let mut h = Harness::new(UVec2::new(100, 100));
+    let h = Harness::new(UVec2::new(100, 100));
     let line_px = h.ui().theme().text.line_height();
     for (mods, action) in [
         (Modifiers::NONE, ScrollAction::Pan),
@@ -187,24 +161,26 @@ fn a_scroll_frame_reads_its_surface_and_the_command_key() {
         (Modifiers::CTRL, ScrollAction::Zoom),
         (Modifiers::CTRL | Modifiers::SHIFT, ScrollAction::Zoom),
     ] {
-        h.hold_modifiers(mods);
-        let frame = ScrollFrame::of(h.ui(), &resp);
+        let scroll = ScrollInput {
+            delta,
+            at: Vec2::new(30.0, 40.0),
+            local: Vec2::new(3.0, 4.0),
+            mods,
+        };
+        let frame = ScrollFrame::new(h.ui(), scroll, Size::new(70.0, 80.0));
         assert_eq!(frame.action, action, "{mods:?}");
         assert_eq!(frame.delta, delta);
-        assert_eq!(frame.pivot, Some(Vec2::new(3.0, 4.0)));
+        assert_eq!(frame.pivot, Vec2::new(3.0, 4.0));
         assert_eq!(frame.pane, Size::new(70.0, 80.0));
         assert_eq!(frame.line_px, line_px);
     }
-
-    resp.layout_rect = None;
-    assert_eq!(ScrollFrame::of(h.ui(), &resp).pane, Size::ZERO);
 }
 
 /// A frame at the viewport's start, 20 px a line, in an 800 × 600 pane.
 fn frame(action: ScrollAction, delta: ScrollDelta) -> ScrollFrame {
     ScrollFrame {
         delta,
-        pivot: Some(Vec2::new(100.0, 50.0)),
+        pivot: Vec2::new(100.0, 50.0),
         pane: Size::new(800.0, 600.0),
         line_px: 20.0,
         action,
@@ -331,13 +307,6 @@ fn a_scroll_under_the_command_key_zooms_by_notches() {
         ..ScrollDelta::default()
     };
     assert_eq!(folded(frame(ScrollAction::Zoom, sideways)), START);
-
-    // With the pointer off the surface there is no pivot to zoom about.
-    let off = ScrollFrame {
-        pivot: None,
-        ..frame(ScrollAction::Zoom, notch)
-    };
-    assert_eq!(folded(off), START);
 }
 
 /// A pinch zooms about the pointer with or without the command key.

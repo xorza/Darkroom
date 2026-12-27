@@ -2,21 +2,16 @@
 
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Align, Configure, Panel, Sizing, Text, WidgetId, fmt};
+use palantir::{Align, Configure, Panel, Size, Sizing, Text, WidgetId, fmt};
 use scenarium::GraphId;
 
 use crate::gui::command::Command;
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
 /// One muted line at the center of `graph`'s pane, `Shift+A or a double-click adds a node`. It
-/// takes no input, so a double-click on it lands on the canvas it names. Nothing records on the
-/// first frame, before the pane has a size to center in.
-pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme) {
-    let Some(pane) = ui.response_for(canvas::outer_wid(graph)).layout_rect else {
-        return;
-    };
+/// takes no input, so a double-click on it lands on the canvas it names.
+pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme, pane: Size) {
     let keys = Command::AddNode
         .keys()
         .expect("Add Node has a chord, which the reference names");
@@ -24,7 +19,7 @@ pub(super) fn show(ui: &mut Ui, graph: GraphId, theme: &Theme) {
     Panel::zstack()
         .id(wid(graph))
         .at(Vec2::ZERO)
-        .size((Sizing::fixed(pane.size.w), Sizing::fixed(pane.size.h)))
+        .size((Sizing::fixed(pane.w), Sizing::fixed(pane.h)))
         .child_align(Align::CENTER)
         .show(ui, |ui| {
             Text::new(fmt!(ui, "{keys} or a double-click adds a node"))

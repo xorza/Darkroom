@@ -1380,7 +1380,8 @@ impl App {
         );
         self.checker
             .refill(&mut self.assets, self.themes.shown(window));
-        self.session.reconcile_caches();
+        let (session, mut stage) = self.staged(window);
+        session.open_update(window, &mut stage);
         self.land_job(commands);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
             self.image_save = None;
@@ -1593,8 +1594,9 @@ impl palantir::App for App {
             self.run_commands(commands);
         }
         self.run_commands(commands);
-        // The record ahead lays out what these changed.
-        self.requests.forgive_relayout();
+        let (session, mut stage) = self.staged(window);
+        session.settle(window, &mut stage);
+        self.run_commands(commands);
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
@@ -1616,9 +1618,6 @@ impl App {
     /// Record the window, under [`Self::window_settings`].
     fn show(&mut self, ui: &mut Ui) {
         ui.on_close_request(|| UiAction::App(AppCommand::Quit));
-        let (session, mut stage) = self.staged(ui);
-        session.open_pass(ui, &mut stage);
-
         // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
         self.record_dialog(ui);
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
@@ -1638,10 +1637,7 @@ impl App {
         );
         self.session.record(
             ui,
-            &mut Stage {
-                ctx,
-                out: &mut self.requests,
-            },
+            ctx,
             WindowParts {
                 preferences: &self.preferences,
                 status: StatusInputs {
@@ -1651,14 +1647,7 @@ impl App {
                 checker: self.checker.tile(),
             },
         );
-        // The next update runs what the record raised for the shell.
-        if !self.requests.is_empty() {
-            ui.request_repaint();
-        }
-        // The app's one relayout request, past both tiers and the dialog: everything that can
-        // strand `CanvasGeometry`'s cross-frame caches has owed by here.
-        self.requests.spend_relayout(ui);
-        // Every edit of the frame has owed by here too, so one run answers them all.
+        // Every edit of the frame has owed by here, so one run answers them all.
         self.spend_run();
 
         self.sync_preferences();

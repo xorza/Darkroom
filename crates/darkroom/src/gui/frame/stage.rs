@@ -1,13 +1,12 @@
-//! The bundle the input stage and the record path hand down beside the `Ui`.
+//! The bundle the update hands down.
 
 use crate::gui::frame::requests::Requests;
 
-/// What one level takes beside its `Ui`: what it reads, and where it puts what it asks for. A
-/// level adds to `ctx` and hands the rest down through [`Self::with`].
+/// What one level of the update takes: what it reads, and where it puts what it asks for. A level
+/// adds to `ctx` and hands the rest down through [`Self::with`]. The record asks for nothing but
+/// through its rows, so it takes the context alone.
 ///
-/// It holds no `Ui`: `Panel::show(ui, |ui| ..)` lends the `ui` to each body, so a stage holding one
-/// would be rebuilt in each closure. A stage lasts one phase, as a drain between phases needs the
-/// document its context reads. The fields are public so a function borrows them apart. Refused:
+/// A stage lasts until a drain, which needs the document its context reads. The fields are public so a function borrows them apart. Refused:
 /// `out` inside the `Copy` context chain, which takes `Copy` from every context.
 #[derive(Debug)]
 pub(crate) struct Stage<'a, C> {

@@ -1,38 +1,12 @@
 use palantir::Size;
-use scenarium::{EventPort, PortId, Subscription};
 
 use super::*;
-
-/// A scribble started at `p`, as `BreakerUi::input` starts one.
-fn scribble_at(p: Vec2) -> Scribble {
-    let mut s = Scribble::default();
-    s.restart(p);
-    s
-}
-
-#[test]
-fn begin_frame_clears_every_broken_collection() {
-    // A target crossed once mid-drag must not stay marked after the scribble moves away, or the
-    // release severs it anyway; `begin_frame` clears both collections.
-    let mut b = scribble_at(Vec2::ZERO);
-    let node = NodeId::from_u128(1);
-    b.broken.push(WireKey::Event(Subscription::new(
-        EventPort::new(node, PortId::new(1)),
-        node,
-    )));
-    b.broken_node_ids.push(node);
-
-    b.begin_frame();
-
-    assert!(b.broken.is_empty());
-    assert!(b.broken_node_ids.is_empty());
-}
 
 #[test]
 fn add_point_skips_short_segments() {
     // Samples below MIN_POINT_DISTANCE on screen are dropped, so a slow drag that crawls 1px/frame
     // does not accumulate one point per frame.
-    let mut b = scribble_at(Vec2::ZERO);
+    let mut b = Scribble::new(Vec2::ZERO);
     b.add_point(Vec2::new(1.0, 0.0), 1.0);
     b.add_point(Vec2::new(2.0, 0.0), 1.0);
     b.add_point(Vec2::new(3.0, 0.0), 1.0);
@@ -41,7 +15,7 @@ fn add_point_skips_short_segments() {
     assert_eq!(b.points.len(), 2);
 
     // Zoomed out to 0.1, 30 world units are 3 px on screen, dropped, and 50 are 5 px, kept.
-    let mut far = scribble_at(Vec2::ZERO);
+    let mut far = Scribble::new(Vec2::ZERO);
     far.add_point(Vec2::new(30.0, 0.0), 0.1);
     assert_eq!(far.points.len(), 1, "3 px on screen");
     far.add_point(Vec2::new(50.0, 0.0), 0.1);
@@ -54,7 +28,7 @@ fn add_point_caps_total_length() {
     // push to (3000, 0) has seg = 3000 > remaining = 2000, so t = 2000/3000. That rounds up to
     // 0.66666669 in f32, and 3000 · t = 2000.00006 is closer to 2000 than to the next f32
     // (2000.000122), so the clamped point lands at exactly (2000, 0).
-    let mut b = scribble_at(Vec2::ZERO);
+    let mut b = Scribble::new(Vec2::ZERO);
     b.add_point(Vec2::new(3000.0, 0.0), 1.0);
     assert_eq!(b.points, [Vec2::ZERO, Vec2::new(MAX_BREAKER_LENGTH, 0.0)]);
     assert_eq!(b.length, MAX_BREAKER_LENGTH);
@@ -62,7 +36,7 @@ fn add_point_caps_total_length() {
     assert_eq!(b.points.len(), 2, "no append past cap");
 
     // The cap is on screen: zoomed out to 0.1, the same 3000 world units are 300 px, whole.
-    let mut far = scribble_at(Vec2::ZERO);
+    let mut far = Scribble::new(Vec2::ZERO);
     far.add_point(Vec2::new(3000.0, 0.0), 0.1);
     assert_eq!(far.points, [Vec2::ZERO, Vec2::new(3000.0, 0.0)]);
     assert_eq!(far.length, 300.0);
@@ -96,7 +70,7 @@ fn intersects_wire_finds_a_proper_crossing() {
         ),
     ];
     for (points, expected, why) in cases {
-        let mut b = scribble_at(points[0]);
+        let mut b = Scribble::new(points[0]);
         for &p in &points[1..] {
             b.add_point(p, 1.0);
         }
@@ -104,38 +78,24 @@ fn intersects_wire_finds_a_proper_crossing() {
     }
 }
 
-/// A finished gesture leaves its buffers for the next one instead of returning them to the
-/// allocator. 49 samples 10 units apart are clear of `MIN_POINT_DISTANCE` (4) and 490 total is
-/// under `MAX_BREAKER_LENGTH` (2000), so all 50 points including the start are kept.
+/// A scribble allocates as it starts and never again: at 4.5 px a sample, the 2,000 px cap comes
+/// after 444 whole segments (1,998 px) and one clamped, so 446 points.
 #[test]
-fn restarting_a_scribble_keeps_the_buffer_the_last_one_grew() {
-    let mut s = scribble_at(Vec2::ZERO);
-    for i in 1..50 {
-        s.add_point(Vec2::new(i as f32 * 10.0, 0.0), 1.0);
+fn a_scribble_holds_every_sample_it_takes_from_the_start() {
+    let mut s = Scribble::new(Vec2::ZERO);
+    let reserved = s.points.capacity();
+    for i in 1..=600 {
+        s.add_point(Vec2::new(i as f32 * 4.5, 0.0), 1.0);
     }
-    assert_eq!(s.points.len(), 50, "every sample cleared both thresholds");
-    let grown = s.points.capacity();
-    assert!(grown >= 50, "the buffer holds what it collected: {grown}");
-
-    s.restart(Vec2::new(7.0, 7.0));
-    assert_eq!(
-        s.points.capacity(),
-        grown,
-        "a fresh gesture reuses the last one's allocation"
-    );
-    assert_eq!(
-        s.points.as_slice(),
-        &[Vec2::new(7.0, 7.0)],
-        "and starts a genuinely new polyline in it"
-    );
-    assert_eq!(s.length, 0.0, "with the length accumulator back to zero");
+    assert_eq!(s.points.len(), 446);
+    assert_eq!(s.points.capacity(), reserved);
 }
 
 /// The bounding-box rejection only skips work: over targets clear of a zigzag scribble's box,
 /// touching its edges exactly, and across it, every answer equals the segment tests run alone.
 #[test]
 fn the_box_rejection_answers_as_the_segment_tests_do() {
-    let mut b = scribble_at(Vec2::new(0.0, 0.0));
+    let mut b = Scribble::new(Vec2::new(0.0, 0.0));
     for p in [(20.0, 30.0), (40.0, -10.0), (60.0, 25.0), (80.0, 0.0)] {
         b.add_point(Vec2::from(p), 1.0);
     }
@@ -199,7 +159,7 @@ fn the_box_rejection_answers_as_the_segment_tests_do() {
 fn a_scribble_through_a_sample_point_cuts_the_wire() {
     let level = Wire::new(Vec2::ZERO, Vec2::new(200.0, 0.0));
     for x in [100.0, 90.0] {
-        let mut b = scribble_at(Vec2::new(x, -20.0));
+        let mut b = Scribble::new(Vec2::new(x, -20.0));
         b.add_point(Vec2::new(x, 20.0), 1.0);
         assert!(b.intersects_wire(&level), "at x = {x}");
     }

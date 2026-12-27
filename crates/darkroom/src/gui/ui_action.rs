@@ -1,11 +1,10 @@
 //! [`UiAction`]: what a row of the editor's records gives, and the [`Ui`] that names it.
 
 use glam::Vec2;
-use palantir::WidgetId;
+use palantir::Modifiers;
 use scenarium::{CompoundId, GraphId, OutputPort};
 
 use crate::core::document::view_target::ViewTarget;
-use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
@@ -13,6 +12,7 @@ use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::library_action::LibraryAction;
+use crate::gui::frame::viewer_action::ViewerAction;
 
 pub(crate) type Ui = palantir::Ui<UiAction>;
 
@@ -60,17 +60,15 @@ pub(crate) enum UiAction {
         graph: GraphId,
         action: CanvasAction,
     },
-    /// Open the menu `menu` of a port with its corner at `at`.
-    OpenPortMenu {
-        menu: WidgetId,
-        at: Vec2,
-    },
+    /// Esc, under these modifiers: what is held on a canvas goes back, else a plain one clears the
+    /// active graph's selection.
+    Escape(Modifiers),
     /// Edit a compound's name in the chip of its tab.
     RenameTab(CompoundId),
-    /// Frame `target`'s image by `view`; `None` fits it to the pane.
-    FrameImage {
+    /// Ask the viewer in `target`'s tab.
+    Viewer {
         target: ViewTarget,
-        view: Option<Viewport>,
+        action: ViewerAction,
     },
 }
 

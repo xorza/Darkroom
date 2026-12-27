@@ -24,7 +24,6 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -46,8 +45,7 @@ use crate::gui::widgets::support;
 const LOG_LINE_CAP: usize = 20;
 
 /// Record the inspector tab showing `target`. Its pin raises the tab held on the node.
-pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: InspectTarget) {
-    let ctx = stage.ctx;
+pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
     let theme = ctx.theme();
     Scroll::vertical()
         .id_salt(("inspector", target))
@@ -60,7 +58,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: Ins
                 .gap(theme.space.md)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
-                        body(ui, &stage.with(node), target);
+                        body(ui, node, target);
                     } else {
                         let style = support::muted_text(ui, theme, theme.font.body);
                         Text::new("Select one node to inspect it.")
@@ -80,8 +78,7 @@ fn inspected(ctx: GraphCtx<'_>, target: InspectTarget) -> Option<NodeCtx<'_>> {
     ctx.node(node_id)
 }
 
-fn body(ui: &mut Ui, stage: &Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
-    let node = stage.ctx;
+fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     let theme = node.theme();
     let logs = node.logs();
     let error = error_message(node.exec_status());

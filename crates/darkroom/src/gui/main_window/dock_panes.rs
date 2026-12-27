@@ -9,6 +9,7 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 
 use glam::Vec2;
+use palantir::Recording;
 use palantir::widget::Recorder;
 use palantir::{
     Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, ImageHandle,
@@ -26,9 +27,9 @@ use crate::core::io::preferences::Preferences;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::GraphUi;
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
@@ -39,9 +40,9 @@ use crate::gui::ui_action::{Ui, UiAction};
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
 pub(crate) struct DockPanes<'a> {
-    pub(crate) stage: Stage<'a, DocCtx<'a>>,
-    pub(crate) graph_panes: &'a mut BTreeMap<GraphId, GraphUi>,
-    pub(crate) image_viewers: &'a mut HashMap<ViewTarget, ImageViewer>,
+    pub(crate) ctx: DocCtx<'a>,
+    pub(crate) graph_panes: &'a BTreeMap<GraphId, GraphUi>,
+    pub(crate) image_viewers: &'a HashMap<ViewTarget, ImageViewer>,
     pub(crate) preferences: &'a Preferences,
     /// The tile of the image viewers' checkerboard.
     pub(crate) checker: &'a ImageHandle,
@@ -101,7 +102,7 @@ impl Display for TabLabel<'_> {
 
 impl DockPanes<'_> {
     fn read_only(&self, compound: CompoundId) -> bool {
-        let document = self.stage.ctx.document();
+        let document = self.ctx.document();
         document.read_only(GraphId::Compound(compound)).is_some()
     }
 }
@@ -112,20 +113,21 @@ impl DockTabs for DockPanes<'_> {
     type Action = UiAction;
 
     fn label(&mut self, ui: &mut Recorder, tab: TabRef) -> InternedStr {
-        let ctx = self.stage.ctx;
+        let ctx = self.ctx;
         fmt!(ui, "{}", tab_label(ctx.document(), ctx.library(), tab))
     }
 
     fn body(&mut self, ui: &mut Ui, tab: TabRef, size: Option<Size>) {
-        let ctx = self.stage.ctx;
+        let ctx = self.ctx;
         let display = ui.display();
         match tab {
             TabRef::Graph(graph) => {
                 let graph_ctx = GraphCtx::of(ctx, graph, display);
-                self.graph_panes
-                    .entry(graph)
-                    .or_default()
-                    .record(ui, &mut self.stage.with(graph_ctx));
+                let pane = self.graph_panes.get(&graph);
+                let pane = pane.expect("the update makes the pane of each graph on screen");
+                ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                    pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
+                });
             }
             TabRef::Preferences => {
                 PreferencesForm { theme: ctx.theme() }.show(ui, self.preferences);
@@ -140,14 +142,10 @@ impl DockTabs for DockPanes<'_> {
                     }
                     InspectTarget::Selection => GraphCtx::of(ctx, ctx.active(), display),
                 };
-                inspector::show(ui, &mut self.stage.with(graph_ctx), target);
+                inspector::show(ui, graph_ctx, target);
             }
             TabRef::Viewer(target) => {
-                let program_id = match target {
-                    ViewTarget::Node(program_id) => Some(program_id),
-                    ViewTarget::Active => ctx.document().active_preview,
-                };
-                let Some(program_id) = program_id else {
+                let Some(program_id) = ctx.document().shown_in(target) else {
                     image_viewer::nothing_to_show(ui, ctx.theme());
                     return;
                 };
@@ -159,14 +157,8 @@ impl DockTabs for DockPanes<'_> {
                     .program_func(ctx.library(), program_id)
                     .and_then(|func| run_state.node(program_id, func))
                     .map_or(&ExecStatus::None, NodeRunState::status);
-                let viewer = self
-                    .image_viewers
-                    .entry(target)
-                    .or_insert_with(|| ImageViewer::new(target, program_id));
-                // The following viewer starts over, at fit, on the next preview.
-                if viewer.program_id() != program_id {
-                    *viewer = ImageViewer::new(target, program_id);
-                }
+                let viewer = self.image_viewers.get(&target);
+                let viewer = viewer.expect("the update makes each viewer on screen");
                 let pane = ViewerPane {
                     theme: ctx.theme(),
                     title,
@@ -177,7 +169,7 @@ impl DockTabs for DockPanes<'_> {
                     pinnable: target == ViewTarget::Active,
                     display: PreviewDisplay::of(ctx.document(), program_id),
                 };
-                viewer.show(ui, pane, self.preferences.viewer, self.stage.out);
+                viewer.show(ui, pane, self.preferences.viewer);
             }
         }
     }
@@ -203,7 +195,6 @@ impl DockTabs for DockPanes<'_> {
             return;
         }
         let name = &self
-            .stage
             .ctx
             .document()
             .graphs
@@ -213,7 +204,7 @@ impl DockTabs for DockPanes<'_> {
             .name;
         EditableLabel::new(name.as_str())
             .id(editor)
-            .style(&self.stage.ctx.theme().flat_text_edit)
+            .style(&self.ctx.theme().flat_text_edit)
             .max_chars(format::NAME_MAX_CHARS)
             .show(ui)
             .on_commit(ui, move |name| {

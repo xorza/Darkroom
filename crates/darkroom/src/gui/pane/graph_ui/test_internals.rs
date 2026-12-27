@@ -1,13 +1,14 @@
 //! The canvas a test drives real input at: a [`Harness`] surface, the [`GraphUi`] recorded onto
 //! it, and the document both read.
 //!
-//! A frame runs the phases `MainWindow` runs, `input` → `record`, so a test never exercises a
-//! frame the app never performs.
+//! A frame runs what `MainWindow` runs: the update answers the actions and settles, then the record
+//! shows, so a test never exercises a frame the app never performs.
 
 use std::{iter, mem, vec};
 
 use glam::{UVec2, Vec2};
-use palantir::{App, Commands, Frame, Menu, RecordPass, SizeSpec, Window, WindowSettings};
+use palantir::Recording;
+use palantir::{App, Commands, Frame, Key, Modifiers, SizeSpec, Window, WindowSettings};
 use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
@@ -26,22 +27,14 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
-use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
-use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
+use crate::gui::pane::graph_ui::canvas_scene::{CanvasScene, CanvasScenes};
+use crate::gui::pane::graph_ui::gesture::gestures::PointerClaim;
 use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
+use crate::gui::ui_action::UiAction;
 use crate::gui::ui_action::test_internals::{self, Harness};
-use crate::gui::ui_action::{Ui, UiAction};
-
-impl GraphUi {
-    /// The canvas's cross-frame geometry cache, for tests that assert on what a record filled into
-    /// it and what [`GraphUi::retain_nodes`] released. Shared, not `&mut`.
-    pub(crate) fn geometry(&self) -> &CanvasGeometry {
-        &self.geometry
-    }
-}
 
 /// Assert that `actual` is `expected` but for rounding: a few steps of an `f32` of the wire tests' size.
 pub(crate) fn assert_close(actual: f32, expected: f32) {
@@ -183,7 +176,7 @@ impl CanvasHarness {
         intents
     }
 
-    /// One canvas frame as the window runs it: the input stage, its graph intents applied to the
+    /// One canvas frame as the window runs it: the actions, their graph intents applied to the
     /// document, then the record, which reads the document they left. [`Self::frame`] hands its
     /// intents back unapplied instead, so a test reads exactly what a gesture raised.
     pub(crate) fn frame_applied(&mut self) {
@@ -248,6 +241,15 @@ impl CanvasHarness {
     pub(crate) fn redefine(&mut self, id: CompoundId, to: Interface) {
         let to = Box::new(to);
         let edit = DocumentRequest::Compound(CompoundIntent::SetInterface { id, to });
+        let _facts = self
+            .ctx
+            .open
+            .commit([edit], &self.ctx.library, EditSource::App);
+    }
+
+    /// Applies `intent` to the main graph behind the canvas's back, as an undo or a dialog does.
+    pub(crate) fn edit(&mut self, intent: GraphIntent) {
+        let edit = DocumentRequest::edit(GraphId::Main, intent);
         let _facts = self
             .ctx
             .open
@@ -322,15 +324,31 @@ impl CanvasHarness {
         origin + self.ctx.graph_ctx().camera().pan + world * self.ctx.graph_ctx().camera().zoom
     }
 
+    /// What the last record kept of the canvas.
+    pub(crate) fn scene(&self) -> &CanvasScene {
+        CanvasScenes::of(self.ui.ui(), self.ctx.graph_ctx()).expect("the canvas recorded")
+    }
+
+    /// The canvas's geometry, for tests that assert on what a record filled into it and what a sweep
+    /// released.
+    pub(crate) fn geometry(&self) -> &CanvasGeometry {
+        self.scene().geometry()
+    }
+
+    /// The size of the pane on screen.
+    pub(crate) fn pane_size(&self) -> Vec2 {
+        let pane = self.ui.rect(canvas::outer_wid(GraphId::Main));
+        Vec2::from(pane.expect("the canvas recorded").size)
+    }
+
     /// The cached world rect wires anchor to and the cull reads, or `None` once the node's entry
     /// was evicted. Unlike [`Self::node_rect`] it survives the node being culled.
     pub(crate) fn node_world_rect(&self, node_id: NodeId) -> Option<Rect> {
-        let Self { graph_ui, ctx, .. } = self;
-        let node = ctx
-            .graph_ctx()
+        let graph_ctx = self.ctx.graph_ctx();
+        let node = graph_ctx
             .node(node_id)
             .expect("the document still holds that node");
-        graph_ui.geometry().node_world_rect(node_id, node.pos)
+        self.geometry().node_world_rect(node_id, node.pos)
     }
 }
 
@@ -341,8 +359,7 @@ enum AppliesIntents {
     Yes,
 }
 
-/// One canvas frame as the window runs it. It keeps what the input stage and the first record pass
-/// raised, as a later pass has no edges to raise anything from.
+/// One canvas frame as the window runs it, and what its update raised.
 #[derive(Debug)]
 struct CanvasFrame<'a> {
     window: &'a WindowSettings,
@@ -403,11 +420,20 @@ impl App for CanvasFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
+        let ctx = self.ctx.graph_ctx_on(window.display());
+        let out = &mut self.out;
+        self.graph_ui.land_framing(window, &mut Stage { ctx, out });
+        self.apply();
         for ask in mem::take(self.asks) {
             let ctx = self.ctx.graph_ctx_on(window.display());
             let out = &mut self.out;
-            self.graph_ui
-                .answer(window, ask, &mut Stage { ctx, out }, commands);
+            self.graph_ui.answer(
+                window,
+                ask,
+                PointerClaim::Free,
+                &mut Stage { ctx, out },
+                commands,
+            );
             self.apply();
         }
         for action in actions {
@@ -431,65 +457,42 @@ impl App for CanvasFrame<'_> {
                     out.push_plan(graph, plan.expect("the row shows with the func"));
                 }
                 UiAction::Canvas { graph: _, action } => {
+                    let stage = &mut Stage { ctx, out };
                     self.graph_ui
-                        .answer(window, action, &mut Stage { ctx, out }, commands);
+                        .answer(window, action, PointerClaim::Free, stage, commands);
                 }
-                UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
+                UiAction::Escape(mods) => {
+                    if self.graph_ui.gestures.in_flight() {
+                        self.graph_ui.gestures.cancel(ctx, out);
+                    } else if mods == Modifiers::NONE && !ctx.selected().is_empty() {
+                        out.push_graph(ctx.graph(), GraphIntent::clear_selection());
+                    }
+                }
                 UiAction::Command { .. }
                 | UiAction::RenameTab(_)
                 | UiAction::Interface { .. }
                 | UiAction::AddEvent(_)
-                | UiAction::FrameImage { .. } => panic!("no canvas raises {action:?}"),
+                | UiAction::Viewer { .. } => panic!("no canvas raises {action:?}"),
             }
             self.apply();
         }
-        self.out.forgive_relayout();
+        let ctx = self.ctx.graph_ctx_on(window.display());
+        self.graph_ui.settle(window, ctx, &mut self.out);
+        self.apply();
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let recorder = frame.begin(self.window.clone());
-        let mut later_pass = Requests::default();
-        let ctx = self.ctx.graph_ctx_on(recorder.display());
-        let out = if recorder.record_pass() == RecordPass::First {
-            let escape = Gestures::escape_scope([&self.graph_ui.gestures]);
-            self.graph_ui.input(
-                recorder,
-                escape,
-                PointerClaim::Free,
-                &mut Stage {
-                    ctx,
-                    out: &mut self.out,
-                },
-            );
-            self.apply();
-            &mut self.out
-        } else {
-            self.graph_ui.settle(
-                recorder,
-                &mut Stage {
-                    ctx,
-                    out: &mut later_pass,
-                },
-            );
-            &mut later_pass
-        };
-        record_in_pane(self.graph_ui, self.ctx, recorder, out);
-        out.spend_relayout(recorder);
+        recorder.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
+        Panel::vstack()
+            .id_salt("pane")
+            .size(SizeSpec::FILL)
+            .show(recorder, |ui| {
+                let ctx = self.ctx.graph_ctx_on(ui.display());
+                ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                    self.graph_ui.record(ui, ctx, scenes.enter(ctx));
+                });
+            });
         self.recorded_at = Some(recorder.render_frame_idx());
     }
-}
-
-fn record_in_pane(
-    graph_ui: &mut GraphUi,
-    ctx: &GraphCtxFixture,
-    recorder: &mut Ui,
-    out: &mut Requests,
-) {
-    Panel::vstack()
-        .id_salt("pane")
-        .size(SizeSpec::FILL)
-        .show(recorder, |ui| {
-            let ctx = ctx.graph_ctx_on(ui.display());
-            graph_ui.record(ui, &mut Stage { ctx, out });
-        });
 }

@@ -216,6 +216,17 @@ run. Refused: a pass-through node, which changes the graph for layout.
   [Godot](https://docs.godotengine.org/en/4.3/classes/class_graphedit.html) offers; reading the
   device through platform code, as
   [Blender](https://lists.blender.org/pipermail/bf-blender-cvs/2022-May/173122.html) does.
+- **One value is the drag a canvas holds** (`HeldGesture`), so a second button starts nothing beside
+  it and Esc ends it at one place; the camera's drag alone goes on beside any. A held drag takes its
+  last step again as the update ends, where the camera moved under a still pointer. Refused: a state
+  in each controller, which each had to check the others for.
+- **A stroke cuts and ties what the last record showed it cross.** The record marks the wires and the
+  bands a stroke crosses as it draws them, and the release reads the marks. Refused: a hit test of
+  its own at the release, a second route that can differ from what was lit.
+- **What a canvas measured is window state** (`CanvasScenes`), which each record writes and the next
+  update reads, one for each graph a tab shows and all of one opened document. Refused: a field of
+  the pane, with which the record takes the app exclusively; palantir's per-widget state, which goes
+  as another tab covers the canvas.
 
 ### The look
 

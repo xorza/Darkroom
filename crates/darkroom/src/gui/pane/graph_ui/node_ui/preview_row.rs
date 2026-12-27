@@ -35,13 +35,13 @@ fn stored(node: NodeCtx<'_>) -> Option<&StoredContent> {
 }
 
 /// Draws one preview node's value area.
-pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let theme = node.theme();
     let stored = stored(node);
     let has_image = stored.and_then(StoredContent::image).is_some();
     // A picture reads at any zoom; the line that stands in for one is words.
-    let words = record.stage.ctx.words();
+    let words = record.draw_ctx.words();
     let content = Panel::vstack()
         .id(wid::preview_image(node.graph_ctx.graph(), node.node_id))
         .size((Sizing::FILL, Sizing::fixed(PREVIEW_CONTENT_HEIGHT)))

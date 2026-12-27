@@ -23,7 +23,9 @@ use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::Command;
 use crate::gui::command_menu::{self, RUN_MENU, Unavailable, ZOOM_MENU};
 use crate::gui::format::percent::Percent;
+use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::pane_header::library_actions::LibraryActions;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -38,15 +40,15 @@ pub(crate) struct PaneHeader {
 }
 
 impl PaneHeader {
-    pub(super) fn show(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
+    pub(super) fn show(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         let graph = graph_ctx.graph();
         let theme = graph_ctx.theme();
         let margin = theme.space.sm;
         // The right side stands alone, so it never gives way; the controls' pill
-        // takes what the band leaves it as of last frame's layout, where the pane's name gives way
+        // takes what the band leaves it as of the last layout, where the pane's name gives way
         // first and the pill clips what still runs past it. Refused: both in one row, which
         // shares a shortfall among its children and squeezes the zoom too.
-        let last_w = |wid: WidgetId| ui.response_for(wid).layout_rect.map(|rect| rect.size.w);
+        let mut last_w = |wid: WidgetId| ui.tracked_size(wid).map(|size| size.w);
         let controls_w_max = last_w(wid::pane_header(graph)).map_or(f32::INFINITY, |band_w| {
             let right_w = last_w(right_wid(graph)).unwrap_or(0.0);
             (band_w - 3.0 * margin - right_w).max(0.0)
@@ -80,7 +82,7 @@ impl PaneHeader {
                                     Text::new(MAIN).style(&bold).show(ui);
                                 }
                                 GraphId::Compound(compound) => {
-                                    crumbs::show(ui, graph_ctx, compound, &mut self.library);
+                                    crumbs::show(ui, graph_ctx, compound, &self.library);
                                 }
                             });
                     });
@@ -191,6 +193,7 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
     if control.hovered() || control.left.drag.is_live() {
         ui.request_cursor(CursorIcon::Move);
     }
+    handle::drags(ui, control, graph, Grip::Zoom);
     Menu::below(&control).show(ui, |ui| {
         command_menu::record(
             ui,

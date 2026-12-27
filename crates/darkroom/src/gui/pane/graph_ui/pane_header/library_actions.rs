@@ -77,25 +77,32 @@ pub(super) fn listing(graph_ctx: GraphCtx<'_>, compound: CompoundId) -> Listing<
 }
 
 impl LibraryActions {
-    /// Where the pane's compound stands against `entry`, the one the library lists under its id,
-    /// reusing the last answer while neither side changed.
-    pub(super) fn state(&mut self, graph_ctx: GraphCtx<'_>, entry: &LibraryEntry) -> SyncState {
+    /// Reads where the pane's compound stands against the definition the library lists under its id,
+    /// once either side changed, and drops a question asked of what changed.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>, compound: CompoundId) {
         let at = graph_ctx.read_at();
-        if let Some(standing) = &self.standing
-            && standing.at == at
+        self.publish_ask.take_if(|ask| ask.at != at);
+        self.standing.take_if(|standing| standing.at != at);
+        if self.standing.is_none()
+            && let Listing::One(entry) = listing(graph_ctx, compound)
         {
-            return standing.state;
+            let theirs = &graph_ctx.shared().document(entry).graphs;
+            let state = SyncState::of(graph_ctx.document(), entry.id, theirs);
+            self.standing = Some(Standing { at, state });
         }
-        let theirs = &graph_ctx.shared().document(entry).graphs;
-        let state = SyncState::of(graph_ctx.document(), entry.id, theirs);
-        self.standing = Some(Standing { at, state });
-        state
+    }
+
+    /// Where the pane's compound stands against the one definition the library lists under its id,
+    /// as [`Self::settle`] read it.
+    pub(super) const fn state(&self) -> SyncState {
+        let standing = self.standing.as_ref();
+        standing.expect("a listed compound is settled").state
     }
 
     /// A compound pane's actions, standing against the library: Make Unique once another
     /// instance places it; Update, then Publish, which asks before it writes, while it differs from the
     /// library and follows it not; following the library; and the lock.
-    pub(super) fn show(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, compound: CompoundId) {
+    pub(super) fn show(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, compound: CompoundId) {
         let theme = graph_ctx.theme();
         let document = graph_ctx.document();
         let ask = move |action| UiAction::Library { compound, action };
@@ -155,11 +162,10 @@ impl LibraryActions {
     /// Publish, which a first click arms and a second confirms: armed, the chip shows its on state
     /// beside the question, naming the library file and each compound whose changes there the write
     /// overwrites, with a check and a cross that answer it.
-    fn publish(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, entry: &LibraryEntry) {
+    fn publish(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, entry: &LibraryEntry) {
         let compound = entry.id;
         let ask = move |action| UiAction::Library { compound, action };
-        let (theme, at) = (graph_ctx.theme(), graph_ctx.read_at());
-        self.publish_ask.take_if(|ask| ask.at != at);
+        let theme = graph_ctx.theme();
         Chip::new(
             library_wid(compound, "publish"),
             "Publish \u{2014} write this definition into the library file",
@@ -203,6 +209,7 @@ impl LibraryActions {
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
         let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
+        self.settle(graph_ctx, compound);
         let (document, shared) = (graph_ctx.document(), graph_ctx.shared());
         match action {
             // The instance the pane is shown through takes a copy of its own, and the pane goes on
@@ -268,8 +275,7 @@ impl LibraryActions {
                 };
             }
             LibraryAction::Publish => {
-                let at = graph_ctx.read_at();
-                if self.publish_ask.take().is_some_and(|ask| ask.at == at) {
+                if self.publish_ask.take().is_some() {
                     out.push_app(AppCommand::Publish { compound });
                 }
             }
@@ -278,11 +284,11 @@ impl LibraryActions {
     }
 
     /// The one definition the library lists under `compound`, and how the pane's stands against it.
-    fn listed<'a>(&mut self, graph_ctx: GraphCtx<'a>, compound: CompoundId) -> Option<Listed<'a>> {
+    fn listed<'a>(&self, graph_ctx: GraphCtx<'a>, compound: CompoundId) -> Option<Listed<'a>> {
         match listing(graph_ctx, compound) {
             Listing::One(entry) => Some(Listed {
                 entry,
-                state: self.state(graph_ctx, entry),
+                state: self.state(),
             }),
             Listing::Absent | Listing::OpenFile | Listing::Several | Listing::Outdated => None,
         }

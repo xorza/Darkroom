@@ -1,15 +1,12 @@
+use std::sync::Arc;
+use std::{slice, vec};
+
 use super::*;
 use common::USize2;
-use palantir::ColorScheme;
-use std::sync::Arc;
-use std::vec;
-
-use crate::gui::ui_action::test_internals::{self, Harness};
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
-use palantir::{App, Commands, Frame, Window, WindowSettings};
-use palantir::{FrameReport, Image};
-use scenarium::{Binding, GraphId, InputPort, NodeId, PortId};
+use palantir::{App, ColorScheme, Commands, Frame, FrameReport, Image, WindowSettings};
+use scenarium::{Binding, GraphId, InputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_func;
@@ -17,6 +14,7 @@ use crate::core::wake;
 use crate::gui::state::preview_store;
 use crate::gui::state::run_state::SkipCause;
 use crate::gui::theme::checker::Checker;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// The header line: the fixed head, then the conditional clauses (the capped-texture note,
 /// the still-converting note and the zoom readout, with two significant digits under 10 %),
@@ -136,6 +134,8 @@ struct ViewerFixture {
     preferences: ViewerPreferences,
     /// What the frames asked for.
     out: Requests,
+    /// The record passes of the last frame.
+    passes: u32,
 }
 
 impl ViewerFixture {
@@ -176,6 +176,7 @@ impl ViewerFixture {
             },
             preferences: ViewerPreferences::default(),
             out: Requests::default(),
+            passes: 0,
         }
     }
 
@@ -184,17 +185,24 @@ impl ViewerFixture {
     }
 
     fn frame(&mut self, viewer: &mut ImageViewer) -> FrameReport {
+        self.frame_of(slice::from_mut(viewer))
+    }
+
+    fn frame_of(&mut self, viewers: &mut [ImageViewer]) -> FrameReport {
         let Self {
             h,
             inputs,
             preferences,
             out,
+            passes,
         } = self;
+        *passes = 0;
         h.frame_app(&mut ViewerFrame {
-            viewer,
+            viewers,
             inputs,
             preferences,
             out,
+            passes,
         })
     }
 
@@ -205,13 +213,14 @@ impl ViewerFixture {
     }
 }
 
-/// One frame of the viewer, which takes its actions as the session and the shell do.
+/// One frame of viewers side by side, which takes its actions as the session and the shell do.
 #[derive(Debug)]
 struct ViewerFrame<'a> {
-    viewer: &'a mut ImageViewer,
+    viewers: &'a mut [ImageViewer],
     inputs: &'a PaneInputs,
     preferences: &'a mut ViewerPreferences,
     out: &'a mut Requests,
+    passes: &'a mut u32,
 }
 
 impl App for ViewerFrame<'_> {
@@ -219,15 +228,20 @@ impl App for ViewerFrame<'_> {
 
     fn update(
         &mut self,
-        _: &Window,
+        window: &Window,
         actions: vec::Drain<'_, UiAction>,
         _: &mut Commands<UiAction>,
     ) {
+        let previews = &self.inputs.store;
         for action in actions {
             match action {
-                UiAction::FrameImage { target, view } => {
-                    assert_eq!(target, ViewTarget::Active);
-                    self.viewer.frame(view);
+                UiAction::Viewer { target, action } => {
+                    let viewer = self
+                        .viewers
+                        .iter_mut()
+                        .find(|viewer| viewer.target == target);
+                    let viewer = viewer.expect("a viewer on screen raised it");
+                    viewer.answer(window, action, previews);
                 }
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(bg))) => {
                     self.preferences.bg = bg;
@@ -239,54 +253,61 @@ impl App for ViewerFrame<'_> {
                 action => panic!("no viewer raises {action:?}"),
             }
         }
+        for viewer in &mut *self.viewers {
+            viewer.settle(previews, self.out);
+        }
     }
 
     fn record(&mut self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(WindowSettings::default());
-        self.viewer
-            .show(ui, self.inputs.pane(), *self.preferences, self.out);
+        *self.passes += 1;
+        Panel::hstack()
+            .id_salt("split")
+            .size(SizeSpec::FILL)
+            .show(ui, |ui| {
+                for (idx, viewer) in self.viewers.iter().enumerate() {
+                    Panel::zstack()
+                        .id_salt(idx)
+                        .size(SizeSpec::FILL)
+                        .show(ui, |ui| {
+                            viewer.show(ui, self.inputs.pane(), *self.preferences);
+                        });
+                }
+            });
+        assert_eq!(ui.explicit_id_collision_count(), 0);
     }
 }
 
-fn viewer_node() -> ProgramId {
-    ProgramId::from(NodeId::from_u128(1))
-}
-
+/// Another size of image, or none, starts over at the fit, while another image of one size keeps the
+/// framing a person set.
 #[test]
-fn sync_source_refits_only_for_size_changes_or_removal() {
-    let mut viewer = ImageViewer::new(ViewTarget::Active, viewer_node());
-    viewer.view = Some(Viewport {
-        pan: Vec2::ZERO,
-        zoom: 3.0,
-    });
-    viewer.sync_source(Some(UVec2::new(2, 2)));
-    assert!(
-        viewer.view.is_none(),
-        "first image establishes fresh framing"
-    );
-
-    viewer.view = Some(Viewport {
+fn a_viewer_refits_only_for_another_size_of_image() {
+    let mut f = ViewerFixture::empty(UVec2::new(800, 600));
+    let mut viewer = f.viewer();
+    let settle = |f: &mut ViewerFixture, viewer: &mut ImageViewer, image: USize2| {
+        f.inputs.store.publish(
+            f.inputs.node,
+            preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
+            DisplayStretch::Linear,
+        );
+        f.inputs.store.settle(&mut f.h.assets());
+        viewer.settle(&f.inputs.store, &mut f.out);
+    };
+    let framing = Some(Viewport {
         pan: Vec2::new(4.0, 5.0),
         zoom: 2.0,
     });
-    viewer.sync_source(Some(UVec2::new(2, 2)));
-    assert_eq!(
-        viewer.view,
-        Some(Viewport {
-            pan: Vec2::new(4.0, 5.0),
-            zoom: 2.0,
-        }),
-        "same-size revisions preserve inspection framing"
-    );
-
-    viewer.sync_source(Some(UVec2::new(3, 1)));
-    assert!(viewer.view.is_none(), "a change of size refits");
-    viewer.view = Some(Viewport {
-        pan: Vec2::ZERO,
-        zoom: 4.0,
-    });
-    viewer.sync_source(None);
-    assert!(viewer.view.is_none(), "removing the source clears framing");
+    viewer.view = framing;
+    settle(&mut f, &mut viewer, USize2::new(2, 2));
+    assert_eq!(viewer.view, None, "the first image");
+    viewer.view = framing;
+    settle(&mut f, &mut viewer, USize2::new(2, 2));
+    assert_eq!(viewer.view, framing, "another of its size");
+    settle(&mut f, &mut viewer, USize2::new(3, 1));
+    assert_eq!(viewer.view, None, "another size");
+    viewer.view = framing;
+    viewer.settle(&PreviewStore::new(wake::internals::noop()), &mut f.out);
+    assert_eq!(viewer.view, None, "no image");
 }
 
 /// Each way a store entry yields no texture carries its own reason, and the absent entry
@@ -372,13 +393,7 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
     // 512×256: a 256×128 thumbnail, and a full texture of the source's own size.
     let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
     let mut viewer = f.viewer();
-    // The record closure runs once per pass, so counting it says the frame settled in one;
-    // `FrameReport` doesn't name the pass structure.
-    let mut passes = 0;
-    let first = f.h.frame(|ui| {
-        passes += 1;
-        viewer.show(ui, f.inputs.pane(), f.preferences, &mut f.out);
-    });
+    let first = f.frame(&mut viewer);
 
     assert_eq!(
         viewer.source_size,
@@ -390,7 +405,10 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         !first.repaint_requested,
         "a viewer handed its pane owes the host nothing"
     );
-    assert_eq!(passes, 1, "and needs no second pass to settle its framing");
+    assert_eq!(
+        f.passes, 1,
+        "and needs no second pass to settle its framing"
+    );
 
     let framing = Viewport {
         pan: Vec2::new(10.0, 20.0),
@@ -501,42 +519,22 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
 /// 400 / 512 = 0.78125, 400 × 200 at pan (0, (600 − 200) / 2) = (0, 200).
 #[test]
 fn two_viewers_of_one_preview_move_apart() {
-    let ViewerFixture {
-        mut h, mut inputs, ..
-    } = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
-    inputs.size.x = 400.0;
-    let node = inputs.node;
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    f.inputs.size.x = 400.0;
+    let node = f.inputs.node;
     let targets = [ViewTarget::Active, ViewTarget::Node(node)];
     let mut viewers = targets.map(|target| ImageViewer::new(target, node));
-    let frame = |h: &mut Harness, viewers: &mut [ImageViewer; 2]| {
-        h.frame(|ui| {
-            Panel::hstack()
-                .id_salt("split")
-                .size(SizeSpec::FILL)
-                .show(ui, |ui| {
-                    for (idx, viewer) in viewers.iter_mut().enumerate() {
-                        let preferences = ViewerPreferences::default();
-                        let out = &mut Requests::default();
-                        Panel::zstack()
-                            .id_salt(idx)
-                            .size(SizeSpec::FILL)
-                            .show(ui, |ui| viewer.show(ui, inputs.pane(), preferences, out));
-                    }
-                });
-        });
-        assert_eq!(h.ui().explicit_id_collision_count(), 0);
-    };
-    frame(&mut h, &mut viewers);
-    frame(&mut h, &mut viewers);
+    f.frame_of(&mut viewers);
+    f.frame_of(&mut viewers);
 
-    let grab = h
-        .rect(pane_wid(targets[0]))
-        .expect("the pane shows")
-        .center();
-    h.press(grab, PointerButton::Middle);
-    frame(&mut h, &mut viewers);
-    h.drag_to(grab + Vec2::new(30.0, -20.0));
-    frame(&mut h, &mut viewers);
+    let grab =
+        f.h.rect(pane_wid(targets[0]))
+            .expect("the pane shows")
+            .center();
+    f.h.press(grab, PointerButton::Middle);
+    f.frame_of(&mut viewers);
+    f.h.drag_to(grab + Vec2::new(30.0, -20.0));
+    f.frame_of(&mut viewers);
     assert_eq!(
         viewers.map(|viewer| viewer.view),
         [

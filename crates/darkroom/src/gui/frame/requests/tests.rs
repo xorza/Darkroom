@@ -1,9 +1,8 @@
-use glam::UVec2;
-use palantir::Harness;
-use scenarium::NodeId;
 use std::iter;
 
 use super::*;
+use scenarium::NodeId;
+
 use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::frame::app_command::RunCommand;
 
@@ -67,40 +66,18 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
     );
 }
 
-/// A debt comes from a direct owe, or from an edit of a definition and from no other, and
-/// a spend asks one pass and clears it, however many levels owed it: 1 record for no debt and a
-/// move's facts, 2 for a debt, and 1 again past the spend. A run is owed by an open or an edit of
-/// what a run reads alone, once however many owed it, apart from the relayout.
+/// A run is owed by a document that opened, or by an edit of what a run reads and by no other, once
+/// however many owed it.
 #[test]
-fn a_relayout_or_a_run_owed_is_spent_once() {
-    let mut h = Harness::builder(UVec2::ONE).mono().build();
+fn a_run_owed_is_spent_once() {
     let mut out = Requests::default();
-    let passes = |h: &mut Harness, out: &mut Requests| {
-        let mut passes = 0;
-        h.ui_mut().request_repaint();
-        h.frame(|ui| {
-            passes += 1;
-            out.spend_relayout(ui);
-        });
-        passes
-    };
-    assert_eq!(passes(&mut h, &mut out), 1, "nothing owed");
-
     out.owe_after(EditFacts::NONE);
-    assert!(!out.owes_relayout(), "a move strands nothing");
-    assert!(!out.take_run(), "and changes nothing a run reads");
-
-    out.owe_relayout();
+    assert!(!out.take_run(), "a move changes nothing a run reads");
     out.owe_after(EditFacts {
         definition: true,
         ..EditFacts::NONE
     });
-    assert!(out.owes_relayout());
     assert!(!out.take_run(), "a name is not read by a run");
-    assert!(out.is_empty(), "a debt is no request");
-    assert_eq!(passes(&mut h, &mut out), 2, "two debts, one pass");
-    assert!(!out.owes_relayout());
-    assert_eq!(passes(&mut h, &mut out), 1, "spent");
 
     let program = EditFacts {
         program: true,
@@ -108,13 +85,11 @@ fn a_relayout_or_a_run_owed_is_spent_once() {
     };
     out.owe_after(program);
     out.owe_after(program);
-    assert!(!out.owes_relayout(), "a run owed strands no geometry");
     assert!(out.take_run(), "two edits owe one run");
     assert!(!out.take_run(), "taken");
 
     out.owe_run();
     out.owe_after(program);
-    assert!(!out.owes_relayout(), "an open owes no relayout");
     assert!(out.take_run(), "an open and an edit owe one run");
     assert!(!out.take_run(), "taken");
 }

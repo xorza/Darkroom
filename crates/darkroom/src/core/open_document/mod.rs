@@ -17,13 +17,17 @@
 
 pub(crate) mod load_report;
 
-use crate::core::document::tab_ref::TabRef;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use common::{ErrorChain, Id, fs};
+use scenarium::{GraphId, Library, Manifest};
+use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::read_document::ReadDocument;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
@@ -38,9 +42,6 @@ use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport, SaveTarget};
 use crate::core::open_document::load_report::LoadReport;
-use common::{ErrorChain, fs};
-use scenarium::{GraphId, Library, Manifest};
-use serde::{Deserialize, Serialize};
 
 /// Byte budget for the undo history's packed entries; the oldest drop on overflow. It holds several
 /// picks of thousands of files.
@@ -84,6 +85,8 @@ pub(crate) const UNTITLED: &str = "Untitled";
 
 #[derive(Debug)]
 pub(crate) struct OpenDocument {
+    /// Told apart from every other document opened, the same file opened again among them.
+    id: Id<Self>,
     document: Document,
     /// Its file, once it has one.
     file: Option<OpenFile>,
@@ -122,6 +125,7 @@ impl Default for OpenDocument {
     /// An empty document with a fresh history, hand-written as the byte budget has no zero.
     fn default() -> Self {
         Self {
+            id: Id::unique(),
             document: Document::default(),
             file: None,
             dirty: false,
@@ -135,6 +139,10 @@ impl Default for OpenDocument {
 }
 
 impl OpenDocument {
+    pub(crate) const fn id(&self) -> Id<Self> {
+        self.id
+    }
+
     pub(crate) const fn document(&self) -> &Document {
         &self.document
     }
