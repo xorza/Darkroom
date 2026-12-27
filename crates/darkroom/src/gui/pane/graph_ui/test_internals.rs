@@ -4,6 +4,7 @@
 //! A frame runs what `MainWindow` runs: the update answers the actions and settles, then the record
 //! shows, so a test never exercises a frame the app never performs.
 
+use std::cell::Cell;
 use std::{iter, mem, vec};
 
 use glam::{UVec2, Vec2};
@@ -220,7 +221,7 @@ impl CanvasHarness {
         } = self;
         let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
-        frame.recorded_at == Some(ui.ui().render_frame_idx())
+        frame.recorded_at.get() == Some(ui.window().render_frame_idx())
     }
 
     pub(crate) fn document(&self) -> &Document {
@@ -326,7 +327,7 @@ impl CanvasHarness {
 
     /// What the last record kept of the canvas.
     pub(crate) fn scene(&self) -> &CanvasScene {
-        CanvasScenes::of(self.ui.ui(), self.ctx.graph_ctx()).expect("the canvas recorded")
+        CanvasScenes::of(self.ui.window(), self.ctx.graph_ctx()).expect("the canvas recorded")
     }
 
     /// The canvas's geometry, for tests that assert on what a record filled into it and what a sweep
@@ -368,7 +369,7 @@ struct CanvasFrame<'a> {
     asks: &'a mut Vec<CanvasAction>,
     applies: AppliesIntents,
     out: Requests,
-    recorded_at: Option<u64>,
+    recorded_at: Cell<Option<u64>>,
 }
 
 impl<'a> CanvasFrame<'a> {
@@ -386,15 +387,15 @@ impl<'a> CanvasFrame<'a> {
             asks,
             applies,
             out: Requests::default(),
-            recorded_at: None,
+            recorded_at: Cell::new(None),
         }
     }
 
     /// What the last frame raised. A frame that ran no record raised nothing a test can read.
     fn finish(self, ui: &Harness) -> Requests {
         assert_eq!(
-            self.recorded_at,
-            Some(ui.ui().render_frame_idx()),
+            self.recorded_at.get(),
+            Some(ui.window().render_frame_idx()),
             "the last frame ran no record pass",
         );
         self.out
@@ -481,7 +482,7 @@ impl App for CanvasFrame<'_> {
         self.apply();
     }
 
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
+    fn record(&self, frame: Frame<'_, UiAction>) {
         let recorder = frame.begin(self.window.clone());
         recorder.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
         Panel::vstack()
@@ -493,6 +494,6 @@ impl App for CanvasFrame<'_> {
                     self.graph_ui.record(ui, ctx, scenes.enter(ctx));
                 });
             });
-        self.recorded_at = Some(recorder.render_frame_idx());
+        self.recorded_at.set(Some(recorder.render_frame_idx()));
     }
 }

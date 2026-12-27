@@ -21,6 +21,17 @@ const fn at(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// Tick `recovery` over `open`, and how long until the next has something to do.
+fn tick(
+    recovery: &mut Recovery,
+    open: &OpenDocument,
+    library: &Library,
+    now: Duration,
+) -> Option<Duration> {
+    let _ = recovery.tick(open, library, now);
+    recovery.due(open, now)
+}
+
 /// The first unsaved edit is written at once, the next 30 s after that write and not at 29, and
 /// no edit writes nothing. A write that failed is tried again, and a saved document leaves no copy.
 #[test]
@@ -34,51 +45,54 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     assert_eq!(INTERVAL, at(30));
 
     assert_eq!(
-        recovery.tick(&open, &library, at(5)).due,
+        tick(&mut recovery, &open, &library, at(5)),
         None,
         "nothing unsaved"
     );
     open.set_dirty(true);
-    assert_eq!(recovery.tick(&open, &library, at(10)).due, Some(WRITE_POLL));
+    assert_eq!(
+        tick(&mut recovery, &open, &library, at(10)),
+        Some(WRITE_POLL)
+    );
     recovery.finish_write();
-    assert_eq!(recovery.tick(&open, &library, at(11)).due, None);
+    assert_eq!(tick(&mut recovery, &open, &library, at(11)), None);
     let written = fs::read(&file).unwrap();
     fs::remove_file(&file).unwrap();
-    assert_eq!(recovery.tick(&open, &library, at(100)).due, None);
+    assert_eq!(tick(&mut recovery, &open, &library, at(100)), None);
     assert!(!fs::exists(&file), "no edit since");
 
     open.touch_definition();
     assert_eq!(
-        recovery.tick(&open, &library, at(100)).due,
+        tick(&mut recovery, &open, &library, at(100)),
         Some(WRITE_POLL)
     );
     recovery.finish_write();
     open.touch_definition();
-    assert_eq!(recovery.tick(&open, &library, at(101)).due, Some(at(29)));
-    assert_eq!(recovery.tick(&open, &library, at(129)).due, Some(at(1)));
+    assert_eq!(tick(&mut recovery, &open, &library, at(101)), Some(at(29)));
+    assert_eq!(tick(&mut recovery, &open, &library, at(129)), Some(at(1)));
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     assert_eq!(
-        recovery.tick(&open, &library, at(130)).due,
+        tick(&mut recovery, &open, &library, at(130)),
         Some(WRITE_POLL)
     );
     recovery.finish_write();
     assert_eq!(
-        recovery.tick(&open, &library, at(131)).due,
+        tick(&mut recovery, &open, &library, at(131)),
         Some(at(29)),
         "the write failed, and waits its turn"
     );
     fs::remove_dir(&file).unwrap();
     assert_eq!(
-        recovery.tick(&open, &library, at(160)).due,
+        tick(&mut recovery, &open, &library, at(160)),
         Some(WRITE_POLL)
     );
     recovery.finish_write();
-    assert_eq!(recovery.tick(&open, &library, at(161)).due, None);
+    assert_eq!(tick(&mut recovery, &open, &library, at(161)), None);
     assert_eq!(fs::read(&file).unwrap(), written, "the same document");
 
     open.set_dirty(false);
-    assert_eq!(recovery.tick(&open, &library, at(162)).due, None);
+    assert_eq!(tick(&mut recovery, &open, &library, at(162)), None);
     assert!(!fs::exists(&file));
     drop(recovery);
     assert_eq!(
@@ -100,7 +114,7 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     open.set_dirty(true);
 
     let mut live = opened(folder);
-    live.tick(&open, &library, at(0));
+    let _ = live.tick(&open, &library, at(0));
     live.finish_write();
     assert!(fs::exists(live.file()));
     drop(opened(folder));
@@ -124,18 +138,18 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     // A write that fails keeps it too.
     let own = recovery.file().to_path_buf();
     fs::create_dir(&own).unwrap();
-    recovery.tick(&restored, &library, at(0));
+    let _ = recovery.tick(&restored, &library, at(0));
     recovery.finish_write();
     assert!(recovery.holds_restored());
     assert!(fs::exists(&lost));
     fs::remove_dir(&own).unwrap();
     assert_eq!(
-        recovery.tick(&restored, &library, INTERVAL).due,
+        tick(&mut recovery, &restored, &library, INTERVAL),
         Some(WRITE_POLL),
         "its turn"
     );
     recovery.finish_write();
-    recovery.tick(&restored, &library, INTERVAL + at(1));
+    let _ = recovery.tick(&restored, &library, INTERVAL + at(1));
     assert!(!fs::exists(&lost));
     assert!(fs::exists(recovery.file()));
 }
@@ -238,7 +252,7 @@ fn a_bad_file_or_a_stuck_launch_costs_no_other_copy() {
     assert!(left.is_empty());
     assert!(unread.is_empty());
     assert!(fs::exists(&good));
-    recovery.tick(&open, &Library::default(), at(0));
+    let _ = recovery.tick(&open, &Library::default(), at(0));
     recovery.finish_write();
     assert!(fs::exists(recovery.file()));
     drop(stuck);

@@ -221,7 +221,7 @@ mod tests {
             h
         };
         let available = |h: &mut SessionHarness, command: Command| {
-            let display = h.ui.ui_mut().display();
+            let display = h.ui.window().display();
             let app = AppCtx::new(
                 &h.theme,
                 &h.library,

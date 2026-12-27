@@ -138,7 +138,8 @@ fn a_wire_that_nobody_released_binds_nothing() {
 /// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
 /// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
 /// per-frame snap target (what lies under the pointer, as palantir hides `hovered` from every widget
-/// but the drag-capture owner), and the release edge, the layer's [`DragState::Stopped`](palantir::DragState::Stopped).
+/// but the drag-capture owner), and the release edge, the layer's
+/// [`Drag::Stopped`](palantir::Drag::Stopped).
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;
@@ -227,7 +228,10 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
             h.frame();
             h.ui.drag_to(at);
             h.frame();
-            let over_cover = h.ui.ui().is_drop_within(wid::body(GraphId::Main, cover));
+            let over_cover = h.ui.hit_at(at).is_some_and(|hit| {
+                h.ui.window()
+                    .is_within(hit, wid::body(GraphId::Main, cover))
+            });
             assert_eq!(over_cover, covered, "premise: {from:?}");
             h.ui.release(PointerButton::Left);
             let released = h.frame();

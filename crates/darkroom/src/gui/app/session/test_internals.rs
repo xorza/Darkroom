@@ -7,6 +7,7 @@
 //!
 //! [`SessionHarness::frame`] returns the shell's commands of the update, in order, and runs none.
 
+use std::cell::Cell;
 use std::{iter, vec};
 
 use glam::UVec2;
@@ -54,6 +55,7 @@ struct SessionFrame<'a> {
     status_message: Option<StatusMessage<'a>>,
     requests: &'a mut Requests,
     commands: Vec<AppCommand>,
+    records: Cell<u32>,
 }
 
 impl<'a> SessionFrame<'a> {
@@ -95,7 +97,8 @@ impl App for SessionFrame<'_> {
         self.take_commands();
     }
 
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.records.update(|records| records + 1);
         let ui = frame.begin(self.window.clone());
         self.session.record(
             ui,
@@ -134,6 +137,8 @@ pub(crate) struct SessionHarness {
     pub(crate) requests: Requests,
     /// Whether the last [`Self::frame`] asked for another.
     pub(crate) repaint_requested: bool,
+    /// How often the last [`Self::frame`] recorded.
+    pub(crate) records: u32,
 }
 
 impl SessionHarness {
@@ -165,12 +170,13 @@ impl SessionHarness {
             status_message: None,
             requests: Requests::default(),
             repaint_requested: false,
+            records: 0,
         }
     }
 
     /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
     pub(crate) fn geometry(&self) -> &CanvasGeometry {
-        let window = self.ui.ui();
+        let window = self.ui.window();
         let app = AppCtx::new(
             &self.theme,
             &self.library,
@@ -223,6 +229,7 @@ impl SessionHarness {
             status_message,
             requests,
             repaint_requested,
+            records,
         } = self;
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
         // the document. The rest of the sync drains a `RuntimeHost` this
@@ -241,8 +248,10 @@ impl SessionHarness {
             status_message: *status_message,
             requests,
             commands: Vec::new(),
+            records: Cell::new(0),
         };
         *repaint_requested = ui.frame_app(&mut frame).repaint_requested;
+        *records = frame.records.get();
         frame.commands
     }
 

@@ -62,7 +62,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
     let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
-    assert_eq!(h.ui().focused(), None, "the click focuses nothing");
+    assert_eq!(h.window().focused(), None, "the click focuses nothing");
 }
 
 /// A constant of an unregistered type, an enum's included, shows as written and edits nothing.
@@ -93,7 +93,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
-    assert_eq!(h.ui().focused(), None, "the click focuses nothing");
+    assert_eq!(h.window().focused(), None, "the click focuses nothing");
 }
 
 /// The text field commits as palantir's `TextEdit` does: Escape commits nothing and the

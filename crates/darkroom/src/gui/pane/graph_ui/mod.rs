@@ -495,7 +495,10 @@ mod tests {
         h.prime(2);
         h.ui.double_click(rename);
         h.prime(2);
-        assert!(h.ui.ui().is_focus_within(rename), "the rename field opened");
+        assert!(
+            h.ui.window().is_focus_within(rename),
+            "the rename field opened"
+        );
         h.document_mut().main_view.viewport.zoom = TITLE_ZOOM;
         h.prime(2);
         assert!(listed(&h), "the focused node keeps its words");
@@ -695,7 +698,10 @@ mod tests {
         h.asks.push(CanvasAction::Rename(node));
         h.frame();
         let title = wid::rename(GraphId::Main, node);
-        assert!(EditableLabel::is_editing(h.ui.ui(), title), "the editor");
+        assert!(
+            EditableLabel::is_editing(h.ui.window(), title),
+            "the editor"
+        );
     }
 
     /// Rename of a node out of view brings its title to the pane's center, at the zoom it has, and
@@ -725,7 +731,7 @@ mod tests {
                 Viewport { pan: to, zoom: 1.0 }
             );
             assert!(EditableLabel::is_editing(
-                h.ui.ui(),
+                h.ui.window(),
                 wid::rename(GraphId::Main, node)
             ));
             assert!(h.ui.rect(wid::body(GraphId::Main, node)).is_some());

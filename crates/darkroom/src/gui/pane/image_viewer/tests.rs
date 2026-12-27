@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::Arc;
 use std::{slice, vec};
 
@@ -135,7 +136,7 @@ struct ViewerFixture {
     /// What the frames asked for.
     out: Requests,
     /// The record passes of the last frame.
-    passes: u32,
+    passes: Cell<u32>,
 }
 
 impl ViewerFixture {
@@ -176,7 +177,7 @@ impl ViewerFixture {
             },
             preferences: ViewerPreferences::default(),
             out: Requests::default(),
-            passes: 0,
+            passes: Cell::new(0),
         }
     }
 
@@ -196,14 +197,16 @@ impl ViewerFixture {
             out,
             passes,
         } = self;
-        *passes = 0;
-        h.frame_app(&mut ViewerFrame {
+        passes.set(0);
+        let report = h.frame_app(&mut ViewerFrame {
             viewers,
             inputs,
             preferences,
             out,
             passes,
-        })
+        });
+        assert_eq!(h.shown().explicit_id_collision_count(), 0);
+        report
     }
 
     /// Click the control `key` of the following viewer's panel, and show the frame that hears it.
@@ -220,7 +223,7 @@ struct ViewerFrame<'a> {
     inputs: &'a PaneInputs,
     preferences: &'a mut ViewerPreferences,
     out: &'a mut Requests,
-    passes: &'a mut u32,
+    passes: &'a Cell<u32>,
 }
 
 impl App for ViewerFrame<'_> {
@@ -258,9 +261,9 @@ impl App for ViewerFrame<'_> {
         }
     }
 
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
+    fn record(&self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(WindowSettings::default());
-        *self.passes += 1;
+        self.passes.update(|passes| passes + 1);
         Panel::hstack()
             .id_salt("split")
             .size(SizeSpec::FILL)
@@ -274,7 +277,6 @@ impl App for ViewerFrame<'_> {
                         });
                 }
             });
-        assert_eq!(ui.explicit_id_collision_count(), 0);
     }
 }
 
@@ -406,7 +408,8 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         "a viewer handed its pane owes the host nothing"
     );
     assert_eq!(
-        f.passes, 1,
+        f.passes.get(),
+        1,
         "and needs no second pass to settle its framing"
     );
 
@@ -655,7 +658,7 @@ fn a_capped_texture_draws_at_its_sources_size() {
         native_size: UVec2::new(200, 100),
         native_format: ColorFormat::RGB_U8,
     };
-    assert_eq!(logical_size(&image, h.ui()), Vec2::new(200.0, 100.0));
+    assert_eq!(logical_size(&image, h.window()), Vec2::new(200.0, 100.0));
 }
 
 /// The stretch toggle sets the shown preview's Display, one graph edit on the node's graph: Auto

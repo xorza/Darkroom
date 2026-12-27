@@ -645,14 +645,14 @@ impl App for StoreApp<'_> {
         _: vec::Drain<'_, Self::Action>,
         _: &mut Commands<Self::Action>,
     ) {
-    }
-
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
         if let Some(converted) = self.converted.take() {
             self.store.land_one(&mut self.assets, converted);
         }
         self.store.land(&mut self.assets);
         self.store.convert_full(self.node);
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
         frame.begin(WindowSettings::default());
     }
 }

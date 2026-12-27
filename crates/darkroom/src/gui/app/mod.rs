@@ -34,7 +34,7 @@ use crate::core::io::preferences::preferences_store::{OpenedPreferences, Prefere
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
 use crate::core::open_document::{LoadedDocument, OpenDocument, Overwrite, UNTITLED};
-use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery, RecoveryTick};
+use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::scanner::LibraryScanner;
@@ -114,10 +114,9 @@ pub(crate) struct App {
     assets: Assets,
     /// The window's settings no preference says.
     window: WindowSettings,
-    /// A quit asked, which closes the window as the pass ends.
+    /// A quit asked, which closes the window as the update ends.
     quitting: QuitFlag,
-    /// Persisted session state. A form edits it in place and [`Self::sync_preferences`] finds the
-    /// change.
+    /// Persisted session state, which an update edits and [`Self::sync_preferences`] carries on.
     preferences: Preferences,
     /// The copy last handed to the store, which [`Self::sync_preferences`] compares with.
     synced_preferences: Preferences,
@@ -138,8 +137,7 @@ pub(crate) struct App {
     /// The image a capture took, while it is written.
     image_save: Option<ImageSave>,
     /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
-    /// process; [`MemorySampler::sample`] refreshes at most once per interval, so a second record
-    /// pass repeats the first one's reading.
+    /// process.
     memory_sampler: MemorySampler,
     /// The document the desktop handed over since the last frame, which opens it; the last one, as
     /// each takes the open document's place.
@@ -590,17 +588,12 @@ impl App {
     }
 
     /// Write the recovery copy where it is due, and say how the last write ended.
-    fn tick_recovery(&mut self, ui: &mut Ui) {
+    fn tick_recovery(&mut self, now: Duration) {
         let Some(recovery) = &mut self.recovery else {
             return;
         };
-        let library = self.runtime.library.cur();
-        let RecoveryTick { due, landed } = recovery.tick(&self.session.open, library, ui.now());
-        if let Some(due) = due {
-            ui.request_repaint_after(due);
-        }
-        match landed {
-            None => return,
+        match recovery.tick(&self.session.open, self.runtime.library.cur(), now) {
+            None => {}
             Some(Ok(())) => self.status.succeeded(StatusFamily::Recovery),
             Some(Err(error)) => self.status.error(
                 StatusFamily::Recovery,
@@ -610,8 +603,6 @@ impl App {
                 ),
             ),
         }
-        // The status bar recorded before this.
-        ui.request_repaint();
     }
 
     /// Open what `left` holds in place of the open document, unsaved as it was.
@@ -663,9 +654,9 @@ impl App {
     }
 
     /// The dialog that is up, the document's ahead of the question about a crashed session.
-    fn record_dialog(&mut self, ui: &mut Ui) {
+    fn record_dialog(&self, ui: &mut Ui) {
         let theme = self.themes.shown(ui);
-        if let Some(dialog) = &mut self.session.dialog {
+        if let Some(dialog) = &self.session.dialog {
             let path = self.session.open.path();
             let file_name = path.and_then(Path::file_name).and_then(OsStr::to_str);
             dialog.record(ui, theme, file_name);
@@ -1192,10 +1183,9 @@ impl App {
         }
     }
 
-    /// Carry a changed choice to what depends on it and persist it, once each pass past everything
-    /// that edits one. Edits come in place, so no surface reports one and none can forget to.
-    /// Allocates only on a change. Refused: a clone per frame; a setter per field, against
-    /// palantir's bound widgets.
+    /// Carry a changed choice to what depends on it and persist it, as each update ends, past
+    /// everything that edits one, so no edit has to report itself and none can forget to. Allocates
+    /// only on a change. Refused: a clone per frame; a setter per field.
     fn sync_preferences(&mut self) {
         if self.preferences.same_choices(&self.synced_preferences) {
             return;
@@ -1362,6 +1352,7 @@ impl App {
     /// Take in what the host and the worker queued.
     fn sweep(&mut self, window: &Window, commands: &mut Commands<UiAction>) {
         self.track_window_state(window);
+        self.memory_sampler.refresh(window.now());
 
         // Everything derived from the run and the document is swept here, once a frame. These
         // caches outlive the scene on purpose (a closed tab must resolve its port centers the frame
@@ -1582,8 +1573,6 @@ impl palantir::App for App {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        // What the last record raised, as a viewer its full-resolution image.
-        self.run_commands(commands);
         self.sweep(window, commands);
         if let Some(path) = self.handed_over.take() {
             land(AppCommand::OpenAt(path), commands);
@@ -1597,11 +1586,19 @@ impl palantir::App for App {
         let (session, mut stage) = self.staged(window);
         session.settle(window, &mut stage);
         self.run_commands(commands);
+        // Every edit of the update has owed by here, so one run answers them all.
+        self.spend_run();
+
+        self.sync_preferences();
+        if self.quitting.is_raised() {
+            commands.close_window(MAIN_WINDOW);
+        } else {
+            self.tick_recovery(window.now());
+        }
     }
 
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
-        let ui = frame.begin(self.window_settings());
-        self.show(ui);
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.show(frame.begin(self.window_settings()));
     }
 
     /// A preview converts on its thread, and a job and an image's save each run on one of their
@@ -1616,7 +1613,7 @@ impl palantir::App for App {
 
 impl App {
     /// Record the window, under [`Self::window_settings`].
-    fn show(&mut self, ui: &mut Ui) {
+    fn show(&self, ui: &mut Ui) {
         ui.on_close_request(|| UiAction::App(AppCommand::Quit));
         // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
         self.record_dialog(ui);
@@ -1624,6 +1621,13 @@ impl App {
         // timer ticks; a long node emits no progress events.
         if self.run_state.activity().run.is_some() {
             ui.request_repaint_after(Duration::from_millis(100));
+        }
+        let recovery_due = self
+            .recovery
+            .as_ref()
+            .and_then(|recovery| recovery.due(&self.session.open, ui.now()));
+        if let Some(due) = recovery_due {
+            ui.request_repaint_after(due);
         }
 
         // The frame's read-only world, composed once; everything below derives its context from it.
@@ -1642,20 +1646,11 @@ impl App {
                 preferences: &self.preferences,
                 status: StatusInputs {
                     message: self.status.cur(),
-                    process_memory: self.memory_sampler.sample(ui.now()),
+                    process_memory: self.memory_sampler.bytes(),
                 },
                 checker: self.checker.tile(),
             },
         );
-        // Every edit of the frame has owed by here, so one run answers them all.
-        self.spend_run();
-
-        self.sync_preferences();
-        if self.quitting.is_raised() {
-            ui.close_window(MAIN_WINDOW);
-        } else {
-            self.tick_recovery(ui);
-        }
     }
 }
 

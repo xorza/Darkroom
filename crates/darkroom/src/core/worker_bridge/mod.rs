@@ -1,7 +1,7 @@
 //! The bridge between the editor's `RuntimeHost` and the background graph-evaluation `Worker`
 //! (`scenarium::worker`). It owns the worker's tokio runtime and the worker handle, and shares the
 //! [`WorkerOutbox`] the worker's callback posts into. The host loop
-//! ([`App::record`](crate::gui::app::App)) drains it each frame and is woken from off-thread via
+//! ([`App::update`](crate::gui::app::App)) drains it each frame and is woken from off-thread via
 //! the [`Wake`] callback.
 
 use std::fmt;

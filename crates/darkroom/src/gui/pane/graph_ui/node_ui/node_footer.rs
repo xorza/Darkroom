@@ -3,7 +3,6 @@
 //! preview, which has no output, ends in the facts of its image. Recorded on every node, "Not run"
 //! before its first run, so a run's end changes no node's height.
 
-use crate::gui::ui_action::Ui;
 use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, Visibility, fmt};
 
 use crate::gui::format::bytes::Bytes;
@@ -15,6 +14,7 @@ use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// Draw the node's footer. The RAM shows only when non-zero.
@@ -189,7 +189,7 @@ mod tests {
         // The spinner's own wakes only paint, so each frame that is read is asked for.
         let record = |h: &mut CanvasHarness| {
             for _ in 0..2 {
-                h.ui.ui_mut().request_repaint();
+                h.ui.command(|_| {});
                 h.prime(1);
             }
         };

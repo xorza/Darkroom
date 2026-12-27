@@ -154,7 +154,7 @@ fn a_scroll_frame_reads_the_scroll_and_the_command_key() {
         ..ScrollDelta::default()
     };
     let h = Harness::new(UVec2::new(100, 100));
-    let line_px = h.ui().theme().text.line_height();
+    let line_px = h.window().theme().text.line_height();
     for (mods, action) in [
         (Modifiers::NONE, ScrollAction::Pan),
         (Modifiers::SHIFT, ScrollAction::Pan),
@@ -167,7 +167,7 @@ fn a_scroll_frame_reads_the_scroll_and_the_command_key() {
             local: Vec2::new(3.0, 4.0),
             mods,
         };
-        let frame = ScrollFrame::new(h.ui(), scroll, Size::new(70.0, 80.0));
+        let frame = ScrollFrame::new(h.window(), scroll, Size::new(70.0, 80.0));
         assert_eq!(frame.action, action, "{mods:?}");
         assert_eq!(frame.delta, delta);
         assert_eq!(frame.pivot, Vec2::new(3.0, 4.0));

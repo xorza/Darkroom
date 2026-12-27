@@ -65,7 +65,7 @@ const AUDITED_FRAMES: usize = 64;
 #[test]
 fn a_settled_frame_records_without_allocating() {
     let mut ui = test_internals::harness(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.assets(), ui.ui().waker());
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     let library = app.runtime.library.cur();
     let func = library.by_name("Brightness / Contrast").unwrap();
     let mut fixture = DocumentFixture::default();
@@ -93,7 +93,7 @@ fn a_settled_frame_records_without_allocating() {
     // Each frame asked, as a wake asks one: a frame nothing asked for paints only and records
     // nothing, which would audit nothing.
     let full_frame = |ui: &mut Harness, app: &mut App| {
-        ui.ui_mut().request_repaint();
+        ui.command(|_| {});
         ui.frame_app(app)
     };
     let deadline = Instant::now() + RUN_WAIT;
@@ -337,7 +337,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
         (RunKind::Asked, false, None),
     ] {
         test.run_state.set_activity(WorkerActivity::default());
-        test.ui.ui_mut().request_repaint();
+        test.ui.command(|_| {});
         test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
@@ -346,7 +346,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
             event_loop: false,
         });
         if shown {
-            test.ui.ui_mut().request_repaint();
+            test.ui.command(|_| {});
             test.frame();
         }
         test.ui.release(PointerButton::Left);
@@ -548,8 +548,6 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
 /// take.
 #[test]
 fn a_resized_window_draws_for_its_new_size_at_once() {
-    use palantir::RecordPass;
-
     let mut fixture = DocumentFixture::default();
     fixture.node_at(Vec2::new(40.0, 40.0));
     let far = fixture.node_at(Vec2::new(1000.0, 40.0));
@@ -558,14 +556,14 @@ fn a_resized_window_draws_for_its_new_size_at_once() {
     test.prime(3);
     let body = wid::body(GraphId::Main, far);
     assert_eq!(test.ui.rect(body), None);
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+    assert_eq!(test.records, 1);
 
     test.ui.resize(UVec2::new(1400, 800));
     test.frame();
     assert!(test.ui.rect(body).is_some());
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::Second);
+    assert_eq!(test.records, 2);
     test.frame();
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+    assert_eq!(test.records, 1);
 }
 
 /// Two panes side by side on a compound and its copy, which holds the node `shared` under the same
@@ -1086,7 +1084,7 @@ fn a_compounds_tab_renames_it_in_place() {
     test.ui.double_click("Denoise");
     test.prime(2);
     assert!(
-        palantir::EditableLabel::is_editing(test.ui.ui(), rename_wid(id)),
+        palantir::EditableLabel::is_editing(test.ui.window(), rename_wid(id)),
         "the double click opens the editor"
     );
     test.ui.type_text("Stars");
@@ -1101,8 +1099,9 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     test.ui.click("Rename");
     test.prime(2);
-    let editing =
-        |test: &SessionHarness| palantir::EditableLabel::is_editing(test.ui.ui(), rename_wid(id));
+    let editing = |test: &SessionHarness| {
+        palantir::EditableLabel::is_editing(test.ui.window(), rename_wid(id))
+    };
     assert!(editing(&test), "the menu's Rename opens the editor");
     test.ui.type_text("Gone");
     test.ui.key(Key::Escape);

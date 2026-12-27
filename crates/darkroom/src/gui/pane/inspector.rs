@@ -594,7 +594,7 @@ mod tests {
                 let title = inspector_wid(target, addr).with("title");
                 assert!(h.ui.rect(title).is_some(), "premise: {target:?} shows");
             }
-            assert_eq!(h.ui.ui().explicit_id_collision_count(), 0, "{instance}");
+            assert_eq!(h.ui.shown().explicit_id_collision_count(), 0, "{instance}");
         }
     }
 

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::widget::Recorder;
+use palantir::ShownFrame;
 use palantir::{AgentWindow, InspectedWidget, PlayError, UiCommands, Window};
 
 use crate::driver::action::Play;
@@ -56,7 +56,7 @@ impl Backend {
     /// hidden window answers and its next settle ends as it would have.
     pub(crate) fn read<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&App, &Recorder) -> R + Send + 'static,
+        f: impl FnOnce(&App, ShownFrame<'_>) -> R + Send + 'static,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {

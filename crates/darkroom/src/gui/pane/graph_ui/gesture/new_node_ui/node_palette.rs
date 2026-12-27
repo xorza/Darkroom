@@ -4,9 +4,8 @@ use std::ops::Range;
 
 use glam::Vec2;
 use palantir::{
-    Block, Chrome, Configure, Corners, FontWeight, KeyboardWake, MenuSeparator, Panel, Response,
-    RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign,
-    WidgetId, fmt,
+    Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, Response, RgbaF32, Scroll,
+    Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{
     Boundary, CompoundDecl, CompoundId, Func, GraphId, Library, Node, NodeId, Ports, SPECIAL_NODES,
@@ -278,9 +277,7 @@ impl NodePalette<'_> {
             });
         MenuSeparator::new().show(ui);
         // The search field holds the focus and its scope takes the arrow keys.
-        ui.on_keys(KeyboardWake::NONE, move |press| {
-            canvas(CanvasAction::PaletteKey(press.key))
-        });
+        ui.on_keys(move |press| canvas(CanvasAction::PaletteKey(press.key)));
         let results = Scroll::vertical()
             .id(new_node_ui::results_wid())
             .size(SizeSpec::HUG);

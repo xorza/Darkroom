@@ -163,7 +163,7 @@ fn a_drag_on_a_title_moves_the_node_unless_its_field_is_open() {
             }
             h.ui.advance_past_double_click();
         }
-        assert_eq!(EditableLabel::is_editing(h.ui.ui(), title), open);
+        assert_eq!(EditableLabel::is_editing(h.ui.window(), title), open);
         h.ui.press(at, PointerButton::Left);
         h.frame();
         h.ui.drag_to(at + Vec2::new(40.0, 0.0));

@@ -2,7 +2,7 @@
 
 use glam::Vec2;
 use palantir::InspectedWidget;
-use palantir::widget::Recorder;
+use palantir::ShownFrame;
 use palantir::{Rect, Sense};
 use scenarium::{
     Binding, ConstValue, GhostNode, GhostSource, Graph, GraphId, InputPort, NodeDecl, NodeId,
@@ -167,7 +167,7 @@ pub struct GraphDetails {
     pub zoom: f32,
 }
 
-/// One visible interactive widget, as [`Recorder::inspect`] lists it.
+/// One visible interactive widget, as [`ShownFrame::inspect`] lists it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UiWidget {
     /// Its text, cut at [`TEXT_CUT`] characters.
@@ -183,16 +183,21 @@ pub struct UiWidget {
 }
 
 impl State {
-    /// `app` as its last frame shows it in `ui`, keeping the nodes whose name contains `nodes`, its
-    /// log for the driver to fill.
-    pub(crate) fn of(app: &App, ui: &Recorder, detail: Detail, nodes: Option<&str>) -> Self {
+    /// `app` as its last frame shows it in `frame`, keeping the nodes whose name contains `nodes`,
+    /// its log for the driver to fill.
+    pub(crate) fn of(
+        app: &App,
+        frame: ShownFrame<'_>,
+        detail: Detail,
+        nodes: Option<&str>,
+    ) -> Self {
         let open = app.open_document();
         let document = open.document();
         let mut widgets = Vec::new();
-        ui.inspect(&mut widgets);
+        frame.inspect(&mut widgets);
         let report = Report {
             app,
-            ui,
+            frame,
             document,
             detailed: detail == Detail::Detailed,
             nodes,
@@ -214,7 +219,7 @@ impl State {
                     }
                 })
                 .collect(),
-            focus: ui.focused().map(|id| {
+            focus: frame.focused().map(|id| {
                 widgets
                     .iter()
                     .find(|widget| widget.id == id && !widget.text.is_empty())
@@ -295,7 +300,7 @@ impl Default for Room {
 #[derive(Debug)]
 struct Report<'a> {
     app: &'a App,
-    ui: &'a Recorder,
+    frame: ShownFrame<'a>,
     document: &'a Document,
     detailed: bool,
     nodes: Option<&'a str>,
@@ -404,7 +409,7 @@ impl Report<'_> {
 
     /// The visible rect of a node's body.
     fn screen(&self, graph: GraphId, node_id: NodeId) -> Option<[f32; 4]> {
-        locator::visible(self.ui.response_for(wid::body(graph, node_id)).rect).map(rect)
+        locator::visible(self.frame.response_for(wid::body(graph, node_id)).rect).map(rect)
     }
 
     fn run(&self, graph: GraphId, node_id: NodeId, decl: NodeDecl<'_>) -> NodeRun {

@@ -1,10 +1,11 @@
 //! [`Shot`]: a picture of the window as a user's capture gives it, sized for an agent to read,
 //! with a legend of where each node and port is in it.
 
-use palantir::widget::Recorder;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use glam::UVec2;
+use palantir::ShownFrame;
 use palantir::{AgentWindow, Found, Image, LocateError, PlayError, Rect, Screenshot};
 use serde::Serialize;
 
@@ -18,7 +19,6 @@ use crate::gui::main_window::MainWindow;
 use crate::gui::main_window::dock_panes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
-use std::num::NonZeroU32;
 
 /// The characters of a region's name a shot's file name keeps: with its number and kind, well
 /// under the 255 bytes a file name may take.
@@ -78,15 +78,19 @@ pub struct LegendPort {
 
 impl EditorRegion {
     /// The logical rect to ask a screenshot of, `None` for the whole window.
-    pub(crate) fn rect(&self, app: &App, ui: &Recorder) -> Result<Option<Rect>, DriverError> {
-        self.resolve(app, ui, None)
+    pub(crate) fn rect(
+        &self,
+        app: &App,
+        frame: ShownFrame<'_>,
+    ) -> Result<Option<Rect>, DriverError> {
+        self.resolve(app, frame, None)
     }
 
     /// [`Self::rect`] of the match at `nth`, or of the only one for none.
     fn resolve(
         &self,
         app: &App,
-        ui: &Recorder,
+        frame: ShownFrame<'_>,
         nth: Option<usize>,
     ) -> Result<Option<Rect>, DriverError> {
         match self {
@@ -94,21 +98,21 @@ impl EditorRegion {
                 self.refuse_past_one(nth)?;
                 Ok(None)
             }
-            Self::Pane(name) => pane(app, ui, name, nth).map(Some),
+            Self::Pane(name) => pane(app, frame, name, nth).map(Some),
             Self::Node(node) => {
-                let frame = Locator::app(EditorTarget::NodeFrame(node.clone()));
-                let frame = match nth {
-                    None => frame,
-                    Some(index) => frame.nth(index),
+                let card = Locator::app(EditorTarget::NodeFrame(node.clone()));
+                let card = match nth {
+                    None => card,
+                    Some(index) => card.nth(index),
                 };
-                Ok(Some(frame.find(app, ui)?.rect.inflated(NODE_MARGIN)))
+                Ok(Some(card.find(app, frame)?.rect.inflated(NODE_MARGIN)))
             }
-            Self::Nth { of, index } => of.resolve(app, ui, Some(nth.unwrap_or(*index))),
+            Self::Nth { of, index } => of.resolve(app, frame, Some(nth.unwrap_or(*index))),
             Self::World(world) => {
                 self.refuse_past_one(nth)?;
                 // On or off the canvas: the picture is what of the rect shows.
                 let point = |at| {
-                    locator::canvas_point(app, ui, at)
+                    locator::canvas_point(app, frame, at)
                         .map(|point| point.at)
                         .ok_or_else(|| LocateError::OffScreen {
                             locator: format!("{self:?}"),
@@ -166,7 +170,12 @@ impl EditorRegion {
 
 /// The pane rect of the group that shows whose visible tab is named `name`: the one at `nth`, or
 /// the only one for none.
-fn pane(app: &App, ui: &Recorder, name: &str, nth: Option<usize>) -> Result<Rect, DriverError> {
+fn pane(
+    app: &App,
+    frame: ShownFrame<'_>,
+    name: &str,
+    nth: Option<usize>,
+) -> Result<Rect, DriverError> {
     let document = app.open_document().document();
     let layout = &document.layout;
     let locator = format!("{:?}", EditorRegion::Pane(name.to_string()));
@@ -185,7 +194,7 @@ fn pane(app: &App, ui: &Recorder, name: &str, nth: Option<usize>) -> Result<Rect
     let shown: Vec<Rect> = named
         .filter_map(|group| {
             let pane = group.id().pane_id(MainWindow::dock_wid());
-            locator::visible(ui.response_for(pane).rect)
+            locator::visible(frame.response_for(pane).rect)
         })
         .collect();
     let found = match (nth, shown.as_slice()) {
@@ -227,19 +236,19 @@ impl ShotCapture {
         };
         let asked = region.clone();
         let rect = window
-            .read(move |app, ui| asked.rect(app, ui))
+            .read(move |app, frame| asked.rect(app, frame))
             .map_err(played)??;
         let screenshot = window.shot(rect).map_err(played)?;
         let picture = screenshot.image().fitted(max_side);
         window
-            .read(move |app, ui| Self::of(&screenshot, picture, app, ui))
+            .read(move |app, frame| Self::of(&screenshot, picture, app, frame))
             .map_err(played)
     }
 
-    /// `picture`, a fit of `screenshot`, with the legend of `app`'s nodes as `ui`'s frame lays
+    /// `picture`, a fit of `screenshot`, with the legend of `app`'s nodes as `frame` lays
     /// them out, placed in it.
-    fn of(screenshot: &Screenshot, picture: Image, app: &App, ui: &Recorder) -> Self {
-        let legend = legend(screenshot, picture.size(), app, ui);
+    fn of(screenshot: &Screenshot, picture: Image, app: &App, frame: ShownFrame<'_>) -> Self {
+        let legend = legend(screenshot, picture.size(), app, frame);
         Self { picture, legend }
     }
 
@@ -263,9 +272,14 @@ impl ShotCapture {
     }
 }
 
-/// The nodes each graph's pane shows, as `ui`'s frame lays them out, each placed in a picture of
+/// The nodes each graph's pane shows, as `frame` lays them out, each placed in a picture of
 /// `picture` texels that fits `screenshot`.
-fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Recorder) -> Vec<LegendNode> {
+fn legend(
+    screenshot: &Screenshot,
+    picture: UVec2,
+    app: &App,
+    frame: ShownFrame<'_>,
+) -> Vec<LegendNode> {
     let place = |rect: Option<Rect>| {
         let placed = screenshot.place(locator::visible(rect)?, picture)?;
         Some([placed.min.x, placed.min.y, placed.size.w, placed.size.h])
@@ -276,11 +290,11 @@ fn legend(screenshot: &Screenshot, picture: UVec2, app: &App, ui: &Recorder) -> 
         let graph = document.graphs.graph(id);
         let scope = document.graphs.scope(app.library(), id);
         for (node_id, title) in state::cards(graph, scope) {
-            let Some(rect) = place(ui.response_for(wid::body(id, node_id)).rect) else {
+            let Some(rect) = place(frame.response_for(wid::body(id, node_id)).rect) else {
                 continue;
             };
             let port = |port: PortRef, name: &str| {
-                place(ui.response_for(wid::port_circle(id, port)).rect).map(|rect| LegendPort {
+                place(frame.response_for(wid::port_circle(id, port)).rect).map(|rect| LegendPort {
                     name: name.to_string(),
                     rect,
                 })

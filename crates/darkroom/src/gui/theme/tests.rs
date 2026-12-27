@@ -322,7 +322,7 @@ fn themes_hand_out_each_schemes_theme() {
             settings.preferences.scheme = palantir::Preference::Fixed(scheme);
         });
         h.frame(|_| {});
-        let ui = h.ui();
+        let ui = h.window();
         assert_eq!(ui.color_scheme(), scheme);
         assert_eq!(themes.shown(ui).canvas.bg, Palette::load(scheme).canvas_bg);
     }

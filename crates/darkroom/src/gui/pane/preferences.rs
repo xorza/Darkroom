@@ -609,7 +609,7 @@ mod tests {
             }
         }
 
-        fn record(&mut self, frame: Frame<'_, UiAction>) {
+        fn record(&self, frame: Frame<'_, UiAction>) {
             let ui = frame.begin(WindowSettings::default());
             let theme = &Theme::new(ColorScheme::Dark);
             PreferencesForm { theme }.model_row(ui, self.row, self.paths);
@@ -636,7 +636,7 @@ mod tests {
     };
 
     fn problem(h: &Harness) -> Option<&'static str> {
-        h.ui()
+        h.window()
             .state::<PathField>(path_field_wid(DENOISE.kind))?
             .problem
     }

@@ -109,16 +109,6 @@ pub(crate) enum UnreadCopyError {
     Load(#[from] DocumentLoadError),
 }
 
-/// What a tick leaves its caller to do.
-#[derive(Debug, Default)]
-pub(crate) struct RecoveryTick {
-    /// How long until there is more to do; `None` until the document changes.
-    pub(crate) due: Option<Duration>,
-    /// A write that failed since the last tick, or `Ok` once that is over: a later one landed, or
-    /// nothing is unsaved.
-    pub(crate) landed: Option<Result<(), DocumentSaveError>>,
-}
-
 impl Recovery {
     /// Claim a new copy in `folder`, made when it is not there, and each a crashed session left.
     /// The error is of the new one alone.
@@ -178,19 +168,17 @@ impl Recovery {
     }
 
     /// Write the copy of `open` when it holds unsaved work the last one lacks and that one is
-    /// [`INTERVAL`] old, and remove it once there is none.
+    /// [`INTERVAL`] old, and remove it once there is none. A write that failed since the last tick,
+    /// or `Ok` once that is over: a later one landed, or nothing is unsaved.
     pub(crate) fn tick(
         &mut self,
         open: &OpenDocument,
         library: &Library,
         now: Duration,
-    ) -> RecoveryTick {
+    ) -> Option<Result<(), DocumentSaveError>> {
         if !open.is_dirty() {
             self.remove();
-            return RecoveryTick {
-                due: None,
-                landed: mem::take(&mut self.failed).then_some(Ok(())),
-            };
+            return mem::take(&mut self.failed).then_some(Ok(()));
         }
         if self.writing.as_ref().is_some_and(JoinHandle::is_finished) {
             self.land();
@@ -199,35 +187,32 @@ impl Recovery {
             let had_failed = mem::replace(&mut self.failed, landed.is_err());
             had_failed || self.failed
         });
-        RecoveryTick {
-            due: self.write_due(open, library, now),
-            landed,
+        if self.due(open, now) == Some(Duration::ZERO) {
+            self.write(open, library, now);
+        }
+        landed
+    }
+
+    /// How long after `now` a tick over `open` has something to do; `None` until the document
+    /// changes.
+    pub(crate) fn due(&self, open: &OpenDocument, now: Duration) -> Option<Duration> {
+        if !open.is_dirty() {
+            None
+        } else if self.writing.is_some() {
+            Some(WRITE_POLL)
+        } else if self.written == Some(open.content_revision()) {
+            None
+        } else {
+            let from = self.wrote_at.map_or(now, |wrote_at| wrote_at + INTERVAL);
+            Some(from.saturating_sub(now))
         }
     }
 
-    /// Start a write of `open`, which holds unsaved work, where one is due. How long until there is
-    /// more to do.
-    fn write_due(
-        &mut self,
-        open: &OpenDocument,
-        library: &Library,
-        now: Duration,
-    ) -> Option<Duration> {
-        if self.writing.is_some() {
-            return Some(WRITE_POLL);
-        }
-        let revision = open.content_revision();
-        if self.written == Some(revision) {
-            return None;
-        }
-        if let Some(wrote_at) = self.wrote_at
-            && now < wrote_at + INTERVAL
-        {
-            return Some(wrote_at + INTERVAL - now);
-        }
+    /// Start a write of `open`.
+    fn write(&mut self, open: &OpenDocument, library: &Library, now: Duration) {
         self.wrote_at = Some(now);
         self.stands = true;
-        self.written = Some(revision);
+        self.written = Some(open.content_revision());
         let document = open.document();
         let contents = RecoveryFile {
             on_disk: open
@@ -241,7 +226,6 @@ impl Recovery {
         self.writing = Some(thread::spawn("recovery-write", move || {
             write(&contents, path)
         }));
-        Some(WRITE_POLL)
     }
 
     /// Take over the copy `left` came from: the session's own is written at the next tick, and then
@@ -428,7 +412,7 @@ pub(crate) mod test_internals {
         } = Recovery::open(folder).unwrap();
         drop(left);
         let library = Library::default();
-        recovery.tick(open, &library, Duration::ZERO);
+        let _ = recovery.tick(open, &library, Duration::ZERO);
         recovery.land();
         internals::open_write(recovery.file())
             .unwrap()

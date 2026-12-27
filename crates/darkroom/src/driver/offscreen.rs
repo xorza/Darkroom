@@ -57,7 +57,7 @@ impl Offscreen {
         );
         let app = App::new(
             harness.assets(),
-            harness.ui().waker(),
+            harness.window().waker(),
             LaunchInputs::offscreen(),
         );
         Ok(Self {
@@ -82,7 +82,7 @@ impl Offscreen {
     pub(crate) fn painting_session(&mut self) -> Result<HarnessSession<'_, App>, DriverError> {
         if self.harness.is_device_lost() {
             // The window keeps its size on the new device, which must hold a texture of it.
-            let size = self.harness.ui().display().physical_size();
+            let size = self.harness.window().display().physical_size();
             let gpu = open_gpu(self.display, size)?.expect("a lost device was a GPU display's");
             self.harness.recover(gpu);
         }
@@ -126,13 +126,19 @@ fn open_gpu(display: DisplayKind, size: UVec2) -> Result<Option<Gpu>, DriverErro
 #[cfg(test)]
 pub(crate) mod test_internals {
     use crate::driver::offscreen::Offscreen;
+    use palantir::{Harness, ShownFrame};
+
     use crate::gui::app::App;
-    use palantir::widget::Recorder;
+    use crate::gui::ui_action::UiAction;
 
     impl Offscreen {
         /// `f` against the app and the frame it last ran, for a test that reads what no report says.
-        pub(crate) fn with_app<R>(&self, f: impl FnOnce(&App, &Recorder) -> R) -> R {
-            f(&self.app, self.harness.ui())
+        pub(crate) fn with_app<R>(&self, f: impl FnOnce(&App, ShownFrame<'_>) -> R) -> R {
+            f(&self.app, self.harness.shown())
+        }
+
+        pub(crate) const fn harness_mut(&mut self) -> &mut Harness<UiAction> {
+            &mut self.harness
         }
 
         pub(crate) fn is_device_lost(&self) -> bool {

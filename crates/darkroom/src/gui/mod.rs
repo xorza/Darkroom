@@ -17,6 +17,5 @@ pub(crate) mod widgets;
 
 use palantir::WindowToken;
 
-/// The token of darkroom's one OS window, given to `WinitHost::builder` and handed back to
-/// `App::record`.
+/// The token of darkroom's one OS window, which `WinitHost::builder` opens and a quit closes.
 pub(crate) const MAIN_WINDOW: WindowToken = WindowToken(0);

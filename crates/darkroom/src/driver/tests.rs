@@ -1335,15 +1335,14 @@ fn the_view_menu_copies_and_saves_the_window() {
     let mut driver = opened(small(DisplayKind::TestGpu), &[BRIGHTNESS]);
     let view = || click(Locator::text("View".to_string()));
 
-    let clipboard = driver.offscreen().with_app(|_, ui| ui.clipboard());
-    clipboard.set_text("text");
+    driver.offscreen().harness_mut().set_clipboard_text("text");
     driver
         .play_all(&[
             view(),
             click(Locator::text("Copy View as Image".to_string())),
         ])
         .unwrap();
-    assert_eq!(clipboard.text().unwrap(), None);
+    assert_eq!(driver.offscreen().harness_mut().clipboard_text(), None);
 
     driver
         .play_all(&[

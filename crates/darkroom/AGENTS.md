@@ -225,8 +225,8 @@ run. Refused: a pass-through node, which changes the graph for layout.
   its own at the release, a second route that can differ from what was lit.
 - **What a canvas measured is window state** (`CanvasScenes`), which each record writes and the next
   update reads, one for each graph a tab shows and all of one opened document. Refused: a field of
-  the pane, with which the record takes the app exclusively; palantir's per-widget state, which goes
-  as another tab covers the canvas.
+  the pane, which a record cannot write, as it reads the app alone; palantir's per-widget state, which
+  goes as another tab covers the canvas.
 
 ### The look
 

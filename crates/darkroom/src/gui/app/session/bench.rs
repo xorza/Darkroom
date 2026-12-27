@@ -35,15 +35,15 @@
 //! A scenario changes the editor as production does: the camera and the drag are one held
 //! gesture of edit intents through `Session::apply_edit`, ahead of the frame.
 
-use common::{Buffer2, USize2};
-use imaginarium::PlanarImage;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::vec;
 
+use common::{Buffer2, USize2};
 use criterion::{BatchSize, Criterion};
 use glam::Vec2;
+use imaginarium::PlanarImage;
 use palantir::bench::backends::{Backend, Backends};
 use palantir::bench::case_group::CaseGroup;
 use palantir::bench::kind::{Kind, Scale};
@@ -453,7 +453,7 @@ impl Editor {
     }
 }
 
-/// The update and the record passes as `App` runs them.
+/// The update and the record as `App` runs them.
 impl App for Editor {
     type Action = UiAction;
 
@@ -486,7 +486,7 @@ impl App for Editor {
         self.run_commands();
     }
 
-    fn record(&mut self, frame: Frame<'_, UiAction>) {
+    fn record(&self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window.clone());
         let ctx = AppCtx::new(
             &self.theme,
@@ -583,10 +583,10 @@ fn play_input(scenario: Scenario, frontend: &mut Harness<UiAction>, n: u32) {
             }
         }
         Scenario::Typing => {
-            if frontend.ui().focused().is_none() {
+            if frontend.window().focused().is_none() {
                 let field = frontend.widgets(Some(TEXT_CONST)).first().map(|w| w.id);
                 if let Some(field) = field {
-                    frontend.ui_mut().set_focus(field);
+                    frontend.command(|commands| commands.focus(field));
                 }
             } else if n.is_multiple_of(2) {
                 frontend.key(Key::Char('x'));
