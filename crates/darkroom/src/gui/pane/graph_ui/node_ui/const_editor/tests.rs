@@ -112,7 +112,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
             let field = self.field;
             h.frame(|ui| {
                 Panel::hstack().id_salt("host").show(ui, |ui| {
-                    field.text(ui, "42", |text| set(ConstValue::String(text.to_owned())));
+                    field.text(ui, "42", |text| set(ConstValue::String(text)));
                 });
             });
             handed(h)

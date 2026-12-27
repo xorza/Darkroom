@@ -261,9 +261,7 @@ impl NodePalette<'_> {
                     .style(&theme.flat_text_edit)
                     .size((Sizing::fill(1.0), Sizing::HUG))
                     .show(ui)
-                    .on_change(ui, move |query| {
-                        canvas(CanvasAction::Search(query.to_owned()))
-                    })
+                    .on_change(ui, move |query| canvas(CanvasAction::Search(query)))
                     .on_end(ui, move |end| canvas(CanvasAction::EndSearch(end)));
                 let hint = if search.rows.len() == 0 {
                     "esc close"

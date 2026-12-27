@@ -342,8 +342,7 @@ fn title(ui: &mut Ui, record: &NodeRecord<'_>) {
         .editable(!node.ghost() && !node.read_only())
         .min_size((NODE_NAME_MIN_WIDTH, 0.0))
         .show(ui)
-        .on_commit(ui, move |name| {
-            let to = name.to_owned();
+        .on_commit(ui, move |to| {
             UiAction::edit(graph, GraphIntent::RenameNode { node_id, to })
         });
     if !EditableLabel::is_editing(ui, title.id) {

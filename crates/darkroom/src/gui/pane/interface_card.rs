@@ -272,9 +272,7 @@ fn trigger_section(ui: &mut Ui, card: InterfaceCard<'_>, trigger: Option<&EventD
                 .style(&field.field)
                 .size((Sizing::fill(1.0), Sizing::HUG))
                 .show(ui)
-                .on_commit(ui, move |name| {
-                    edit(PortEdit::RenameTrigger(name.to_owned()))
-                });
+                .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
             Link::new(trigger_wid(wid, "remove"), "\u{d7}")
                 .tooltip("Remove the trigger, and every wire on it")
                 .show(ui, theme)
@@ -315,11 +313,7 @@ impl PortRow<'_> {
                     .show(ui)
                     .on_commit(ui, move |name| UiAction::Interface {
                         compound,
-                        edit: PortEdit::Rename {
-                            side,
-                            port,
-                            name: name.to_owned(),
-                        },
+                        edit: PortEdit::Rename { side, port, name },
                     });
                 if let Some(data) = &data {
                     // The choices a port's type picks among: the scalars, then the library's types

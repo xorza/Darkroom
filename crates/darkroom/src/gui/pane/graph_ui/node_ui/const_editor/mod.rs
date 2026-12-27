@@ -77,7 +77,7 @@ impl ConstEditor<'_> {
             // the port type so typing "42" then "hello" flips `Int` → `String`.
             DataType::Any => {
                 let shown = fmt!(ui, "{}", AnyText(value));
-                field.text(ui, shown, move |text| set(parse_any(text)));
+                field.text(ui, shown, move |text| set(parse_any(&text)));
             }
             DataType::Int => {
                 let cur = value.as_i64().expect(ADMITTED);
@@ -104,9 +104,7 @@ impl ConstEditor<'_> {
             }
             DataType::String => {
                 let cur = value.as_string().expect(ADMITTED);
-                field.text(ui, cur, move |text| {
-                    set(ConstValue::String(text.to_owned()))
-                });
+                field.text(ui, cur, move |text| set(ConstValue::String(text)));
             }
             DataType::Dir | DataType::File { .. } => {
                 let path_type = PathType::of(data_type).expect("a directory or a file is a path");
@@ -198,7 +196,7 @@ impl<'a> ConstField<'a> {
         self,
         ui: &mut Ui,
         cur: impl Into<TextInput<'t>>,
-        set: impl Fn(&str) -> UiAction + 'static,
+        set: impl Fn(String) -> UiAction + 'static,
     ) {
         let Self { theme, wid } = self;
         TextEdit::new(cur)

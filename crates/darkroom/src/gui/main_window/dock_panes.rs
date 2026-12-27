@@ -210,7 +210,7 @@ impl DockTabs for DockPanes<'_> {
             .on_commit(ui, move |name| {
                 UiAction::Document(DocumentRequest::Compound(CompoundIntent::Rename {
                     id: compound,
-                    to: name.to_owned(),
+                    to: name,
                 }))
             });
     }

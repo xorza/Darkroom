@@ -181,7 +181,7 @@ impl PreferencesForm<'_> {
             .placeholder("/path/to/library")
             .show(ui)
             .on_commit(ui, |text| {
-                prefer(PreferenceEdit::LibraryFolder(committed_path(text)))
+                prefer(PreferenceEdit::LibraryFolder(committed_path(&text)))
             });
         Button::new()
             .id_salt("browse_library")
@@ -266,7 +266,7 @@ impl PreferencesForm<'_> {
             }
             edit.show(ui)
                 .on_commit(ui, move |text| {
-                    let path = committed_path(text);
+                    let path = committed_path(&text);
                     UiAction::App(AppCommand::SetMlModel { kind, path })
                 })
                 .on_end(ui, move |_| UiAction::App(AppCommand::RecheckMlModel(kind)));
