@@ -13,8 +13,6 @@
 use std::ops::Range;
 
 use glam::Vec2;
-
-use crate::gui::ui_action::Ui;
 use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke};
 use scenarium::GhostSource;
 
@@ -30,6 +28,7 @@ use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::Ui;
 
 /// What one wire paints with: its stroke color, and the ramp that color multiplies along the
 /// curve when the two ends differ.

@@ -3,10 +3,10 @@
 
 use std::fmt::Display;
 
-use crate::gui::ui_action::Ui;
 use palantir::{Spacing, Text, fmt};
 
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// The padding of a card's header and of its fact-strip footer, one value so they can't be tuned

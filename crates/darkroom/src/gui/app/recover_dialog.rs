@@ -1,12 +1,12 @@
 //! The recover prompt: what a crashed session left unsaved, one copy at a time, the newest first.
 
-use crate::gui::ui_action::Ui;
+use palantir::WidgetId;
 
 use crate::core::recovery::LeftBehind;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
 use crate::gui::frame::dialog_choice::{DialogChoice, RecoverChoice};
 use crate::gui::theme::Theme;
-use palantir::WidgetId;
+use crate::gui::ui_action::Ui;
 
 const NAME: &str = "recover";
 

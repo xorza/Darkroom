@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{Checkbox, Configure, WidgetId};
 
 use crate::gui::app::awaited::Unpacked;
@@ -11,6 +10,7 @@ use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, DiscardChoice};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 
 const NAME: &str = "discard";
 

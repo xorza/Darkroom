@@ -1,15 +1,15 @@
 //! [`ConfirmDialog`]: the frame every dialog over the document records in, a message band over a
 //! footer of buttons, and the rule that ends it.
 
-use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::dialog_choice::DialogChoice;
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Button, Configure, InternedStr, Modal, Panel, Scroll, SizeSpec, Spacing, Text, TextWrap,
     VAlign, WidgetId,
 };
 
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::dialog_choice::DialogChoice;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// The most a dialog's list shows before it scrolls, in logical px.

@@ -6,7 +6,6 @@
 pub(crate) mod tie_menu_ui;
 pub(crate) mod tie_widget;
 
-use crate::gui::ui_action::Ui;
 use palantir::{LineCap, Shape, Stroke};
 
 use crate::core::document::item_id::ItemId;
@@ -20,6 +19,7 @@ use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::probe::tie_line::{TieLine, WireCrossing};
 use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
 use crate::gui::pane::graph_ui::scene::tie_layout;
+use crate::gui::ui_action::Ui;
 
 /// Paints the line in the selection colour over the band it will put where it crosses wires and no
 /// tie: centered on the mean of its crossings, square to the mean of the crossed strands, as

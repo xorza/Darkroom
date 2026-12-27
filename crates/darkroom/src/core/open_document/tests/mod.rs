@@ -7,6 +7,13 @@ use std::rc::Rc;
 use common::{TempDir, fs};
 use glam::Vec2;
 use palantir::{DockError, SplitSize};
+use scenarium::{
+    Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
+    DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
+    GraphId, GraphSet, InputDecl, InputPort, Interface, InterfacePort, Library, Node, NodeAddr,
+    NodeDecl, NodeId, Numbered, OutputDecl, OutputPort, PortId, PortList, Ports, ProgramId, Repair,
+    SavedPort, Subscription, SubscriptionRejection, UnknownType, Unresolved, internals,
+};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
@@ -32,13 +39,6 @@ use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
-use scenarium::{
-    Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
-    DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
-    GraphId, GraphSet, InputDecl, InputPort, Interface, InterfacePort, Library, Node, NodeAddr,
-    NodeDecl, NodeId, Numbered, OutputDecl, OutputPort, PortId, PortList, Ports, ProgramId, Repair,
-    SavedPort, Subscription, SubscriptionRejection, UnknownType, Unresolved, internals,
-};
 
 #[test]
 fn load_returns_the_document_error() {

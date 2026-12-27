@@ -1,12 +1,11 @@
 //! [`Icon`]: every glyph a node, a toolbar and the image viewer draw, as one set.
 
-use palantir::widget::Recorder;
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
 use common::LibmVec2;
-use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke};
-
 use glam::Vec2;
+use palantir::widget::Recorder;
+use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke};
 
 use crate::gui::theme::icon_scale::{CROSS_SPAN, GRID, STROKE};
 use crate::gui::widgets::support;

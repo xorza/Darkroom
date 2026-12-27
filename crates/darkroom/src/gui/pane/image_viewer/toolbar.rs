@@ -4,8 +4,6 @@
 //! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
 //! which reads and writes the viewer's framing; everything it stamps out is here.
 
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::gui::ui_action::{Ui, UiAction};
 use lens::{Choice, DisplayStretch};
 use palantir::{
     Configure, ImageFilter, Panel, RgbaF32, Sizing, Spacing, Text, TextInput, TextWrap, VAlign,
@@ -16,10 +14,12 @@ use scenarium::{Binding, InputPort};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::pane::image_viewer::PreviewDisplay;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::pill;

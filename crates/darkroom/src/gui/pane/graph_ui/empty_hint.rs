@@ -1,12 +1,12 @@
 //! What an empty graph says at its center: how to add its first node.
 
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{Align, Configure, Panel, Size, Sizing, Text, WidgetId, fmt};
 use scenarium::GraphId;
 
 use crate::gui::command::Command;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// One muted line at the center of `graph`'s pane, `Shift+A or a double-click adds a node`. It

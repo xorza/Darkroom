@@ -19,26 +19,25 @@ mod camera;
 mod glyph;
 mod toolbar;
 
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use lens::DisplayStretch;
-use scenarium::{Library, NodeAddr, ProgramId};
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
+use lens::DisplayStretch;
 use palantir::{
     Align, Chrome, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
     ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, Window, fmt,
 };
+use scenarium::{Library, NodeAddr, ProgramId};
 
 use crate::core::document::Document;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_request::DocumentRequest;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
 use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
@@ -55,6 +54,7 @@ use crate::gui::state::preview_store::{
 };
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::pill;

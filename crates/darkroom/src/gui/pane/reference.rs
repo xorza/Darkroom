@@ -2,7 +2,6 @@
 //! keys, read from the tables the menus and the canvas act by, so the page cannot name a key
 //! the editor does not read.
 
-use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track,
     WidgetId, fmt,
@@ -11,6 +10,7 @@ use palantir::{
 use crate::gui::command::Command;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// Cap on the page's column, so a row's name and its keys stay within one glance on a wide pane.

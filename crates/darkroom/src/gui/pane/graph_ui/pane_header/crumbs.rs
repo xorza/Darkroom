@@ -8,7 +8,6 @@
 //!   Grasshopper's users report "no visual sign of entanglement"
 //!   ([forum](https://discourse.mcneel.com/t/cluster-disentangled-without-notice/57955)).
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath};
 
@@ -21,6 +20,7 @@ use crate::core::shared_library::Listing;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::MAIN;
 use crate::gui::pane::graph_ui::pane_header::library_actions::{LibraryActions, listing};
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
 

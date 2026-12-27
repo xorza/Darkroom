@@ -12,7 +12,6 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{Configure, Spacing, Text, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath, NodeId};
 
@@ -29,6 +28,7 @@ use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::node_ui::header::read_only_icon;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;

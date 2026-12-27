@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
@@ -14,6 +13,7 @@ use crate::gui::format::bytes::Bytes;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, ExportChoice};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 const NAME: &str = "export";

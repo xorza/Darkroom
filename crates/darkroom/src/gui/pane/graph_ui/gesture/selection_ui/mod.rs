@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{Border, Paint, Rect, Shape};
 
@@ -11,6 +10,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// A rubber band in flight, in inner-canvas pre-transform (world) coords, the frame node positions
 /// live in. The nodes it intersects and the ties whose centers it holds highlight live, and a

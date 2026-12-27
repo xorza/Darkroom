@@ -3,7 +3,6 @@
 //! It stands between the port rows and the footer, whose last line is [`image_facts`]; selection,
 //! dragging, the breaker and the input wire come from the node machinery.
 
-use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Align, Configure, CursorIcon, Fit, ImagePaint, Justify, Panel, Sense, Shape, SizeSpec, Sizing,
     Text, TextWrap, VAlign, fmt,
@@ -18,6 +17,7 @@ use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::preview_store::StoredContent;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// Height of the value area itself, excluding the header, port row, and info footer. Fixed, so

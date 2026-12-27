@@ -1,8 +1,9 @@
-use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
-use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{Configure, Menu, SizeSpec};
 use scenarium::GraphId;
+
+use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Shared open/close lifecycle and look for the canvas's anchored context popups. Owns only the
 /// surface-space anchor and the dismiss bookkeeping; each caller stores its own per-open extras

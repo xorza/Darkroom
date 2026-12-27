@@ -10,7 +10,6 @@ pub(crate) mod run_status;
 
 use std::mem;
 
-use crate::gui::ui_action::Ui;
 use palantir::{
     Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Sizing, Spacing,
     Text, TextStyle, TextWrap, Track, Visibility,
@@ -27,6 +26,7 @@ use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::{CardTier, Theme};
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// What the recorder of every graph node keeps for the next pass, scratch alone; `draw_all` is the

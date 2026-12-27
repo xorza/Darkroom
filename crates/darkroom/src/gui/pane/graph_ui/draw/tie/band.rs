@@ -1,15 +1,15 @@
 //! The band a tie paints over its strands: a halo of the canvas colour, the band and its head,
 //! and on a selected tie the selection ring and the knob that turns it.
 
-use common::Libm;
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::gui::ui_action::Ui;
+use common::Libm;
 use glam::Vec2;
 use palantir::{LineCap, Rect, RgbaF32, Shape, Size, Stroke};
 
 use crate::gui::pane::graph_ui::scene::tie_layout::{Band, SLOT_SPACING};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// The band's shape, as an icon's artwork is its own; its strokes are the theme's `stroke.fine`.
 /// `BAND_OVERHANG` is the length past the outer two strands, half at each end.

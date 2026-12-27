@@ -1,13 +1,13 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use crate::gui::ui_action::Ui;
 use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::frame::dialog_choice::{DialogChoice, ReplaceChoice};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 const NAME: &str = "replace";

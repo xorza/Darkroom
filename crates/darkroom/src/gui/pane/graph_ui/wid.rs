@@ -13,18 +13,16 @@
 //! - **An authored thing is keyed by its graph and its node id, a run-time thing by its program
 //!   id**, as a copy of a definition keeps its node ids, so two open panes can hold the same one.
 
-use crate::gui::ui_action::Ui;
 use palantir::WidgetId;
-use scenarium::{GraphId, NodeId, TriggerPort};
-
 use scenarium::{EventPort, InputPort};
+use scenarium::{GraphId, NodeId, TriggerPort};
 
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
 use crate::gui::port_ref::PortRef;
-
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::Ui;
 
 /// A node-keyed widget id under `tag`, in the pane of `graph`: a copy of a definition keeps its
 /// node ids, so two panes can show a node under one id.

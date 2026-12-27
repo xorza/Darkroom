@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fmt::Debug;
 
-use crate::gui::ui_action::Ui;
 use glam::Vec2;
 use palantir::{Rect, Size, WidgetId};
 use scenarium::{EventPort, GraphId, NodeId, Subscription, TriggerPort};
@@ -15,6 +14,7 @@ use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::ui_action::Ui;
 
 pub(crate) mod port_layer;
 
