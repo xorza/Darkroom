@@ -155,7 +155,7 @@ pub(crate) enum EscapeScope {
 mod tests {
     use glam::Vec2;
     use palantir::{
-        Drag, Modifiers, PointerButton, PointerButtonPhase, PointerButtonState, Response,
+        DragState, Modifiers, PointerButton, PointerButtonPhase, PointerButtonState, Response,
         ShortcutMods, WidgetId,
     };
 
@@ -166,7 +166,7 @@ mod tests {
     fn a_drag_gestures_hint_is_what_latches_it() {
         let dragged = PointerButtonState {
             phase: PointerButtonPhase::Held,
-            drag: Drag::Started { delta: Vec2::X },
+            drag: DragState::Started { delta: Vec2::X },
         };
         for gesture in CanvasGesture::ALL {
             let hint = gesture.hint();
@@ -204,11 +204,11 @@ mod tests {
     fn each_press_latches_its_gesture_by_precedence() {
         let dragged = PointerButtonState {
             phase: PointerButtonPhase::Held,
-            drag: Drag::Started { delta: Vec2::X },
+            drag: DragState::Started { delta: Vec2::X },
         };
         let clicked = |count| PointerButtonState {
             phase: PointerButtonPhase::Up { click: Some(count) },
-            drag: Drag::None,
+            drag: DragState::None,
         };
         let mods = |ctrl, shift| {
             let mut mods = Modifiers::NONE;

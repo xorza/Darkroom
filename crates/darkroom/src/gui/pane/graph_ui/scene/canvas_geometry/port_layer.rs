@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use glam::Vec2;
-use palantir::{Drag, Response, WidgetId};
+use palantir::{DragState, Response, WidgetId};
 
 use scenarium::NodeId;
 
@@ -105,9 +105,9 @@ impl<K: NodeKey> PortLayer<K> {
         self.started_drag
     }
 
-    /// The left drag on `key`'s glyph: [`Drag::None`] for one its node no longer shows.
-    pub(crate) fn drag(&self, key: K) -> Drag {
-        self.live.get(&key).map_or(Drag::None, |i| i.drag)
+    /// The left drag on `key`'s glyph: [`DragState::None`] for one its node no longer shows.
+    pub(crate) fn drag(&self, key: K) -> DragState {
+        self.live.get(&key).map_or(DragState::None, |i| i.drag)
     }
 
     pub(crate) fn is_hovered(&self, key: K) -> bool {
@@ -130,5 +130,5 @@ struct PortInfo {
     /// palantir's drag-capture suppression hides.
     hovered: bool,
     /// Read on the port a wire started from, for how its drag ends.
-    drag: Drag,
+    drag: DragState,
 }

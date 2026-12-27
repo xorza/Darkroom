@@ -1,7 +1,7 @@
 //! [`GlyphDrag`]: one in-flight wire drag between two glyph layers.
 
 use glam::Vec2;
-use palantir::Drag;
+use palantir::DragState;
 use scenarium::NodeId;
 
 use crate::core::document::graph_view::GraphView;
@@ -52,9 +52,9 @@ impl<A: NodeKey, B: NodeKey> GlyphDrag<A, B> {
     /// whose glyph an edit took under it, a node or a port alone, ends with nothing.
     pub(crate) fn step(self, layer: &PortLayer<A>) -> GlyphStep {
         match layer.drag(self.from) {
-            Drag::Started { .. } | Drag::Active { .. } => GlyphStep::Held,
-            Drag::Stopped => GlyphStep::Released,
-            Drag::Cut | Drag::None => GlyphStep::Dropped,
+            DragState::Started { .. } | DragState::Active { .. } => GlyphStep::Held,
+            DragState::Stopped => GlyphStep::Released,
+            DragState::Cut | DragState::None => GlyphStep::Dropped,
         }
     }
 

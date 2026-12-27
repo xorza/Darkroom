@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Border, Drag, Modifiers, Paint, Rect, Shape};
+use palantir::{Border, DragState, Modifiers, Paint, Rect, Shape};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -137,12 +137,12 @@ impl SelectionUi {
         swept.dedup();
         // Only the release commits, and only its frame pays for the owned set the intent carries.
         match resp.left.drag {
-            Drag::Started { .. } | Drag::Active { .. } => {
+            DragState::Started { .. } | DragState::Active { .. } => {
                 self.band = Some(band);
                 return;
             }
-            Drag::Cut | Drag::None => return,
-            Drag::Stopped => {}
+            DragState::Cut | DragState::None => return,
+            DragState::Stopped => {}
         }
         stage.out.push_graph(
             stage.ctx.graph_ctx().graph(),

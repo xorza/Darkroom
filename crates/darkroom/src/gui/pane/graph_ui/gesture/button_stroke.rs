@@ -2,7 +2,7 @@
 
 use crate::gui::ui_action::Ui;
 use glam::Vec2;
-use palantir::{Drag, PointerButton};
+use palantir::{DragState, PointerButton};
 
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
@@ -68,16 +68,16 @@ impl ButtonStroke {
             return StrokeStep::Idle;
         };
         match resp.button(button).drag {
-            Drag::Started { .. } | Drag::Active { .. } => {
+            DragState::Started { .. } | DragState::Active { .. } => {
                 resp.pointer_local.map_or(StrokeStep::Idle, |local| {
                     StrokeStep::Moved(viewport.to_world(local))
                 })
             }
-            Drag::Stopped => {
+            DragState::Stopped => {
                 self.latched = None;
                 StrokeStep::Released
             }
-            Drag::Cut | Drag::None => {
+            DragState::Cut | DragState::None => {
                 self.latched = None;
                 StrokeStep::Idle
             }
