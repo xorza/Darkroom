@@ -10,7 +10,7 @@ use std::{iter, mem, vec};
 use glam::{UVec2, Vec2};
 use palantir::Recording;
 use palantir::{App, Commands, Frame, Key, Modifiers, SizeSpec, Window, WindowSettings};
-use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
+use palantir::{Configure, DockOperation, Menu, Panel, Rect, SystemScale, WidgetId};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
 use crate::core::document::Document;
@@ -256,6 +256,16 @@ impl CanvasHarness {
             .ctx
             .open
             .commit([edit], &self.ctx.library, EditSource::App);
+    }
+
+    /// Whether the menu of the widget `trigger` is open.
+    pub(crate) fn menu_open(&self, trigger: WidgetId) -> bool {
+        Menu::is_open(self.ui.window(), trigger)
+    }
+
+    /// Whether the new-node palette, the main canvas's menu, is open.
+    pub(crate) fn palette_open(&self) -> bool {
+        self.menu_open(canvas::outer_wid(GraphId::Main))
     }
 
     /// The clickable rows of the canvas menu open at `anchor`, top to bottom.

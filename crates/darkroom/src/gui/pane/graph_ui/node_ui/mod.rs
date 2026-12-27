@@ -3,6 +3,7 @@ pub(crate) mod const_editor;
 pub(crate) mod header;
 pub(crate) mod input_field;
 mod node_footer;
+mod node_menu;
 pub(super) mod node_record;
 pub(crate) mod port_row;
 pub(crate) mod preview_row;
@@ -196,6 +197,7 @@ impl NodeUi {
             .response;
         let graph = node.graph_ctx.graph();
         handle::item(ui, shown, graph, ItemId::Node(node.node_id));
+        node_menu::show(ui, node.graph_ctx, node.node_id);
     }
 }
 

@@ -8,17 +8,16 @@ pub(crate) mod palette_rows;
 use std::iter;
 
 use glam::Vec2;
-use palantir::{Key, Scroll, UiCommands, WidgetId};
+use palantir::{Configure, Key, Menu, Scroll, SizeSpec, UiCommands, WidgetId};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::aim::Aim;
-use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::NodePalette;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
@@ -42,11 +41,11 @@ pub(crate) enum Purpose {
 /// Right-click or double-click on empty canvas → popup listing every `Func` the context's library
 /// holds plus the built-in specials: under their categories with no query, ranked by match with
 /// one. A click or Enter on the focused row emits the intent that adds it at the click's world
-/// position. Outside-click and Esc dismiss.
+/// position. Outside-click and Esc dismiss. It is the canvas's menu, so palantir keeps whether it
+/// is open, and this what it was opened for.
 #[derive(Default, Debug)]
 pub(crate) struct NewNodeUi {
-    menu: AnchoredMenu,
-    /// Inner-canvas pre-transform position of the current open, so the node lands under the click.
+    /// Inner-canvas pre-transform position of the last open, so the node lands under the click.
     world_pos: Vec2,
     purpose: Purpose,
     /// The palette's search box, cleared on each open; filters and ranks the entries by name,
@@ -89,12 +88,8 @@ impl Search {
         Scroll::reveal(commands, results_wid(), node_palette::row_wid(self.focused));
     }
 
-    /// List the rows anew where the definitions they were read off moved: the focus stays on its row,
-    /// or goes to the first where that row went.
+    /// List the rows anew: the focus stays on its row, or goes to the first where that row went.
     fn follow(&mut self, palette: &NodePalette<'_>) {
-        if self.at == palette.graph_ctx.read_at() {
-            return;
-        }
         let focused = self.rows.get(self.focused);
         palette.filter(self);
         self.focused = focused
@@ -104,23 +99,12 @@ impl Search {
 }
 
 impl NewNodeUi {
-    /// Closes the palette and drops what it was open for, keeping the buffers' allocation.
-    pub(crate) fn reset(&mut self) {
-        self.menu.reset();
-        self.purpose = Purpose::Add;
-        self.search.text.clear();
-        self.search.folded.clear();
-    }
-
-    pub(crate) const fn in_flight(&self) -> bool {
-        self.menu.is_open()
-    }
-
     /// Opens the palette for `purpose` at `aim`.
     pub(crate) fn open(&mut self, purpose: Purpose, aim: Aim, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.world_pos = aim.world;
         self.purpose = purpose;
-        self.menu.open_at(aim.window);
+        let canvas = canvas::outer_wid(stage.ctx.graph());
+        Menu::open_at(stage.commands, canvas, aim.window);
         self.search.text.clear();
         self.search.folded.clear();
         let palette = self.palette(stage.ctx);
@@ -129,9 +113,10 @@ impl NewNodeUi {
         Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
     }
 
-    /// Lists the rows of an open palette anew where the definitions they were read off moved.
+    /// Lists the rows anew where the definitions they were read off moved. A closed palette's too,
+    /// as one opened in this very update counts as open only after it.
     pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
-        if self.menu.is_open() {
+        if self.search.at != graph_ctx.read_at() {
             let palette = self.palette(graph_ctx);
             self.search.follow(&palette);
         }
@@ -162,33 +147,21 @@ impl NewNodeUi {
     }
 
     /// Pick the focused row, which closes the palette.
-    pub(crate) fn submit(&mut self, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        if self.menu.is_open() && self.pick(self.search.focused, stage) {
-            self.close();
+    pub(crate) fn submit(&self, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        if self.pick(self.search.focused, stage) {
+            Menu::close(stage.commands, canvas::outer_wid(stage.ctx.graph()));
         }
-    }
-
-    /// The menu closed. What the palette was open for stays, for the pick that closed it.
-    pub(crate) const fn close(&mut self) {
-        self.menu.reset();
     }
 
     /// Records the palette while open.
     pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-        if !self.menu.is_open() {
-            return;
-        }
-        let palette = self.palette(graph_ctx);
         // The results scroll in what the cap leaves under the search row.
         let surface = ui.display().logical_rect();
         let max_height = popup_cap(graph_ctx.theme(), surface.size.h);
-        let shape = PopupShape {
-            menu: CanvasMenu::Palette,
-            max_height: Some(max_height),
-        };
-        let search = &self.search;
-        self.menu
-            .show(ui, graph_ctx.graph(), shape, |ui| palette.body(ui, search));
+        Menu::for_id(canvas::outer_wid(graph_ctx.graph()))
+            .size(SizeSpec::HUG)
+            .max_size((f32::INFINITY, max_height))
+            .show(ui, |ui| self.palette(graph_ctx).body(ui, &self.search));
     }
 
     fn palette<'a>(&self, graph_ctx: GraphCtx<'a>) -> NodePalette<'a> {

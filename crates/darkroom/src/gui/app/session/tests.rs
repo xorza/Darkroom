@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::iter;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -6,7 +7,7 @@ use common::internals::alloc_audit;
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
 use palantir::App as _;
-use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton, WheelDelta};
+use palantir::{DockOperation, Key, Locator, Menu, Modifiers, PointerButton, WheelDelta};
 use scenarium::{
     Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
 };
@@ -23,6 +24,7 @@ use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::preview_func;
 use crate::gui::app::App;
+use crate::gui::app::session::Session;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
@@ -369,6 +371,69 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
         test.frame();
         let shown = test.ui.rect(new_node_ui::results_wid()).is_some();
         assert_eq!(shown, open, "split {split}, escapes {escapes}");
+    }
+}
+
+/// An Esc closes the menu open on the canvas and does nothing else; a tab that hides the canvas
+/// closes it for good; and a document opened over an open menu shows none, even with the same ids.
+#[test]
+fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
+    let mut test = SessionHarness::new(DocumentFixture::probes(1));
+    let node = test.session.open.document().graphs.main().iter().next();
+    let node = node.expect("the fixture's node").node_id;
+    let body = wid::body(GraphId::Main, node);
+    let outer = canvas::outer_wid(GraphId::Main);
+    test.prime(3);
+    let open = |test: &SessionHarness| {
+        [body, outer].map(|trigger| Menu::is_open(test.ui.window(), trigger))
+    };
+    let ask = |test: &mut SessionHarness, trigger| {
+        if trigger == body {
+            let at = test.ui.rect(body).expect("the node shows").center();
+            test.ui.press(at, PointerButton::Right);
+            test.ui.release(PointerButton::Right);
+        } else {
+            test.ui.hover(outer);
+            test.frame();
+            test.ui.key(Command::AddNode.chord_keys());
+        }
+        test.prime(3);
+    };
+    for (trigger, opened) in [(body, [true, false]), (outer, [false, true])] {
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let selected = test
+            .session
+            .open
+            .document()
+            .view(GraphId::Main)
+            .selected
+            .clone();
+        assert_eq!(selected, BTreeSet::from([ItemId::Node(node)]), "the menu's");
+        test.ui.key(Key::Escape);
+        test.prime(3);
+        assert_eq!(open(&test), [false; 2], "Esc closes it");
+        let after = &test.session.open.document().view(GraphId::Main).selected;
+        assert_eq!(*after, selected, "and leaves the selection");
+
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node)));
+        for tab in [viewer, TabRef::Graph(GraphId::Main)] {
+            let layout = &mut test.session.open.document_mut().layout;
+            layout.apply(DockOperation::OpenTab { tab });
+            test.ui.command(|_| {});
+            test.prime(3);
+            assert_eq!(open(&test), [false; 2], "{tab:?} in front");
+        }
+
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let document = test.session.open.document().clone();
+        test.session = Session::new(OpenDocument::over(document));
+        test.ui.command(|_| {});
+        test.prime(3);
+        assert_eq!(open(&test), [false; 2], "the menu was the old document's");
     }
 }
 

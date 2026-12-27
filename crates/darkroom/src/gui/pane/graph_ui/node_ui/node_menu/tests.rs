@@ -13,6 +13,7 @@ use crate::gui::command_menu::{MenuRow, NODE_MENU};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
+use crate::gui::pane::graph_ui::wid;
 
 const SURFACE: UVec2 = UVec2::new(1600, 900);
 
@@ -93,10 +94,7 @@ fn a_ghost_nodes_menu_offers_delete_and_replace() {
     assert!(intents.is_empty(), "Replace with… edits nothing");
     assert!(h.commands.is_empty(), "{:?}", h.commands);
     h.frame();
-    assert!(
-        h.graph_ui.gestures.new_node_ui.in_flight(),
-        "the palette opens"
-    );
+    assert!(h.palette_open(), "the palette opens");
     h.ui.key(palantir::Key::Enter);
     let intents = h.frame();
     assert!(intents.is_empty(), "{intents:?}");
@@ -257,16 +255,45 @@ fn a_menu_closes_when_its_node_leaves_the_document() {
     let mut h = CanvasHarness::shaping_text(DocumentFixture::probes(2), SURFACE);
     let (gone, stays) = (h.node(0), h.node(1));
     open_menu(&mut h, gone);
-    assert!(h.graph_ui.gestures.node_menu.in_flight(), "the menu opened");
+    assert!(
+        h.menu_open(wid::body(GraphId::Main, gone)),
+        "the menu opened"
+    );
 
-    h.document_mut().graphs.main_mut().detach_node(gone);
-    h.document_mut().main_view.node_placements.remove(&gone);
+    let detached = h.document_mut().graphs.main_mut().detach_node(gone);
+    let placement = h.document_mut().main_view.node_placements.remove(&gone);
     h.document_mut().main_view.selected = [stays].map(ItemId::Node).into_iter().collect();
     assert!(h.frame().is_empty(), "the closing frame edits nothing");
     assert!(
-        !h.graph_ui.gestures.node_menu.in_flight(),
+        !h.menu_open(wid::body(GraphId::Main, gone)),
         "the menu closed"
     );
+
+    h.document_mut().graphs.main_mut().attach_node(detached);
+    let placements = &mut h.document_mut().main_view.node_placements;
+    placements.insert(gone, placement.unwrap());
+    h.prime(3);
+    assert_eq!(
+        offered(&h),
+        [],
+        "and an undo brings the node back without it"
+    );
+}
+
+/// Each node keeps its menu's open state under its own id, and one menu shows at a time: a
+/// right-click on another node while a menu is open closes it.
+#[test]
+fn one_nodes_menu_is_open_at_a_time() {
+    let mut h = CanvasHarness::shaping_text(DocumentFixture::probes(2), SURFACE);
+    let nodes = [h.node(0), h.node(1)];
+    let open = |h: &CanvasHarness| nodes.map(|node| h.menu_open(wid::body(GraphId::Main, node)));
+    open_menu(&mut h, nodes[1]);
+    assert_eq!(open(&h), [false, true]);
+    open_menu(&mut h, nodes[0]);
+    assert_eq!(open(&h), [false; 2], "the click only closes the open one");
+    h.advance_past_double_click();
+    open_menu(&mut h, nodes[0]);
+    assert_eq!(open(&h), [true, false]);
 }
 
 /// An instance's menu offers its compound's commands after the node's own: Open, Expand, Make

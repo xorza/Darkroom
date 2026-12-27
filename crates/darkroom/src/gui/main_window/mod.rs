@@ -87,8 +87,8 @@ impl MainWindow {
         }
         for graph in shown_graphs(document) {
             let graph_ctx = GraphCtx::of(ctx, graph, stage.window.display());
-            let pane = self.graph_panes.entry(graph).or_default();
-            pane.settle(&mut stage.with(graph_ctx));
+            let stage = &mut stage.with(graph_ctx);
+            self.pane(stage).settle(stage);
         }
         for tab in document.layout.active_tabs() {
             let TabRef::Viewer(target) = tab else {
@@ -143,7 +143,7 @@ impl MainWindow {
         });
     }
 
-    /// Take back what is held on each canvas on screen and close its menus, as one Esc does.
+    /// Take back what is held on each canvas on screen, as one Esc does.
     /// Returns whether there was any.
     pub(crate) fn cancel(&mut self, stage: &mut Stage<'_, DocCtx<'_>>) -> bool {
         let mut took = false;
@@ -166,10 +166,15 @@ impl MainWindow {
         action: LibraryAction,
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
+        debug_assert_eq!(stage.ctx.graph(), GraphId::Compound(compound));
+        self.pane(stage).answer_library(compound, action, stage);
+    }
+
+    /// The pane of the stage's graph, opened where the window keeps none of it yet.
+    fn pane(&mut self, stage: &mut Stage<'_, GraphCtx<'_>>) -> &mut GraphUi {
         self.graph_panes
-            .entry(GraphId::Compound(compound))
-            .or_default()
-            .answer_library(compound, action, stage);
+            .entry(stage.ctx.graph())
+            .or_insert_with(|| GraphUi::open(stage))
     }
 
     /// Have the pane of the stage's graph answer what a row over its canvas, or a command, asked.
@@ -188,8 +193,7 @@ impl MainWindow {
         } else {
             PointerClaim::Free
         };
-        let pane = self.graph_panes.entry(graph).or_default();
-        pane.answer(action, others, stage);
+        self.pane(stage).answer(action, others, stage);
     }
 
     /// Have `target`'s viewer answer what a row over it asked.

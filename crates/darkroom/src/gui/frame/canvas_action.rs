@@ -36,7 +36,6 @@ pub(crate) enum CanvasAction {
     },
     /// Open the editor of the node's title.
     Rename(NodeId),
-    CloseMenu(CanvasMenu),
     /// A step of the drag that holds `grip`.
     Drag {
         grip: Grip,
@@ -81,13 +80,4 @@ pub(crate) enum ClickTarget {
     Canvas,
     /// A node's body or a tie's band.
     Item(ItemId),
-}
-
-/// A menu the canvas opens at the pointer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CanvasMenu {
-    /// The new-node palette.
-    Palette,
-    Node,
-    Tie,
 }

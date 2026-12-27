@@ -3,7 +3,7 @@
 //! Shift+RMB-drag", holds the decision. The ties themselves, their targets and knobs, are
 //! [`tie_widget`].
 
-pub(crate) mod tie_menu_ui;
+pub(crate) mod tie_menu;
 pub(crate) mod tie_widget;
 
 use palantir::{LineCap, Shape, Stroke};

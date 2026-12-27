@@ -295,7 +295,7 @@ fn a_wire_let_go_on_the_header_opens_no_palette() {
         h.frame();
         h.ui.release(PointerButton::Left);
         assert_eq!(h.frame().len(), 0);
-        assert_eq!(h.graph_ui.gestures.new_node_ui.in_flight(), !on_header);
+        assert_eq!(h.palette_open(), !on_header);
     }
 }
 

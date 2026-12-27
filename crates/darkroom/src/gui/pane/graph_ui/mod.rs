@@ -25,6 +25,8 @@ pub(crate) mod scene;
 pub(crate) mod selection;
 pub(crate) mod wid;
 
+use std::iter;
+
 use glam::Vec2;
 use palantir::{
     Chrome, ClipMode, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size, SizeSpec,
@@ -36,7 +38,7 @@ use crate::core::document::tie::TieAngle;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command::clip_commands;
-use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::graph_ctx::GraphCtx;
@@ -48,6 +50,7 @@ use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::aim::Aim;
 use crate::gui::pane::graph_ui::gesture::gestures::{Gestures, HeldGesture, PointerClaim};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::Purpose;
+use crate::gui::pane::graph_ui::gesture::tie_ui::tie_menu;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::TiePass;
 use crate::gui::pane::graph_ui::gesture::{breaker_ui, tie_ui};
 use crate::gui::pane::graph_ui::pane_header::PaneHeader;
@@ -136,9 +139,6 @@ impl GraphUi {
                     EditableLabel::start_editing(stage.commands, wid::rename(graph, node_id));
                 }
             }
-            CanvasAction::CloseMenu(CanvasMenu::Palette) => gestures.new_node_ui.close(),
-            CanvasAction::CloseMenu(CanvasMenu::Node) => gestures.node_menu.reset(),
-            CanvasAction::CloseMenu(CanvasMenu::Tie) => gestures.tie_menu.reset(),
             CanvasAction::Drag { grip, drag } => {
                 if let Some(ctx) = canvas {
                     gestures.drag(grip, drag, others, &mut stage.with(ctx));
@@ -221,6 +221,27 @@ impl GraphUi {
         }
     }
 
+    /// The state of a pane the window keeps none of yet. It closes each menu open on the canvas and
+    /// its items: a document reopened keeps their ids, and such a menu was opened over the old one.
+    pub(crate) fn open(stage: &mut Stage<'_, GraphCtx<'_>>) -> Self {
+        let (graph, view) = (stage.ctx.graph(), stage.ctx.view());
+        let nodes = stage
+            .ctx
+            .body()
+            .iter()
+            .map(|node| wid::body(graph, node.node_id));
+        let ties = view.ties.keys().map(|&tie| wid::tie_body(graph, tie));
+        for trigger in iter::once(canvas::outer_wid(graph))
+            .chain(nodes)
+            .chain(ties)
+        {
+            if Menu::is_open(stage.window, trigger) {
+                Menu::close(stage.commands, trigger);
+            }
+        }
+        Self::default()
+    }
+
     /// Follow the document the frame's actions left, ahead of the record.
     pub(crate) fn settle(&mut self, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
@@ -251,11 +272,8 @@ impl GraphUi {
         let graph_ctx = shown;
         scene.draw_through(graph_ctx);
 
-        let menus = &self.gestures;
-        menus.new_node_ui.record(ui, graph_ctx);
-        // The menu records every frame, as its popup's lifecycle depends on it.
-        menus.node_menu.record(ui, graph_ctx);
-        scene.lit = menus.tie_menu.record(ui, graph_ctx, &scene.ties);
+        self.gestures.new_node_ui.record(ui, graph_ctx);
+        scene.lit = tie_menu::show(ui, graph_ctx, &scene.ties);
         // The band records after the canvas, so its pills hit-test above it.
         Panel::zstack()
             .id_salt("graph_pane")
@@ -570,7 +588,7 @@ mod tests {
         let (mut h, node) = fresh();
         click(&mut h, wid::body(GraphId::Main, node), PointerButton::Right);
         assert!(
-            h.graph_ui.gestures.node_menu.in_flight(),
+            h.menu_open(wid::body(GraphId::Main, node)),
             "the menu latched"
         );
 
@@ -580,7 +598,7 @@ mod tests {
 
         let (mut h, _) = fresh();
         click(&mut h, BARE, PointerButton::Right);
-        assert!(h.graph_ui.gestures.new_node_ui.in_flight());
+        assert!(h.palette_open());
 
         let (mut h, node) = fresh();
         let title = wid::rename(GraphId::Main, node);
@@ -598,7 +616,7 @@ mod tests {
         click(&mut h, wid::body(GraphId::Main, node), PointerButton::Right);
         click(&mut h, BARE, PointerButton::Left);
         assert!(
-            !h.graph_ui.gestures.node_menu.in_flight(),
+            !h.menu_open(wid::body(GraphId::Main, node)),
             "the menu closed"
         );
     }
@@ -696,10 +714,10 @@ mod tests {
 
         h.asks.push(CanvasAction::AddNode { at: None });
         h.frame();
-        assert!(h.graph_ui.gestures.new_node_ui.in_flight(), "the palette");
+        assert!(h.palette_open(), "the palette");
         h.ui.key(palantir::Key::Escape);
         h.frame();
-        assert!(!h.graph_ui.gestures.new_node_ui.in_flight());
+        assert!(!h.palette_open());
 
         h.asks.push(CanvasAction::Rename(node));
         h.frame();

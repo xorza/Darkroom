@@ -1,8 +1,8 @@
-//! [`Gestures`]: what a pointer holds on a graph pane, and the menus over it.
+//! [`Gestures`]: what a pointer holds on a graph pane, and the palette over it.
 
 use std::collections::BTreeSet;
 
-use palantir::{Click, Drag, DragPhase, Modifiers, PointerButton};
+use palantir::{Click, Drag, DragPhase, Menu, Modifiers, PointerButton};
 use scenarium::Node;
 
 use crate::core::document::item_id::ItemId;
@@ -20,29 +20,27 @@ use crate::gui::pane::graph_ui::gesture::breaker_ui;
 use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
-use crate::gui::pane::graph_ui::gesture::node_menu_ui::NodeMenuUi;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::pane::graph_ui::gesture::preview_drag;
 use crate::gui::pane::graph_ui::gesture::selection_ui::SelectionUi;
 use crate::gui::pane::graph_ui::gesture::subscription_ui::SubscriptionUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_menu_ui::TieMenuUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::KnobDrag;
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
 use crate::gui::pane::graph_ui::probe::scribble::Scribble;
 use crate::gui::pane::graph_ui::probe::tie_line::TieLine;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
 use crate::gui::stage::Stage;
 
-/// The one drag that holds the pointer, the camera's beside it, and the canvas's menus.
+/// The one drag that holds the pointer, the camera's beside it, and what the palette was opened
+/// for.
 #[derive(Debug, Default)]
 pub(crate) struct Gestures {
     held: Option<Held>,
     pub(crate) camera: CameraGesture,
     pub(crate) new_node_ui: NewNodeUi,
-    pub(crate) node_menu: NodeMenuUi,
-    pub(crate) tie_menu: TieMenuUi,
 }
 
 /// A drag in flight, by what it holds. A step of another grip, or of one that Esc ended, finds
@@ -77,23 +75,16 @@ pub(crate) enum PointerClaim {
 }
 
 impl Gestures {
-    /// Drops every gesture and closes every menu.
+    /// Drops every gesture.
     pub(crate) fn reset(&mut self) {
         self.held = None;
         self.camera.reset();
-        self.new_node_ui.reset();
-        self.node_menu.reset();
-        self.tie_menu.reset();
     }
 
-    /// Whether a gesture, a menu or the palette is in flight, which Esc cancels before it would
-    /// deselect.
+    /// Whether a gesture is in flight, which Esc cancels before it would deselect. An open menu or
+    /// palette takes the Esc itself.
     pub(crate) const fn in_flight(&self) -> bool {
-        self.held.is_some()
-            || self.camera.in_flight()
-            || self.new_node_ui.in_flight()
-            || self.node_menu.in_flight()
-            || self.tie_menu.in_flight()
+        self.held.is_some() || self.camera.in_flight()
     }
 
     /// Whether a gesture holds a pressed button. A second one starts none beside it, but for the
@@ -197,11 +188,18 @@ impl Gestures {
             return;
         }
         if button == PointerButton::Right {
-            let selected = match item {
-                ItemId::Node(node) => self.node_menu.open_on(click.at, graph_ctx, node),
-                ItemId::Tie(tie) => self.tie_menu.open_on(click.at, graph_ctx, tie),
+            let trigger = match item {
+                ItemId::Node(node_id) => wid::body(graph, node_id),
+                ItemId::Tie(tie) => wid::tie_body(graph, tie),
             };
-            stage.out.extend_graph(graph, selected);
+            Menu::open_at(stage.commands, trigger, click.at);
+            // The menu's picks act on the selection, so it takes in the item first.
+            if !graph_ctx.is_selected(item) {
+                let to = BTreeSet::from([item]);
+                stage
+                    .out
+                    .push_graph(graph, GraphIntent::SetSelection { to });
+            }
             return;
         }
         // A double click on an instance enters its compound; its first click selected it.
@@ -220,7 +218,7 @@ impl Gestures {
             .extend_graph(graph, GraphIntent::click(mode, graph_ctx.selected(), item));
     }
 
-    /// Takes back what is held and closes every menu, as Esc does.
+    /// Takes back what is held, as Esc does.
     pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
         self.camera.cancel(graph_ctx, out);
         if let Some(held) = self.held.take() {
@@ -237,8 +235,6 @@ impl Gestures {
         ctx: Option<CanvasCtx<'_>>,
         out: &mut Requests,
     ) {
-        self.node_menu.settle(graph_ctx);
-        self.tie_menu.settle(graph_ctx);
         self.new_node_ui.settle(graph_ctx);
         self.held = self
             .held
@@ -481,9 +477,14 @@ mod tests {
             );
             h.frame();
             let gestures = &h.graph_ui.gestures;
-            assert!(!gestures.new_node_ui.in_flight(), "{at:?}");
-            assert!(!gestures.node_menu.in_flight(), "{at:?}");
-            assert!(!gestures.tie_menu.in_flight(), "{at:?}");
+            assert!(!h.palette_open(), "{at:?}");
+            for item in [
+                wid::body(GraphId::Main, node),
+                wid::body(GraphId::Main, other),
+                wid::tie_body(GraphId::Main, tie),
+            ] {
+                assert!(!h.menu_open(item), "{at:?}");
+            }
             assert_eq!(menu(&h), 0, "{at:?}");
             assert!(
                 matches!(gestures.held(), Some(HeldGesture::Group(_))),
@@ -588,13 +589,13 @@ mod tests {
             for _ in 0..3 {
                 h.frame_applied();
                 assert!(in_flight(h), "{what} goes on");
-                assert!(!h.graph_ui.gestures.new_node_ui.in_flight(), "{what}");
+                assert!(!h.palette_open(), "{what}");
             }
             h.ui.release(PointerButton::Left);
             h.frame_applied();
             assert!(!in_flight(h), "{what} ends on the release");
             assert_eq!(
-                h.graph_ui.gestures.new_node_ui.in_flight(),
+                h.palette_open(),
                 what == "wire",
                 "a wire let go over bare canvas opens the palette: {what}"
             );
