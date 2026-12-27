@@ -16,6 +16,7 @@ use scenarium::NodeId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
@@ -108,44 +109,63 @@ impl NewNodeUi {
         self.opening = Opening::Fresh;
     }
 
-    /// Records the palette while open, and raises what a pick means: the `AddNode` with the wire
-    /// whose drop opened it laid onto the port its row names, or the Replace dialog.
+    /// The menu closed. What the palette was open for stays, for the pick that closed it.
+    pub(crate) const fn close(&mut self) {
+        self.menu.reset();
+    }
+
+    /// Records the palette while open.
     pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let graph_ctx = stage.ctx;
         if !self.menu.is_open() {
             return;
         }
         let opening = mem::take(&mut self.opening);
+        let palette = self.palette(graph_ctx);
 
         // The results scroll in what the cap leaves under the search row.
         let surface = ui.display().logical_rect();
         let max_height = popup_cap(graph_ctx.theme(), surface.size.h);
-        let search = &mut self.search;
-        // Rows are picked at the position the open captured, not where the pointer has drifted.
-        let pos = self.world_pos;
         let shape = PopupShape {
-            id_salt: "new_node_popup",
+            menu: CanvasMenu::Palette,
             max_height: Some(max_height),
         };
+        let search = &mut self.search;
+        let mut submitted = false;
+        self.menu.show(ui, graph_ctx.graph(), shape, |ui| {
+            submitted = palette.body(ui, search, opening);
+        });
+        if submitted && self.pick(self.search.focused, stage) {
+            self.close();
+            // The field reads its Enter as it records, so the palette is recorded already.
+            ui.request_relayout();
+        }
+    }
+
+    fn palette<'a>(&self, graph_ctx: GraphCtx<'a>) -> NodePalette<'a> {
         let (replacing, dropped) = match self.purpose {
             Purpose::Add => (false, None),
             Purpose::Wire(source) => (false, DroppedEnd::of(graph_ctx, source)),
             Purpose::Replace(_) => (true, None),
         };
-        let chosen = self.menu.show(ui, shape, |ui| {
-            let palette = NodePalette {
-                graph_ctx,
-                pos,
-                opening,
-                replacing,
-                dropped,
-            };
-            palette.body(ui, search)
-        });
+        NodePalette {
+            graph_ctx,
+            // Rows are picked at the position the open captured, not where the pointer has drifted.
+            pos: self.world_pos,
+            replacing,
+            dropped,
+        }
+    }
 
-        let Some(picked) = chosen else {
-            return;
+    /// Raises what a pick of the row listed at `idx` means: the `AddNode` with the wire whose drop
+    /// opened the palette laid onto the port the row names, or the Replace dialog. `false` where the
+    /// row's entry is gone.
+    pub(crate) fn pick(&self, idx: usize, stage: &mut Stage<'_, GraphCtx<'_>>) -> bool {
+        let palette = self.palette(stage.ctx);
+        let Some(picked) = self.search.rows.get(idx).and_then(|row| palette.pick(row)) else {
+            return false;
         };
+        let graph = stage.ctx.graph();
         if let Purpose::Replace(node_id) = self.purpose {
             let GraphIntent::AddNode { node, .. } = picked.add else {
                 unreachable!("a palette pick adds a node");
@@ -155,17 +175,17 @@ impl NewNodeUi {
                 "a replace lists no library entry"
             );
             stage.out.push_app(AppCommand::ProposeReplace {
-                graph: stage.ctx.graph(),
+                graph,
                 node_id,
                 with: Box::new(node),
             });
-            return;
+            return true;
         }
-        let graph = stage.ctx.graph();
         let mut plan = Plan::default();
         plan.bring(picked.brought);
         plan.graph(graph, iter::once(picked.add).chain(picked.wire));
         stage.out.push_plan(graph, plan);
+        true
     }
 }
 

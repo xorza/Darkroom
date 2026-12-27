@@ -1,6 +1,7 @@
 //! [`UiAction`]: what a row of the editor's records gives, and the [`Ui`] that names it.
 
 use glam::Vec2;
+use palantir::WidgetId;
 use scenarium::{CompoundId, GraphId, OutputPort};
 
 use crate::core::document::view_target::ViewTarget;
@@ -10,6 +11,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::library_action::LibraryAction;
 
 pub(crate) type Ui = palantir::Ui<UiAction>;
@@ -47,6 +49,18 @@ pub(crate) enum UiAction {
         compound: CompoundId,
         action: LibraryAction,
     },
+    /// Ask `graph`'s pane.
+    Canvas {
+        graph: GraphId,
+        action: CanvasAction,
+    },
+    /// Open the menu `menu` of a port with its corner at `at`.
+    OpenPortMenu {
+        menu: WidgetId,
+        at: Vec2,
+    },
+    /// Edit a compound's name in the chip of its tab.
+    RenameTab(CompoundId),
     /// Frame `target`'s image by `view`; `None` fits it to the pane.
     FrameImage {
         target: ViewTarget,
@@ -66,10 +80,14 @@ impl UiAction {
             Self::Command(command) | Self::PaneCommand { command, .. } => command.keeps_edit(),
             // An image lands a frame or more after its command, and reads no value.
             Self::App(AppCommand::View(_)) | Self::FrameImage { .. } => true,
+            // A menu closes or opens over the document as it stands, and the field open as a node is
+            // picked is the palette's own, whose text the document does not hold.
+            Self::Canvas { .. } | Self::OpenPortMenu { .. } => true,
             Self::App(_)
             | Self::Document(_)
             | Self::AddEvent(_)
             | Self::AddPreview { .. }
+            | Self::RenameTab(_)
             | Self::Interface { .. }
             | Self::Library { .. } => false,
         }

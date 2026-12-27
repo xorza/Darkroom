@@ -45,16 +45,14 @@ use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
 use crate::gui::app::awaited::{Awaited, AwaitedStep, Remember, Unpacked};
 use crate::gui::app::conflict_dialog::{ConflictPrompt, Waiting};
-use crate::gui::app::discard_dialog::{
-    DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
-};
-use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialog};
+use crate::gui::app::discard_dialog::{DiscardPrompt, PendingTransition};
+use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::error::{DrivenOpenError, NonUnicodePath, ViewCaptureError};
 use crate::gui::app::export_dialog::ExportDialog;
 use crate::gui::app::held_ask::{HeldAsk, HeldAsks};
 use crate::gui::app::image_save::ImageSave;
 use crate::gui::app::quit_flag::QuitFlag;
-use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
+use crate::gui::app::recover_dialog::RecoverPrompt;
 use crate::gui::app::replace_dialog::ReplaceDialog;
 use crate::gui::app::session::Session;
 use crate::gui::dialogs::dialog_start::DialogStart;
@@ -64,6 +62,9 @@ use crate::gui::frame::app_command::{
     ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::dialog_choice::{
+    ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, RecoverChoice, ReplaceChoice,
+};
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
@@ -406,6 +407,7 @@ impl App {
                     self.preferences.library_folder = Some(folder);
                 }
             }
+            AppCommand::Answer(choice) => self.answer_dialog(choice, commands),
             AppCommand::PickPath(pick) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
                 capture(CaptureTarget::Clipboard, commands);
@@ -506,7 +508,7 @@ impl App {
 
     /// Ask about the unsaved edits before `transition`, in place of any dialog that is up.
     fn prompt_discard(&mut self, transition: PendingTransition) {
-        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt { transition }));
+        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt::new(transition)));
     }
 
     /// Run a transition the guard cleared, and say whether it went through. `OpenPicked` picks its
@@ -643,11 +645,11 @@ impl App {
 
     /// Apply the prompt's answer. The transition waits for the save it asked for: one that was
     /// cancelled or failed drops it, and a conflict takes it along.
-    fn apply_discard_outcome(&mut self, transition: PendingTransition, outcome: DiscardOutcome) {
-        let DiscardOutcome {
-            choice,
+    fn answer_discard(&mut self, prompt: DiscardPrompt, choice: DiscardChoice) {
+        let DiscardPrompt {
+            transition,
             dont_ask_again,
-        } = outcome;
+        } = prompt;
         let waiting = Waiting {
             transition,
             dont_ask_again,
@@ -675,66 +677,74 @@ impl App {
         }
     }
 
-    /// The dialog that is up, the document's ahead of the question about a crashed session, and
-    /// what its answer asks for. It leaves its place before the answer acts, so one that replaces
-    /// the document leaves none behind.
+    /// The dialog that is up, the document's ahead of the question about a crashed session.
     fn record_dialog(&mut self, ui: &mut Ui) {
-        if let Some(dialog) = self.session.dialog.take() {
+        let theme = self.themes.shown(ui);
+        if let Some(dialog) = &mut self.session.dialog {
             let path = self.session.open.path();
             let file_name = path.and_then(Path::file_name).and_then(OsStr::to_str);
-            match dialog.record(ui, self.themes.shown(ui), file_name) {
-                DialogStep::Up(dialog) => {
-                    self.session.dialog = Some(dialog);
-                    return;
-                }
-                DialogStep::Answered(answer) => self.apply_answer(answer),
-            }
-        } else if let Some(prompt) = self.recover.take() {
-            match prompt.record(ui, self.themes.shown(ui)) {
-                RecoverStep::Up(prompt) => {
-                    self.recover = Some(prompt);
-                    return;
-                }
-                RecoverStep::Later => {}
-                RecoverStep::Restore(left) => self.restore(left),
-            }
-        } else {
+            dialog.record(ui, theme, file_name);
+        } else if let Some(prompt) = &self.recover {
+            prompt.record(ui, theme);
+        }
+    }
+
+    /// Do what the dialog that is up was answered; one that answers another question is dropped, as
+    /// the dialog it was given to is gone. The dialog leaves its place before the answer acts, so one
+    /// that replaces the document leaves none behind.
+    fn answer_dialog(&mut self, choice: DialogChoice, commands: &mut Commands<UiAction>) {
+        if let DialogChoice::Recover(choice) = choice {
+            self.answer_recover(choice, commands);
             return;
         }
-        // The answer raised another, as a save that found the file changed, or uncovered the
-        // question about a crash: it shows next frame.
-        if self.asks() {
-            ui.request_repaint();
+        match (self.session.dialog.take(), choice) {
+            (Some(DocumentDialog::Discard(prompt)), DialogChoice::Discard(choice)) => {
+                self.answer_discard(prompt, choice);
+            }
+            (Some(DocumentDialog::Conflict(prompt)), DialogChoice::Conflict(choice)) => {
+                let ConflictPrompt { path, then } = prompt;
+                match choice {
+                    ConflictChoice::Cancel => return,
+                    ConflictChoice::Overwrite => self.save_document(&path, Overwrite::Always),
+                    ConflictChoice::SaveAs => self.save_document_as(),
+                }
+                self.carry_on_if_saved(then);
+            }
+            (Some(DocumentDialog::Export(dialog)), DialogChoice::Export(choice)) => match choice {
+                ExportChoice::Cancel => {}
+                ExportChoice::Export => self.export(&dialog),
+            },
+            (Some(DocumentDialog::Replace(dialog)), DialogChoice::Replace(choice)) => {
+                match choice {
+                    ReplaceChoice::Cancel => {}
+                    ReplaceChoice::Replace => {
+                        let plan = dialog.into_plan();
+                        self.session.apply_edit(
+                            plan.graph,
+                            plan.intent(),
+                            self.runtime.library.cur(),
+                            &mut self.requests,
+                        );
+                    }
+                }
+            }
+            (dialog, _) => self.session.dialog = dialog,
         }
     }
 
-    /// Whether a dialog is up.
-    const fn asks(&self) -> bool {
-        self.session.dialog.is_some() || self.recover.is_some()
-    }
-
-    fn apply_answer(&mut self, answer: DocumentAnswer) {
-        match answer {
-            DocumentAnswer::Dismissed => {}
-            DocumentAnswer::Discard {
-                transition,
-                outcome,
-            } => self.apply_discard_outcome(transition, outcome),
-            DocumentAnswer::Overwrite(ConflictPrompt { path, then }) => {
-                self.save_document(&path, Overwrite::Always);
-                self.carry_on_if_saved(then);
+    fn answer_recover(&mut self, choice: RecoverChoice, commands: &mut Commands<UiAction>) {
+        let Some(prompt) = self.recover.take() else {
+            return;
+        };
+        match choice {
+            RecoverChoice::Later => {}
+            RecoverChoice::Discard => {
+                self.recover = prompt.discard();
+                if self.recover.is_some() {
+                    commands.focus(RecoverPrompt::default_wid());
+                }
             }
-            DocumentAnswer::SaveAs(ConflictPrompt { path: _, then }) => {
-                self.save_document_as();
-                self.carry_on_if_saved(then);
-            }
-            DocumentAnswer::Export(dialog) => self.export(&dialog),
-            DocumentAnswer::Replace(plan) => self.session.apply_edit(
-                plan.graph,
-                plan.intent(),
-                self.runtime.library.cur(),
-                &mut self.requests,
-            ),
+            RecoverChoice::Restore => self.restore(prompt.into_asked()),
         }
     }
 
@@ -1624,12 +1634,8 @@ impl App {
         let (session, mut stage) = self.staged(ui);
         session.open_pass(ui, &mut stage);
 
-        // Ahead of the session, so a menu open when the dialog comes up closes before it
-        // records, with no second pass.
-        let asked = self.asks();
-        if asked {
-            self.record_dialog(ui);
-        }
+        // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
+        self.record_dialog(ui);
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
         // timer ticks; a long node emits no progress events.
         if self.run_state.activity().run.is_some() {

@@ -6,6 +6,7 @@ use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
+use crate::gui::frame::dialog_choice::{DialogChoice, ReplaceChoice};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
@@ -14,12 +15,6 @@ const NAME: &str = "replace";
 #[derive(Debug)]
 pub(super) struct ReplaceDialog {
     plan: ReplacePlan,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReplaceChoice {
-    Cancel,
-    Replace,
 }
 
 impl ReplaceDialog {
@@ -31,8 +26,8 @@ impl ReplaceDialog {
         self.plan
     }
 
-    /// Record the dialog over this frame; the answer given in it.
-    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<ReplaceChoice> {
+    /// Record the dialog over this frame.
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let plan = &self.plan;
         let title = ui.fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
@@ -48,17 +43,17 @@ impl ReplaceDialog {
             name: NAME,
             title,
             note,
-            dismissed: ReplaceChoice::Cancel,
+            dismissed: DialogChoice::Replace(ReplaceChoice::Cancel),
             buttons: &[
                 DialogButton {
                     part: "cancel",
                     label: "Cancel",
-                    answer: ReplaceChoice::Cancel,
+                    answer: DialogChoice::Replace(ReplaceChoice::Cancel),
                 },
                 DialogButton {
                     part: "replace",
                     label: "Replace",
-                    answer: ReplaceChoice::Replace,
+                    answer: DialogChoice::Replace(ReplaceChoice::Replace),
                 },
             ],
         }
@@ -73,7 +68,7 @@ impl ReplaceDialog {
                 });
             },
             |_| {},
-        )
+        );
     }
 }
 

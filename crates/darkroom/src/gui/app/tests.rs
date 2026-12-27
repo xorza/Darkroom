@@ -152,6 +152,11 @@ fn copies(folder: &Path) -> usize {
         .count()
 }
 
+/// Whether a dialog is up.
+const fn asks(app: &App) -> bool {
+    app.session.dialog.is_some() || app.recover.is_some()
+}
+
 /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
 /// pointing the node at a file that does not exist.
 #[test]
@@ -271,13 +276,7 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
             panic!("{choice:?}: the prompt holds the open");
         };
-        app.apply_discard_outcome(
-            prompt.transition,
-            DiscardOutcome {
-                choice,
-                dont_ask_again: false,
-            },
-        );
+        app.answer_discard(prompt, choice);
         assert!(app.session.dialog.is_none(), "{choice:?}");
         assert_eq!(
             (app.session.open.path(), app.session.open.is_dirty()),
@@ -396,13 +395,11 @@ fn a_dropped_transition_keeps_the_prompt_on() {
         let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.session.open.set_dirty(true);
         app.dialogs.queue(picked.clone());
-        app.apply_discard_outcome(
-            PendingTransition::OpenPicked,
-            DiscardOutcome {
-                choice: DiscardChoice::Discard,
-                dont_ask_again: true,
-            },
-        );
+        let prompt = DiscardPrompt {
+            transition: PendingTransition::OpenPicked,
+            dont_ask_again: true,
+        };
+        app.answer_discard(prompt, DiscardChoice::Discard);
         assert_eq!(app.session.open.is_dirty(), !lands, "{picked:?}");
         assert_eq!(
             app.preferences.confirm_unsaved_changes, !lands,
@@ -449,6 +446,7 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
     ui.frame_app(&mut app);
     frame(&mut ui, &mut app);
     ui.request_close();
+    ui.frame_app(&mut app);
     ui.key(Key::Enter);
     ui.frame_app(&mut app);
     assert!(
@@ -652,16 +650,11 @@ fn an_archive_unpacks_beside_the_open_document() {
         let mut app = App::offscreen(ui.assets(), ui.ui().waker());
         app.session.open.set_dirty(true);
         app.open_document_at(archive.clone());
-        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
+        let Some(DocumentDialog::Discard(mut prompt)) = app.session.dialog.take() else {
             panic!("the unsaved edits are asked about");
         };
-        app.apply_discard_outcome(
-            prompt.transition,
-            DiscardOutcome {
-                choice: DiscardChoice::Discard,
-                dont_ask_again: true,
-            },
-        );
+        prompt.dont_ask_again = true;
+        app.answer_discard(prompt, DiscardChoice::Discard);
         assert!(app.session.awaited.is_some());
         assert_eq!(app.jobs.status().unwrap().kind, JobKind::Open);
         assert_eq!(app.session.open.path(), None);
@@ -831,7 +824,8 @@ fn a_quit_waits_for_the_export_that_runs() {
         let asks = matches!(
             app.session.dialog,
             Some(DocumentDialog::Discard(DiscardPrompt {
-                transition: PendingTransition::Quit
+                transition: PendingTransition::Quit,
+                ..
             }))
         );
         assert_eq!(asks, meanwhile == Meanwhile::Edit, "{meanwhile:?}");
@@ -1316,10 +1310,10 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
     assert!(app.status.cur().is_none(), "and clears the failure");
 }
 
-/// A framing row takes the one route a framing has, a command the record raises, and lands in
-/// the second pass of its click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
+/// A framing row takes the one route a framing has, a command, and lands in the one pass of its
+/// click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
 #[test]
-fn a_framing_row_lands_in_its_clicks_second_pass() {
+fn a_framing_row_lands_in_its_clicks_frame() {
     use palantir::PointerButton;
 
     use crate::gui::command::Command;
@@ -1356,7 +1350,7 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
     ui.release(PointerButton::Left);
     counted.passes = 0;
     ui.frame_app(&mut counted);
-    assert_eq!(counted.passes, 2, "the click's two passes");
+    assert_eq!(counted.passes, 1);
     let view = &counted.app.session.open.document().main_view;
     assert_eq!(view.viewport.zoom, 1.0, "the framing landed");
 }
@@ -1690,7 +1684,8 @@ fn a_dialog_goes_with_its_document() {
         matches!(
             &app.session.dialog,
             Some(DocumentDialog::Discard(DiscardPrompt {
-                transition: PendingTransition::OpenAt(path)
+                transition: PendingTransition::OpenAt(path),
+                ..
             })) if *path == next
         ),
         "{:?}",
@@ -1719,11 +1714,13 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
         }
         let document = counted.app.session.open.document_mut();
         document.sides.get_mut(&compound).unwrap().locked = locked;
+        ui.ui_mut().request_repaint();
+        ui.frame_app(&mut counted);
         ui.key(Key::Enter);
         counted.passes = 0;
         ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 2);
-        ui.frame_app(&mut counted);
+        // The wires of a changed graph end where the first pass puts the ports.
+        assert_eq!(counted.passes, if locked { 1 } else { 2 });
         let app = &mut counted.app;
         assert!(app.session.dialog.is_none(), "answered");
         let refusal = EditRefusal::ReadOnly {
@@ -1965,7 +1962,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert!(title(&ui, "scene.darkroom"), "asked again");
     ui.key(Key::Enter);
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert_eq!(app.session.open.document(), lost.document());
     assert!(app.session.open.is_dirty());
@@ -1994,7 +1991,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert_eq!(copies(&folder), 1);
     ui.click(part_wid("recover", "later"));
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     app.quit();
     drop(app);
     assert_eq!(copies(&folder), 1, "for the launch after");
@@ -2034,7 +2031,7 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
     let mut app = launch_with_copies(&ui, &folder, LeftCopies::Leave);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     assert_eq!(copies(&folder), 1);
     app.session.open.set_dirty(true);
     frame(&mut ui, &mut app);
@@ -2053,7 +2050,7 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
         frame(&mut ui, &mut app);
         assert_eq!(copies(&folder), left, "{named}");
     }
-    assert!(!app.asks());
+    assert!(!asks(&app));
 }
 
 /// A restored document still knows the version of the file it was read from: a save over a newer
@@ -2096,7 +2093,7 @@ fn a_session_runs_with_no_recovery_folder() {
     let line = app.status.cur().expect("the failure stands").line;
     let start = "unsaved work has no recovery copy in this session: ";
     assert!(line.starts_with(start), "{line}");
-    assert!(!app.asks());
+    assert!(!asks(&app));
     app.session.open.set_dirty(true);
     frame(&mut ui, &mut app);
     app.quit();

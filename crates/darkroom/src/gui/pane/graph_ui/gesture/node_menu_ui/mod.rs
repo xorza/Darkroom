@@ -3,6 +3,7 @@ use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command_menu::{self, NODE_MENU, Unavailable};
+use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
 
@@ -40,7 +41,7 @@ impl NodeMenuUi {
     pub(crate) fn record(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         let graph = graph_ctx.graph();
         self.menu.retain(|node_id| graph_ctx.contains(node_id));
-        self.menu.show(ui, "node_body_menu", |ui, _| {
+        self.menu.show(ui, graph, CanvasMenu::Node, |ui, _| {
             command_menu::record(
                 ui,
                 NODE_MENU,

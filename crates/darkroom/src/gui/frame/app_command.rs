@@ -9,6 +9,7 @@ use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, 
 
 use crate::core::io::preferences::ViewerBg;
 use crate::core::io::preferences::run_mode::RunMode;
+use crate::gui::frame::dialog_choice::DialogChoice;
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::path_type::PathType;
 
@@ -39,6 +40,8 @@ pub(crate) enum AppCommand {
         node_id: NodeId,
         with: Box<Node>,
     },
+    /// Answer the dialog that is up.
+    Answer(DialogChoice),
     /// Pick a path for a constant, in a blocking dialog filtered by the pick's path type; what it
     /// answers lands as an ordinary undoable edit. Raised by a path editor's pick button.
     PickPath(PathPick),

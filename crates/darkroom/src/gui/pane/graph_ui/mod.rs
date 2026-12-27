@@ -33,6 +33,7 @@ use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::command::clip_commands;
+use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
 use crate::gui::frame::pane_ask::PaneAsk;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::stage::Stage;
@@ -115,6 +116,19 @@ impl GraphUi {
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
         self.header.library.answer(compound, action, stage);
+    }
+
+    /// Do what a row over the canvas asked.
+    pub(crate) fn answer(&mut self, action: CanvasAction, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        let gestures = &mut self.gestures;
+        match action {
+            CanvasAction::CloseMenu(CanvasMenu::Palette) => gestures.new_node_ui.close(),
+            CanvasAction::CloseMenu(CanvasMenu::Node) => gestures.node_menu.reset(),
+            CanvasAction::CloseMenu(CanvasMenu::Tie) => gestures.tie_menu.reset(),
+            CanvasAction::PickNode(idx) => {
+                gestures.new_node_ui.pick(idx, stage);
+            }
+        }
     }
 
     pub(crate) fn sweep(&mut self, graph: &Graph, revision: GraphRevision) {

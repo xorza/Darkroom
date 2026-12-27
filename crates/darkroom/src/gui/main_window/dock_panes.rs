@@ -22,6 +22,7 @@ use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::io::preferences::Preferences;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
@@ -44,6 +45,8 @@ pub(crate) struct DockPanes<'a> {
     pub(crate) preferences: &'a mut Preferences,
     /// The tile of the image viewers' checkerboard.
     pub(crate) checker: &'a ImageHandle,
+    /// The compound whose tab's chip is to open its editor.
+    pub(crate) renaming: Option<CompoundId>,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
@@ -194,7 +197,8 @@ impl DockTabs for DockPanes<'_> {
         let editor = rename_wid(compound);
         if self.read_only(compound) {
             EditableLabel::stop_editing(ui, editor, EditEnd::Canceled);
-        } else if ui.response_for(chip.id).left.double_clicked() {
+        } else if self.renaming == Some(compound) || ui.response_for(chip.id).left.double_clicked()
+        {
             EditableLabel::start_editing(ui, editor);
         }
         if !EditableLabel::is_editing(ui, editor) {
@@ -227,31 +231,25 @@ impl DockTabs for DockPanes<'_> {
     }
 
     /// The keyboard-free route to the split a chip drag performs.
-    fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<'_, TabRef>) {
-        if let TabRef::Graph(GraphId::Compound(compound)) = menu.tab
-            && MenuItem::new("Rename")
+    fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<TabRef>) {
+        let DockTabMenu { tab, group } = menu;
+        if let TabRef::Graph(GraphId::Compound(compound)) = tab {
+            MenuItem::new("Rename")
                 .disabled(self.read_only(compound))
                 .show(ui)
-                .left
-                .clicked()
-        {
-            EditableLabel::start_editing(ui, rename_wid(compound));
+                .on_click(ui, move |_| UiAction::RenameTab(compound));
         }
-        let right = MenuItem::new("Split right").show(ui).left.clicked();
-        let down = MenuItem::new("Split down").show(ui).left.clicked();
-        let side = if down {
-            Some(SplitSide::Bottom)
-        } else {
-            right.then_some(SplitSide::Right)
-        };
-        if let Some(side) = side {
-            menu.operations.push(DockOperation::MoveTab {
-                tab: menu.tab,
-                to: DockDrop::Split {
-                    group: menu.group,
+        for (label, side) in [
+            ("Split right", SplitSide::Right),
+            ("Split down", SplitSide::Bottom),
+        ] {
+            MenuItem::new(label).show(ui).on_click(ui, move |_| {
+                let to = DockDrop::Split {
+                    group,
                     side,
                     size: SplitSize::HALF,
-                },
+                };
+                UiAction::Document(DocumentRequest::View(DockOperation::MoveTab { tab, to }))
             });
         }
     }

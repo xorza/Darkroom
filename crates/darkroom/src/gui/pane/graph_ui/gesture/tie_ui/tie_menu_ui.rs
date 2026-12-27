@@ -7,6 +7,7 @@ use palantir::{Configure, InternedStr, MenuItem, MenuSeparator, fmt};
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::item_menu::ItemMenu;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
@@ -50,7 +51,7 @@ impl TieMenuUi {
         let (view, graph) = (graph_ctx.view(), graph_ctx.graph());
         let mut lit = None;
         self.menu.retain(|tie| view.ties.contains_key(&tie));
-        self.menu.show(ui, "tie_menu", |ui, tie| {
+        self.menu.show(ui, graph, CanvasMenu::Tie, |ui, tie| {
             for (&wire, route) in &view.routes {
                 if !route.contains(tie) {
                     continue;

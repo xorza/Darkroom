@@ -7,8 +7,8 @@
 use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{
-    Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Sense, SizeSpec, Spacing, Text,
-    TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
+    Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Response, Sense, SizeSpec, Spacing,
+    Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
 use scenarium::{ConstValue, DataType};
@@ -211,14 +211,13 @@ fn grid_row(idx: usize) -> u16 {
     u16::try_from(idx).expect("a node's rows fit the grid's u16 index")
 }
 
-/// Opens `menu_wid`'s context menu at the pointer on a frame the cell or its port circle was
-/// secondary-clicked. The caller reads the click first, as the cell's `Response` borrows `ui`; the
-/// glyph consumes hits over its rect, so the cell alone misses a right-click on the circle (no
-/// bubbling).
-fn open_port_context_menu(ui: &mut Ui, menu_wid: WidgetId) {
-    if let Some(p) = ui.pointer_pos() {
-        Menu::open_at(ui, menu_wid, p);
-    }
+/// Opens `menu`'s context menu where `response` is secondary-clicked: the cell's or its port
+/// circle's, as the glyph consumes hits over its rect and nothing bubbles to the cell.
+fn opens_port_menu(ui: &mut Ui, response: Response, menu: WidgetId) {
+    response.on_secondary_click(ui, move |click| UiAction::OpenPortMenu {
+        menu,
+        at: click.at,
+    });
 }
 
 fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
@@ -298,8 +297,11 @@ fn input_label_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, input: InputCt
     let glyph = cell.inner;
     let menu_wid = cell.response.id;
     let acts = draw_ctx.pointer() == PointerClaim::Free;
-    if acts && (cell.response.right.clicked() || glyph.is_some_and(|glyph| glyph.right.clicked())) {
-        open_port_context_menu(ui, menu_wid);
+    if acts {
+        opens_port_menu(ui, cell.response, menu_wid);
+        if let Some(glyph) = glyph {
+            opens_port_menu(ui, glyph, menu_wid);
+        }
     }
     // Double-click on the circle or label toggles the binding: clear it (a ghost included), or seed
     // the default const when unbound.
@@ -468,8 +470,9 @@ fn output_cell(ui: &mut Ui, record: &mut NodeRecord<'_, '_>, output: OutputCtx<'
                 .map(|(consumer, _)| GraphIntent::set_input(consumer, None)),
         );
     }
-    if acts && (cell.response.right.clicked() || glyph.right.clicked()) {
-        open_port_context_menu(ui, menu_wid);
+    if acts {
+        opens_port_menu(ui, cell.response, menu_wid);
+        opens_port_menu(ui, glyph, menu_wid);
     }
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
@@ -740,8 +743,9 @@ impl GhostRow<'_> {
                 .push_graph(graph, GraphIntent::set_input(input, None));
         }
         let menu_wid = cell.response.id;
-        if acts && (cell.response.right.clicked() || cell.inner.right.clicked()) {
-            open_port_context_menu(ui, menu_wid);
+        if acts {
+            opens_port_menu(ui, cell.response, menu_wid);
+            opens_port_menu(ui, cell.inner, menu_wid);
         }
         Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
             // Re-home: what the ghost held moves to an input of the node that takes it, in one

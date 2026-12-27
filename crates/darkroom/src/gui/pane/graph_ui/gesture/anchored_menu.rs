@@ -1,6 +1,8 @@
-use crate::gui::ui_action::Ui;
+use crate::gui::frame::canvas_action::{CanvasAction, CanvasMenu};
+use crate::gui::ui_action::{Ui, UiAction};
 use glam::Vec2;
 use palantir::{Configure, Menu, SizeSpec};
+use scenarium::GraphId;
 
 /// Shared open/close lifecycle and look for the canvas's anchored context popups. Owns only the
 /// surface-space anchor and the dismiss bookkeeping; each caller stores its own per-open extras
@@ -14,7 +16,7 @@ pub(crate) struct AnchoredMenu {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PopupShape {
-    pub(crate) id_salt: &'static str,
+    pub(crate) menu: CanvasMenu,
     /// Caps the popup so a tall body scrolls (the new-node palette); `None` hugs the content.
     pub(crate) max_height: Option<f32>,
 }
@@ -28,41 +30,35 @@ impl AnchoredMenu {
         self.anchor = Some(anchor);
     }
 
-    /// For a caller with per-frame setup to skip: [`Self::show`] answers `None` for a closed menu
-    /// only after its arguments have been built.
+    /// For a caller with per-frame setup to skip: [`Self::show`] skips a closed menu only after its
+    /// arguments have been built.
     pub(crate) const fn is_open(&self) -> bool {
         self.anchor.is_some()
     }
 
-    /// Shows the menu when open, recording `body` inside a palantir [`Menu`] shaped by `shape`.
-    /// `body` returns the pick, if any; a pick, an Esc or an outside click closes the menu.
-    pub(crate) fn show<T>(
-        &mut self,
+    /// Shows the menu when open, recording `body` inside a palantir [`Menu`] shaped by `shape`. A
+    /// pick, an Esc or an outside click closes it: `graph`'s pane then resets this, ahead of the
+    /// record.
+    pub(crate) fn show(
+        &self,
         ui: &mut Ui,
+        graph: GraphId,
         shape: PopupShape,
-        body: impl FnOnce(&mut Ui) -> Option<T>,
-    ) -> Option<T> {
-        let PopupShape {
-            id_salt,
-            max_height,
-        } = shape;
-        let anchor = self.anchor?;
-        let mut pick = None;
-        let mut menu = Menu::at(anchor).id_salt(id_salt).size(SizeSpec::HUG);
+        body: impl FnOnce(&mut Ui),
+    ) {
+        let PopupShape { menu, max_height } = shape;
+        let Some(anchor) = self.anchor else {
+            return;
+        };
+        let mut shown = Menu::at(anchor)
+            .id_salt(("canvas_menu", menu))
+            .size(SizeSpec::HUG);
         if let Some(h) = max_height {
-            menu = menu.max_size((f32::INFINITY, h));
+            shown = shown.max_size((f32::INFINITY, h));
         }
-        let closed = menu
-            .show(ui, |ui| {
-                pick = body(ui);
-            })
-            .closed();
-        // A pick closes the menu through its row or `Ui::close_overlay`, so its input goes back
-        // with it.
-        debug_assert!(pick.is_none() || closed, "a pick closes the menu");
-        if closed {
-            self.anchor = None;
-        }
-        pick
+        shown.show(ui, body).response.on_close(ui, move |_| {
+            let action = CanvasAction::CloseMenu(menu);
+            UiAction::Canvas { graph, action }
+        });
     }
 }

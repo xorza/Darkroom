@@ -322,7 +322,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
     use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{
-        NodePalette, Opening, PaletteEntry,
+        NodePalette, PaletteEntry,
     };
 
     let mut fixture = DocumentFixture::default();
@@ -337,7 +337,6 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
         let palette = NodePalette {
             graph_ctx: fixture.graph_ctx_of(graph, palantir::Display::default()),
             pos: Vec2::ZERO,
-            opening: Opening::Standing,
             replacing: false,
             dropped: None,
         };

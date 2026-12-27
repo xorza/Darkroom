@@ -9,7 +9,7 @@ use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::ui_action::test_internals::{self, Harness};
 use crate::gui::ui_action::{Ui, UiAction};
 use glam::{UVec2, Vec2};
-use palantir::{App, Commands, Frame, RecordPass, SizeSpec, Window, WindowSettings};
+use palantir::{App, Commands, Frame, Menu, RecordPass, SizeSpec, Window, WindowSettings};
 use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, WidgetId};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
@@ -411,7 +411,12 @@ impl App for CanvasFrame<'_> {
                     let plan = PreviewSpawn::plan(ctx.library(), graph, output, pos);
                     out.push_plan(graph, plan.expect("the row shows with the func"));
                 }
-                UiAction::Interface { .. }
+                UiAction::Canvas { graph: _, action } => {
+                    self.graph_ui.answer(action, &mut Stage { ctx, out });
+                }
+                UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
+                UiAction::RenameTab(_)
+                | UiAction::Interface { .. }
                 | UiAction::AddEvent(_)
                 | UiAction::FrameImage { .. } => panic!("no canvas raises {action:?}"),
             }

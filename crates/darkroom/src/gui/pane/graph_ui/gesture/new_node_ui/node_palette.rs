@@ -2,11 +2,11 @@
 
 use std::ops::Range;
 
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 use palantir::{
     Block, Chrome, Configure, Corners, EditEnd, FontWeight, Key, KeyboardWake, MenuSeparator,
-    Panel, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap,
-    VAlign, WidgetId, fmt,
+    Panel, Response, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle,
+    TextWrap, VAlign, WidgetId, fmt,
 };
 
 use glam::Vec2;
@@ -19,11 +19,14 @@ use crate::core::document::Document;
 use crate::core::edit::bring_in::{BroughtIn, CarriedFrom, Entered};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::gesture::new_node_ui;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::Search;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{PaletteRow, PaletteSources};
+use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
+    Listed, PaletteRow, PaletteSources,
+};
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::widgets::support;
@@ -173,7 +176,6 @@ pub(super) struct PalettePick {
 pub(super) struct NodePalette<'a> {
     pub(super) graph_ctx: GraphCtx<'a>,
     pub(super) pos: Vec2,
-    pub(super) opening: Opening,
     /// Opened to pick a node that replaces another: library folder entries and an `Inputs` node
     /// are not listed.
     pub(super) replacing: bool,
@@ -236,10 +238,11 @@ impl<'a> NodePalette<'a> {
 }
 
 impl NodePalette<'_> {
-    /// Records the search field and the rows `search` matches, and moves or picks the focused row
-    /// on Up, Down and Enter.
-    pub(super) fn body(&self, ui: &mut Ui, search: &mut Search) -> Option<PalettePick> {
-        let opened = self.opening == Opening::Fresh;
+    /// Records the search field and the rows `search` matches, and moves the focused row on Up and
+    /// Down. Whether Enter asked for it.
+    pub(super) fn body(&self, ui: &mut Ui, search: &mut Search, opening: Opening) -> bool {
+        let opened = opening == Opening::Fresh;
+        let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
         let search_wid = new_node_ui::search_field_wid();
         let sources = self.sources();
@@ -305,7 +308,6 @@ impl NodePalette<'_> {
             reveal |= to != search.focused;
             search.focused = to;
         }
-        let mut chosen = None;
         let mut results = Scroll::vertical()
             .id(new_node_ui::results_wid())
             .size(SizeSpec::HUG);
@@ -346,19 +348,23 @@ impl NodePalette<'_> {
                                 query_lc: &search.folded,
                                 grouped: search.rows.grouped(),
                             };
-                            if row.show(ui, theme) {
-                                chosen = Some((entry, landing));
-                            }
+                            row.show(ui, theme)
+                                .on_click(ui, move |_| {
+                                    let action = CanvasAction::PickNode(idx);
+                                    UiAction::Canvas { graph, action }
+                                })
+                                .closes_overlay(ui);
                         }
                     }
                 });
         });
-        let (entry, landing) = chosen.or_else(|| {
-            let listed = submitted.then(|| search.rows.get(search.focused))??;
-            Some((listed.row.entry(sources)?, listed.landing))
-        })?;
-        ui.close_overlay();
-        Some(self.add(entry, landing))
+        submitted
+    }
+
+    /// What a pick of `listed` raises; `None` where its entry is gone.
+    pub(super) fn pick(&self, listed: Listed) -> Option<PalettePick> {
+        let entry = listed.row.entry(self.sources())?;
+        Some(self.add(entry, listed.landing))
     }
 
     /// What a pick of `entry` raises: the definitions a library entry copies in, then the
@@ -401,7 +407,7 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    fn show(self, ui: &mut Ui, theme: &Theme) -> bool {
+    fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
         let wid = row_wid(self.idx);
         let hovered = ui.response_for(wid).hovered();
         let mut chrome = Chrome {
@@ -431,7 +437,7 @@ impl Row<'_> {
         } else {
             support::muted_text(ui, theme, theme.font.caption)
         };
-        let row = Panel::hstack()
+        Panel::hstack()
             .id(wid)
             .size(SizeSpec::FILL_W)
             .child_align(VAlign::Stretch)
@@ -486,8 +492,7 @@ impl Row<'_> {
                         }
                     });
             })
-            .response;
-        row.clicked()
+            .response
     }
 }
 

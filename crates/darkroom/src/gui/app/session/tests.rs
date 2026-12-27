@@ -1141,6 +1141,36 @@ fn a_compounds_tab_renames_it_in_place() {
     assert_eq!(name(&test), "Denoise");
 }
 
+/// A tab's menu moves it into a pane of its own, on the side the row names.
+#[test]
+fn a_tabs_menu_splits_the_dock() {
+    use palantir::DockOperation;
+    use scenarium::{Compound, CompoundId, Interface};
+
+    use crate::core::document::internals::insert_compound;
+    use crate::gui::pane::graph_ui::canvas;
+
+    let id = CompoundId::from_u128(1);
+    for (row, below) in [("Split right", false), ("Split down", true)] {
+        let mut fixture = DocumentFixture::default();
+        let compound = Compound::new("Denoise", Interface::default());
+        insert_compound(&mut fixture.document, id, compound);
+        fixture.document.layout.apply(DockOperation::OpenTab {
+            tab: TabRef::Graph(GraphId::Compound(id)),
+        });
+        let mut test = SessionHarness::new(fixture);
+        test.prime(2);
+        test.ui.right_click("Denoise");
+        test.prime(2);
+        test.ui.click(row);
+        test.prime(2);
+        let pane = |graph| test.ui.rect(canvas::outer_wid(graph)).expect("both show");
+        let (main, moved) = (pane(GraphId::Main), pane(GraphId::Compound(id)));
+        assert_eq!(moved.min.y > main.max().y, below, "{row}");
+        assert_eq!(moved.min.x > main.max().x, !below, "{row}");
+    }
+}
+
 /// Remove Unused takes a compound out, undo puts it back and redo takes it out again: no tab shows
 /// a compound that is gone, so neither step names one, and an undone Add leaves none either.
 #[test]

@@ -11,6 +11,7 @@ use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, ExportPathKind, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
+use crate::gui::frame::dialog_choice::{DialogChoice, ExportChoice};
 use crate::gui::theme::Theme;
 use crate::gui::widgets::support;
 
@@ -24,12 +25,6 @@ pub(super) struct ExportDialog {
     name: String,
     paths: Vec<ExportPath>,
     bundled: Vec<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ExportChoice {
-    Cancel,
-    Export,
 }
 
 impl ExportDialog {
@@ -64,8 +59,8 @@ impl ExportDialog {
             .collect()
     }
 
-    /// Record the dialog over this frame; the answer given in it.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) -> Option<ExportChoice> {
+    /// Record the dialog over this frame.
+    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) {
         let title = ui.fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
         let note = if self.paths.is_empty() {
             "It holds no path."
@@ -77,17 +72,17 @@ impl ExportDialog {
             name: NAME,
             title,
             note,
-            dismissed: ExportChoice::Cancel,
+            dismissed: DialogChoice::Export(ExportChoice::Cancel),
             buttons: &[
                 DialogButton {
                     part: "cancel",
                     label: "Cancel",
-                    answer: ExportChoice::Cancel,
+                    answer: DialogChoice::Export(ExportChoice::Cancel),
                 },
                 DialogButton {
                     part: "export",
                     label: "Export\u{2026}",
-                    answer: ExportChoice::Export,
+                    answer: DialogChoice::Export(ExportChoice::Export),
                 },
             ],
         }
@@ -104,7 +99,7 @@ impl ExportDialog {
                 });
             },
             |_| {},
-        )
+        );
     }
 }
 
@@ -152,13 +147,16 @@ pub(super) fn bundle_wid(idx: usize) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::UiAction;
     use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
 
     use crate::core::io::export::{ExportPath, ExportPathKind};
     use crate::gui::app::confirm_dialog::part_wid;
-    use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, NAME, bundle_wid};
+    use crate::gui::app::export_dialog::{ExportDialog, NAME, bundle_wid};
+    use crate::gui::frame::app_command::AppCommand;
+    use crate::gui::frame::dialog_choice::{DialogChoice, ExportChoice};
     use crate::gui::theme::Theme;
     use scenarium::CompoundId;
 
@@ -199,8 +197,13 @@ mod tests {
             dialog.record(ui, &theme);
         });
         h.click(part_wid(NAME, "export"));
-        let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-        assert_eq!(choice, Some(ExportChoice::Export));
+        h.frame(|ui| dialog.record(ui, &theme));
+        let actions = h.take_actions();
+        let export = DialogChoice::Export(ExportChoice::Export);
+        assert!(
+            matches!(actions[..], [UiAction::App(AppCommand::Answer(answer))] if answer == export),
+            "{actions:?}"
+        );
         assert_eq!(
             dialog.bundled().into_iter().collect::<Vec<_>>(),
             ["/b.fits"]

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::gui::frame::canvas_action::CanvasMenu;
 use crate::gui::ui_action::Ui;
+use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -82,21 +84,19 @@ impl<K: Copy> ItemMenu<K> {
     /// Shows the menu, see [`AnchoredMenu::show`] for the close rules. `body` records the items
     /// against the item the open latched, each with the action it raises.
     pub(crate) fn show(
-        &mut self,
+        &self,
         ui: &mut Ui,
-        id_salt: &'static str,
+        graph: GraphId,
+        menu: CanvasMenu,
         body: impl FnOnce(&mut Ui, K),
     ) {
         let Some(target) = self.target else {
             return;
         };
         let shape = PopupShape {
-            id_salt,
+            menu,
             max_height: None,
         };
-        self.menu.show(ui, shape, |ui| {
-            body(ui, target);
-            None::<()>
-        });
+        self.menu.show(ui, graph, shape, |ui| body(ui, target));
     }
 }

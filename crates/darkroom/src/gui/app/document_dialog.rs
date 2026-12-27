@@ -2,11 +2,10 @@
 
 use crate::gui::ui_action::Ui;
 
-use crate::core::edit::replace_plan::ReplacePlan;
-use crate::gui::app::conflict_dialog::{ConflictChoice, ConflictPrompt};
-use crate::gui::app::discard_dialog::{DiscardOutcome, DiscardPrompt, PendingTransition};
-use crate::gui::app::export_dialog::{ExportChoice, ExportDialog};
-use crate::gui::app::replace_dialog::{ReplaceChoice, ReplaceDialog};
+use crate::gui::app::conflict_dialog::ConflictPrompt;
+use crate::gui::app::discard_dialog::DiscardPrompt;
+use crate::gui::app::export_dialog::ExportDialog;
+use crate::gui::app::replace_dialog::ReplaceDialog;
 use crate::gui::theme::Theme;
 
 /// The dialog over the open document: one at a time, held by its
@@ -24,58 +23,16 @@ pub(super) enum DocumentDialog {
     Replace(ReplaceDialog),
 }
 
-/// A dialog after one frame of it.
-#[derive(Debug)]
-pub(super) enum DialogStep {
-    Up(DocumentDialog),
-    Answered(DocumentAnswer),
-}
-
-/// What an answer asks for, with what its dialog held.
-#[derive(Debug)]
-pub(super) enum DocumentAnswer {
-    /// Nothing: a Cancel, Esc or a press outside.
-    Dismissed,
-    Discard {
-        transition: PendingTransition,
-        outcome: DiscardOutcome,
-    },
-    Overwrite(ConflictPrompt),
-    SaveAs(ConflictPrompt),
-    Export(ExportDialog),
-    Replace(ReplacePlan),
-}
-
 impl DocumentDialog {
     /// Record the dialog over this frame, a prompt about unsaved edits naming the document
     /// `file_name`, `None` for one never saved.
-    pub(super) fn record(self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) -> DialogStep {
-        let answer = match self {
-            Self::Discard(prompt) => match prompt.record(ui, theme, file_name) {
-                None => return DialogStep::Up(Self::Discard(prompt)),
-                Some(outcome) => DocumentAnswer::Discard {
-                    transition: prompt.transition,
-                    outcome,
-                },
-            },
-            Self::Conflict(prompt) => match prompt.record(ui, theme) {
-                None => return DialogStep::Up(Self::Conflict(prompt)),
-                Some(ConflictChoice::Cancel) => DocumentAnswer::Dismissed,
-                Some(ConflictChoice::Overwrite) => DocumentAnswer::Overwrite(prompt),
-                Some(ConflictChoice::SaveAs) => DocumentAnswer::SaveAs(prompt),
-            },
-            Self::Export(mut dialog) => match dialog.record(ui, theme) {
-                None => return DialogStep::Up(Self::Export(dialog)),
-                Some(ExportChoice::Cancel) => DocumentAnswer::Dismissed,
-                Some(ExportChoice::Export) => DocumentAnswer::Export(dialog),
-            },
-            Self::Replace(dialog) => match dialog.record(ui, theme) {
-                None => return DialogStep::Up(Self::Replace(dialog)),
-                Some(ReplaceChoice::Cancel) => DocumentAnswer::Dismissed,
-                Some(ReplaceChoice::Replace) => DocumentAnswer::Replace(dialog.into_plan()),
-            },
-        };
-        DialogStep::Answered(answer)
+    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
+        match self {
+            Self::Discard(prompt) => prompt.record(ui, theme, file_name),
+            Self::Conflict(prompt) => prompt.record(ui, theme),
+            Self::Export(dialog) => dialog.record(ui, theme),
+            Self::Replace(dialog) => dialog.record(ui, theme),
+        }
     }
 }
 
@@ -83,7 +40,8 @@ impl DocumentDialog {
 mod tests {
     use std::path::PathBuf;
 
-    use crate::gui::ui_action::test_internals;
+    use crate::gui::ui_action::UiAction;
+    use crate::gui::ui_action::test_internals::{self, Harness};
     use glam::UVec2;
     use palantir::{ColorScheme, Key};
     use scenarium::{Compound, CompoundId, GraphId, Interface, Library, Node, NodeId, NodeRemap};
@@ -92,10 +50,14 @@ mod tests {
     use crate::core::document::internals::insert_compound;
     use crate::core::edit::replace_plan::ReplacePlan;
     use crate::gui::app::conflict_dialog::ConflictPrompt;
-    use crate::gui::app::discard_dialog::{DiscardChoice, DiscardPrompt, PendingTransition};
-    use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialog};
+    use crate::gui::app::discard_dialog::{DiscardPrompt, PendingTransition};
+    use crate::gui::app::document_dialog::DocumentDialog;
     use crate::gui::app::export_dialog::ExportDialog;
     use crate::gui::app::replace_dialog::ReplaceDialog;
+    use crate::gui::frame::app_command::AppCommand;
+    use crate::gui::frame::dialog_choice::{
+        ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, ReplaceChoice,
+    };
     use crate::gui::theme::Theme;
 
     fn dialogs() -> [DocumentDialog; 4] {
@@ -107,9 +69,7 @@ mod tests {
             Compound::new("Calibrate", Interface::default()),
         );
         [
-            DocumentDialog::Discard(DiscardPrompt {
-                transition: PendingTransition::Quit,
-            }),
+            DocumentDialog::Discard(DiscardPrompt::new(PendingTransition::Quit)),
             DocumentDialog::Conflict(ConflictPrompt {
                 path: PathBuf::from("/p/a.darkroom"),
                 then: None,
@@ -127,53 +87,36 @@ mod tests {
         ]
     }
 
-    fn name(answer: &DocumentAnswer) -> &'static str {
-        match answer {
-            DocumentAnswer::Dismissed => "dismissed",
-            DocumentAnswer::Discard { outcome, .. } => match outcome.choice {
-                DiscardChoice::Cancel => "dismissed",
-                DiscardChoice::Discard => "discard",
-                DiscardChoice::Save => "save",
-            },
-            DocumentAnswer::Overwrite(_) => "overwrite",
-            DocumentAnswer::SaveAs(_) => "save as",
-            DocumentAnswer::Export(_) => "export",
-            DocumentAnswer::Replace(_) => "replace",
-        }
-    }
-
-    /// Each dialog stays up until an answer. Return gives the one that loses nothing, and Esc
-    /// none.
+    /// Return gives the answer that loses nothing, and Esc the one that changes nothing.
     #[test]
     fn return_takes_the_default_and_escape_dismisses() {
         let theme = Theme::new(ColorScheme::Dark);
-        for (key, answers) in [
-            (Key::Enter, ["save", "save as", "export", "replace"]),
-            (Key::Escape, ["dismissed"; 4]),
-        ] {
-            for (dialog, expected) in dialogs().into_iter().zip(answers) {
+        let defaults = [
+            DialogChoice::Discard(DiscardChoice::Save),
+            DialogChoice::Conflict(ConflictChoice::SaveAs),
+            DialogChoice::Export(ExportChoice::Export),
+            DialogChoice::Replace(ReplaceChoice::Replace),
+        ];
+        let dismissals = [
+            DialogChoice::Discard(DiscardChoice::Cancel),
+            DialogChoice::Conflict(ConflictChoice::Cancel),
+            DialogChoice::Export(ExportChoice::Cancel),
+            DialogChoice::Replace(ReplaceChoice::Cancel),
+        ];
+        for (key, answers) in [(Key::Enter, defaults), (Key::Escape, dismissals)] {
+            for (mut dialog, expected) in dialogs().into_iter().zip(answers) {
                 let mut h = test_internals::harness(UVec2::new(1200, 800));
-                let mut step = DialogStep::Up(dialog);
-                for pressed in [false, false, true] {
-                    if pressed {
-                        h.key(key);
-                    }
-                    let DialogStep::Up(dialog) = step else {
-                        panic!("answered with no input: {step:?}");
-                    };
-                    let mut held = Some(dialog);
-                    let mut next = None;
-                    h.step(|ui| {
-                        if let Some(dialog) = held.take() {
-                            next = Some(dialog.record(ui, &theme, None));
-                        }
-                    });
-                    step = next.expect("the frame recorded");
-                }
-                match &step {
-                    DialogStep::Answered(answer) => assert_eq!(name(answer), expected),
-                    DialogStep::Up(dialog) => panic!("{key:?} answers {dialog:?}"),
-                }
+                let mut frame = |h: &mut Harness| h.frame(|ui| dialog.record(ui, &theme, None));
+                frame(&mut h);
+                frame(&mut h);
+                assert!(h.take_actions().is_empty(), "answered with no input");
+                h.key(key);
+                frame(&mut h);
+                let actions = h.take_actions();
+                let [UiAction::App(AppCommand::Answer(answer))] = actions[..] else {
+                    panic!("{key:?} answers {expected:?} once: {actions:?}");
+                };
+                assert_eq!(answer, expected);
             }
         }
     }

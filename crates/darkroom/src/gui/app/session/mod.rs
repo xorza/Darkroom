@@ -27,7 +27,7 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
 use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::ui_action::{Ui, UiAction};
-use palantir::{OpenEdit, RecordPass, UiCommands, Window};
+use palantir::{Menu, OpenEdit, RecordPass, UiCommands, Window};
 use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
 
 use crate::gui::app::awaited::Awaited;
@@ -98,6 +98,16 @@ impl Session {
                         .answer_library(compound, action, &mut stage.with(ctx));
                 }
             }
+            UiAction::Canvas { graph, action } => {
+                if self.open.document().holds_tab(TabRef::Graph(graph)) {
+                    let doc = DocCtx::new(stage.ctx, &self.open);
+                    let ctx = GraphCtx::of(doc, graph, window.display());
+                    self.main_window
+                        .answer_canvas(graph, action, &mut stage.with(ctx));
+                }
+            }
+            UiAction::OpenPortMenu { menu, at } => Menu::open_at(commands, menu, at),
+            UiAction::RenameTab(compound) => self.main_window.rename_tab(compound),
             UiAction::AddEvent(compound) => {
                 let add = |interface: &Interface| PortEdit::AddEvent {
                     port: PortId::mint(|id| {

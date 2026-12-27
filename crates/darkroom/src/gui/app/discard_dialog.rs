@@ -1,7 +1,6 @@
 //! The unsaved-changes guard: the transition that would replace or discard the open document,
-//! held while its prompt is up, whose answer `App` applies right after the dialog records.
+//! held while its prompt is up, whose answer `App` applies ahead of the next record.
 
-use palantir::Recording;
 use std::path::PathBuf;
 
 use crate::gui::ui_action::Ui;
@@ -9,6 +8,7 @@ use palantir::{Checkbox, Configure, WidgetId};
 
 use crate::gui::app::awaited::Unpacked;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
+use crate::gui::frame::dialog_choice::{DialogChoice, DiscardChoice};
 use crate::gui::theme::Theme;
 
 const NAME: &str = "discard";
@@ -17,67 +17,55 @@ const NAME: &str = "discard";
 #[derive(Debug)]
 pub(super) struct DiscardPrompt {
     pub(super) transition: PendingTransition,
+    /// The "Don't ask again" checkbox, honored only once the transition goes through: a cancelled
+    /// save or file picker leaves the edits open, which the guard still protects.
+    pub(super) dont_ask_again: bool,
 }
 
 impl DiscardPrompt {
-    /// The prompt over this frame, naming the document `file_name` (`None` for one never saved),
-    /// and the answer given this frame.
+    pub(super) const fn new(transition: PendingTransition) -> Self {
+        Self {
+            transition,
+            dont_ask_again: false,
+        }
+    }
+
+    /// The prompt over this frame, naming the document `file_name` (`None` for one never saved).
     ///
     /// The footer checkbox follows Windows task dialogs.
-    pub(super) fn record(
-        &self,
-        ui: &mut Ui,
-        theme: &Theme,
-        file_name: Option<&str>,
-    ) -> Option<DiscardOutcome> {
+    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
         let tail = self.transition.prompt_tail();
         let title = match file_name {
             Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
             None => ui.fmt(format_args!("Save changes before {tail}?")),
         };
-        // The checkbox's own id keys its state, so the row is swept once the dialog closes and the
-        // next open starts unchecked.
-        let dont_ask_wid = dont_ask_wid();
-        ui.with_state::<DontAskAgain, _>(dont_ask_wid, |ui, DontAskAgain(dont_ask_again)| {
-            let choice = ConfirmDialog {
-                name: NAME,
-                title,
-                note: "Your changes will be lost if you don't save them.",
-                dismissed: DiscardChoice::Cancel,
-                buttons: &[
-                    DialogButton {
-                        part: "discard",
-                        label: "Don't Save",
-                        answer: DiscardChoice::Discard,
-                    },
-                    DialogButton {
-                        part: "cancel",
-                        label: "Cancel",
-                        answer: DiscardChoice::Cancel,
-                    },
-                    DialogButton {
-                        part: "save",
-                        label: "Save",
-                        answer: DiscardChoice::Save,
-                    },
-                ],
-            }
-            .show(
-                ui,
-                theme,
-                |_| {},
-                |ui| {
-                    Checkbox::new(&mut *dont_ask_again)
-                        .id(dont_ask_wid)
-                        .label("Don't ask again")
-                        .show(ui);
-                },
-            )?;
-            Some(DiscardOutcome {
-                choice,
-                dont_ask_again: *dont_ask_again,
-            })
-        })
+        let button = |part, label, answer| DialogButton {
+            part,
+            label,
+            answer: DialogChoice::Discard(answer),
+        };
+        ConfirmDialog {
+            name: NAME,
+            title,
+            note: "Your changes will be lost if you don't save them.",
+            dismissed: DialogChoice::Discard(DiscardChoice::Cancel),
+            buttons: &[
+                button("discard", "Don't Save", DiscardChoice::Discard),
+                button("cancel", "Cancel", DiscardChoice::Cancel),
+                button("save", "Save", DiscardChoice::Save),
+            ],
+        }
+        .show(
+            ui,
+            theme,
+            |_| {},
+            |ui| {
+                Checkbox::new(&mut self.dont_ask_again)
+                    .id(dont_ask_wid())
+                    .label("Don't ask again")
+                    .show(ui);
+            },
+        );
     }
 }
 
@@ -108,29 +96,6 @@ impl PendingTransition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DiscardChoice {
-    /// Keep editing (Cancel button, Esc, or backdrop click).
-    Cancel,
-    /// Go ahead without saving.
-    Discard,
-    /// Save first, then go ahead.
-    Save,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct DiscardOutcome {
-    pub(super) choice: DiscardChoice,
-    /// The "Don't ask again" checkbox, honored only once the transition goes through: a cancelled
-    /// save or file picker leaves the edits open, which the guard still protects.
-    pub(super) dont_ask_again: bool,
-}
-
-/// The checkbox's row: a type of its own, so no other row a widget keeps at the checkbox's id can
-/// share it.
-#[derive(Default, Debug)]
-struct DontAskAgain(bool);
-
 fn dont_ask_wid() -> WidgetId {
     part_wid(NAME, "dont_ask_again")
 }
@@ -140,59 +105,25 @@ mod tests {
     use crate::gui::ui_action::test_internals::{self, Harness};
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Key;
 
     use super::*;
 
-    /// The checkbox keeps its tick while the dialog is up and reads out with the answer; the next
-    /// open starts unchecked.
+    /// A tick answers nothing, and the prompt holds it for the answer.
     #[test]
-    fn the_checkbox_holds_while_the_dialog_is_up_and_resets_once_it_closes() {
+    fn the_checkbox_holds_while_the_dialog_is_up() {
         let theme = Theme::new(ColorScheme::Dark);
-        let prompt = DiscardPrompt {
-            transition: PendingTransition::Quit,
-        };
+        let mut prompt = DiscardPrompt::new(PendingTransition::Quit);
         let mut h = test_internals::harness(UVec2::new(800, 600));
-        let show = |h: &mut Harness| h.frame_value(|ui| prompt.record(ui, &theme, None));
-        let answered = |choice, dont_ask_again| {
-            Some(DiscardOutcome {
-                choice,
-                dont_ask_again,
-            })
+        let mut show = |h: &mut Harness| {
+            h.frame(|ui| prompt.record(ui, &theme, None));
+            prompt.dont_ask_again
         };
-        for _ in 0..2 {
-            assert_eq!(show(&mut h), None);
-        }
+        assert!(!show(&mut h));
+        assert!(!show(&mut h));
         h.click(dont_ask_wid());
-        for _ in 0..2 {
-            assert_eq!(show(&mut h), None, "the tick answers nothing");
-        }
-        h.key(Key::Escape);
-        assert_eq!(show(&mut h), answered(DiscardChoice::Cancel, true));
-
-        h.frame(|ui| {
-            assert_eq!(
-                ui.state::<DontAskAgain>(dont_ask_wid()).map(|row| row.0),
-                Some(true),
-                "still held this frame"
-            );
-        });
-        h.frame(|ui| {
-            assert_eq!(
-                ui.state::<DontAskAgain>(dont_ask_wid()).map(|row| row.0),
-                None,
-                "a frame without the dialog swept its row"
-            );
-        });
-        for _ in 0..2 {
-            assert_eq!(show(&mut h), None);
-        }
-        h.key(Key::Enter);
-        assert_eq!(
-            show(&mut h),
-            answered(DiscardChoice::Save, false),
-            "Return saves, and the next open starts unchecked"
-        );
+        assert!(show(&mut h));
+        assert!(show(&mut h));
+        assert!(h.take_actions().is_empty());
     }
 
     /// A document Finder hands over is guarded exactly like one the user picked.
