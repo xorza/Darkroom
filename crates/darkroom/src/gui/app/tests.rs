@@ -7,7 +7,6 @@ use super::*;
 use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
 use lens::MlModelPaths;
-use palantir::App as _;
 use palantir::{AgentWindow, DragValue, Key, WidgetId, WindowCommand};
 use scenarium::{
     Compound, DataType, Func, InputPort, Interface, Manifest, Node, NodeId, OutputPort, PortId,
@@ -96,10 +95,15 @@ fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str
     frame(ui, app);
 }
 
-/// Frames until the app settles, the jobs and the scans it waits for landed.
+/// Frames until the app settles, its jobs and its scans landed.
 fn settle(ui: &mut Harness, app: &mut App) {
     ui.command(|_| {});
     ui.session(app).settle().unwrap();
+    while app.is_busy() {
+        // The bound is for a hang alone.
+        assert!(ui.wait_for_wake(Duration::from_secs(30)), "the work hangs");
+        ui.session(app).settle().unwrap();
+    }
 }
 
 /// An archive in `dir` of a document of one Load Image node, which carries the file it reads,
@@ -1542,7 +1546,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
 
     app.run_now(AppCommand::File(FileCommand::PackResources));
-    assert!(palantir::App::is_busy(&app));
+    assert!(app.is_busy());
     assert!(app.status.cur().is_none());
     app.run_now(AppCommand::File(FileCommand::PackResources));
     assert!(

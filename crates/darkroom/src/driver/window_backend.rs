@@ -37,6 +37,10 @@ impl WindowBackend {
         self.link.handle.is_open(MAIN_WINDOW)
     }
 
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.link.handle.is_hidden(MAIN_WINDOW)
+    }
+
     /// Have the window's thread drop the dialog answers no dialog took when it next runs, with no
     /// wait for it.
     pub(crate) fn drop_unanswered_later(&self) {

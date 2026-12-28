@@ -41,8 +41,6 @@ use crate::driver::window_link::WindowLink;
 
 /// Frames an action may run before it counts as unsettled: ten seconds of UI time.
 const SETTLE_FRAMES: NonZeroU32 = NonZeroU32::new(600).unwrap();
-/// Real time an action may wait for the app's background work, a preview's conversion, to land.
-const BACKGROUND_WAIT: Duration = Duration::from_secs(30);
 /// The longest a wait for a run goes without asking whether its caller still waits.
 const GIVE_UP_POLL: Duration = Duration::from_millis(100);
 /// The largest project folder a session copies into its directory, which sits in RAM on a tmpfs
@@ -381,7 +379,7 @@ impl Driver {
             }
             if settled {
                 // The worker posts on real time and wakes the app when it does.
-                self.backend.wait_wake(left);
+                self.backend.wait_wake(left)?;
             }
         }
     }

@@ -33,7 +33,7 @@ use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
-use crate::driver::backend::Backend;
+use crate::driver::backend::{Backend, WorkBound};
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
 use crate::driver::offscreen::Offscreen;
@@ -2075,10 +2075,11 @@ fn a_wait_fails_with_the_panic_of_a_node() {
 }
 
 /// While the editor works on past the run, here a preview whose value takes for ever to turn to
-/// text, a wait keeps its timeout and sees that its caller left; once the work ends it returns with
-/// the preview landed.
+/// text, a wait keeps its timeout and sees that its caller left, and a step fails once the work
+/// stalled or went on for too long; once the work ends, a step and a wait each return with the
+/// preview landed.
 #[test]
-fn a_wait_beside_long_work_keeps_its_timeout_and_its_caller() {
+fn a_step_and_a_wait_wait_long_work_out_within_their_bounds() {
     /// A value whose text waits for the test.
     #[derive(Debug)]
     struct SlowText(Mutex<mpsc::Receiver<()>>);
@@ -2101,15 +2102,19 @@ fn a_wait_beside_long_work_keeps_its_timeout_and_its_caller() {
     let path = fixture::previews_beside_a_save(dir.path());
     driver.open(&path, OpenMode::InPlace).unwrap();
     let shown = ProgramId::from(node_id(&driver, "Shown"));
-    let (release, released) = mpsc::channel();
-    let slow = DynamicValue::from_custom(SlowText(Mutex::new(released)));
-    driver
-        .backend
-        .with_app(move |app, _, _| {
-            let previews = app.run_state_mut().previews_mut();
-            previews.publish(shown, slow, DisplayStretch::Linear);
-        })
-        .unwrap();
+    let publish_slow = |driver: &mut Driver| {
+        let (release, released) = mpsc::channel();
+        let slow = DynamicValue::from_custom(SlowText(Mutex::new(released)));
+        driver
+            .backend
+            .with_app(move |app, _, _| {
+                let previews = app.run_state_mut().previews_mut();
+                previews.publish(shown, slow, DisplayStretch::Linear);
+            })
+            .unwrap();
+        release
+    };
+    let release = publish_slow(&mut driver);
 
     let timeout = Duration::from_millis(20);
     assert!(matches!(
@@ -2120,9 +2125,23 @@ fn a_wait_beside_long_work_keeps_its_timeout_and_its_caller() {
         driver.wait_run(Duration::from_secs(30), &|| true),
         Err(DriverError::GivenUp)
     ));
+    for (stalled, total) in [(timeout, Duration::MAX), (Duration::MAX, timeout)] {
+        let bound = WorkBound { stalled, total };
+        assert!(matches!(
+            driver.backend.settle_in("the text", bound),
+            Err(DriverError::UnsettledInTime { step, waited })
+                if step == "the text" && waited >= timeout
+        ));
+    }
+    release.send(()).unwrap();
+    driver.play_all(&[key("escape")]).unwrap();
+    assert!(!driver.app().is_busy(), "the step waited the text out");
+
+    let release = publish_slow(&mut driver);
+    assert!(driver.app().is_busy());
     release.send(()).unwrap();
     wait_run(&mut driver).unwrap();
-    assert!(!palantir::App::is_busy(driver.app()));
+    assert!(!driver.app().is_busy(), "the wait waited the text out");
 }
 
 /// A preview deleted and brought back by an undo lost its picture, and the next run fills it, the

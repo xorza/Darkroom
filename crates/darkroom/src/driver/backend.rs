@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{slice, thread};
 
 use palantir::{AgentWindow, AppQuery, AppRead, InspectedWidget, PlayError};
@@ -17,6 +17,21 @@ use crate::gui::app::{App, UnsavedEdits};
 
 /// How long a wait on the window's background work sleeps between two looks at the app.
 const WINDOW_POLL: Duration = Duration::from_millis(5);
+
+/// How long a step waits for the editor to settle, its work off the frame landed, in real time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkBound {
+    /// While the work brings no frame, as its progress and its end do.
+    pub(crate) stalled: Duration,
+    pub(crate) total: Duration,
+}
+
+impl WorkBound {
+    const STEP: Self = Self {
+        stalled: Duration::from_secs(30),
+        total: Duration::from_mins(10),
+    };
+}
 
 /// The two places the editor runs: offscreen on the driver's thread, or in the desktop window on
 /// the main thread. Each verb refuses once the editor is gone, by [`Self::running`], before it and
@@ -92,19 +107,19 @@ impl Backend {
         dropped
     }
 
-    /// Play `action` as palantir plays it, settling after each step, the previews converting
-    /// included ([`App::is_busy`](palantir::App::is_busy)); the frames it recorded.
+    /// Play `action` as palantir plays it, settling after each step, and wait the work it started
+    /// out; the frames it recorded.
     pub(crate) fn play(&mut self, action: &Play) -> Result<u32, DriverError> {
         self.running()?;
+        let start = Instant::now();
         let action = slice::from_ref(action);
         let played = match self {
             Self::Offscreen(offscreen) => offscreen.painting_session()?.play(action),
             Self::Window(window) => window.remote().play(action),
         };
-        self.answer(
-            &format!("{:?}", action[0]),
-            played.map_err(|failed| failed.source),
-        )
+        let step = format!("{:?}", action[0]);
+        let frames = self.answer(&step, played.map_err(|failed| failed.source))?;
+        Ok(frames + self.land_work(&step, start, WorkBound::STEP)?)
     }
 
     /// The visible interactive widgets of the last frame whose text contains `filter`, ignoring
@@ -121,12 +136,18 @@ impl Backend {
         self.answer("the widget list", answered)
     }
 
-    /// Sleep until background work may have posted a result, or `timeout` passes: offscreen,
-    /// until the app's wake; the window's frames run themselves, so a moment of its real time.
-    pub(crate) fn wait_wake(&self, timeout: Duration) {
+    /// Sleep until background work may have posted a result, or `timeout` passes; whether it may
+    /// have: offscreen, whether the app's wake came; the window's frames run themselves, so a
+    /// moment of its real time, after which it may. A hidden window is refused, as it runs no frame
+    /// to take a result in.
+    pub(crate) fn wait_wake(&self, timeout: Duration) -> Result<bool, DriverError> {
         match self {
-            Self::Offscreen(offscreen) => offscreen.wait_wake(timeout),
-            Self::Window(_) => thread::sleep(WINDOW_POLL.min(timeout)),
+            Self::Offscreen(offscreen) => Ok(offscreen.wait_wake(timeout)),
+            Self::Window(window) if window.is_hidden() => Err(DriverError::WindowHidden),
+            Self::Window(_) => {
+                thread::sleep(WINDOW_POLL.min(timeout));
+                Ok(true)
+            }
         }
     }
 
@@ -141,16 +162,11 @@ impl Backend {
         self.answer("the device loss", lost)
     }
 
-    /// palantir's settle: frames until one that saw every sent event asks no repaint, no screenshot
-    /// is on its way back, no wake waits and no preview converts, bounded in frames or in real time.
-    /// Every step ends here, so no call goes on past a quit.
+    /// Frames until the window settles and no work of the editor runs off the frame
+    /// ([`App::is_busy`]), bounded; how many. Every step ends here or in [`Self::play`], so no call
+    /// goes on past a quit.
     pub(crate) fn settle(&mut self, step: &str) -> Result<u32, DriverError> {
-        self.running()?;
-        let settled = match self {
-            Self::Offscreen(offscreen) => offscreen.painting_session()?.settle(),
-            Self::Window(window) => window.remote().settle(),
-        };
-        self.answer(step, settled)
+        self.settle_in(step, WorkBound::STEP)
     }
 
     /// [`Self::settle`] for at most `limit` of real time; whether the editor settled in it.
@@ -159,16 +175,84 @@ impl Backend {
         step: &str,
         limit: Duration,
     ) -> Result<bool, DriverError> {
+        let bound = WorkBound {
+            stalled: limit,
+            total: limit,
+        };
+        match self.settle_in(step, bound) {
+            Ok(_) => Ok(true),
+            Err(DriverError::UnsettledInTime { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn settle_in(&mut self, step: &str, bound: WorkBound) -> Result<u32, DriverError> {
+        let start = Instant::now();
+        let frames = self.settle_window(step, start, bound.total)?;
+        Ok(frames + self.land_work(step, start, bound)?)
+    }
+
+    /// Wait until no work of the editor runs off the frame, settling the window after each wake,
+    /// within `bound` from `start`; the frames recorded.
+    fn land_work(
+        &mut self,
+        step: &str,
+        start: Instant,
+        bound: WorkBound,
+    ) -> Result<u32, DriverError> {
+        let mut progressed = Instant::now();
+        let mut seen = None;
+        let mut frames = 0;
+        loop {
+            let (busy, shown) =
+                self.read(|app, frame| (app.is_busy(), frame.record_frame_idx()))?;
+            if !busy {
+                return Ok(frames);
+            }
+            let now = Instant::now();
+            if seen != Some(shown) {
+                seen = Some(shown);
+                progressed = now;
+            }
+            let waited = now - start;
+            let left = bound
+                .stalled
+                .saturating_sub(now - progressed)
+                .min(bound.total.saturating_sub(waited));
+            if left.is_zero() {
+                return Err(DriverError::UnsettledInTime {
+                    step: step.to_string(),
+                    waited,
+                });
+            }
+            // A settle offscreen records a frame of its own, which is no progress of the work.
+            if self.wait_wake(left)? {
+                frames += self.settle_window(step, start, bound.total)?;
+            }
+        }
+    }
+
+    /// palantir's settle, which knows of no work off the frame: frames until one that saw every
+    /// sent event asks no repaint, no screenshot is on its way back and no wake waits, until
+    /// `total` has passed since `start`.
+    fn settle_window(
+        &mut self,
+        step: &str,
+        start: Instant,
+        total: Duration,
+    ) -> Result<u32, DriverError> {
         self.running()?;
+        let limit = total.saturating_sub(start.elapsed());
         let settled = match self {
             Self::Offscreen(offscreen) => offscreen.painting_session()?.settle_within(limit),
             Self::Window(window) => window.remote().settle_within(limit),
         };
-        let settled = match settled {
-            Ok(_) => Ok(true),
-            Err(PlayError::StillBusy { .. }) => Ok(false),
-            Err(error) => Err(error),
-        };
+        let settled = settled.map_err(|error| match error {
+            PlayError::UnsettledInTime { .. } => PlayError::UnsettledInTime {
+                waited: start.elapsed(),
+            },
+            error => error,
+        });
         self.answer(step, settled)
     }
 

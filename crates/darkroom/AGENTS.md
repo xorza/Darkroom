@@ -27,8 +27,9 @@ desktop for an agent or a test.
   records, or in the pass that reads it, so the frame that brings a change shows it whole. A
   relayout, a second record pass, another frame or a repaint past what changed stays only where it
   is the idiomatic answer, with a comment at the site.
-- **Never sleep or count frames.** Each action waits until the editor settles; work off the frame
-  reports through `App::is_busy` and wake the window through `Window::waker`.
+- **Never sleep or count frames.** Each action waits until the editor settles. Work off the frame
+  wakes the window through `Window::waker` when its result lands, and the editor's own
+  `App::is_busy` counts it.
 - **Sizes come from the theme's scales**; a literal at a call site is a missing token.
 - **One formatter per kind of value**, shared by the canvas and the inspector.
 - **A tint over a known ground is `color::wash`**; `with_alpha` only over content the code does
@@ -39,6 +40,10 @@ desktop for an agent or a test.
 
 ### The editor harness
 
+- **The driver waits the editor's work out**: palantir's settle knows of no work off the frame, so
+  each step reads `App::is_busy`, waits for the wake and settles again, until the work lands, stalls
+  or outlasts its bound. Refused: a flag palantir asks for, which each app would keep for its tests
+  alone.
 - **Flags on one binary**: `darkroom [FILE]` is the window, `--mcp` adds the server on stdio,
   `--mcp --headless` has no window. Refused: a subcommand, and a separate server binary that
   drifts ([Playwright MCP](https://github.com/microsoft/playwright-mcp)).

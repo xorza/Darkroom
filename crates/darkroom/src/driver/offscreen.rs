@@ -10,7 +10,7 @@ use palantir::{
 };
 
 use crate::driver::error::DriverError;
-use crate::driver::{BACKGROUND_WAIT, DisplayKind, SETTLE_FRAMES, SessionConfig};
+use crate::driver::{DisplayKind, SETTLE_FRAMES, SessionConfig};
 use crate::gui::app::{App, LaunchInputs};
 use crate::gui::ui_action::UiAction;
 
@@ -51,7 +51,6 @@ impl Offscreen {
                 .system_scale(config.scale)
                 .frame_dt(FRAME)
                 .settle_frames(SETTLE_FRAMES)
-                .background_wait(BACKGROUND_WAIT)
                 .depth(depth)
                 .build(),
         );
@@ -100,8 +99,8 @@ impl Offscreen {
         self.session().lose_device()
     }
 
-    pub(crate) fn wait_wake(&self, timeout: Duration) {
-        self.harness.wait_for_wake(timeout);
+    pub(crate) fn wait_wake(&self, timeout: Duration) -> bool {
+        self.harness.wait_for_wake(timeout)
     }
 }
 

@@ -1527,6 +1527,16 @@ impl App {
         self.run_state.runs_over() == self.runtime.runs_asked()
     }
 
+    /// Whether a preview converts, a job or an image's save runs or the library is scanned: work on
+    /// a thread of its own, which wakes the window when its result lands. A graph's run is no part
+    /// of it, as [`Self::runs_are_over`] tells one.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.run_state.previews().in_flight()
+            || self.jobs.status().is_some()
+            || self.image_save.is_some()
+            || self.library_scan.is_scanning()
+    }
+
     pub(crate) const fn library(&self) -> &Library {
         self.runtime.library.cur()
     }
@@ -1707,15 +1717,6 @@ impl palantir::App for App {
 
     fn record(&self, frame: Frame<'_, UiAction>) {
         self.show(frame.begin(self.window_settings()));
-    }
-
-    /// A preview converts on its thread, and a job and an image's save each run on one of their
-    /// own, which wakes the window when its result lands.
-    fn is_busy(&self) -> bool {
-        self.run_state.previews().in_flight()
-            || self.jobs.status().is_some()
-            || self.image_save.is_some()
-            || self.library_scan.is_scanning()
     }
 }
 

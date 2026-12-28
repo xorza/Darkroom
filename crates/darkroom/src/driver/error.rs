@@ -188,7 +188,7 @@ impl DriverError {
             PlayError::Blocked => Self::NativeDialog,
             PlayError::Hidden => Self::WindowHidden,
             PlayError::NoFrame { waited } => Self::NoFrame { waited },
-            PlayError::Busy { waited } | PlayError::StillBusy { waited } => Self::UnsettledInTime {
+            PlayError::UnsettledInTime { waited } => Self::UnsettledInTime {
                 step: step.to_string(),
                 waited,
             },

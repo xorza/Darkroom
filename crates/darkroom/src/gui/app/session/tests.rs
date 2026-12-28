@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use common::internals::alloc_audit;
 use glam::{UVec2, Vec2};
 use lens::DisplayStretch;
-use palantir::App as _;
 use palantir::{DockOperation, Key, Locator, Menu, Modifiers, PointerButton, WheelDelta};
 use scenarium::{
     Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
