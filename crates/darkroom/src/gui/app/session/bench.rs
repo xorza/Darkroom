@@ -44,16 +44,15 @@ use common::{Buffer2, USize2};
 use criterion::{BatchSize, Criterion};
 use glam::Vec2;
 use imaginarium::PlanarImage;
-use palantir::bench::backends::{Backend, Backends};
-use palantir::bench::case_group::CaseGroup;
-use palantir::bench::kind::{Kind, Scale};
-use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
-use palantir::internals::Timing;
+use palantir::internals::{BENCH_DPR, BENCH_SURFACE, Timing};
 use palantir::{
     App, Assets, ColorScheme, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window,
     WindowSettings,
 };
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
+use palantir_tests::bench::backends::{Backend, Backends};
+use palantir_tests::bench::case_group::CaseGroup;
+use palantir_tests::bench::kind::{Kind, Scale};
 use scenarium::{
     Binding, DynamicValue, Graph, GraphId, GraphSet, InputPort, Library, NodeId, OutputPort,
     PortId, ProgramId,
@@ -736,7 +735,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use palantir::Harness;
-    use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
+    use palantir::internals::{BENCH_DPR, BENCH_SURFACE};
     use scenarium::{Binding, GraphId, ProgramId};
 
     use crate::core::runtime_library::RuntimeLibrary;

@@ -21,6 +21,7 @@ imaginarium = { workspace = true }
 lens = { workspace = true }
 libraw = { workspace = true }
 palantir = { workspace = true, features = ["png"] }
+palantir-tests = { workspace = true, optional = true }
 rfd = { workspace = true, features = ["wayland", "xdg-portal"] }
 ron = { workspace = true }
 scenarium = { workspace = true }
@@ -44,7 +45,7 @@ objc2-app-kit = { workspace = true, features = ["NSApplication", "NSResponder"] 
 objc2-foundation = { workspace = true, features = ["NSArray", "NSString", "NSURL"] }
 
 [features]
-internals = ["dep:criterion", "palantir/internals", "scenarium/internals"]
+internals = ["dep:criterion", "dep:palantir-tests", "palantir/internals", "scenarium/internals"]
 profile-with-tracy = ["palantir/profile-with-tracy"]
 
 [lints]

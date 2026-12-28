@@ -673,6 +673,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "palantir",
+ "palantir-tests",
  "rfd",
  "ron",
  "scenarium",
@@ -2327,20 +2328,24 @@ dependencies = [
 name = "palantir"
 version = "1.0.0"
 dependencies = [
- "arboard",
+ "palantir-core",
+ "palantir-host",
+ "palantir-render",
+ "palantir-widgets",
+]
+
+[[package]]
+name = "palantir-core"
+version = "1.0.0"
+dependencies = [
  "bytemuck",
  "cosmic-text",
- "criterion",
  "foldhash 0.2.0",
  "glam",
  "half",
- "hashbrown 0.17.2",
  "libm",
  "log",
  "naga",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
  "palantir-derive",
  "png",
  "resvg",
@@ -2352,9 +2357,6 @@ dependencies = [
  "unicode-linebreak",
  "unicode-segmentation",
  "wgpu",
- "windows",
- "winit",
- "zbus",
 ]
 
 [[package]]
@@ -2364,6 +2366,77 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "palantir-host"
+version = "1.0.0"
+dependencies = [
+ "arboard",
+ "bytemuck",
+ "glam",
+ "half",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "palantir-core",
+ "palantir-render",
+ "wgpu",
+ "windows",
+ "winit",
+ "zbus",
+]
+
+[[package]]
+name = "palantir-render"
+version = "1.0.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "half",
+ "hashbrown 0.17.2",
+ "libm",
+ "log",
+ "naga",
+ "palantir-core",
+ "palantir-derive",
+ "rustc-hash 2.1.5",
+ "tinyvec",
+ "wgpu",
+]
+
+[[package]]
+name = "palantir-tests"
+version = "1.0.0"
+dependencies = [
+ "bytemuck",
+ "criterion",
+ "glam",
+ "half",
+ "log",
+ "naga",
+ "palantir",
+ "palantir-core",
+ "palantir-derive",
+ "palantir-host",
+ "palantir-render",
+ "palantir-widgets",
+ "rustc-hash 2.1.5",
+ "wgpu",
+]
+
+[[package]]
+name = "palantir-widgets"
+version = "1.0.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "palantir-core",
+ "palantir-derive",
+ "serde",
+ "tinyvec",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -40,7 +40,8 @@ objc2-foundation = { version = "0.3", default-features = false }
 # Exact: rc.14 and rc.15 ship CoreML objects that reference `___isPlatformVersionAtLeast`, which
 # LTO drops, so no LTO build links on macOS; a caret requirement would let `cargo update` take them.
 ort = { version = "=2.0.0-rc.13", default-features = false }
-palantir = { path = "palantir" }
+palantir = { path = "palantir/crates/palantir" }
+palantir-tests = { path = "palantir/crates/palantir-tests", default-features = false }
 pollster = { version = "1.0", default-features = false }
 proc-macro2 = { version = "1.0", default-features = false }
 quote = { version = "1.0", default-features = false }
@@ -189,6 +190,26 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.palantir]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package.palantir-core]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package.palantir-host]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package.palantir-render]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package.palantir-tests]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package.palantir-widgets]
 debug = "line-tables-only"
 opt-level = 1
 
