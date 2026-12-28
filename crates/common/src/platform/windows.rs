@@ -36,7 +36,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{Error, HSTRING, w};
+use windows::core::{HSTRING, w};
 
 use crate::fs::PublicationMode;
 use crate::platform::{FileId, Observed};
@@ -323,9 +323,9 @@ pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
         return Ok(());
     };
     if WIN32_ERROR::from_error(&error) != Some(ERROR_ACCESS_DENIED) {
-        return Err(io_error(error));
+        return Err(error.into());
     }
-    rename_posix(source, &destination, mode).map_err(|_| io_error(error))
+    rename_posix(source, &destination, mode).map_err(|_| error.into())
 }
 
 /// `source` renamed to `destination` through `FileRenameInfoEx`; the flags' values are the Win32
@@ -362,7 +362,7 @@ fn rename_posix(source: &Path, destination: &HSTRING, mode: PublicationMode) -> 
             u32::try_from(size).expect("a path's length fits u32"),
         )
     }
-    .map_err(io_error)
+    .map_err(io::Error::from)
 }
 
 pub(super) fn sync(file: &File) -> io::Result<()> {
@@ -422,19 +422,6 @@ fn query<T: Default>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS) -> Option<T>
     answered.is_ok().then_some(info)
 }
 
-/// `error` as the `io::Error` of its Win32 code, which `io::ErrorKind` reads; the crate's own
-/// conversion keeps the HRESULT, which it does not.
-fn io_error(error: Error) -> io::Error {
-    match WIN32_ERROR::from_error(&error) {
-        Some(code) => io::Error::from_raw_os_error(raw_os_error(code)),
-        None => error.into(),
-    }
-}
-
-fn raw_os_error(code: WIN32_ERROR) -> i32 {
-    i32::try_from(code.0).expect("a Win32 error code is 16 bits")
-}
-
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
     use std::env;
@@ -454,7 +441,7 @@ pub(crate) mod internals {
         GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
     };
 
-    use crate::platform::windows::{raw_os_error, symlink};
+    use crate::platform::windows::symlink;
 
     pub(crate) fn thread_names() -> Vec<String> {
         // SAFETY: the snapshot's handle is closed below, and `entry` states its size.
@@ -534,14 +521,14 @@ pub(crate) mod internals {
     /// elevated process. A link to a missing file, removed at once, tells.
     pub(crate) fn symlinks_allowed(dir: &Path) -> bool {
         let link = dir.join("symlink-probe");
+        let refused =
+            i32::try_from(ERROR_PRIVILEGE_NOT_HELD.0).expect("a Win32 error code is 16 bits");
         match symlink(&dir.join("symlink-probe-target"), &link) {
             Ok(()) => {
                 fs::remove_file(&link).expect("remove the symlink probe");
                 true
             }
-            Err(error) if error.raw_os_error() == Some(raw_os_error(ERROR_PRIVILEGE_NOT_HELD)) => {
-                false
-            }
+            Err(error) if error.raw_os_error() == Some(refused) => false,
             Err(error) => panic!("make a symlink probe in {}: {error}", dir.display()),
         }
     }

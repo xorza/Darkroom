@@ -13,7 +13,7 @@ arrayvec = { version = "0.7", default-features = false }
 bitcode = { version = "0.6", default-features = false }
 blake3 = { version = "1.8", default-features = false }
 bytemuck = { version = "1.25", default-features = false }
-cc = { version = "1.15", default-features = false }
+cc = { version = "1.16", default-features = false }
 common = { path = "crates/common" }
 common-derive = { path = "crates/common-derive" }
 criterion = { version = "0.8", default-features = false }
@@ -60,7 +60,7 @@ tokio = { version = "1.55", default-features = false }
 tracing = { version = "0.1", default-features = false }
 uuid = { version = "1.30", default-features = false }
 wgpu = { version = "31.0", default-features = false }
-windows = { version = "0.62", default-features = false }
+windows = { version = "0.101", default-features = false }
 winresource = { version = "0.1", default-features = false }
 zip = { version = "9.10", default-features = false }
 zune-jpeg = { version = "0.5.19", default-features = false }
