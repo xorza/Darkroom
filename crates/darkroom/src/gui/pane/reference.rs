@@ -3,13 +3,14 @@
 //! the editor does not read.
 
 use palantir::{
-    Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track, Ui,
+    Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track,
     WidgetId, fmt,
 };
 
 use crate::gui::command::Command;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 /// Cap on the page's column, so a row's name and its keys stay within one glance on a wide pane.
@@ -39,7 +40,7 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme) {
                 .size(SizeSpec::FILL_W)
                 .max_size((COL_MAX_WIDTH, f32::INFINITY))
                 .padding(theme.pane_padding())
-                .cols([Track::FILL, Track::HUG])
+                .cols(&[Track::FILL, Track::HUG])
                 .rows(&ROWS[..row_count])
                 .gap(theme.space.md)
                 .line_gap(line_gap(theme))
@@ -115,9 +116,9 @@ fn keys_wid(grid_row: u16) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
 
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
@@ -129,7 +130,7 @@ mod tests {
     #[test]
     fn every_rows_keys_start_at_one_edge() {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::builder(UVec2::new(600, 1600)).mono().build();
+        let mut h = test_internals::mono_harness(UVec2::new(600, 1600));
         h.prime(2, |ui| super::show(ui, &theme));
         let chords = Command::ALL
             .into_iter()

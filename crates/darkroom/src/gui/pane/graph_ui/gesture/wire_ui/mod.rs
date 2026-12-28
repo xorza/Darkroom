@@ -1,137 +1,108 @@
-use palantir::Ui;
-use scenarium::{Binding, Boundary, GraphId, InputPort, NodeId, OutputPort, PortId};
+//! [`WireUi`]: the data wire a drag off a port pulls.
+
+use glam::Vec2;
+use palantir::{Drag, WidgetId};
+use scenarium::{Binding, Boundary, GraphId, InputPort, OutputPort, PortId};
 
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::{self, PortEdit};
-use crate::gui::frame::stage::Stage;
+use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::gesture::glyph_drag::{GlyphDrag, GlyphStep};
-use crate::gui::pane::graph_ui::gesture::preview_drag;
+use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::ui_action::Ui;
 
-/// Owns the in-flight new wire, a held drag (see [`GlyphDrag`]); one `Option` is enough. Committed
-/// wires are painted by
+/// A new wire in flight (see [`GlyphDrag`]), pulled from a port of either kind. Committed wires are
+/// painted by
 /// [`WirePass::draw_data_wires`](crate::gui::pane::graph_ui::draw::wire::WirePass::draw_data_wires).
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub(crate) struct WireUi {
-    /// A drag within the data-port domain: both ends are `PortRef`s, as a wire can be pulled from
-    /// either kind. On release a compatible snap commits, an input dropped on its own body gets a
-    /// const, and a drop on empty canvas opens the palette on it.
-    state: Option<GlyphDrag<PortRef, PortRef>>,
+    drag: GlyphDrag<PortRef, PortRef>,
 }
 
 impl WireUi {
-    pub(crate) const fn reset(&mut self) {
-        self.state = None;
+    pub(crate) const fn new(from: PortRef, at: Vec2) -> Self {
+        Self {
+            drag: GlyphDrag::new(from, at),
+        }
     }
 
-    pub(crate) const fn in_flight(&self) -> bool {
-        self.state.is_some()
+    /// Whether the node still declares the port the wire starts from.
+    pub(crate) fn stands(&self, graph_ctx: GraphCtx<'_>) -> bool {
+        let PortRef {
+            node_id,
+            kind,
+            port,
+        } = self.drag.from;
+        graph_ctx.node(node_id).is_some_and(|node| match kind {
+            PortKind::Input => node.input(port).is_some(),
+            PortKind::Output => node.output(port).is_some(),
+        })
     }
 
-    /// The node whose port holds the drag.
-    pub(crate) fn held_node(&self) -> Option<NodeId> {
-        self.state.map(GlyphDrag::node)
+    pub(crate) fn step(&mut self, drag: &Drag, ctx: CanvasCtx<'_>) {
+        self.drag.at = ctx.world(drag.at);
+        self.drag.snap = snap_target(ctx, self.drag.from, drag.over);
     }
 
-    /// Starts a wire off the port a drag started on this frame. The output column drops out while
-    /// the preview-spawn chord is held: that chord is the preview drag's, so the two controllers
-    /// never both latch one press.
-    pub(crate) fn latch(&mut self, ui: &mut Ui, geometry: &CanvasGeometry) {
-        let preview_chord = preview_drag::modifier_held(ui);
-        self.state = GlyphDrag::latch(&geometry.ports, |port| {
-            !preview_chord || port.kind == PortKind::Input
-        });
-    }
-
-    /// Drops the wire when its node no longer declares the port it starts from.
-    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
-        self.state = self.state.take().filter(|drag| {
-            let PortRef {
-                node_id,
-                kind,
-                port,
-            } = drag.from;
-            graph_ctx.node(node_id).is_some_and(|node| match kind {
-                PortKind::Input => node.input(port).is_some(),
-                PortKind::Output => node.output(port).is_some(),
-            })
-        });
-    }
-
-    /// Drives the in-flight wire: tracks the snap target, and resolves on the button's release.
-    ///
-    /// While the wire is held, each frame reads the port under the pointer (`drag.snap`). On release
-    /// a compatible snap commits, a drop on a boundary node exposes the port, an input dropped on
-    /// its own body gets a const, and a drop on empty canvas returns the port the wire grew out of,
-    /// which the palette opens on. The context's Esc drops the wire without emitting.
-    pub(crate) fn input(
-        &mut self,
-        ui: &Ui,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
+    /// Lands the wire where the last step left it, over the widget `over`: a compatible port takes
+    /// it, a drop on a boundary node exposes the port, an input dropped on its own body gets a
+    /// const, and a drop on empty canvas returns the port the wire grew out of, which the palette
+    /// opens on.
+    pub(crate) fn release(
+        &self,
+        over: Option<WidgetId>,
+        ctx: CanvasCtx<'_>,
+        out: &mut Requests,
     ) -> Option<PortRef> {
-        let ctx = stage.ctx;
-        let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
-        let mut drag = self.state.take().filter(|_| !ctx.cancelled())?;
-        let step = drag.step(&geometry.ports);
-        if step == GlyphStep::Dropped {
+        let graph = ctx.graph_ctx().graph();
+        let from = self.drag.from;
+        if let Some(end) = self.drag.snap {
+            out.push_graph(graph, wire(from, end));
             return None;
         }
-        drag.snap = snap_target(ctx, drag.from);
-        if step == GlyphStep::Held {
-            self.state = Some(drag);
-            return None;
+        if over == Some(canvas::outer_wid(graph)) {
+            return Some(from);
         }
-        let out = &mut *stage.out;
-        if let Some(end) = drag.snap {
-            out.push_graph(graph_ctx.graph(), wire(drag.from, end));
-            return None;
+        let on = ctx.node_under(over)?;
+        if on.node_id == from.node_id {
+            if let Some(set_const) = const_drop(on, from) {
+                out.push_graph(graph, set_const);
+            }
+        } else if let Some(exposed) = exposed_on_boundary(on, from) {
+            out.push_plan(graph, exposed);
         }
-        if let Some(exposed) = exposed_on_boundary(ui, ctx, drag.from) {
-            out.push_plan(graph_ctx.graph(), exposed);
-            return None;
-        }
-        if let Some(set_const) = const_drop(ui, ctx, drag.from) {
-            out.push_graph(graph_ctx.graph(), set_const);
-            return None;
-        }
-        // The canvas itself, with no node, tie or header on top.
-        let on_canvas = ui.drop_target() == Some(canvas::outer_wid(graph_ctx.graph()));
-        on_canvas.then_some(drag.from)
+        None
     }
 
-    /// Forces the hover flag on the port the wire is snapped to, so `port_row` picks the hover
-    /// color up: palantir suppresses `response.hovered` on every widget but the drag-capture owner
-    /// while a drag is live.
-    pub(crate) fn bake_snap_hover(&self, geometry: &mut CanvasGeometry) {
-        if let Some(snap) = self.state.as_ref().and_then(|drag| drag.snap) {
-            geometry.ports.set_hovered(snap);
+    /// Shows the port the wire is snapped to as hovered: palantir gives a hover to no widget but the
+    /// one that holds the drag.
+    pub(crate) const fn mark_snap(&self, geometry: &mut CanvasGeometry) {
+        if let Some(snap) = self.drag.snap {
+            geometry.ports.snap(snap);
         }
     }
 
-    /// Paints the in-flight drag preview: a cubic from the start port's center to the snapped
-    /// target's center, else the pointer. Drawn inside the inner canvas, so it shares the pan/zoom
-    /// transform with committed wires.
+    /// Paints the drag preview: a cubic from the start port's center to the snapped target's center,
+    /// else the pointer. Drawn inside the inner canvas, so it shares the pan/zoom transform with
+    /// committed wires.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
-        let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
-        let Some(drag) = self.state else {
-            return;
-        };
-        let start_port = drag.from;
-        let Some(start) = geometry.ports.center(graph_ctx.view(), start_port) else {
-            return;
-        };
-        let pointer = canvas::world_pointer(ui, graph_ctx.graph(), graph_ctx.camera());
-        let Some(end) = drag.free_end(pointer, &geometry.ports, graph_ctx.view()) else {
+        let (graph_ctx, ports) = (ctx.graph_ctx(), &ctx.geometry().ports);
+        let start_port = self.drag.from;
+        let ends = ports
+            .center(graph_ctx.view(), start_port)
+            .zip(self.drag.free_end(ports, graph_ctx.view()));
+        let Some((start, end)) = ends else {
             return;
         };
         // Oriented by kind (`p0` the output end), so the preview matches the committed curve.
@@ -147,15 +118,17 @@ impl WireUi {
     }
 }
 
-/// The port under the pointer where a wire from `start` may land: opposite kind, a different node,
-/// type-compatible, and not cycle-forming. One that does not take it is no snap, as nothing else
-/// lies under the pointer.
-fn snap_target(ctx: CanvasCtx<'_>, start: PortRef) -> Option<PortRef> {
-    ctx.geometry().ports.drop_target().filter(|&port| {
-        port.kind == start.kind.opposite()
-            && port.node_id != start.node_id
-            && accepts_wire(ctx.graph_ctx(), start, port)
-    })
+/// The port `over` is, where a wire from `start` may land: opposite kind, a different node,
+/// type-compatible, and not cycle-forming.
+fn snap_target(ctx: CanvasCtx<'_>, start: PortRef, over: Option<WidgetId>) -> Option<PortRef> {
+    let graph_ctx = ctx.graph_ctx();
+    let node = ctx
+        .node_under(over)
+        .filter(|node| node.node_id != start.node_id)?;
+    let port = node
+        .ports(start.kind.opposite())
+        .find(|&port| over == Some(wid::port_circle(graph_ctx.graph(), port)))?;
+    accepts_wire(graph_ctx, start, port).then_some(port)
 }
 
 /// Whether a wire dragged from `start` may land on `port`: the edit gate's question,
@@ -176,13 +149,13 @@ fn accepts_wire(graph_ctx: GraphCtx<'_>, start: PortRef, port: PortRef) -> bool 
         .is_ok()
 }
 
-/// The port a held wire from `start` adds when released over a boundary node of a compound's pane:
-/// an output dropped on the `Outputs` node becomes an interface output of its type and name, wired
-/// from it; an input dropped on the `Inputs` node becomes an interface input of its declaration,
-/// wired to it. The interface's edit and the wire are one plan. `None` off a boundary node, or on
-/// the side that does not take it.
-fn exposed_on_boundary(ui: &Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Plan> {
-    let graph_ctx = ctx.graph_ctx();
+/// The port a held wire from `start` adds when released on `boundary`, a boundary node of a
+/// compound's pane: an output dropped on the `Outputs` node becomes an interface output of its type
+/// and name, wired from it; an input dropped on the `Inputs` node becomes an interface input of its
+/// declaration, wired to it. The interface's edit and the wire are one plan. `None` off a boundary
+/// node, or on the side that does not take it.
+fn exposed_on_boundary(boundary: NodeCtx<'_>, start: PortRef) -> Option<Plan> {
+    let graph_ctx = boundary.graph_ctx;
     let GraphId::Compound(compound) = graph_ctx.graph() else {
         return None;
     };
@@ -190,12 +163,10 @@ fn exposed_on_boundary(ui: &Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Pl
         PortKind::Output => Boundary::Outputs,
         PortKind::Input => Boundary::Inputs,
     };
-    let body = graph_ctx.body();
-    let boundary = body
-        .iter()
-        .filter(|node| node.boundary() == Some(wanted) && node.node_id != start.node_id)
-        .find(|node| ui.is_drop_within(wid::body(graph_ctx.graph(), node.node_id)))?
-        .node_id;
+    let (body, boundary) = (graph_ctx.body(), boundary.node_id);
+    if body.find(boundary)?.boundary() != Some(wanted) {
+        return None;
+    }
     let decl = graph_ctx.scope().decl(body.find(start.node_id)?);
     let interface = &graph_ctx
         .document()
@@ -256,17 +227,13 @@ fn exposed_on_boundary(ui: &Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<Pl
     Some(plan)
 }
 
-/// "Set const": an input-port drag released over its own node's body (and not onto a compatible
-/// port) means the user wants a literal there. Returns the `SetInput { Const(default) }` intent,
-/// or `None` when it doesn't apply: the drag started on an output, was released off the start
-/// node, the port is unknown, or the input is already a const (which is not clobbered).
-fn const_drop(ui: &Ui, ctx: CanvasCtx<'_>, start: PortRef) -> Option<GraphIntent> {
-    let graph_ctx = ctx.graph_ctx();
+/// "Set const": an input-port drag released on its own `node` (and not on a compatible port) means
+/// the user wants a literal there. Returns the `SetInput { Const(default) }` intent, or `None` when
+/// it doesn't apply: the drag started on an output, the port is unknown, or the input is already a
+/// const (which is not clobbered).
+fn const_drop(node: NodeCtx<'_>, start: PortRef) -> Option<GraphIntent> {
     let port = start.input_port()?;
-    if !ui.is_drop_within(wid::body(graph_ctx.graph(), port.node_id)) {
-        return None;
-    }
-    let input = graph_ctx.node(port.node_id)?.input(port.port)?;
+    let input = node.input(port.port)?;
     if matches!(input.binding(), Some(Binding::Const(_))) {
         return None;
     }

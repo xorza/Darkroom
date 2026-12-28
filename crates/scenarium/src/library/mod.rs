@@ -230,7 +230,7 @@ impl Library {
             DataType::Enum(_) | DataType::Custom(_) => self
                 .variants(data_type)?
                 .first()
-                .map(|first| ConstValue::Enum(first.name.clone())),
+                .map(|first| ConstValue::Enum(first.name.to_string())),
             DataType::Any => Some(ConstValue::String(String::new())),
             data_type => data_type.default_value(),
         }
@@ -282,7 +282,7 @@ impl Library {
     /// library lacks, as its constants are kept.
     fn has_variant(&self, data_type: DataType, name: &str) -> bool {
         self.variants(data_type)
-            .is_none_or(|variants| variants.iter().any(|variant| variant.name == name))
+            .is_none_or(|variants| variants.iter().any(|variant| *variant.name == *name))
     }
 
     /// Whether an authored `Const` literal `value` may sit on `input`: the `Const` half of

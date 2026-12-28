@@ -1,16 +1,17 @@
-//! Whole-editor test harness: drives [`Session::open_pass`] and [`Session::record`] through palantir's
+//! Whole-editor test harness: runs a [`Session`] as `App` runs it, through palantir's
 //! [`Harness`], so a test can feed a real pointer event and assert on what the editor did.
 //!
 //! [`SessionHarness::apply`] / [`SessionHarness::drain`] reach the edit path directly and record
 //! nothing. [`SessionHarness::frame`] drives a real record pass, the only way to exercise
 //! hit-testing, response routing and pane scoping.
 //!
-//! The record runs once per record pass, not once per frame: on a frame with pending action input
-//! it runs twice, as in production. [`SessionHarness::frame`] returns the commands of every pass,
-//! in order.
+//! [`SessionHarness::frame`] returns the shell's commands of the update, in order, and runs none.
+
+use std::cell::Cell;
+use std::{iter, vec};
 
 use glam::UVec2;
-use palantir::{App, ColorScheme, Harness, Ui, WindowToken};
+use palantir::{App, ColorScheme, Commands, Frame, Window, WindowSettings};
 use scenarium::{GraphId, Library, RunSummary};
 
 use crate::core::document::internals::DocumentFixture;
@@ -23,87 +24,107 @@ use crate::core::wake;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::frame::held_ask::HeldAsk;
+use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
+use crate::gui::stage::Stage;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
-use std::iter;
+use crate::gui::theme::checker::Checker;
+use crate::gui::ui_action::UiAction;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Wide enough that the dock strip lays its chips out unwrapped.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
 
-/// One frame's run of the session, as `App::record` runs it.
+/// One frame's run of the session, as `App` runs it.
 #[derive(Debug)]
 struct SessionFrame<'a> {
+    window: &'a WindowSettings,
     session: &'a mut Session,
     theme: &'a Theme,
+    checker: &'a Checker,
     library: &'a Library,
     run_state: &'a RunState,
     shared: &'a SharedLibrary,
-    preferences: &'a mut Preferences,
+    preferences: &'a Preferences,
     process_memory: u64,
     status_message: Option<StatusMessage<'a>>,
     requests: &'a mut Requests,
     commands: Vec<AppCommand>,
+    records: Cell<u32>,
 }
 
-impl App for SessionFrame<'_> {
-    fn record(&mut self, _: WindowToken, ui: &mut Ui) {
-        let ctx = AppCtx::new(
+impl<'a> SessionFrame<'a> {
+    const fn ctx(&self) -> AppCtx<'a> {
+        AppCtx::new(
             self.theme,
             self.library,
             self.run_state,
             self.shared,
             self.preferences.run_mode,
             None,
-        );
-        let mut stage = Stage {
-            ctx,
-            out: &mut *self.requests,
-        };
-        self.session.open_pass(ui, &mut stage);
+        )
+    }
+
+    fn take_commands(&mut self) {
         self.commands
             .extend(iter::from_fn(|| self.requests.pop_app()));
+    }
+}
+
+impl App for SessionFrame<'_> {
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        let mut stage = Stage {
+            ctx: self.ctx(),
+            window,
+            out: &mut *self.requests,
+            commands,
+        };
+        self.session.open_update(&mut stage);
+        for action in actions {
+            self.session.answer(action, &mut stage);
+        }
+        self.session.settle(&mut stage);
+        self.take_commands();
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.records.update(|records| records + 1);
+        let ui = frame.begin(self.window.clone());
         self.session.record(
             ui,
-            &mut Stage {
-                ctx,
-                out: self.requests,
-            },
+            self.ctx(),
             WindowParts {
                 preferences: self.preferences,
                 status: StatusInputs {
                     message: self.status_message,
                     process_memory: self.process_memory,
                 },
+                checker: self.checker.tile(),
             },
         );
-        for ask in self.requests.take_held() {
-            let HeldAsk::Chord(command) = ask else {
-                panic!("a session holds chords alone: {ask:?}");
-            };
-            let mut stage = Stage {
-                ctx,
-                out: &mut *self.requests,
-            };
-            self.session.raise(ui, command, &mut stage);
-            self.requests.owe_relayout();
-        }
-        self.commands
-            .extend(iter::from_fn(|| self.requests.pop_app()));
-        self.requests.spend_relayout(ui);
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct SessionHarness {
     pub(crate) ui: Harness,
+    window: WindowSettings,
     pub(crate) session: Session,
     pub(crate) library: Library,
     pub(crate) theme: Theme,
+    checker: Checker,
     /// `App`'s in production; a test writes one here to make a node look executed.
     pub(crate) run_state: RunState,
     /// `App`'s library scan in production.
@@ -118,13 +139,8 @@ pub(crate) struct SessionHarness {
     pub(crate) requests: Requests,
     /// Whether the last [`Self::frame`] asked for another.
     pub(crate) repaint_requested: bool,
-}
-
-impl Session {
-    /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
-    pub(crate) fn geometry(&self) -> &CanvasGeometry {
-        self.main_window.graph_panes[&GraphId::Main].geometry()
-    }
+    /// How often the last [`Self::frame`] recorded.
+    pub(crate) records: u32,
 }
 
 impl SessionHarness {
@@ -132,25 +148,49 @@ impl SessionHarness {
     /// metrics would put every chip in the wrong place.
     pub(crate) fn new(fixture: DocumentFixture) -> Self {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut ui = Harness::new(SURFACE);
+        let ui = test_internals::harness(SURFACE);
         // As `App::new` does before frame 1: without it a geometry assertion measures palantir's
         // stock theme rather than darkroom's.
-        ui.ui_mut()
-            .set_scheme_theme(ColorScheme::Dark, theme.palantir.clone())
-            .unwrap();
+        let mut assets = ui.assets();
+        let dark = assets.load_theme(theme.palantir.clone()).unwrap();
+        let window = WindowSettings {
+            dark,
+            ..WindowSettings::default()
+        };
+        let checker = Checker::load(&mut assets, &theme);
         Self {
             ui,
+            window,
             session: Session::new(OpenDocument::over(fixture.document)),
             library: fixture.library,
             theme,
             run_state: RunState::new(wake::internals::noop()),
+            checker,
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
             process_memory: 0,
             status_message: None,
             requests: Requests::default(),
             repaint_requested: false,
+            records: 0,
         }
+    }
+
+    /// The main graph's canvas geometry, for which ports a pass could anchor a wire to.
+    pub(crate) fn geometry(&self) -> &CanvasGeometry {
+        let window = self.ui.window();
+        let app = AppCtx::new(
+            &self.theme,
+            &self.library,
+            &self.run_state,
+            &self.shared,
+            self.preferences.run_mode,
+            None,
+        );
+        let doc = DocCtx::new(app, &self.session.open);
+        let ctx = GraphCtx::of(doc, GraphId::Main, window.display());
+        let scene = CanvasScenes::of(window, ctx).expect("the canvas recorded");
+        scene.geometry()
     }
 
     /// Take in `summary` as the completed run of the document's nodes it names.
@@ -175,14 +215,15 @@ impl SessionHarness {
         took
     }
 
-    /// One editor frame, `App::sweep`'s work then its record passes; returns every pass's
-    /// commands.
+    /// One editor frame, `App::sweep`'s work then its update and record; returns its commands.
     pub(crate) fn frame(&mut self) -> Vec<AppCommand> {
         let Self {
             ui,
+            window,
             session,
             library,
             theme,
+            checker,
             run_state,
             shared,
             preferences,
@@ -190,15 +231,17 @@ impl SessionHarness {
             status_message,
             requests,
             repaint_requested,
+            records,
         } = self;
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
-        // the document and the window's caches. The rest of the sync drains a `RuntimeHost` this
+        // the document. The rest of the sync drains a `RuntimeHost` this
         // harness has no reason to build.
         run_state.previews_mut().reconcile(session.open.document());
-        session.reconcile_caches();
         let mut frame = SessionFrame {
+            window,
             session,
             theme,
+            checker,
             library,
             run_state,
             shared,
@@ -207,19 +250,11 @@ impl SessionHarness {
             status_message: *status_message,
             requests,
             commands: Vec::new(),
+            records: Cell::new(0),
         };
         *repaint_requested = ui.frame_app(&mut frame).repaint_requested;
+        *records = frame.records.get();
         frame.commands
-    }
-
-    /// A frame, then the one that answers what it asked of a pane, handed over as `App` does.
-    pub(crate) fn frame_answered(&mut self) {
-        for command in self.frame() {
-            if let AppCommand::Pane { graph, ask } = command {
-                self.session.ask_pane(graph, ask);
-            }
-        }
-        self.frame();
     }
 
     /// `n` frames whose commands are discarded, as `Harness::prime`. Two is the minimum before

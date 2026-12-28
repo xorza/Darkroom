@@ -1,7 +1,7 @@
 //! Inline editor for `Binding::Const(ConstValue)` on an input port.
 //!
-//! Renders next to the port label and returns a [`ConstEdit`] when the user changes it, which the
-//! host turns into an edit of the constant it shows: a node's input or an interface's default.
+//! Renders next to the port label and gives the action its host makes of the constant a person
+//! changed it to: an edit of a node's input or of an interface's default.
 //!
 //! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the chosen path
 //! or paths). `Enum` and `Custom` render as a dropdown over the type's variants. `Any` renders as a
@@ -9,24 +9,25 @@
 //! `DragValue`: drag to scrub, click to type.
 //!
 //! Every editor emits **once per committed gesture**, not per frame (drag release, Enter or blur),
-//! so one scrub or typed entry lands as one `SetInput` undo step. The text fields are palantir's
-//! buffered `TextEdit`s, which keep the draft under the editor id, take the document value only
-//! while idle and hand the draft over on commit, since a round-trip through number formatting would
-//! clobber partial input (typing "3." would reformat to "3").
+//! so one scrub or typed entry lands as one `SetInput` undo step.
 
 use std::fmt::{self as std_fmt, Display, Formatter};
+use std::sync::Arc;
 
 use common::Libm;
 use palantir::{
-    Align, Button, Checkbox, ComboBox, Configure, DragValue, Panel, SizeSpec, Text, TextEdit,
-    TextInput, TextWrap, Ui, VAlign, WidgetId, fmt,
+    Align, Button, Checkbox, ComboBox, Configure, DragValue, Edit, Numeric, Panel, Response,
+    SizeSpec, Text, TextEdit, TextEvent, TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{ConstValue, DataType, EnumVariant, FloatSpan, IntSpan, Library, ValueDomain};
+use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain};
 
+use crate::core::edit::const_target::ConstTarget;
 use crate::gui::format::path_preview::PathPreview;
 use crate::gui::format::shown_value::{ShownValue, UNSET, float_decimals};
+use crate::gui::frame::app_command::{AppCommand, PathPick};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// Why a constant reads as its input's type: the load and the edit gate admit no other.
@@ -41,15 +42,8 @@ pub(crate) struct ConstEditor<'a> {
     pub(crate) data_type: DataType,
     /// A span bounds a number's field and shows how far along it the value sits.
     pub(crate) domain: &'a ValueDomain,
-}
-
-/// What an editor asks of its host, which knows whose constant it edits.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ConstEdit {
-    Set(ConstValue),
-    /// The path's pick button was pressed: the dialog blocks, so the shell runs it once the pass is
-    /// over.
-    PickPath(PathType),
+    /// Which constant it is.
+    pub(crate) target: ConstTarget,
 }
 
 /// Where one editor records: its stable id and the theme its visual axes come off.
@@ -60,51 +54,49 @@ pub(crate) struct ConstField<'a> {
     pub(crate) wid: WidgetId,
 }
 
-#[derive(Debug)]
-struct DropdownOptions<'a, S> {
-    options: &'a [S],
-    label: fn(&S) -> &str,
-    cur: &'a S,
-}
-
-/// Hand-written: `derive` would demand `S: Copy`.
-impl<S> Clone for DropdownOptions<'_, S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S> Copy for DropdownOptions<'_, S> {}
-
 impl ConstEditor<'_> {
-    /// Renders the editor; returns what a commit or a click this frame asks for.
-    pub(crate) fn show(self, ui: &mut Ui) -> Option<ConstEdit> {
+    /// Renders the editor, whose commit sets the constant [`Self::target`].
+    pub(crate) fn show(self, ui: &mut Ui) {
         let ConstEditor {
             field,
             library,
             value,
             data_type,
             domain,
+            target,
         } = self;
         // A type the library does not register (kept as written by a compound's interface) has no
         // editor; its constant shows as written.
         if !library.knows(data_type) {
             field.read_only(ui, ShownValue(value));
-            return None;
+            return;
         }
         // The widget follows the declared port type, not the stored literal's kind: the next commit
         // stores the declared kind.
-        let edited = match data_type {
+        match data_type {
             // An untyped port infers the literal's kind from the text (see `parse_any`), keyed on
             // the port type so typing "42" then "hello" flips `Int` → `String`.
-            DataType::Any => field.any_smart(ui, value),
+            DataType::Any => {
+                let shown = fmt!(ui, "{}", AnyText(value));
+                field
+                    .text(ui, shown)
+                    .on_commit(ui, move |text| UiAction::SetConst {
+                        target,
+                        value: parse_any(&text),
+                    });
+            }
             DataType::Int => {
                 let cur = value.as_i64().expect(ADMITTED);
                 let span = match domain {
                     ValueDomain::Int(span) => Some(*span),
                     _ => None,
                 };
-                field.int(ui, cur, span)
+                field
+                    .int(ui, cur, span)
+                    .on_commit(ui, move |int| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Int(int),
+                    });
             }
             DataType::Float => {
                 let cur = value.as_f64().expect(ADMITTED);
@@ -112,17 +104,31 @@ impl ConstEditor<'_> {
                     ValueDomain::Float(span) => Some(*span),
                     _ => None,
                 };
-                field.float(ui, cur, span)
+                field
+                    .float(ui, cur, span)
+                    .on_commit(ui, move |float| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Float(float),
+                    });
             }
             DataType::Bool => {
                 let cur = value.as_bool().expect(ADMITTED);
-                let mut draft = cur;
-                Checkbox::new(&mut draft).id(field.wid).show(ui);
-                (draft != cur).then_some(ConstValue::Bool(draft))
+                Checkbox::new(cur)
+                    .id(field.wid)
+                    .show(ui)
+                    .on_change(ui, move |on| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Bool(on),
+                    });
             }
             DataType::String => {
                 let cur = value.as_string().expect(ADMITTED);
-                field.text(ui, cur).map(ConstValue::String)
+                field
+                    .text(ui, cur)
+                    .on_commit(ui, move |text| UiAction::SetConst {
+                        target,
+                        value: ConstValue::String(text),
+                    });
             }
             DataType::Dir | DataType::File { .. } => {
                 let path_type = PathType::of(data_type).expect("a directory or a file is a path");
@@ -150,58 +156,37 @@ impl ConstEditor<'_> {
                     .min_size((field.theme.width, 0.0))
                     .show(ui);
                 support::tooltip_after(ui, &button, tooltip);
-                return button.clicked().then_some(ConstEdit::PickPath(path_type));
+                button.on_click(ui, move |_| {
+                    UiAction::App(AppCommand::PickPath(PathPick { target, path_type }))
+                });
             }
             // The names live on the library's type, not on the value or the id-only `DataType`. A
             // custom type's are what a pick-or-wire input takes in place of a wire.
             DataType::Enum(_) | DataType::Custom(_) => {
-                let cur = value.as_enum().expect(ADMITTED);
                 let variants = library.variants(data_type).expect(ADMITTED);
-                let cur = variants
-                    .iter()
-                    .find(|variant| variant.name == cur)
-                    .expect(ADMITTED);
-                let picked = field.combo(
-                    ui,
-                    DropdownOptions {
-                        options: variants,
-                        label: |variant: &EnumVariant| variant.label.as_str(),
-                        cur,
-                    },
-                )?;
-                Some(ConstValue::Enum(picked.name.clone()))
+                let named = |name: &str| {
+                    let mut variants = variants.iter();
+                    let variant = variants.find(|variant| *variant.name == *name);
+                    variant.expect(ADMITTED)
+                };
+                let cur = &named(value.as_enum().expect(ADMITTED)).name;
+                let options = variants.iter().map(|variant| Arc::clone(&variant.name));
+                ComboBox::new(cur, options, |name| named(name).label.as_str())
+                    .id(field.wid)
+                    .button_style(&field.theme.button)
+                    .size(SizeSpec::FILL)
+                    .min_size((field.theme.width, 0.0))
+                    .show(ui)
+                    .on_change(ui, move |name| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Enum(name.to_string()),
+                    });
             }
-        };
-        edited.map(ConstEdit::Set)
+        }
     }
 }
 
-impl ConstField<'_> {
-    /// A dropdown over `pick`'s options, returning the newly picked one, or `None`. Generic over
-    /// the row so no `Vec<&str>` of labels is built per frame.
-    fn combo<'o, S: PartialEq>(self, ui: &mut Ui, pick: DropdownOptions<'o, S>) -> Option<&'o S> {
-        let DropdownOptions {
-            options,
-            label,
-            mut cur,
-        } = pick;
-        let changed = ComboBox::labeled(&mut cur, options.iter(), |option| label(option))
-            .id(self.wid)
-            .button_style(&self.theme.button)
-            .size(SizeSpec::FILL)
-            .min_size((self.theme.width, 0.0))
-            .show(ui)
-            .changed;
-        changed.then_some(cur)
-    }
-
-    /// Editor for an untyped (`Any`) port: one text field reinterpreted as the tightest
-    /// [`ConstValue`] (see [`parse_any`], [`any_edit`]).
-    fn any_smart(self, ui: &mut Ui, value: &ConstValue) -> Option<ConstValue> {
-        let shown = fmt!(ui, "{}", AnyText(value));
-        any_edit(&self.text(ui, shown)?, value)
-    }
-
+impl<'a> ConstField<'a> {
     /// A constant of an unregistered type shown as written.
     fn read_only(self, ui: &mut Ui, shown: ShownValue<'_>) {
         let text = fmt!(ui, "{shown}");
@@ -233,58 +218,48 @@ impl ConstField<'_> {
             });
     }
 
-    /// A buffered `TextEdit` over `cur`: returns the draft on the frame an edit commits with a
-    /// change (Enter, or focus left the field), else `None`; Escape puts `cur` back.
-    fn text<'t>(self, ui: &mut Ui, cur: impl Into<TextInput<'t>>) -> Option<String> {
+    /// A text field over `cur`.
+    fn text<'t>(self, ui: &mut Ui, cur: impl Into<TextInput<'t>>) -> Response<TextEvent> {
         let Self { theme, wid } = self;
-        TextEdit::buffered(cur)
+        TextEdit::new(cur)
             .id(wid)
             .style(&theme.field)
             .size(SizeSpec::FILL)
             .min_size((theme.width, 0.0))
             .show(ui)
-            .committed_text
     }
 
-    /// Editor for an `Int` const: an editable `DragValue` whose draft re-seeds from the document
-    /// each frame and is emitted only on the `committed` frame, carrying the gesture's final value.
-    /// A span with both ends shows the value's place as palantir's range fill.
-    fn int(self, ui: &mut Ui, cur: i64, span: Option<IntSpan>) -> Option<ConstValue> {
-        let mut draft = cur;
-        let mut value = DragValue::new(&mut draft)
-            .speed(int_speed(cur))
-            .style(&self.theme.number)
-            .text_align(Align::LEFT)
-            .range_fill(true)
-            .size(SizeSpec::FILL)
-            .min_size((self.theme.width, 0.0))
-            .id(self.wid);
+    /// Editor for an `Int` const. A span with both ends shows the value's place as palantir's range
+    /// fill.
+    fn int(self, ui: &mut Ui, cur: i64, span: Option<IntSpan>) -> Response<Edit<i64>> {
+        let mut value = self.number(DragValue::new(cur)).speed(int_speed(cur));
         if let Some(span) = span {
             value = value.range(int_end(span.min())..=span.max().map_or(f64::INFINITY, int_end));
         }
-        let committed = value.show(ui).committed;
-        (committed && draft != cur).then_some(ConstValue::Int(draft))
+        value.show(ui)
     }
 
     /// `Float` sibling of [`Self::int`].
-    fn float(self, ui: &mut Ui, cur: f64, span: Option<FloatSpan>) -> Option<ConstValue> {
-        let mut draft = cur;
-        let mut value = DragValue::new(&mut draft)
+    fn float(self, ui: &mut Ui, cur: f64, span: Option<FloatSpan>) -> Response<Edit<f64>> {
+        let mut value = self
+            .number(DragValue::new(cur))
             .speed(float_speed(cur, span))
-            .decimals(float_decimals(cur))
-            .style(&self.theme.number)
-            .text_align(Align::LEFT)
-            .range_fill(true)
-            .size(SizeSpec::FILL)
-            .min_size((self.theme.width, 0.0))
-            .id(self.wid);
+            .decimals(float_decimals(cur));
         if let Some(span) = span {
             value = value.range(span.min()..=span.max().unwrap_or(f64::INFINITY));
         }
-        let committed = value.show(ui).committed;
-        // Bit-exact, as `ConstValue`'s `PartialEq` is, so `1.0` → `1` (same value, different
-        // text) emits no change.
-        (committed && draft.to_bits() != cur.to_bits()).then_some(ConstValue::Float(draft))
+        value.show(ui)
+    }
+
+    fn number<T: Numeric>(self, value: DragValue<'a, T>) -> DragValue<'a, T> {
+        let Self { theme, wid } = self;
+        value
+            .style(&theme.number)
+            .text_align(Align::LEFT)
+            .range_fill(true)
+            .size(SizeSpec::FILL)
+            .min_size((theme.width, 0.0))
+            .id(wid)
     }
 }
 
@@ -311,15 +286,6 @@ impl Display for AnyText<'_> {
             other => write!(f, "{other}"),
         }
     }
-}
-
-/// What committing `text` in an `Any` field showing `value` sets it to, or `None` when it reads
-/// back as `value`. [`AnyText`] and [`parse_any`] don't round-trip every value, as a numeric
-/// `String` reads back as a number, so the field hands over only a text that differs from the one it
-/// showed.
-fn any_edit(text: &str, value: &ConstValue) -> Option<ConstValue> {
-    let parsed = parse_any(text);
-    (parsed != *value).then_some(parsed)
 }
 
 /// Infers the tightest [`ConstValue`] from `text`: `true`/`false` (any casing) → `Bool`, an `i64` →

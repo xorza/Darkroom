@@ -1,16 +1,18 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::{mem, path};
+use std::path;
+use std::vec;
 
+use super::*;
 use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
 use lens::MlModelPaths;
-use palantir::{AgentWindow, DragValue, Harness, Key, WidgetId, WindowCommand};
+use palantir::App as _;
+use palantir::{AgentWindow, DragValue, Key, WidgetId, WindowCommand};
 use scenarium::{
-    Compound, DataType, Func, GraphId, InputPort, Interface, Manifest, Node, NodeId, OutputPort,
-    PortId,
+    Compound, DataType, Func, InputPort, Interface, Manifest, Node, NodeId, OutputPort, PortId,
 };
 
-use super::*;
 use crate::core::clip::Clip;
 use crate::core::document::Document;
 use crate::core::document::compound_side::ReadOnly;
@@ -19,7 +21,6 @@ use crate::core::document::internals::{
     DocumentFixture, add_instance, holding, insert_compound, library_file,
 };
 use crate::core::document::item_id::ItemId;
-use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::internals::save;
 use crate::core::recovery::test_internals::leave_behind;
@@ -29,9 +30,13 @@ use crate::gui::app::export_dialog::bundle_wid;
 use crate::gui::command::Command;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;
+use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::library_folder_wid;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Write an empty document to `path`.
 fn save_empty(path: &Path) {
@@ -42,9 +47,43 @@ fn save_empty(path: &Path) {
     );
 }
 
+impl App {
+    /// Run `command` with no window, so what it asks of one is dropped.
+    fn run_now(&mut self, command: AppCommand) {
+        self.run_command(command, &mut Commands::default());
+    }
+}
+
+/// The app, which runs a command of the shell in its next update, as one a row sends.
+#[derive(Debug)]
+struct Sent<'a> {
+    app: &'a mut App,
+    command: Option<AppCommand>,
+}
+
+impl palantir::App for Sent<'_> {
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        self.app.update(window, actions, commands);
+        if let Some(command) = self.command.take() {
+            self.app.run_command(command, commands);
+        }
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.app.record(frame);
+    }
+}
+
 /// A frame whether or not the window owes one.
 fn frame(ui: &mut Harness, app: &mut App) {
-    ui.ui_mut().request_repaint();
+    ui.command(|_| {});
     ui.frame_app(app);
 }
 
@@ -59,7 +98,7 @@ fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str
 
 /// Frames until the app settles, the jobs and the scans it waits for landed.
 fn settle(ui: &mut Harness, app: &mut App) {
-    ui.ui_mut().request_repaint();
+    ui.command(|_| {});
     ui.session(app).settle().unwrap();
 }
 
@@ -90,13 +129,14 @@ fn archive_of_a_picture(dir: &Path) -> PathBuf {
 }
 
 /// An app that keeps recovery copies in `folder`.
-fn launch_recovering(ui: &mut Harness, folder: &Path) -> App {
+fn launch_recovering(ui: &Harness, folder: &Path) -> App {
     launch_with_copies(ui, folder, LeftCopies::Offer)
 }
 
-fn launch_with_copies(ui: &mut Harness, folder: &Path, left: LeftCopies) -> App {
+fn launch_with_copies(ui: &Harness, folder: &Path, left: LeftCopies) -> App {
     App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.window().waker(),
         LaunchInputs {
             recovery: Some(RecoveryInputs {
                 folder: folder.to_path_buf(),
@@ -114,6 +154,11 @@ fn copies(folder: &Path) -> usize {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "ron"))
         .count()
+}
+
+/// Whether a dialog is up.
+const fn asks(app: &App) -> bool {
+    app.session.dialog.is_some() || app.recover.is_some()
 }
 
 /// A pick with a unit that is not Unicode is refused whole, naming that path, rather than
@@ -151,8 +196,8 @@ fn a_picked_folder_becomes_the_interface_default() {
     // Absolute on every system, as a dialog answers.
     let dir = TempDir::new("darkroom-interface-default");
     let picked = dir.join("in");
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     let [held, gone] = [1, 2].map(CompoundId::from_u128);
     let port = PortId::new(1);
     let interface = Interface::new(Ports {
@@ -167,8 +212,8 @@ fn a_picked_folder_becomes_the_interface_default() {
     app.adopt_document(OpenDocument::over(document));
     for compound in [gone, held] {
         app.dialogs.queue(DialogAnswer::Path(picked.clone()));
-        app.run_command(AppCommand::PickPath(PathPick {
-            target: PathPickTarget::InterfaceDefault { compound, port },
+        app.run_now(AppCommand::PickPath(PathPick {
+            target: ConstTarget::InterfaceDefault { compound, port },
             path_type: PathType::Dir,
         }));
         let document = app.session.open.document();
@@ -201,14 +246,14 @@ fn a_picked_model_sets_its_own_path_alone() {
             },
         ),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         app.preferences.ml_models = MlModelPaths {
             denoise: None,
             star_removal: None,
         };
         app.dialogs.queue(DialogAnswer::Path(picked.clone()));
-        app.run_command(AppCommand::PickMlModel(kind));
+        app.run_now(AppCommand::PickMlModel(kind));
         assert_eq!(app.preferences.ml_models, expected, "{kind:?}");
     }
 }
@@ -226,8 +271,8 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         (DiscardChoice::Save, false),
         (DiscardChoice::Cancel, false),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         app.session.open.set_dirty(true);
         app.open_document_at(handed.clone());
         assert_eq!(app.session.open.path(), None);
@@ -235,13 +280,7 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
         let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
             panic!("{choice:?}: the prompt holds the open");
         };
-        app.apply_discard_outcome(
-            prompt.transition,
-            DiscardOutcome {
-                choice,
-                dont_ask_again: false,
-            },
-        );
+        app.answer_discard(prompt, choice);
         assert!(app.session.dialog.is_none(), "{choice:?}");
         assert_eq!(
             (app.session.open.path(), app.session.open.is_dirty()),
@@ -257,8 +296,8 @@ fn a_handed_in_document_waits_on_the_prompt_and_its_answer() {
     // The save the prompt asked for fails, for a folder that is gone: the edits stay unsaved, the
     // open they held back does not happen, and the failure shows.
     let gone = dir.join("gone").join("scene.darkroom");
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     app.session.open.set_path(gone.clone());
     app.session.open.set_dirty(true);
     app.open_document_at(handed);
@@ -297,8 +336,8 @@ fn a_save_goes_on_with_what_it_was_for() {
         let scene = dir.join(format!("scene{idx}.darkroom"));
         let copy = dir.join(format!("copy{idx}.darkroom"));
         save_empty(&scene);
-        let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(1200, 800));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         app.open_document_at(scene.clone());
         app.session.open.set_dirty(true);
         if changed {
@@ -356,17 +395,15 @@ fn a_dropped_transition_keeps_the_prompt_on() {
         (DialogAnswer::Path(broken), false),
         (DialogAnswer::Path(next), true),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         app.session.open.set_dirty(true);
         app.dialogs.queue(picked.clone());
-        app.apply_discard_outcome(
-            PendingTransition::OpenPicked,
-            DiscardOutcome {
-                choice: DiscardChoice::Discard,
-                dont_ask_again: true,
-            },
-        );
+        let prompt = DiscardPrompt {
+            transition: PendingTransition::OpenPicked,
+            dont_ask_again: true,
+        };
+        app.answer_discard(prompt, DiscardChoice::Discard);
         assert_eq!(app.session.open.is_dirty(), !lands, "{picked:?}");
         assert_eq!(
             app.preferences.confirm_unsaved_changes, !lands,
@@ -391,13 +428,14 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
         assert_eq!(closed, !ui.window_commands().is_empty());
         closed
     };
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     let scene = dir.join("scene.darkroom");
     save_empty(&scene);
     app.open_document_at(scene.clone());
     app.session.open.set_dirty(true);
     fs::write(&scene, b"theirs").unwrap();
+    frame(&mut ui, &mut app);
     ui.request_close();
     ui.frame_app(&mut app);
     assert!(!closes(&ui), "the prompt is up");
@@ -412,6 +450,7 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
     ui.frame_app(&mut app);
     frame(&mut ui, &mut app);
     ui.request_close();
+    ui.frame_app(&mut app);
     ui.key(Key::Enter);
     ui.frame_app(&mut app);
     assert!(
@@ -435,8 +474,8 @@ fn the_close_button_quits_or_asks_and_ends_the_recovery() {
     drop(app);
 
     for dirty in [false, true] {
-        let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = launch_recovering(&mut ui, &folder);
+        let mut ui = test_internals::harness(UVec2::new(1200, 800));
+        let mut app = launch_recovering(&ui, &folder);
         app.preferences.confirm_unsaved_changes = false;
         app.session.open.set_dirty(true);
         frame(&mut ui, &mut app);
@@ -462,9 +501,10 @@ fn a_launch_owes_a_run_for_its_document() {
 
     let dir = TempDir::new("darkroom-launch-run");
     let path = fixture::previews_beside_a_save(dir.path());
-    let mut ui = Harness::new(UVec2::new(800, 600));
+    let ui = test_internals::harness(UVec2::new(800, 600));
     let mut app = App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.window().waker(),
         LaunchInputs {
             document: Some(path.clone()),
             ..LaunchInputs::offscreen()
@@ -500,7 +540,7 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
         let mut launch = LaunchInputs::offscreen();
         launch.preferences.preferences = preferences;
         launch.document = document;
-        App::new(ui.ui_mut(), launch)
+        App::new(ui.assets(), ui.window().waker(), launch)
     };
 
     // The argument, the last document and whether it is reopened; what opens, what stays the last
@@ -553,7 +593,7 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
         for path in [last, argument].into_iter().flatten() {
             preferences.recent.note(path);
         }
-        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
         let mut app = launch(&mut ui, preferences, argument.cloned());
         let unpacks = opened.is_some_and(|path| path.extension() == archive.extension());
         assert_eq!(app.session.awaited.is_some(), unpacks, "{case}");
@@ -582,7 +622,7 @@ fn a_launch_opens_the_named_file_else_the_last_document() {
     }
 
     // An empty argument has no absolute form, so it does not load, and says so.
-    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
     let last = Preferences {
         document_path: Some(plain.clone()),
         ..Preferences::default()
@@ -610,20 +650,15 @@ fn an_archive_unpacks_beside_the_open_document() {
         (true, Some("discard"), true),
         (true, Some("cancel"), false),
     ] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         app.session.open.set_dirty(true);
         app.open_document_at(archive.clone());
-        let Some(DocumentDialog::Discard(prompt)) = app.session.dialog.take() else {
+        let Some(DocumentDialog::Discard(mut prompt)) = app.session.dialog.take() else {
             panic!("the unsaved edits are asked about");
         };
-        app.apply_discard_outcome(
-            prompt.transition,
-            DiscardOutcome {
-                choice: DiscardChoice::Discard,
-                dont_ask_again: true,
-            },
-        );
+        prompt.dont_ask_again = true;
+        app.answer_discard(prompt, DiscardChoice::Discard);
         assert!(app.session.awaited.is_some());
         assert_eq!(app.jobs.status().unwrap().kind, JobKind::Open);
         assert_eq!(app.session.open.path(), None);
@@ -661,19 +696,19 @@ fn an_unpack_gives_way_to_a_cancel_and_to_another_document() {
     let archive = archive_of_a_picture(dir.path());
     let plain = dir.join("plain.darkroom");
     save_empty(&plain);
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     for stop in [
         AppCommand::File(FileCommand::CancelJob),
         AppCommand::OpenAt(plain.clone()),
     ] {
         fs::remove_dir_all(resources::folder(&archive)).ok();
         let before = app.session.open.path().map(Path::to_path_buf);
-        app.run_command(AppCommand::OpenAt(archive.clone()));
+        app.run_now(AppCommand::OpenAt(archive.clone()));
         assert_eq!(app.session.open.path(), before.as_deref());
 
         let opens = matches!(stop, AppCommand::OpenAt(_));
-        app.run_command(stop);
+        app.run_now(stop);
         settle(&mut ui, &mut app);
         let expected = if opens { Some(plain.clone()) } else { before };
         assert_eq!(app.session.open.path(), expected.as_deref());
@@ -710,18 +745,18 @@ fn a_later_archive_wins_over_the_job_that_runs() {
         (JobKind::Export, true),
     ] {
         fs::remove_dir_all(resources::folder(&second)).ok();
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         match kind {
-            JobKind::Open => app.run_command(AppCommand::OpenAt(first.clone())),
+            JobKind::Open => app.run_now(AppCommand::OpenAt(first.clone())),
             JobKind::Pack => app.jobs.start_pack(sources.clone(), dir.join("packed")),
             JobKind::Export => start_export(&mut app, &exported),
         }
-        app.run_command(AppCommand::OpenAt(second.clone()));
+        app.run_now(AppCommand::OpenAt(second.clone()));
         assert_eq!(app.jobs.status().unwrap().kind, JobKind::Open);
         assert_eq!(app.session.open.path(), None);
         if cancels {
-            app.run_command(AppCommand::File(FileCommand::CancelJob));
+            app.run_now(AppCommand::File(FileCommand::CancelJob));
             assert!(app.session.awaited.is_none());
         }
         settle(&mut ui, &mut app);
@@ -769,10 +804,10 @@ fn a_quit_waits_for_the_export_that_runs() {
             Meanwhile::Fails => dir.join("absent").join("a.darkroom"),
             _ => dir.join("a.darkroom"),
         };
-        let mut ui = Harness::new(UVec2::new(800, 600));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         start_export(&mut app, &to);
-        app.run_command(AppCommand::Quit);
+        app.run_now(AppCommand::Quit);
         assert!(!app.quit_flag().is_raised(), "{meanwhile:?}");
         assert_eq!(
             app.status.cur().unwrap().line,
@@ -782,7 +817,7 @@ fn a_quit_waits_for_the_export_that_runs() {
             Meanwhile::Nothing | Meanwhile::Fails => {}
             Meanwhile::Edit => add_load_image(&mut app),
             Meanwhile::New => {
-                app.run_command(AppCommand::File(FileCommand::New));
+                app.run_now(AppCommand::File(FileCommand::New));
                 assert_eq!(app.status.cur(), None);
             }
         }
@@ -793,7 +828,8 @@ fn a_quit_waits_for_the_export_that_runs() {
         let asks = matches!(
             app.session.dialog,
             Some(DocumentDialog::Discard(DiscardPrompt {
-                transition: PendingTransition::Quit
+                transition: PendingTransition::Quit,
+                ..
             }))
         );
         assert_eq!(asks, meanwhile == Meanwhile::Edit, "{meanwhile:?}");
@@ -815,35 +851,19 @@ fn add_load_image(app: &mut App) {
     );
 }
 
-/// A view capture asks frames until its image lands, and the app reads as busy only while a
-/// preview converts, which wakes the window; File ▸ Quit raises the quit flag at once, as a
-/// clone of it reads, and closes the window as its pass ends.
+/// An idle app waits for nothing. File ▸ Quit raises the quit flag at once, as a clone of it reads,
+/// and closes the window as the frame ends.
 #[test]
-fn a_capture_asks_frames_and_a_quit_closes_the_window() {
-    use palantir::App as _;
-
-    use crate::gui::frame::app_command::ViewCommand;
-
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+fn a_quit_closes_the_window() {
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     assert!(!ui.frame_app(&mut app).repaint_requested, "nothing waits");
     assert!(!app.is_busy());
-    app.run_command(AppCommand::View(ViewCommand::CopyImage));
-    assert!(
-        ui.frame_app(&mut app).repaint_requested,
-        "the capture waits"
-    );
-    assert!(
-        !app.is_busy(),
-        "a capture is the frames' work, not a wake's"
-    );
-    app.capture = None;
-    assert!(!ui.frame_app(&mut app).repaint_requested);
 
     assert!(ui.window_commands().is_empty());
     let quit = app.quit_flag().clone();
     assert!(!quit.is_raised());
-    app.run_command(AppCommand::Quit);
+    app.run_now(AppCommand::Quit);
     assert!(quit.is_raised(), "a clone sees the quit");
     ui.frame_app(&mut app);
     assert!(matches!(
@@ -860,8 +880,8 @@ fn a_driven_open_reports_its_load_and_keeps_unsaved_edits() {
     let dir = TempDir::new("darkroom-driven-open");
     let document = dir.join("scene.darkroom");
     save_empty(&document);
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
     assert_eq!(app.session.open.path(), Some(document.as_path()));
 
@@ -937,11 +957,12 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
             File::Unparsable => fs::write(&preferences_file, b"not ron").unwrap(),
             File::Unreadable => fs::create_dir(&preferences_file).unwrap(),
         }
-        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
         let mut dialogs = Dialogs::new(DialogFallback::Refuse);
         dialogs.queue(DialogAnswer::Path(document.clone()));
         let mut app = App::new(
-            ui.ui_mut(),
+            ui.assets(),
+            ui.window().waker(),
             LaunchInputs {
                 preferences: store.clone().open(),
                 dialogs,
@@ -956,13 +977,13 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
             );
         };
         assert_eq!(app.session.open.path(), None, "{file:?}: launched empty");
-        app.run_command(AppCommand::File(FileCommand::Open));
+        app.run_now(AppCommand::File(FileCommand::Open));
         assert_eq!(
             app.session.open.path(),
             Some(document.as_path()),
             "{file:?}"
         );
-        ui.ui_mut().request_repaint();
+        ui.command(|_| {});
         ui.frame_app(&mut app);
         match (&store, file) {
             (PreferencesStore::File(_), File::Valid) => assert_eq!(
@@ -999,23 +1020,28 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
     }
 }
 
-/// The app, counting its record passes. With `undo_after_pass`, it undoes once after its next
-/// pass, where a menu's Undo lands, and asks a second pass as that click does.
+/// The app, counting its record passes.
 #[derive(Debug)]
 struct CountedPasses {
     app: App,
-    passes: u32,
-    undo_after_pass: bool,
+    passes: Cell<u32>,
 }
 
 impl palantir::App for CountedPasses {
-    fn record(&mut self, window: palantir::WindowToken, ui: &mut Ui) {
-        self.passes += 1;
-        palantir::App::record(&mut self.app, window, ui);
-        if mem::take(&mut self.undo_after_pass) {
-            let _edit = self.app.session.open.undo();
-            ui.request_relayout();
-        }
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        self.app.update(window, actions, commands);
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.passes.update(|passes| passes + 1);
+        self.app.record(frame);
     }
 }
 
@@ -1027,8 +1053,8 @@ struct Chained {
     node: NodeId,
 }
 
-fn chained(ui: &mut Ui) -> Chained {
-    let mut app = App::offscreen(ui);
+fn chained(assets: Assets, waker: Waker) -> Chained {
+    let mut app = App::offscreen(assets, waker);
     let library = app.runtime.library.cur();
     let func = |name| library.by_name(name).expect("a func of the editor's");
     let (brightness, convert) = (func("Brightness / Contrast"), func("Convert"));
@@ -1047,21 +1073,24 @@ fn chained(ui: &mut Ui) -> Chained {
     Chained {
         counted: CountedPasses {
             app,
-            passes: 0,
-            undo_after_pass: false,
+            passes: Cell::new(0),
         },
         node: b,
     }
 }
 
-fn wires_anchored(app: &App) -> usize {
+fn wires_anchored(app: &App, window: &Window) -> usize {
     use crate::gui::port_ref::PortRef;
 
-    let geometry = app.session.geometry();
-    let view = &app.session.open.document().main_view;
-    app.session
-        .open
-        .document()
+    let session = &app.session;
+    let doc = DocCtx::new(app.ctx(window), &session.open);
+    let graph_ctx = GraphCtx::of(doc, GraphId::Main, window.display());
+    let geometry = CanvasScenes::of(window, graph_ctx)
+        .expect("the canvas recorded")
+        .geometry();
+    let document = session.open.document();
+    let view = &document.main_view;
+    document
         .graphs
         .main()
         .wiring()
@@ -1087,27 +1116,27 @@ fn a_cold_window_anchors_every_wire_in_its_first_frame() {
 
     let gpu = headless_test_gpu();
     let target = gpu.target("darkroom.test.cold", UVec2::new(1600, 1000));
-    let mut host = OffscreenHost::builder(gpu.handles()).build();
-    let Chained { mut counted, .. } = chained(host.ui_mut());
+    let mut host = OffscreenHost::builder(gpu.handles()).actions().build();
+    let Chained { mut counted, .. } = chained(host.assets(), host.window().waker());
     host.frame(target.as_target(), &mut counted);
-    assert_eq!(counted.passes, 2, "the warmup and the pass past it");
-    assert_eq!(wires_anchored(&counted.app), 3);
+    assert_eq!(counted.passes.get(), 2, "the warmup and the pass past it");
+    assert_eq!(wires_anchored(&counted.app, host.window()), 3);
 }
 
-/// The input stage acts on a frame's input once, over the frame's two passes: a click on a
-/// node's body selects, on bare canvas clears, a right click opens the node's menu, and a
-/// drag's latch and stop move a node, or a rubber band, once.
+/// What the pointer does on the canvas is on screen in its own frame, by one record: a click on a
+/// node's body selects, on bare canvas clears, a right click opens the node's menu, and a drag's
+/// latch and stop move a node, or a rubber band.
 #[test]
-fn the_input_stage_acts_once_over_a_frames_two_passes() {
+fn the_canvas_answers_the_pointer_in_one_record() {
     use palantir::{Locator, PointerButton};
 
     use crate::gui::pane::graph_ui::{canvas, wid};
 
-    let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, node } = chained(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1600, 1000));
+    let Chained { mut counted, node } = chained(ui.assets(), ui.window().waker());
     let document = counted.app.session.open.document();
     let moved_from = document.main_view.node_placements[&node].pos;
-    ui.ui_mut().request_repaint();
+    ui.command(|_| {});
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
@@ -1120,14 +1149,14 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         ui.press(at, button);
         ui.frame_app(counted);
         ui.release(button);
-        counted.passes = 0;
+        counted.passes.set(0);
         ui.frame_app(counted);
-        counted.passes
+        counted.passes.get()
     };
 
     assert_eq!(
         click(&mut ui, &mut counted, body.into(), PointerButton::Left),
-        2,
+        1,
         "a click on a body"
     );
     assert_eq!(selected(&counted), 1, "the click selected");
@@ -1135,14 +1164,14 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
     let bare = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
     assert_eq!(
         click(&mut ui, &mut counted, bare.into(), PointerButton::Left),
-        2,
+        1,
         "a click on bare canvas"
     );
     assert_eq!(selected(&counted), 0, "the click cleared it");
 
     assert_eq!(
         click(&mut ui, &mut counted, body.into(), PointerButton::Right),
-        2,
+        1,
         "a right click on a body"
     );
     assert_eq!(selected(&counted), 1, "the right click selected");
@@ -1157,19 +1186,19 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         ui.press(from, PointerButton::Left);
         ui.frame_app(counted);
         ui.drag_to(from + Vec2::new(30.0, 20.0));
-        counted.passes = 0;
+        counted.passes.set(0);
         ui.frame_app(counted);
-        let latch = counted.passes;
+        let latch = counted.passes.get();
         ui.release(PointerButton::Left);
-        counted.passes = 0;
+        counted.passes.set(0);
         ui.frame_app(counted);
-        [latch, counted.passes]
+        [latch, counted.passes.get()]
     };
     let footer = ui
         .rect(wid::footer(GraphId::Main, node))
         .expect("the node shows")
         .center();
-    assert_eq!(drag(&mut ui, &mut counted, footer), [2, 2], "a node's drag");
+    assert_eq!(drag(&mut ui, &mut counted, footer), [1, 1], "a node's drag");
     assert_eq!(
         counted
             .app
@@ -1183,7 +1212,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         "the node followed"
     );
     let band = ui.point_in(canvas::outer_wid(GraphId::Main), Vec2::new(4.0, 4.0));
-    assert_eq!(drag(&mut ui, &mut counted, band), [2, 2], "a band's drag");
+    assert_eq!(drag(&mut ui, &mut counted, band), [1, 1], "a band's drag");
 
     let title = ui
         .widgets(Some("File"))
@@ -1193,7 +1222,7 @@ fn the_input_stage_acts_once_over_a_frames_two_passes() {
         .id;
     assert_eq!(
         click(&mut ui, &mut counted, title.into(), PointerButton::Left),
-        2,
+        1,
         "a click on a menu title"
     );
 }
@@ -1208,9 +1237,10 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
     let dir = TempDir::new("darkroom-preferences-saves");
     let file = dir.join("darkroom.preferences.ron");
     let store = PreferencesStore::File(file.clone());
-    let mut ui = Harness::new(UVec2::new(800, 600));
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
     let mut app = App::new(
-        ui.ui_mut(),
+        ui.assets(),
+        ui.window().waker(),
         LaunchInputs {
             preferences: store.clone().open(),
             ..LaunchInputs::offscreen()
@@ -1291,17 +1321,17 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
     assert!(app.status.cur().is_none(), "and clears the failure");
 }
 
-/// A framing row takes the one route a framing has, a command the record raises, and lands in
-/// the second pass of its click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
+/// A framing row takes the one route a framing has, a command, and lands in the one pass of its
+/// click: Zoom to 100% from zoom 2 ends at zoom 1, in that frame.
 #[test]
-fn a_framing_row_lands_in_its_clicks_second_pass() {
+fn a_framing_row_lands_in_its_clicks_frame() {
     use palantir::PointerButton;
 
     use crate::gui::command::Command;
 
-    let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, .. } = chained(ui.ui_mut());
-    ui.ui_mut().request_repaint();
+    let mut ui = test_internals::harness(UVec2::new(1600, 1000));
+    let Chained { mut counted, .. } = chained(ui.assets(), ui.window().waker());
+    ui.command(|_| {});
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
@@ -1313,7 +1343,7 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
         .main_view
         .viewport
         .zoom = 2.0;
-    ui.ui_mut().request_repaint();
+    ui.command(|_| {});
     ui.frame_app(&mut counted);
 
     ui.click(wid::zoom_control(GraphId::Main));
@@ -1329,9 +1359,9 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
     ui.press(row, PointerButton::Left);
     ui.frame_app(&mut counted);
     ui.release(PointerButton::Left);
-    counted.passes = 0;
+    counted.passes.set(0);
     ui.frame_app(&mut counted);
-    assert_eq!(counted.passes, 2, "the click's two passes");
+    assert_eq!(counted.passes.get(), 1);
     let view = &counted.app.session.open.document().main_view;
     assert_eq!(view.viewport.zoom, 1.0, "the framing landed");
 }
@@ -1342,11 +1372,10 @@ fn a_framing_row_lands_in_its_clicks_second_pass() {
 #[test]
 fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
     for by_keyboard in [false, true] {
-        let mut ui = Harness::new(UVec2::new(800, 600));
+        let mut ui = test_internals::harness(UVec2::new(800, 600));
         let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
+            app: App::offscreen(ui.assets(), ui.window().waker()),
+            passes: Cell::new(0),
         };
         counted.app.session.open.set_dirty(true);
         ui.frame_app(&mut counted);
@@ -1363,7 +1392,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
             // Tab reaches the first title and shows the ring, so the menu takes focus.
             ui.key(Key::Tab);
             ui.frame_app(&mut counted);
-            assert_eq!(ui.ui().focus(), Some(file));
+            assert_eq!(ui.window().focused(), Some(file));
             ui.key(Key::Enter);
         } else {
             ui.click(file);
@@ -1372,19 +1401,19 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
         ui.frame_app(&mut counted);
         assert_eq!(ui.widgets(Some("Save As")).len(), 1, "the menu is open");
         assert_eq!(
-            ui.ui().focus().is_some_and(|focus| focus != file),
+            ui.window().focused().is_some_and(|focus| focus != file),
             by_keyboard,
             "by keyboard {by_keyboard}: the keyboard's menu takes the focus"
         );
 
         counted.app.hand_over(PathBuf::from("/tmp/handed.darkroom"));
-        ui.ui_mut().request_repaint();
-        counted.passes = 0;
+        ui.command(|_| {});
+        counted.passes.set(0);
         ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 1, "by keyboard {by_keyboard}");
+        assert_eq!(counted.passes.get(), 1, "by keyboard {by_keyboard}");
         assert_eq!(ui.widgets(Some("Save As")).len(), 0, "the menu closed");
         assert_eq!(
-            ui.ui().focus(),
+            ui.window().focused(),
             Some(widget(&ui, "Save")),
             "by keyboard {by_keyboard}: Return presses Save"
         );
@@ -1398,11 +1427,9 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
     }
 }
 
-/// An edit that lands after pass A, as a menu's Undo does, first records its node in pass B,
-/// which has no rects for it. That frame shows neither the node nor its wires, only the 1 of the 3
-/// that does not touch it, and asks the next frame by itself, with no input and no change under
-/// the pointer. That frame shows the node and all 3 in one pass. An Undo from the keyboard lands
-/// before pass A, so its own frame shows them all.
+/// An Undo that brings a node back shows it with all its wires in its own frame, from the keyboard
+/// and as a command run between frames: it lands ahead of the record, whose second pass draws the
+/// wires at the rects of the first.
 #[test]
 fn a_node_and_its_wires_appear_together_after_an_undo() {
     use scenarium::GraphId;
@@ -1410,13 +1437,13 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
     use crate::gui::command::Command;
     use crate::gui::pane::graph_ui::wid;
 
-    let mut ui = Harness::new(UVec2::new(1600, 1000));
-    let Chained { mut counted, node } = chained(ui.ui_mut());
-    ui.ui_mut().request_repaint();
+    let mut ui = test_internals::harness(UVec2::new(1600, 1000));
+    let Chained { mut counted, node } = chained(ui.assets(), ui.window().waker());
+    ui.command(|_| {});
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
-    assert_eq!(wires_anchored(&counted.app), 3);
+    assert_eq!(wires_anchored(&counted.app, ui.window()), 3);
     // The node's body, which a hidden node does not list; a delete and its undo keep the id.
     let body = |ui: &Harness| {
         ui.widgets(None)
@@ -1441,37 +1468,30 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
         assert!(document.graphs.main().find(node).is_none());
     };
 
-    delete(&mut ui, &mut counted);
-    counted.undo_after_pass = true;
-    ui.ui_mut().request_repaint();
-    counted.passes = 0;
-    let report = ui.frame_app(&mut counted);
-    assert_eq!(counted.passes, 2);
-    assert!(body(&ui).is_none(), "laid out unseen");
-    assert_eq!(wires_anchored(&counted.app), 1, "the other wire");
-    assert!(report.repaint_requested, "the edit asks the next frame");
-    counted.passes = 0;
-    let report = ui.frame_app(&mut counted);
-    assert_eq!(counted.passes, 1);
-    assert!(body(&ui).is_some(), "the node shows");
-    assert_eq!(wires_anchored(&counted.app), 3, "with all its wires");
-    assert!(!report.repaint_requested, "settled");
-
-    delete(&mut ui, &mut counted);
-    ui.key(Command::Undo.chord_keys());
-    ui.frame_app(&mut counted);
-    assert!(body(&ui).is_some(), "the chord's own frame shows it");
-    assert_eq!(wires_anchored(&counted.app), 3);
-
-    // An edit no frame raised owes its pass too, as a command run between frames does.
-    delete(&mut ui, &mut counted);
-    counted.app.run_command(AppCommand::Undo);
-    ui.ui_mut().request_repaint();
-    counted.passes = 0;
-    ui.frame_app(&mut counted);
-    assert_eq!(counted.passes, 2, "the record and the relayout it owed");
-    assert!(body(&ui).is_some(), "the command's frame shows it");
-    assert_eq!(wires_anchored(&counted.app), 3);
+    for by_keyboard in [true, false] {
+        delete(&mut ui, &mut counted);
+        assert_eq!(
+            wires_anchored(&counted.app, ui.window()),
+            1,
+            "the other wire"
+        );
+        if by_keyboard {
+            ui.key(Command::Undo.chord_keys());
+        } else {
+            counted.app.run_now(AppCommand::Undo);
+            ui.command(|_| {});
+        }
+        counted.passes.set(0);
+        let report = ui.frame_app(&mut counted);
+        assert_eq!(counted.passes.get(), 2, "by keyboard {by_keyboard}");
+        assert!(body(&ui).is_some(), "by keyboard {by_keyboard}");
+        assert_eq!(
+            wires_anchored(&counted.app, ui.window()),
+            3,
+            "by keyboard {by_keyboard}"
+        );
+        assert!(!report.repaint_requested, "by keyboard {by_keyboard}");
+    }
 }
 
 /// File ▸ Pack Resources copies the file a Load Image node reads into the document's
@@ -1486,9 +1506,9 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     use crate::core::document::Document;
     use crate::core::document::graph_view::NodePlacement;
 
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
-    app.run_command(AppCommand::File(FileCommand::PackResources));
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
+    app.run_now(AppCommand::File(FileCommand::PackResources));
     assert!(
         app.status
             .cur()
@@ -1521,10 +1541,10 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     save(&scene, library, &document);
     app.open_driven(&document, UnsavedEdits::Refuse).unwrap();
 
-    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
     assert!(palantir::App::is_busy(&app));
     assert!(app.status.cur().is_none());
-    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
     assert!(
         app.status
             .cur()
@@ -1566,26 +1586,26 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
         Binding::Const(ConstValue::FsPath(copy.to_str().unwrap().to_owned()))
     );
     assert_eq!(fs::read(&copy).unwrap(), b"tiff bytes");
-    app.run_command(AppCommand::Undo);
+    app.run_now(AppCommand::Undo);
     assert_eq!(bound(&app), Binding::Const(ConstValue::FsPath(path)));
 
     // A pack that was cancelled is still ending as another is asked for: the word of the refusal
     // goes with it.
-    app.run_command(AppCommand::File(FileCommand::PackResources));
-    app.run_command(AppCommand::File(FileCommand::CancelJob));
-    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::CancelJob));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
     assert!(app.status.cur().is_some());
     settle(&mut ui, &mut app);
     assert!(app.status.cur().is_none());
 
     // The copies would lie beside the old file. A plain save moves nothing.
     let unpacked = bound(&app);
-    app.run_command(AppCommand::File(FileCommand::PackResources));
-    app.run_command(AppCommand::File(FileCommand::Save));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::Save));
     assert_eq!(app.status.cur(), None);
     app.dialogs
         .queue(DialogAnswer::Path(dir.join("moved.darkroom")));
-    app.run_command(AppCommand::File(FileCommand::SaveAs));
+    app.run_now(AppCommand::File(FileCommand::SaveAs));
     settle(&mut ui, &mut app);
     assert!(
         app.status
@@ -1596,7 +1616,7 @@ fn pack_resources_points_the_paths_at_the_copies_as_one_edit() {
     );
     assert_eq!(bound(&app), unpacked);
 
-    app.run_command(AppCommand::File(FileCommand::PackResources));
+    app.run_now(AppCommand::File(FileCommand::PackResources));
     app.perform(PendingTransition::New);
     settle(&mut ui, &mut app);
     assert!(app.session.open.document().graphs.main().is_empty());
@@ -1609,14 +1629,14 @@ fn raise(app: &mut App, dialog: &str, compound: CompoundId) {
     match dialog {
         "discard" => {
             app.session.open.set_dirty(true);
-            app.run_command(AppCommand::File(FileCommand::New));
+            app.run_now(AppCommand::File(FileCommand::New));
         }
-        "export" => app.run_command(AppCommand::Export { compound }),
+        "export" => app.run_now(AppCommand::Export { compound }),
         "replace" => {
             let graph = GraphId::Compound(compound);
             let node_id = preview_in(app, compound);
             let with = Node::from(app.runtime.library.cur().by_name("Load Image").unwrap());
-            app.run_command(AppCommand::ProposeReplace {
+            app.run_now(AppCommand::ProposeReplace {
                 graph,
                 node_id,
                 with: Box::new(with),
@@ -1656,14 +1676,14 @@ fn a_dialog_goes_with_its_document() {
     let next = dir.join("next.darkroom");
     save_empty(&next);
     let compound = CompoundId::from_u128(1);
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     for dialog in ["discard", "export", "replace"] {
         let open = preview_in_a_compound(app.runtime.library.cur(), compound);
         app.adopt_document(open);
         raise(&mut app, dialog, compound);
         let frame = |ui: &mut Harness, app: &mut App| {
-            ui.ui_mut().request_repaint();
+            ui.command(|_| {});
             ui.frame_app(app);
             ui.rect(part_wid(dialog, "title")).is_some()
         };
@@ -1683,7 +1703,8 @@ fn a_dialog_goes_with_its_document() {
         matches!(
             &app.session.dialog,
             Some(DocumentDialog::Discard(DiscardPrompt {
-                transition: PendingTransition::OpenAt(path)
+                transition: PendingTransition::OpenAt(path),
+                ..
             })) if *path == next
         ),
         "{:?}",
@@ -1691,32 +1712,32 @@ fn a_dialog_goes_with_its_document() {
     );
 }
 
-/// A Replace confirmed in a compound locked while its dialog was up is refused in the click's two
-/// passes, its reason on the status line; one that lands leaves neither a relayout nor a run
-/// owed past its frame.
+/// A Replace confirmed in a compound locked while its dialog was up is refused in the click's
+/// frame, its reason on the status line; one that lands leaves no run owed past its frame.
 #[test]
 fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
     let compound = CompoundId::from_u128(1);
     for locked in [true, false] {
-        let mut ui = Harness::new(UVec2::new(1200, 800));
+        let mut ui = test_internals::harness(UVec2::new(1200, 800));
         let mut counted = CountedPasses {
-            app: App::offscreen(ui.ui_mut()),
-            passes: 0,
-            undo_after_pass: false,
+            app: App::offscreen(ui.assets(), ui.window().waker()),
+            passes: Cell::new(0),
         };
         let open = preview_in_a_compound(counted.app.runtime.library.cur(), compound);
         counted.app.adopt_document(open);
         raise(&mut counted.app, "replace", compound);
         for _ in 0..3 {
-            ui.ui_mut().request_repaint();
+            ui.command(|_| {});
             ui.frame_app(&mut counted);
         }
         let document = counted.app.session.open.document_mut();
         document.sides.get_mut(&compound).unwrap().locked = locked;
-        ui.key(Key::Enter);
-        counted.passes = 0;
+        ui.command(|_| {});
         ui.frame_app(&mut counted);
-        assert_eq!(counted.passes, 2);
+        ui.key(Key::Enter);
+        counted.passes.set(0);
+        ui.frame_app(&mut counted);
+        assert_eq!(counted.passes.get(), 1);
         let app = &mut counted.app;
         assert!(app.session.dialog.is_none(), "answered");
         let refusal = EditRefusal::ReadOnly {
@@ -1737,7 +1758,6 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
             held.iter().any(|node| node.func_id() == Some(load.id())),
             !locked
         );
-        assert!(!app.requests.owes_relayout());
         assert!(!app.requests.take_run());
     }
 }
@@ -1750,14 +1770,14 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
     use scenarium::Boundary;
 
     let compound = CompoundId::from_u128(1);
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     let open = preview_in_a_compound(app.runtime.library.cur(), compound);
     app.adopt_document(open);
     let edit = |app: &mut App, graph, intent| {
         app.session
             .apply_edit(graph, intent, app.runtime.library.cur(), &mut app.requests);
-        app.run_commands();
+        app.run_commands(&mut Commands::default());
         app.status.cur().map(|message| message.line.to_owned())
     };
     let add = || GraphIntent::add_node(Vec2::ZERO, NodeId::unique(), Node::from(Boundary::Inputs));
@@ -1782,14 +1802,14 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
     assert_eq!(edit(&mut app, inside, select), None, "a selection landed");
 
     assert_eq!(edit(&mut app, inside, add()), refused);
-    app.run_command(AppCommand::Run(RunCommand::Once));
+    app.run_now(AppCommand::Run(RunCommand::Once));
     assert_eq!(app.status.cur(), None, "a run asked for");
 
     lock(&mut app, false);
     assert_eq!(edit(&mut app, inside, add()), None);
     app.requests.push_app(AppCommand::Undo);
-    app.run_commands();
-    ui.ui_mut().request_repaint();
+    app.run_commands(&mut Commands::default());
+    ui.command(|_| {});
     ui.frame_app(&mut app);
     assert_eq!(
         app.status.cur().map(|message| message.line),
@@ -1847,8 +1867,8 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     };
     let line = |app: &App| app.status.cur().map(|message| message.line.to_owned());
 
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     app.adopt_document(OpenDocument::over(following(&ours, Some(3))));
     app.preferences.library_folder = Some(folder);
     settle(&mut ui, &mut app);
@@ -1871,7 +1891,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
         line(&app).as_deref(),
         Some("updated 1 followed compound(s) from the library")
     );
-    app.run_command(AppCommand::Undo);
+    app.run_now(AppCommand::Undo);
     assert_eq!(
         digest(&app.session.open.document().graphs),
         synced,
@@ -1886,7 +1906,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     let mut mine = following(&ours, None);
     mine.sides.get_mut(&compound).unwrap().follows = false;
     app.adopt_document(OpenDocument::over(mine));
-    app.run_command(AppCommand::Publish { compound });
+    app.run_now(AppCommand::Publish { compound });
     // `None` while the library is outdated.
     let listed = |app: &App| {
         let entry = app.library_scan.library().entry(compound);
@@ -1908,7 +1928,7 @@ fn a_follower_updates_on_the_scan_and_as_a_document_opens() {
     let file = library_file(compound, theirs);
     let shared = app.preferences.library_folder.clone().unwrap();
     save(file, &shared.join("lib.darkroom"));
-    app.run_command(AppCommand::Publish { compound });
+    app.run_now(AppCommand::Publish { compound });
     let moved = PublishError::Moved {
         path: shared.join("lib.darkroom"),
     };
@@ -1938,8 +1958,8 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     leave_behind(&folder, &other, Duration::from_secs(1000));
     leave_behind(&folder, &lost, Duration::from_secs(2000));
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     let title = |ui: &Harness, named: &str| !ui.widgets(Some(named)).is_empty();
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
@@ -1958,7 +1978,7 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert!(title(&ui, "scene.darkroom"), "asked again");
     ui.key(Key::Enter);
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     assert_eq!(app.session.open.path(), Some(path.as_path()));
     assert_eq!(app.session.open.document(), lost.document());
     assert!(app.session.open.is_dirty());
@@ -1975,8 +1995,8 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     drop(app);
 
     leave_behind(&folder, &lost, Duration::from_secs(500));
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "a new document"));
@@ -1987,13 +2007,13 @@ fn unsaved_work_of_a_crashed_session_is_offered_and_restored() {
     assert_eq!(copies(&folder), 1);
     ui.click(part_wid("recover", "later"));
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     app.quit();
     drop(app);
     assert_eq!(copies(&folder), 1, "for the launch after");
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
     assert!(title(&ui, "scene.darkroom"), "asked again");
@@ -2023,11 +2043,11 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
     lost.set_dirty(true);
     leave_behind(&folder, &lost, Duration::from_secs(1000));
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_with_copies(&mut ui, &folder, LeftCopies::Leave);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_with_copies(&ui, &folder, LeftCopies::Leave);
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
-    assert!(!app.asks());
+    assert!(!asks(&app));
     assert_eq!(copies(&folder), 1);
     app.session.open.set_dirty(true);
     frame(&mut ui, &mut app);
@@ -2036,8 +2056,8 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
     // As a kill ends it.
     drop(app);
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     for (named, left) in [("a new document", 1), ("scene.darkroom", 0)] {
         frame(&mut ui, &mut app);
         frame(&mut ui, &mut app);
@@ -2046,7 +2066,7 @@ fn a_driven_app_leaves_the_copies_to_the_next_launch() {
         frame(&mut ui, &mut app);
         assert_eq!(copies(&folder), left, "{named}");
     }
-    assert!(!app.asks());
+    assert!(!asks(&app));
 }
 
 /// A restored document still knows the version of the file it was read from: a save over a newer
@@ -2064,11 +2084,11 @@ fn a_restored_document_asks_before_it_writes_over_a_newer_file() {
     leave_behind(&folder, &lost, Duration::from_secs(1000));
     fs::write(&scene, b"newer").unwrap();
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = launch_recovering(&ui, &folder);
     press(&mut ui, &mut app, "recover", "restore");
     assert_eq!(app.session.open.path(), Some(scene.as_path()));
-    app.run_command(AppCommand::File(FileCommand::Save));
+    app.run_now(AppCommand::File(FileCommand::Save));
     assert!(matches!(
         app.session.dialog,
         Some(DocumentDialog::Conflict(_))
@@ -2083,13 +2103,13 @@ fn a_session_runs_with_no_recovery_folder() {
     let dir = TempDir::new("darkroom-recover-nowhere");
     let file = dir.join("file");
     fs::write(&file, b"in the way").unwrap();
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = launch_recovering(&mut ui, &file.join("recovery"));
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = launch_recovering(&ui, &file.join("recovery"));
     assert!(app.recovery.is_none());
     let line = app.status.cur().expect("the failure stands").line;
     let start = "unsaved work has no recovery copy in this session: ";
     assert!(line.starts_with(start), "{line}");
-    assert!(!app.asks());
+    assert!(!asks(&app));
     app.session.open.set_dirty(true);
     frame(&mut ui, &mut app);
     app.quit();
@@ -2105,8 +2125,8 @@ fn a_recovery_copy_that_fails_says_so() {
     fs::create_dir(&folder).unwrap();
     let broken = "00000000-0000-4000-8000-000000000001.ron";
     fs::write(folder.join(broken), b"no copy").unwrap();
-    let mut ui = Harness::new(UVec2::new(800, 600));
-    let mut app = launch_recovering(&mut ui, &folder);
+    let mut ui = test_internals::harness(UVec2::new(800, 600));
+    let mut app = launch_recovering(&ui, &folder);
     let line = |app: &App| app.status.cur().map(|message| message.line.to_owned());
     let unread = format!("1 recovery copy in {} was not read", folder.display());
     assert_eq!(line(&app).as_ref(), Some(&unread));
@@ -2161,8 +2181,8 @@ fn an_export_writes_its_file_and_says_what_stopped_it() {
         (true, "bundled.darkroomz", true),
         (false, "absent/plain.darkroom", false),
     ] {
-        let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(1200, 800));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         let library = app.runtime.library.cur();
         let load = library.by_name("Load Image").unwrap();
         let mut inner = Compound::new("Inner", Interface::default());
@@ -2221,8 +2241,8 @@ fn each_dialog_starts_at_what_it_asks_about() {
     let dir = TempDir::new("darkroom-dialog-starts");
     let scene = dir.join("s.darkroom");
     let compound = CompoundId::from_u128(1);
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     let library = app.runtime.library.cur();
     let mut fixture = DocumentFixture::default();
     let load = library.by_name("Load Image").unwrap();
@@ -2233,13 +2253,13 @@ fn each_dialog_starts_at_what_it_asks_about() {
 
     let started = |app: &mut App, command: AppCommand| {
         app.dialogs.queue(DialogAnswer::Cancel);
-        app.run_command(command);
+        app.run_now(command);
         app.dialogs.last_start.take().expect("a dialog was asked")
     };
     let save_as = || AppCommand::File(FileCommand::SaveAs);
     let save_image = || AppCommand::View(ViewCommand::SaveImage);
     let pick = |path_type| {
-        let target = PathPickTarget::Input {
+        let target = ConstTarget::Input {
             graph: GraphId::Main,
             port,
         };
@@ -2290,10 +2310,20 @@ fn each_dialog_starts_at_what_it_asks_about() {
     let folder = AppCommand::PickLibraryFolder;
     let library = DialogStart::within(Some(&held));
     assert_eq!(started(&mut app, folder), library);
+
+    let gone = ConstTarget::Input {
+        graph: GraphId::Compound(CompoundId::from_u128(2)),
+        port,
+    };
+    app.run_now(AppCommand::PickPath(PathPick {
+        target: gone,
+        path_type: file,
+    }));
+    assert_eq!(app.dialogs.last_start, None, "a graph that went out");
 }
 
 /// Save Image writes the window as it stands to its file, off the frame, and an image into a folder
-/// that is not there names why on the status line.
+/// that is not there names why on the status line. Copy Image puts the window on the clipboard.
 #[test]
 fn a_saved_image_holds_the_window() {
     use std::time::Instant;
@@ -2307,17 +2337,22 @@ fn a_saved_image_holds_the_window() {
     let size = UVec2::new(320, 240);
     let gpu = headless_test_gpu();
     let target = gpu.target("darkroom.test.save-image", size);
-    let mut host = OffscreenHost::builder(gpu.handles()).build();
-    let mut app = App::offscreen(host.ui_mut());
+    let mut host = OffscreenHost::builder(gpu.handles()).actions().build();
+    let mut app = App::offscreen(host.assets(), host.window().waker());
     for (path, written) in [
         (dir.join("a.png"), true),
         (dir.join("absent").join("a.png"), false),
     ] {
         app.dialogs.queue(DialogAnswer::Path(path.clone()));
-        app.run_command(AppCommand::View(ViewCommand::SaveImage));
+        let mut sent = Sent {
+            app: &mut app,
+            command: Some(AppCommand::View(ViewCommand::SaveImage)),
+        };
+        host.frame(target.as_target(), &mut sent);
         // The bound is for a hang alone.
         let started = Instant::now();
-        while app.capture.is_some() || app.image_save.is_some() {
+        let landed = |app: &App| app.status.cur().is_some() || fs::is_file(&path);
+        while app.image_save.is_some() || !landed(&app) {
             assert!(started.elapsed() < Duration::from_secs(10));
             host.frame(target.as_target(), &mut app);
         }
@@ -2328,6 +2363,22 @@ fn a_saved_image_holds_the_window() {
             assert_eq!(image.size(), size);
         }
     }
+
+    app.status.succeeded(StatusFamily::View);
+    let mut sent = Sent {
+        app: &mut app,
+        command: Some(AppCommand::View(ViewCommand::CopyImage)),
+    };
+    host.frame(target.as_target(), &mut sent);
+    let started = Instant::now();
+    let copied = loop {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        if let Some(image) = host.clipboard_image() {
+            break image;
+        }
+        host.frame(target.as_target(), &mut app);
+    };
+    assert_eq!(copied.size(), size);
 }
 
 /// A paste of a node whose func this build lacks lands nothing and names the func.
@@ -2344,10 +2395,10 @@ fn a_paste_of_an_unknown_func_says_so() {
     .expect("the selection holds a node")
     .to_text();
 
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     frame(&mut ui, &mut app);
-    ui.ui_mut().clipboard().set_text(&text);
+    ui.set_clipboard_text(&text);
     ui.key(Command::Paste.chord_keys());
     for _ in 0..2 {
         frame(&mut ui, &mut app);
@@ -2393,8 +2444,8 @@ impl Typed {
 
     /// As [`Self::new`], the field open over the 3 with nothing typed yet.
     fn opened(dir: &Path, field: QualityField) -> Self {
-        let mut ui = Harness::new(UVec2::new(1200, 800));
-        let mut app = App::offscreen(ui.ui_mut());
+        let mut ui = test_internals::harness(UVec2::new(1200, 800));
+        let mut app = App::offscreen(ui.assets(), ui.window().waker());
         let library = app.runtime.library.cur();
         let mut fixture = DocumentFixture::default();
         let node_id = fixture.add(library.by_name("Save Image").unwrap());
@@ -2441,12 +2492,20 @@ impl Typed {
 
     fn press(&mut self, command: Command) {
         self.ui.key(command.chord_keys());
-        frame(&mut self.ui, &mut self.app);
+        self.answered();
+    }
+
+    /// The frame that hands the field over, and the one that answers what waited for it.
+    fn answered(&mut self) {
+        for _ in 0..2 {
+            frame(&mut self.ui, &mut self.app);
+        }
     }
 
     /// Whether the field is open and holds the focus.
     fn edits(&self) -> bool {
-        DragValue::is_editing(self.ui.ui(), self.field) && self.ui.ui().focus() == Some(self.field)
+        DragValue::is_editing(self.ui.window(), self.field)
+            && self.ui.window().focused() == Some(self.field)
     }
 
     fn quality(&self) -> i64 {
@@ -2474,7 +2533,7 @@ fn erasing_on_a_focused_number_leaves_its_node() {
         let mut t = Typed::opened(dir.path(), QualityField::Node);
         t.ui.key(Key::Enter);
         frame(&mut t.ui, &mut t.app);
-        assert_eq!(t.ui.ui().focus(), Some(t.field), "{key:?}");
+        assert_eq!(t.ui.window().focused(), Some(t.field), "{key:?}");
         assert!(!t.edits(), "{key:?}");
 
         t.ui.key(Key::ArrowUp);
@@ -2576,13 +2635,13 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
 
     let mut t = Typed::new(dir.path(), QualityField::Inspector);
     t.ui.request_close();
-    frame(&mut t.ui, &mut t.app);
+    t.answered();
     asked(&t, "the close button");
     assert!(!t.app.quit_flag().is_raised());
 
     let mut t = Typed::new(dir.path(), QualityField::Inspector);
     t.app.hand_over(next);
-    frame(&mut t.ui, &mut t.app);
+    t.answered();
     asked(&t, "a hand-over");
 
     let mut t = Typed::opened(dir.path(), QualityField::Inspector);
@@ -2596,8 +2655,8 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
 /// A quit saves the library folder typed in Preferences and not entered.
 #[test]
 fn a_quit_keeps_the_preference_being_typed() {
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     app.document_mut().show_tab(PaneKind::Preferences.tab());
     for _ in 0..3 {
         frame(&mut ui, &mut app);

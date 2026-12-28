@@ -1,5 +1,5 @@
 use glam::Vec2;
-use palantir::{Key, Modifiers, PointerButton, ZoomFactor};
+use palantir::{Key, Modifiers, PointerButton, WheelDelta, ZoomFactor};
 use scenarium::{InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -9,10 +9,8 @@ use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::pane::graph_ui::gesture::group_drag;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
-/// A drag on a node body moves that node, by the pointer's travel. The input stage latches it off
-/// the frame's edge on one of the node's `drag_handles` and moves the node in that frame; later
-/// frames' `input` turns that handle's `drag_delta` into a `MoveSelection`. Nothing else in the
-/// suite latches a body drag.
+/// A drag on a node body moves that node, by the pointer's travel. The frame that latches it
+/// moves the node, and so does each later step; a frame with none moves nothing.
 #[test]
 fn a_body_drag_moves_the_node_by_the_pointers_travel() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
@@ -26,9 +24,8 @@ fn a_body_drag_moves_the_node_by_the_pointers_travel() {
     let travel = Vec2::new(37.0, -21.0);
     h.ui.drag_to(grab + travel);
     let latched = h.frame();
-    assert_eq!(moved(&latched).map(|(_, offset)| offset), Some(travel));
-
-    let intents = h.frame();
+    assert_eq!(moved(&h.frame()), None, "a still pointer moves nothing");
+    let intents = latched;
     let (members, offset) = moved(&intents)
         .unwrap_or_else(|| panic!("a body drag must emit a MoveSelection: {intents:?}"));
     // Target = press-frame position + cumulative travel; the grab selected only the dragged node.
@@ -85,7 +82,7 @@ fn a_dragged_node_stays_under_the_pointer_as_the_camera_moves() {
     };
     let pos = |h: &CanvasHarness, node| h.document().main_view.node_placements[&node].pos;
     let scroll_100_down = |h: &mut CanvasHarness, at: Vec2| {
-        h.ui.scroll_pixels(at, Vec2::new(0.0, 100.0));
+        h.ui.scroll(at, WheelDelta::pixels(Vec2::new(0.0, 100.0)));
     };
 
     for scrolled_at_latch in [false, true] {

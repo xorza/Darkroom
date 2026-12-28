@@ -11,16 +11,13 @@ use crate::gui::pane::graph_ui::scene::wire::Wire;
 /// as far at every zoom.
 const MIN_LENGTH: f32 = 3.0;
 
-/// The tie line in flight, from where it latched to where the pointer holds it, in world units,
-/// and what the last record pass found it crossing. The crossing buffers keep their capacity.
-#[derive(Debug, Default)]
+/// The tie line in flight, from where it latched to where the pointer holds it, in world units.
+#[derive(Debug)]
 pub(crate) struct TieLine {
     pub(crate) start: Vec2,
     pub(crate) end: Vec2,
     /// Screen px per world unit when the end last moved, at which [`MIN_LENGTH`] is measured.
     pub(crate) zoom: f32,
-    pub(crate) wires: Vec<WireCrossing>,
-    pub(crate) ties: Vec<TieCrossing>,
 }
 
 /// Where the line first crosses a wire: the piece it crosses, which is the route index a tie put
@@ -41,11 +38,12 @@ pub(crate) struct TieCrossing {
 }
 
 impl TieLine {
-    pub(crate) fn restart(&mut self, at: Vec2, zoom: f32) {
-        self.start = at;
-        self.end = at;
-        self.zoom = zoom;
-        self.begin_pass();
+    pub(crate) const fn new(at: Vec2, zoom: f32) -> Self {
+        Self {
+            start: at,
+            end: at,
+            zoom,
+        }
     }
 
     pub(crate) const fn reach(&mut self, at: Vec2, zoom: f32) {
@@ -55,24 +53,6 @@ impl TieLine {
 
     fn is_long(&self) -> bool {
         self.start.distance(self.end) * self.zoom >= MIN_LENGTH
-    }
-
-    pub(crate) fn begin_pass(&mut self) {
-        self.wires.clear();
-        self.ties.clear();
-    }
-
-    /// The mean of the wire crossings, where a new tie goes; `None` across no wire. The first
-    /// crossing plus the mean offset from it: a plain sum of the points rounds (three of one x is
-    /// not exactly 3x), setting the tie a hair off the line.
-    pub(crate) fn center(&self) -> Option<Vec2> {
-        let first = self.wires.first()?.point;
-        let offset: Vec2 = self
-            .wires
-            .iter()
-            .map(|crossing| crossing.point - first)
-            .sum();
-        Some(first + offset / self.wires.len() as f32)
     }
 
     pub(crate) fn first_crossing(&self, wire: WireKey, pieces: &[Wire]) -> Option<WireCrossing> {
@@ -129,8 +109,7 @@ mod tests {
     use crate::gui::pane::graph_ui::scene::wire::Wire;
 
     fn line(start: Vec2, end: Vec2, zoom: f32) -> TieLine {
-        let mut line = TieLine::default();
-        line.restart(start, zoom);
+        let mut line = TieLine::new(start, zoom);
         line.reach(end, zoom);
         line
     }
@@ -166,28 +145,6 @@ mod tests {
                 "{length} at {zoom}"
             );
         }
-    }
-
-    /// The center is the mean of the crossings, and none across no wire: (2, 0) and (6, 0) give
-    /// (4, 0). A plain mean of three of one x is off it: 3 · 509.8 / 3 is not 509.8 in `f32`.
-    #[test]
-    fn a_lines_center_is_the_mean_of_its_crossings() {
-        let mut across = line(Vec2::ZERO, Vec2::new(600.0, 0.0), 1.0);
-        assert_eq!(across.center(), None);
-        let crossing = |x: f32| WireCrossing {
-            wire: WireKey::Data(DataWire {
-                output: OutputPort::new(NodeId::unique(), PortId::new(1)),
-                input: InputPort::new(NodeId::unique(), PortId::new(1)),
-            }),
-            piece: 0,
-            along: x / 600.0,
-            point: Vec2::new(x, 0.0),
-            dir: Vec2::Y,
-        };
-        across.wires = [2.0, 6.0].map(crossing).to_vec();
-        assert_eq!(across.center(), Some(Vec2::new(4.0, 0.0)));
-        across.wires = [509.8; 3].map(crossing).to_vec();
-        assert_eq!(across.center(), Some(Vec2::new(509.8, 0.0)));
     }
 
     /// Over a wire of two pieces, the first crossing is the earliest along the line, whichever

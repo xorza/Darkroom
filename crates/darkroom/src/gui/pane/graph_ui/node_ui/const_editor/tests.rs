@@ -2,10 +2,30 @@ use super::*;
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Key;
-
-use palantir::Harness;
+use scenarium::{CompoundId, PortId};
 
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::test_internals::{self, Harness};
+
+/// The constant each editor sets.
+const TARGET: ConstTarget = ConstTarget::InterfaceDefault {
+    compound: CompoundId::from_u128(1),
+    port: PortId::new(1),
+};
+
+/// The constants the editors' rows gave.
+fn handed(h: &mut Harness) -> Vec<ConstValue> {
+    let actions = h.take_actions().into_iter();
+    actions
+        .map(|action| match action {
+            UiAction::SetConst { target, value } => {
+                assert_eq!(target, TARGET);
+                value
+            }
+            other => panic!("no editor raises {other:?}"),
+        })
+        .collect()
+}
 
 /// An input with nothing in it shows [`UNSET`] and takes no click; the row around it gets the
 /// press.
@@ -17,7 +37,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
         theme: &theme.const_editor.rest,
         wid,
     };
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let mut record = |ui: &mut Ui| {
         field.empty(ui);
     };
@@ -30,7 +50,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
     let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
-    assert_eq!(h.ui().focus(), None, "the click focuses nothing");
+    assert_eq!(h.window().focused(), None, "the click focuses nothing");
 }
 
 /// A constant of an unregistered type, an enum's included, shows as written and edits nothing.
@@ -42,7 +62,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     let library = Library::default();
     let wid = WidgetId::from_hash("const_editor::unknown");
     let value = ConstValue::Enum("Bicubic".to_string());
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
@@ -53,20 +73,20 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
             value: &value,
             data_type: DataType::Enum(EnumId::from_u128(78)),
             domain: &ValueDomain::Any,
+            target: TARGET,
         };
-        assert!(editor.show(ui).is_none());
+        editor.show(ui);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
     h.click(center);
     h.frame(&mut record);
-    assert_eq!(h.ui().focus(), None, "the click focuses nothing");
+    assert_eq!(h.window().focused(), None, "the click focuses nothing");
 }
 
-/// The text field commits through palantir's buffered `TextEdit`: Escape commits nothing and the
+/// The text field commits as palantir's `TextEdit` does: Escape commits nothing and the
 /// next session starts at the document value; Enter and a click elsewhere each commit what was
-/// typed once, and a blur after Enter commits nothing more. Commits are collected from every record
-/// pass, as a frame can run a second pass where the cancelled draft must not commit.
+/// typed once, and a blur after Enter commits nothing more.
 #[test]
 fn escape_drops_the_draft_and_enter_or_blur_commits() {
     #[derive(Debug)]
@@ -74,16 +94,21 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
         field: ConstField<'a>,
     }
     impl Probe<'_> {
-        /// Every commit any pass produced. The field fills a hugging host, taking its floor and
+        /// Every commit of the frame. The field fills a hugging host, taking its floor and
         /// leaving the harness's right side free to click.
-        fn frame(&self, h: &mut Harness) -> Vec<String> {
-            let mut commits = Vec::new();
+        fn frame(&self, h: &mut Harness) -> Vec<ConstValue> {
+            let field = self.field;
             h.frame(|ui| {
-                Panel::hstack()
-                    .id_salt("host")
-                    .show(ui, |ui| commits.extend(self.field.text(ui, "42")));
+                Panel::hstack().id_salt("host").show(ui, |ui| {
+                    field
+                        .text(ui, "42")
+                        .on_commit(ui, |text| UiAction::SetConst {
+                            target: TARGET,
+                            value: ConstValue::String(text),
+                        });
+                });
             });
-            commits
+            handed(h)
         }
 
         fn focus(&self, h: &mut Harness) {
@@ -106,14 +131,14 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
             wid: WidgetId::from_hash("const_editor::commit_rules"),
         },
     };
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     field.frame(&mut h);
 
     field.focus_and_type(&mut h);
     h.key(Key::Escape);
     assert_eq!(
         field.frame(&mut h),
-        Vec::<String>::new(),
+        Vec::<ConstValue>::new(),
         "Escape must not commit"
     );
     for later in 0..3 {
@@ -134,7 +159,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
     h.key(Key::Enter);
     assert_eq!(field.frame(&mut h).len(), 1, "Enter commits the draft once");
     h.click(elsewhere);
-    let commits: Vec<String> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
+    let commits: Vec<ConstValue> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
     assert!(
         commits.is_empty(),
         "a blur with no edit since Enter commits nothing: {commits:?}"
@@ -142,7 +167,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
 
     field.focus_and_type(&mut h);
     h.click(elsewhere);
-    let commits: Vec<String> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
+    let commits: Vec<ConstValue> = (0..2).flat_map(|_| field.frame(&mut h)).collect();
     assert_eq!(commits.len(), 1, "a click elsewhere commits the draft once");
 }
 
@@ -239,26 +264,6 @@ fn int_speed_floors_then_scales() {
     assert_eq!(int_speed(i64::MIN), 2_f64.libm_powi(63) * 0.01);
 }
 
-/// A commit sets the tightest kind its text reads as, and one that reads back as the value it
-/// replaced sets nothing.
-#[test]
-fn an_any_field_commits_only_a_real_edit() {
-    let text = |value: &str| ConstValue::String(value.to_string());
-    for (value, committed, set) in [
-        (ConstValue::Int(5), "+5", None),
-        (ConstValue::Float(3.0), "3", Some(ConstValue::Int(3))),
-        (ConstValue::Int(42), "43", Some(ConstValue::Int(43))),
-        (text("a"), "b", Some(text("b"))),
-        (text("42"), "42.5", Some(ConstValue::Float(42.5))),
-    ] {
-        assert_eq!(
-            any_edit(committed, &value),
-            set,
-            "{committed:?} over {value:?}"
-        );
-    }
-}
-
 /// A number with a span commits inside it: 1.7 into [0, 1] lands 1.0, -3 lands 0.0. The field's
 /// fill shows its place in the span: a quarter of its width at 0.25, none for a span with no
 /// ceiling, following a scrub while held.
@@ -271,10 +276,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     let library = Library::default();
     let wid = WidgetId::from_hash("const_editor::spanned");
     let span = ValueDomain::Float(FloatSpan::between(0.0, 1.0));
-    let mut h = Harness::builder(UVec2::new(200, 60)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
     let commit = |h: &mut Harness, domain: &ValueDomain, value: f64, typed: &str| {
         let value = ConstValue::Float(value);
-        let mut committed = Vec::new();
         let mut record = |ui: &mut Ui| {
             let editor = ConstEditor {
                 field: ConstField {
@@ -285,8 +289,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
                 value: &value,
                 data_type: DataType::Float,
                 domain,
+                target: TARGET,
             };
-            committed.extend(editor.show(ui));
+            editor.show(ui);
         };
         h.frame(&mut record);
         let fill = h.rect(wid.with("fill")).map(|rect| rect.size.w);
@@ -299,18 +304,21 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         h.type_text(typed);
         h.key(Key::Enter);
         h.frame(&mut record);
-        (committed, fill)
+        (handed(h), fill)
     };
-    let set = |value| ConstEdit::Set(ConstValue::Float(value));
     // 0.25 of the field's 200 px, the harness's width, which the field fills.
     let (committed, fill) = commit(&mut h, &span, 0.25, "1.7");
-    assert_eq!(committed, [set(1.0)]);
+    assert_eq!(committed, [ConstValue::Float(1.0)]);
     assert_eq!(fill, Some(50.0));
     let (committed, _) = commit(&mut h, &span, 0.5, "-3");
-    assert_eq!(committed, [set(0.0)]);
+    assert_eq!(committed, [ConstValue::Float(0.0)]);
     let unbounded = ValueDomain::Float(FloatSpan::at_least(0.0));
     let (committed, fill) = commit(&mut h, &unbounded, 0.5, "7");
-    assert_eq!(committed, [set(7.0)], "no ceiling to hold it under");
+    assert_eq!(
+        committed,
+        [ConstValue::Float(7.0)],
+        "no ceiling to hold it under"
+    );
     assert_eq!(fill, None, "no far end to fill toward");
 
     // A scrub moves the fill while it is held, before the commit moves the document's value:
@@ -327,8 +335,9 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             value: &value,
             data_type: DataType::Float,
             domain: &span,
+            target: TARGET,
         };
-        let _ = editor.show(ui);
+        editor.show(ui);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -365,8 +374,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     let library = library.build();
     let wid = WidgetId::from_hash("const_editor::enum");
     let value = ConstValue::Enum("maximum_mask".to_owned());
-    let mut picked = Vec::new();
-    let mut h = Harness::builder(UVec2::new(300, 200)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(300, 200));
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
@@ -377,10 +385,11 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
             value: &value,
             data_type: DataType::Enum(protection),
             domain: &ValueDomain::Any,
+            target: TARGET,
         };
         // At its own height, so the list has room below it.
         Panel::vstack().id_salt("column").show(ui, |ui| {
-            picked.extend(editor.show(ui));
+            editor.show(ui);
         });
     };
     h.frame(&mut record);
@@ -400,10 +409,8 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     h.click(row.id);
     h.frame(&mut record);
     assert_eq!(
-        picked,
-        [ConstEdit::Set(ConstValue::Enum(
-            "average_neutral".to_owned()
-        ))]
+        handed(&mut h),
+        [ConstValue::Enum("average_neutral".to_owned())]
     );
 }
 
@@ -427,7 +434,7 @@ fn every_editor_fills_its_column() {
     let library = library.build();
     let wide = ConstValue::Enum("wide".to_owned());
     let wids = ["picker", "float", "text", "empty"].map(WidgetId::from_hash);
-    let mut h = Harness::builder(UVec2::new(600, 200)).mono().build();
+    let mut h = test_internals::mono_harness(UVec2::new(600, 200));
     let widths = |h: &mut Harness, with_picker: bool| {
         h.frame(&mut |ui: &mut Ui| {
             Panel::vstack().id_salt("column").show(ui, |ui| {
@@ -441,12 +448,13 @@ fn every_editor_fills_its_column() {
                     value,
                     data_type,
                     domain,
+                    target: TARGET,
                 };
                 if with_picker {
                     let picker = DataType::Custom(config);
-                    let _ = editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui);
+                    editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui);
                 }
-                let _ = editor(
+                editor(
                     wids[1],
                     &ConstValue::Float(0.5),
                     DataType::Float,
@@ -454,7 +462,7 @@ fn every_editor_fills_its_column() {
                 )
                 .show(ui);
                 let text = ConstValue::String("hi".to_owned());
-                let _ = editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
+                editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
                 field(wids[3]).empty(ui);
             });
         });
@@ -475,4 +483,34 @@ fn every_editor_fills_its_column() {
     assert_eq!(float_w, floor);
     assert_eq!(text_w, floor);
     assert_eq!(empty_w, floor);
+}
+
+/// A checkbox hands over the value it does not hold.
+#[test]
+fn a_checkbox_hands_over_the_other_value() {
+    let theme = Theme::new(ColorScheme::Dark);
+    let library = Library::default();
+    let wid = WidgetId::from_hash("const_editor::bool");
+    let mut h = test_internals::mono_harness(UVec2::new(200, 60));
+    for cur in [false, true] {
+        let mut record = |ui: &mut Ui| {
+            let editor = ConstEditor {
+                field: ConstField {
+                    theme: &theme.const_editor.rest,
+                    wid,
+                },
+                library: &library,
+                value: &ConstValue::Bool(cur),
+                data_type: DataType::Bool,
+                domain: &ValueDomain::Any,
+                target: TARGET,
+            };
+            editor.show(ui);
+        };
+        h.frame(&mut record);
+        assert!(handed(&mut h).is_empty(), "nothing asked");
+        h.click(wid);
+        h.frame(&mut record);
+        assert_eq!(handed(&mut h), [ConstValue::Bool(!cur)]);
+    }
 }

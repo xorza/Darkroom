@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::{AgentWindow, InspectedWidget, PlayError, TextEdit, Ui};
+use palantir::{AgentWindow, AppQuery, AppRead, InspectedWidget, PlayError};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
@@ -55,7 +55,7 @@ impl Backend {
     /// hidden window answers and its next settle ends as it would have.
     pub(crate) fn read<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&App, &Ui) -> R + Send + 'static,
+        f: impl AppRead<App, R>,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {
@@ -65,12 +65,12 @@ impl Backend {
         self.answer("the read", answered)
     }
 
-    /// `f`, which changes the app, against the app and the frame it last ran, between two frames.
+    /// `f`, run as an update of the app between two frames.
     /// The next frame records, so the next settle shows what `f` changed. A panic in `f` on the
     /// window's thread ends the process, as any panic there does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&mut App, &mut Ui) -> R + Send + 'static,
+        f: impl AppQuery<App, R>,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {
@@ -83,7 +83,7 @@ impl Backend {
     /// Drop the dialog answers no dialog took; how many there were. A window that does not answer
     /// in time drops them once its thread goes on, as one left would answer the person's own dialog.
     pub(crate) fn drop_unanswered(&mut self) -> Result<usize, DriverError> {
-        let dropped = self.with_app(|app, _| app.dialogs_mut().drop_unanswered());
+        let dropped = self.with_app(|app, _, _| app.dialogs_mut().drop_unanswered());
         if dropped.is_err()
             && let Self::Window(window) = self
         {
@@ -182,10 +182,17 @@ impl Backend {
             Self::Offscreen(_) => UnsavedEdits::Discard,
             Self::Window(_) => UnsavedEdits::Refuse,
         };
-        if unsaved == UnsavedEdits::Refuse && self.with_app(|_, ui| TextEdit::request_commit(ui))? {
-            self.settle("the commit of the open edit")?;
+        if unsaved == UnsavedEdits::Refuse {
+            // An open field holds the focus, so with none there is no edit to wait for.
+            let focused = self.with_app(|_, window, commands| {
+                commands.commit_edit();
+                window.focused().is_some()
+            })?;
+            if focused {
+                self.settle("the commit of the open edit")?;
+            }
         }
-        let opened = self.with_app(move |app, _| {
+        let opened = self.with_app(move |app, _, _| {
             match &document {
                 Some(document) => app.open_driven(document, unsaved),
                 None => app.new_driven(unsaved),

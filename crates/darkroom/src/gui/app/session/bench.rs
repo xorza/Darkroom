@@ -21,8 +21,8 @@
 //! - **`drag`**: one node moves, and the wires on it reroute.
 //! - **`preview`**: the preview node the viewer shows publishes a new 24 MP image, as a run
 //!   publishes one.
-//! - **`click`**, CPU alone: a press and a release in turn on bare canvas, which the input stage
-//!   handles, so each frame records once.
+//! - **`click`**, CPU alone: a press and a release in turn on bare canvas, which the update
+//!   answers, so each frame records once.
 //! - **`typing`**, CPU alone: a key and a Backspace in turn in a text const, which a record reads,
 //!   so each frame records twice.
 //!
@@ -33,23 +33,25 @@
 //! the intents a command raises and their commit, or an undo.
 //!
 //! A scenario changes the editor as production does: the camera and the drag are one held
-//! gesture of edit intents through `Session::apply_edit`, whose relayout the frame takes.
+//! gesture of edit intents through `Session::apply_edit`, ahead of the frame.
 
-use common::{Buffer2, USize2};
-use imaginarium::PlanarImage;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use std::vec;
 
+use common::{Buffer2, USize2};
 use criterion::{BatchSize, Criterion};
 use glam::Vec2;
+use imaginarium::PlanarImage;
 use palantir::bench::backends::{Backend, Backends};
 use palantir::bench::case_group::CaseGroup;
 use palantir::bench::kind::{Kind, Scale};
 use palantir::bench::scene::{BENCH_DPR, BENCH_SURFACE};
 use palantir::internals::Timing;
 use palantir::{
-    App, ColorScheme, Harness, HarnessDepth, Key, PointerButton, RecordPass, Ui, WindowToken,
+    App, Assets, ColorScheme, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window,
+    WindowSettings,
 };
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
 use scenarium::{
@@ -77,12 +79,14 @@ use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
 use crate::gui::pane::graph_ui::canvas;
+use crate::gui::stage::Stage;
 use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
+use crate::gui::theme::checker::Checker;
+use crate::gui::ui_action::UiAction;
 
 const DOCUMENT: &str = "src/gui/app/session/bench.darkroom";
 /// The blend the `drag` scenario moves: on screen at the document's camera, with four wires on it.
@@ -97,8 +101,14 @@ const ZOOM_IN: f32 = 1.1;
 /// The most a case waits for the viewer's full image, which the converter's thread makes.
 const FULL_IMAGE_WAIT: Duration = Duration::from_secs(60);
 /// Where the `click` scenario presses, in the canvas: bare, past the toolbar and above the nodes.
-const BARE_CANVAS: Vec2 = Vec2::new(80.0, 20.0);
+const BARE_CANVAS: Vec2 = Vec2::new(300.0, 20.0);
 const TEXT_CONST: &str = "frameNo_";
+/// The node [`TEXT_CONST`] is of.
+const TYPED: NodeId = NodeId::from_u128(0x2038_0988_300d_4857_af58_7497_acd6_848a);
+/// Where the `typing` scenario puts that node in the canvas, and the zoom: one at which a node
+/// shows its fields, as the document's own shows titles alone.
+const TYPED_AT: Vec2 = Vec2::new(200.0, 100.0);
+const TYPING_ZOOM: f32 = 0.5;
 const SETTLE_FRAMES: u32 = 4;
 /// The large graph's grid and the distance between two of its nodes: past a node's own size, so five columns and two rows of it fill the canvas.
 const LARGE_COLS: usize = 40;
@@ -237,9 +247,12 @@ impl WholeEdit {
 /// The editor's state as `App` holds it, over the document.
 #[derive(Debug)]
 struct Editor {
+    assets: Assets,
+    window: WindowSettings,
     session: Session,
     library: RuntimeLibrary,
     theme: Theme,
+    checker: Checker,
     run_state: RunState,
     shared: SharedLibrary,
     preferences: Preferences,
@@ -266,18 +279,18 @@ struct Pipeline {
 }
 
 impl Editor {
-    fn new(scene: Scene) -> Self {
+    fn new(scene: Scene, assets: Assets) -> Self {
         let library = RuntimeLibrary::stock();
         match scene {
-            Scene::Pipeline => Self::pipeline(library),
+            Scene::Pipeline => Self::pipeline(library, assets),
             Scene::Large => {
                 let open = OpenDocument::over(large_graph(library.cur()));
-                Self::over(open, library)
+                Self::over(open, library, assets)
             }
         }
     }
 
-    fn pipeline(library: RuntimeLibrary) -> Self {
+    fn pipeline(library: RuntimeLibrary, assets: Assets) -> Self {
         let open = open_document(&library);
         let document = open.document();
         let pipeline = Pipeline {
@@ -289,7 +302,7 @@ impl Editor {
                 pos: document.main_view.node_placements[&DRAGGED].pos,
             }]),
         };
-        let mut editor = Self::over(open, library);
+        let mut editor = Self::over(open, library, assets);
         editor.pipeline = Some(pipeline);
         // The viewer follows the published node, as a press on its card makes it.
         editor.session.apply_edits(
@@ -297,15 +310,23 @@ impl Editor {
             editor.library.cur(),
             &mut editor.requests,
         );
+        editor.publish_previews();
         editor
     }
 
-    fn over(open: OpenDocument, library: RuntimeLibrary) -> Self {
+    fn over(open: OpenDocument, library: RuntimeLibrary, mut assets: Assets) -> Self {
         let camera = open.document().main_view.viewport;
+        let theme = Theme::new(ColorScheme::Dark);
         Self {
+            window: WindowSettings {
+                dark: assets.load_theme(theme.palantir.clone()).unwrap(),
+                ..WindowSettings::default()
+            },
+            checker: Checker::load(&mut assets, &theme),
+            assets,
             session: Session::new(open),
             library,
-            theme: Theme::new(ColorScheme::Dark),
+            theme,
             run_state: RunState::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
@@ -316,15 +337,13 @@ impl Editor {
     }
 
     /// Land an image on every preview node, as a finished run does.
-    fn publish_previews(&mut self, ui: &Ui) {
-        let Some(pipeline) = &self.pipeline else {
-            return;
-        };
+    fn publish_previews(&mut self) {
+        let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
         for (idx, node) in pipeline.previews.iter().enumerate() {
             let card = pipeline.converted[idx % 2].card();
             self.run_state
                 .previews_mut()
-                .land_converted(ui, *node, card);
+                .land_converted(&mut self.assets, *node, card);
         }
     }
 
@@ -360,21 +379,34 @@ impl Editor {
             .set_downsample(ImageDownsample::Single);
     }
 
-    fn advance(&mut self, scenario: Scenario, ui: &Ui, n: u32) {
+    fn advance(&mut self, scenario: Scenario, n: u32) {
         // One held drag for the whole run, so its frames fold into one undo entry.
         let gesture = GestureId::default().next();
-        self.run_state.previews_mut().land(ui);
+        self.run_state.previews_mut().land(&mut self.assets);
         let mut held = None;
         let intent = match scenario {
-            Scenario::Cached | Scenario::Click | Scenario::Typing => return,
+            Scenario::Cached | Scenario::Click => return,
+            Scenario::Typing => {
+                let view = &self.session.open.document().main_view;
+                let to = Viewport {
+                    pan: TYPED_AT - view.node_placements[&TYPED].pos * TYPING_ZOOM,
+                    zoom: TYPING_ZOOM,
+                };
+                if view.viewport == to {
+                    return;
+                }
+                GraphIntent::SetViewport { to }
+            }
             // Its publishes would replace the image the viewer is waiting for.
             Scenario::Preview if self.converts_full() => return,
             Scenario::Preview => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
                 let card = pipeline.converted[(n % 2) as usize].card();
-                self.run_state
-                    .previews_mut()
-                    .land_converted(ui, ProgramId::from(PUBLISHED), card);
+                self.run_state.previews_mut().land_converted(
+                    &mut self.assets,
+                    ProgramId::from(PUBLISHED),
+                    card,
+                );
                 return;
             }
             Scenario::Pan => {
@@ -411,46 +443,53 @@ impl Editor {
 
     fn run_commands(&mut self) {
         while let Some(command) = self.requests.pop_app() {
-            let AppCommand::View(ViewCommand::ConvertFull {
-                program_id,
-                max_dim,
-            }) = command
-            else {
-                panic!("a frame with no input raises only a viewer's ask: {command:?}");
+            let AppCommand::View(ViewCommand::ConvertFull { program_id }) = command else {
+                panic!("a frame of a scenario raises only a viewer's ask: {command:?}");
             };
             if self.converts_full() {
-                self.run_state
-                    .previews_mut()
-                    .convert_full(program_id, max_dim);
+                self.run_state.previews_mut().convert_full(program_id);
             }
         }
     }
 }
 
-/// The sweeps, the input stage and the record passes as `App` runs them.
+/// The update and the record as `App` runs them.
 impl App for Editor {
-    fn record(&mut self, _: WindowToken, ui: &mut Ui) {
-        let pass = ui.record_pass();
-        if pass != RecordPass::Second {
-            self.run_state
-                .previews_mut()
-                .reconcile(self.session.open.document());
-            self.session.reconcile_caches();
-        }
-        let ctx = AppCtx::new(
-            &self.theme,
-            self.library.cur(),
-            &self.run_state,
-            &self.shared,
-            self.preferences.run_mode,
-            None,
-        );
-        let mut stage = Stage {
-            ctx,
-            out: &mut self.requests,
-        };
-        self.session.open_pass(ui, &mut stage);
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
         self.run_commands();
+        self.run_state
+            .previews_mut()
+            .reconcile(self.session.open.document());
+        let mut stage = Stage {
+            ctx: AppCtx::new(
+                &self.theme,
+                self.library.cur(),
+                &self.run_state,
+                &self.shared,
+                self.preferences.run_mode,
+                None,
+            ),
+            window,
+            out: &mut self.requests,
+            commands,
+        };
+        self.session.open_update(&mut stage);
+        for action in actions {
+            self.session.answer(action, &mut stage);
+        }
+        self.session.settle(&mut stage);
+        self.run_commands();
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        let ui = frame.begin(self.window.clone());
         let ctx = AppCtx::new(
             &self.theme,
             self.library.cur(),
@@ -461,17 +500,13 @@ impl App for Editor {
         );
         self.session.record(
             ui,
-            &mut Stage {
-                ctx,
-                out: &mut self.requests,
-            },
+            ctx,
             WindowParts {
-                preferences: &mut self.preferences,
+                preferences: &self.preferences,
                 status: StatusInputs::default(),
+                checker: self.checker.tile(),
             },
         );
-        self.run_commands();
-        self.requests.spend_relayout(ui);
     }
 }
 
@@ -536,7 +571,7 @@ fn stacked_frame(level: f32) -> DynamicValue {
 
 /// The input of frame `n` of `scenario`. Each press leaves the double-click span behind, so each is
 /// its own click. The focus goes to the text const on the first frame it shows.
-fn play_input(scenario: Scenario, frontend: &mut Harness, n: u32) {
+fn play_input(scenario: Scenario, frontend: &mut Harness<UiAction>, n: u32) {
     match scenario {
         // The first frames lay the canvas out, so a press has a rect to land in.
         Scenario::Click if n < 2 => {}
@@ -550,10 +585,10 @@ fn play_input(scenario: Scenario, frontend: &mut Harness, n: u32) {
             }
         }
         Scenario::Typing => {
-            if frontend.ui().focus().is_none() {
+            if frontend.window().focused().is_none() {
                 let field = frontend.widgets(Some(TEXT_CONST)).first().map(|w| w.id);
                 if let Some(field) = field {
-                    frontend.ui_mut().set_focus(field);
+                    frontend.command(|commands| commands.focus(field));
                 }
             } else if n.is_multiple_of(2) {
                 frontend.key(Key::Char('x'));
@@ -574,9 +609,9 @@ struct FrameCase {
 }
 
 impl FrameCase {
-    /// Build the frame with `build`, run it through [`SETTLE_FRAMES`], check its paint, then time
-    /// frames.
-    fn measure<F>(self, group: &mut CaseGroup<'_>, build: impl Fn() -> F)
+    /// Build the frame and what the editor loads through with `build`, run it through
+    /// [`SETTLE_FRAMES`], check its paint, then time frames.
+    fn measure<F>(self, group: &mut CaseGroup<'_>, build: impl Fn() -> (F, Assets))
     where
         F: FnMut(&mut Editor, u32) -> FramePaint,
     {
@@ -586,8 +621,8 @@ impl FrameCase {
             backend,
         } = self;
         group.bench_function(backend.case(scenario.label()), |b| {
-            let mut frame = build();
-            let mut editor = Editor::new(scene);
+            let (mut frame, assets) = build();
+            let mut editor = Editor::new(scene, assets);
             let mut n = 0u32;
             let mut step = |editor: &mut Editor| {
                 let paint = frame(editor, n);
@@ -658,49 +693,37 @@ fn frames(c: &mut Criterion, backends: &Backends, scene: Scene) {
             match backend {
                 Backend::Cpu => case.measure(&mut group, || {
                     let mut frontend = Harness::builder(BENCH_SURFACE)
+                        .actions()
                         .system_scale(BENCH_DPR)
                         .depth(HarnessDepth::Compose)
                         .build();
-                    frontend
-                        .ui_mut()
-                        .set_scheme_theme(ColorScheme::Dark, Theme::new(ColorScheme::Dark).palantir)
-                        .unwrap();
-                    let mut published = false;
-                    move |editor: &mut Editor, n: u32| {
-                        let ui = frontend.ui_mut();
-                        if !published {
-                            editor.publish_previews(ui);
-                            published = true;
-                        }
-                        editor.advance(scenario, ui, n);
+                    let assets = frontend.assets();
+                    let frame = move |editor: &mut Editor, n: u32| {
+                        editor.advance(scenario, n);
                         play_input(scenario, &mut frontend, n);
                         frontend.frame_app(editor).paint
-                    }
+                    };
+                    (frame, assets)
                 }),
                 Backend::Gpu => case.measure(&mut group, || {
                     let gpu = backends.device(Timing::PassOnly);
                     let target = gpu.target("darkroom.editor_frame", BENCH_SURFACE);
                     let mut host = OffscreenHost::builder(gpu.handles())
+                        .actions()
                         .collect_gpu_stats(false)
                         .swapchain_present()
                         .build();
-                    host.ui_mut()
-                        .set_scheme_theme(ColorScheme::Dark, Theme::new(ColorScheme::Dark).palantir)
-                        .unwrap();
-                    let mut published = false;
-                    move |editor: &mut Editor, n: u32| {
-                        if !published {
-                            editor.publish_previews(host.ui_mut());
-                            published = true;
-                        }
-                        editor.advance(scenario, host.ui_mut(), n);
+                    let assets = host.assets();
+                    let frame = move |editor: &mut Editor, n: u32| {
+                        editor.advance(scenario, n);
                         let paint = host
                             .set_system_scale(BENCH_DPR)
                             .frame(target.as_target(), editor)
                             .paint;
                         gpu.wait();
                         paint
-                    }
+                    };
+                    (frame, assets)
                 }),
             }
         }
@@ -769,10 +792,11 @@ mod tests {
     /// of it in view.
     #[test]
     fn the_large_graph_shows_ten_of_its_thousand_nodes() {
-        let mut editor = Editor::new(Scene::Large);
         let mut frontend = Harness::builder(BENCH_SURFACE)
+            .actions()
             .system_scale(BENCH_DPR)
             .build();
+        let mut editor = Editor::new(Scene::Large, frontend.assets());
         for _ in 0..SETTLE_FRAMES {
             frontend.frame_app(&mut editor);
         }

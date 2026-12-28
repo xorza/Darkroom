@@ -6,25 +6,25 @@ pub(crate) mod node_palette;
 pub(crate) mod palette_rows;
 
 use std::iter;
-use std::mem;
 
 use glam::Vec2;
-use palantir::{Ui, WidgetId};
+use palantir::{Configure, Key, Menu, Scroll, SizeSpec, UiCommands, WidgetId};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
-use crate::gui::pane::graph_ui::canvas::Aim;
-use crate::gui::pane::graph_ui::gesture::anchored_menu::{AnchoredMenu, PopupShape};
+use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::gesture::aim::Aim;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{NodePalette, Opening};
+use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::NodePalette;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
+use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// What an open palette picks a node for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -41,17 +41,16 @@ pub(crate) enum Purpose {
 /// Right-click or double-click on empty canvas → popup listing every `Func` the context's library
 /// holds plus the built-in specials: under their categories with no query, ranked by match with
 /// one. A click or Enter on the focused row emits the intent that adds it at the click's world
-/// position. Outside-click and Esc dismiss.
+/// position. Outside-click and Esc dismiss. It is the canvas's menu, so palantir keeps whether it
+/// is open, and this what it was opened for.
 #[derive(Default, Debug)]
 pub(crate) struct NewNodeUi {
-    menu: AnchoredMenu,
-    /// Inner-canvas pre-transform position of the current open, so the node lands under the click.
+    /// Inner-canvas pre-transform position of the last open, so the node lands under the click.
     world_pos: Vec2,
     purpose: Purpose,
     /// The palette's search box, cleared on each open; filters and ranks the entries by name,
     /// category and description, case-insensitively.
     search: Search,
-    opening: Opening,
 }
 
 /// The palette's search text, its case-folded copy, and the rows it matched, together so the fold
@@ -67,8 +66,7 @@ struct Search {
 }
 
 impl Search {
-    /// Folds this frame's text and reports whether the fold changed. Compared before it is
-    /// rebuilt, so an unchanged query costs no write.
+    /// Folds the text and reports whether the fold changed.
     fn fold(&mut self) -> bool {
         let lowered = || self.text.chars().flat_map(char::to_lowercase);
         if lowered().eq(self.folded.chars()) {
@@ -78,73 +76,118 @@ impl Search {
         self.folded.extend(lowered());
         true
     }
+
+    /// List what `palette` has for the query, the first row focused.
+    fn list(&mut self, palette: &NodePalette<'_>) {
+        palette.filter(self);
+        self.focused = 0;
+    }
+
+    /// Have the list show the focused row, as the query or a key moved it.
+    fn reveal(&self, commands: &mut UiCommands) {
+        Scroll::reveal(commands, results_wid(), node_palette::row_wid(self.focused));
+    }
+
+    /// List the rows anew: the focus stays on its row, or goes to the first where that row went.
+    fn follow(&mut self, palette: &NodePalette<'_>) {
+        let focused = self.rows.get(self.focused);
+        palette.filter(self);
+        self.focused = focused
+            .and_then(|listed| self.rows.pos(listed))
+            .unwrap_or(0);
+    }
 }
 
 impl NewNodeUi {
-    /// Closes the palette and drops what it was open for, keeping the buffers' allocation.
-    pub(crate) fn reset(&mut self) {
-        self.menu.reset();
-        self.purpose = Purpose::Add;
-        self.search.text.clear();
-        self.search.folded.clear();
-        self.opening = Opening::Standing;
-    }
-
-    pub(crate) const fn in_flight(&self) -> bool {
-        self.menu.is_open()
-    }
-
-    /// Opens the palette for `purpose` at the pane's [`Aim`].
-    pub(crate) fn open(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, purpose: Purpose) {
-        let Some(aim) = Aim::of(ui, graph_ctx) else {
-            return;
-        };
+    /// Opens the palette for `purpose` at `aim`.
+    pub(crate) fn open(&mut self, purpose: Purpose, aim: Aim, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.world_pos = aim.world;
         self.purpose = purpose;
-        self.menu.open_at(aim.window);
-        // Fresh open: empty the filter, filter afresh and focus the search field.
+        let canvas = canvas::outer_wid(stage.ctx.graph());
+        Menu::open_at(stage.commands, canvas, aim.window);
         self.search.text.clear();
-        self.opening = Opening::Fresh;
+        self.search.folded.clear();
+        let palette = self.palette(stage.ctx);
+        self.search.list(&palette);
+        // One opened again before the last was gone from a record keeps that one's scroll.
+        Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
     }
 
-    /// Records the palette while open, and raises what a pick means: the `AddNode` with the wire
-    /// whose drop opened it laid onto the port its row names, or the Replace dialog.
-    pub(crate) fn record(&mut self, ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>) {
-        let graph_ctx = stage.ctx;
-        if !self.menu.is_open() {
-            return;
+    /// Lists the rows anew where the definitions they were read off moved. A closed palette's too,
+    /// as one opened in this very update counts as open only after it.
+    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
+        if self.search.at != graph_ctx.read_at() {
+            let palette = self.palette(graph_ctx);
+            self.search.follow(&palette);
         }
-        let opening = mem::take(&mut self.opening);
+    }
 
+    /// The search field holds `query`.
+    pub(crate) fn search(&mut self, query: String, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        self.search.text = query;
+        if self.search.fold() {
+            let palette = self.palette(stage.ctx);
+            self.search.list(&palette);
+            self.search.reveal(stage.commands);
+        }
+    }
+
+    /// Move the focused row by Up or Down.
+    pub(crate) fn walk(&mut self, key: Key, commands: &mut UiCommands) {
+        let search = &mut self.search;
+        let to = match key {
+            Key::ArrowDown => (search.focused + 1).min(search.rows.len().saturating_sub(1)),
+            Key::ArrowUp => search.focused.saturating_sub(1),
+            _ => return,
+        };
+        if to != search.focused {
+            search.focused = to;
+            search.reveal(commands);
+        }
+    }
+
+    /// Pick the focused row, which closes the palette.
+    pub(crate) fn submit(&self, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        if self.pick(self.search.focused, stage) {
+            Menu::close(stage.commands, canvas::outer_wid(stage.ctx.graph()));
+        }
+    }
+
+    /// Records the palette while open.
+    pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         // The results scroll in what the cap leaves under the search row.
         let surface = ui.display().logical_rect();
         let max_height = popup_cap(graph_ctx.theme(), surface.size.h);
-        let search = &mut self.search;
-        // Rows are picked at the position the open captured, not where the pointer has drifted.
-        let pos = self.world_pos;
-        let shape = PopupShape {
-            id_salt: "new_node_popup",
-            max_height: Some(max_height),
-        };
+        Menu::for_id(canvas::outer_wid(graph_ctx.graph()))
+            .size(SizeSpec::HUG)
+            .max_size((f32::INFINITY, max_height))
+            .show(ui, |ui| self.palette(graph_ctx).body(ui, &self.search));
+    }
+
+    fn palette<'a>(&self, graph_ctx: GraphCtx<'a>) -> NodePalette<'a> {
         let (replacing, dropped) = match self.purpose {
             Purpose::Add => (false, None),
             Purpose::Wire(source) => (false, DroppedEnd::of(graph_ctx, source)),
             Purpose::Replace(_) => (true, None),
         };
-        let chosen = self.menu.show(ui, shape, |ui| {
-            let palette = NodePalette {
-                graph_ctx,
-                pos,
-                opening,
-                replacing,
-                dropped,
-            };
-            palette.body(ui, search)
-        });
+        NodePalette {
+            graph_ctx,
+            // Rows are picked at the position the open captured, not where the pointer has drifted.
+            pos: self.world_pos,
+            replacing,
+            dropped,
+        }
+    }
 
-        let Some(picked) = chosen else {
-            return;
+    /// Raises what a pick of the row listed at `idx` means: the `AddNode` with the wire whose drop
+    /// opened the palette laid onto the port the row names, or the Replace dialog. `false` where the
+    /// row's entry is gone.
+    pub(crate) fn pick(&self, idx: usize, stage: &mut Stage<'_, GraphCtx<'_>>) -> bool {
+        let palette = self.palette(stage.ctx);
+        let Some(picked) = self.search.rows.get(idx).and_then(|row| palette.pick(row)) else {
+            return false;
         };
+        let graph = stage.ctx.graph();
         if let Purpose::Replace(node_id) = self.purpose {
             let GraphIntent::AddNode { node, .. } = picked.add else {
                 unreachable!("a palette pick adds a node");
@@ -154,17 +197,17 @@ impl NewNodeUi {
                 "a replace lists no library entry"
             );
             stage.out.push_app(AppCommand::ProposeReplace {
-                graph: stage.ctx.graph(),
+                graph,
                 node_id,
                 with: Box::new(node),
             });
-            return;
+            return true;
         }
-        let graph = stage.ctx.graph();
         let mut plan = Plan::default();
         plan.bring(picked.brought);
         plan.graph(graph, iter::once(picked.add).chain(picked.wire));
         stage.out.push_plan(graph, plan);
+        true
     }
 }
 

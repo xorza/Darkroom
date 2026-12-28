@@ -5,6 +5,7 @@ use palantir::{Modifiers, PointerButton};
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::gesture::selection_ui::border;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::theme::Theme;
@@ -73,11 +74,17 @@ fn a_band_cut_off_selects_nothing() {
     h.frame();
     h.ui.drag_to(Vec2::new(700.0, 60.0));
     h.frame();
-    assert_eq!(h.graph_ui.gestures.selection_ui.preview().unwrap().len(), 1);
+    let Some(HeldGesture::Band(band)) = h.graph_ui.gestures.held() else {
+        panic!("the band is held");
+    };
+    assert_eq!(band.preview().len(), 1);
     h.ui.on_input(InputEvent::SurfaceFocusLost);
     let cut = h.frame();
     assert!(cut.is_empty(), "{cut:?}");
-    assert!(!h.graph_ui.gestures.selection_ui.in_flight());
+    assert!(!matches!(
+        h.graph_ui.gestures.held(),
+        Some(HeldGesture::Band(_))
+    ));
 }
 
 /// A Shift-band commits the union of what it swept and what was already selected, counting a node
@@ -116,9 +123,8 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
         ),
         "the shift band commits both nodes exactly once: {intents:?} (a = {a:?}, b = {b:?})"
     );
-    assert_eq!(
-        h.graph_ui.gestures.selection_ui.preview(),
-        None,
+    assert!(
+        h.graph_ui.gestures.held().is_none(),
         "the release frame paints the committed set, which its drain just wrote"
     );
 }

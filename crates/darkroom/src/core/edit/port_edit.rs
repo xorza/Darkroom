@@ -18,11 +18,13 @@
 use std::mem;
 
 use scenarium::{
-    ConstValue, DataType, EventDecl, InputDecl, Interface, Library, Numbered, OutputDecl, PortId,
-    ValueDomain,
+    CompoundId, ConstValue, DataType, EventDecl, GraphSet, InputDecl, Interface, Library, Numbered,
+    OutputDecl, PortId, ValueDomain,
 };
 
 use crate::core::document::free_name::free_name;
+use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_request::DocumentRequest;
 
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,12 +91,27 @@ pub(crate) enum PortEdit {
     AddEvent {
         port: PortId,
     },
-    /// Give the interface the trigger an instance hears on its pin, or take it away. A blank name
-    /// keeps the trigger's own.
+    /// Give the interface the trigger an instance hears on its pin, or take it away.
     SetTrigger(Option<EventDecl>),
+    /// Name the trigger, trimmed; a blank name keeps its own.
+    RenameTrigger(String),
 }
 
 impl PortEdit {
+    /// The request to change the interface of `compound` so; `None` where `graphs` lacks it.
+    pub(crate) fn of(
+        self,
+        compound: CompoundId,
+        graphs: &GraphSet,
+        library: &Library,
+    ) -> Option<DocumentRequest> {
+        let held = graphs.compound(compound)?;
+        Some(DocumentRequest::Compound(CompoundIntent::SetInterface {
+            id: compound,
+            to: Box::new(self.apply(&held.decl.interface, library)),
+        }))
+    }
+
     /// The interface this edit leaves of `interface`: the same one for an edit of a stale port or
     /// a default its port's type does not take, an enum's by the variants `library` registers.
     pub(crate) fn apply(self, interface: &Interface, library: &Library) -> Interface {
@@ -177,15 +194,12 @@ impl PortEdit {
                     .events
                     .push(Numbered::new(port, EventDecl::new(name)));
             }
-            Self::SetTrigger(trigger) => {
-                let held = events.trigger.take();
-                events.trigger = trigger.and_then(|trigger| {
-                    let name = match trigger.name.trim() {
-                        "" => held?.name,
-                        named => named.to_owned(),
-                    };
-                    Some(EventDecl { name, ..trigger })
-                });
+            Self::SetTrigger(trigger) => events.trigger = trigger,
+            Self::RenameTrigger(name) => {
+                let name = name.trim();
+                if let Some(trigger) = events.trigger.as_mut().filter(|_| !name.is_empty()) {
+                    name.clone_into(&mut trigger.name);
+                }
             }
         }
         // The events go with the data ports, so an edit of one list keeps the others.
@@ -525,7 +539,7 @@ mod tests {
         .apply(&with, &Library::default());
         assert_eq!(events(&removed), strings(&["failed"]));
         let retriggered =
-            PortEdit::SetTrigger(Some(EventDecl::new("start"))).apply(&with, &Library::default());
+            PortEdit::RenameTrigger(" start ".to_owned()).apply(&with, &Library::default());
         assert_eq!(retriggered.trigger(), Some(&EventDecl::new("start")));
         assert_eq!(events(&retriggered), events(&with), "the events stay");
         for blank in ["", "  "] {
@@ -538,7 +552,7 @@ mod tests {
                 assert_eq!(cleared, with, "a blank name on {side:?} changes nothing");
             }
             assert_eq!(
-                PortEdit::SetTrigger(Some(EventDecl::new(blank))).apply(&with, &Library::default()),
+                PortEdit::RenameTrigger(blank.to_owned()).apply(&with, &Library::default()),
                 with,
                 "a blank name keeps the trigger's own"
             );

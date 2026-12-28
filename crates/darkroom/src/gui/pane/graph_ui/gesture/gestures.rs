@@ -1,407 +1,385 @@
-//! [`Gestures`]: the canvas's controllers, and what the frame's input means among them.
+//! [`Gestures`]: what a pointer holds on a graph pane, and the palette over it.
 
-use std::mem;
+use std::collections::BTreeSet;
 
-use palantir::{EditableLabel, Key, Modifiers, PointerAction, PointerButton, PointerEdge, Ui};
-use scenarium::{Node, NodeId};
+use palantir::{Click, Drag, DragPhase, Menu, Modifiers, PointerButton};
+use scenarium::Node;
 
 use crate::core::document::item_id::ItemId;
-use crate::core::document::tie::TieId;
+use crate::core::document::viewport::Viewport;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
-use crate::core::edit::graph_intent::drag_start::DragStart;
-use crate::gui::frame::stage::Stage;
+use crate::gui::frame::canvas_action::ClickTarget;
+use crate::gui::frame::grip::Grip;
+use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::{
-    CanvasGesture, CanvasInput, Escape, EscapeScope, PointerClaim,
-};
-use crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi;
+use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
+use crate::gui::pane::graph_ui::gesture::aim::Aim;
+use crate::gui::pane::graph_ui::gesture::breaker_ui;
+use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
-use crate::gui::pane::graph_ui::gesture::node_menu_ui::NodeMenuUi;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::pane::graph_ui::gesture::preview_drag;
 use crate::gui::pane::graph_ui::gesture::selection_ui::SelectionUi;
 use crate::gui::pane::graph_ui::gesture::subscription_ui::SubscriptionUi;
-use crate::gui::pane::graph_ui::gesture::tie_ui::TieUi;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_menu_ui::TieMenuUi;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{self, TieWidgets};
+use crate::gui::pane::graph_ui::gesture::tie_ui;
+use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::KnobDrag;
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
-use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
-use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
+use crate::gui::pane::graph_ui::probe::scribble::Scribble;
+use crate::gui::pane::graph_ui::probe::tie_line::TieLine;
+use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::wid;
+use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::stage::Stage;
 
-/// The controllers of the gestures in flight, which the canvas drives once a frame on the input
-/// stage and whose popups and previews it records. Apart from the geometry, so one borrows mutably
-/// beside a shared borrow of the other.
-///
-/// Refused: a `Controller` trait, as the set is closed and the order of calls is the design;
-/// replacing the group on a reset, which throws away the buffers each grows.
+/// The one drag that holds the pointer, the camera's beside it, and what the palette was opened
+/// for.
 #[derive(Debug, Default)]
 pub(crate) struct Gestures {
-    /// The one group drag a pointer holds, latched off a node's, a tie's or a preview spawn's
-    /// press.
-    pub(crate) group_drag: GroupDrag,
-    pub(crate) breaker_ui: BreakerUi,
-    pub(crate) wire_ui: WireUi,
-    pub(crate) subscription_ui: SubscriptionUi,
-    pub(crate) new_node_ui: NewNodeUi,
-    pub(crate) node_menu: NodeMenuUi,
-    pub(crate) selection_ui: SelectionUi,
-    pub(crate) tie_ui: TieUi,
-    pub(crate) tie_widgets: TieWidgets,
-    pub(crate) tie_menu: TieMenuUi,
+    held: Option<Held>,
     pub(crate) camera: CameraGesture,
-    /// The frame's edges, kept so each frame reuses the capacity: at most three a button.
-    actions: Vec<PointerAction>,
+    pub(crate) new_node_ui: NewNodeUi,
+}
+
+/// A drag in flight, by what it holds. A step of another grip, or of one that Esc ended, finds
+/// nothing here and does nothing.
+#[derive(Debug)]
+struct Held {
+    grip: Grip,
+    /// Its last step, taken again where the canvas moves under a still pointer.
+    last: Drag,
+    /// The camera that step was read through.
+    camera: Viewport,
+    gesture: HeldGesture,
+}
+
+/// What a held drag does.
+#[derive(Debug)]
+pub(crate) enum HeldGesture {
+    Group(GroupDrag),
+    Wire(WireUi),
+    Event(SubscriptionUi),
+    Band(SelectionUi),
+    Cut(Scribble),
+    Tie(TieLine),
+    Knob(KnobDrag),
+}
+
+/// Whether a gesture of another pane holds the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PointerClaim {
+    Free,
+    Held,
 }
 
 impl Gestures {
-    /// Drops every in-flight gesture, keeping the buffers the controllers grow. Destructured so a
-    /// field added here does not compile until it is dropped or named as surviving.
+    /// Drops every gesture.
     pub(crate) fn reset(&mut self) {
-        let Self {
-            group_drag,
-            breaker_ui,
-            wire_ui,
-            subscription_ui,
-            new_node_ui,
-            node_menu,
-            selection_ui,
-            tie_ui,
-            tie_widgets,
-            tie_menu,
-            camera,
-            actions: _,
-        } = self;
-        breaker_ui.reset();
-        wire_ui.reset();
-        group_drag.reset();
-        subscription_ui.reset();
-        new_node_ui.reset();
-        node_menu.reset();
-        selection_ui.reset();
-        tie_ui.reset();
-        tie_widgets.reset();
-        tie_menu.reset();
-        camera.reset();
+        self.held = None;
+        self.camera.reset();
     }
 
-    /// Whether a gesture, a menu or the palette is in flight, which Esc cancels before it would
-    /// deselect. Destructured like [`Self::reset`].
+    /// Whether a gesture is in flight, which Esc cancels before it would deselect. An open menu or
+    /// palette takes the Esc itself.
     pub(crate) const fn in_flight(&self) -> bool {
-        let Self {
-            group_drag,
-            breaker_ui,
-            wire_ui,
-            subscription_ui,
-            new_node_ui,
-            node_menu,
-            selection_ui,
-            tie_ui,
-            tie_widgets,
-            tie_menu,
-            camera,
-            actions: _,
-        } = self;
-        group_drag.in_flight()
-            || breaker_ui.in_flight()
-            || wire_ui.in_flight()
-            || subscription_ui.in_flight()
-            || new_node_ui.in_flight()
-            || node_menu.in_flight()
-            || selection_ui.in_flight()
-            || tie_ui.in_flight()
-            || tie_widgets.in_flight()
-            || tie_menu.in_flight()
-            || camera.in_flight()
+        self.held.is_some() || self.camera.in_flight()
     }
 
-    /// Whether a gesture holds a pressed button. A second one latches none beside it, but for the
-    /// camera's, which moves the canvas under any. Destructured like [`Self::reset`].
-    const fn pointer_held(&self) -> bool {
-        let Self {
-            group_drag,
-            breaker_ui,
-            wire_ui,
-            subscription_ui,
-            new_node_ui: _,
-            node_menu: _,
-            selection_ui,
-            tie_ui,
-            tie_widgets,
-            tie_menu: _,
-            camera: _,
-            actions: _,
-        } = self;
-        group_drag.in_flight()
-            || breaker_ui.in_flight()
-            || wire_ui.in_flight()
-            || subscription_ui.in_flight()
-            || selection_ui.in_flight()
-            || tie_ui.in_flight()
-            || tie_widgets.in_flight()
-    }
-
-    /// What an Esc acts on over `panes`, every pane in view.
-    pub(crate) fn escape_scope<'a>(panes: impl IntoIterator<Item = &'a Self>) -> EscapeScope {
-        if panes.into_iter().any(Self::in_flight) {
-            EscapeScope::Gestures
-        } else {
-            EscapeScope::Selection
-        }
-    }
-
-    /// Whether a gesture of one of `panes` holds the pointer.
-    pub(crate) fn pointer_claim<'a>(panes: impl IntoIterator<Item = &'a Self>) -> PointerClaim {
-        if panes.into_iter().any(Self::pointer_held) {
-            PointerClaim::Held
-        } else {
-            PointerClaim::Free
-        }
+    /// Whether a gesture holds a pressed button. A second one starts none beside it, but for the
+    /// camera's, which moves the canvas under any.
+    pub(crate) const fn holds_pointer(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Whether a press or a click may act: a second button starts nothing beside a gesture that
     /// holds the pointer, in this pane or another, as Pointer Events fire no second `pointerdown`
     /// for a chorded button ([Pointer Events 3](https://www.w3.org/TR/pointerevents3/)).
-    const fn may_act(&self, input: CanvasInput) -> bool {
-        matches!(input.others, PointerClaim::Free) && !self.pointer_held()
+    pub(crate) const fn may_act(&self, others: PointerClaim) -> bool {
+        matches!(others, PointerClaim::Free) && !self.holds_pointer()
     }
 
-    /// The item whose widget holds the pointer for the gesture in flight, of which there is at most
-    /// one. The canvas records it wherever the camera goes: palantir ends the press of a widget
-    /// that left the cascade, which every gesture reads as its release.
+    pub(crate) fn held(&self) -> Option<&HeldGesture> {
+        self.held.as_ref().map(|held| &held.gesture)
+    }
+
+    /// The item whose widget holds the pointer. The canvas records it wherever the camera goes:
+    /// palantir ends the press of a widget that left the tree.
     pub(crate) fn held_item(&self) -> Option<ItemId> {
-        self.wire_ui
-            .held_node()
-            .or_else(|| self.subscription_ui.held_node())
-            .map(ItemId::Node)
-            .or_else(|| self.group_drag.held_by())
-            .or_else(|| self.tie_widgets.held_tie().map(ItemId::Tie))
+        self.held.as_ref()?.grip.item()
     }
 
-    /// What this frame's input means on the canvas, read once ahead of every controller. Esc
-    /// cancels what is in flight whatever the modifiers: Ctrl still held from a spawn drag's chord
-    /// must not swallow the cancel. Deselect is plain Esc alone, with nothing in flight in any
-    /// pane, and in the active graph alone. Both read every frame, so each stays watched.
-    pub(crate) fn read_input(
-        &self,
-        ui: &mut Ui,
-        graph_ctx: GraphCtx<'_>,
-        scope: EscapeScope,
+    /// Takes a step of the drag of `grip`.
+    pub(crate) fn drag(
+        &mut self,
+        grip: Grip,
+        drag: Drag,
         others: PointerClaim,
-    ) -> CanvasInput {
-        let cancel = ui.key_pressed(Key::Escape);
-        let plain = ui.shortcut_pressed(Key::Escape);
-        let active = graph_ctx.graph() == graph_ctx.document().active();
-        let escape = match scope {
-            EscapeScope::Gestures if cancel && self.in_flight() => Escape::Cancels,
-            EscapeScope::Selection if plain && active => Escape::Deselects,
-            EscapeScope::Gestures | EscapeScope::Selection => Escape::Unpressed,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+    ) {
+        let ctx = stage.ctx;
+        if CameraGesture::takes(grip) {
+            self.camera.drag(grip, &drag, ctx, stage.out);
+            return;
+        }
+        if drag.phase == DragPhase::Started && self.may_act(others) {
+            let gesture = HeldGesture::start(grip, &drag, ctx, stage.out);
+            self.held = gesture.map(|gesture| Held {
+                grip,
+                last: drag,
+                camera: ctx.graph_ctx().camera(),
+                gesture,
+            });
+        }
+        let Some(held) = self
+            .held
+            .as_mut()
+            .filter(|held| held.grip == grip && held.gesture.stands(ctx.graph_ctx()))
+        else {
+            return;
         };
-        let canvas = ui.response_for(canvas::outer_wid(graph_ctx.graph()));
-        CanvasInput {
-            gesture: CanvasGesture::classify(&canvas, ui.modifiers()),
-            escape,
-            others,
-        }
-    }
-
-    /// Drops what an edit since the input stage took the start of.
-    pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
-        self.wire_ui.settle(graph_ctx);
-        self.subscription_ui.settle(graph_ctx);
-    }
-
-    pub(crate) fn before_geometry(&mut self, ui: &mut Ui, stage: &mut Stage<'_, UnsettledCtx<'_>>) {
-        self.group_drag.input(ui, stage);
-        self.tie_widgets.input(ui, stage);
-    }
-
-    /// `ties` is the layout the last record drew, whose targets this frame's presses landed on.
-    pub(crate) fn input(
-        &mut self,
-        ui: &mut Ui,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-        ties: &TieLayout,
-    ) {
-        let input = stage.ctx.input();
-        // Both port-drag claimants sit after the rebuild so they read this frame's drag edges and
-        // centers; `preview_drag::modifier_held` keeps them disjoint.
-        if self.may_act(input)
-            && let Some(start) = preview_drag::start(ui, stage.ctx)
-        {
-            self.group_drag
-                .latch(start, stage.ctx.graph_ctx(), ui, stage.out);
-        }
-        if self.may_act(input) {
-            self.wire_ui.latch(ui, stage.ctx.geometry());
-        }
-        let dropped = self.wire_ui.input(ui, stage);
-        if self.may_act(input) {
-            self.subscription_ui.latch(stage.ctx.geometry());
-        }
-        self.subscription_ui.input(stage);
-        let latching = input.gesture.filter(|_| self.may_act(input));
-        self.selection_ui.input(ui, stage, latching);
-        self.breaker_ui.input(ui, stage, latching);
-        self.tie_ui.input(ui, stage, latching);
-        let added = latching == Some(CanvasGesture::NewNode);
-        if let Some(purpose) = dropped
-            .map(Purpose::Wire)
-            .or_else(|| added.then_some(Purpose::Add))
-        {
-            self.new_node_ui.open(ui, stage.ctx.graph_ctx(), purpose);
-        }
-
-        let mut actions = mem::take(&mut self.actions);
-        actions.clear();
-        actions.extend(ui.pointer_actions());
-        for &action in &actions {
-            self.act_on(ui, action, stage, ties);
-        }
-        self.actions = actions;
-    }
-
-    /// Acts on `action` when it is the canvas's and no gesture holds the pointer: a click on the
-    /// bare canvas, and a click or a drag's latch on a node's handle, a tie or its knob.
-    fn act_on(
-        &mut self,
-        ui: &mut Ui,
-        action: PointerAction,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-        ties: &TieLayout,
-    ) {
-        if !self.may_act(stage.ctx.input()) {
-            return;
-        }
-        let (graph, view) = (stage.ctx.graph_ctx().graph(), stage.ctx.graph_ctx().view());
-        if action.id == canvas::outer_wid(graph) {
-            deselect_on_click(action, stage);
-            return;
-        }
-        if let Some(tie) = tie_widget::pressed_tie(ties, graph, action.id)
-            && view.ties.contains_key(&tie)
-        {
-            self.act_on_tie(ui, tie, action, stage);
-            return;
-        }
-        if let Some(&tie) = view
-            .ties
-            .keys()
-            .find(|&&tie| wid::tie_knob(graph, tie) == action.id)
-        {
-            self.tie_widgets.act_on_knob(ui, tie, action, stage, ties);
-            return;
-        }
-        let handles =
-            |node: NodeId| wid::drag_handles(graph, node).any(|handle| handle == action.id);
-        if let Some(node) = view
-            .node_placements
-            .keys()
-            .copied()
-            .find(|&node| handles(node))
-        {
-            self.act_on_node(ui, node, action, stage);
-        }
-    }
-
-    /// On a body, a left click selects, Shift toggles, and a right click opens its menu; a left
-    /// drag on either handle grabs the node, unless the handle is a title whose field is open.
-    fn act_on_node(
-        &mut self,
-        ui: &mut Ui,
-        node: NodeId,
-        action: PointerAction,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-    ) {
-        let graph_ctx = stage.ctx.graph_ctx();
-        let on_body = action.id == wid::body(graph_ctx.graph(), node);
-        match (action.edge, action.button) {
-            // A double click on an instance enters its compound; its first click selected it.
-            (PointerEdge::Clicked { count: 2 }, PointerButton::Left)
-                if let Some(compound) = on_body
-                    .then(|| graph_ctx.body().find(node).and_then(Node::compound))
-                    .flatten() =>
-            {
-                let through = graph_ctx.through().map(|path| path.child(node));
-                stage.out.push_enter(compound, through);
+        match drag.phase {
+            DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, stage.out),
+            DragPhase::Stopped => {
+                let dropped = held.gesture.release(&drag, ctx, stage.out);
+                self.held = None;
+                if let Some(port) = dropped {
+                    let aim = Aim::of(ctx, Some(drag.at));
+                    let purpose = Purpose::Wire(port);
+                    self.new_node_ui
+                        .open(purpose, aim, &mut stage.with(ctx.graph_ctx()));
+                }
             }
-            (PointerEdge::Clicked { .. }, PointerButton::Left) if on_body => {
-                let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));
-                stage.out.extend_graph(
-                    stage.ctx.graph_ctx().graph(),
-                    GraphIntent::click(mode, graph_ctx.selected(), ItemId::Node(node)),
-                );
+            // Nobody finished it.
+            DragPhase::Cut => self.held = None,
+        }
+    }
+
+    /// Takes a click, which [`Self::may_act`] let through.
+    pub(crate) fn click(
+        &mut self,
+        on: ClickTarget,
+        button: PointerButton,
+        click: Click,
+        stage: &mut Stage<'_, CanvasCtx<'_>>,
+    ) {
+        let ctx = stage.ctx;
+        let graph_ctx = ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        let item = match on {
+            ClickTarget::Canvas => {
+                match CanvasGesture::of_click(button, click.count) {
+                    Some(CanvasGesture::NewNode) => {
+                        let aim = Aim::of(ctx, Some(click.at));
+                        self.new_node_ui
+                            .open(Purpose::Add, aim, &mut stage.with(graph_ctx));
+                    }
+                    Some(CanvasGesture::Deselect) if !graph_ctx.selected().is_empty() => {
+                        stage.out.push_graph(graph, GraphIntent::clear_selection());
+                    }
+                    _ => {}
+                }
+                return;
             }
-            (PointerEdge::Clicked { .. }, PointerButton::Right) if on_body => {
-                let opened = self.node_menu.open_on(ui, graph_ctx, node);
+            ClickTarget::Item(item) => item,
+        };
+        if !graph_ctx.view().holds(item) {
+            return;
+        }
+        if button == PointerButton::Right {
+            let trigger = match item {
+                ItemId::Node(node_id) => wid::body(graph, node_id),
+                ItemId::Tie(tie) => wid::tie_body(graph, tie),
+            };
+            Menu::open_at(stage.commands, trigger, click.at);
+            // The menu's picks act on the selection, so it takes in the item first.
+            if !graph_ctx.is_selected(item) {
+                let to = BTreeSet::from([item]);
                 stage
                     .out
-                    .extend_graph(stage.ctx.graph_ctx().graph(), opened);
+                    .push_graph(graph, GraphIntent::SetSelection { to });
             }
-            (PointerEdge::DragStarted, PointerButton::Left)
-                if !EditableLabel::is_editing(ui, action.id) =>
-            {
-                let start = DragStart {
-                    item: ItemId::Node(node),
-                    pos: graph_ctx.view().node_placements[&node].pos,
-                };
-                let start = group_drag::grab(graph_ctx, start, action.id);
-                self.group_drag.latch(start, graph_ctx, ui, stage.out);
-            }
-            _ => {}
+            return;
+        }
+        // A double click on an instance enters its compound; its first click selected it.
+        if click.count == 2
+            && let ItemId::Node(node) = item
+            && let Some(compound) = graph_ctx.body().find(node).and_then(Node::compound)
+        {
+            stage
+                .out
+                .push_enter(compound, graph_ctx.through().map(|path| path.child(node)));
+            return;
+        }
+        let mode = ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT));
+        stage
+            .out
+            .extend_graph(graph, GraphIntent::click(mode, graph_ctx.selected(), item));
+    }
+
+    /// Takes back what is held, as Esc does.
+    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+        self.camera.cancel(graph_ctx, out);
+        if let Some(held) = self.held.take() {
+            held.gesture.cancel(graph_ctx, out);
+        }
+        self.reset();
+    }
+
+    /// Ends what the actions before the record took the ground of, and has the rest follow the
+    /// canvas they moved. `ctx` is `None` where the canvas does not show.
+    pub(crate) fn settle(
+        &mut self,
+        graph_ctx: GraphCtx<'_>,
+        ctx: Option<CanvasCtx<'_>>,
+        out: &mut Requests,
+    ) {
+        self.new_node_ui.settle(graph_ctx);
+        self.held = self
+            .held
+            .take()
+            .filter(|held| held.gesture.stands(graph_ctx));
+        let (Some(held), Some(ctx)) = (&mut self.held, ctx) else {
+            return;
+        };
+        // A band sweeps the items where they are now, whatever moved them.
+        let swept = matches!(held.gesture, HeldGesture::Band(_));
+        if swept || held.camera != graph_ctx.camera() {
+            held.step(held.last, ctx, out);
         }
     }
 
-    fn act_on_tie(
-        &mut self,
-        ui: &mut Ui,
-        tie: TieId,
-        action: PointerAction,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-    ) {
-        let graph_ctx = stage.ctx.graph_ctx();
-        match (action.edge, action.button) {
-            (PointerEdge::Clicked { .. }, PointerButton::Left) => {
-                let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));
-                stage.out.extend_graph(
-                    stage.ctx.graph_ctx().graph(),
-                    GraphIntent::click(mode, graph_ctx.selected(), ItemId::Tie(tie)),
-                );
-            }
-            (PointerEdge::Clicked { .. }, PointerButton::Right) => {
-                let opened = self.tie_menu.open_on(ui, graph_ctx, tie);
-                stage
-                    .out
-                    .extend_graph(stage.ctx.graph_ctx().graph(), opened);
-            }
-            (PointerEdge::DragStarted, PointerButton::Left) => {
-                let start = DragStart {
-                    item: ItemId::Tie(tie),
-                    pos: graph_ctx.view().ties[&tie].pos,
-                };
-                let start = group_drag::grab(graph_ctx, start, action.id);
-                self.group_drag.latch(start, graph_ctx, ui, stage.out);
-            }
+    /// Shows the glyph a held wire would land on as hovered.
+    pub(crate) const fn mark_snap(&self, geometry: &mut CanvasGeometry) {
+        match &self.held {
+            Some(Held {
+                gesture: HeldGesture::Wire(wire),
+                ..
+            }) => wire.mark_snap(geometry),
+            Some(Held {
+                gesture: HeldGesture::Event(wire),
+                ..
+            }) => wire.mark_snap(geometry),
             _ => {}
         }
     }
 }
 
-/// A left click clears the selection, unless it is the one a double click opens the palette on.
-fn deselect_on_click(action: PointerAction, stage: &mut Stage<'_, CanvasCtx<'_>>) {
-    if matches!(action.edge, PointerEdge::Clicked { .. })
-        && action.button == PointerButton::Left
-        && stage.ctx.gesture() == Some(CanvasGesture::Deselect)
-        && !stage.ctx.graph_ctx().selected().is_empty()
-    {
-        stage.out.push_graph(
-            stage.ctx.graph_ctx().graph(),
-            GraphIntent::clear_selection(),
-        );
+impl Held {
+    fn step(&mut self, drag: Drag, ctx: CanvasCtx<'_>, out: &mut Requests) {
+        self.last = drag;
+        self.camera = ctx.graph_ctx().camera();
+        self.gesture.step(&drag, ctx, out);
+    }
+}
+
+impl HeldGesture {
+    /// What the drag of `grip` that just latched does; `None` for one that takes hold of nothing.
+    fn start(grip: Grip, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) -> Option<Self> {
+        let graph_ctx = ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        // Where the press went down, not where the drag latched past its threshold.
+        let pressed_at = ctx.pressed(grip, drag);
+        Some(match grip {
+            Grip::Item(item) => {
+                let start = group_drag::grab(graph_ctx, item)?;
+                Self::Group(GroupDrag::start(start, pressed_at, graph, out))
+            }
+            Grip::Port(port)
+                if port.kind == PortKind::Output && preview_drag::is_chord(drag.mods) =>
+            {
+                let start = preview_drag::start(ctx, port.output_port()?)?;
+                Self::Group(GroupDrag::start(start, pressed_at, graph, out))
+            }
+            Grip::Port(port) => Self::Wire(WireUi::new(port, pressed_at)),
+            Grip::Event(event) => {
+                Self::Event(SubscriptionUi::Event(GlyphDrag::new(event, pressed_at)))
+            }
+            Grip::Trigger(trigger) => {
+                Self::Event(SubscriptionUi::Trigger(GlyphDrag::new(trigger, pressed_at)))
+            }
+            Grip::Knob(tie) => Self::Knob(KnobDrag::start(tie, pressed_at, ctx, out)?),
+            Grip::Canvas(button) => match CanvasGesture::of_drag(button, drag.mods) {
+                CanvasGesture::Select => {
+                    let base = if drag.mods.contains(Modifiers::SHIFT) {
+                        graph_ctx.selected().clone()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    Self::Band(SelectionUi::new(pressed_at, base))
+                }
+                CanvasGesture::Breaker(_) => Self::Cut(Scribble::new(pressed_at)),
+                CanvasGesture::Tie(_) => {
+                    Self::Tie(TieLine::new(pressed_at, graph_ctx.camera().zoom))
+                }
+                CanvasGesture::Pan | CanvasGesture::NewNode | CanvasGesture::Deselect => {
+                    unreachable!("the camera takes a pan, and a click is no drag")
+                }
+            },
+            Grip::Zoom => unreachable!("the camera takes the zoom control"),
+        })
+    }
+
+    /// Whether the graph still holds what the drag started on: an item deleted mid-drag, as by an
+    /// undo, takes its drag with it, and a port that is gone its wire.
+    fn stands(&self, graph_ctx: GraphCtx<'_>) -> bool {
+        match self {
+            Self::Group(group) => graph_ctx.view().holds(group.item()),
+            Self::Wire(wire) => wire.stands(graph_ctx),
+            Self::Event(wire) => wire.stands(graph_ctx),
+            Self::Knob(knob) => graph_ctx.view().ties.contains_key(&knob.tie()),
+            Self::Band(_) | Self::Cut(_) | Self::Tie(_) => true,
+        }
+    }
+
+    fn step(&mut self, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) {
+        let graph_ctx = ctx.graph_ctx();
+        let (at, zoom) = (ctx.world(drag.at), graph_ctx.camera().zoom);
+        match self {
+            Self::Group(group) => group.step(at, graph_ctx.graph(), out),
+            Self::Wire(wire) => wire.step(drag, ctx),
+            Self::Event(wire) => wire.step(drag, ctx),
+            Self::Band(band) => band.step(at, ctx),
+            Self::Cut(scribble) => scribble.add_point(at, zoom),
+            Self::Tie(line) => line.reach(at, zoom),
+            Self::Knob(knob) => knob.step(at, drag.mods, graph_ctx, out),
+        }
+    }
+
+    /// Does what letting go means, at the pointer's place the step before left. Returns the port of
+    /// a wire dropped on the bare canvas.
+    fn release(&mut self, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) -> Option<PortRef> {
+        let graph_ctx = ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        match self {
+            // Against the document as it is now, which an action since may have moved.
+            Self::Wire(wire) => {
+                wire.step(drag, ctx);
+                return wire.release(drag.over, ctx, out);
+            }
+            Self::Event(wire) => {
+                wire.step(drag, ctx);
+                out.extend_graph(graph, wire.release());
+            }
+            Self::Band(band) => {
+                band.step(ctx.world(drag.at), ctx);
+                out.push_graph(graph, band.release());
+            }
+            Self::Cut(_) => breaker_ui::release(ctx.scene().cut(), graph_ctx, out),
+            Self::Tie(_) => tie_ui::release(ctx.scene().tied(), graph_ctx, out),
+            Self::Group(_) | Self::Knob(_) => {}
+        }
+        None
+    }
+
+    fn cancel(self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+        let graph = graph_ctx.graph();
+        match self {
+            Self::Group(group) => group.cancel(graph, out),
+            Self::Knob(knob) => knob.cancel(graph, out),
+            Self::Wire(_) | Self::Event(_) | Self::Band(_) | Self::Cut(_) | Self::Tie(_) => {}
+        }
     }
 }
 
@@ -418,6 +396,7 @@ mod tests {
     use crate::core::document::tie::TieId;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::preview_func;
+    use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::port_ref::PortRef;
@@ -480,7 +459,10 @@ mod tests {
         h.frame();
         h.ui.drag_to(from + Vec2::new(0.0, 300.0));
         h.frame();
-        assert!(h.graph_ui.gestures.group_drag.in_flight());
+        assert!(matches!(
+            h.graph_ui.gestures.held(),
+            Some(HeldGesture::Group(_))
+        ));
         for at in clicked {
             h.advance_past_double_click();
             h.ui.press(at, PointerButton::Right);
@@ -495,11 +477,19 @@ mod tests {
             );
             h.frame();
             let gestures = &h.graph_ui.gestures;
-            assert!(!gestures.new_node_ui.in_flight(), "{at:?}");
-            assert!(!gestures.node_menu.in_flight(), "{at:?}");
-            assert!(!gestures.tie_menu.in_flight(), "{at:?}");
+            assert!(!h.palette_open(), "{at:?}");
+            for item in [
+                wid::body(GraphId::Main, node),
+                wid::body(GraphId::Main, other),
+                wid::tie_body(GraphId::Main, tie),
+            ] {
+                assert!(!h.menu_open(item), "{at:?}");
+            }
             assert_eq!(menu(&h), 0, "{at:?}");
-            assert!(gestures.group_drag.in_flight(), "{at:?}");
+            assert!(
+                matches!(gestures.held(), Some(HeldGesture::Group(_))),
+                "{at:?}"
+            );
         }
         let stroke = |h: &mut CanvasHarness| {
             let at = h.screen(Vec2::new(300.0, 700.0));
@@ -507,14 +497,20 @@ mod tests {
             h.frame();
             h.ui.drag_to(at + Vec2::new(40.0, 0.0));
             h.frame();
-            h.graph_ui.gestures.breaker_ui.in_flight()
+            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Cut(_)))
         };
         assert!(!stroke(&mut h));
-        assert!(h.graph_ui.gestures.group_drag.in_flight(), "it goes on");
+        assert!(
+            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
+            "it goes on"
+        );
         h.ui.release(PointerButton::Right);
         h.ui.release(PointerButton::Left);
         h.prime(3);
-        assert!(!h.graph_ui.gestures.group_drag.in_flight());
+        assert!(!matches!(
+            h.graph_ui.gestures.held(),
+            Some(HeldGesture::Group(_))
+        ));
         assert!(stroke(&mut h));
         h.ui.release(PointerButton::Right);
         h.prime(3);
@@ -535,7 +531,7 @@ mod tests {
                 handle: |held| {
                     wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
                 },
-                in_flight: |h| h.graph_ui.gestures.wire_ui.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
             },
             Case {
                 what: "event wire",
@@ -543,13 +539,13 @@ mod tests {
                 handle: |held| {
                     wid::event_glyph(GraphId::Main, EventPort::new(held.node, PortId::new(1)))
                 },
-                in_flight: |h| h.graph_ui.gestures.subscription_ui.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Event(_))),
             },
             Case {
                 what: "node",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::footer(GraphId::Main, held.node),
-                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "preview",
@@ -557,19 +553,19 @@ mod tests {
                 handle: |held| {
                     wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
                 },
-                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "tie",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::tie_tile(GraphId::Main, held.tie, 0),
-                in_flight: |h| h.graph_ui.gestures.group_drag.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "knob",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::tie_knob(GraphId::Main, held.tie),
-                in_flight: |h| h.graph_ui.gestures.tie_widgets.in_flight(),
+                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Knob(_))),
             },
         ];
         for Case {
@@ -593,13 +589,13 @@ mod tests {
             for _ in 0..3 {
                 h.frame_applied();
                 assert!(in_flight(h), "{what} goes on");
-                assert!(!h.graph_ui.gestures.new_node_ui.in_flight(), "{what}");
+                assert!(!h.palette_open(), "{what}");
             }
             h.ui.release(PointerButton::Left);
             h.frame_applied();
             assert!(!in_flight(h), "{what} ends on the release");
             assert_eq!(
-                h.graph_ui.gestures.new_node_ui.in_flight(),
+                h.palette_open(),
                 what == "wire",
                 "a wire let go over bare canvas opens the palette: {what}"
             );

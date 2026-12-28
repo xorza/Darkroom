@@ -33,6 +33,7 @@ use crate::graph::scope::Scope;
 use crate::identity::GraphId;
 use crate::identity::{EventPort, FuncId, InputPort, NodeId, OutputPort};
 use crate::internals::calls::Calls;
+use crate::internals::node_body::NodeBody;
 use crate::library::Library;
 
 /// A document — its set of graphs — the library it resolves against, and the names the main
@@ -511,10 +512,7 @@ impl NodeSpec {
     /// A body writing `body(inputs)` to output 0. Declare the ports first; it panics at run time
     /// if the node has no output. [`observes`](Self::observes) is the form for a node with none.
     #[must_use]
-    pub fn compute(
-        self,
-        body: impl Fn(&[DynamicValue]) -> ConstValue + Send + Sync + 'static,
-    ) -> Self {
+    pub fn compute(self, body: impl NodeBody) -> Self {
         let body = Arc::new(body);
         self.lambda(async_lambda!(
             move |Invocation { inputs, outputs, .. }| { body = Arc::clone(&body) } => {

@@ -7,14 +7,12 @@
 //!   properties ([nodes](https://docs.blender.org/manual/en/latest/interface/controls/nodes/introduction.html)).
 //!   Refused: a summary of its own in the inspector, which read the input again and drifted.
 
-use palantir::Ui;
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
-use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
-use crate::gui::frame::requests::Requests;
+use crate::core::edit::const_target::ConstTarget;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
+use crate::gui::ui_action::Ui;
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,11 +53,9 @@ impl<'a> InputField<'a> {
 }
 
 /// Record the editor of `input`'s constant, `value`, or its empty field, as `field` names it, and
-/// raise what a commit means: a `SetInput` of the new constant, or, for a path's pick button, the
-/// dialog only the shell can run.
+/// raise the `SetInput` a commit means.
 pub(crate) fn record(
     ui: &mut Ui,
-    out: &mut Requests,
     input: InputCtx<'_>,
     value: Option<&ConstValue>,
     field: ConstField<'_>,
@@ -68,28 +64,18 @@ pub(crate) fn record(
         field.empty(ui);
         return;
     };
-    let port = input.port();
-    let graph = input.graph();
-    let edited = ConstEditor {
+    ConstEditor {
         field,
         library: input.library(),
         value,
         data_type: input.data_type(),
         domain: input.domain(),
+        target: ConstTarget::Input {
+            graph: input.graph(),
+            port: input.port(),
+        },
     }
     .show(ui);
-    match edited {
-        None => {}
-        Some(ConstEdit::Set(to)) => {
-            out.push_graph(graph, GraphIntent::set_input(port, Binding::Const(to)));
-        }
-        Some(ConstEdit::PickPath(path_type)) => {
-            out.push_app(AppCommand::PickPath(PathPick {
-                target: PathPickTarget::Input { graph, port },
-                path_type,
-            }));
-        }
-    }
 }
 
 #[cfg(test)]

@@ -10,9 +10,11 @@ use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
+use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::gesture::tie_ui::preview;
 use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
-use crate::gui::pane::graph_ui::probe::tie_line::{TieCrossing, TieLine, WireCrossing};
+use crate::gui::pane::graph_ui::probe::tie_line::{TieCrossing, WireCrossing};
+use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
@@ -52,9 +54,18 @@ fn the_tie_line_is_the_breakers_chord_plus_shift() {
         h.frame();
         let graph_ui = &h.graph_ui;
         let latched = [
-            (graph_ui.gestures.breaker_ui.in_flight(), Latched::Breaker),
-            (graph_ui.gestures.tie_ui.in_flight(), Latched::TieLine),
-            (graph_ui.gestures.selection_ui.in_flight(), Latched::Band),
+            (
+                matches!(graph_ui.gestures.held(), Some(HeldGesture::Cut(_))),
+                Latched::Breaker,
+            ),
+            (
+                matches!(graph_ui.gestures.held(), Some(HeldGesture::Tie(_))),
+                Latched::TieLine,
+            ),
+            (
+                matches!(graph_ui.gestures.held(), Some(HeldGesture::Band(_))),
+                Latched::Band,
+            ),
         ]
         .into_iter()
         .filter_map(|(on, which)| on.then_some(which))
@@ -358,7 +369,10 @@ fn a_press_beside_a_slanted_tie_misses_it() {
                     if members.iter().map(|m| m.item).eq([ItemId::Tie(tie)])
             )
         });
-        (moved, h.graph_ui.gestures.selection_ui.in_flight())
+        (
+            moved,
+            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Band(_))),
+        )
     };
     assert_eq!(drag(Vec2::ZERO), (true, false));
     assert_eq!(drag(Vec2::new(39.0, -33.0)), (false, true));
@@ -512,7 +526,7 @@ fn the_tie_menu_releases_pins_and_removes() {
     h.ui.hover(h.ui.rect(rows[1]).expect("the widget shows").center());
     h.frame();
     assert_eq!(
-        h.graph_ui.gestures.tie_menu.lit(),
+        h.scene().lit,
         Some(wires[1]),
         "the hovered entry lights its wire"
     );
@@ -536,7 +550,7 @@ fn the_tie_menu_releases_pins_and_removes() {
     let (mut h, tie, _) = two_wire_tie();
     let (_, rows) = open(&mut h);
     let standing = knob_angle(
-        h.graph_ui.ties.band(tie).unwrap().axis,
+        h.scene().ties().band(tie).unwrap().axis,
         0.0,
         AngleSnap::Free,
     );
@@ -694,7 +708,7 @@ fn a_line_previews_its_band_at_the_mean_of_its_crossings() {
         point: Vec2::new(x, 0.0),
         dir,
     };
-    let mut across = TieLine::default();
+    let mut across = TieMarks::default();
     assert_eq!(preview(&across), None, "crossing nothing");
     across.wires = vec![crossing(2.0, Vec2::Y), crossing(6.0, -Vec2::Y)];
     assert_eq!(

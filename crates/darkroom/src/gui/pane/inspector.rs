@@ -15,16 +15,15 @@
 
 use palantir::{
     Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
-    Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, Ui, VAlign, WidgetId, fmt,
+    Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{DataType, GraphId, LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
-use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -37,6 +36,7 @@ use crate::gui::port_ref::PortRef;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::support;
@@ -45,8 +45,7 @@ use crate::gui::widgets::support;
 const LOG_LINE_CAP: usize = 20;
 
 /// Record the inspector tab showing `target`. Its pin raises the tab held on the node.
-pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: InspectTarget) {
-    let ctx = stage.ctx;
+pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
     let theme = ctx.theme();
     Scroll::vertical()
         .id_salt(("inspector", target))
@@ -59,7 +58,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_, GraphCtx<'_>>, target: Ins
                 .gap(theme.space.md)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
-                        body(ui, &mut stage.with(node), target);
+                        body(ui, node, target);
                     } else {
                         let style = support::muted_text(ui, theme, theme.font.body);
                         Text::new("Select one node to inspect it.")
@@ -79,8 +78,7 @@ fn inspected(ctx: GraphCtx<'_>, target: InspectTarget) -> Option<NodeCtx<'_>> {
     ctx.node(node_id)
 }
 
-fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) {
-    let node = stage.ctx;
+fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     let theme = node.theme();
     let logs = node.logs();
     let error = error_message(node.exec_status());
@@ -94,7 +92,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             // mark after the title as on the node.
             Panel::hstack()
                 .id(base.with("title"))
-                .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
+                .size((Sizing::FILL, theme.row_height()))
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -104,23 +102,22 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                         .text_wrap(TextWrap::Ellipsis)
                         .show(ui);
                     header::kind_mark(ui, node, base.with("kind_mark"));
-                    header::compound_mark(ui, node, base.with("compound_mark"), stage.out);
+                    header::compound_mark(ui, node, base.with("compound_mark"));
                     support::hspacer(ui, "inspector_title_spacer");
                     status_chip(ui, theme, base.with("status"), node.exec_status());
-                    if target == InspectTarget::Selection
-                        && !node.ghost()
-                        && IconButton::press(
+                    if target == InspectTarget::Selection && !node.ghost() {
+                        let held = TabRef::Inspector(InspectTarget::Node {
+                            addr: node.addr(),
+                            through: node.graph_ctx.through(),
+                        });
+                        IconButton::press(
                             Icon::Pin,
                             base.with("pin"),
                             theme.colors.accent,
                             "Pin — keep this node in its own tab",
                         )
                         .show(ui, theme)
-                    {
-                        stage.out.push_show(TabRef::Inspector(InspectTarget::Node {
-                            addr: node.addr(),
-                            through: node.graph_ctx.through(),
-                        }));
+                        .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
                     }
                 });
             // The kind line earns its row only when it says something the title doesn't: an
@@ -167,7 +164,6 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
     };
     let inputs = node.inputs();
     if inputs.len() > 0 {
-        let out = &mut *stage.out;
         card(
             ui,
             theme,
@@ -188,7 +184,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
                         type_label: type_label(input.data_type()),
                     }
                     .show(ui, theme, |ui| {
-                        input_value(ui, out, input, wid.with("value"));
+                        input_value(ui, input, wid.with("value"));
                     });
                 }
             },
@@ -235,7 +231,7 @@ fn body(ui: &mut Ui, stage: &mut Stage<'_, NodeCtx<'_>>, target: InspectTarget) 
             has_library_folder: node.graph_ctx.shared().has_folder(),
             read_only: document.read_only(GraphId::Compound(compound)),
         };
-        interface_card::show(ui, card, stage.out);
+        interface_card::show(ui, card);
     }
     // This node's lines from the last run, level-colored, capped to the most recent few, in a
     // card of their own so they read as the run's record, not as the node's fields.
@@ -270,7 +266,7 @@ fn card(
     Panel::vstack()
         .id(wid)
         .size(SizeSpec::FILL_W)
-        .padding(Spacing::xy(theme.space.md, theme.space.sm))
+        .padding((theme.space.md, theme.space.sm))
         .chrome(theme.card_chrome())
         .show(ui, |ui| {
             Panel::hstack()
@@ -323,10 +319,10 @@ fn status_chip(ui: &mut Ui, theme: &Theme, wid: WidgetId, status: &ExecStatus) {
     Panel::hstack()
         .id(wid)
         .size(SizeSpec::HUG)
-        .padding(Spacing::xy(theme.space.sm, theme.space.xxs))
+        .padding((theme.space.sm, theme.space.xxs))
         .chrome(Chrome::rounded(
             color::wash(theme.exec_ink(status), theme.tint.soft, theme.canvas.bg),
-            Corners::all(theme.radius.control),
+            theme.radius.control,
         ))
         .show(ui, |ui| RunStatus::new(status).show(ui, theme));
 }
@@ -344,14 +340,14 @@ fn error_callout(ui: &mut Ui, theme: &Theme, wid: WidgetId, message: &str) {
         .gap(pad)
         .chrome(Chrome::rounded(
             color::wash(error, theme.tint.faint, theme.canvas.bg),
-            Corners::all(theme.radius.card),
+            theme.radius.card,
         ))
         // The bar runs the callout's height, and its rounded clip curves the bar's ends with it.
         .clip(ClipMode::Rounded)
         .show(ui, |ui| {
             Block::new()
                 .id_salt("inspector_error_bar")
-                .size((Sizing::fixed(theme.stroke.line), Sizing::FILL))
+                .size((theme.stroke.line, Sizing::FILL))
                 .chrome(Chrome::new(error))
                 .show(ui);
             Text::new(message)
@@ -445,7 +441,7 @@ impl InspectedPort<'_> {
         } = self;
         Panel::hstack()
             .id(wid)
-            .size((Sizing::FILL, Sizing::fixed(theme.row_height())))
+            .size((Sizing::FILL, theme.row_height()))
             .gap(theme.space.sm)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
@@ -469,7 +465,7 @@ impl InspectedPort<'_> {
 /// An input's value at the right of its row: a constant in the node's own field, which edits it,
 /// the empty field where one could sit, the producer a wire reads from, and a kept ghost's value
 /// dimmed. An input that takes no edit records its field disabled, its face kept.
-fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: WidgetId) {
+fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
     let theme = input.node().theme();
     let muted = support::muted_text(ui, theme, theme.font.body);
     let field = ConstField {
@@ -509,7 +505,7 @@ fn input_value(ui: &mut Ui, out: &mut Requests, input: InputCtx<'_>, wid: Widget
         .size((Sizing::HUG, Sizing::FILL))
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
-        .show(ui, |ui| input_field::record(ui, out, input, value, field));
+        .show(ui, |ui| input_field::record(ui, input, value, field));
 }
 
 #[cfg(test)]
@@ -598,12 +594,13 @@ mod tests {
                 let title = inspector_wid(target, addr).with("title");
                 assert!(h.ui.rect(title).is_some(), "premise: {target:?} shows");
             }
-            assert_eq!(h.ui.ui().explicit_id_collision_count(), 0, "{instance}");
+            assert_eq!(h.ui.shown().explicit_id_collision_count(), 0, "{instance}");
         }
     }
 
-    /// A value typed in one node's field and not entered goes with the node: the selection moves
-    /// to another by a key, and Enter there commits nothing on either.
+    /// A value typed in one node's field and not entered is that node's: the selection moves to
+    /// another by a key, which ends the edit on the first, and Enter then commits nothing on the
+    /// second.
     #[test]
     fn a_draft_does_not_pass_to_the_node_the_tab_shows_next() {
         use palantir::Key;
@@ -633,10 +630,12 @@ mod tests {
         h.ui.key(Key::Enter);
         h.frame();
         h.drain();
-        for port in ports {
-            let state = h.session.open.document().graphs.main().input_state(port);
-            assert_eq!(state, InputState::Live(three()));
-        }
+        let states = ports.map(|port| {
+            let main = h.session.open.document().graphs.main();
+            main.input_state(port)
+        });
+        let live = |int| InputState::Live(Binding::Const(ConstValue::Int(int)));
+        assert_eq!(states, [live(7), live(3)]);
     }
 
     /// A port row is 28 px high, its value boxed at the row's right edge, which is the card's

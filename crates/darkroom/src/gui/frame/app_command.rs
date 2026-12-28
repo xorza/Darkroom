@@ -1,19 +1,22 @@
 //! [`AppCommand`]: what a surface asks of the shell. Data only: `App::run_command` does the work,
 //! as it owns the document, runtime, preferences and dialogs they bridge.
 
-use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lens::MlModelPaths;
-use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
+use palantir::{Screenshot, ScreenshotError};
+use scenarium::{CompoundId, GraphId, Node, NodeAddr, NodeId, ProgramId};
 
-use crate::core::io::preferences::run_mode::RunMode;
-use crate::gui::frame::pane_ask::PaneAsk;
+use crate::core::edit::const_target::ConstTarget;
+use crate::core::io::document::LoadedFile;
+use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick};
 use crate::gui::path_type::PathType;
 
-/// A UI command deferred until after the pass that raises it: each needs `&mut App`, a blocking
-/// dialog, or both. Pane rearrangements use [`DockOperation`](palantir::DockOperation) instead.
-#[derive(Clone, Debug)]
+/// What only the shell can do, run in `App::update`: each needs `&mut App`, a blocking dialog, or
+/// both. Pane rearrangements use [`DockOperation`](palantir::DockOperation) instead.
+#[derive(Debug)]
 pub(crate) enum AppCommand {
     File(FileCommand),
     /// Open the document at this path, as a pick of a recent document asks.
@@ -21,6 +24,13 @@ pub(crate) enum AppCommand {
     Run(RunCommand),
     /// Pick a file for one of the ML nodes' models, in a blocking dialog.
     PickMlModel(MlModelKind),
+    /// Take `path` for one of the ML nodes' models, or none.
+    SetMlModel {
+        kind: MlModelKind,
+        path: Option<PathBuf>,
+    },
+    /// Look again at the file one of the ML nodes' models names.
+    RecheckMlModel(MlModelKind),
     /// Pick the library folder, in a blocking dialog.
     PickLibraryFolder,
     /// Write compound `compound`'s definition, and those it places, into the library file that
@@ -38,26 +48,32 @@ pub(crate) enum AppCommand {
         node_id: NodeId,
         with: Box<Node>,
     },
+    /// Answer the dialog that is up.
+    Answer(DialogChoice),
+    /// Set a checkbox of the dialog that is up.
+    Tick(DialogTick),
     /// Pick a path for a constant, in a blocking dialog filtered by the pick's path type; what it
     /// answers lands as an ordinary undoable edit. Raised by a path editor's pick button.
     PickPath(PathPick),
     /// An image of the window, and the full-resolution image a viewer draws.
     View(ViewCommand),
-    /// Hand `ask` to `graph`'s pane, which answers it at its next pass. It names its graph, so a
-    /// pane's chip asks its own pane and a menu the active one; the active graph read when the
-    /// command runs is whichever pane last took an edit.
-    Pane {
-        graph: GraphId,
-        ask: PaneAsk,
-    },
     /// As Ctrl+Z.
     Undo,
     /// As Ctrl+Shift+Z.
     Redo,
     /// Quit the app, through the unsaved-changes prompt.
     Quit,
-    /// Set when a run starts unasked.
-    SetRunMode(RunMode),
+    /// Open the archive at `path`, unpacked by now, in place of the document that stands.
+    LandOpen {
+        path: PathBuf,
+        loaded: Result<Box<LoadedFile>, DocumentLoadError>,
+    },
+    /// Go on with the quit that waited for the export, written by now.
+    LandQuit,
+    /// Set one choice of the preferences.
+    Prefer(PreferenceEdit),
+    /// Open a web page in the browser.
+    OpenUrl(&'static str),
     /// Park a warning on the status bar: an edit the document's rules refused, or what an edit
     /// dropped, its causes included.
     Warn(String),
@@ -78,22 +94,33 @@ pub(crate) enum FileCommand {
     CancelJob,
 }
 
-/// What the window shows: an image of it as the next frame paints it, and the full-resolution
-/// image a viewer draws.
-#[derive(Clone, Copy, Debug)]
+/// Where an image of the window goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CaptureTarget {
+    Clipboard,
+    /// A PNG file.
+    Png(PathBuf),
+}
+
+/// What the window shows: an image of it as the frame paints it, and the full-resolution image a
+/// viewer draws.
+#[derive(Debug)]
 pub(crate) enum ViewCommand {
     CopyImage,
     /// Prompt for a file and save the image there as a PNG.
     SaveImage,
-    /// Convert `program_id`'s stored image at full resolution, its longest edge capped to
-    /// `max_dim`, as [`PreviewStore::convert_full`] does: a viewer raises it for an image it
-    /// found [`FullView::Unasked`].
+    /// The image one of the two asked for, or why the window took no ask.
+    Captured {
+        target: CaptureTarget,
+        shot: Result<Screenshot, ScreenshotError>,
+    },
+    /// Convert `program_id`'s stored image at full resolution, as [`PreviewStore::convert_full`]
+    /// does: a viewer raises it for an image it found [`FullView::Unasked`].
     ///
     /// [`PreviewStore::convert_full`]: crate::gui::state::preview_store::PreviewStore::convert_full
     /// [`FullView::Unasked`]: crate::gui::state::preview_store::FullView::Unasked
     ConvertFull {
         program_id: ProgramId,
-        max_dim: Option<NonZeroU32>,
     },
 }
 
@@ -119,7 +146,7 @@ pub(crate) enum RunCommand {
 }
 
 /// Which of the ML nodes' model files a Browse pick sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum MlModelKind {
     Denoise,
     StarRemoval,
@@ -132,20 +159,20 @@ impl MlModelKind {
             Self::StarRemoval => &mut paths.star_removal,
         }
     }
+
+    pub(crate) fn path(self, paths: &MlModelPaths) -> Option<&Path> {
+        match self {
+            Self::Denoise => paths.denoise.as_deref(),
+            Self::StarRemoval => paths.star_removal.as_deref(),
+        }
+    }
 }
 
 /// A click on a path editor's pick button: what to set and the path type that chooses the dialog
-/// and its filter. The dialog can only run once the record pass is over.
+/// and its filter. The dialog blocks, so it runs in `App::update`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PathPick {
-    pub(crate) target: PathPickTarget,
+    pub(crate) target: ConstTarget,
     /// Taken from the port's type — the value carries only the selected path strings.
     pub(crate) path_type: PathType,
-}
-
-/// Which constant a picked path becomes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathPickTarget {
-    Input { graph: GraphId, port: InputPort },
-    InterfaceDefault { compound: CompoundId, port: PortId },
 }

@@ -1,12 +1,16 @@
 //! The canvas a test drives real input at: a [`Harness`] surface, the [`GraphUi`] recorded onto
 //! it, and the document both read.
 //!
-//! A frame runs the phases `MainWindow` runs, `input` → `record`, so a test never exercises a
-//! frame the app never performs.
+//! A frame runs what `MainWindow` runs: the update answers the actions and settles, then the record
+//! shows, so a test never exercises a frame the app never performs.
+
+use std::cell::Cell;
+use std::{iter, mem, vec};
 
 use glam::{UVec2, Vec2};
-use palantir::{App, Harness, RecordPass, SizeSpec, WindowToken};
-use palantir::{Configure, DockOperation, Panel, Rect, SystemScale, Ui, WidgetId};
+use palantir::Recording;
+use palantir::{App, Commands, Frame, Key, Modifiers, SizeSpec, Window, WindowSettings};
+use palantir::{Configure, DockOperation, Menu, Panel, Rect, SystemScale, WidgetId};
 use scenarium::{CompoundId, GraphId, InstancePath, Interface, NodeId, ProgramId};
 
 use crate::core::document::Document;
@@ -17,25 +21,22 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::EditSource;
+use crate::gui::command::Availability;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::GraphUi;
-use crate::gui::pane::graph_ui::canvas_input::PointerClaim;
-use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
+use crate::gui::pane::graph_ui::canvas_scene::{CanvasScene, CanvasScenes};
+use crate::gui::pane::graph_ui::gesture::gestures::PointerClaim;
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::{canvas, wid};
 use crate::gui::port_ref::PortRef;
-use std::iter;
-
-impl GraphUi {
-    /// The canvas's cross-frame geometry cache, for tests that assert on what a record filled into
-    /// it and what [`GraphUi::retain_nodes`] released. Shared, not `&mut`.
-    pub(crate) fn geometry(&self) -> &CanvasGeometry {
-        &self.geometry
-    }
-}
+use crate::gui::stage::Stage;
+use crate::gui::ui_action::UiAction;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Assert that `actual` is `expected` but for rounding: a few steps of an `f32` of the wire tests' size.
 pub(crate) fn assert_close(actual: f32, expected: f32) {
@@ -59,10 +60,13 @@ const PROBE_STEP: f32 = 2.0;
 #[derive(Debug)]
 pub(crate) struct CanvasHarness {
     pub(crate) ui: Harness,
+    pub(crate) window: WindowSettings,
     pub(crate) graph_ui: GraphUi,
     /// The document the canvas draws and the context it resolves through, which a test can edit
     /// between frames, as an undo edits it under a running gesture.
     pub(crate) ctx: GraphCtxFixture,
+    /// What the next frame asks of the pane, ahead of the actions of its rows.
+    pub(crate) asks: Vec<CanvasAction>,
     /// The held gesture of each edit the last [`Self::frame`] raised as part of one.
     pub(crate) gestures: Vec<GestureId>,
     /// The app commands the last [`Self::frame`] raised, apart from the intents it returns.
@@ -80,31 +84,37 @@ impl CanvasHarness {
     /// [`SURFACE`] with mono metrics, which a canvas test wants unless it is about measured text or
     /// the surface itself. Takes a [`DocumentFixture`] or anything that converts into one.
     pub(crate) fn new(fixture: impl Into<DocumentFixture>) -> Self {
-        Self::over(Harness::builder(SURFACE).mono().build(), fixture)
+        Self::over(test_internals::mono_harness(SURFACE), fixture)
     }
 
     pub(crate) fn sized(fixture: impl Into<DocumentFixture>, surface: UVec2) -> Self {
-        Self::over(Harness::builder(surface).mono().build(), fixture)
+        Self::over(test_internals::mono_harness(surface), fixture)
     }
 
     /// [`SURFACE`], still mono, on a display at `scale`, for tests about where the canvas lands on
     /// physical pixels.
     pub(crate) fn scaled(fixture: impl Into<DocumentFixture>, scale: SystemScale) -> Self {
         Self::over(
-            Harness::builder(SURFACE).mono().system_scale(scale).build(),
+            palantir::Harness::builder(SURFACE)
+                .actions()
+                .mono()
+                .system_scale(scale)
+                .build(),
             fixture,
         )
     }
 
     pub(crate) fn shaping_text(fixture: impl Into<DocumentFixture>, surface: UVec2) -> Self {
-        Self::over(Harness::new(surface), fixture)
+        Self::over(test_internals::harness(surface), fixture)
     }
 
     fn over(ui: Harness, fixture: impl Into<DocumentFixture>) -> Self {
         Self {
             ui,
+            window: WindowSettings::default(),
             graph_ui: GraphUi::default(),
             ctx: GraphCtxFixture::over(fixture),
+            asks: Vec::new(),
             gestures: Vec::new(),
             commands: Vec::new(),
             view_ops: Vec::new(),
@@ -120,8 +130,10 @@ impl CanvasHarness {
     pub(crate) fn frame(&mut self) -> Vec<GraphIntent> {
         let Self {
             ui,
+            window,
             graph_ui,
             ctx,
+            asks,
             gestures,
             commands,
             view_ops,
@@ -130,7 +142,7 @@ impl CanvasHarness {
             shows,
             shown_previews,
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
         let mut out = frame.finish(ui);
         gestures.clear();
@@ -166,14 +178,19 @@ impl CanvasHarness {
         intents
     }
 
-    /// One canvas frame as the window runs it: the input stage, its graph intents applied to the
+    /// One canvas frame as the window runs it: the actions, their graph intents applied to the
     /// document, then the record, which reads the document they left. [`Self::frame`] hands its
     /// intents back unapplied instead, so a test reads exactly what a gesture raised.
     pub(crate) fn frame_applied(&mut self) {
         let Self {
-            ui, graph_ui, ctx, ..
+            ui,
+            window,
+            graph_ui,
+            ctx,
+            asks,
+            ..
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::Yes);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::Yes);
         ui.frame_app(&mut frame);
         let _ = frame.finish(ui);
     }
@@ -196,11 +213,16 @@ impl CanvasHarness {
     /// enough), reporting whether a record pass ran. [`Self::frame`] panics on those.
     pub(crate) fn try_frame(&mut self) -> bool {
         let Self {
-            ui, graph_ui, ctx, ..
+            ui,
+            window,
+            graph_ui,
+            ctx,
+            asks,
+            ..
         } = self;
-        let mut frame = CanvasFrame::new(graph_ui, ctx, AppliesIntents::No);
+        let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
-        frame.recorded_at == Some(ui.ui().render_frame_idx())
+        frame.recorded_at.get() == Some(ui.window().render_frame_idx())
     }
 
     pub(crate) fn document(&self) -> &Document {
@@ -225,6 +247,25 @@ impl CanvasHarness {
             .ctx
             .open
             .commit([edit], &self.ctx.library, EditSource::App);
+    }
+
+    /// Applies `intent` to the main graph behind the canvas's back, as an undo or a dialog does.
+    pub(crate) fn edit(&mut self, intent: GraphIntent) {
+        let edit = DocumentRequest::edit(GraphId::Main, intent);
+        let _facts = self
+            .ctx
+            .open
+            .commit([edit], &self.ctx.library, EditSource::App);
+    }
+
+    /// Whether the menu of the widget `trigger` is open.
+    pub(crate) fn menu_open(&self, trigger: WidgetId) -> bool {
+        Menu::is_open(self.ui.window(), trigger)
+    }
+
+    /// Whether the new-node palette, the main canvas's menu, is open.
+    pub(crate) fn palette_open(&self) -> bool {
+        self.menu_open(canvas::outer_wid(GraphId::Main))
     }
 
     /// The clickable rows of the canvas menu open at `anchor`, top to bottom.
@@ -295,15 +336,31 @@ impl CanvasHarness {
         origin + self.ctx.graph_ctx().camera().pan + world * self.ctx.graph_ctx().camera().zoom
     }
 
+    /// What the last record kept of the canvas.
+    pub(crate) fn scene(&self) -> &CanvasScene {
+        CanvasScenes::of(self.ui.window(), self.ctx.graph_ctx()).expect("the canvas recorded")
+    }
+
+    /// The canvas's geometry, for tests that assert on what a record filled into it and what a sweep
+    /// released.
+    pub(crate) fn geometry(&self) -> &CanvasGeometry {
+        self.scene().geometry()
+    }
+
+    /// The size of the pane on screen.
+    pub(crate) fn pane_size(&self) -> Vec2 {
+        let pane = self.ui.rect(canvas::outer_wid(GraphId::Main));
+        Vec2::from(pane.expect("the canvas recorded").size)
+    }
+
     /// The cached world rect wires anchor to and the cull reads, or `None` once the node's entry
     /// was evicted. Unlike [`Self::node_rect`] it survives the node being culled.
     pub(crate) fn node_world_rect(&self, node_id: NodeId) -> Option<Rect> {
-        let Self { graph_ui, ctx, .. } = self;
-        let node = ctx
-            .graph_ctx()
+        let graph_ctx = self.ctx.graph_ctx();
+        let node = graph_ctx
             .node(node_id)
             .expect("the document still holds that node");
-        graph_ui.geometry().node_world_rect(node_id, node.pos)
+        self.geometry().node_world_rect(node_id, node.pos)
     }
 }
 
@@ -314,40 +371,60 @@ enum AppliesIntents {
     Yes,
 }
 
-/// One canvas frame as the window runs it. It keeps what the input stage and the first record pass
-/// raised, as a later pass has no edges to raise anything from.
+/// One canvas frame as the window runs it, and what its update raised.
 #[derive(Debug)]
 struct CanvasFrame<'a> {
+    window: &'a WindowSettings,
     graph_ui: &'a mut GraphUi,
     ctx: &'a mut GraphCtxFixture,
+    asks: &'a mut Vec<CanvasAction>,
     applies: AppliesIntents,
     out: Requests,
-    recorded_at: Option<u64>,
+    recorded_at: Cell<Option<u64>>,
 }
 
 impl<'a> CanvasFrame<'a> {
     fn new(
+        window: &'a WindowSettings,
         graph_ui: &'a mut GraphUi,
         ctx: &'a mut GraphCtxFixture,
+        asks: &'a mut Vec<CanvasAction>,
         applies: AppliesIntents,
     ) -> Self {
         Self {
+            window,
             graph_ui,
             ctx,
+            asks,
             applies,
             out: Requests::default(),
-            recorded_at: None,
+            recorded_at: Cell::new(None),
         }
     }
 
     /// What the last frame raised. A frame that ran no record raised nothing a test can read.
     fn finish(self, ui: &Harness) -> Requests {
         assert_eq!(
-            self.recorded_at,
-            Some(ui.ui().render_frame_idx()),
+            self.recorded_at.get(),
+            Some(ui.window().render_frame_idx()),
             "the last frame ran no record pass",
         );
         self.out
+    }
+
+    /// The pane beside the stage its input runs over.
+    fn staged<'f>(
+        &'f mut self,
+        window: &'f Window,
+        commands: &'f mut Commands<UiAction>,
+    ) -> (&'f mut GraphUi, Stage<'f, GraphCtx<'f>>) {
+        let stage = Stage {
+            ctx: self.ctx.graph_ctx_on(window.display()),
+            window,
+            out: &mut self.out,
+            commands,
+        };
+        (self.graph_ui, stage)
     }
 
     fn apply(&mut self) {
@@ -362,50 +439,88 @@ impl<'a> CanvasFrame<'a> {
 }
 
 impl App for CanvasFrame<'_> {
-    fn record(&mut self, _: WindowToken, recorder: &mut Ui) {
-        let mut later_pass = Requests::default();
-        let ctx = self.ctx.graph_ctx_on(recorder.display());
-        let out = if recorder.record_pass() == RecordPass::First {
-            self.out = Requests::default();
-            let escape = Gestures::escape_scope([&self.graph_ui.gestures]);
-            self.graph_ui.input(
-                recorder,
-                escape,
-                PointerClaim::Free,
-                &mut Stage {
-                    ctx,
-                    out: &mut self.out,
-                },
-            );
-            self.apply();
-            &mut self.out
-        } else {
-            self.graph_ui.settle(
-                recorder,
-                &mut Stage {
-                    ctx,
-                    out: &mut later_pass,
-                },
-            );
-            &mut later_pass
-        };
-        record_in_pane(self.graph_ui, self.ctx, recorder, out);
-        out.spend_relayout(recorder);
-        self.recorded_at = Some(recorder.render_frame_idx());
-    }
-}
+    type Action = UiAction;
 
-fn record_in_pane(
-    graph_ui: &mut GraphUi,
-    ctx: &GraphCtxFixture,
-    recorder: &mut Ui,
-    out: &mut Requests,
-) {
-    Panel::vstack()
-        .id_salt("pane")
-        .size(SizeSpec::FILL)
-        .show(recorder, |ui| {
-            let ctx = ctx.graph_ctx_on(ui.display());
-            graph_ui.record(ui, &mut Stage { ctx, out });
-        });
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        let (graph_ui, mut stage) = self.staged(window, commands);
+        graph_ui.land_framing(&mut stage);
+        self.apply();
+        for ask in mem::take(self.asks) {
+            let (graph_ui, mut stage) = self.staged(window, commands);
+            graph_ui.answer(ask, PointerClaim::Free, &mut stage);
+            self.apply();
+        }
+        for action in actions {
+            let (graph_ui, mut stage) = self.staged(window, commands);
+            let (ctx, stage) = (stage.ctx, &mut stage);
+            match action {
+                UiAction::PaneCommand { command, at, .. } => {
+                    if command.availability(ctx) != Availability::Unavailable
+                        && let Some(action) =
+                            command.raise(ctx, Some(at), stage.out, stage.commands)
+                    {
+                        graph_ui.answer(action, PointerClaim::Free, stage);
+                    }
+                }
+                UiAction::App(command) => stage.out.push_app(command),
+                UiAction::Document(request) => stage.out.document().push(request),
+                UiAction::SetConst { target, value } => {
+                    let request = target.set(value, &ctx.document().graphs, ctx.library());
+                    stage
+                        .out
+                        .document()
+                        .push(request.expect("a canvas edits inputs alone"));
+                }
+                UiAction::Library { compound, action } => {
+                    graph_ui.answer_library(compound, action, stage);
+                }
+                UiAction::AddPreview { graph, output, pos } => {
+                    let plan = PreviewSpawn::plan(ctx.library(), graph, output, pos);
+                    stage
+                        .out
+                        .push_plan(graph, plan.expect("the row shows with the func"));
+                }
+                UiAction::Canvas { action, .. } => {
+                    graph_ui.answer(action, PointerClaim::Free, stage);
+                }
+                UiAction::Escape(mods) => {
+                    if graph_ui.gestures.in_flight() {
+                        graph_ui.gestures.cancel(ctx, stage.out);
+                    } else if mods == Modifiers::NONE && !ctx.selected().is_empty() {
+                        let clear = GraphIntent::clear_selection();
+                        stage.out.push_graph(ctx.graph(), clear);
+                    }
+                }
+                UiAction::Command { .. }
+                | UiAction::RenameTab(_)
+                | UiAction::Interface { .. }
+                | UiAction::AddEvent(_)
+                | UiAction::Viewer { .. } => panic!("no canvas raises {action:?}"),
+            }
+            self.apply();
+        }
+        let (graph_ui, mut stage) = self.staged(window, commands);
+        graph_ui.settle(&mut stage);
+        self.apply();
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        let recorder = frame.begin(self.window.clone());
+        recorder.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
+        Panel::vstack()
+            .id_salt("pane")
+            .size(SizeSpec::FILL)
+            .show(recorder, |ui| {
+                let ctx = self.ctx.graph_ctx_on(ui.display());
+                ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                    self.graph_ui.record(ui, ctx, scenes.enter(ctx));
+                });
+            });
+        self.recorded_at.set(Some(recorder.render_frame_idx()));
+    }
 }

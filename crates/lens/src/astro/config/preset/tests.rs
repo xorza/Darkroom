@@ -29,7 +29,7 @@ fn each_input_offers_its_variants_under_their_labels() {
         let variants = library.variants(input.data_type).unwrap();
         variants
             .iter()
-            .map(|variant| (variant.name.as_str(), variant.label.as_str()))
+            .map(|variant| (&*variant.name, variant.label.as_str()))
             .collect()
     }
     fn names<'a>(offered: Vec<(&'a str, &'a str)>) -> Vec<&'a str> {

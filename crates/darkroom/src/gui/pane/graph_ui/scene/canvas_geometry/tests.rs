@@ -3,14 +3,12 @@ use palantir::PointerButton;
 use scenarium::{Binding, GraphId, InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
+use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::port_ref::PortRef;
 
 fn center(h: &CanvasHarness, port: PortRef) -> Option<Vec2> {
-    h.graph_ui
-        .geometry()
-        .ports
-        .center(&h.document().main_view, port)
+    h.geometry().ports.center(&h.document().main_view, port)
 }
 
 /// A node scrolled off-screen keeps resolvable port centers, and loses them once the document stops
@@ -64,26 +62,23 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
         );
     }
 
-    // Now the document drops it for real, and the sweep runs against that document, as in
-    // production. Read off `measured` directly: `node_world_rect` resolves through a
-    // `NodeCtx`, which a deleted node no longer has.
-    h.document_mut().remove_node(GraphId::Main, leaves);
-    h.graph_ui.retain_nodes(h.ctx.open.document().graphs.main());
+    // Now the document drops it for real, and the next record sweeps it. Read off `measured`
+    // directly: `node_world_rect` resolves through a `NodeCtx`, which a deleted node no longer has.
+    h.edit(GraphIntent::RemoveNode { node_id: leaves });
+    h.prime(1);
     assert!(
-        !h.graph_ui.geometry().measured.contains_key(&leaves),
+        !h.geometry().measured.contains_key(&leaves),
         "a node the document stopped holding releases its cached size",
     );
     assert!(
-        h.graph_ui.geometry().measured.contains_key(&stays),
+        h.geometry().measured.contains_key(&stays),
         "and its neighbour keeps its own",
     );
     assert!(
         h.node_world_rect(stays).is_some(),
         "which still resolves through the live node",
     );
-    // The port offsets went with it, so the next culled rebuild has nothing
-    // left to reconstruct from.
-    h.prime(1);
+    // The port offsets went with it.
     assert_eq!(
         center(&h, out_port),
         None,
@@ -97,9 +92,6 @@ fn a_culled_nodes_ports_stay_anchored_until_its_node_leaves_the_document() {
 #[test]
 fn a_node_replaced_off_screen_is_measured_again() {
     use scenarium::{DataType, FuncId, InputDecl, Node, OutputDecl, internals};
-
-    use crate::core::edit::document_queue::DocumentQueue;
-    use crate::core::edit::graph_intent::GraphIntent;
 
     let func = |inputs: &[(u32, &str)]| {
         let mut func = internals::stub_func(FuncId::unique(), "node").pure();
@@ -128,21 +120,16 @@ fn a_node_replaced_off_screen_is_measured_again() {
     h.prime(2);
     let shift = Vec2::new(6000.0, 0.0);
     place(&mut h, near + shift);
-    let size = |h: &CanvasHarness| h.graph_ui.geometry().measured[&to].size;
+    let size = |h: &CanvasHarness| h.geometry().measured[&to].size;
     let before = size(&h);
 
     // Of the other node alone, so this one's shape holds, and it stays culled.
-    let mut queue = DocumentQueue::default();
-    queue.push_graph(
-        GraphId::Main,
-        GraphIntent::RenameNode {
-            node_id: from,
-            to: "renamed".to_owned(),
-        },
-    );
-    let _ = h.ctx.open.drain_requests(&mut queue, &h.ctx.library);
+    h.edit(GraphIntent::RenameNode {
+        node_id: from,
+        to: "renamed".to_owned(),
+    });
     h.prime(1);
-    assert!(!h.graph_ui.geometry().has_unmeasured());
+    assert!(!h.geometry().has_unmeasured());
     assert_eq!(size(&h), before);
 
     h.ctx.replace(GraphId::Main, to, Node::from(&new));
@@ -153,7 +140,7 @@ fn a_node_replaced_off_screen_is_measured_again() {
     let port = PortRef::from(port);
     let culled = center(&h, port).expect("the new port is measured off screen");
     assert_ne!(size(&h), before);
-    assert!(!h.graph_ui.geometry().has_unmeasured());
+    assert!(!h.geometry().has_unmeasured());
 
     place(&mut h, near);
     let shown = center(&h, port).unwrap();
@@ -161,41 +148,34 @@ fn a_node_replaced_off_screen_is_measured_again() {
     assert!((culled - shift - shown).length() < 1e-3, "{culled} {shown}");
 }
 
-/// A drag frame moves its node in the drain between the input stage and the record, and the ports
-/// the record draws wires to sit on the moved node: each center keeps its offset from the node's
-/// position in the document the record reads, not the position before the move.
+/// A wire ends on its port in the frame the port moves: each step of a drag moves the node ahead of
+/// the record, which draws the wire to where that same frame lays the port's circle out.
 #[test]
-fn a_dragged_nodes_ports_follow_it_in_the_frame_that_moves_it() {
+fn a_wire_is_on_its_port_in_the_frame_the_port_moves() {
+    use crate::gui::pane::graph_ui::wid;
+
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
     let node = h.node(0);
     let port = PortRef::output(node, PortId::new(1));
     h.prime(2);
     let pos = |h: &CanvasHarness| h.document().main_view.node_placements[&node].pos;
-    let offset = |h: &CanvasHarness| center(h, port).unwrap() - pos(h);
-    let rest = offset(&h);
+    let start = pos(&h);
 
     let grab = h.node_center(node);
     h.ui.press(grab, PointerButton::Left);
     h.frame_applied();
-    let mut moves = 0;
     for step in 1..=3 {
-        h.ui.drag_to(grab + Vec2::new(37.0, -21.0) * step as f32);
-        for _ in 0..2 {
-            let before = pos(&h);
-            h.frame_applied();
-            moves += usize::from(pos(&h) != before);
-            // Within f32 rounding: each frame measures the offset again off rects laid out at
-            // the moved position, whose sums round a few ulps apart; a frame behind is the
-            // whole step of about 43 px.
-            let drift = (offset(&h) - rest).abs().max_element();
-            assert!(
-                drift < 1e-3,
-                "step {step}: {:?} against {rest:?}",
-                offset(&h)
-            );
-        }
+        let travel = Vec2::new(37.0, -21.0) * step as f32;
+        h.ui.drag_to(grab + travel);
+        h.frame_applied();
+        assert_eq!(pos(&h), start + travel);
+        let circle = h.ui.rect(wid::port_circle(GraphId::Main, port)).unwrap();
+        // Within f32 rounding of a screen point; a frame behind is the whole step, about 43 px.
+        let off = h
+            .screen(center(&h, port).unwrap())
+            .distance(circle.center());
+        assert!(off < 1e-3, "step {step}: {off}");
     }
-    assert_eq!(moves, 3, "each step moved the node in one frame");
 }
 
 /// A ghost wire ends on its ghost dot, though the port it named was measured while the node declared
@@ -228,8 +208,7 @@ fn a_ghost_wire_ends_on_the_dot_and_not_where_its_port_was() {
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
     let form = |h: &CanvasHarness| WireForm::of(h.ctx.graph_ctx(), key);
-    let span =
-        |h: &CanvasHarness| WireSpan::of(h.graph_ui.geometry(), h.ctx.graph_ctx(), key, form(h));
+    let span = |h: &CanvasHarness| WireSpan::of(h.geometry(), h.ctx.graph_ctx(), key, form(h));
     let port = PortRef::from(wire.input);
     assert_eq!(form(&h), WireForm::Live);
     assert_eq!(span(&h).map(|span| span.end), center(&h, port));

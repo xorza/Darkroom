@@ -11,6 +11,7 @@ pub(crate) mod app_colors;
 pub(crate) mod badge_colors;
 pub(crate) mod canvas_theme;
 pub(crate) mod card_theme;
+pub(crate) mod checker;
 pub(crate) mod color;
 pub(crate) mod const_editor_theme;
 pub(crate) mod elevation_scale;
@@ -137,6 +138,10 @@ pub(crate) enum CardTier {
 }
 
 impl Theme {
+    pub(crate) fn new(scheme: ColorScheme) -> Self {
+        Self::build(&Palette::load(scheme))
+    }
+
     /// The color a port of `data_type` paints at rest, and the wires touching it; see
     /// [`PortTheme::paint`]. The built-in scalars and the lens image type take a fixed hue each
     /// from [`TypeColors`]; another custom or enum type lands on a ramp slot by its type id, so
@@ -216,8 +221,7 @@ impl Theme {
     /// A card's chrome at rest: its fill, the card radius and the resting shadow. A node adds its
     /// border and trades the shadow for a status frame.
     pub(crate) fn card_chrome(&self) -> Chrome {
-        Chrome::rounded(self.card.fill, Corners::all(self.radius.card))
-            .with_shadow(self.elevation.resting)
+        Chrome::rounded(self.card.fill, self.radius.card).with_shadow(self.elevation.resting)
     }
 
     /// The corner radius of a footer strip seated flush inside a card's stroke: the card's radius
@@ -310,10 +314,7 @@ impl Theme {
         let metrics = metrics(&elevation);
         let palantir = palantir_bridge::theme(&pal, &metrics, &icon);
         let primary_button = ButtonTheme::accent(&pal, &metrics);
-        let pill = Chrome::rounded(
-            colors.surround_bg.with_alpha(PILL_ALPHA),
-            Corners::all(radius.float),
-        );
+        let pill = Chrome::rounded(colors.surround_bg.with_alpha(PILL_ALPHA), radius.float);
         let field_error = error_bordered(&palantir.text_edit, status.error);
         let mono_button = monospaced(&palantir.button);
         Self {
@@ -445,12 +446,6 @@ fn monospaced(base: &ButtonTheme) -> ButtonTheme {
         look.text = look.text.with_family(FontFamily::MONO);
     }
     style
-}
-
-impl Theme {
-    pub(crate) fn new(scheme: ColorScheme) -> Self {
-        Self::build(&Palette::load(scheme))
-    }
 }
 
 #[cfg(test)]

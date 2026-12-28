@@ -5,7 +5,6 @@ pub(crate) mod chip;
 pub(crate) mod icon;
 pub(crate) mod icon_button;
 pub(crate) mod link;
-pub(crate) mod pan_drag;
 pub(crate) mod pill;
 pub(crate) mod port_glyph;
 pub(crate) mod support;

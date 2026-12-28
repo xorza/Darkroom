@@ -1,3 +1,6 @@
+use std::mem;
+use std::sync::Arc;
+
 use glam::{UVec2, Vec2};
 use palantir::{EditableLabel, PointerButton};
 use scenarium::{
@@ -5,8 +8,6 @@ use scenarium::{
     Unresolved,
 };
 use scenarium::{GraphId, internals::test_graph::TestGraph};
-use std::mem;
-use std::sync::Arc;
 
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
@@ -15,6 +16,7 @@ use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
+use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::node_ui::header::cache_button_wid;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
@@ -161,7 +163,7 @@ fn a_drag_on_a_title_moves_the_node_unless_its_field_is_open() {
             }
             h.ui.advance_past_double_click();
         }
-        assert_eq!(EditableLabel::is_editing(h.ui.ui(), title), open);
+        assert_eq!(EditableLabel::is_editing(h.ui.window(), title), open);
         h.ui.press(at, PointerButton::Left);
         h.frame();
         h.ui.drag_to(at + Vec2::new(40.0, 0.0));
@@ -169,7 +171,10 @@ fn a_drag_on_a_title_moves_the_node_unless_its_field_is_open() {
         let moved = intents
             .iter()
             .any(|intent| matches!(intent, GraphIntent::MoveSelection { .. }));
-        assert_eq!(moved, h.graph_ui.gestures.group_drag.in_flight());
+        assert_eq!(
+            moved,
+            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_)))
+        );
         moved
     };
     assert!(drag_latches(false));
@@ -371,7 +376,7 @@ fn a_preview_node_shows_one_kind_mark_after_its_title() {
 }
 
 /// A node with no measured size is laid out unseen, its trigger too, so neither takes a pointer,
-/// and it owes a relayout whose pass shows both. An undo that restores a sink leaves it without a
+/// and the frame's second pass shows both. An undo that restores a sink leaves it without a
 /// size, as a first-recorded node has.
 #[test]
 fn a_node_and_its_pin_show_once_measured() {
@@ -405,13 +410,12 @@ fn a_node_and_its_pin_show_once_measured() {
         EditSource::App,
     );
     h.frame();
-    h.graph_ui.retain_nodes(h.ctx.open.document().graphs.main());
     let _restored = h.ctx.open.undo();
     h.frame();
     assert_eq!(
         listed(&h),
         [true, true],
-        "the first pass laid it out unseen, and the relayout it owed shows it, measured",
+        "the first pass laid it out unseen, and the second shows it, measured",
     );
 }
 

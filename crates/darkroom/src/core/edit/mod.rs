@@ -5,6 +5,7 @@
 pub(crate) mod bring_in;
 pub(crate) mod collapse;
 pub(crate) mod compound_intent;
+pub(crate) mod const_target;
 pub(crate) mod document_queue;
 pub(crate) mod document_request;
 pub(crate) mod edit_facts;

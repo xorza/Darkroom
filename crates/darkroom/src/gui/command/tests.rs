@@ -19,6 +19,7 @@ use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::graph_ui::canvas;
 
 /// A command's place in the enum, a pane's once a kind. Exhaustive, so a new command does not
 /// compile until it has a place, which the test below holds [`Command::ALL`] to.
@@ -119,17 +120,17 @@ fn select(h: &mut SessionHarness, node_id: NodeId) {
     });
 }
 
-fn availability(h: &mut SessionHarness, command: Command) -> Availability {
+fn availability(h: &SessionHarness, command: Command) -> Availability {
     availability_during(h, command, None)
 }
 
 /// [`availability`] while the shell's file job stands at `job`.
 fn availability_during(
-    h: &mut SessionHarness,
+    h: &SessionHarness,
     command: Command,
     job: Option<JobStatus>,
 ) -> Availability {
-    let display = h.ui.ui_mut().display();
+    let display = h.ui.window().display();
     let app = AppCtx::new(
         &h.theme,
         &h.library,
@@ -199,10 +200,29 @@ fn select_all_cut_and_paste() {
     assert_eq!(nodes(&h), [before[0], before[2]], "the cut node went");
 
     h.ui.key(Command::Paste.chord_keys());
-    h.frame_answered();
+    h.frame();
     let after = nodes(&h);
     assert_eq!(after.len(), 3, "the clip came back");
     assert!(!after.contains(&before[1]), "under an id of its own");
+
+    // Twice over the canvas, the second 60 px right and 40 up: the camera is at zoom 1.
+    let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let mut paste_at = |at: Vec2| {
+        let held = nodes(&h);
+        h.ui.hover(at);
+        h.ui.key(Command::Paste.chord_keys());
+        h.frame();
+        let new = nodes(&h).into_iter().find(|id| !held.contains(id)).unwrap();
+        h.session
+            .open
+            .document()
+            .main_view
+            .pos(ItemId::Node(new))
+            .unwrap()
+    };
+    let first = paste_at(canvas.min + Vec2::new(200.0, 300.0));
+    let second = paste_at(canvas.min + Vec2::new(260.0, 260.0));
+    assert_eq!(second - first, Vec2::new(60.0, -40.0), "at the pointer");
 }
 
 /// A pane's row is checked while its tab is open, and Close Tab closes the focused group's
@@ -212,9 +232,9 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
     let reference = Command::ShowPane(PaneKind::Reference);
     h.prime(2);
-    assert_eq!(availability(&mut h, reference), Availability::Available);
+    assert_eq!(availability(&h, reference), Availability::Available);
     assert_eq!(
-        availability(&mut h, Command::CloseTab),
+        availability(&h, Command::CloseTab),
         Availability::Unavailable,
         "the main graph's tab is pinned"
     );
@@ -226,7 +246,7 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
     };
     assert!(tabs(&h).contains(&TabRef::Preferences));
     assert_eq!(
-        availability(&mut h, Command::ShowPane(PaneKind::Preferences)),
+        availability(&h, Command::ShowPane(PaneKind::Preferences)),
         Availability::On
     );
 
@@ -298,22 +318,18 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
             Availability::Unavailable
         };
         for &command in &writes {
-            assert_eq!(
-                availability(&mut h, command),
-                offered,
-                "{command:?} {why:?}"
-            );
+            assert_eq!(availability(&h, command), offered, "{command:?} {why:?}");
         }
-        assert_eq!(availability(&mut h, Command::Copy), Availability::Available);
+        assert_eq!(availability(&h, Command::Copy), Availability::Available);
         let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
         side.view.ties.insert(tie, lone_tie);
         side.view.selected = [ItemId::Node(picked), ItemId::Tie(tie)].into();
         assert_eq!(
-            availability(&mut h, Command::Delete),
+            availability(&h, Command::Delete),
             Availability::Available,
             "a tie goes: {why:?}"
         );
-        assert_eq!(availability(&mut h, Command::Cut), offered);
+        assert_eq!(availability(&h, Command::Cut), offered);
     }
 }
 
@@ -341,10 +357,10 @@ fn an_export_waits_for_the_file_job() {
         (None, Availability::Available),
         (Some(packing), Availability::Unavailable),
     ] {
-        assert_eq!(availability_during(&mut h, export, job), expected);
+        assert_eq!(availability_during(&h, export, job), expected);
     }
     h.session.open.document_mut().activate(GraphId::Main);
-    assert_eq!(availability(&mut h, export), Availability::Unavailable);
+    assert_eq!(availability(&h, export), Availability::Unavailable);
 }
 
 /// Cut removes what its clip took and no more: a selected ghost node, which a copy skips, stays.
@@ -390,11 +406,11 @@ fn a_boundary_node_alone_is_not_offered_to_copy() {
             Command::DuplicateWithWires,
             Command::CollapseToCompound,
         ] {
-            let offered = availability(&mut h, command);
+            let offered = availability(&h, command);
             assert_eq!(offered, Availability::Unavailable, "{command:?}");
         }
         let expected = Availability::when(inputs_count == 2);
-        assert_eq!(availability(&mut h, Command::Delete), expected);
+        assert_eq!(availability(&h, Command::Delete), expected);
     }
 }
 
@@ -418,7 +434,7 @@ fn run_and_its_cancel_follow_who_asked() {
     ] {
         let activity = WorkerActivity { run, event_loop };
         h.run_state.set_activity(activity);
-        let shown = commands.map(|command| availability(&mut h, command));
+        let shown = commands.map(|command| availability(&h, command));
         assert_eq!(shown, expected, "{activity:?}");
     }
 }

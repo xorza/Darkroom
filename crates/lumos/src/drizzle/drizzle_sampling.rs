@@ -58,9 +58,7 @@ impl DrizzleSampling {
             Self::Lanczos => 1.0,
         }
     }
-}
 
-impl DrizzleSampling {
     /// [`DrizzleReport::noise_correlation`](crate::DrizzleReport::noise_correlation) of these
     /// drops, `r` output pixels a side: `r/(1 − 1/(3r))` for `r ≥ 1`, `1/(1 − r/3)` below.
     pub(crate) fn noise_correlation(self) -> Option<f32> {

@@ -1,11 +1,12 @@
-use glam::Vec2;
-
 use super::*;
+use glam::Vec2;
+use scenarium::GraphId;
+
 use crate::core::document::internals::DocumentFixture;
 use crate::core::edit::document_request::DocumentRequest;
+use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
-use scenarium::GraphId;
 
 /// The breaker cuts a node where the document says it is, not where it last painted. The two
 /// rects are one frame apart when something (an undo, say) moves a node under a live gesture, as
@@ -113,14 +114,20 @@ fn a_flick_across_a_wire_cuts_it() {
         h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
         h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
         h.frame();
-        assert!(h.graph_ui.gestures.breaker_ui.in_flight());
+        assert!(matches!(
+            h.graph_ui.gestures.held(),
+            Some(HeldGesture::Cut(_))
+        ));
     };
     // Another application took the focus: nobody finished the line, so it cuts nothing.
     scribble(&mut h);
     h.ui.on_input(InputEvent::SurfaceFocusLost);
     let cut_off = h.frame();
     assert!(cut_off.is_empty(), "{cut_off:?}");
-    assert!(!h.graph_ui.gestures.breaker_ui.in_flight());
+    assert!(!matches!(
+        h.graph_ui.gestures.held(),
+        Some(HeldGesture::Cut(_))
+    ));
 
     scribble(&mut h);
     h.ui.release(PointerButton::Right);
@@ -249,11 +256,12 @@ fn a_release_cuts_only_a_wire_the_graph_still_holds() {
         let graph = fixture.document.graphs.main_mut();
         graph.set_input_state(input, state(output));
         let ctx = GraphCtxFixture::over(fixture);
-        let mut scribble = Scribble::default();
-        scribble.broken.push(wire);
+        let cut = CutMarks {
+            wires: vec![wire],
+            nodes: Vec::new(),
+        };
         let mut out = Requests::default();
-        release(&mut scribble, ctx.graph_ctx(), &mut out);
-        assert!(scribble.broken.is_empty());
+        release(&cut, ctx.graph_ctx(), &mut out);
         let cuts: Vec<_> = out
             .document()
             .drain()

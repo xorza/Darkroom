@@ -5,7 +5,7 @@ use crate::driver::locator::EditorTarget;
 use crate::gui::dialogs::DialogAnswer;
 
 /// One step of input, over the editor's places as well as palantir's.
-pub type Play = palantir::Action<EditorTarget>;
+pub type Play = palantir::PlayStep<EditorTarget>;
 
 /// One step the driver plays. It runs frames until the editor settles after each.
 #[derive(Clone, Debug, PartialEq)]

@@ -3,19 +3,24 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use std::vec;
 
-use common::ErrorChain;
-use palantir::{RecordPass, Ui, UiPreferences};
+use common::{ErrorChain, process};
+use palantir::{
+    Assets, ColorScheme, Commands, DebugOverlayConfig, Frame, Image, UiPreferences, Waker, Window,
+    WindowSettings,
+};
 use scenarium::Binding;
-use scenarium::CompoundId;
 use scenarium::ConstValue;
 use scenarium::FileMode;
 use scenarium::Library;
+use scenarium::{CompoundId, GraphId};
 
+use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
@@ -29,7 +34,7 @@ use crate::core::io::preferences::preferences_store::{OpenedPreferences, Prefere
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, WindowState};
 use crate::core::open_document::{LoadedDocument, OpenDocument, Overwrite, UNTITLED};
-use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery, RecoveryTick};
+use crate::core::recovery::{LeftBehind, OpenedRecovery, Recovery};
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published};
 use crate::core::shared_library::scanner::LibraryScanner;
@@ -39,33 +44,34 @@ use crate::core::wake::Wake;
 use crate::gui::MAIN_WINDOW;
 use crate::gui::app::awaited::{Awaited, AwaitedStep, Remember, Unpacked};
 use crate::gui::app::conflict_dialog::{ConflictPrompt, Waiting};
-use crate::gui::app::discard_dialog::{
-    DiscardChoice, DiscardOutcome, DiscardPrompt, PendingTransition,
-};
-use crate::gui::app::document_dialog::{DialogStep, DocumentAnswer, DocumentDialog};
+use crate::gui::app::discard_dialog::{DiscardPrompt, PendingTransition};
+use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::error::{DrivenOpenError, NonUnicodePath, ViewCaptureError};
 use crate::gui::app::export_dialog::ExportDialog;
 use crate::gui::app::image_save::ImageSave;
 use crate::gui::app::quit_flag::QuitFlag;
-use crate::gui::app::recover_dialog::{RecoverPrompt, RecoverStep};
+use crate::gui::app::recover_dialog::RecoverPrompt;
 use crate::gui::app::replace_dialog::ReplaceDialog;
-use crate::gui::app::screenshot_ask::Landed;
 use crate::gui::app::session::Session;
-use crate::gui::app::view_capture::{CaptureTarget, ViewCapture};
 use crate::gui::dialogs::dialog_start::DialogStart;
 use crate::gui::dialogs::{DialogFallback, Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand, ViewCommand,
+    AppCommand, CaptureTarget, FileCommand, MlModelKind, PathPick, RunCommand, ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::frame::held_ask::HeldAsk;
+use crate::gui::frame::dialog_choice::{
+    ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, RecoverChoice, ReplaceChoice,
+};
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::stage::Stage;
 use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::pane::preferences;
 use crate::gui::path_type::PathType;
+use crate::gui::stage::Stage;
 use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
+use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::Themes;
+use crate::gui::ui_action::{Ui, UiAction};
 
 mod awaited;
 mod confirm_dialog;
@@ -78,14 +84,12 @@ mod image_save;
 pub(crate) mod quit_flag;
 mod recover_dialog;
 mod replace_dialog;
-pub(crate) mod screenshot_ask;
 pub(crate) mod session;
-pub(crate) mod view_capture;
 
 /// The editor shell: it owns the open document and the runtime services evaluating it, and lends
 /// the document to the [`Session`] that authors each frame, plus preferences, dialogs, theme and
-/// exit policy. `record` runs once per pass: the first drains external queues, and each runs
-/// `Session::open_pass` and `Session::record`.
+/// exit policy. `update` takes in what came since the last frame, from the person and from what runs
+/// off the frame, and `record`, once a pass, runs `Session::open_pass` and `Session::record`.
 #[derive(Debug)]
 pub(crate) struct App {
     /// Replaced as a unit when a different file is opened, as neither outlives the other.
@@ -105,10 +109,13 @@ pub(crate) struct App {
     status: StatusLog,
     /// The theme in each scheme; a frame reads the one `Ui` shows.
     themes: Themes,
-    /// A quit asked, which closes the window as the pass ends.
+    checker: Checker,
+    assets: Assets,
+    /// The window's settings no preference says.
+    window: WindowSettings,
+    /// A quit asked, which closes the window as the update ends.
     quitting: QuitFlag,
-    /// Persisted session state. A form edits it in place and [`Self::sync_preferences`] finds the
-    /// change.
+    /// Persisted session state, which an update edits and [`Self::sync_preferences`] carries on.
     preferences: Preferences,
     /// The copy last handed to the store, which [`Self::sync_preferences`] compares with.
     synced_preferences: Preferences,
@@ -126,20 +133,18 @@ pub(crate) struct App {
     recover: Option<RecoverPrompt>,
     /// Where path picks are answered: native dialogs, or a driver script.
     dialogs: Dialogs,
-    /// The image of the window a View command waits on; a second command replaces the first.
-    capture: Option<ViewCapture>,
     /// The image a capture took, while it is written.
     image_save: Option<ImageSave>,
     /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
-    /// process; [`MemorySampler::sample`] refreshes at most once per interval, so a second record
-    /// pass repeats the first one's reading.
+    /// process.
     memory_sampler: MemorySampler,
     /// The document the desktop handed over since the last frame, which opens it; the last one, as
     /// each takes the open document's place.
     handed_over: Option<PathBuf>,
-    /// The frame's request queue, lent to [`Session::input`] and [`Session::record`] and drained of
-    /// its app tier once the pass is over. A field only so the allocation is reused.
+    /// The frame's request queue, lent to the session and drained of its app tier in
+    /// [`Self::update`](palantir::App::update). A field only so the allocation is reused.
     requests: Requests,
+    waker: Waker,
 }
 
 /// Whether a transition went through: a cancelled picker and a file that does not load drop it.
@@ -173,6 +178,7 @@ pub(crate) struct LaunchInputs {
     pub(crate) recovery: Option<RecoveryInputs>,
     /// Where path picks are answered.
     pub(crate) dialogs: Dialogs,
+    pub(crate) debug_overlay: DebugOverlayConfig,
 }
 
 /// The recovery copies as a launch takes them.
@@ -200,18 +206,19 @@ impl LaunchInputs {
             document: None,
             recovery: None,
             dialogs: Dialogs::new(DialogFallback::Refuse),
+            debug_overlay: DebugOverlayConfig::default(),
         }
     }
 }
 
 impl App {
     /// Build the app before the first frame: open the startup document (the `launch` one, else the
-    /// preferred), assemble runtime services, and push the resolved palantir theme onto `Ui`. A
-    /// document restore failure degrades to an empty document and is kept in the status log.
+    /// preferred), assemble runtime services, and load palantir's half of the themes. A document
+    /// restore failure degrades to an empty document and is kept in the status log.
     ///
-    /// Handed to [`palantir::WinitHost::run`], which calls it once the `Ui` and host handle exist;
-    /// the driver calls it over its own host.
-    pub(crate) fn new(ui: &mut Ui, launch: LaunchInputs) -> Self {
+    /// The window's host calls it with its loads and the window's `waker`; the driver calls it
+    /// over its own host.
+    pub(crate) fn new(mut assets: Assets, waker: Waker, launch: LaunchInputs) -> Self {
         let LaunchInputs {
             preferences:
                 OpenedPreferences {
@@ -222,8 +229,16 @@ impl App {
             document,
             recovery,
             dialogs,
+            debug_overlay,
         } = launch;
-        let wake = wake_of(ui);
+        let wake = wake_of(waker.clone());
+        let themes = Themes::new();
+        let window = WindowSettings {
+            light: themes.load(ColorScheme::Light, &mut assets),
+            dark: themes.load(ColorScheme::Dark, &mut assets),
+            debug_overlay,
+            ..WindowSettings::default()
+        };
         // `preferences` is loaded in `run` before the window exists, so its saved geometry sizes
         // the window.
         let mut status = StatusLog::default();
@@ -233,7 +248,11 @@ impl App {
         let run_state = RunState::new(Arc::clone(&wake));
         let library_scan = LibraryScanner::new(Arc::clone(&wake));
         let jobs = FileJobs::new(Arc::clone(&wake));
-        let runtime = RuntimeHost::new(wake, &preferences.ml_models, preferences.memory_headroom);
+        let runtime = RuntimeHost::new(
+            Arc::clone(&wake),
+            &preferences.ml_models,
+            preferences.memory_headroom,
+        );
         let (recovery, left) = open_recovery(recovery.as_ref(), &mut status);
         let mut app = Self {
             session: Session::new(OpenDocument::new_document()),
@@ -242,7 +261,10 @@ impl App {
             library_scan,
             jobs,
             status,
-            themes: Themes::new(),
+            checker: Checker::load(&mut assets, themes.get(ColorScheme::Dark)),
+            themes,
+            assets,
+            window,
             quitting: QuitFlag::default(),
             synced_preferences: preferences.clone(),
             saved_preferences: preferences.clone(),
@@ -251,24 +273,29 @@ impl App {
             recovery,
             recover: RecoverPrompt::new(left),
             dialogs,
-            capture: None,
             image_save: None,
             memory_sampler: MemorySampler::default(),
             handed_over: None,
+            waker,
             requests: Requests::default(),
         };
         // The document the launch opened owes a run, as one a later open adopts does.
         app.requests.owe_run();
-        // Onto the Ui before frame 1, so palantir's own widgets paint right, in the scheme the
-        // preferences pick, and the first frame is at the remembered size.
-        app.themes.install(ui);
-        ui.set_preferences(UiPreferences {
-            scheme: app.preferences.color_scheme,
-            ..ui.preferences()
-        });
-        ui.set_user_scale(app.preferences.interface_size.user_scale());
         app.open_at_launch(document);
         app
+    }
+
+    /// What the window shows under: darkroom's themes, in the scheme and at the size the
+    /// preferences pick.
+    fn window_settings(&self) -> WindowSettings {
+        WindowSettings {
+            preferences: UiPreferences {
+                scheme: self.preferences.color_scheme,
+                ..self.window.preferences
+            },
+            user_scale: self.preferences.interface_size.user_scale(),
+            ..self.window.clone()
+        }
     }
 
     /// Open the file the command line named, its `argument`, else the last document where the
@@ -306,7 +333,7 @@ impl App {
     /// Run every queued command, in order; one a command queues runs too. Popped one at a time,
     /// as running one needs all of `self`. An edit that landed takes a warning about an earlier
     /// one down, asked before each command, as an undo run here lands one and queues its own.
-    fn run_commands(&mut self) {
+    fn run_commands(&mut self, commands: &mut Commands<UiAction>) {
         loop {
             if self.requests.take_edit_landed() {
                 self.status.succeeded(StatusFamily::Edit);
@@ -314,14 +341,12 @@ impl App {
             let Some(command) = self.requests.pop_app() else {
                 break;
             };
-            self.run_command(command);
+            self.run_command(command, commands);
         }
     }
 
-    /// Run a command the frame raised, once the pass is over: each needs `&mut App`, a blocking
-    /// dialog, or both. Only an edit can strand the canvas's cached geometry, and it owes that on
-    /// the requests.
-    fn run_command(&mut self, command: AppCommand) {
+    /// Run a command ahead of the record: each needs `&mut App`, a blocking dialog, or both.
+    fn run_command(&mut self, command: AppCommand, commands: &mut Commands<UiAction>) {
         match command {
             // Both replace the open document, so they clear the
             // unsaved-changes guard before doing anything.
@@ -340,7 +365,14 @@ impl App {
                 self.status.succeeded(StatusFamily::Edit);
                 self.run(run);
             }
-            AppCommand::PickMlModel(kind) => self.pick_ml_model(kind),
+            AppCommand::PickMlModel(kind) => {
+                self.pick_ml_model(kind);
+                preferences::recheck(commands, kind);
+            }
+            AppCommand::SetMlModel { kind, path } => {
+                *kind.path_mut(&mut self.preferences.ml_models) = path;
+            }
+            AppCommand::RecheckMlModel(kind) => preferences::recheck(commands, kind),
             AppCommand::Publish { compound } => self.publish(compound),
             AppCommand::Export { compound } => {
                 if self.refused_by_job() {
@@ -372,17 +404,25 @@ impl App {
                     self.preferences.library_folder = Some(folder);
                 }
             }
+            AppCommand::Answer(choice) => self.answer_dialog(choice, commands),
+            AppCommand::Tick(tick) => {
+                if let Some(dialog) = &mut self.session.dialog {
+                    dialog.tick(tick);
+                }
+            }
             AppCommand::PickPath(pick) => self.pick_path(pick),
             AppCommand::View(ViewCommand::CopyImage) => {
-                self.capture = Some(ViewCapture::new(CaptureTarget::Clipboard));
+                capture(CaptureTarget::Clipboard, commands);
             }
-            AppCommand::View(ViewCommand::ConvertFull {
-                program_id,
-                max_dim,
-            }) => {
-                self.run_state
-                    .previews_mut()
-                    .convert_full(program_id, max_dim);
+            AppCommand::View(ViewCommand::Captured { target, shot }) => {
+                let ended = match shot {
+                    Ok(shot) => self.deliver(shot.image().clone(), target, commands),
+                    Err(refusal) => Err(ViewCaptureError::Refused(refusal)),
+                };
+                self.report_view(ended);
+            }
+            AppCommand::View(ViewCommand::ConvertFull { program_id }) => {
+                self.run_state.previews_mut().convert_full(program_id);
             }
             AppCommand::View(ViewCommand::SaveImage) => {
                 let path = self.session.open.path();
@@ -390,22 +430,27 @@ impl App {
                 let name = SavedFile::PNG.file_name(stem.unwrap_or(UNTITLED));
                 let start = DialogStart::beside(path).named(name);
                 if let Some(path) = self.dialogs.save_path(SavedFile::PNG, &start) {
-                    self.capture = Some(ViewCapture::new(CaptureTarget::Png(path)));
+                    capture(CaptureTarget::Png(path), commands);
                 }
             }
-            AppCommand::Pane { graph, ask } => self.session.ask_pane(graph, ask),
             AppCommand::Undo => self.session.undo(&mut self.requests),
             AppCommand::Redo => self.session.redo(&mut self.requests),
             AppCommand::Quit => self.guard_discard(PendingTransition::Quit),
-            AppCommand::SetRunMode(mode) => self.preferences.run_mode = mode,
+            AppCommand::LandOpen { path, loaded } => self.land_open(path, loaded),
+            AppCommand::LandQuit => self.land_quit(),
+            AppCommand::Prefer(edit) => self.preferences.set(edit),
+            // A missing opener logs and degrades: the link has no error to show.
+            AppCommand::OpenUrl(url) => process::open_url(url, move |error| {
+                tracing::warn!("failed to open url {url}: {}", ErrorChain::new(&error));
+            }),
             AppCommand::Warn(line) => self.status.warn(StatusFamily::Edit, line),
         }
     }
 
     /// Mirror the window's geometry into the preferences, in memory only, so a save on quit
     /// writes it. A maximized window's is the one it returns to.
-    fn track_window_state(&mut self, ui: &Ui) {
-        let geom = ui.window_geometry();
+    fn track_window_state(&mut self, window: &Window) {
+        let geom = window.geometry();
         self.preferences.window = Some(WindowState {
             size: geom.inner_size,
             maximized: geom.placement.maximized,
@@ -464,7 +509,7 @@ impl App {
 
     /// Ask about the unsaved edits before `transition`, in place of any dialog that is up.
     fn prompt_discard(&mut self, transition: PendingTransition) {
-        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt { transition }));
+        self.session.dialog = Some(DocumentDialog::Discard(DiscardPrompt::new(transition)));
     }
 
     /// Run a transition the guard cleared, and say whether it went through. `OpenPicked` picks its
@@ -514,61 +559,44 @@ impl App {
     }
 
     /// Open `path`, a document the desktop hands over through
-    /// [`crate::platform::route_opened_documents`], in the next frame: between two, no field can
-    /// commit what is typed in it.
+    /// [`crate::platform::route_opened_documents`], in the next frame's update.
     pub(crate) fn hand_over(&mut self, path: PathBuf) {
         self.handed_over = Some(path);
     }
 
-    /// The window's close button, which asks what File ▸ Quit does. The window never closes by
-    /// itself: a quit closes it, whichever way it was asked.
-    fn answer_close_request(&mut self, ui: &mut Ui) {
-        if ui.close_requested() {
-            ui.keep_open();
-            self.ask(ui, HeldAsk::App(AppCommand::Quit));
-        }
-    }
-
-    /// Answer `ask` once the field being edited has committed, at once where none is.
-    fn ask(&mut self, ui: &mut Ui, ask: HeldAsk) {
-        if let Some(ask) = self.requests.hold(ui, ask) {
-            self.answer(ui, ask);
-        }
-    }
-
-    fn answer(&mut self, ui: &Ui, ask: HeldAsk) {
-        match ask {
-            HeldAsk::Chord(command) => {
-                let (session, mut stage) = self.staged(ui);
-                session.raise(ui, command, &mut stage);
-            }
-            HeldAsk::App(command) => self.run_command(command),
-            HeldAsk::LandOpen { path, loaded } => self.land_open(path, loaded),
-            HeldAsk::LandQuit => self.land_quit(),
-        }
-        self.run_commands();
-    }
-
-    /// Answer what waited for the edit the pass's record committed. It paints in a second pass.
-    fn release_held(&mut self, ui: &Ui) {
-        for ask in self.requests.take_held() {
-            self.answer(ui, ask);
-            self.requests.owe_relayout();
-        }
+    /// What a frame reads, under the theme `window` shows in.
+    fn ctx(&self, window: &Window) -> AppCtx<'_> {
+        AppCtx::new(
+            self.themes.shown(window),
+            self.runtime.library.cur(),
+            &self.run_state,
+            self.library_scan.library(),
+            self.preferences.run_mode,
+            self.jobs.status(),
+        )
     }
 
     /// The session beside the stage its input runs over.
-    fn staged(&mut self, ui: &Ui) -> (&mut Session, Stage<'_, AppCtx<'_>>) {
+    fn staged<'a>(
+        &'a mut self,
+        window: &'a Window,
+        commands: &'a mut Commands<UiAction>,
+    ) -> (&'a mut Session, Stage<'a, AppCtx<'a>>) {
         let ctx = AppCtx::new(
-            self.themes.shown(ui),
+            self.themes.shown(window),
             self.runtime.library.cur(),
             &self.run_state,
             self.library_scan.library(),
             self.preferences.run_mode,
             self.jobs.status(),
         );
-        let out = &mut self.requests;
-        (&mut self.session, Stage { ctx, out })
+        let stage = Stage {
+            ctx,
+            window,
+            out: &mut self.requests,
+            commands,
+        };
+        (&mut self.session, stage)
     }
 
     /// The session ends, its unsaved work saved or given up: no launch offers it, and no later
@@ -580,17 +608,12 @@ impl App {
     }
 
     /// Write the recovery copy where it is due, and say how the last write ended.
-    fn tick_recovery(&mut self, ui: &mut Ui) {
+    fn tick_recovery(&mut self, now: Duration) {
         let Some(recovery) = &mut self.recovery else {
             return;
         };
-        let library = self.runtime.library.cur();
-        let RecoveryTick { due, landed } = recovery.tick(&self.session.open, library, ui.now());
-        if let Some(due) = due {
-            ui.request_repaint_after(due);
-        }
-        match landed {
-            None => return,
+        match recovery.tick(&self.session.open, self.runtime.library.cur(), now) {
+            None => {}
             Some(Ok(())) => self.status.succeeded(StatusFamily::Recovery),
             Some(Err(error)) => self.status.error(
                 StatusFamily::Recovery,
@@ -600,8 +623,6 @@ impl App {
                 ),
             ),
         }
-        // The status bar recorded before this.
-        ui.request_repaint();
     }
 
     /// Open what `left` holds in place of the open document, unsaved as it was.
@@ -620,11 +641,11 @@ impl App {
 
     /// Apply the prompt's answer. The transition waits for the save it asked for: one that was
     /// cancelled or failed drops it, and a conflict takes it along.
-    fn apply_discard_outcome(&mut self, transition: PendingTransition, outcome: DiscardOutcome) {
-        let DiscardOutcome {
-            choice,
+    fn answer_discard(&mut self, prompt: DiscardPrompt, choice: DiscardChoice) {
+        let DiscardPrompt {
+            transition,
             dont_ask_again,
-        } = outcome;
+        } = prompt;
         let waiting = Waiting {
             transition,
             dont_ask_again,
@@ -652,66 +673,74 @@ impl App {
         }
     }
 
-    /// The dialog that is up, the document's ahead of the question about a crashed session, and
-    /// what its answer asks for. It leaves its place before the answer acts, so one that replaces
-    /// the document leaves none behind.
-    fn record_dialog(&mut self, ui: &mut Ui) {
-        if let Some(dialog) = self.session.dialog.take() {
+    /// The dialog that is up, the document's ahead of the question about a crashed session.
+    fn record_dialog(&self, ui: &mut Ui) {
+        let theme = self.themes.shown(ui);
+        if let Some(dialog) = &self.session.dialog {
             let path = self.session.open.path();
             let file_name = path.and_then(Path::file_name).and_then(OsStr::to_str);
-            match dialog.record(ui, self.themes.shown(ui), file_name) {
-                DialogStep::Up(dialog) => {
-                    self.session.dialog = Some(dialog);
-                    return;
-                }
-                DialogStep::Answered(answer) => self.apply_answer(answer),
-            }
-        } else if let Some(prompt) = self.recover.take() {
-            match prompt.record(ui, self.themes.shown(ui)) {
-                RecoverStep::Up(prompt) => {
-                    self.recover = Some(prompt);
-                    return;
-                }
-                RecoverStep::Later => {}
-                RecoverStep::Restore(left) => self.restore(left),
-            }
-        } else {
+            dialog.record(ui, theme, file_name);
+        } else if let Some(prompt) = &self.recover {
+            prompt.record(ui, theme);
+        }
+    }
+
+    /// Do what the dialog that is up was answered; one that answers another question is dropped, as
+    /// the dialog it was given to is gone. The dialog leaves its place before the answer acts, so one
+    /// that replaces the document leaves none behind.
+    fn answer_dialog(&mut self, choice: DialogChoice, commands: &mut Commands<UiAction>) {
+        if let DialogChoice::Recover(choice) = choice {
+            self.answer_recover(choice, commands);
             return;
         }
-        // The answer raised another, as a save that found the file changed, or uncovered the
-        // question about a crash: it shows next frame.
-        if self.asks() {
-            ui.request_repaint();
+        match (self.session.dialog.take(), choice) {
+            (Some(DocumentDialog::Discard(prompt)), DialogChoice::Discard(choice)) => {
+                self.answer_discard(prompt, choice);
+            }
+            (Some(DocumentDialog::Conflict(prompt)), DialogChoice::Conflict(choice)) => {
+                let ConflictPrompt { path, then } = prompt;
+                match choice {
+                    ConflictChoice::Cancel => return,
+                    ConflictChoice::Overwrite => self.save_document(&path, Overwrite::Always),
+                    ConflictChoice::SaveAs => self.save_document_as(),
+                }
+                self.carry_on_if_saved(then);
+            }
+            (Some(DocumentDialog::Export(dialog)), DialogChoice::Export(choice)) => match choice {
+                ExportChoice::Cancel => {}
+                ExportChoice::Export => self.export(&dialog),
+            },
+            (Some(DocumentDialog::Replace(dialog)), DialogChoice::Replace(choice)) => {
+                match choice {
+                    ReplaceChoice::Cancel => {}
+                    ReplaceChoice::Replace => {
+                        let plan = dialog.into_plan();
+                        self.session.apply_edit(
+                            plan.graph,
+                            plan.intent(),
+                            self.runtime.library.cur(),
+                            &mut self.requests,
+                        );
+                    }
+                }
+            }
+            (dialog, _) => self.session.dialog = dialog,
         }
     }
 
-    /// Whether a dialog is up.
-    const fn asks(&self) -> bool {
-        self.session.dialog.is_some() || self.recover.is_some()
-    }
-
-    fn apply_answer(&mut self, answer: DocumentAnswer) {
-        match answer {
-            DocumentAnswer::Dismissed => {}
-            DocumentAnswer::Discard {
-                transition,
-                outcome,
-            } => self.apply_discard_outcome(transition, outcome),
-            DocumentAnswer::Overwrite(ConflictPrompt { path, then }) => {
-                self.save_document(&path, Overwrite::Always);
-                self.carry_on_if_saved(then);
+    fn answer_recover(&mut self, choice: RecoverChoice, commands: &mut Commands<UiAction>) {
+        let Some(prompt) = self.recover.take() else {
+            return;
+        };
+        match choice {
+            RecoverChoice::Later => {}
+            RecoverChoice::Discard => {
+                self.recover = prompt.discard();
+                if self.recover.is_some() {
+                    commands.focus(RecoverPrompt::default_wid());
+                }
             }
-            DocumentAnswer::SaveAs(ConflictPrompt { path: _, then }) => {
-                self.save_document_as();
-                self.carry_on_if_saved(then);
-            }
-            DocumentAnswer::Export(dialog) => self.export(&dialog),
-            DocumentAnswer::Replace(plan) => self.session.apply_edit(
-                plan.graph,
-                plan.intent(),
-                self.runtime.library.cur(),
-                &mut self.requests,
-            ),
+            RecoverChoice::Restore => self.restore(prompt.into_asked()),
         }
     }
 
@@ -769,7 +798,7 @@ impl App {
     }
 
     /// Take in the job that ended.
-    fn land_job(&mut self, ui: &mut Ui) {
+    fn land_job(&mut self, commands: &mut Commands<UiAction>) {
         let Some(result) = self.jobs.poll() else {
             return;
         };
@@ -802,7 +831,7 @@ impl App {
                     self.status.warn(StatusFamily::Job, line);
                     self.stay_open();
                 } else if self.session.awaited.as_ref().is_some_and(Awaited::is_quit) {
-                    self.ask(ui, HeldAsk::LandQuit);
+                    land(AppCommand::LandQuit, commands);
                 }
             }
             JobResult::Exported(Err(error)) => {
@@ -811,7 +840,7 @@ impl App {
                 self.stay_open();
             }
             JobResult::Opened { path, loaded } => {
-                self.ask(ui, HeldAsk::LandOpen { path, loaded });
+                land(AppCommand::LandOpen { path, loaded }, commands);
             }
         }
     }
@@ -875,6 +904,14 @@ impl App {
     /// Open a file dialog for a path constant and apply what it answered as an edit, after
     /// authoring.
     fn pick_path(&mut self, pick: PathPick) {
+        let graph = match pick.target {
+            ConstTarget::Input { graph, .. } => graph,
+            ConstTarget::InterfaceDefault { compound, .. } => GraphId::Compound(compound),
+        };
+        let document = self.session.open.document();
+        if !document.holds_tab(TabRef::Graph(graph)) {
+            return;
+        }
         let extensions: Vec<&str> = pick
             .path_type
             .extensions(self.runtime.library.cur())
@@ -904,27 +941,11 @@ impl App {
         };
         self.status.succeeded(StatusFamily::Edit);
         let library = self.runtime.library.cur();
-        let edit = match pick.target {
-            PathPickTarget::Input { graph, port } => {
-                DocumentRequest::edit(graph, GraphIntent::set_input(port, Binding::Const(value)))
-            }
-            PathPickTarget::InterfaceDefault { compound, port } => {
-                let graphs = &self.session.open.document().graphs;
-                let Some(held) = graphs.compound(compound) else {
-                    return;
-                };
-                let edit = PortEdit::Default {
-                    port,
-                    value: Some(value),
-                };
-                DocumentRequest::Compound(CompoundIntent::SetInterface {
-                    id: compound,
-                    to: Box::new(edit.apply(&held.decl.interface, library)),
-                })
-            }
-        };
-        self.session
-            .apply_edits([edit], library, &mut self.requests);
+        let graphs = &self.session.open.document().graphs;
+        if let Some(edit) = pick.target.set(value, graphs, library) {
+            self.session
+                .apply_edits([edit], library, &mut self.requests);
+        }
     }
 
     /// Where the dialog of `pick` starts: at the path the constant holds, else beside the document.
@@ -932,13 +953,13 @@ impl App {
         let open = &self.session.open;
         let graphs = &open.document().graphs;
         let held = match pick.target {
-            PathPickTarget::Input { graph, port } => {
+            ConstTarget::Input { graph, port } => {
                 match graphs.graph(graph).wiring().binding(port) {
                     Some(Binding::Const(value)) => Some(value),
                     _ => None,
                 }
             }
-            PathPickTarget::InterfaceDefault { compound, port } => {
+            ConstTarget::InterfaceDefault { compound, port } => {
                 graphs.compound(compound).and_then(|held| {
                     let mut inputs = held.decl.interface.inputs().iter();
                     inputs
@@ -1166,10 +1187,9 @@ impl App {
         }
     }
 
-    /// Carry a changed choice to what depends on it and persist it, once each pass past everything
-    /// that edits one. Edits come in place, so no surface reports one and none can forget to.
-    /// Allocates only on a change. Refused: a clone per frame; a setter per field, against
-    /// palantir's bound widgets.
+    /// Carry a changed choice to what depends on it and persist it, as each update ends, past
+    /// everything that edits one, so no edit has to report itself and none can forget to. Allocates
+    /// only on a change. Refused: a clone per frame; a setter per field.
     fn sync_preferences(&mut self) {
         if self.preferences.same_choices(&self.synced_preferences) {
             return;
@@ -1333,9 +1353,10 @@ impl App {
         self.run(RunCommand::Previews);
     }
 
-    /// Take in what the host and the worker queued, for this pass's record to read.
-    fn sweep(&mut self, ui: &mut Ui) {
-        self.track_window_state(ui);
+    /// Take in what the host and the worker queued.
+    fn sweep(&mut self, window: &Window, commands: &mut Commands<UiAction>) {
+        self.track_window_state(window);
+        self.memory_sampler.refresh(window.now());
 
         // Everything derived from the run and the document is swept here, once a frame. These
         // caches outlive the scene on purpose (a closed tab must resolve its port centers the frame
@@ -1349,11 +1370,14 @@ impl App {
                 runtime: &mut self.runtime,
                 status: &mut self.status,
             },
-            ui,
+            &mut self.assets,
             self.session.open.document(),
         );
-        self.session.reconcile_caches();
-        self.land_job(ui);
+        self.checker
+            .refill(&mut self.assets, self.themes.shown(window));
+        let (session, mut stage) = self.staged(window, commands);
+        session.open_update(&mut stage);
+        self.land_job(commands);
         if let Some(saved) = self.image_save.as_ref().and_then(ImageSave::poll) {
             self.image_save = None;
             self.report_view(saved);
@@ -1418,33 +1442,24 @@ impl App {
         }
     }
 
-    /// Hand the image that landed this frame to the capture that asked for it.
-    fn deliver_capture(&mut self, ui: &Ui) {
-        let Some(landed) = self.capture.as_ref().and_then(|capture| capture.landed(ui)) else {
-            return;
-        };
-        let capture = self
-            .capture
-            .take()
-            .expect("the capture its image landed for");
-        let shot = match landed {
-            Landed::Shot(shot) => shot,
-            Landed::Refused(refusal) => {
-                return self.report_view(Err(ViewCaptureError::Refused(refusal)));
-            }
-        };
-        match capture.into_target() {
+    /// Put an image of the window where it was asked for: on the clipboard at once, in a file off the
+    /// frame, whose end [`Self::sweep`] reports.
+    fn deliver(
+        &mut self,
+        image: Image,
+        target: CaptureTarget,
+        commands: &mut Commands<UiAction>,
+    ) -> Result<(), ViewCaptureError> {
+        match target {
             CaptureTarget::Clipboard => {
-                ui.clipboard().set_image(shot.image());
-                self.report_view(Ok(()));
+                commands.copy_image(image);
+                Ok(())
             }
             CaptureTarget::Png(path) => {
                 // One still being written has had a dialog's time to end.
-                if let Some(before) = self.image_save.take() {
-                    self.report_view(before.land());
-                }
-                let image = shot.image().clone();
-                self.image_save = Some(ImageSave::start(image, path, wake_of(ui)));
+                let before = self.image_save.take().map_or(Ok(()), ImageSave::land);
+                self.image_save = Some(ImageSave::start(image, path, wake_of(self.waker.clone())));
+                before
             }
         }
     }
@@ -1458,10 +1473,120 @@ impl App {
                 .error(StatusFamily::View, ErrorChain::new(&error).to_string()),
         }
     }
+
+    /// Record the window, under [`Self::window_settings`].
+    fn show(&self, ui: &mut Ui) {
+        ui.on_close_request(|()| UiAction::App(AppCommand::Quit));
+        // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
+        self.record_dialog(ui);
+        // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
+        // timer ticks; a long node emits no progress events.
+        if self.run_state.activity().run.is_some() {
+            ui.request_repaint_after(Duration::from_millis(100));
+        }
+        let recovery_due = self
+            .recovery
+            .as_ref()
+            .and_then(|recovery| recovery.due(&self.session.open, ui.now()));
+        if let Some(due) = recovery_due {
+            ui.request_repaint_after(due);
+        }
+
+        self.session.record(
+            ui,
+            self.ctx(ui),
+            WindowParts {
+                preferences: &self.preferences,
+                status: StatusInputs {
+                    message: self.status.cur(),
+                    process_memory: self.memory_sampler.bytes(),
+                },
+                checker: self.checker.tile(),
+            },
+        );
+    }
+
+    pub(crate) const fn open_document(&self) -> &OpenDocument {
+        &self.session.open
+    }
+
+    pub(crate) const fn status(&self) -> &StatusLog {
+        &self.status
+    }
+
+    pub(crate) const fn run_state(&self) -> &RunState {
+        &self.run_state
+    }
+
+    pub(crate) const fn runs_asked(&self) -> u64 {
+        self.runtime.runs_asked()
+    }
+
+    /// Whether each run asked for so far has ended, was cancelled or had nothing to run.
+    pub(crate) const fn runs_are_over(&self) -> bool {
+        self.run_state.runs_over() == self.runtime.runs_asked()
+    }
+
+    pub(crate) const fn library(&self) -> &Library {
+        self.runtime.library.cur()
+    }
+
+    /// Open `path` for a driver, as File ▸ Open does, with what `unsaved` says for unsaved edits
+    /// in place of the prompt. A file that does not load leaves the open document as it was.
+    pub(crate) fn open_driven(
+        &mut self,
+        path: &Path,
+        unsaved: UnsavedEdits,
+    ) -> Result<(), DrivenOpenError> {
+        debug_assert!(path.is_absolute(), "{}", path.display());
+        self.check_unsaved(unsaved)?;
+        // On the frame, an archive's unpack included: the caller waits, and is owed whether it opened.
+        match OpenDocument::load(path.to_path_buf(), self.runtime.library.cur()) {
+            Ok(loaded) => {
+                self.adopt_loaded(loaded, Remember::AsLast);
+                Ok(())
+            }
+            Err(error) => {
+                self.open_failed(path, &error);
+                Err(DrivenOpenError::NotOpened {
+                    path: path.to_path_buf(),
+                    status: self.status.cur().map(|message| message.line.to_string()),
+                })
+            }
+        }
+    }
+
+    /// Start a new document for a driver, as File ▸ New does, with what `unsaved` says for
+    /// unsaved edits.
+    pub(crate) fn new_driven(&mut self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
+        self.check_unsaved(unsaved)?;
+        self.new_document();
+        Ok(())
+    }
+
+    fn check_unsaved(&self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
+        if unsaved == UnsavedEdits::Refuse && self.session.open.is_dirty() {
+            Err(DrivenOpenError::Unsaved {
+                document: self.session.open.path().map(Path::to_path_buf),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) const fn dialogs_mut(&mut self) -> &mut Dialogs {
+        &mut self.dialogs
+    }
 }
 
-fn wake_of(ui: &Ui) -> Wake {
-    let waker = ui.waker();
+/// Ask for an image of the window as this frame paints it.
+fn capture(target: CaptureTarget, commands: &mut Commands<UiAction>) {
+    commands.screenshot(None, move |shot| {
+        UiAction::App(AppCommand::View(ViewCommand::Captured { target, shot }))
+    });
+}
+
+fn wake_of(waker: Waker) -> Wake {
     Arc::new(move || waker.wake())
 }
 
@@ -1540,106 +1665,48 @@ fn unicode(path: PathBuf) -> Result<String, NonUnicodePath> {
         .map_err(|path| NonUnicodePath(PathBuf::from(path)))
 }
 
+/// Do `command`, of what comes from outside the window, once the open edit handed over what is typed
+/// in it, which may be of the document `command` replaces.
+fn land(command: AppCommand, commands: &mut Commands<UiAction>) {
+    commands.commit_edit();
+    commands.send(UiAction::App(command));
+}
+
 impl palantir::App for App {
-    fn record(&mut self, _win: palantir::WindowToken, ui: &mut Ui) {
-        debug_assert!(
-            self.requests.holds_none(),
-            "the last pass left an ask waiting"
-        );
-        let pass = ui.record_pass();
-        // The warmup's record reads what the sweeps set up too. The first frame's next pass sweeps
-        // again, which costs a lookup per entry.
-        if pass != RecordPass::Second {
-            self.sweep(ui);
-            self.run_commands();
-            if let Some(path) = self.handed_over.take() {
-                self.ask(ui, HeldAsk::App(AppCommand::OpenAt(path)));
-            }
-        }
-        if pass == RecordPass::First {
-            self.deliver_capture(ui);
-            self.answer_close_request(ui);
-        }
-        let (session, mut stage) = self.staged(ui);
-        session.open_pass(ui, &mut stage);
+    type Action = UiAction;
 
-        self.run_commands();
-
-        // Ahead of the session, so a menu open when the dialog comes up closes before it
-        // records, with no second pass. A close request and a file handed over raise one above.
-        let asked = self.asks();
-        if asked {
-            self.record_dialog(ui);
-            self.run_commands();
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        self.sweep(window, commands);
+        if let Some(path) = self.handed_over.take() {
+            land(AppCommand::OpenAt(path), commands);
         }
-        // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
-        // timer ticks; a long node emits no progress events.
-        if self.run_state.activity().run.is_some() {
-            ui.request_repaint_after(Duration::from_millis(100));
+        for action in actions {
+            let (session, mut stage) = self.staged(window, commands);
+            session.answer(action, &mut stage);
+            self.run_commands(commands);
         }
-
-        // The frame's read-only world, composed once; everything below derives its context from it.
-        let ctx = AppCtx::new(
-            self.themes.shown(ui),
-            self.runtime.library.cur(),
-            &self.run_state,
-            self.library_scan.library(),
-            self.preferences.run_mode,
-            self.jobs.status(),
-        );
-        self.session.record(
-            ui,
-            &mut Stage {
-                ctx,
-                out: &mut self.requests,
-            },
-            WindowParts {
-                preferences: &mut self.preferences,
-                status: StatusInputs {
-                    message: self.status.cur(),
-                    process_memory: self.memory_sampler.sample(ui.now()),
-                },
-            },
-        );
-        self.run_commands();
-        self.release_held(ui);
-        // The Preferences tab edits the size in place; palantir takes a new one from the next
-        // frame, and only a new one, as each re-rasterizes every glyph.
-        let interface = self.preferences.interface_size.user_scale();
-        if ui.user_scale() != interface {
-            ui.set_user_scale(interface);
-        }
-        // The scheme pick too, which palantir adopts at the next frame's start, darkroom's own
-        // widgets with it, as they read the scheme `Ui` shows.
-        let scheme = self.preferences.color_scheme;
-        if ui.preferences().scheme != scheme {
-            ui.set_preferences(UiPreferences {
-                scheme,
-                ..ui.preferences()
-            });
-        }
-        // A dialog the commands above raised records here, and a menu that recorded before it
-        // costs a second pass.
-        if !asked {
-            self.record_dialog(ui);
-            self.run_commands();
-        }
-        // Palantir runs frames until the image lands, and `deliver_capture` hands it over.
-        if let Some(capture) = &mut self.capture {
-            capture.ask(ui);
-        }
-        // The app's one relayout request, past both tiers and the dialog: everything that can
-        // strand `CanvasGeometry`'s cross-frame caches has owed by here.
-        self.requests.spend_relayout(ui);
-        // Every edit of the frame has owed by here too, so one run answers them all.
+        self.run_commands(commands);
+        let (session, mut stage) = self.staged(window, commands);
+        session.settle(&mut stage);
+        self.run_commands(commands);
+        // Every edit of the update has owed by here, so one run answers them all.
         self.spend_run();
 
         self.sync_preferences();
         if self.quitting.is_raised() {
-            ui.close_window(MAIN_WINDOW);
+            commands.close_window(MAIN_WINDOW);
         } else {
-            self.tick_recovery(ui);
+            self.tick_recovery(window.now());
         }
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.show(frame.begin(self.window_settings()));
     }
 
     /// A preview converts on its thread, and a job and an image's save each run on one of their
@@ -1652,89 +1719,15 @@ impl palantir::App for App {
     }
 }
 
-/// What the driver reads of the app between frames, and the dialogs it answers.
-impl App {
-    pub(crate) const fn open_document(&self) -> &OpenDocument {
-        &self.session.open
-    }
-
-    pub(crate) const fn status(&self) -> &StatusLog {
-        &self.status
-    }
-
-    pub(crate) const fn run_state(&self) -> &RunState {
-        &self.run_state
-    }
-
-    pub(crate) const fn runs_asked(&self) -> u64 {
-        self.runtime.runs_asked()
-    }
-
-    /// Whether each run asked for so far has ended, was cancelled or had nothing to run.
-    pub(crate) const fn runs_are_over(&self) -> bool {
-        self.run_state.runs_over() == self.runtime.runs_asked()
-    }
-
-    pub(crate) const fn library(&self) -> &Library {
-        self.runtime.library.cur()
-    }
-
-    /// Open `path` for a driver, as File ▸ Open does, with what `unsaved` says for unsaved edits
-    /// in place of the prompt. A file that does not load leaves the open document as it was.
-    pub(crate) fn open_driven(
-        &mut self,
-        path: &Path,
-        unsaved: UnsavedEdits,
-    ) -> Result<(), DrivenOpenError> {
-        debug_assert!(path.is_absolute(), "{}", path.display());
-        self.check_unsaved(unsaved)?;
-        // On the frame, an archive's unpack included: the caller waits, and is owed whether it opened.
-        match OpenDocument::load(path.to_path_buf(), self.runtime.library.cur()) {
-            Ok(loaded) => {
-                self.adopt_loaded(loaded, Remember::AsLast);
-                Ok(())
-            }
-            Err(error) => {
-                self.open_failed(path, &error);
-                Err(DrivenOpenError::NotOpened {
-                    path: path.to_path_buf(),
-                    status: self.status.cur().map(|message| message.line.to_string()),
-                })
-            }
-        }
-    }
-
-    /// Start a new document for a driver, as File ▸ New does, with what `unsaved` says for
-    /// unsaved edits.
-    pub(crate) fn new_driven(&mut self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
-        self.check_unsaved(unsaved)?;
-        self.new_document();
-        Ok(())
-    }
-
-    fn check_unsaved(&self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
-        if unsaved == UnsavedEdits::Refuse && self.session.open.is_dirty() {
-            Err(DrivenOpenError::Unsaved {
-                document: self.session.open.path().map(Path::to_path_buf),
-            })
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(crate) const fn dialogs_mut(&mut self) -> &mut Dialogs {
-        &mut self.dialogs
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod test_internals {
     use std::sync::Arc;
 
-    use palantir::Ui;
+    use palantir::{Assets, Waker};
     use scenarium::CompiledGraph;
 
     use crate::core::document::Document;
+
     use crate::core::io::preferences::run_mode::RunMode;
     use crate::core::worker_bridge::RunAsk;
     use crate::gui::app::{App, LaunchInputs};
@@ -1762,8 +1755,8 @@ pub(crate) mod test_internals {
 
         /// An app launched with [`LaunchInputs::offscreen`], for a test that drives it frame by
         /// frame.
-        pub(crate) fn offscreen(ui: &mut Ui) -> Self {
-            Self::new(ui, LaunchInputs::offscreen())
+        pub(crate) fn offscreen(assets: Assets, waker: Waker) -> Self {
+            Self::new(assets, waker, LaunchInputs::offscreen())
         }
     }
 }

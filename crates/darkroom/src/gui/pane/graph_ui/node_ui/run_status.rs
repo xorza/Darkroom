@@ -1,13 +1,12 @@
 //! [`RunStatus`]: the last run's word on a node, as its footer and the inspector's chip draw it.
 
-use palantir::{
-    Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, Ui, VAlign, fmt,
-};
+use palantir::{Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, VAlign, fmt};
 use scenarium::NodeStep;
 
 use crate::gui::format::elapsed::Elapsed;
 use crate::gui::state::run_state::{ExecStatus, SkipCause};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 
@@ -145,9 +144,9 @@ fn word(ui: &mut Ui, theme: &Theme, text: &'static str, color: RgbaF32) {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
     use palantir::WidgetId;
 
     use super::*;
@@ -160,15 +159,12 @@ mod tests {
             0.0, 999.4e-6, 999.94e-3, 9.994, 99.999, 999.994, 999.996, 9_999.96, 999_999.0,
         ];
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(800, 200));
+        let mut h = test_internals::harness(UVec2::new(800, 200));
         let id = |i: usize| WidgetId::from_hash(("run_time", i));
         let mut floor = 0.0;
         h.frame(|ui| {
-            floor = support::figure_width(
-                ui,
-                &run_time_style(ui, &theme, RgbaF32::WHITE),
-                RUN_TIME_GLYPHS,
-            );
+            let style = run_time_style(ui, &theme, RgbaF32::WHITE);
+            floor = support::figure_width(ui, &style, RUN_TIME_GLYPHS);
             for (i, &s) in secs.iter().enumerate() {
                 let style = run_time_style(ui, &theme, RgbaF32::WHITE);
                 Text::new(Elapsed::new(s).to_string())

@@ -1,5 +1,7 @@
 //! [`EnumType`]: a registered enum, its name and its variants.
 
+use std::sync::Arc;
+
 use common::Id;
 
 /// The id of an enum a [`DataType::Enum`](crate::DataType::Enum) names.
@@ -18,8 +20,9 @@ pub struct EnumType {
 /// exposes a port would keep it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumVariant {
-    /// What a literal, and so a file, holds.
-    pub name: String,
+    /// What a literal, and so a file, holds. Shared, so a widget keeps the pick it stands for
+    /// without a copy in each frame.
+    pub name: Arc<str>,
     /// What the editor shows.
     pub label: String,
 }
@@ -35,8 +38,8 @@ impl From<&str> for EnumVariant {
 impl From<String> for EnumVariant {
     fn from(name: String) -> Self {
         Self {
-            label: name.clone(),
-            name,
+            name: Arc::from(name.as_str()),
+            label: name,
         }
     }
 }
@@ -45,7 +48,7 @@ impl From<String> for EnumVariant {
 impl From<(&str, &str)> for EnumVariant {
     fn from((name, label): (&str, &str)) -> Self {
         Self {
-            name: name.to_owned(),
+            name: Arc::from(name),
             label: label.to_owned(),
         }
     }
@@ -112,7 +115,7 @@ mod tests {
     fn an_enum_refuses_an_empty_or_a_repeated_variant() {
         let pairs = |modes: &EnumType| -> Vec<(String, String)> {
             let variants = modes.variants().iter().cloned();
-            variants.map(|v| (v.name, v.label)).collect()
+            variants.map(|v| (v.name.to_string(), v.label)).collect()
         };
         let pair = |name: &str, label: &str| (name.to_owned(), label.to_owned());
         assert_eq!(

@@ -331,6 +331,15 @@ impl Document {
         self.show_tab(TabRef::Viewer(ViewTarget::Active));
     }
 
+    /// The program node a viewer of `target` shows; `None` for the following one while no preview
+    /// is active.
+    pub(crate) const fn shown_in(&self, target: ViewTarget) -> Option<ProgramId> {
+        match target {
+            ViewTarget::Node(program_id) => Some(program_id),
+            ViewTarget::Active => self.active_preview,
+        }
+    }
+
     /// Open the workspace a new document starts on: the graph, and beside it the viewer over the
     /// inspector, the main graph's pane keeping the focus. As Substance Designer's default.
     /// Refused: the viewer above the graph, Fusion's and Nuke's, which halves the graph's height;

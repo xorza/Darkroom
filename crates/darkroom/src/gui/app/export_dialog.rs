@@ -3,14 +3,17 @@
 
 use std::collections::BTreeSet;
 
-use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
+use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
 use crate::core::io::export::{ExportPath, ExportPathKind, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, ExportChoice};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 const NAME: &str = "export";
@@ -23,12 +26,6 @@ pub(super) struct ExportDialog {
     name: String,
     paths: Vec<ExportPath>,
     bundled: Vec<bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ExportChoice {
-    Cancel,
-    Export,
 }
 
 impl ExportDialog {
@@ -63,8 +60,13 @@ impl ExportDialog {
             .collect()
     }
 
-    /// Record the dialog over this frame; the answer given in it.
-    pub(super) fn record(&mut self, ui: &mut Ui, theme: &Theme) -> Option<ExportChoice> {
+    /// Whether the export carries the file of path `idx`.
+    pub(super) fn bundle(&mut self, idx: usize, on: bool) {
+        self.bundled[idx] = on;
+    }
+
+    /// Record the dialog over this frame.
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let title = ui.fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
         let note = if self.paths.is_empty() {
             "It holds no path."
@@ -76,17 +78,17 @@ impl ExportDialog {
             name: NAME,
             title,
             note,
-            dismissed: ExportChoice::Cancel,
+            dismissed: DialogChoice::Export(ExportChoice::Cancel),
             buttons: &[
                 DialogButton {
                     part: "cancel",
                     label: "Cancel",
-                    answer: ExportChoice::Cancel,
+                    answer: DialogChoice::Export(ExportChoice::Cancel),
                 },
                 DialogButton {
                     part: "export",
                     label: "Export\u{2026}",
-                    answer: ExportChoice::Export,
+                    answer: DialogChoice::Export(ExportChoice::Export),
                 },
             ],
         }
@@ -95,20 +97,18 @@ impl ExportDialog {
             theme,
             |ui| {
                 scroll_list(ui, NAME, |ui| {
-                    for (idx, (path, picked)) in
-                        self.paths.iter().zip(&mut self.bundled).enumerate()
-                    {
+                    for (idx, (path, &picked)) in self.paths.iter().zip(&self.bundled).enumerate() {
                         path_row(ui, theme, idx, path, picked);
                     }
                 });
             },
             |_| {},
-        )
+        );
     }
 }
 
 /// One path's row: the tick that bundles it, or why an export strips it, the path, and its size.
-fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &mut bool) {
+fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: bool) {
     Panel::hstack()
         .id(WidgetId::from_hash(("darkroom.export.path", idx)))
         .size(SizeSpec::FILL_W)
@@ -121,7 +121,10 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: &
                     Checkbox::new(picked)
                         .id(bundle_wid(idx))
                         .label("bundle")
-                        .show(ui);
+                        .show(ui)
+                        .on_change(ui, move |on| {
+                            UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx, on }))
+                        });
                 }
                 ExportPathKind::Folder => {
                     Text::new("folder, stripped").style(&muted).show(ui);
@@ -151,13 +154,17 @@ pub(super) fn bundle_wid(idx: usize) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::frame::dialog_choice::DialogTick;
+    use crate::gui::ui_action::UiAction;
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
 
     use crate::core::io::export::{ExportPath, ExportPathKind};
     use crate::gui::app::confirm_dialog::part_wid;
-    use crate::gui::app::export_dialog::{ExportChoice, ExportDialog, NAME, bundle_wid};
+    use crate::gui::app::export_dialog::{ExportDialog, NAME, bundle_wid};
+    use crate::gui::frame::app_command::AppCommand;
+    use crate::gui::frame::dialog_choice::{DialogChoice, ExportChoice};
     use crate::gui::theme::Theme;
     use scenarium::CompoundId;
 
@@ -182,7 +189,7 @@ mod tests {
             bundled: vec![false; 4],
         };
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(900, 700));
+        let mut h = test_internals::harness(UVec2::new(900, 700));
         h.prime(2, |ui| {
             dialog.record(ui, &theme);
         });
@@ -197,9 +204,20 @@ mod tests {
         h.frame(|ui| {
             dialog.record(ui, &theme);
         });
+        let ticks = h.take_actions();
+        let [UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx: 1, on: true }))] = ticks[..]
+        else {
+            panic!("one tick: {ticks:?}");
+        };
+        dialog.bundle(1, true);
         h.click(part_wid(NAME, "export"));
-        let choice = h.frame_value(|ui| dialog.record(ui, &theme));
-        assert_eq!(choice, Some(ExportChoice::Export));
+        h.frame(|ui| dialog.record(ui, &theme));
+        let actions = h.take_actions();
+        let export = DialogChoice::Export(ExportChoice::Export);
+        assert!(
+            matches!(actions[..], [UiAction::App(AppCommand::Answer(answer))] if answer == export),
+            "{actions:?}"
+        );
         assert_eq!(
             dialog.bundled().into_iter().collect::<Vec<_>>(),
             ["/b.fits"]

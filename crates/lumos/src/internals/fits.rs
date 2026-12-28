@@ -49,13 +49,15 @@ pub(crate) fn load_cfa(bytes: &[u8], ctx: &LoadCtx) -> Result<CfaImage, FitsLoad
     open_fits(bytes, ctx)?.cfa(ctx, &SharedGains::default())
 }
 
-/// `bytes`, a FITS file, rewritten with fresh checksums, each HDU's header and unpadded data
-/// passed through `edit` first and dropped when it returns `false`: a file the loader trusts, so
-/// a test reaches the checks behind the checksum.
-pub(crate) fn rewritten_fits(
-    bytes: &[u8],
-    edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
-) -> Vec<u8> {
+/// What edits an HDU of a file being rewritten, given its index, header and unpadded data; `false`
+/// drops the HDU. A name for each closure that does; nothing implements it by hand.
+pub(crate) trait HduEdit: FnMut(usize, &mut Header, &mut Vec<u8>) -> bool {}
+
+impl<F> HduEdit for F where F: FnMut(usize, &mut Header, &mut Vec<u8>) -> bool {}
+
+/// `bytes`, a FITS file, rewritten with fresh checksums, each HDU passed through `edit` first: a
+/// file the loader trusts, so a test reaches the checks behind the checksum.
+pub(crate) fn rewritten_fits(bytes: &[u8], edit: impl HduEdit) -> Vec<u8> {
     rewritten_by(FitsWriter::new(Vec::new()).with_checksums(), bytes, edit)
 }
 
@@ -71,11 +73,7 @@ pub(crate) fn unsummed_fits(bytes: &[u8], edit: impl Fn(&mut Header)) -> Vec<u8>
     })
 }
 
-fn rewritten_by(
-    mut writer: FitsWriter<Vec<u8>>,
-    bytes: &[u8],
-    mut edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
-) -> Vec<u8> {
+fn rewritten_by(mut writer: FitsWriter<Vec<u8>>, bytes: &[u8], mut edit: impl HduEdit) -> Vec<u8> {
     let mut reader = FitsReader::from_bytes(bytes).unwrap();
     for idx in 0..reader.hdus().len() {
         let mut header = reader.hdus()[idx].header.clone();
@@ -87,10 +85,7 @@ fn rewritten_by(
     writer.into_inner()
 }
 
-pub(crate) fn rewrite_fits(
-    path: &Path,
-    edit: impl FnMut(usize, &mut Header, &mut Vec<u8>) -> bool,
-) {
+pub(crate) fn rewrite_fits(path: &Path, edit: impl HduEdit) {
     fs::write(path, rewritten_fits(&fs::read(path).unwrap(), edit)).unwrap();
 }
 

@@ -1,52 +1,83 @@
-//! The canvas's frame-wide context: the graph plus the three facts the
-//! input stage settles before any controller reads them.
+//! [`CanvasCtx`]: a graph and the canvas the last record drew it on, which an action reads.
 
+use glam::Vec2;
+use palantir::{Drag, Rect, WidgetId, Window};
+
+use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas_input::{CanvasGesture, CanvasInput};
-use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
-use crate::gui::pane::graph_ui::unsettled_ctx::UnsettledCtx;
+use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::canvas_scene::{CanvasScene, CanvasScenes};
+use crate::gui::pane::graph_ui::wid;
 
-/// The graph canvas for this frame: the graph, plus the port and node geometry, the bare-canvas
-/// gesture that latched, and whether Esc cancelled it.
-///
-/// Built from the [`UnsettledCtx`], so the compiler holds the three facts to one frame. It exists
-/// only once the geometry is settled: the input steps that run before [`CanvasGeometry::rebuild`]
-/// take the [`UnsettledCtx`], and `bake_snap_hover`, which needs the table `&mut` again, ends this
-/// one.
+/// A graph as the document has it now, and the canvas a press of it landed on: what the last
+/// record measured, where the pane stands and the camera it drew through.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CanvasCtx<'a> {
     graph_ctx: GraphCtx<'a>,
-    input: CanvasInput,
-    geometry: &'a CanvasGeometry,
+    window: &'a Window,
+    scene: &'a CanvasScene,
+    pane: Rect,
 }
 
 impl<'a> CanvasCtx<'a> {
-    pub(super) const fn new(unsettled: UnsettledCtx<'a>, geometry: &'a CanvasGeometry) -> Self {
-        Self {
-            graph_ctx: unsettled.graph_ctx(),
-            input: unsettled.input(),
-            geometry,
-        }
+    /// `None` until the canvas first recorded, and once its tab is behind another.
+    pub(crate) fn of(window: &'a Window, graph_ctx: GraphCtx<'a>) -> Option<Self> {
+        Some(Self {
+            graph_ctx,
+            window,
+            scene: CanvasScenes::of(window, graph_ctx)?,
+            pane: window.layout_rect(canvas::outer_wid(graph_ctx.graph()))?,
+        })
     }
 
     pub(crate) const fn graph_ctx(self) -> GraphCtx<'a> {
         self.graph_ctx
     }
 
-    pub(crate) const fn geometry(self) -> &'a CanvasGeometry {
-        self.geometry
+    pub(crate) const fn window(self) -> &'a Window {
+        self.window
     }
 
-    pub(super) const fn input(self) -> CanvasInput {
-        self.input
+    pub(crate) const fn scene(self) -> &'a CanvasScene {
+        self.scene
     }
 
-    /// Which bare-canvas gesture latched this frame, if any.
-    pub(super) const fn gesture(self) -> Option<CanvasGesture> {
-        self.input.gesture
+    /// Where the pane stands in the window.
+    pub(crate) const fn pane(self) -> Rect {
+        self.pane
     }
 
-    pub(super) const fn cancelled(self) -> bool {
-        self.input.cancelled()
+    pub(crate) fn pane_size(self) -> Vec2 {
+        Vec2::from(self.pane.size)
+    }
+
+    /// The world point at `at`, a place in the window, under the camera the canvas has now.
+    pub(crate) fn world(self, at: Vec2) -> Vec2 {
+        self.graph_ctx.camera().to_world(at - self.pane.min)
+    }
+
+    /// The node that holds the widget `over`, as a [`Drag::over`] names one.
+    pub(crate) fn node_under(self, over: Option<WidgetId>) -> Option<NodeCtx<'a>> {
+        let (over, graph) = (over?, self.graph_ctx.graph());
+        self.graph_ctx
+            .nodes()
+            .find(|node| self.window.is_within(over, wid::body(graph, node.node_id)))
+    }
+
+    /// The world point the press of `drag` went down on. The press and its way are of the canvas as
+    /// last recorded, so its camera reads them; the way is in the space of the widget held, which on
+    /// a node is the world's.
+    pub(crate) fn pressed(self, grip: Grip, drag: &Drag) -> Vec2 {
+        let (camera, local) = (self.scene.camera(), drag.at - self.pane.min);
+        match grip {
+            Grip::Canvas(_) => camera.to_world(local - drag.travel),
+            Grip::Item(_)
+            | Grip::Port(_)
+            | Grip::Event(_)
+            | Grip::Trigger(_)
+            | Grip::Knob(_)
+            | Grip::Zoom => camera.to_world(local) - drag.travel,
+        }
     }
 }

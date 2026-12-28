@@ -6,6 +6,7 @@ use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound, library_file};
 use crate::core::document::sync_state::Synced;
 use crate::core::io::document::internals::save;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::pane::graph_ui::pane_header::crumbs::{Crumb, CrumbTarget, for_each_crumb};
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
@@ -21,9 +22,7 @@ use crate::gui::theme::Theme;
 fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::command::Command;
-    use crate::gui::frame::app_command::AppCommand;
-    use crate::gui::frame::pane_ask::PaneAsk;
-    use crate::gui::frame::view_framing::ViewFraming;
+
     use crate::gui::pane::graph_ui::canvas;
     use crate::gui::pane::graph_ui::pane_header::MAIN;
 
@@ -58,17 +57,9 @@ fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
             .find(|widget| widget.text.starts_with(label))
             .expect("the zoom control lists Zoom to Fit");
     h.ui.click(row.id);
-    let commands = h.frame();
-    assert!(
-        matches!(
-            commands[..],
-            [AppCommand::Pane {
-                graph: GraphId::Main,
-                ask: PaneAsk::Frame(ViewFraming::Fit)
-            }]
-        ),
-        "{commands:?}"
-    );
+    let before = h.session.open.document().main_view.viewport;
+    h.frame();
+    assert_ne!(h.session.open.document().main_view.viewport, before);
 }
 
 /// A drag on the zoom control zooms the camera, 200 px right from 100 % to 200 %, then 400 px
@@ -259,9 +250,10 @@ fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
 
     let commands = press(&mut h, wid::pane_header(graph).with("run_on_change"));
     assert!(
-        commands
-            .iter()
-            .any(|command| matches!(command, AppCommand::SetRunMode(RunMode::Manual))),
+        commands.iter().any(|command| matches!(
+            command,
+            AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))
+        )),
         "{commands:?}"
     );
 

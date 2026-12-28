@@ -9,9 +9,11 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 
 use glam::Vec2;
+use palantir::Recording;
+use palantir::widget::Recorder;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditEnd, EditableLabel, InternedStr,
-    MenuItem, Size, SplitSide, SplitSize, TabChip, Ui, WidgetId, fmt,
+    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, ImageHandle,
+    InternedStr, MenuItem, Size, SplitSide, SplitSize, TabChip, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
 
@@ -20,26 +22,30 @@ use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::io::preferences::Preferences;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::GraphUi;
-use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane, ViewerWrites};
+use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
+use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
 use crate::gui::state::run_state::{ExecStatus, NodeRunState};
+use crate::gui::ui_action::{Ui, UiAction};
 
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
 pub(crate) struct DockPanes<'a> {
-    pub(crate) stage: Stage<'a, DocCtx<'a>>,
-    pub(crate) graph_panes: &'a mut BTreeMap<GraphId, GraphUi>,
-    pub(crate) image_viewers: &'a mut HashMap<ViewTarget, ImageViewer>,
-    pub(crate) preferences: &'a mut Preferences,
+    pub(crate) ctx: DocCtx<'a>,
+    pub(crate) graph_panes: &'a BTreeMap<GraphId, GraphUi>,
+    pub(crate) image_viewers: &'a HashMap<ViewTarget, ImageViewer>,
+    pub(crate) preferences: &'a Preferences,
+    /// The tile of the image viewers' checkerboard.
+    pub(crate) checker: &'a ImageHandle,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
@@ -96,7 +102,7 @@ impl Display for TabLabel<'_> {
 
 impl DockPanes<'_> {
     fn read_only(&self, compound: CompoundId) -> bool {
-        let document = self.stage.ctx.document();
+        let document = self.ctx.document();
         document.read_only(GraphId::Compound(compound)).is_some()
     }
 }
@@ -104,28 +110,27 @@ impl DockPanes<'_> {
 impl DockTabs for DockPanes<'_> {
     type Tab = TabRef;
 
-    fn label(&mut self, ui: &mut Ui, tab: TabRef) -> InternedStr {
-        let ctx = self.stage.ctx;
+    type Action = UiAction;
+
+    fn label(&mut self, ui: &mut Recorder, tab: TabRef) -> InternedStr {
+        let ctx = self.ctx;
         fmt!(ui, "{}", tab_label(ctx.document(), ctx.library(), tab))
     }
 
     fn body(&mut self, ui: &mut Ui, tab: TabRef, size: Option<Size>) {
-        let ctx = self.stage.ctx;
+        let ctx = self.ctx;
         let display = ui.display();
         match tab {
             TabRef::Graph(graph) => {
                 let graph_ctx = GraphCtx::of(ctx, graph, display);
-                self.graph_panes
-                    .entry(graph)
-                    .or_default()
-                    .record(ui, &mut self.stage.with(graph_ctx));
+                let pane = self.graph_panes.get(&graph);
+                let pane = pane.expect("the update makes the pane of each graph on screen");
+                ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                    pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
+                });
             }
             TabRef::Preferences => {
-                PreferencesForm {
-                    theme: ctx.theme(),
-                    out: self.stage.out,
-                }
-                .show(ui, self.preferences);
+                PreferencesForm { theme: ctx.theme() }.show(ui, self.preferences);
             }
             TabRef::Reference => reference::show(ui, ctx.theme()),
             TabRef::Inspector(target) => {
@@ -137,14 +142,10 @@ impl DockTabs for DockPanes<'_> {
                     }
                     InspectTarget::Selection => GraphCtx::of(ctx, ctx.active(), display),
                 };
-                inspector::show(ui, &mut self.stage.with(graph_ctx), target);
+                inspector::show(ui, graph_ctx, target);
             }
             TabRef::Viewer(target) => {
-                let program_id = match target {
-                    ViewTarget::Node(program_id) => Some(program_id),
-                    ViewTarget::Active => ctx.document().active_preview,
-                };
-                let Some(program_id) = program_id else {
+                let Some(program_id) = ctx.document().shown_in(target) else {
                     image_viewer::nothing_to_show(ui, ctx.theme());
                     return;
                 };
@@ -156,33 +157,19 @@ impl DockTabs for DockPanes<'_> {
                     .program_func(ctx.library(), program_id)
                     .and_then(|func| run_state.node(program_id, func))
                     .map_or(&ExecStatus::None, NodeRunState::status);
-                let viewer = self
-                    .image_viewers
-                    .entry(target)
-                    .or_insert_with(|| ImageViewer::new(target, program_id));
-                // The following viewer starts over, at fit, on the next preview.
-                if viewer.program_id() != program_id {
-                    *viewer = ImageViewer::new(target, program_id);
-                }
-                // Viewer-toolbar edits go through the same in-place preferences path as the
-                // Preferences tab.
+                let viewer = self.image_viewers.get(&target);
+                let viewer = viewer.expect("the update makes each viewer on screen");
                 let pane = ViewerPane {
                     theme: ctx.theme(),
                     title,
                     previews,
+                    checker: self.checker,
                     status,
                     size: size.map(Vec2::from),
                     pinnable: target == ViewTarget::Active,
                     display: PreviewDisplay::of(ctx.document(), program_id),
                 };
-                viewer.show(
-                    ui,
-                    pane,
-                    ViewerWrites {
-                        preferences: &mut self.preferences.viewer,
-                        out: self.stage.out,
-                    },
-                );
+                viewer.show(ui, pane, self.preferences.viewer);
             }
         }
     }
@@ -198,17 +185,16 @@ impl DockTabs for DockPanes<'_> {
             return;
         };
         let editor = rename_wid(compound);
-        if self.read_only(compound) {
-            EditableLabel::stop_editing(ui, editor, EditEnd::Canceled);
-        } else if ui.response_for(chip.id).left.double_clicked() {
-            EditableLabel::start_editing(ui, editor);
-        }
-        if !EditableLabel::is_editing(ui, editor) {
+        // A label no record shows is swept, its edit with it.
+        if self.read_only(compound) || !EditableLabel::is_editing(ui, editor) {
             chip.show_label(ui);
+            if !self.read_only(compound) {
+                ui.response_for(chip.id)
+                    .on_double_click(ui, move |_| UiAction::RenameTab(compound));
+            }
             return;
         }
         let name = &self
-            .stage
             .ctx
             .document()
             .graphs
@@ -216,16 +202,17 @@ impl DockTabs for DockPanes<'_> {
             .expect("a compound's pane closes with it")
             .decl
             .name;
-        let label = EditableLabel::new(name.as_str())
+        EditableLabel::new(name.as_str())
             .id(editor)
-            .style(&self.stage.ctx.theme().flat_text_edit)
+            .style(&self.ctx.theme().flat_text_edit)
             .max_chars(format::NAME_MAX_CHARS)
-            .show(ui);
-        if let Some(to) = label.committed_text {
-            self.stage
-                .out
-                .push_compound(CompoundIntent::Rename { id: compound, to });
-        }
+            .show(ui)
+            .on_commit(ui, move |name| {
+                UiAction::Document(DocumentRequest::Compound(CompoundIntent::Rename {
+                    id: compound,
+                    to: name,
+                }))
+            });
     }
 
     fn has_tab_menu(&mut self, _tab: TabRef) -> bool {
@@ -233,31 +220,25 @@ impl DockTabs for DockPanes<'_> {
     }
 
     /// The keyboard-free route to the split a chip drag performs.
-    fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<'_, TabRef>) {
-        if let TabRef::Graph(GraphId::Compound(compound)) = menu.tab
-            && MenuItem::new("Rename")
+    fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<TabRef>) {
+        let DockTabMenu { tab, group } = menu;
+        if let TabRef::Graph(GraphId::Compound(compound)) = tab {
+            MenuItem::new("Rename")
                 .disabled(self.read_only(compound))
                 .show(ui)
-                .left
-                .clicked()
-        {
-            EditableLabel::start_editing(ui, rename_wid(compound));
+                .on_click(ui, move |_| UiAction::RenameTab(compound));
         }
-        let right = MenuItem::new("Split right").show(ui).left.clicked();
-        let down = MenuItem::new("Split down").show(ui).left.clicked();
-        let side = if down {
-            Some(SplitSide::Bottom)
-        } else {
-            right.then_some(SplitSide::Right)
-        };
-        if let Some(side) = side {
-            menu.operations.push(DockOperation::MoveTab {
-                tab: menu.tab,
-                to: DockDrop::Split {
-                    group: menu.group,
+        for (label, side) in [
+            ("Split right", SplitSide::Right),
+            ("Split down", SplitSide::Bottom),
+        ] {
+            MenuItem::new(label).show(ui).on_click(ui, move |_| {
+                let to = DockDrop::Split {
+                    group,
                     side,
                     size: SplitSize::HALF,
-                },
+                };
+                UiAction::Document(DocumentRequest::View(DockOperation::MoveTab { tab, to }))
             });
         }
     }

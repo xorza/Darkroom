@@ -7,6 +7,13 @@ use std::rc::Rc;
 use common::{TempDir, fs};
 use glam::Vec2;
 use palantir::{DockError, SplitSize};
+use scenarium::{
+    Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
+    DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
+    GraphId, GraphSet, InputDecl, InputPort, Interface, InterfacePort, Library, Node, NodeAddr,
+    NodeDecl, NodeId, Numbered, OutputDecl, OutputPort, PortId, PortList, Ports, ProgramId, Repair,
+    SavedPort, Subscription, SubscriptionRejection, UnknownType, Unresolved, internals,
+};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
@@ -32,13 +39,6 @@ use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
-use scenarium::{
-    Binding, BindingRejection, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, DataType,
-    DetachReason, EnumId, EventDecl, EventPort, Func, FuncId, GhostBinding, GhostSource, Graph,
-    GraphId, GraphSet, InputDecl, InputPort, Interface, InterfacePort, Library, Node, NodeAddr,
-    NodeDecl, NodeId, Numbered, OutputDecl, OutputPort, PortId, PortList, Ports, ProgramId, Repair,
-    SavedPort, Subscription, SubscriptionRejection, UnknownType, Unresolved, internals,
-};
 
 #[test]
 fn load_returns_the_document_error() {
@@ -1165,4 +1165,36 @@ fn an_edit_of_the_app_leaves_the_active_graph() {
     assert!(active(EditSource::Pane, true));
     assert!(!active(EditSource::App, true));
     assert!(!active(EditSource::Pane, false));
+}
+
+/// A click lands on the document as an edit ahead of it left it: an edit of a graph that went out,
+/// and a tab that shows it, do nothing, while the rest of the batch lands.
+#[test]
+fn a_request_about_a_graph_that_went_out_does_nothing() {
+    let mut fixture = DocumentFixture::default();
+    let id = CompoundId::from_u128(1);
+    let mut held = Compound::new("held", Interface::default());
+    let node_id = held.graph.add(fixture.plain_node());
+    let kept = fixture.node_at(Vec2::ZERO);
+    let DocumentFixture { document, library } = fixture;
+    let mut open = OpenDocument::over(document);
+    let layout = open.document().layout.clone();
+
+    let rename = |graph, node_id| {
+        let to = "Renamed".to_owned();
+        DocumentRequest::edit(graph, GraphIntent::RenameNode { node_id, to })
+    };
+    let gone = GraphId::Compound(id);
+    let requests = [
+        rename(gone, node_id),
+        DocumentRequest::Show(TabRef::Graph(gone)),
+        rename(GraphId::Main, kept),
+    ];
+    let facts = open.commit(requests, &library, EditSource::Pane);
+    assert_eq!(facts.touched, Touched::Graph(GraphId::Main));
+    let document = open.document();
+    assert_eq!(document.layout, layout);
+    assert_eq!(document.active(), GraphId::Main);
+    let name = &document.graphs.main().find(kept).unwrap().name;
+    assert_eq!(name.as_deref(), Some("Renamed"));
 }

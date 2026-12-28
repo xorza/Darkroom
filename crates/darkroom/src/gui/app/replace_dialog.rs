@@ -1,11 +1,13 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, Ui, VAlign, WidgetId, fmt};
+use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
+use crate::gui::frame::dialog_choice::{DialogChoice, ReplaceChoice};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
 const NAME: &str = "replace";
@@ -13,12 +15,6 @@ const NAME: &str = "replace";
 #[derive(Debug)]
 pub(super) struct ReplaceDialog {
     plan: ReplacePlan,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReplaceChoice {
-    Cancel,
-    Replace,
 }
 
 impl ReplaceDialog {
@@ -30,8 +26,8 @@ impl ReplaceDialog {
         self.plan
     }
 
-    /// Record the dialog over this frame; the answer given in it.
-    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) -> Option<ReplaceChoice> {
+    /// Record the dialog over this frame.
+    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let plan = &self.plan;
         let title = ui.fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
@@ -47,17 +43,17 @@ impl ReplaceDialog {
             name: NAME,
             title,
             note,
-            dismissed: ReplaceChoice::Cancel,
+            dismissed: DialogChoice::Replace(ReplaceChoice::Cancel),
             buttons: &[
                 DialogButton {
                     part: "cancel",
                     label: "Cancel",
-                    answer: ReplaceChoice::Cancel,
+                    answer: DialogChoice::Replace(ReplaceChoice::Cancel),
                 },
                 DialogButton {
                     part: "replace",
                     label: "Replace",
-                    answer: ReplaceChoice::Replace,
+                    answer: DialogChoice::Replace(ReplaceChoice::Replace),
                 },
             ],
         }
@@ -72,7 +68,7 @@ impl ReplaceDialog {
                 });
             },
             |_| {},
-        )
+        );
     }
 }
 
@@ -109,9 +105,9 @@ fn port_row(ui: &mut Ui, theme: &Theme, idx: usize, port: &PlannedPort) {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::ui_action::test_internals;
     use glam::UVec2;
     use palantir::ColorScheme;
-    use palantir::Harness;
     use scenarium::{CompoundId, GraphId, Node, NodeId, NodeRemap};
 
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
@@ -139,7 +135,7 @@ mod tests {
     fn the_title_names_the_node_it_replaces() {
         let theme = Theme::new(ColorScheme::Dark);
         let dialog = replacing("Denoise");
-        let mut h = Harness::new(UVec2::new(900, 700));
+        let mut h = test_internals::harness(UVec2::new(900, 700));
         h.prime(2, |ui| {
             dialog.record(ui, &theme);
         });

@@ -5,6 +5,13 @@ use common::USize2;
 use crate::interleaved::interleaved_image::InterleavedImage;
 use crate::planar::planar_image::PlanarImage;
 
+/// What [`Preview::mapped_planes_to_rgba8`] maps the samples by: given a channel's index and a row
+/// of it, it writes the mapped row into the one beside it. A name for each closure that does;
+/// nothing implements it by hand.
+pub trait PlaneRowMap: Fn(usize, &[f32], &mut [f32]) + Sync {}
+
+impl<F> PlaneRowMap for F where F: Fn(usize, &[f32], &mut [f32]) + Sync {}
+
 /// Box-average and convert to `RGBA_U8` in one pass to avoid undersampling during reduction. Mono
 /// and RGB get opaque alpha. Alpha-weighted color excludes fully transparent pixels.
 #[derive(Debug, Clone, Copy)]
@@ -30,13 +37,12 @@ impl Preview {
         cpu::generate_planar(self, input)
     }
 
-    /// [`Self::planes_to_rgba8`] of `input` with each sample mapped first: `map` writes a row of a
-    /// channel, given by its index, into the row beside it. A row a worker is held at a time, never
-    /// a mapped image.
+    /// [`Self::planes_to_rgba8`] of `input` with each sample mapped first by `map`. A row a worker
+    /// is held at a time, never a mapped image.
     pub fn mapped_planes_to_rgba8(
         self,
         input: &PlanarImage,
-        map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+        map: impl PlaneRowMap,
     ) -> InterleavedImage {
         cpu::generate_mapped(self, input, map)
     }

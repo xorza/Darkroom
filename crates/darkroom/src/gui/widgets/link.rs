@@ -1,7 +1,9 @@
 //! [`Link`]: text that does something when clicked, in the link ink.
 
+use palantir::widget::Recorder;
 use palantir::{
-    Button, ButtonTheme, Chrome, Configure, TextInput, TextStyleOverrides, Ui, WidgetId, WidgetLook,
+    Button, ButtonTheme, Chrome, Configure, Response, TextInput, TextStyleOverrides, WidgetId,
+    WidgetLook,
 };
 
 use crate::gui::theme::Theme;
@@ -39,8 +41,7 @@ impl<'a> Link<'a> {
         self
     }
 
-    /// Record the link; `true` when it was clicked this frame.
-    pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) -> bool {
+    pub(crate) fn show(self, ui: &mut Recorder, theme: &Theme) -> Response {
         let Self {
             wid,
             text,
@@ -55,7 +56,7 @@ impl<'a> Link<'a> {
             .style(&style)
             .show(ui);
         support::tooltip_after(ui, &response, tooltip);
-        response.clicked()
+        response
     }
 }
 

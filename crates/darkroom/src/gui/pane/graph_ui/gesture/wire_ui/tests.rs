@@ -1,9 +1,10 @@
-use scenarium::DataType;
-use scenarium::internals::test_graph::TestGraph;
-
 use super::*;
+use scenarium::internals::test_graph::TestGraph;
+use scenarium::{DataType, NodeId};
+
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
+use crate::gui::pane::graph_ui::HeldGesture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
 #[test]
@@ -64,14 +65,17 @@ fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     h.frame();
     h.ui.drag_to(over);
     h.frame();
-    assert!(h.graph_ui.gestures.wire_ui.in_flight(), "the wire is held");
+    assert!(
+        matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+        "the wire is held"
+    );
 
     let document = h.document_mut();
     document.graphs.main_mut().detach_node(producer);
     document.main_view.node_placements.remove(&producer);
     h.frame();
     assert!(
-        !h.graph_ui.gestures.wire_ui.in_flight(),
+        !matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
         "a wire from a vanished node drops"
     );
     h.ui.release(PointerButton::Left);
@@ -109,7 +113,10 @@ fn a_wire_that_nobody_released_binds_nothing() {
         h.frame();
         h.ui.drag_to(over);
         h.frame();
-        assert!(h.graph_ui.gestures.wire_ui.in_flight(), "{what}");
+        assert!(
+            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+            "{what}"
+        );
         match what {
             "its port went" => h.redefine(id, Interface::default()),
             _ => {
@@ -118,7 +125,10 @@ fn a_wire_that_nobody_released_binds_nothing() {
         }
         let ended = h.frame();
         assert!(ended.is_empty(), "{what}: {ended:?}");
-        assert!(!h.graph_ui.gestures.wire_ui.in_flight(), "{what}");
+        assert!(
+            !matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+            "{what}"
+        );
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(released.is_empty(), "{what}: {released:?}");
@@ -128,7 +138,8 @@ fn a_wire_that_nobody_released_binds_nothing() {
 /// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
 /// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
 /// per-frame snap target (what lies under the pointer, as palantir hides `hovered` from every widget
-/// but the drag-capture owner), and the release edge, the layer's [`Drag::Stopped`](palantir::Drag::Stopped).
+/// but the drag-capture owner), and the release edge, the layer's
+/// [`Drag::Stopped`](palantir::Drag::Stopped).
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;
@@ -217,7 +228,10 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
             h.frame();
             h.ui.drag_to(at);
             h.frame();
-            let over_cover = h.ui.ui().is_drop_within(wid::body(GraphId::Main, cover));
+            let over_cover = h.ui.hit_at(at).is_some_and(|hit| {
+                h.ui.window()
+                    .is_within(hit, wid::body(GraphId::Main, cover))
+            });
             assert_eq!(over_cover, covered, "premise: {from:?}");
             h.ui.release(PointerButton::Left);
             let released = h.frame();
@@ -281,24 +295,18 @@ fn a_wire_let_go_on_the_header_opens_no_palette() {
         h.frame();
         h.ui.release(PointerButton::Left);
         assert_eq!(h.frame().len(), 0);
-        assert_eq!(h.graph_ui.gestures.new_node_ui.in_flight(), !on_header);
+        assert_eq!(h.palette_open(), !on_header);
     }
 }
 
-/// A pass past the frame's input drops a wire whose start its node declares no more: the plain func
-/// has inputs 1 and 2 and output 1, and no port 9 on either side.
+/// A wire stands while its node declares the port it starts from: the plain func has inputs 1 and 2
+/// and output 1, and no port 9 on either side.
 #[test]
-fn a_settle_drops_a_wire_off_an_undeclared_port() {
+fn a_wire_stands_on_a_declared_port_alone() {
     let mut fixture = DocumentFixture::default();
-    let node = fixture.node_at(glam::Vec2::ZERO);
+    let node = fixture.node_at(Vec2::ZERO);
     let ctx = GraphCtxFixture::over(fixture);
-    let held = |from| {
-        let mut wire_ui = WireUi {
-            state: Some(GlyphDrag::new(from)),
-        };
-        wire_ui.settle(ctx.graph_ctx());
-        wire_ui.in_flight()
-    };
+    let held = |from| WireUi::new(from, Vec2::ZERO).stands(ctx.graph_ctx());
     let port = PortId::new;
     assert!(held(PortRef::input(node, port(2))));
     assert!(held(PortRef::output(node, port(1))));

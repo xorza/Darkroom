@@ -1,14 +1,14 @@
+use super::*;
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
-use palantir::Harness;
+use scenarium::{PortId, ProgramId};
 
-use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusMessage;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::pane::graph_ui::wid;
-use scenarium::{PortId, ProgramId};
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// The memory clause leads with the process, then what the cache holds; no footprint leaves no
 /// clause, even with a populated cache.
@@ -28,7 +28,7 @@ fn memory_label_leads_with_the_process_then_the_cache() {
 #[test]
 fn the_readout_holds_its_width_as_its_figures_change() {
     let theme = Theme::new(ColorScheme::Dark);
-    let mut h = Harness::new(UVec2::new(1600, 100));
+    let mut h = test_internals::harness(UVec2::new(1600, 100));
     let root = WidgetId::from_hash("readout_root");
     let width = |h: &mut Harness, process: u64, cached: u64| {
         h.frame(|ui| {
@@ -234,16 +234,7 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
             .center(),
     );
     let commands = h.frame();
-    assert!(
-        matches!(
-            commands[..],
-            [AppCommand::Pane {
-                graph: GraphId::Main,
-                ask: PaneAsk::Frame(ViewFraming::Selection)
-            }]
-        ),
-        "{commands:?}"
-    );
+    assert!(commands.is_empty(), "{commands:?}");
     assert!(shown(&h, GraphId::Main));
     let document = h.session.open.document();
     assert_eq!(document.active(), GraphId::Main);
@@ -253,8 +244,7 @@ fn the_run_lines_link_brings_the_main_graph_forward() {
     );
 }
 
-/// The run line's link selects the node that failed and asks the canvas to frame it, and the
-/// canvas's next input stage moves the camera onto it.
+/// The run line's link selects the node that failed and moves the camera onto it.
 #[test]
 fn the_run_lines_link_selects_and_frames_the_cause() {
     use scenarium::{InvokeError, NodeExecStatus, NodeStatus, RunError, RunSummary};
@@ -304,32 +294,19 @@ fn the_run_lines_link_selects_and_frames_the_cause() {
     h.status_message = None;
     h.prime(2);
     h.ui.click(h.ui.rect(link).expect("the widget shows").center());
+    let before = h.session.open.document().main_view.viewport;
     let commands = h.frame();
-    assert!(
-        matches!(
-            commands[..],
-            [AppCommand::Pane {
-                graph: GraphId::Main,
-                ask: PaneAsk::Frame(ViewFraming::Selection)
-            }]
-        ),
-        "{commands:?}"
-    );
+    assert!(commands.is_empty(), "{commands:?}");
     h.drain();
     assert_eq!(
         h.session.open.document().main_view.selected,
         BTreeSet::from([ItemId::Node(cause)])
     );
 
-    let before = h.session.open.document().main_view.viewport;
-    h.session
-        .ask_pane(GraphId::Main, PaneAsk::Frame(ViewFraming::Selection));
-    h.frame();
-    h.drain();
     assert_ne!(
         h.session.open.document().main_view.viewport,
         before,
-        "the next input stage framed the selection"
+        "the click framed the selection"
     );
 }
 
@@ -372,16 +349,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
     );
     let graph = GraphId::Compound(id);
     let commands = h.frame();
-    assert!(
-        matches!(
-            commands[..],
-            [AppCommand::Pane {
-                graph: framed,
-                ask: PaneAsk::Frame(ViewFraming::Selection)
-            }] if framed == graph
-        ),
-        "{commands:?}"
-    );
+    assert!(commands.is_empty(), "{commands:?}");
     h.drain();
     let document = h.session.open.document();
     assert_eq!(document.active(), graph);
@@ -391,9 +359,7 @@ fn the_run_lines_link_enters_the_compound_of_its_cause() {
         BTreeSet::from([ItemId::Node(inside)])
     );
 
-    // The pane was not on screen, so the ask waits for its size and its nodes'.
-    h.session
-        .ask_pane(graph, PaneAsk::Frame(ViewFraming::Selection));
+    // The pane was not on screen, so the framing waits for its size and its nodes'.
     for _ in 0..3 {
         h.frame();
         h.drain();

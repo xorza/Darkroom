@@ -1,15 +1,14 @@
-use palantir::ColorScheme;
 use std::time::Duration;
 
+use super::*;
 use glam::UVec2;
+use palantir::ColorScheme;
 use palantir::{PointerButton, RgbaF32};
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
 
-use super::*;
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::frame::pane_ask::PaneAsk;
-use crate::gui::pane::graph_ui::canvas;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
@@ -49,7 +48,7 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
         cap: f32,
     }
 
-    /// Records one palette open, with `restyle` applied to the live `Ui::theme` first.
+    /// Records one palette open, in the stock dark theme with `restyle` applied.
     fn open_palette(restyle: impl Fn(&mut palantir::Theme)) -> Palette {
         // Enough rows in one category to overflow any sane cap.
         let library = bulk_library(60);
@@ -57,7 +56,9 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
             DocumentFixture::with_library(Graph::default(), library),
             SURFACE,
         );
-        restyle(h.ui.ui_mut().theme_mut());
+        let mut theme = palantir::Theme::stock(ColorScheme::Dark);
+        restyle(&mut theme);
+        h.window.dark = h.ui.assets().load_theme(theme).unwrap();
 
         h.frame();
         h.ui.right_click(Vec2::new(500.0, 400.0));
@@ -171,9 +172,12 @@ fn a_replace_with_no_pointer_opens_the_palette() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(1));
     h.prime(2);
     let node = h.node(0);
-    h.graph_ui.ask(PaneAsk::Replace(node));
+    h.asks.push(CanvasAction::Replace {
+        node_id: node,
+        at: None,
+    });
     h.prime(3);
-    assert!(h.graph_ui.gestures.new_node_ui.in_flight());
+    assert!(h.palette_open());
     let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
     let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
     assert_eq!(h.graph_ui.gestures.new_node_ui.world_pos, middle);
@@ -194,7 +198,7 @@ fn a_wire_nothing_takes_says_so() {
     h.frame();
     h.ui.release(PointerButton::Left);
     h.prime(3);
-    assert!(h.graph_ui.gestures.new_node_ui.in_flight());
+    assert!(h.palette_open());
     let texts = |text| h.ui.widgets(Some(text)).len();
     assert!(texts("No function takes this wire.") > 0);
     assert_eq!(texts("\u{201c}"), 0);
@@ -272,7 +276,7 @@ fn the_list_follows_the_focus_the_keys_move() {
     h.ui.right_click(Vec2::new(500.0, 100.0));
     h.prime(3);
     for _ in 0..30 {
-        h.ui.key(palantir::Key::ArrowDown);
+        h.ui.key(Key::ArrowDown);
         h.prime(1);
     }
     h.prime(2);
@@ -320,7 +324,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
     use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{
-        NodePalette, Opening, PaletteEntry,
+        NodePalette, PaletteEntry,
     };
 
     let mut fixture = DocumentFixture::default();
@@ -335,7 +339,6 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
         let palette = NodePalette {
             graph_ctx: fixture.graph_ctx_of(graph, palantir::Display::default()),
             pos: Vec2::ZERO,
-            opening: Opening::Standing,
             replacing: false,
             dropped: None,
         };
@@ -433,4 +436,48 @@ fn an_open_palette_follows_a_definition_that_changes() {
     assert_eq!((input.node_id, input.port), (*node_id, PortId::new(2)));
     let wired = Binding::Wire(OutputPort::new(source, PortId::new(1)));
     assert_eq!(*to, Some(wired));
+}
+
+/// The palette takes what one frame brings in its order: Enter picks once, whether a second Enter,
+/// a click outside or Esc follows it, and after an Esc or a click outside, which close it, nothing.
+#[test]
+fn the_palette_takes_a_frames_input_in_its_order() {
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Enter,
+        Escape,
+        ClickOutside,
+    }
+    use Step::{ClickOutside, Enter, Escape};
+
+    for (steps, added) in [
+        ([Enter, Enter], 1),
+        ([Enter, ClickOutside], 1),
+        ([Enter, Escape], 1),
+        ([Escape, Enter], 0),
+        ([ClickOutside, Enter], 0),
+    ] {
+        let mut h = CanvasHarness::new(DocumentFixture::with_library(
+            Graph::default(),
+            bulk_library(3),
+        ));
+        h.frame();
+        h.ui.right_click(Vec2::new(500.0, 400.0));
+        h.prime(3);
+        h.advance_past_double_click();
+        for step in steps {
+            match step {
+                Enter => _ = h.ui.key(Key::Enter),
+                Escape => _ = h.ui.key(Key::Escape),
+                ClickOutside => _ = h.ui.click(Vec2::new(100.0, 100.0)),
+            }
+        }
+        let raised = h.frame();
+        let adds = raised
+            .iter()
+            .filter(|intent| matches!(intent, GraphIntent::AddNode { .. }))
+            .count();
+        assert_eq!(adds, added, "{steps:?}: {raised:?}");
+        assert!(!h.palette_open(), "{steps:?}");
+    }
 }

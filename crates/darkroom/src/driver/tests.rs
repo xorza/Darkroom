@@ -1,6 +1,3 @@
-use crate::driver::backend::Backend;
-use crate::driver::offscreen::Offscreen;
-use crate::gui::app::App;
 use std::cell::Cell;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::panic::{self, AssertUnwindSafe, Location};
@@ -13,7 +10,8 @@ use common::internals::alone::alone;
 use common::internals::make_socket;
 use common::{LogRing, MutexExt, TempDir, fs};
 use glam::{UVec2, Vec2, vec2};
-use palantir::Action as PalantirAction;
+use lens::DisplayStretch;
+use palantir::PlayStep as PalantirAction;
 use palantir::{
     ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
     ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
@@ -26,8 +24,6 @@ use scenarium::{
 };
 use tracing::subscriber;
 
-use lens::DisplayStretch;
-
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
@@ -37,14 +33,17 @@ use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::driver::action::{Action, Play};
+use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
+use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{EditorRegion, NODE_MARGIN, Shot};
 use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
 use crate::driver::{ActReport, offscreen};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
+use crate::gui::app::App;
 use crate::gui::command::Command;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;
@@ -377,7 +376,7 @@ fn a_report_cuts_the_graphs_no_command_acts_on_first() {
     let mut driver = opened(driver(), &[BRIGHTNESS; 60]);
     driver
         .backend
-        .with_app(|app, _| {
+        .with_app(|app, _, _| {
             let convert = app.library().by_name(CONVERT).unwrap().clone();
             let mut compound = Compound::new("Big", Interface::default());
             // Beside its `Inputs` and `Outputs`.
@@ -420,7 +419,7 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
     let mut driver = driver();
     driver
         .backend
-        .with_app(|app, _| {
+        .with_app(|app, _, _| {
             let document = app.document_mut();
             let id = CompoundId::unique();
             insert_compound(document, id, Compound::new("Main", Interface::default()));
@@ -727,7 +726,7 @@ fn a_legend_lists_each_graph_on_screen() {
         .unwrap();
     driver
         .backend
-        .with_app(|app, _| {
+        .with_app(|app, _, _| {
             let document = app.document_mut();
             let outer = document
                 .graphs
@@ -801,7 +800,7 @@ fn an_act_stops_where_its_caller_gave_up() {
     assert_eq!(report.selection.items, [BRIGHTNESS]);
     let left = driver
         .backend
-        .with_app(|app, _| app.dialogs_mut().drop_unanswered());
+        .with_app(|app, _, _| app.dialogs_mut().drop_unanswered());
     assert_eq!(left.unwrap(), 0);
 }
 
@@ -820,7 +819,7 @@ fn a_change_of_the_app_shows_after_a_settle() {
     let [x, y, w, h] = screen(&mut driver);
     driver
         .backend
-        .with_app(|app, _| app.document_mut().main_view.viewport.pan += Vec2::new(30.0, 40.0))
+        .with_app(|app, _, _| app.document_mut().main_view.viewport.pan += Vec2::new(30.0, 40.0))
         .unwrap();
     driver.backend.settle("the pan").unwrap();
     assert_eq!(screen(&mut driver), [x + 30.0, y + 40.0, w, h]);
@@ -1336,15 +1335,14 @@ fn the_view_menu_copies_and_saves_the_window() {
     let mut driver = opened(small(DisplayKind::TestGpu), &[BRIGHTNESS]);
     let view = || click(Locator::text("View".to_string()));
 
-    let clipboard = driver.offscreen().with_app(|_, ui| ui.clipboard());
-    clipboard.set_text("text");
+    driver.offscreen().harness_mut().set_clipboard_text("text");
     driver
         .play_all(&[
             view(),
             click(Locator::text("Copy View as Image".to_string())),
         ])
         .unwrap();
-    assert_eq!(clipboard.text().unwrap(), None);
+    assert_eq!(driver.offscreen().harness_mut().clipboard_text(), None);
 
     driver
         .play_all(&[
@@ -1377,7 +1375,7 @@ fn a_replaced_node_reports_no_run() {
     };
     driver
         .backend
-        .with_app(move |app, _| {
+        .with_app(move |app, _, _| {
             let library = RuntimeLibrary::stock();
             let document = app.document_mut().clone();
             app.run_state_mut().complete(
@@ -1403,7 +1401,7 @@ fn a_replaced_node_reports_no_run() {
 
     driver
         .backend
-        .with_app(move |app, _| {
+        .with_app(move |app, _, _| {
             let library = RuntimeLibrary::stock();
             let convert = Node::from(library.cur().by_name(CONVERT).unwrap());
             let document = app.document_mut();
@@ -1497,7 +1495,7 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
 
     driver
         .backend
-        .with_app(move |app, _| app.document_mut().show_preview(adjusted))
+        .with_app(move |app, _, _| app.document_mut().show_preview(adjusted))
         .unwrap();
     driver.backend.settle("the viewer").unwrap();
     assert_eq!(shown(&driver), expected);
@@ -2069,7 +2067,7 @@ fn a_wait_fails_with_the_panic_of_a_node() {
     let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
     driver
         .backend
-        .with_app(move |app, _| app.run_program(Arc::new(compiled)))
+        .with_app(move |app, _, _| app.run_program(Arc::new(compiled)))
         .unwrap();
     let payload = panic::catch_unwind(AssertUnwindSafe(|| wait_run(&mut driver)))
         .expect_err("the wait ends with the panic");
@@ -2107,7 +2105,7 @@ fn a_wait_beside_long_work_keeps_its_timeout_and_its_caller() {
     let slow = DynamicValue::from_custom(SlowText(Mutex::new(released)));
     driver
         .backend
-        .with_app(move |app, _| {
+        .with_app(move |app, _, _| {
             let previews = app.run_state_mut().previews_mut();
             previews.publish(shown, slow, DisplayStretch::Linear);
         })
@@ -2314,7 +2312,11 @@ fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
 #[test]
 fn an_interface_size_pick_scales_the_ui() {
     let mut driver = driver();
-    let scale = |driver: &mut Driver| driver.offscreen().with_app(|_, ui| ui.user_scale().get());
+    let scale = |driver: &mut Driver| {
+        driver
+            .offscreen()
+            .with_app(|_, ui| ui.display().user_scale().get())
+    };
     assert_eq!(scale(&mut driver), 1.0, "premise: the default size");
     driver
         .play_all(&[

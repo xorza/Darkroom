@@ -3,18 +3,9 @@
 
 use common::Libm;
 use glam::Vec2;
-use palantir::{Modifiers, Response, ScrollDelta, Size, Ui, ZoomFactor};
+use palantir::{Modifiers, ScrollDelta, ScrollInput, Size, Window, ZoomFactor};
 
 use crate::core::document::viewport::Viewport;
-
-/// Whether `resp` carries any scroll, touchpad or pinch input this frame.
-/// Palantir reports exactly zero, and a unit zoom, for none, so the tests are
-/// exact.
-pub(crate) fn scrolled(resp: &Response) -> bool {
-    resp.scroll.wheel.pixels != Vec2::ZERO
-        || resp.scroll.wheel.notches != Vec2::ZERO
-        || resp.scroll.zoom != ZoomFactor::ONE
-}
 
 /// What a scroll does on a surface: `crates/darkroom/AGENTS.md`, "One scroll rule".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,21 +19,22 @@ enum ScrollAction {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ScrollFrame {
     delta: ScrollDelta,
-    pivot: Option<Vec2>,
+    /// The pointer, from the surface's corner.
+    pivot: Vec2,
     pane: Size,
     line_px: f32,
     action: ScrollAction,
 }
 
 impl ScrollFrame {
-    /// The frame `resp` reports, under the modifiers held now.
-    pub(crate) fn of(ui: &Ui, resp: &Response) -> Self {
+    /// What `scroll` does on a surface of `pane`'s size.
+    pub(crate) fn new(window: &Window, scroll: ScrollInput, pane: Size) -> Self {
         Self {
-            delta: resp.scroll,
-            pivot: resp.pointer_local,
-            pane: resp.layout_rect.map_or(Size::ZERO, |rect| rect.size),
-            line_px: ui.theme().text.line_height(),
-            action: if ui.peek_modifiers().contains(Modifiers::CTRL) {
+            delta: scroll.delta,
+            pivot: scroll.local,
+            pane,
+            line_px: window.theme().text.line_height(),
+            action: if scroll.mods.contains(Modifiers::CTRL) {
                 ScrollAction::Zoom
             } else {
                 ScrollAction::Pan
@@ -77,16 +69,12 @@ impl ZoomRange {
             ScrollAction::Pan => v.pan -= delta.pan(line_px, pane),
             ScrollAction::Zoom => {
                 let delta_y = delta.wheel.pixels.y + delta.wheel.notches.y * line_px;
-                if delta_y != 0.0
-                    && let Some(pivot) = pivot
-                {
+                if delta_y != 0.0 {
                     self.zoom_about(v, pivot, scroll_to_zoom_factor(delta_y));
                 }
             }
         }
-        if delta.zoom != ZoomFactor::ONE
-            && let Some(pivot) = pivot
-        {
+        if delta.zoom != ZoomFactor::ONE {
             self.zoom_about(v, pivot, delta.zoom.get());
         }
     }

@@ -13,8 +13,7 @@
 use std::ops::Range;
 
 use glam::Vec2;
-
-use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke, Ui};
+use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke};
 use scenarium::GhostSource;
 
 use crate::core::document::wire_key::DataWire;
@@ -29,6 +28,7 @@ use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortRef;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::Ui;
 
 /// What one wire paints with: its stroke color, and the ramp that color multiplies along the
 /// curve when the two ends differ.
@@ -179,9 +179,7 @@ impl WirePass<'_, '_, '_> {
         }
         broken
     }
-}
 
-impl WirePass<'_, '_, '_> {
     /// Whether `wire` reads as hovered: an endpoint glyph or a tie on it is, or a tie's menu names
     /// it.
     fn hover(&self, ui: &Ui, wire: WireKey) -> Hover {

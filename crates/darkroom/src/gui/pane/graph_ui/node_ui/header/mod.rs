@@ -7,13 +7,13 @@ use std::collections::BTreeSet;
 
 use palantir::{
     Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, Separator, SizeSpec,
-    Ui, VAlign, WidgetId,
+    VAlign, WidgetId,
 };
-
-use scenarium::{CacheMode, GraphId, Keep, NodeId, TriggerPort};
+use scenarium::{CacheMode, GraphId, Keep, NodeId, ProgramId, TriggerPort};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
@@ -21,14 +21,17 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
-use crate::gui::frame::requests::Requests;
+use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
+use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortKind;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::port_glyph::PortGlyph;
@@ -43,14 +46,14 @@ const NODE_NAME_MIN_WIDTH: f32 = 40.0;
 /// drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
 /// feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
 /// dimmed, where nothing starts or lands.
-fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
+fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let (theme, graph, own) = (
         node.theme(),
         node.graph_ctx.graph(),
         TriggerPort::from(node.node_id),
     );
-    let geometry = record.stage.ctx.geometry();
+    let geometry = record.draw_ctx.geometry();
     let (wid, ink, hovered, tooltip) = if node.has_own_trigger() {
         (
             wid::trigger_glyph(graph, own),
@@ -70,7 +73,7 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     } else {
         return;
     };
-    PortGlyph::arrow(
+    let glyph = PortGlyph::arrow(
         wid,
         theme.port.size,
         theme.port.paint(Hover::from(hovered), ink),
@@ -78,28 +81,26 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_, '_>) {
     .margin(theme.port_margin(PortKind::Input, theme.port.radius()))
     .tooltip(tooltip)
     .show(ui, theme);
+    if node.has_own_trigger() {
+        handle::drags(ui, glyph, graph, Grip::Trigger(own));
+    }
 }
 
 /// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
 /// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
-pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let (theme, node) = (record.node.theme(), record.node);
     Panel::hstack()
         .id_salt("header")
-        .visibility(record.stage.ctx.words())
+        .visibility(record.draw_ctx.words())
         .size(SizeSpec::FILL_W)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
             own_trigger(ui, record);
-            if let Some(program_id) = node.runnable()
-                && run_button(ui, node)
-            {
-                record
-                    .stage
-                    .out
-                    .push_app(AppCommand::Run(RunCommand::Node(program_id)));
+            if let Some(program_id) = node.runnable() {
+                run_button(ui, node, program_id);
             }
             title(ui, record);
             kind_mark(
@@ -111,36 +112,38 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
                 ui,
                 node,
                 wid::of_node("compound_mark", node.graph_ctx.graph(), node.node_id),
-                record.stage.out,
             );
             support::hspacer(ui, "header_spacer");
             if node.can_disable() {
-                disable_button(ui, record);
+                disable_button(ui, node);
             }
             if node.cacheable() {
-                cache_button(ui, record);
+                cache_button(ui, node);
             }
-            if IconButton::press(
+            let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
+            // Select this node alone, and show the inspector.
+            IconButton::press(
                 Icon::Inspect,
-                wid::inspect_button(node.graph_ctx.graph(), node.node_id),
+                wid::inspect_button(graph, node_id),
                 theme.colors.accent,
                 "Inspect — values, status, log",
             )
             .show(ui, theme)
-            {
-                // Select this node alone, and show the inspector.
-                record.stage.out.push_graph(
-                    record.node.graph_ctx.graph(),
+            .on_click(ui, move |_| {
+                UiAction::edit(
+                    graph,
                     GraphIntent::SetSelection {
-                        to: BTreeSet::from([ItemId::Node(node.node_id)]),
+                        to: BTreeSet::from([ItemId::Node(node_id)]),
                     },
-                );
-                record.stage.out.push_show(PaneKind::Inspector.tab());
-            }
+                )
+            })
+            .on_click(ui, |_| {
+                UiAction::Document(DocumentRequest::Show(PaneKind::Inspector.tab()))
+            });
         });
     // The rule goes with the words: a node at the title level reads as one face.
     Separator::horizontal()
-        .visibility(record.stage.ctx.words())
+        .visibility(record.draw_ctx.words())
         .show(ui);
 }
 
@@ -170,17 +173,19 @@ pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
 /// group node enters its group from the icon in its header. The rest of the card stays a node's: a
 /// lock guards what lies inside the compound, while the instance's wiring, constants and cache live
 /// in the graph that holds it.
-pub(crate) fn compound_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId, out: &mut Requests) {
+pub(crate) fn compound_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     let Some(compound) = node.compound() else {
         return;
     };
     let graph_ctx = node.graph_ctx;
     let (icon, tooltip) = compound_look(graph_ctx.document().sides[&compound].read_only());
     let theme = node.theme();
-    if IconButton::press(icon, wid, theme.badge.kind, tooltip).show(ui, theme) {
-        let through = graph_ctx.through().map(|path| path.child(node.node_id));
-        out.push_enter(compound, through);
-    }
+    let through = graph_ctx.through().map(|path| path.child(node.node_id));
+    IconButton::press(icon, wid, theme.badge.kind, tooltip)
+        .show(ui, theme)
+        .on_click(ui, move |_| {
+            UiAction::Document(DocumentRequest::Enter { compound, through })
+        });
 }
 
 /// The glyph a compound's read-only state wears, on instance marks and in its pane's header.
@@ -206,7 +211,7 @@ const fn compound_look(read_only: Option<ReadOnly>) -> (Icon, &'static str) {
 }
 
 /// Run to this node: muted at rest, the success ink under the pointer, as the press runs it.
-fn run_button(ui: &mut Ui, node: NodeCtx<'_>) -> bool {
+fn run_button(ui: &mut Ui, node: NodeCtx<'_>, program_id: ProgramId) {
     let tooltip = if node.disabled() {
         "Run to this node once — temporarily override its disabled flag"
     } else {
@@ -220,43 +225,45 @@ fn run_button(ui: &mut Ui, node: NodeCtx<'_>) -> bool {
         tooltip,
     )
     .show(ui, theme)
+    .on_click(ui, move |_| {
+        UiAction::App(AppCommand::Run(RunCommand::Node(program_id)))
+    });
 }
 
 /// Exclude a sink from graph runs: on while the node is disabled.
-fn disable_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
-    let node = record.node;
+fn disable_button(ui: &mut Ui, node: NodeCtx<'_>) {
     let theme = node.theme();
-    if IconButton::press(
+    let (graph, node_id, disabled) = (node.graph_ctx.graph(), node.node_id, node.disabled());
+    IconButton::press(
         Icon::Disable,
         wid::of_node("disable_button", node.graph_ctx.graph(), node.node_id),
         theme.ink.muted,
         "Disable — exclude this sink from graph runs",
     )
-    .selected(node.disabled())
+    .selected(disabled)
     .disabled(node.read_only())
     .show(ui, theme)
-    {
-        record.stage.out.push_graph(
-            record.node.graph_ctx.graph(),
+    .on_click(ui, move |_| {
+        UiAction::edit(
+            graph,
             GraphIntent::SetNodeProperty {
-                node_id: node.node_id,
-                to: NodeProperty::Disabled(!node.disabled()),
+                node_id,
+                to: NodeProperty::Disabled(!disabled),
             },
-        );
-    }
+        )
+    });
 }
 
 /// The cache button and its menu: how long RAM keeps the output (a row per choice, current picked),
 /// whether disk saves it, and clearing what the node and the nodes after it hold. On while the node
 /// keeps its output otherwise than by default.
-fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
-    let node = record.node;
+fn cache_button(ui: &mut Ui, node: NodeCtx<'_>) {
     let theme = node.theme();
     let wid = cache_button_wid(node.graph_ctx.graph(), node.node_id);
     let cache = node
         .cache()
         .expect("a header shows the cache button of a node with a body");
-    IconButton::press(
+    let trigger = IconButton::press(
         Icon::Cache,
         wid,
         theme.badge.cache,
@@ -264,61 +271,47 @@ fn cache_button(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     )
     .selected(cache != CacheMode::AUTO)
     .show(ui, theme);
-    let trigger = ui.response_for(wid);
     let read_only = node.read_only();
-    let graph = record.node.graph_ctx.graph();
-    let set = |out: &mut Requests, to: CacheMode| {
-        out.push_graph(
-            graph,
+    let addr = node.addr();
+    let set = move |to| {
+        UiAction::edit(
+            addr.graph,
             GraphIntent::SetNodeProperty {
-                node_id: node.node_id,
+                node_id: addr.node_id,
                 to: NodeProperty::RuntimeCache(to),
             },
-        );
+        )
     };
     Menu::below(&trigger).show(ui, |ui| {
         for (keep, label) in KEEP_ROWS {
-            if MenuItem::new(label)
+            let row = MenuItem::new(label)
                 .selected(cache.ram == keep)
                 .disabled(read_only)
-                .show(ui)
-                .clicked()
-                && cache.ram != keep
-            {
-                set(record.stage.out, CacheMode { ram: keep, ..cache });
+                .show(ui);
+            if cache.ram != keep {
+                row.on_click(ui, move |_| set(CacheMode { ram: keep, ..cache }));
             }
         }
         MenuSeparator::new().show(ui);
-        if MenuItem::new("Save to disk")
+        let disk = !cache.disk;
+        let save = MenuItem::new("Save to disk")
             .checked(cache.disk)
             .disabled(read_only)
             .show(ui)
-            .clicked()
-        {
-            let save_disk = !cache.disk;
-            set(
-                record.stage.out,
-                CacheMode {
-                    disk: save_disk,
-                    ..cache
-                },
-            );
-            // Turning the disk bit on publishes what the node already holds in RAM, without
-            // which the value would reach disk only when the node next recomputed.
-            if save_disk {
-                record
-                    .stage
-                    .out
-                    .push_app(AppCommand::Run(RunCommand::FlushCache(node.addr())));
-            }
+            .on_click(ui, move |_| set(CacheMode { disk, ..cache }));
+        // Turning the disk bit on publishes what the node already holds in RAM, without which the
+        // value would reach disk only when the node next recomputed.
+        if disk {
+            save.on_click(ui, move |_| {
+                UiAction::App(AppCommand::Run(RunCommand::FlushCache(addr)))
+            });
         }
         MenuSeparator::new().show(ui);
-        if MenuItem::new("Clear cache").show(ui).clicked() {
-            record
-                .stage
-                .out
-                .push_app(AppCommand::Run(RunCommand::EvictCache(node.addr())));
-        }
+        MenuItem::new("Clear cache")
+            .show(ui)
+            .on_click(ui, move |_| {
+                UiAction::App(AppCommand::Run(RunCommand::EvictCache(addr)))
+            });
     });
 }
 
@@ -338,30 +331,30 @@ fn cache_button_wid(graph: GraphId, node_id: NodeId) -> WidgetId {
 /// [`GraphIntent::RenameNode`]; a single click selects (the label would otherwise swallow the
 /// body's click). Read-only on a ghost node, whose record is a frozen snapshot, and in a compound
 /// that takes no edit.
-fn title(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
+fn title(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
-    let mode = ClickMode::with_shift(ui.modifiers().contains(Modifiers::SHIFT));
+    let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
     let title = EditableLabel::new(node.name())
-        .id(wid::rename(node.graph_ctx.graph(), node.node_id))
+        .id(wid::rename(graph, node_id))
         .style(&node.theme().flat_text_edit)
         .bold()
         .max_chars(format::NAME_MAX_CHARS)
         .editable(!node.ghost() && !node.read_only())
         .min_size((NODE_NAME_MIN_WIDTH, 0.0))
-        .show(ui);
-    if let Some(to) = title.committed_text {
-        record.stage.out.push_graph(
-            record.node.graph_ctx.graph(),
-            GraphIntent::RenameNode {
-                node_id: node.node_id,
-                to,
+        .show(ui)
+        .on_commit(ui, move |to| {
+            UiAction::edit(graph, GraphIntent::RenameNode { node_id, to })
+        });
+    if !EditableLabel::is_editing(ui, title.id) {
+        let item = ItemId::Node(node_id);
+        handle::drags(ui, title, graph, Grip::Item(item));
+        title.on_click(ui, move |click| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Select {
+                item,
+                mode: ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT)),
             },
-        );
-    } else if !title.editing && title.response.clicked() {
-        record.stage.out.extend_graph(
-            record.node.graph_ctx.graph(),
-            GraphIntent::click(mode, node.graph_ctx.selected(), ItemId::Node(node.node_id)),
-        );
+        });
     }
 }
 

@@ -5,9 +5,10 @@
 
 use palantir::{
     Align, Configure, CursorIcon, Fit, ImagePaint, Justify, Panel, Sense, Shape, SizeSpec, Sizing,
-    Text, TextWrap, Ui, VAlign, fmt,
+    Text, TextWrap, VAlign, fmt,
 };
 
+use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -16,6 +17,7 @@ use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::preview_store::StoredContent;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// Height of the value area itself, excluding the header, port row, and info footer. Fixed, so
@@ -33,17 +35,16 @@ fn stored(node: NodeCtx<'_>) -> Option<&StoredContent> {
 }
 
 /// Draws one preview node's value area.
-pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
-    let node_ctx = record.node;
-    let theme = node_ctx.theme();
-    let node = node_ctx;
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
+    let node = record.node;
+    let theme = node.theme();
     let stored = stored(node);
     let has_image = stored.and_then(StoredContent::image).is_some();
     // A picture reads at any zoom; the line that stands in for one is words.
-    let words = record.stage.ctx.words();
+    let words = record.draw_ctx.words();
     let content = Panel::vstack()
         .id(wid::preview_image(node.graph_ctx.graph(), node.node_id))
-        .size((Sizing::FILL, Sizing::fixed(PREVIEW_CONTENT_HEIGHT)))
+        .size((Sizing::FILL, PREVIEW_CONTENT_HEIGHT))
         // The header's and footer's inset, so the image's left edge lines up with the title.
         .padding(card::band_padding(theme))
         .child_align(Align::CENTER)
@@ -83,11 +84,13 @@ pub(super) fn show(ui: &mut Ui, record: &mut NodeRecord<'_, '_>) {
     }
     // The card's one action: show this node's value at full resolution in the viewer that follows
     // the active preview. Navigation, not a graph edit, as the pane arrangement is the dock's.
-    if content.clicked() {
+    if has_image {
         let program_id = node
             .program_id()
             .expect("an image is stored only under a program node");
-        record.stage.out.push_show_preview(program_id);
+        content.on_click(ui, move |_| {
+            UiAction::Document(DocumentRequest::ShowPreview(program_id))
+        });
     }
 }
 
@@ -161,7 +164,7 @@ mod tests {
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(h.ui.ui());
+        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
         h.prime(2);
         // 2 × 1 RGB8 is 6 bytes.
         let facts = "Not run 2 \u{d7} 1 RGB u8 Source 6 B";
@@ -183,7 +186,7 @@ mod tests {
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(h.ui.ui());
+        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
         h.prime(2);
         assert!(
             h.shown_previews.is_empty(),

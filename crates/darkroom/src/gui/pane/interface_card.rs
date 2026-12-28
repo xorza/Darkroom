@@ -8,19 +8,17 @@
 //!   enter and leave.
 
 use palantir::WidgetId;
-use palantir::{
-    Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Spacing, Text, TextEdit, Ui, VAlign,
-};
+use palantir::{Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Text, TextEdit, VAlign};
 use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::const_target::ConstTarget;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
-use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
-use crate::gui::frame::requests::Requests;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEdit, ConstEditor, ConstField};
-use crate::gui::path_type::PathType;
+use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
 
@@ -50,7 +48,7 @@ pub(crate) struct InterfaceCard<'a> {
     pub(crate) read_only: Option<ReadOnly>,
 }
 
-pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
+pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>) {
     let InterfaceCard {
         wid,
         theme,
@@ -66,19 +64,17 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
         .expect("a card shows a compound the set holds")
         .decl
         .interface;
-    let mut edit = None;
     Panel::vstack()
         .id(wid)
         .size(SizeSpec::FILL_W)
-        .padding(Spacing::xy(theme.space.md, theme.space.sm))
+        .padding((theme.space.md, theme.space.sm))
         .gap(theme.space.xs)
         .chrome(theme.card_chrome())
         .show(ui, |ui| {
             Text::new("Interface")
                 .style(&support::caption_text(ui, theme))
                 .show(ui);
-            let mut marked = shared;
-            let checkbox = Checkbox::new(&mut marked)
+            let checkbox = Checkbox::new(shared)
                 .id(shared_wid(wid))
                 .label("Share through the library folder")
                 .show(ui);
@@ -87,13 +83,14 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
             } else {
                 "No library folder is set in Preferences"
             };
-            support::tooltip_after(ui, &checkbox.response, Some(tooltip));
-            if checkbox.changed {
-                out.push_compound(CompoundIntent::SetShared {
-                    id: compound,
-                    shared: marked,
-                });
-            }
+            support::tooltip_after(ui, &checkbox, Some(tooltip));
+            checkbox.on_change(ui, move |shared| {
+                let id = compound;
+                UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetShared {
+                    id,
+                    shared,
+                }))
+            });
             // A locked or library-following compound takes no interface edit: its ports show
             // disabled, as the gate would refuse each edit. Its library mark above is not its
             // interface and stays.
@@ -107,6 +104,7 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                         theme,
                         library,
                         wid,
+                        compound,
                         side,
                         caption,
                     };
@@ -135,50 +133,13 @@ pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>, out: &mut Requests) {
                             RowDefault::Output,
                         )
                     });
-                    let events = interface.events();
-                    let asks = [
-                        section(InterfaceSide::Inputs, "Inputs").show(ui, inputs),
-                        section(InterfaceSide::Outputs, "Outputs").show(ui, outputs),
-                        section(InterfaceSide::Events, "Events")
-                            .show(ui, events.iter().map(event_row)),
-                        trigger_section(ui, theme, wid, interface.trigger()).map(RowAsk::Edit),
-                    ];
-                    for ask in asks.into_iter().flatten() {
-                        match ask {
-                            RowAsk::Edit(made) => edit = Some(made),
-                            RowAsk::AddEvent => {
-                                edit = Some(PortEdit::AddEvent {
-                                    port: PortId::mint(|id| {
-                                        events.iter().any(|event| event.id == id)
-                                    }),
-                                });
-                            }
-                            RowAsk::PickDefault { port, path_type } => {
-                                let target = PathPickTarget::InterfaceDefault { compound, port };
-                                out.push_app(AppCommand::PickPath(PathPick { target, path_type }));
-                            }
-                        }
-                    }
+                    section(InterfaceSide::Inputs, "Inputs").show(ui, inputs);
+                    section(InterfaceSide::Outputs, "Outputs").show(ui, outputs);
+                    section(InterfaceSide::Events, "Events")
+                        .show(ui, interface.events().iter().map(event_row));
+                    trigger_section(ui, card, interface.trigger());
                 });
         });
-    if let Some(edit) = edit {
-        out.push_compound(CompoundIntent::SetInterface {
-            id: compound,
-            to: Box::new(edit.apply(interface, library)),
-        });
-    }
-}
-
-/// What a section asks for.
-#[derive(Debug)]
-enum RowAsk {
-    Edit(PortEdit),
-    AddEvent,
-    /// A path for the port's default, from a dialog the shell runs.
-    PickDefault {
-        port: PortId,
-        path_type: PathType,
-    },
 }
 
 /// One side's caption and rows.
@@ -188,6 +149,7 @@ struct Section<'a> {
     library: &'a Library,
     /// The card's id.
     wid: WidgetId,
+    compound: CompoundId,
     side: InterfaceSide,
     caption: &'static str,
 }
@@ -197,18 +159,14 @@ impl Section<'_> {
         port_wid(self.wid, self.side, port, part)
     }
 
-    fn show<'a>(
-        self,
-        ui: &mut Ui,
-        rows: impl ExactSizeIterator<Item = PortRow<'a>>,
-    ) -> Option<RowAsk> {
+    fn show<'a>(self, ui: &mut Ui, rows: impl ExactSizeIterator<Item = PortRow<'a>>) {
         let Self {
             theme,
+            compound,
             side,
             caption,
             ..
         } = self;
-        let mut ask = None;
         let muted = support::muted_text(ui, theme, theme.font.caption);
         Panel::hstack()
             .id_salt(("caption", caption))
@@ -219,12 +177,11 @@ impl Section<'_> {
                 Text::new(caption).style(&muted).show(ui);
                 // A data port is made by a wire dropped on a boundary node; an event carries no
                 // type for a wire to give, so it is added here.
-                if side == InterfaceSide::Events
-                    && Link::new(self.port_wid(PortId::MIN, "add"), "+")
+                if side == InterfaceSide::Events {
+                    Link::new(self.port_wid(PortId::MIN, "add"), "+")
                         .tooltip("Add one")
                         .show(ui, theme)
-                {
-                    ask = Some(RowAsk::AddEvent);
+                        .on_click(ui, move |_| UiAction::AddEvent(compound));
                 }
             });
         let last = rows.len().saturating_sub(1);
@@ -233,9 +190,8 @@ impl Section<'_> {
                 first: idx == 0,
                 last: idx == last,
             };
-            ask = row.show(ui, self, edge).or(ask);
+            row.show(ui, self, edge);
         }
-        ask
     }
 }
 
@@ -274,13 +230,14 @@ struct RowData<'a> {
 
 /// The trigger's caption, with its add while the interface has none, and its row: name and removal,
 /// no moves, as an interface has one trigger at most.
-fn trigger_section(
-    ui: &mut Ui,
-    theme: &Theme,
-    wid: WidgetId,
-    trigger: Option<&EventDecl>,
-) -> Option<PortEdit> {
-    let mut edit = None;
+fn trigger_section(ui: &mut Ui, card: InterfaceCard<'_>, trigger: Option<&EventDecl>) {
+    let InterfaceCard {
+        theme,
+        wid,
+        compound,
+        ..
+    } = card;
+    let edit = move |edit| UiAction::Interface { compound, edit };
     let muted = support::muted_text(ui, theme, theme.font.caption);
     Panel::hstack()
         .id_salt(("caption", "Trigger"))
@@ -289,16 +246,17 @@ fn trigger_section(
         .child_align(VAlign::Center)
         .show(ui, |ui| {
             Text::new("Trigger").style(&muted).show(ui);
-            if trigger.is_none()
-                && Link::new(trigger_wid(wid, "add"), "+")
+            if trigger.is_none() {
+                Link::new(trigger_wid(wid, "add"), "+")
                     .tooltip("Add the instance's trigger")
                     .show(ui, theme)
-            {
-                edit = Some(PortEdit::SetTrigger(Some(EventDecl::new("trigger"))));
+                    .on_click(ui, move |_| {
+                        edit(PortEdit::SetTrigger(Some(EventDecl::new("trigger"))))
+                    });
             }
         });
     let Some(trigger) = trigger else {
-        return edit;
+        return;
     };
     let field = &theme.const_editor.rest;
     Panel::hstack()
@@ -307,27 +265,17 @@ fn trigger_section(
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
-            if let Some(renamed) = TextEdit::buffered(&trigger.name)
+            TextEdit::new(&trigger.name)
                 .id(trigger_wid(wid, "name"))
                 .style(&field.field)
                 .size((Sizing::fill(1.0), Sizing::HUG))
                 .show(ui)
-                .committed_text
-                && renamed != trigger.name
-            {
-                edit = Some(PortEdit::SetTrigger(Some(EventDecl {
-                    name: renamed,
-                    ..trigger.clone()
-                })));
-            }
-            if Link::new(trigger_wid(wid, "remove"), "\u{d7}")
+                .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
+            Link::new(trigger_wid(wid, "remove"), "\u{d7}")
                 .tooltip("Remove the trigger, and every wire on it")
                 .show(ui, theme)
-            {
-                edit = Some(PortEdit::SetTrigger(None));
-            }
+                .on_click(ui, move |_| edit(PortEdit::SetTrigger(None)));
         });
-    edit
 }
 
 fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
@@ -339,75 +287,78 @@ fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
 }
 
 impl PortRow<'_> {
-    fn show(self, ui: &mut Ui, section: Section<'_>, edge: Edge) -> Option<RowAsk> {
+    fn show(self, ui: &mut Ui, section: Section<'_>, edge: Edge) {
         let Self { port, name, data } = self;
         let Section {
             theme,
             library,
+            compound,
             side,
             ..
         } = section;
         let wid = |part: &'static str| section.port_wid(port, part);
         let field = &theme.const_editor.rest;
-        let mut edit = None;
         Panel::hstack()
             .id(wid("row"))
             .size(SizeSpec::FILL_W)
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                if let Some(renamed) = TextEdit::buffered(name)
+                TextEdit::new(name)
                     .id(wid("name"))
                     .style(&field.field)
                     .size((Sizing::fill(1.0), Sizing::HUG))
                     .show(ui)
-                    .committed_text
-                    && renamed != name
-                {
-                    edit = Some(RowAsk::Edit(PortEdit::Rename {
-                        side,
-                        port,
-                        name: renamed,
-                    }));
-                }
+                    .on_commit(ui, move |name| UiAction::Interface {
+                        compound,
+                        edit: PortEdit::Rename { side, port, name },
+                    });
                 if let Some(data) = &data {
                     // The choices a port's type picks among: the scalars, then the library's types
                     // by name, walked where read rather than collected each frame.
                     let types = SCALARS
                         .into_iter()
-                        .chain(library.data_types().iter().copied())
-                        .map(|data_type| (data_type, library.type_name(data_type)));
-                    let mut picked = types
-                        .clone()
-                        .find(|(option, _)| *option == data.data_type)
-                        .unwrap_or((data.data_type, data.type_name));
-                    if ComboBox::labeled(&mut picked, types, |option| option.1)
+                        .chain(library.data_types().iter().copied());
+                    let label = |&data_type: &DataType| {
+                        if data_type == data.data_type {
+                            data.type_name
+                        } else {
+                            library.type_name(data_type)
+                        }
+                    };
+                    ComboBox::new(&data.data_type, types, label)
                         .id(wid("type"))
                         .button_style(&field.button)
                         .show(ui)
-                        .changed
-                    {
-                        edit = Some(RowAsk::Edit(PortEdit::Retype {
-                            side,
-                            port,
-                            data_type: picked.0,
-                        }));
-                    }
+                        .on_change(ui, move |data_type| UiAction::Interface {
+                            compound,
+                            edit: PortEdit::Retype {
+                                side,
+                                port,
+                                data_type,
+                            },
+                        });
                 }
                 for (part, label, shift, at_edge) in [
                     ("earlier", "\u{2191}", Shift::Earlier, edge.first),
                     ("later", "\u{2193}", Shift::Later, edge.last),
                 ] {
-                    if !at_edge && Link::new(wid(part), label).show(ui, theme) {
-                        edit = Some(RowAsk::Edit(PortEdit::Move { side, port, shift }));
+                    if !at_edge {
+                        Link::new(wid(part), label)
+                            .show(ui, theme)
+                            .on_click(ui, move |_| UiAction::Interface {
+                                compound,
+                                edit: PortEdit::Move { side, port, shift },
+                            });
                     }
                 }
-                if Link::new(wid("remove"), "\u{d7}")
+                Link::new(wid("remove"), "\u{d7}")
                     .tooltip("Remove this port, and every wire on it")
                     .show(ui, theme)
-                {
-                    edit = Some(RowAsk::Edit(PortEdit::Remove { side, port }));
-                }
+                    .on_click(ui, move |_| UiAction::Interface {
+                        compound,
+                        edit: PortEdit::Remove { side, port },
+                    });
             });
         if let Some(RowData {
             data_type,
@@ -423,6 +374,7 @@ impl PortRow<'_> {
                 .show(ui, |ui| {
                     let muted = support::muted_text(ui, theme, theme.font.caption);
                     Text::new("default").style(&muted).show(ui);
+                    let target = ConstTarget::InterfaceDefault { compound, port };
                     match &input.default_value {
                         Some(value) => {
                             let editor = ConstEditor {
@@ -434,36 +386,29 @@ impl PortRow<'_> {
                                 value,
                                 data_type,
                                 domain: &input.domain,
+                                target,
                             };
-                            if let Some(to) = editor.show(ui) {
-                                edit = Some(match to {
-                                    ConstEdit::Set(to) => RowAsk::Edit(PortEdit::Default {
-                                        port,
-                                        value: Some(to),
-                                    }),
-                                    ConstEdit::PickPath(path_type) => {
-                                        RowAsk::PickDefault { port, path_type }
-                                    }
+                            editor.show(ui);
+                            Link::new(wid("clear_default"), "clear")
+                                .show(ui, theme)
+                                .on_click(ui, move |_| UiAction::Interface {
+                                    compound,
+                                    edit: PortEdit::Default { port, value: None },
                                 });
-                            }
-                            if Link::new(wid("clear_default"), "clear").show(ui, theme) {
-                                edit = Some(RowAsk::Edit(PortEdit::Default { port, value: None }));
-                            }
                         }
                         None => {
-                            if let Some(seed) = library.default_const(input)
-                                && Link::new(wid("set_default"), "set").show(ui, theme)
-                            {
-                                edit = Some(RowAsk::Edit(PortEdit::Default {
-                                    port,
-                                    value: Some(seed),
-                                }));
+                            if let Some(seed) = library.default_const(input) {
+                                Link::new(wid("set_default"), "set")
+                                    .show(ui, theme)
+                                    .on_click(ui, move |_| UiAction::SetConst {
+                                        target,
+                                        value: seed.clone(),
+                                    });
                             }
                         }
                     }
                 });
         }
-        edit
     }
 }
 
@@ -496,10 +441,11 @@ mod tests {
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tab_ref::TabRef;
+    use crate::core::edit::const_target::ConstTarget;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::port_edit::InterfaceSide;
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
+    use crate::gui::frame::app_command::{AppCommand, PathPick};
     use crate::gui::pane::inspector;
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
     use crate::gui::path_type::PathType;
@@ -555,11 +501,11 @@ mod tests {
         };
         assert_eq!(
             picks(port_wid(card, InterfaceSide::Inputs, port, "default")),
-            PathPickTarget::InterfaceDefault { compound: id, port }
+            ConstTarget::InterfaceDefault { compound: id, port }
         );
         assert_eq!(
             picks(row),
-            PathPickTarget::Input {
+            ConstTarget::Input {
                 graph: GraphId::Main,
                 port: input
             }
@@ -628,6 +574,9 @@ mod tests {
         h.ui.click(part("set_default"));
         settle(&mut h);
         expected[0].default_value = Some(ConstValue::Int(0));
+        assert_eq!(inputs(&h), expected);
+        retyped(&mut h, part("default"), "7");
+        expected[0].default_value = Some(ConstValue::Int(7));
         assert_eq!(inputs(&h), expected);
         h.ui.click(part("clear_default"));
         settle(&mut h);

@@ -2,7 +2,8 @@
 //! of the canvas, which palantir's [`Locator`] carries beside a widget's text and a window point.
 
 use glam::Vec2;
-use palantir::{Found, InspectedWidget, Locate, LocateMiss, Rect, Sense, Ui, WidgetId};
+use palantir::ShownFrame;
+use palantir::{Found, InspectedWidget, Locate, LocateMiss, Rect, Sense, WidgetId};
 use scenarium::{EventPort, GraphId, NodeId, TriggerPort};
 
 use crate::driver::state;
@@ -48,17 +49,22 @@ pub enum Side {
     Trigger,
 }
 
-/// Every place a target names in the frame `ui` ran of `app`, in the active graph's pane: each
+/// Every place a target names in `frame`, which `app` ran, in the active graph's pane: each
 /// node of that name, in the document's order and the ghosts last, that a press reaches, and of a
 /// port each of that name on it, so `Locator::nth` picks among them.
 impl Locate<App> for EditorTarget {
-    fn find_all(&self, app: &App, ui: &Ui, out: &mut Vec<Found>) -> Result<(), LocateMiss> {
+    fn find_all(
+        &self,
+        app: &App,
+        frame: ShownFrame<'_>,
+        out: &mut Vec<Found>,
+    ) -> Result<(), LocateMiss> {
         let document = app.open_document().document();
         let graph = document.active();
         let node = match self {
             Self::World(point) => {
                 let CanvasPoint { at, canvas } =
-                    canvas_point(app, ui, *point).ok_or(LocateMiss::OffScreen)?;
+                    canvas_point(app, frame, *point).ok_or(LocateMiss::OffScreen)?;
                 if !canvas.contains(at) {
                     return Err(LocateMiss::OffScreen);
                 }
@@ -83,8 +89,8 @@ impl Locate<App> for EditorTarget {
             return Err(LocateMiss::not_found(node, cards().map(|(_, title)| title)));
         }
         let mut widgets = Vec::new();
-        ui.inspect(&mut widgets);
-        let shown = |wid: WidgetId| visible(ui.response_for(wid).rect);
+        frame.inspect(&mut widgets);
+        let shown = |wid: WidgetId| visible(frame.response_for(wid).rect);
         let mut covered = false;
         let mut no_port = None;
         for id in ids {
@@ -172,12 +178,12 @@ pub(crate) struct CanvasPoint {
 
 /// Where the canvas of the active graph draws `world`, on or off its pane; `None` while the graph
 /// has no pane.
-pub(crate) fn canvas_point(app: &App, ui: &Ui, world: Vec2) -> Option<CanvasPoint> {
+pub(crate) fn canvas_point(app: &App, frame: ShownFrame<'_>, world: Vec2) -> Option<CanvasPoint> {
     let document = app.open_document().document();
     let graph = document.active();
-    let canvas = ui.response_for(canvas::outer_wid(graph)).rect?;
+    let canvas = frame.response_for(canvas::outer_wid(graph)).rect?;
     // The camera the canvas draws through, so a world point lands where it paints.
-    let camera = document.view(graph).viewport.landed(ui.display());
+    let camera = document.view(graph).viewport.landed(frame.display());
     Some(CanvasPoint {
         at: canvas.min + camera.pan + world * camera.zoom,
         canvas,

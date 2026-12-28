@@ -28,7 +28,7 @@ desktop for an agent or a test.
   relayout, a second record pass, another frame or a repaint past what changed stays only where it
   is the idiomatic answer, with a comment at the site.
 - **Never sleep or count frames.** Each action waits until the editor settles; work off the frame
-  reports through `App::is_busy` and wake the window through `Ui::waker`.
+  reports through `App::is_busy` and wake the window through `Window::waker`.
 - **Sizes come from the theme's scales**; a literal at a call site is a missing token.
 - **One formatter per kind of value**, shared by the canvas and the inspector.
 - **A tint over a known ground is `color::wash`**; `with_alpha` only over content the code does
@@ -197,10 +197,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### Input
 
-- **An ask commits the open edit first**, through one gate, `Requests::hold`: a chord, the close
-  button, a document the desktop hands over and an archive that lands each wait until the field
-  being edited has handed over its text, in the same pass, and the edit goes on. As AppKit has a
-  document send its editors `commitEditing`
+- **What reads the document commits the open edit first**: a chord's row says so
+  (`OpenEdit::Commit`), and a document the desktop hands over, an archive that lands and a quit that
+  waited go through `app::land`, so the field being edited hands over its text before the command is
+  answered, and the edit goes on. As AppKit has a document send its editors
+  `commitEditing`
   ([NSEditorRegistration](https://developer.apple.com/documentation/appkit/nseditorregistration)); a
   WPF shortcut that skips this loses the edit
   ([Microsoft](https://learn.microsoft.com/en-us/archive/blogs/ryantrem/globally-updating-binding-sources-in-wpf)).
@@ -215,6 +216,17 @@ run. Refused: a pass-through node, which changes the graph for layout.
   [Godot](https://docs.godotengine.org/en/4.3/classes/class_graphedit.html) offers; reading the
   device through platform code, as
   [Blender](https://lists.blender.org/pipermail/bf-blender-cvs/2022-May/173122.html) does.
+- **One value is the drag a canvas holds** (`HeldGesture`), so a second button starts nothing beside
+  it and Esc ends it at one place; the camera's drag alone goes on beside any. A held drag takes its
+  last step again as the update ends, where the camera moved under a still pointer. Refused: a state
+  in each controller, which each had to check the others for.
+- **A stroke cuts and ties what the last record showed it cross.** The record marks the wires and the
+  bands a stroke crosses as it draws them, and the release reads the marks. Refused: a hit test of
+  its own at the release, a second route that can differ from what was lit.
+- **What a canvas measured is window state** (`CanvasScenes`), which each record writes and the next
+  update reads, one for each graph a tab shows and all of one opened document. Refused: a field of
+  the pane, which a record cannot write, as it reads the app alone; palantir's per-widget state, which
+  goes as another tab covers the canvas.
 
 ### The look
 

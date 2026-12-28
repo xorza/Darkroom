@@ -26,9 +26,7 @@ pub struct IterativeRefinement {
 impl IterativeRefinement {
     /// The widest [`Self::mask_dilation`] a configuration takes.
     pub(crate) const MAX_MASK_DILATION: usize = 50;
-}
 
-impl IterativeRefinement {
     pub(super) fn validate(&self) -> Result<(), InvalidConfigField> {
         let Self {
             iterations,

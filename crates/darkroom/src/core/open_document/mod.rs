@@ -20,9 +20,14 @@ pub(crate) mod load_report;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use common::{ErrorChain, Id, fs};
+use scenarium::{GraphId, Library, Manifest};
+use serde::{Deserialize, Serialize};
+
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::read_document::ReadDocument;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
@@ -37,9 +42,6 @@ use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport, SaveTarget};
 use crate::core::open_document::load_report::LoadReport;
-use common::{ErrorChain, fs};
-use scenarium::{GraphId, Library, Manifest};
-use serde::{Deserialize, Serialize};
 
 /// Byte budget for the undo history's packed entries; the oldest drop on overflow. It holds several
 /// picks of thousands of files.
@@ -83,6 +85,8 @@ pub(crate) const UNTITLED: &str = "Untitled";
 
 #[derive(Debug)]
 pub(crate) struct OpenDocument {
+    /// Told apart from every other document opened, the same file opened again among them.
+    id: Id<Self>,
     document: Document,
     /// Its file, once it has one.
     file: Option<OpenFile>,
@@ -107,20 +111,11 @@ pub(crate) struct OpenDocument {
     batch: Vec<UndoStep>,
 }
 
-impl OpenDocument {
-    /// The document File ▸ New and an empty launch open: no graph yet, on the workspace with the
-    /// graph, the viewer and the inspector.
-    pub(crate) fn new_document() -> Self {
-        let mut open = Self::default();
-        open.document.open_workspace();
-        open
-    }
-}
-
 impl Default for OpenDocument {
     /// An empty document with a fresh history, hand-written as the byte budget has no zero.
     fn default() -> Self {
         Self {
+            id: Id::unique(),
             document: Document::default(),
             file: None,
             dirty: false,
@@ -134,6 +129,18 @@ impl Default for OpenDocument {
 }
 
 impl OpenDocument {
+    /// The document File ▸ New and an empty launch open: no graph yet, on the workspace with the
+    /// graph, the viewer and the inspector.
+    pub(crate) fn new_document() -> Self {
+        let mut open = Self::default();
+        open.document.open_workspace();
+        open
+    }
+
+    pub(crate) const fn id(&self) -> Id<Self> {
+        self.id
+    }
+
     pub(crate) const fn document(&self) -> &Document {
         &self.document
     }
@@ -208,10 +215,15 @@ impl OpenDocument {
         debug_assert!(self.batch.is_empty(), "the last commit left steps behind");
         let mut run = BatchRun::default();
         for item in queued {
-            if source == EditSource::Pane
-                && let Some(graph) = item.graph()
-            {
-                self.document.activate(graph);
+            if let Some(graph) = item.graph() {
+                // A person clicks what the last frame showed, and an edit ahead of the click may
+                // have taken the graph out.
+                if !self.document.holds_tab(TabRef::Graph(graph)) {
+                    continue;
+                }
+                if source == EditSource::Pane {
+                    self.document.activate(graph);
+                }
             }
             match item {
                 DocumentRequest::Graph {
@@ -245,7 +257,11 @@ impl OpenDocument {
                 DocumentRequest::Enter { compound, through } => {
                     self.document.enter(compound, through);
                 }
-                DocumentRequest::Show(tab) => self.document.show_tab(tab),
+                DocumentRequest::Show(tab) => {
+                    if self.document.holds_tab(tab) {
+                        self.document.show_tab(tab);
+                    }
+                }
                 DocumentRequest::ShowPreview(program_id) => {
                     self.document.show_preview(program_id);
                 }

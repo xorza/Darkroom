@@ -1,48 +1,31 @@
+use std::cell::Cell;
+use std::sync::Arc;
+use std::{slice, vec};
+
 use super::*;
 use common::USize2;
-use palantir::ColorScheme;
-use std::sync::Arc;
-
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
-use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-use palantir::{FrameReport, Harness, Image, OffscreenHost};
-use scenarium::{Binding, GraphId, InputPort, NodeId, PortId};
+use palantir::{App, ColorScheme, Commands, Frame, FrameReport, Image, WindowSettings};
+use scenarium::{Binding, GraphId, InputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_func;
 use crate::core::wake;
 use crate::gui::state::preview_store;
 use crate::gui::state::run_state::SkipCause;
-
-/// A new device holds none of the old one's textures, and the next draw fills the same handle
-/// again.
-#[test]
-fn a_checker_tile_fills_again_on_a_new_device() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let first = isolated_headless_test_gpu();
-    let mut host = OffscreenHost::builder(first.handles()).build();
-    let mut viewer = ImageViewer::new(ViewTarget::Active, viewer_node());
-    let tile = viewer.checker_tile(host.ui(), &theme);
-    assert!(tile.is_resident());
-
-    let device = headless_test_gpu();
-    host.recover(device.handles());
-    assert!(!tile.is_resident());
-
-    assert!(viewer.checker_tile(host.ui(), &theme).is_resident());
-    assert!(tile.is_resident());
-}
+use crate::gui::theme::checker::Checker;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// The header line: the fixed head, then the conditional clauses (the capped-texture note,
 /// the still-converting note and the zoom readout, with two significant digits under 10 %),
 /// rendered in every combination to check their order.
 #[test]
 fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
-    let h = Harness::builder(UVec2::ONE).mono().build();
+    let h = test_internals::mono_harness(UVec2::ONE);
     let handle = h
-        .ui()
-        .load_image(&glyph::checker_image(&Theme::new(ColorScheme::Dark)))
+        .assets()
+        .load_image(&Theme::new(ColorScheme::Dark).viewer.checker())
         .expect("a 2x2 checker fits every supported GPU");
     // The texture is the 2×2 checker throughout; `native_size` against
     // `texels` is what says whether the view is capped below its source.
@@ -122,6 +105,7 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
 struct PaneInputs {
     node: ProgramId,
     store: PreviewStore,
+    checker: Checker,
     theme: Theme,
     size: Vec2,
     pinnable: bool,
@@ -134,6 +118,7 @@ impl PaneInputs {
             theme: &self.theme,
             title: "img",
             previews: &self.store,
+            checker: self.checker.tile(),
             status: &ExecStatus::None,
             size: Some(self.size),
             pinnable: self.pinnable,
@@ -150,6 +135,8 @@ struct ViewerFixture {
     preferences: ViewerPreferences,
     /// What the frames asked for.
     out: Requests,
+    /// The record passes of the last frame.
+    passes: Cell<u32>,
 }
 
 impl ViewerFixture {
@@ -162,7 +149,7 @@ impl ViewerFixture {
             preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
             DisplayStretch::Linear,
         );
-        inputs.store.settle(fixture.h.ui());
+        inputs.store.settle(&mut fixture.h.assets());
         Self { inputs, ..fixture }
     }
 
@@ -170,12 +157,16 @@ impl ViewerFixture {
     fn empty(surface: UVec2) -> Self {
         let mut fixture = DocumentFixture::default();
         let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+        let h = test_internals::mono_harness(surface);
+        let theme = Theme::new(ColorScheme::Dark);
+        let checker = Checker::load(&mut h.assets(), &theme);
         Self {
-            h: Harness::builder(surface).mono().build(),
+            h,
             inputs: PaneInputs {
                 node,
                 store: PreviewStore::new(wake::internals::noop()),
-                theme: Theme::new(ColorScheme::Dark),
+                checker,
+                theme,
                 size: surface.as_vec2(),
                 pinnable: false,
                 display: PreviewDisplay {
@@ -186,6 +177,7 @@ impl ViewerFixture {
             },
             preferences: ViewerPreferences::default(),
             out: Requests::default(),
+            passes: Cell::new(0),
         }
     }
 
@@ -194,13 +186,27 @@ impl ViewerFixture {
     }
 
     fn frame(&mut self, viewer: &mut ImageViewer) -> FrameReport {
+        self.frame_of(slice::from_mut(viewer))
+    }
+
+    fn frame_of(&mut self, viewers: &mut [ImageViewer]) -> FrameReport {
         let Self {
             h,
             inputs,
             preferences,
             out,
+            passes,
         } = self;
-        h.frame(|ui| viewer.show(ui, inputs.pane(), ViewerWrites { preferences, out }))
+        passes.set(0);
+        let report = h.frame_app(&mut ViewerFrame {
+            viewers,
+            inputs,
+            preferences,
+            out,
+            passes,
+        });
+        assert_eq!(h.shown().explicit_id_collision_count(), 0);
+        report
     }
 
     /// Click the control `key` of the following viewer's panel, and show the frame that hears it.
@@ -210,45 +216,100 @@ impl ViewerFixture {
     }
 }
 
-fn viewer_node() -> ProgramId {
-    ProgramId::from(NodeId::from_u128(1))
+/// One frame of viewers side by side, which takes its actions as the session and the shell do.
+#[derive(Debug)]
+struct ViewerFrame<'a> {
+    viewers: &'a mut [ImageViewer],
+    inputs: &'a PaneInputs,
+    preferences: &'a mut ViewerPreferences,
+    out: &'a mut Requests,
+    passes: &'a Cell<u32>,
 }
 
-#[test]
-fn sync_source_refits_only_for_size_changes_or_removal() {
-    let mut viewer = ImageViewer::new(ViewTarget::Active, viewer_node());
-    viewer.view = Some(Viewport {
-        pan: Vec2::ZERO,
-        zoom: 3.0,
-    });
-    viewer.sync_source(Some(UVec2::new(2, 2)));
-    assert!(
-        viewer.view.is_none(),
-        "first image establishes fresh framing"
-    );
+impl App for ViewerFrame<'_> {
+    type Action = UiAction;
 
-    viewer.view = Some(Viewport {
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        _: &mut Commands<UiAction>,
+    ) {
+        let previews = &self.inputs.store;
+        for action in actions {
+            match action {
+                UiAction::Viewer { target, action } => {
+                    let viewer = self
+                        .viewers
+                        .iter_mut()
+                        .find(|viewer| viewer.target == target);
+                    let viewer = viewer.expect("a viewer on screen raised it");
+                    viewer.answer(window, action, previews);
+                }
+                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(bg))) => {
+                    self.preferences.bg = bg;
+                }
+                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to))) => {
+                    self.preferences.mag_filter = to;
+                }
+                UiAction::Document(request) => self.out.document().push(request),
+                action => panic!("no viewer raises {action:?}"),
+            }
+        }
+        for viewer in &mut *self.viewers {
+            viewer.settle(previews, self.out);
+        }
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        let ui = frame.begin(WindowSettings::default());
+        self.passes.update(|passes| passes + 1);
+        Panel::hstack()
+            .id_salt("split")
+            .size(SizeSpec::FILL)
+            .show(ui, |ui| {
+                for (idx, viewer) in self.viewers.iter().enumerate() {
+                    Panel::zstack()
+                        .id_salt(idx)
+                        .size(SizeSpec::FILL)
+                        .show(ui, |ui| {
+                            viewer.show(ui, self.inputs.pane(), *self.preferences);
+                        });
+                }
+            });
+    }
+}
+
+/// Another size of image, or none, starts over at the fit, while another image of one size keeps the
+/// framing a person set.
+#[test]
+fn a_viewer_refits_only_for_another_size_of_image() {
+    let mut f = ViewerFixture::empty(UVec2::new(800, 600));
+    let mut viewer = f.viewer();
+    let settle = |f: &mut ViewerFixture, viewer: &mut ImageViewer, image: USize2| {
+        f.inputs.store.publish(
+            f.inputs.node,
+            preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
+            DisplayStretch::Linear,
+        );
+        f.inputs.store.settle(&mut f.h.assets());
+        viewer.settle(&f.inputs.store, &mut f.out);
+    };
+    let framing = Some(Viewport {
         pan: Vec2::new(4.0, 5.0),
         zoom: 2.0,
     });
-    viewer.sync_source(Some(UVec2::new(2, 2)));
-    assert_eq!(
-        viewer.view,
-        Some(Viewport {
-            pan: Vec2::new(4.0, 5.0),
-            zoom: 2.0,
-        }),
-        "same-size revisions preserve inspection framing"
-    );
-
-    viewer.sync_source(Some(UVec2::new(3, 1)));
-    assert!(viewer.view.is_none(), "a change of size refits");
-    viewer.view = Some(Viewport {
-        pan: Vec2::ZERO,
-        zoom: 4.0,
-    });
-    viewer.sync_source(None);
-    assert!(viewer.view.is_none(), "removing the source clears framing");
+    viewer.view = framing;
+    settle(&mut f, &mut viewer, USize2::new(2, 2));
+    assert_eq!(viewer.view, None, "the first image");
+    viewer.view = framing;
+    settle(&mut f, &mut viewer, USize2::new(2, 2));
+    assert_eq!(viewer.view, framing, "another of its size");
+    settle(&mut f, &mut viewer, USize2::new(3, 1));
+    assert_eq!(viewer.view, None, "another size");
+    viewer.view = framing;
+    viewer.settle(&PreviewStore::new(wake::internals::noop()), &mut f.out);
+    assert_eq!(viewer.view, None, "no image");
 }
 
 /// Each way a store entry yields no texture carries its own reason, and the absent entry
@@ -256,9 +317,7 @@ fn sync_source_refits_only_for_size_changes_or_removal() {
 /// hint says why from the node's last run, each case its own line.
 #[test]
 fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
-    let h = Harness::builder(UVec2::ONE).mono().build();
-
-    let nothing = ShownSource::resolve(None, h.ui());
+    let nothing = ShownSource::resolve(None);
     assert!(
         matches!(nothing, ShownSource::Nothing),
         "an absent entry is its own state, not a failure: {nothing:?}"
@@ -307,7 +366,7 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
 
     let size = USize2::new(1 << 33, 1);
     let errored = StoredContent::Error(DrawablePreviewError::EdgeTooLong { size });
-    let resolved = ShownSource::resolve(Some(&errored), h.ui());
+    let resolved = ShownSource::resolve(Some(&errored));
     assert!(resolved.image().is_none());
     assert_eq!(
         resolved.hint(&ExecStatus::None).unwrap().to_string(),
@@ -317,7 +376,7 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
     // A good non-image value is not a failure, and reads as one thing a
     // viewer can't show rather than as that value's own formatting.
     let text = StoredContent::Text("7".to_owned());
-    let resolved = ShownSource::resolve(Some(&text), h.ui());
+    let resolved = ShownSource::resolve(Some(&text));
     assert!(resolved.image().is_none());
     assert_eq!(
         resolved.hint(&ExecStatus::None).unwrap().to_string(),
@@ -336,17 +395,7 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
     // 512×256: a 256×128 thumbnail, and a full texture of the source's own size.
     let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
     let mut viewer = f.viewer();
-    // The record closure runs once per pass, so counting it says the frame settled in one;
-    // `FrameReport` doesn't name the pass structure.
-    let mut passes = 0;
-    let first = f.h.frame(|ui| {
-        passes += 1;
-        let writes = ViewerWrites {
-            preferences: &mut f.preferences,
-            out: &mut f.out,
-        };
-        viewer.show(ui, f.inputs.pane(), writes);
-    });
+    let first = f.frame(&mut viewer);
 
     assert_eq!(
         viewer.source_size,
@@ -358,14 +407,18 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         !first.repaint_requested,
         "a viewer handed its pane owes the host nothing"
     );
-    assert_eq!(passes, 1, "and needs no second pass to settle its framing");
+    assert_eq!(
+        f.passes.get(),
+        1,
+        "and needs no second pass to settle its framing"
+    );
 
     let framing = Viewport {
         pan: Vec2::new(10.0, 20.0),
         zoom: 2.0,
     };
     viewer.view = Some(framing);
-    f.inputs.store.settle(f.h.ui());
+    f.inputs.store.settle(&mut f.h.assets());
     f.frame(&mut viewer);
     assert_eq!(viewer.source_size, Some(UVec2::new(512, 256)));
     assert_eq!(
@@ -405,7 +458,7 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     let mut probe = None;
     f.h.frame(|ui| {
         let pane = f.inputs.pane();
-        let source = ShownSource::resolve(pane.previews.get(f.inputs.node), ui);
+        let source = ShownSource::resolve(pane.previews.get(f.inputs.node));
         let view = source.image().expect("an image is stored");
         let framing = viewer
             .effective_view(ui, view.image(), pane.size)
@@ -469,44 +522,22 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
 /// 400 / 512 = 0.78125, 400 × 200 at pan (0, (600 − 200) / 2) = (0, 200).
 #[test]
 fn two_viewers_of_one_preview_move_apart() {
-    let ViewerFixture {
-        mut h, mut inputs, ..
-    } = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
-    inputs.size.x = 400.0;
-    let node = inputs.node;
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
+    f.inputs.size.x = 400.0;
+    let node = f.inputs.node;
     let targets = [ViewTarget::Active, ViewTarget::Node(node)];
     let mut viewers = targets.map(|target| ImageViewer::new(target, node));
-    let frame = |h: &mut Harness, viewers: &mut [ImageViewer; 2]| {
-        h.frame(|ui| {
-            Panel::hstack()
-                .id_salt("split")
-                .size(SizeSpec::FILL)
-                .show(ui, |ui| {
-                    for (idx, viewer) in viewers.iter_mut().enumerate() {
-                        let writes = ViewerWrites {
-                            preferences: &mut ViewerPreferences::default(),
-                            out: &mut Requests::default(),
-                        };
-                        Panel::zstack()
-                            .id_salt(idx)
-                            .size(SizeSpec::FILL)
-                            .show(ui, |ui| viewer.show(ui, inputs.pane(), writes));
-                    }
-                });
-        });
-        assert_eq!(h.ui().explicit_id_collision_count(), 0);
-    };
-    frame(&mut h, &mut viewers);
-    frame(&mut h, &mut viewers);
+    f.frame_of(&mut viewers);
+    f.frame_of(&mut viewers);
 
-    let grab = h
-        .rect(pane_wid(targets[0]))
-        .expect("the pane shows")
-        .center();
-    h.press(grab, PointerButton::Middle);
-    frame(&mut h, &mut viewers);
-    h.drag_to(grab + Vec2::new(30.0, -20.0));
-    frame(&mut h, &mut viewers);
+    let grab =
+        f.h.rect(pane_wid(targets[0]))
+            .expect("the pane shows")
+            .center();
+    f.h.press(grab, PointerButton::Middle);
+    f.frame_of(&mut viewers);
+    f.h.drag_to(grab + Vec2::new(30.0, -20.0));
+    f.frame_of(&mut viewers);
     assert_eq!(
         viewers.map(|viewer| viewer.view),
         [
@@ -617,17 +648,17 @@ fn each_control_sets_what_it_says() {
 /// display pixel, so a 200 × 100 source cut to 100 × 50 texels draws 200 × 100.
 #[test]
 fn a_capped_texture_draws_at_its_sources_size() {
-    let h = Harness::builder(UVec2::new(800, 600)).mono().build();
+    let h = test_internals::mono_harness(UVec2::new(800, 600));
     let image = DrawableImage {
         handle: h
-            .ui()
+            .assets()
             .load_image(&Image::blank(UVec2::new(100, 50)))
             .expect("fits every GPU"),
         texels: UVec2::new(100, 50),
         native_size: UVec2::new(200, 100),
         native_format: ColorFormat::RGB_U8,
     };
-    assert_eq!(logical_size(&image, h.ui()), Vec2::new(200.0, 100.0));
+    assert_eq!(logical_size(&image, h.window()), Vec2::new(200.0, 100.0));
 }
 
 /// The stretch toggle sets the shown preview's Display, one graph edit on the node's graph: Auto

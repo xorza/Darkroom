@@ -12,7 +12,7 @@
 //!   caller hands it: the window's for the menu bar and the chords, the pane's own for a node's
 //!   menu.
 //! - **One label and one chord a command.** Refused: Ctrl+Y beside Ctrl+Shift+Z. Delete keeps
-//!   Backspace beside it, read with it: a laptop keyboard may hold no Delete key.
+//!   Backspace beside it: a laptop keyboard may hold no Delete key.
 //! - **The camera's commands are Sketch's**, Zoom to 100%, to Fit and to Selection on Ctrl+0, 1
 //!   and 2 ([shortcuts](https://go.sketch.com/docs/shortcuts/mac)): Ctrl+digit is an
 //!   accelerator, so it fires while a field has the focus and hangs on no keyboard layout.
@@ -21,13 +21,13 @@
 //!   classes as focus travel.
 
 pub(crate) mod clip_commands;
-pub(crate) mod menu;
 pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
-use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, Ui};
+use glam::Vec2;
+use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, UiCommands};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
@@ -40,10 +40,11 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
-use crate::gui::frame::pane_ask::PaneAsk;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
@@ -263,17 +264,11 @@ impl Command {
         self.spec().keys
     }
 
-    /// Whether the command's chord is pressed this frame. Read every frame for every command,
-    /// pressed or not: the read also watches the chord, and palantir's wake-gate delivers an
-    /// off-focus press only for a chord watched the frame before.
-    pub(crate) fn chord_pressed(self, ui: &mut Ui) -> bool {
-        let Some(keys) = self.keys() else {
-            return false;
-        };
-        let pressed = ui.shortcut_pressed(keys);
-        // Backspace removes the selection too: a laptop keyboard may hold no Delete key.
-        let backspace = matches!(self, Self::Delete) && ui.shortcut_pressed(Key::Backspace);
-        pressed || backspace
+    /// Every chord that raises the command: its [`Self::keys`], and Backspace for Delete, as a
+    /// laptop keyboard may hold no Delete key.
+    pub(crate) fn chords(self) -> impl Iterator<Item = Shortcut> {
+        let backspace = matches!(self, Self::Delete).then(|| Shortcut::key(Key::Backspace));
+        self.keys().into_iter().chain(backspace)
     }
 
     /// Whether the command edits the graph it acts on, which a locked or followed compound
@@ -327,7 +322,7 @@ impl Command {
     }
 
     /// Whether the command leaves an open edit alone: it reads no value and hides no field. Any other
-    /// waits until the edit has committed.
+    /// commits it first.
     pub(crate) const fn keeps_edit(self) -> bool {
         match self {
             Self::ZoomIn
@@ -478,12 +473,19 @@ impl Command {
     }
 
     /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
-    /// history, run and view as [`AppCommand`]s for `App` after the pass, a pane as the dock
-    /// operation that shows it. The caller found the command available; one whose target went
-    /// since raises nothing.
-    pub(crate) fn raise(self, ui: &Ui, ctx: GraphCtx<'_>, out: &mut Requests) {
+    /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
+    /// operation that shows it. What only the graph's pane can do comes back, for the caller to
+    /// have the pane answer. `at` is the pointer's place. The caller found the command available;
+    /// one whose target went since raises nothing.
+    #[must_use = "the pane answers it"]
+    pub(crate) fn raise(
+        self,
+        ctx: GraphCtx<'_>,
+        at: Option<Vec2>,
+        out: &mut Requests,
+        commands: &mut UiCommands,
+    ) -> Option<CanvasAction> {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
-        let ask = |out: &mut Requests, ask: PaneAsk| out.push_app(AppCommand::Pane { graph, ask });
         match self {
             Self::NewDocument => out.push_app(AppCommand::File(FileCommand::New)),
             Self::OpenDocument => out.push_app(AppCommand::File(FileCommand::Open)),
@@ -495,13 +497,13 @@ impl Command {
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
             Self::Cut => {
-                let taken = clip_commands::copy(ui, document, graph, library, ctx.selected());
+                let taken = clip_commands::copy(ctx, commands);
                 out.extend_graph(graph, GraphIntent::remove(&taken));
             }
             Self::Copy => {
-                clip_commands::copy(ui, document, graph, library, ctx.selected());
+                clip_commands::copy(ctx, commands);
             }
-            Self::Paste => ask(out, PaneAsk::Paste),
+            Self::Paste => return Some(CanvasAction::Paste { at }),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
@@ -519,15 +521,13 @@ impl Command {
                 );
             }
             Self::Rename => {
-                if let Some(node_id) = only_live_node(ctx) {
-                    ask(out, PaneAsk::Rename(node_id));
-                }
+                return only_live_node(ctx).map(CanvasAction::Rename);
             }
-            Self::ZoomIn => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::In))),
-            Self::ZoomOut => ask(out, PaneAsk::Frame(ViewFraming::Step(ZoomStep::Out))),
-            Self::ZoomToActual => ask(out, PaneAsk::Frame(ViewFraming::Actual)),
-            Self::ZoomToFit => ask(out, PaneAsk::Frame(ViewFraming::Fit)),
-            Self::ZoomToSelection => ask(out, PaneAsk::Frame(ViewFraming::Selection)),
+            Self::ZoomIn => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::In))),
+            Self::ZoomOut => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::Out))),
+            Self::ZoomToActual => return Some(CanvasAction::Frame(ViewFraming::Actual)),
+            Self::ZoomToFit => return Some(CanvasAction::Frame(ViewFraming::Fit)),
+            Self::ZoomToSelection => return Some(CanvasAction::Frame(ViewFraming::Selection)),
             Self::ShowPane(kind) => out.push_show(kind.tab()),
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
@@ -552,13 +552,14 @@ impl Command {
                 out.push_app(AppCommand::Run(command));
             }
             Self::ToggleRunOnChange => {
-                out.push_app(AppCommand::SetRunMode(ctx.run_mode().toggled()));
+                out.push_app(AppCommand::Prefer(PreferenceEdit::RunMode(
+                    ctx.run_mode().toggled(),
+                )));
             }
-            Self::AddNode => ask(out, PaneAsk::AddNode),
+            Self::AddNode => return Some(CanvasAction::AddNode { at }),
             Self::ReplaceNode => {
-                if let Some(node_id) = replaceable(ctx) {
-                    ask(out, PaneAsk::Replace(node_id));
-                }
+                let replace = |node_id| CanvasAction::Replace { node_id, at };
+                return replaceable(ctx).map(replace);
             }
             Self::OpenCompound => {
                 if let Some(instance) = only_instance(ctx) {
@@ -618,6 +619,7 @@ impl Command {
                 }
             }
         }
+        None
     }
 }
 

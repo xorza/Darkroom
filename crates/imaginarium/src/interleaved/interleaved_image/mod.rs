@@ -116,9 +116,7 @@ impl InterleavedImage {
         convert_image(self, &mut result);
         result
     }
-}
 
-impl InterleavedImage {
     /// Interleaves `N` channel planes into an image of the format they spell.
     ///
     /// # Panics
@@ -151,9 +149,7 @@ impl InterleavedImage {
             .map(Buffer2::into_planes)
             .ok_or_else(|| planes_refused::<T, N>(desc))
     }
-}
 
-impl InterleavedImage {
     /// The image as `f32` planes on the unit scale, its alpha channel dropped: each pixel read
     /// once, each sample by [`Sample::to_unit`], exactly what a conversion to `f32` gives.
     pub(crate) fn unit_planes(&self) -> PlanarImage {

@@ -16,6 +16,7 @@ pub mod state;
 mod window_backend;
 pub mod window_link;
 
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{io, mem};
@@ -37,7 +38,6 @@ use crate::driver::shot_files::ShotFiles;
 use crate::driver::state::{Detail, State, UiWidget};
 use crate::driver::window_backend::WindowBackend;
 use crate::driver::window_link::WindowLink;
-use std::num::NonZeroU32;
 
 /// Frames an action may run before it counts as unsettled: ten seconds of UI time.
 const SETTLE_FRAMES: NonZeroU32 = NonZeroU32::new(600).unwrap();
@@ -400,7 +400,7 @@ impl Driver {
             Action::Answer(answer) => {
                 let answer = answer.clone();
                 self.backend
-                    .with_app(move |app, _| app.dialogs_mut().queue(answer))?;
+                    .with_app(move |app, _, _| app.dialogs_mut().queue(answer))?;
                 self.backend.settle(&step)
             }
         }

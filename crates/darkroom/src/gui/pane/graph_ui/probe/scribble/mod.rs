@@ -2,9 +2,7 @@
 
 use glam::Vec2;
 use palantir::Rect;
-use scenarium::NodeId;
 
-use crate::core::document::wire_key::WireKey;
 use crate::gui::pane::graph_ui::probe::segments;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 
@@ -12,26 +10,16 @@ use crate::gui::pane::graph_ui::scene::wire::Wire;
 /// not accumulate sub-pixel duplicates. On screen rather than in world units, so the spacing is
 /// the same at every zoom.
 const MIN_POINT_DISTANCE: f32 = 4.0;
+/// The most segments a scribble holds, bounding the per-frame intersection work at every zoom.
+const MAX_SEGMENTS: u16 = 500;
 /// Hard cap on the polyline length on screen, in logical px, each segment counted at the zoom it
 /// was drawn at. Once hit, further points stop appending and the last segment is clamped to land
-/// on the limit. With [`MIN_POINT_DISTANCE`] it holds a scribble to 500 segments, bounding the
-/// per-frame intersection work at every zoom.
-const MAX_BREAKER_LENGTH: f32 = 2000.0;
+/// on the limit.
+const MAX_BREAKER_LENGTH: f32 = MAX_SEGMENTS as f32 * MIN_POINT_DISTANCE;
 
-/// The breaker scribble: its samples, how far they run, and the two target sets a frame's
-/// probing marks against them. Lives in inner-canvas world (pre-transform) coords.
-///
-/// These are buffers, not gesture state: they sit beside
-/// [`BreakerUi`](crate::gui::pane::graph_ui::gesture::breaker_ui::BreakerUi)'s slot so a finished
-/// gesture returns its allocations to the next one, as `SelectionUi::swept` and
-/// `NodeUi::row_tracks` do. `BreakerUi::probe` hands them out only while latched, and
-/// [`Self::restart`] is where a fresh gesture claims them.
-///
-/// Each `broken_*` collection is filled by one render pass's hit-test (via
-/// `BreakerProbe::mark_broken_*`), drained on release into the matching severing `GraphIntent`,
-/// and cleared with the others by `begin_frame`. Each pass visits its targets at most once per
-/// frame, so there are no within-frame duplicates.
-#[derive(Default, Debug)]
+/// The breaker scribble: its samples and how far they run. Lives in inner-canvas world
+/// (pre-transform) coords.
+#[derive(Debug)]
 pub(crate) struct Scribble {
     pub(crate) points: Vec<Vec2>,
     length: f32,
@@ -39,30 +27,18 @@ pub(crate) struct Scribble {
     /// own box misses it is rejected before any segment test.
     lo: Vec2,
     hi: Vec2,
-    /// Wires the breaker intersects, live and ghosts, drained on release into an unbound
-    /// `GraphIntent::SetInput` or a `SetSubscription { to: false }`.
-    pub(crate) broken: Vec<WireKey>,
-    /// Nodes whose body rect the breaker crosses, drained on release into
-    /// `GraphIntent::RemoveNode`.
-    pub(crate) broken_node_ids: Vec<NodeId>,
 }
 
 impl Scribble {
-    /// Begins a fresh scribble at `p`, keeping every buffer's capacity. The one place a gesture's
-    /// leftovers are dropped.
-    pub(crate) fn restart(&mut self, p: Vec2) {
-        self.points.clear();
-        self.points.push(p);
-        self.length = 0.0;
-        self.lo = p;
-        self.hi = p;
-        self.begin_frame();
-    }
-
-    /// Clears every `broken_*` collection at the start of a frame's probing.
-    pub(crate) fn begin_frame(&mut self) {
-        self.broken.clear();
-        self.broken_node_ids.clear();
+    pub(crate) fn new(at: Vec2) -> Self {
+        let mut points = Vec::with_capacity(usize::from(MAX_SEGMENTS) + 1);
+        points.push(at);
+        Self {
+            points,
+            length: 0.0,
+            lo: at,
+            hi: at,
+        }
     }
 
     pub(crate) fn add_point(&mut self, p: Vec2, zoom: f32) {
@@ -101,9 +77,6 @@ impl Scribble {
     /// True if the polyline crosses `rect`: any sample inside, or any segment crossing one of its
     /// four edges.
     pub(crate) fn intersects_rect(&self, rect: Rect) -> bool {
-        if self.points.is_empty() {
-            return false;
-        }
         let min = rect.min;
         let max = rect.max();
         if self.misses(min, max) {

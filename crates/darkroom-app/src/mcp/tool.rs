@@ -12,7 +12,7 @@ use darkroom::driver::shot::{EditorRegion, LegendNode};
 use darkroom::driver::shot_files::SHOTS_KEPT;
 use darkroom::driver::state::{Detail, NODE_LIMIT, State, WIRE_LIMIT};
 use glam::UVec2;
-use palantir::Action as PalantirAction;
+use palantir::PlayStep as PalantirAction;
 use serde::{Deserialize as _, Serialize};
 use serde_json::{Map, Value};
 

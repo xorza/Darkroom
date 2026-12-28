@@ -114,7 +114,7 @@ impl Fixture {
             };
             for variant in library.enum_type(id).unwrap().variants() {
                 let mut case = base.clone();
-                case[idx] = ConstValue::Enum(variant.name.clone()).into();
+                case[idx] = ConstValue::Enum(variant.name.to_string()).into();
                 cases.push(case);
             }
         }

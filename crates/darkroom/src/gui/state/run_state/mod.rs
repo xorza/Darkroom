@@ -39,14 +39,8 @@ use std::ops::Bound;
 use std::sync::Arc;
 use std::time::Instant;
 
-use palantir::Ui;
-
-use crate::core::document::Document;
-use crate::core::runtime_host::RuntimeHost;
-use crate::core::status_log::{StatusFamily, StatusLog};
-use crate::core::wake::Wake;
-use crate::core::worker_outbox::Drained;
 use common::ErrorChain;
+use palantir::Assets;
 use scenarium::CompiledGraph;
 use scenarium::DynamicValue;
 use scenarium::LogLevel;
@@ -58,6 +52,11 @@ use scenarium::{FuncId, InstancePath, Library, PortId, ProgramId};
 use scenarium::{RunPhase, RunSummary};
 use scenarium::{WorkerError, WorkerReport};
 
+use crate::core::document::Document;
+use crate::core::runtime_host::RuntimeHost;
+use crate::core::status_log::{StatusFamily, StatusLog};
+use crate::core::wake::Wake;
+use crate::core::worker_outbox::Drained;
 use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::state::run_state::run_outcome::RunOutcome;
 
@@ -341,14 +340,14 @@ impl RunState {
     ///
     /// Runs from `App::sweep`, once a frame (every sweep is idempotent, while `record` runs *twice*
     /// on a frame carrying action input), before the session rebuilds its scene.
-    pub(crate) fn sync(&mut self, feed: RunFeed<'_>, ui: &Ui, document: &Document) {
+    pub(crate) fn sync(&mut self, feed: RunFeed<'_>, assets: &mut Assets, document: &Document) {
         let RunFeed { runtime, status } = feed;
         let mut drained = mem::take(&mut self.drained);
         runtime.drain(&mut drained);
         self.apply_reports(drained.reports.drain(..), status);
         self.queue_published(drained.published.drain(), document);
         self.drained = drained;
-        self.previews.land(ui);
+        self.previews.land(assets);
         self.previews.reconcile(document);
     }
 

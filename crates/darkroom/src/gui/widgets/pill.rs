@@ -2,7 +2,8 @@
 //! [`Chip`](crate::gui::widgets::chip::Chip) buttons ride on, used by the graph canvas toolbar and
 //! the image viewer's control panel.
 
-use palantir::{Configure, Panel, Sense, Separator, SizeSpec, Spacing, Ui};
+use palantir::widget::Recorder;
+use palantir::{Configure, Panel, Sense, Separator, SizeSpec, Spacing};
 
 use crate::gui::theme::Theme;
 
@@ -14,7 +15,7 @@ pub(crate) fn dress(panel: Panel, theme: &Theme) -> Panel {
     panel
         .size(SizeSpec::HUG)
         .gap(theme.space.xs)
-        .padding(Spacing::all(theme.space.xs))
+        .padding(theme.space.xs)
         .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL)
         .chrome(theme.pill.clone())
 }
@@ -27,7 +28,7 @@ pub(crate) fn height(theme: &Theme) -> f32 {
 
 /// Thin horizontal rule between concept groups sharing one column (vstack) pill, inset from the
 /// pill's chrome on both ends.
-pub(crate) fn rule(ui: &mut Ui, theme: &Theme) {
+pub(crate) fn rule(ui: &mut Recorder, theme: &Theme) {
     Separator::horizontal()
         .margin(Spacing::new(theme.space.xs, 0.0, theme.space.xs, 0.0))
         .show(ui);

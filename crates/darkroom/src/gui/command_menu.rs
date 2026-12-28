@@ -9,12 +9,12 @@
 //! - **Recent documents list in File**, between Open and Save. Refused: a submenu, which palantir
 //!   has none of, for a list of ten.
 
-use palantir::{Configure, MenuItem, MenuSeparator, Ui};
+use palantir::{Click, Configure, MenuItem, MenuSeparator};
 
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command};
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuRow {
@@ -165,15 +165,15 @@ pub(crate) const ZOOM_MENU: &[MenuRow] = &[
     Row(C::ZoomToSelection),
 ];
 
-/// Record `rows`, which hold no [`MenuRow::RecentDocuments`], into the open menu, and raise the
-/// command of a picked row against `ctx`, the graph the menu acts on. Each row shows its command's
-/// label and chord, checked while the command is in effect.
+/// Record `rows`, which hold no [`MenuRow::RecentDocuments`], into the open menu, a pick giving
+/// what `action` makes of its command. Each row shows its command's label and chord, greyed or left
+/// out where it is unavailable in `ctx`, the graph the menu acts on, and checked while in effect.
 pub(crate) fn record(
     ui: &mut Ui,
     rows: &[MenuRow],
     ctx: GraphCtx<'_>,
-    out: &mut Requests,
     unavailable: Unavailable,
+    action: impl Fn(Command, Click) -> UiAction + Copy + 'static,
 ) {
     // A separator waits for the row after it, so one never stands first, last or doubled where
     // rows are left out.
@@ -205,8 +205,7 @@ pub(crate) fn record(
         if let Some(keys) = command.keys() {
             item = item.shortcut_hint(keys);
         }
-        if item.show(ui).clicked() {
-            command.raise(ui, ctx, out);
-        }
+        item.show(ui)
+            .on_click(ui, move |click| action(command, click));
     }
 }

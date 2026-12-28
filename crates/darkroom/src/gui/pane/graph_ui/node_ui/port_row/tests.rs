@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use scenarium::{GraphId, PortId};
-
 use super::*;
+use scenarium::{NodeId, PortId};
+
+use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 
 /// "Add preview" spawns a node already reading the port it was raised from, offset clear of it, as
 /// one batch, so a single undo removes the node and its wire.
@@ -128,13 +129,13 @@ fn a_ghost_ports_name_acts_as_its_dot() {
         (h, input, raised)
     };
 
-    let (mut h, _, _) = held(|h, name| {
+    let (mut h, input, _) = held(|h, name| {
         h.ui.press(name, PointerButton::Right);
         h.frame();
         h.ui.release(PointerButton::Right);
     });
     h.prime(2);
-    assert!(!h.graph_ui.gestures.node_menu.in_flight());
+    assert!(!h.menu_open(wid::body(GraphId::Main, input.node_id)));
     assert_eq!(h.ui.widgets(Some("Clear")).len(), 1);
     assert_eq!(h.ui.widgets(Some("Move to a")).len(), 1);
 

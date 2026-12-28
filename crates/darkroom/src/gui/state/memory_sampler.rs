@@ -14,21 +14,23 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 pub(crate) struct MemorySampler {
-    /// The latest reading in bytes; `0` before the first [`Self::sample`].
+    /// The latest reading in bytes; `0` before the first [`Self::refresh`].
     bytes: u64,
-    /// The UI time of the last reading; `None` until the first, which makes that first sample
-    /// refresh.
+    /// The UI time of the last reading; `None` until the first, which makes that first call
+    /// read.
     last_sample: Option<Duration>,
 }
 
 impl MemorySampler {
-    /// The bytes at `now`, the frame's UI time, refreshing at most once per [`SAMPLE_INTERVAL`]; a
-    /// call inside the window repeats the last reading. Both record passes of a frame share its
-    /// `now`, so both render the same figure.
-    pub(crate) fn sample(&mut self, now: Duration) -> u64 {
+    /// Read the memory at `now`, the frame's UI time, at most once per [`SAMPLE_INTERVAL`].
+    pub(crate) fn refresh(&mut self, now: Duration) {
         if self.due(now) {
             self.bytes = ProcessMemory::used();
         }
+    }
+
+    /// The last reading.
+    pub(crate) const fn bytes(&self) -> u64 {
         self.bytes
     }
 
@@ -92,17 +94,14 @@ mod tests {
     /// A real reading is non-zero — this process is running — and a
     /// throttled call leaves it standing rather than zeroing it.
     #[test]
-    fn sample_reports_a_live_reading_and_holds_it_between_refreshes() {
+    fn a_refresh_reads_live_memory_and_a_throttled_one_keeps_it() {
         let mut m = MemorySampler::default();
-        assert_eq!(m.bytes, 0, "no reading before the first sample");
+        assert_eq!(m.bytes(), 0, "no reading before the first refresh");
         let t0 = Duration::from_secs(5);
-        let first = m.sample(t0);
+        m.refresh(t0);
+        let first = m.bytes();
         assert!(first > 0, "this process holds memory");
-        assert_eq!(
-            m.sample(t0 + Duration::from_millis(10)),
-            first,
-            "a throttled call repeats the last reading — what makes a \
-             replayed record pass render the same figure",
-        );
+        m.refresh(t0 + Duration::from_millis(10));
+        assert_eq!(m.bytes(), first, "a throttled call keeps the last reading");
     }
 }

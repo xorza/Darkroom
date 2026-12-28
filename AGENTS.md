@@ -174,6 +174,10 @@ arguments after a `--`; each submodule runs its own.
   architecture (`crates/simd/AGENTS.md` holds the NaN limit across two), and a test
   holds each tier the CPU has to it, the special values of its inputs
   included.
+- **A closure bound that comes back has a name**, `impl SlotJob<S, R, E>` for a job of `par::slots`:
+  a trait over the `Fn` it stands for, with one blanket impl, as stable Rust has no alias for a
+  bound ([RFC 1733](https://rust-lang.github.io/rfcs/1733-trait-alias.html)), and as palantir names
+  its handlers. Refused: a name for a short closure of one place, which reads as itself.
 - **`From` and `TryFrom` are lossless.** A conversion that loses data is a
   named method each caller names, as `InterleavedImage::without_alpha`.
 - **Errors are cases, each in its domain**, a foreign error kept as its own

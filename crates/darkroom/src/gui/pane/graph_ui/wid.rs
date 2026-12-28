@@ -2,10 +2,8 @@
 //! keyed by it.
 //!
 //! Every id under a node is reconstructible from its domain coordinates (the pane's [`GraphId`] and
-//! a [`NodeId`], and for per-port widgets a [`PortRef`]), so any pass can `response_for` last
-//! frame's state without threading a cache. That lets the input stage read clicks before the
-//! record, and the breaker and geometry rebuild probe arranged rects before widgets round-trip
-//! their responses.
+//! a [`NodeId`], and for per-port widgets a [`PortRef`]), so any pass, and any action
+//! ahead of it, reads a widget's last layout without threading a cache.
 //!
 //! A leaf, apart from the modules that record the widgets: the geometry rebuild, gestures, test
 //! harness and inspector all derive ids here for widgets they never record.
@@ -15,17 +13,16 @@
 //! - **An authored thing is keyed by its graph and its node id, a run-time thing by its program
 //!   id**, as a copy of a definition keeps its node ids, so two open panes can hold the same one.
 
-use palantir::{Ui, WidgetId};
-use scenarium::{GraphId, NodeId, TriggerPort};
-
+use palantir::WidgetId;
 use scenarium::{EventPort, InputPort};
+use scenarium::{GraphId, NodeId, TriggerPort};
 
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
 use crate::gui::port_ref::PortRef;
-
 use crate::gui::theme::hover::Hover;
+use crate::gui::ui_action::Ui;
 
 /// A node-keyed widget id under `tag`, in the pane of `graph`: a copy of a definition keeps its
 /// node ids, so two panes can show a node under one id.
@@ -79,7 +76,7 @@ pub(crate) fn footer(graph: GraphId, node_id: NodeId) -> WidgetId {
 }
 
 /// A node's inline title-rename editor and its idle label, so the same id is recorded across
-/// the swap. Polled by [`drag_handles`] to drag the node by its title.
+/// the swap.
 pub(crate) fn rename(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("title_rename", graph, node_id)
 }
@@ -148,16 +145,6 @@ pub(super) fn tie_tile(graph: GraphId, tie: TieId, idx: usize) -> WidgetId {
 
 pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
     WidgetId::from_hash(("darkroom.graph.tie", graph, "knob", tie))
-}
-
-/// Every widget whose drag moves `node_id`'s body.
-///
-/// Not just the body panel: the header title's idle label senses `DRAG` and swallows the press.
-///
-/// Curated, not everything under the node: port circles and const editors sense a drag of their own,
-/// so a subtree-wide "did anything start a drag" would wrongly move the node along with them.
-pub(super) fn drag_handles(graph: GraphId, node_id: NodeId) -> impl Iterator<Item = WidgetId> {
-    [body(graph, node_id), rename(graph, node_id)].into_iter()
 }
 
 /// Pointer-over-node for hover-reveal affordances (the const-editor chips). The body response's own

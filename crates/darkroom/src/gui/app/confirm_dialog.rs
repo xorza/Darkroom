@@ -1,51 +1,46 @@
 //! [`ConfirmDialog`]: the frame every dialog over the document records in, a message band over a
 //! footer of buttons, and the rule that ends it.
 
-use std::fmt::{self, Debug, Formatter};
-
 use palantir::{
-    Button, Configure, InternedStr, Modal, OverlayClose, Panel, Scroll, SizeSpec, Spacing, Text,
-    TextWrap, Ui, VAlign, WidgetId,
+    Button, Configure, InternedStr, Modal, Panel, Scroll, SizeSpec, Spacing, Text, TextWrap,
+    VAlign, WidgetId,
 };
 
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::dialog_choice::DialogChoice;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
 /// The most a dialog's list shows before it scrolls, in logical px.
 const LIST_MAX_HEIGHT: f32 = 320.0;
 
 /// A dialog that asks one question. The message follows macOS alerts.
-pub(super) struct ConfirmDialog<'a, T> {
+#[derive(Debug)]
+pub(super) struct ConfirmDialog<'a> {
     /// Keys every widget id of the dialog.
     pub(super) name: &'static str,
     pub(super) title: InternedStr,
     pub(super) note: &'a str,
     /// What Esc and a press outside answer.
-    pub(super) dismissed: T,
+    pub(super) dismissed: DialogChoice,
     /// Left to right; the last is the default: it wears the accent and holds focus on opening, so
     /// Return answers it. Never one that destroys what the person did not ask to lose.
-    pub(super) buttons: &'a [DialogButton<T>],
+    pub(super) buttons: &'a [DialogButton],
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DialogButton<T> {
+pub(super) struct DialogButton {
     /// Keys the button's id, by [`part_wid`].
     pub(super) part: &'static str,
     pub(super) label: &'static str,
-    pub(super) answer: T,
+    pub(super) answer: DialogChoice,
 }
 
-impl<T> Debug for ConfirmDialog<'_, T> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ConfirmDialog")
-            .field("name", &self.name)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<T: Copy> ConfirmDialog<'_, T> {
+impl ConfirmDialog<'_> {
     /// Record the dialog over the current frame, `body` under the note and `leading` at the
-    /// footer's left, and hand back the answer given this frame; `None` while it stays up.
+    /// footer's left. Its answer goes to the app as [`AppCommand::Answer`], ahead of the next record,
+    /// which is without it.
     ///
     /// # Panics
     /// If it has no button.
@@ -55,7 +50,7 @@ impl<T: Copy> ConfirmDialog<'_, T> {
         theme: &Theme,
         body: impl FnOnce(&mut Ui),
         leading: impl FnOnce(&mut Ui),
-    ) -> Option<T> {
+    ) {
         let Self {
             name,
             title,
@@ -66,17 +61,17 @@ impl<T: Copy> ConfirmDialog<'_, T> {
         let default = part_wid(name, buttons.last().expect("a dialog has a button").part);
         let inset = theme.space.xl;
         let measure = (title_measure(theme), f32::INFINITY);
-        let mut answer = None;
+        let answered = |answer| UiAction::App(AppCommand::Answer(answer));
         // The bands seat flush inside the panel's border, which the layout insets them by; each
         // pads its own content.
-        let resp = Modal::new()
+        Modal::new()
             .id(part_wid(name, "modal"))
             .padding(Spacing::ZERO)
             .show(ui, |ui| {
                 Panel::vstack()
                     .id(part_wid(name, "message"))
                     .size(SizeSpec::FILL_W)
-                    .padding(Spacing::all(inset))
+                    .padding(inset)
                     .gap(theme.space.sm)
                     .show(ui, |ui| {
                         Text::new(title)
@@ -96,7 +91,7 @@ impl<T: Copy> ConfirmDialog<'_, T> {
                 Panel::hstack()
                     .id(part_wid(name, "footer"))
                     .size(SizeSpec::FILL_W)
-                    .padding(Spacing::xy(inset, theme.space.lg))
+                    .padding((inset, theme.space.lg))
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
                     .chrome(theme.footer_chrome(theme.float_inner_radius()))
@@ -105,27 +100,20 @@ impl<T: Copy> ConfirmDialog<'_, T> {
                         support::hspacer(ui, "confirm_dialog_spacer");
                         for button in buttons {
                             let wid = part_wid(name, button.part);
-                            let mut shown = Button::new().id(wid).label(button.label);
+                            let answer = button.answer;
+                            let mut shown = Button::new()
+                                .id(wid)
+                                .label(button.label)
+                                .autofocus(wid == default);
                             if wid == default {
                                 shown = shown.style(&theme.primary_button);
                             }
-                            if shown.show(ui).left.clicked() {
-                                answer = Some(button.answer);
-                            }
+                            shown.show(ui).on_click(ui, move |_| answered(answer));
                         }
                     });
-            });
-        if resp.opened {
-            ui.set_focus(default);
-        }
-        if resp.close == Some(OverlayClose::Dismissed) {
-            answer = Some(dismissed);
-        }
-        // An answer ends the dialog, so its input goes back now, not a frame late.
-        if answer.is_some() {
-            ui.withdraw_input_scope(resp.id);
-        }
-        answer
+            })
+            .response
+            .on_close(ui, move |_| answered(dismissed));
     }
 }
 
@@ -154,19 +142,16 @@ fn title_measure(theme: &Theme) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::frame::app_command::AppCommand;
+    use crate::gui::frame::dialog_choice::{DialogChoice, DiscardChoice};
+    use crate::gui::ui_action::test_internals::{self, Harness};
+    use crate::gui::ui_action::{Ui, UiAction};
     use glam::{UVec2, Vec2};
-    use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Harness, Key, Rect};
-    use palantir::{Ui, WidgetId};
+    use palantir::WidgetId;
+    use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Key, Rect};
 
     use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
     use crate::gui::theme::Theme;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Answer {
-        Discard,
-        Cancel,
-        Save,
-    }
 
     const NAME: &str = "test";
 
@@ -174,22 +159,22 @@ mod tests {
         WidgetId::from_hash("test.confirm.leading")
     }
 
-    fn show(ui: &mut Ui, theme: &Theme, title: &str) -> Option<Answer> {
+    fn show(ui: &mut Ui, theme: &Theme, title: &str) {
         let title = ui.intern(title);
         let button = |part, label, answer| DialogButton {
             part,
             label,
-            answer,
+            answer: DialogChoice::Discard(answer),
         };
         ConfirmDialog {
             name: NAME,
             title,
             note: "Your changes will be lost if you don't save them.",
-            dismissed: Answer::Cancel,
+            dismissed: DialogChoice::Discard(DiscardChoice::Cancel),
             buttons: &[
-                button("discard", "Don't Save", Answer::Discard),
-                button("cancel", "Cancel", Answer::Cancel),
-                button("save", "Save", Answer::Save),
+                button("discard", "Don't Save", DiscardChoice::Discard),
+                button("cancel", "Cancel", DiscardChoice::Cancel),
+                button("save", "Save", DiscardChoice::Save),
             ],
         }
         .show(
@@ -197,12 +182,12 @@ mod tests {
             theme,
             |_| {},
             |ui| {
-                Checkbox::new(&mut false)
+                Checkbox::new(false)
                     .id(leading_wid())
                     .label("Don't ask again")
                     .show(ui);
             },
-        )
+        );
     }
 
     /// The message and the footer band under it seat flush inside the panel's 1 px hairline, the
@@ -214,10 +199,16 @@ mod tests {
     #[test]
     fn the_last_button_ends_the_footer_in_the_accent_and_return_picks_it() {
         let theme = Theme::new(ColorScheme::Dark);
-        let mut h = Harness::new(UVec2::new(1200, 800));
+        let mut h = test_internals::harness(UVec2::new(1200, 800));
         let long = "Save changes to “a file name long enough to run well past the title's \
                     measure.darkroom” before quitting?";
-        let answer = |h: &mut Harness| h.frame_value(|ui| show(ui, &theme, long));
+        let answer = |h: &mut Harness| {
+            h.frame(|ui| show(ui, &theme, long));
+            h.take_actions().pop().map(|action| match action {
+                UiAction::App(AppCommand::Answer(DialogChoice::Discard(choice))) => choice,
+                other => panic!("the dialog answers alone: {other:?}"),
+            })
+        };
         assert_eq!(answer(&mut h), None);
         assert_eq!(answer(&mut h), None);
         let rect = |wid: WidgetId| h.rect(wid).expect("recorded");
@@ -310,12 +301,12 @@ mod tests {
             theme.colors.accent.into()
         );
         h.key(Key::Enter);
-        assert_eq!(answer(&mut h), Some(Answer::Save));
+        assert_eq!(answer(&mut h), Some(DiscardChoice::Save));
 
-        let mut h = Harness::new(UVec2::new(1200, 800));
+        let mut h = test_internals::harness(UVec2::new(1200, 800));
         assert_eq!(answer(&mut h), None);
         assert_eq!(answer(&mut h), None);
         h.key(Key::Escape);
-        assert_eq!(answer(&mut h), Some(Answer::Cancel));
+        assert_eq!(answer(&mut h), Some(DiscardChoice::Cancel));
     }
 }

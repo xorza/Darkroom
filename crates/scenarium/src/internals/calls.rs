@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::data::const_value::ConstValue;
-use crate::data::dynamic_value::DynamicValue;
+use crate::internals::node_body::NodeBody;
 
 /// A shared count of how often the body it wraps was invoked, to tell a recomputed node from
 /// one served from a cache. Cloning shares the count.
@@ -26,10 +26,7 @@ impl Calls {
     }
 
     /// `body`, counted.
-    pub fn counting(
-        &self,
-        body: impl Fn(&[DynamicValue]) -> ConstValue + Send + Sync + 'static,
-    ) -> impl Fn(&[DynamicValue]) -> ConstValue + Send + Sync + 'static {
+    pub fn counting(&self, body: impl NodeBody) -> impl NodeBody {
         let calls = self.clone();
         move |inputs| {
             calls.0.fetch_add(1, Ordering::Relaxed);
@@ -42,16 +39,13 @@ impl Calls {
     /// [`NodeSpec::counted`] is this plus the declaration that carries it.
     ///
     /// [`NodeSpec::counted`]: crate::internals::test_graph::NodeSpec::counted
-    pub fn returning(
-        &self,
-        value: impl Into<ConstValue>,
-    ) -> impl Fn(&[DynamicValue]) -> ConstValue + Send + Sync + 'static {
+    pub fn returning(&self, value: impl Into<ConstValue>) -> impl NodeBody {
         let value = value.into();
         self.counting(move |_| value.clone())
     }
 
     /// A counted body emitting *its own count*, this call included.
-    pub fn tally(&self) -> impl Fn(&[DynamicValue]) -> ConstValue + Send + Sync + 'static {
+    pub fn tally(&self) -> impl NodeBody {
         let calls = self.clone();
         move |_| {
             ConstValue::Int(i64::try_from(calls.0.fetch_add(1, Ordering::Relaxed)).unwrap() + 1)

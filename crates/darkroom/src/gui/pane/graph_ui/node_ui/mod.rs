@@ -3,6 +3,7 @@ pub(crate) mod const_editor;
 pub(crate) mod header;
 pub(crate) mod input_field;
 mod node_footer;
+mod node_menu;
 pub(super) mod node_record;
 pub(crate) mod port_row;
 pub(crate) mod preview_row;
@@ -11,32 +12,28 @@ pub(crate) mod run_status;
 use std::mem;
 
 use palantir::{
-    Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Sizing, Spacing,
-    Text, TextStyle, TextWrap, Track, Ui, Visibility,
+    Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Text, TextStyle,
+    TextWrap, Track, Visibility,
 };
-use scenarium::NodeId;
 
 use crate::core::document::graph_view::StackedNode;
 use crate::core::document::item_id::ItemId;
-use crate::gui::frame::stage::Stage;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
+use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::{CardTier, Theme};
+use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
-/// Owns rendering of every graph node; `draw_all` is the single entry point, once per frame.
+/// What the recorder of every graph node keeps for the next pass, scratch alone; `draw_all` is the
+/// single entry point.
 #[derive(Default, Debug)]
 pub(super) struct NodeUi {
-    /// The node kept recorded by the focus cull-exemption last frame. Focus clears during input,
-    /// before the record, so on the blur frame `is_focus_within` is already false, yet an
-    /// in-progress const edit commits then (its pending draft resolves on the first post-blur
-    /// record). One frame of hysteresis keeps the node recorded.
-    focus_kept_last: Option<NodeId>,
     /// Row tracks staged for the port grids, grown to the widest node seen. `Grid::show` copies its
     /// tracks into the tree's arena and every row takes the same track, so one buffer serves the
     /// frame and each node slices the prefix it needs.
@@ -46,25 +43,15 @@ pub(super) struct NodeUi {
     paint_order: Vec<StackedNode>,
 }
 
-/// The canvas pass every node body records in: its stage, whose requests their widgets raise edits
-/// into, and the breaker probe the bodies mark hits against.
-#[derive(Debug)]
-pub(super) struct NodePass<'a, 'p> {
-    pub(super) stage: Stage<'a, DrawCtx<'a>>,
-    pub(super) probe: &'a mut BreakerProbe<'p>,
-}
-
 impl NodeUi {
-    /// Drops the focus hysteresis; `row_tracks` and `paint_order` are scratch and keep their
-    /// capacity.
-    pub(super) const fn reset(&mut self) {
-        self.focus_kept_last = None;
-    }
-
-    /// Records the body of every scene node `pass` retains, plus the one that owns the focus and the
+    /// Records the body of every node the canvas keeps, plus the one that owns the focus and the
     /// one whose widget holds the pointer; culled ones are skipped entirely.
-    pub(super) fn draw_all(&mut self, ui: &mut Ui, pass: &mut NodePass<'_, '_>) {
-        let draw_ctx = pass.stage.ctx;
+    pub(super) fn draw_all(
+        &mut self,
+        ui: &mut Ui,
+        draw_ctx: DrawCtx<'_>,
+        probe: &mut BreakerProbe<'_>,
+    ) {
         // Paint back-to-front, so the last item drawn is frontmost; `GraphIntent::Raise` lifts a
         // clicked item past the rest.
         //
@@ -72,27 +59,23 @@ impl NodeUi {
         // derives from its `NodeId`, so culling a sibling re-keys nothing. Palantir drops widget
         // state for ids not recorded this frame, so a node whose subtree holds the keyboard focus
         // (an in-progress edit) stays recorded even off-screen, or panning away mid-edit would
-        // discard the draft. The exemption carries one frame past the blur (`focus_kept_last`).
-        let mut focus_kept = None;
+        // discard the draft.
+        //
         // Swapped out for the sweep because each node hands the whole `NodeUi` to its widget.
         let mut order = mem::take(&mut self.paint_order);
         let graph_ctx = draw_ctx.graph_ctx();
+        let geometry = draw_ctx.geometry();
         graph_ctx.paint_order(&mut order);
         for &StackedNode { node_id, placement } in &order {
-            let keeps_focus = ui.is_focus_within(wid::body(graph_ctx.graph(), node_id));
-            if keeps_focus {
-                focus_kept = Some(node_id);
-            }
-            let world = draw_ctx.geometry().node_world_rect(node_id, placement.pos);
+            let world = geometry.node_world_rect(node_id, placement.pos);
             if !draw_ctx.cull().keeps_node(world)
-                && !keeps_focus
+                && !ui.is_focus_within(wid::body(graph_ctx.graph(), node_id))
                 && !draw_ctx.is_held(ItemId::Node(node_id))
-                && self.focus_kept_last != Some(node_id)
             {
                 // A breaker that panned or zoomed mid-stroke still cuts what it crossed out of
                 // view: culled is unpainted, not unprobed.
-                if world.is_some_and(|rect| pass.probe.crosses_rect(rect)) {
-                    pass.probe.mark_broken_node(node_id);
+                if world.is_some_and(|rect| probe.crosses_rect(rect)) {
+                    probe.mark_broken_node(node_id);
                 }
                 continue;
             }
@@ -100,22 +83,27 @@ impl NodeUi {
                 .node(node_id)
                 .expect("the paint order lists the context's own placements")
                 .with_hover(wid::hover(ui, graph_ctx.graph(), node_id));
-            self.draw_node(ui, node_ctx, pass);
+            self.draw_node(ui, node_ctx, draw_ctx, probe);
+            geometry.expect(ui, node_ctx);
         }
         self.paint_order = order;
-        self.focus_kept_last = focus_kept;
     }
 
-    fn draw_node(&mut self, ui: &mut Ui, node_ctx: NodeCtx<'_>, pass: &mut NodePass<'_, '_>) {
-        let NodePass { stage, probe } = pass;
+    fn draw_node(
+        &mut self,
+        ui: &mut Ui,
+        node_ctx: NodeCtx<'_>,
+        draw_ctx: DrawCtx<'_>,
+        probe: &mut BreakerProbe<'_>,
+    ) {
         let (theme, node) = (node_ctx.theme(), node_ctx);
         let body = wid::body(node.graph_ctx.graph(), node.node_id);
         // A node whose field holds the focus keeps its words at any zoom: a field laid out
         // unpainted would still take what is typed.
         let draw_ctx = if ui.is_focus_within(body) {
-            stage.ctx.with_detail(DetailLevel::Full)
+            draw_ctx.with_detail(DetailLevel::Full)
         } else {
-            stage.ctx
+            draw_ctx
         };
 
         // Probe the body against the breaker polyline: a hit recolors the border and flags the node
@@ -169,7 +157,7 @@ impl NodeUi {
         } else {
             theme.card.min_width
         };
-        Panel::zstack()
+        let shown = Panel::zstack()
             .id(body)
             .visibility(visibility)
             .at(node.pos)
@@ -187,14 +175,14 @@ impl NodeUi {
                     .min_size((min_width - 2.0 * border_width, 0.0))
                     .size(SizeSpec::HUG)
                     .show(ui, |ui| {
-                        let mut record = NodeRecord {
+                        let record = NodeRecord {
                             node: node_ctx,
-                            stage: stage.with(draw_ctx),
+                            draw_ctx,
                         };
-                        header::show(ui, &mut record);
-                        port_row::show(ui, &mut record, row_tracks);
+                        header::show(ui, &record);
+                        port_row::show(ui, &record, row_tracks);
                         if node.preview() {
-                            preview_row::show(ui, &mut record);
+                            preview_row::show(ui, &record);
                         }
                         node_footer::show(ui, node_ctx, draw_ctx.words());
                     });
@@ -205,7 +193,11 @@ impl NodeUi {
                     let rows = Size::new(rect.size.w - stroke, rect.size.h - stroke);
                     standing_title(ui, node_ctx, rows);
                 }
-            });
+            })
+            .response;
+        let graph = node.graph_ctx.graph();
+        handle::item(ui, shown, graph, ItemId::Node(node.node_id));
+        node_menu::show(ui, node.graph_ctx, node.node_id);
     }
 }
 
@@ -228,8 +220,8 @@ fn standing_title(ui: &mut Ui, node: NodeCtx<'_>, size: Size) {
     };
     Panel::zstack()
         .id_salt("standing_title")
-        .size((Sizing::fixed(size.w), Sizing::fixed(size.h)))
-        .padding(Spacing::xy(scaled(theme.space.sm), inset))
+        .size(size)
+        .padding((scaled(theme.space.sm), inset))
         .child_align(align)
         .show(ui, |ui| {
             Text::new(node.name())

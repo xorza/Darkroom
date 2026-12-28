@@ -1,16 +1,16 @@
-use glam::{UVec2, Vec2};
-use lens::DisplayStretch;
-use palantir::App as _;
-use palantir::Harness;
-use palantir::{DockOperation, Key, Locator, Modifiers, PointerButton};
-use scenarium::{
-    Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
-};
+use std::collections::BTreeSet;
 use std::iter;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::internals::alloc_audit;
+use glam::{UVec2, Vec2};
+use lens::DisplayStretch;
+use palantir::App as _;
+use palantir::{DockOperation, Key, Locator, Menu, Modifiers, PointerButton, WheelDelta};
+use scenarium::{
+    Binding, GraphId, InputPort, NodeId, OutputPort, PortId, ProgramId, RunKind, WorkerActivity,
+};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
@@ -19,10 +19,12 @@ use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::preview_func;
 use crate::gui::app::App;
+use crate::gui::app::session::Session;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
@@ -30,11 +32,13 @@ use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
 use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::gesture::new_node_ui;
 use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
 use crate::gui::state::preview_store;
 use crate::gui::state::preview_store::StoredContent;
+use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Frames to settle the scene before the window opens, once the document's run has ended. The
 /// caches that grow once — text shaping, palantir's widget tables, the record store's arenas — do
@@ -63,8 +67,8 @@ const AUDITED_FRAMES: usize = 64;
 /// `Vec` doubling or a map rehash, fails on the frame that performed it.
 #[test]
 fn a_settled_frame_records_without_allocating() {
-    let mut ui = Harness::new(UVec2::new(1200, 800));
-    let mut app = App::offscreen(ui.ui_mut());
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
     let library = app.runtime.library.cur();
     let func = library.by_name("Brightness / Contrast").unwrap();
     let mut fixture = DocumentFixture::default();
@@ -88,11 +92,11 @@ fn a_settled_frame_records_without_allocating() {
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    app.run_state.previews_mut().settle(ui.ui());
+    app.run_state.previews_mut().settle(&mut ui.assets());
     // Each frame asked, as a wake asks one: a frame nothing asked for paints only and records
     // nothing, which would audit nothing.
     let full_frame = |ui: &mut Harness, app: &mut App| {
-        ui.ui_mut().request_repaint();
+        ui.command(|_| {});
         ui.frame_app(app)
     };
     let deadline = Instant::now() + RUN_WAIT;
@@ -143,8 +147,8 @@ fn a_menu_chord_leaves_the_others_watched() {
 /// A click on a preview card makes it the active preview and shows the viewer that follows it
 /// inside the record that read the click, in a sidebar at the graph's right, the graph keeping
 /// the focus. The tab is drawn by the pass after that one, and a viewer asks for its
-/// full-resolution conversion as it draws, so the frame the click opened it raises the one ask,
-/// with the thumbnail standing in until the texture lands.
+/// full-resolution conversion as it draws, so the frame the click opened it asks for it and
+/// nothing else, with the thumbnail standing in until the texture lands.
 #[test]
 fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut fixture = DocumentFixture::default();
@@ -155,7 +159,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    test.run_state.previews_mut().settle(test.ui.ui());
+    test.run_state.previews_mut().settle(&mut test.ui.assets());
     test.prime(2);
 
     let resident = |test: &SessionHarness| {
@@ -186,20 +190,18 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         "the conversion runs off the frame, so the click frame draws the \
          thumbnail in its place"
     );
-    let [
-        AppCommand::View(ViewCommand::ConvertFull {
-            program_id: asked,
-            max_dim,
-        }),
-    ] = commands[..]
-    else {
-        panic!("the click frame raised {commands:?}, not the one ask");
-    };
-    assert_eq!(asked, node);
+    assert!(!commands.is_empty());
+    // One a record pass: an image asked for twice converts once.
+    for command in &commands {
+        assert!(
+            matches!(command, AppCommand::View(ViewCommand::ConvertFull { program_id }) if *program_id == node),
+            "{command:?}"
+        );
+    }
     // As `App::run_command` applies it; nothing else asks before the settle,
     // so a conversion that lands is the one that frame asked for.
-    test.run_state.previews_mut().convert_full(asked, max_dim);
-    test.run_state.previews_mut().settle(test.ui.ui());
+    test.run_state.previews_mut().convert_full(node);
+    test.run_state.previews_mut().settle(&mut test.ui.assets());
     assert!(
         resident(&test),
         "the pass that drew the new tab queued its conversion"
@@ -323,31 +325,155 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
     );
 }
 
+/// A command only the canvas answers acts ahead of the input that came after it: a scroll pans
+/// under the zoom, and Esc closes the palette Add Node opened, in one frame as in two.
+#[test]
+fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
+    let outer = canvas::outer_wid(GraphId::Main);
+    let viewport = |zooms: bool, split: bool, scrolls: bool| {
+        let mut test = SessionHarness::new(DocumentFixture::probes(1));
+        test.prime(3);
+        if zooms {
+            test.ui.key(Command::ZoomIn.chord_keys());
+        }
+        if split {
+            test.frame();
+        }
+        if scrolls {
+            test.ui
+                .scroll(outer, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
+        }
+        test.frame();
+        test.session.open.document().view(GraphId::Main).viewport
+    };
+    let in_two = viewport(true, true, true);
+    assert_eq!(viewport(true, false, true), in_two);
+    assert_ne!(viewport(true, false, false), in_two, "the scroll counts");
+    assert_ne!(viewport(false, false, true), in_two, "the zoom counts");
+
+    for (split, escapes, open) in [
+        (false, false, true),
+        (true, true, false),
+        (false, true, false),
+    ] {
+        let mut test = SessionHarness::new(DocumentFixture::probes(1));
+        test.prime(3);
+        test.ui.hover(outer);
+        test.frame();
+        test.ui.key(Command::AddNode.chord_keys());
+        if split {
+            test.frame();
+        }
+        if escapes {
+            test.ui.key(Key::Escape);
+        }
+        test.frame();
+        test.frame();
+        let shown = test.ui.rect(new_node_ui::results_wid()).is_some();
+        assert_eq!(shown, open, "split {split}, escapes {escapes}");
+    }
+}
+
+/// An Esc closes the menu open on the canvas and does nothing else; a tab that hides the canvas
+/// closes it for good; and a document opened over an open menu shows none, even with the same ids.
+#[test]
+fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
+    let mut test = SessionHarness::new(DocumentFixture::probes(1));
+    let node = test.session.open.document().graphs.main().iter().next();
+    let node = node.expect("the fixture's node").node_id;
+    let body = wid::body(GraphId::Main, node);
+    let outer = canvas::outer_wid(GraphId::Main);
+    test.prime(3);
+    let open = |test: &SessionHarness| {
+        [body, outer].map(|trigger| Menu::is_open(test.ui.window(), trigger))
+    };
+    let ask = |test: &mut SessionHarness, trigger| {
+        if trigger == body {
+            let at = test.ui.rect(body).expect("the node shows").center();
+            test.ui.press(at, PointerButton::Right);
+            test.ui.release(PointerButton::Right);
+        } else {
+            test.ui.hover(outer);
+            test.frame();
+            test.ui.key(Command::AddNode.chord_keys());
+        }
+        test.prime(3);
+    };
+    for (trigger, opened) in [(body, [true, false]), (outer, [false, true])] {
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let selected = test
+            .session
+            .open
+            .document()
+            .view(GraphId::Main)
+            .selected
+            .clone();
+        assert_eq!(selected, BTreeSet::from([ItemId::Node(node)]), "the menu's");
+        test.ui.key(Key::Escape);
+        test.prime(3);
+        assert_eq!(open(&test), [false; 2], "Esc closes it");
+        let after = &test.session.open.document().view(GraphId::Main).selected;
+        assert_eq!(*after, selected, "and leaves the selection");
+
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node)));
+        for tab in [viewer, TabRef::Graph(GraphId::Main)] {
+            let layout = &mut test.session.open.document_mut().layout;
+            layout.apply(DockOperation::OpenTab { tab });
+            test.ui.command(|_| {});
+            test.prime(3);
+            assert_eq!(open(&test), [false; 2], "{tab:?} in front");
+        }
+
+        ask(&mut test, trigger);
+        assert_eq!(open(&test), opened);
+        let document = test.session.open.document().clone();
+        test.session = Session::new(OpenDocument::over(document));
+        test.ui.command(|_| {});
+        test.prime(3);
+        assert_eq!(open(&test), [false; 2], "the menu was the old document's");
+    }
+}
+
 /// A refresh or an event that starts under a press on the run chip leaves it Run, and a run asked
-/// for makes it Cancel Run.
+/// for makes it Cancel Run once the chip shows it: a release on a chip that still shows Run
+/// cancels nothing.
 #[test]
 fn the_run_chip_cancels_only_a_run_asked_for() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
     let chip = pane_header::run_chip_wid(GraphId::Main);
     let at = test.ui.rect(chip).unwrap().center();
-    for (kind, expected) in [
-        (RunKind::Unasked, RunCommand::Once),
-        (RunKind::Asked, RunCommand::Cancel),
+    for (kind, shown, expected) in [
+        (RunKind::Unasked, true, Some(RunCommand::Once)),
+        (RunKind::Asked, true, Some(RunCommand::Cancel)),
+        (RunKind::Asked, false, None),
     ] {
         test.run_state.set_activity(WorkerActivity::default());
+        test.ui.command(|_| {});
+        test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
         test.run_state.set_activity(WorkerActivity {
             run: Some(kind),
             event_loop: false,
         });
+        if shown {
+            test.ui.command(|_| {});
+            test.frame();
+        }
         test.ui.release(PointerButton::Left);
         let commands = test.frame();
-        assert!(
-            matches!(commands[..], [AppCommand::Run(command)] if command == expected),
-            "{kind:?}: {commands:?}"
-        );
+        let asked: Vec<_> = commands
+            .iter()
+            .map(|command| match command {
+                AppCommand::Run(command) => *command,
+                other => panic!("the chip raises a run alone: {other:?}"),
+            })
+            .collect();
+        assert_eq!(asked, Vec::from_iter(expected), "{kind:?}, shown {shown}");
     }
 }
 
@@ -385,7 +511,10 @@ fn the_run_chip_menu_switches_run_on_change() {
     assert!(test.frame().is_empty(), "the menu opens and raises nothing");
     test.ui.click(Locator::text("Run on Change"));
     assert!(
-        matches!(test.frame()[..], [AppCommand::SetRunMode(RunMode::Manual)]),
+        matches!(
+            test.frame()[..],
+            [AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))]
+        ),
         "the toggle raises the other mode"
     );
 }
@@ -427,16 +556,16 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
         .document_mut()
         .layout
         .apply(DockOperation::CloseTab { tab });
-    test.session.reconcile_caches();
+    test.frame();
     assert!(
         test.session.main_window.image_viewers.is_empty(),
         "closing the tab drops its navigation state"
     );
 }
 
-/// A wire's ends sit on their ports the frame after an edit that resizes its node: the double click
-/// that clears a wired input owes the frame that measures the card, which owes none more; an edit
-/// made outside a pass is measured by the frame that draws it.
+/// A wire's ends sit on their ports in the frame an edit resizes its node, which measures the card in
+/// a second pass and owes no frame more: the double click that clears a wired input, and an edit made
+/// between frames.
 #[test]
 fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
     use scenarium::{DataType, FuncId, InputDecl, OutputDecl, internals};
@@ -463,7 +592,7 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let off = |h: &SessionHarness| {
             let view = &h.session.open.document().main_view;
             assert_eq!(view.viewport.zoom, 1.0);
-            let center = h.session.geometry().ports.center(view, output).unwrap();
+            let center = h.geometry().ports.center(view, output).unwrap();
             let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap().min;
             let circle = h.ui.rect(wid::port_circle(GraphId::Main, output)).unwrap();
             (circle.center() - canvas - view.viewport.pan - center).length()
@@ -474,8 +603,6 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
 
         if clicked {
             h.ui.double_click(wid::port_circle(GraphId::Main, PortRef::from(input)));
-            h.frame();
-            assert!(h.repaint_requested, "the card is not measured yet");
         } else {
             h.apply(GraphIntent::set_input(input, None));
         }
@@ -483,61 +610,52 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let wiring = h.session.open.document().graphs.main().wiring();
         assert_eq!(wiring.binding(input), None);
         assert!(off(&h) < 1e-3, "clicked {clicked}: {}", off(&h));
-        assert!(!h.requests.owes_relayout());
-        h.frame();
         assert!(!h.repaint_requested, "clicked {clicked}");
         settled.push(h.ui.rect(wid::port_circle(GraphId::Main, output)));
     }
     assert_eq!(settled[0], settled[1]);
 }
 
-/// Every route an edit takes owes what it strands, and spending clears it: a rename strands the
-/// geometry through the queue, through one edit, through its undo and through its redo, and a
-/// selection strands nothing on any of them.
+/// A canvas a tab covers drops the drag held on it: shown again, it moves nothing under the button
+/// still down.
 #[test]
-fn each_edit_route_owes_what_it_strands() {
+fn a_covered_canvas_drops_what_was_held_on_it() {
+    use palantir::{DockOperation, PointerButton};
+
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let node_id = test
-        .session
-        .open
-        .document()
-        .graphs
-        .main()
-        .iter()
-        .next()
-        .unwrap()
-        .node_id;
-    let rename = |to: &str| GraphIntent::RenameNode {
-        node_id,
-        to: to.to_owned(),
+    let node = test.session.open.document().graphs.main().iter().next();
+    let node = node.unwrap().node_id;
+    let place = |test: &SessionHarness| {
+        let view = &test.session.open.document().main_view;
+        view.node_placements[&node].pos
     };
-    let select = || GraphIntent::SetSelection {
-        to: [ItemId::Node(node_id)].into_iter().collect(),
+    let apply = |test: &mut SessionHarness, op| {
+        test.session.open.document_mut().layout.apply(op);
+        test.prime(2);
     };
-    let owed_then_clear = |test: &mut SessionHarness| {
-        let owed = test.requests.owes_relayout();
-        test.ui.frame(|ui| test.requests.spend_relayout(ui));
-        owed
+    test.prime(2);
+    let footer = wid::footer(GraphId::Main, node);
+    let from = test.ui.rect(footer).unwrap().center();
+    test.ui.press(from, PointerButton::Left);
+    test.frame();
+    test.ui.drag_to(from + Vec2::new(40.0, 0.0));
+    test.frame();
+    let dragged = place(&test);
+    let held = |test: &SessionHarness| {
+        let pane = &test.session.main_window.graph_panes[&GraphId::Main];
+        pane.gestures.holds_pointer()
     };
+    assert!(held(&test), "premise");
 
-    test.apply(select());
-    assert!(!owed_then_clear(&mut test), "one edit, a selection");
-    test.requests.push_graph(GraphId::Main, select());
-    test.drain();
-    assert!(!owed_then_clear(&mut test), "the queue, a selection");
-
-    test.apply(rename("one"));
-    assert!(owed_then_clear(&mut test), "one edit, a rename");
-    test.requests.push_graph(GraphId::Main, rename("two"));
-    test.drain();
-    assert!(owed_then_clear(&mut test), "the queue, a rename");
-    assert!(test.undo());
-    assert!(owed_then_clear(&mut test), "an undo of a rename");
-    let SessionHarness {
-        session, requests, ..
-    } = &mut test;
-    session.redo(requests);
-    assert!(owed_then_clear(&mut test), "a redo of a rename");
+    let tab = TabRef::Preferences;
+    apply(&mut test, DockOperation::OpenTab { tab });
+    assert_eq!(test.ui.rect(footer), None, "premise: the tab covers it");
+    assert!(!held(&test));
+    apply(&mut test, DockOperation::CloseTab { tab });
+    assert!(test.ui.rect(footer).is_some());
+    test.ui.drag_to(from + Vec2::new(90.0, 0.0));
+    test.frame();
+    assert_eq!(place(&test), dragged);
 }
 
 /// A window resized in one step draws its panes for the new size in that frame: a node only the
@@ -545,8 +663,6 @@ fn each_edit_route_owes_what_it_strands() {
 /// take.
 #[test]
 fn a_resized_window_draws_for_its_new_size_at_once() {
-    use palantir::RecordPass;
-
     let mut fixture = DocumentFixture::default();
     fixture.node_at(Vec2::new(40.0, 40.0));
     let far = fixture.node_at(Vec2::new(1000.0, 40.0));
@@ -555,14 +671,14 @@ fn a_resized_window_draws_for_its_new_size_at_once() {
     test.prime(3);
     let body = wid::body(GraphId::Main, far);
     assert_eq!(test.ui.rect(body), None);
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+    assert_eq!(test.records, 1);
 
     test.ui.resize(UVec2::new(1400, 800));
     test.frame();
     assert!(test.ui.rect(body).is_some());
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::Second);
+    assert_eq!(test.records, 2);
     test.frame();
-    assert_eq!(test.ui.ui().record_pass(), RecordPass::First);
+    assert_eq!(test.records, 1);
 }
 
 /// Two panes side by side on a compound and its copy, which holds the node `shared` under the same
@@ -707,10 +823,8 @@ fn a_held_gesture_holds_the_pointer_in_every_pane() {
     test.frame();
     test.ui.drag_to(bare + Vec2::new(40.0, 0.0));
     test.frame();
-    let breaker = &test.session.main_window.graph_panes[&right]
-        .gestures
-        .breaker_ui;
-    assert!(!breaker.in_flight());
+    let gestures = &test.session.main_window.graph_panes[&right].gestures;
+    assert!(!gestures.holds_pointer());
     test.ui.release(PointerButton::Right);
     test.frame();
     test.ui.right_click(port);
@@ -1035,7 +1149,7 @@ fn copy_and_paste_go_through_the_clipboard() {
         "the clipboard holds a clip"
     );
     test.ui.key(Command::Paste.chord_keys());
-    test.frame_answered();
+    test.frame();
     test.drain();
     let document = test.session.open.document();
     let instances = document
@@ -1085,7 +1199,7 @@ fn a_compounds_tab_renames_it_in_place() {
     test.ui.double_click("Denoise");
     test.prime(2);
     assert!(
-        palantir::EditableLabel::is_editing(test.ui.ui(), rename_wid(id)),
+        palantir::EditableLabel::is_editing(test.ui.window(), rename_wid(id)),
         "the double click opens the editor"
     );
     test.ui.type_text("Stars");
@@ -1100,8 +1214,9 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     test.ui.click("Rename");
     test.prime(2);
-    let editing =
-        |test: &SessionHarness| palantir::EditableLabel::is_editing(test.ui.ui(), rename_wid(id));
+    let editing = |test: &SessionHarness| {
+        palantir::EditableLabel::is_editing(test.ui.window(), rename_wid(id))
+    };
     assert!(editing(&test), "the menu's Rename opens the editor");
     test.ui.type_text("Gone");
     test.ui.key(Key::Escape);
@@ -1129,6 +1244,36 @@ fn a_compounds_tab_renames_it_in_place() {
     test.prime(2);
     assert!(!editing(&test), "a locked compound's menu item");
     assert_eq!(name(&test), "Denoise");
+}
+
+/// A tab's menu moves it into a pane of its own, on the side the row names.
+#[test]
+fn a_tabs_menu_splits_the_dock() {
+    use palantir::DockOperation;
+    use scenarium::{Compound, CompoundId, Interface};
+
+    use crate::core::document::internals::insert_compound;
+    use crate::gui::pane::graph_ui::canvas;
+
+    let id = CompoundId::from_u128(1);
+    for (row, below) in [("Split right", false), ("Split down", true)] {
+        let mut fixture = DocumentFixture::default();
+        let compound = Compound::new("Denoise", Interface::default());
+        insert_compound(&mut fixture.document, id, compound);
+        fixture.document.layout.apply(DockOperation::OpenTab {
+            tab: TabRef::Graph(GraphId::Compound(id)),
+        });
+        let mut test = SessionHarness::new(fixture);
+        test.prime(2);
+        test.ui.right_click("Denoise");
+        test.prime(2);
+        test.ui.click(row);
+        test.prime(2);
+        let pane = |graph| test.ui.rect(canvas::outer_wid(graph)).expect("both show");
+        let (main, moved) = (pane(GraphId::Main), pane(GraphId::Compound(id)));
+        assert_eq!(moved.min.y > main.max().y, below, "{row}");
+        assert_eq!(moved.min.x > main.max().x, !below, "{row}");
+    }
 }
 
 /// Remove Unused takes a compound out, undo puts it back and redo takes it out again: no tab shows
