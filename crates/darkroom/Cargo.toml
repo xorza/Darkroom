@@ -20,6 +20,7 @@ glam = { workspace = true, features = ["i32", "serde", "std", "u32", "usize"] }
 imaginarium = { workspace = true }
 lens = { workspace = true }
 libraw = { workspace = true }
+lumos = { workspace = true, features = ["ml"] }
 palantir = { workspace = true, features = ["png"] }
 rfd = { workspace = true, features = ["wayland", "xdg-portal"] }
 ron = { workspace = true }

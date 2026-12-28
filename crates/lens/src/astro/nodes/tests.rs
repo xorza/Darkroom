@@ -8,8 +8,9 @@ use common::{ErrorChain, MutexExt, TempDir, fs};
 use imaginarium::{ChannelLayout, PlanarDesc, RasterFormat};
 use lumos::{
     AutoStretch, BgMode, CFA_EXTENSIONS, ColorBalance, ColorMode, Denoise, DrizzleScale, ExtractBg,
-    Hdr, LinearImage, LocalContrast, NeutralizeBg, OpError, PREVIEW_IMAGE_EXTENSIONS, Pixfrac,
-    Scnr, ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, StretchMethod, Threshold,
+    Hdr, LinearImage, LocalContrast, NeutralizeBg, OnnxRuntime, OpError, PREVIEW_IMAGE_EXTENSIONS,
+    Pixfrac, Scnr, ScnrProtection, SigmaThreshold, SourceProvenance, Stretch, StretchMethod,
+    Threshold,
 };
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
@@ -31,7 +32,7 @@ use crate::test_internals::{
 
 /// The astro library as the editor composes it, over the image library.
 fn library(model_paths: &MlModelPaths) -> Library {
-    let mut library = astro_library(model_paths);
+    let mut library = astro_library(model_paths, &OnnxRuntime::default());
     library.merge(image_library());
     library.build()
 }

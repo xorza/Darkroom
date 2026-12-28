@@ -173,6 +173,8 @@ pub use image_ops::ml::backend::OnnxModel;
 #[cfg(feature = "ml")]
 pub use image_ops::ml::ml_denoise::MlDenoise;
 #[cfg(feature = "ml")]
+pub use image_ops::ml::onnx_runtime::OnnxRuntime;
+#[cfg(feature = "ml")]
 pub use image_ops::ml::remove_stars::{RemoveStars, StarRemovalResult};
 pub use image_ops::stretch::{AutoStretch, ChannelCurves, ColorMode, Stretch, StretchMethod};
 

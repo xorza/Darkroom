@@ -3,6 +3,7 @@ use common::{CancelToken, fs};
 use crate::image::linear_image::LinearImage;
 use crate::image_ops::ml::backend::OnnxModel;
 use crate::image_ops::ml::ml_denoise::MlDenoise;
+use crate::image_ops::ml::onnx_runtime;
 use crate::internals::{init_tracing, real_data, visual};
 
 /// Mean |adjacent-pixel difference| of the intensity, a high-frequency noise proxy.
@@ -32,9 +33,12 @@ fn deepsnr_denoises() {
 
     // `apply` denoises in place; the comparison below needs the noisy original.
     let mut denoised = img.clone();
-    MlDenoise::new(OnnxModel::from_bytes(&weights).expect("the DeepSNR model loads"))
-        .apply(&mut denoised, &CancelToken::never())
-        .expect("denoise succeeds");
+    MlDenoise::new(
+        OnnxModel::from_bytes(onnx_runtime::test_internals::shared(), &weights)
+            .expect("the DeepSNR model loads"),
+    )
+    .apply(&mut denoised, &CancelToken::never())
+    .expect("denoise succeeds");
     visual::save_linear(&denoised, "ml_denoise/denoised");
 
     let in_hf = mean_adjacent_diff(&img);

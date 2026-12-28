@@ -630,7 +630,7 @@ mod tests {
     use lumos::{
         AlignStackConfig, BayerPattern, CalibrationReport, Combine, CombineReport, CosmicRayConfig,
         DarkComparison, DrizzleConfig, DrizzleReport, DrizzleSampling, DrizzleScale, DropShape,
-        FloatScale, FrameFilter, Framing, IngestConfig, LinearImage, Mosaic, Pixfrac,
+        FloatScale, FrameFilter, Framing, IngestConfig, LinearImage, Mosaic, OnnxRuntime, Pixfrac,
         QualityPlanes, Reference, RegistrationConfig, StackConfig, StarDetectionConfig,
         TemperatureSource, UndeclaredCfa,
     };
@@ -653,7 +653,7 @@ mod tests {
     fn each_input_reaches_its_own_field_of_the_run() {
         type Expect<'a> = &'a dyn Fn(&mut StackRequest);
 
-        let mut library = astro_library(&MlModelPaths::default());
+        let mut library = astro_library(&MlModelPaths::default(), &OnnxRuntime::default());
         library.merge(image_library());
         let library = library.build();
         let inputs = default_inputs(library.by_name("Stack Lights").unwrap());

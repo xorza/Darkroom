@@ -7,7 +7,7 @@ use std::path::Path;
 
 use common::{CancelToken, SerdeFormat, TempDir, USize2, env, fs};
 use imaginarium::{ColorFormat, InterleavedDesc, InterleavedImage, JpegQuality, RasterFormat};
-use lumos::{DecodeConfig, FloatScale, LoadCtx, Pedestal};
+use lumos::{DecodeConfig, FloatScale, LoadCtx, OnnxRuntime, Pedestal};
 use scenarium::{
     ConstValue, DataType, DynamicValue, Func, FuncBehavior, FuncId, InputDecl, Library, Numbered,
 };
@@ -54,7 +54,7 @@ fn unraised<'r>(outputs: &'r Reference, reference: &Reference) -> Vec<&'r str> {
 
 /// Every func of the crate, as the editor registers them.
 fn library() -> Library {
-    let mut library = astro_library(&MlModelPaths::default());
+    let mut library = astro_library(&MlModelPaths::default(), &OnnxRuntime::default());
     library.merge(image_library());
     library.merge(random_library());
     library.merge(fs_watch_library());

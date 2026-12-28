@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::{io, mem};
 
 use common::{FileIdentity, fs};
-use lumos::{MlDenoise, MlError, OnnxModel, RemoveStars};
+use lumos::{MlDenoise, MlError, OnnxModel, OnnxRuntime, RemoveStars};
 use scenarium::{
     AnyState, ConstValue, DataType, DynamicValue, FileKind, FileKindId, FileMode, Func, FuncId,
     InputDecl, Invocation, InvokeError, InvokeResult, LibraryBuilder, OutputDecl, async_lambda,
@@ -20,25 +20,31 @@ const STAR_REMOVAL_FUNC_ID: FuncId = FuncId::literal("60c31a76-eed4-467c-9ba3-5c
 /// ONNX model files.
 const ONNX_MODEL_FILE: FileKindId = FileKindId::literal("5bea0866-9834-4ddd-be25-4c4c5fe6d3c5");
 
-pub(crate) fn register(library: &mut LibraryBuilder, model_paths: &MlModelPaths) {
+pub(crate) fn register(
+    library: &mut LibraryBuilder,
+    model_paths: &MlModelPaths,
+    onnx: &OnnxRuntime,
+) {
     library.add_file_kind(ONNX_MODEL_FILE, FileKind::new("ONNX Model", ["onnx"]));
-    register_denoise(library, model_paths.denoise.as_deref());
-    register_star_removal(library, model_paths.star_removal.as_deref());
+    register_denoise(library, model_paths.denoise.as_deref(), onnx.clone());
+    register_star_removal(library, model_paths.star_removal.as_deref(), onnx.clone());
 }
 
-fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
+fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>, onnx: OnnxRuntime) {
     library.add(
         Func::builder(
             DENOISE_FUNC_ID,
             "ML Denoise",
             async_lambda!(move |Invocation { ctx, inputs, outputs, state, .. }| {
                 cancel = ctx.cancel_flag(),
+                onnx = onnx.clone(),
             } => {
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 1);
                 let path = PathBuf::from(inputs[1].required_fs_path());
                 let mut image = runtime::take_planes(0, mem::take(&mut inputs[0]))?;
-                let output = run_model(state, path, denoise, move |model: &mut MlDenoise| {
+                let load = move |bytes: &[u8]| denoise(&onnx, bytes);
+                let output = run_model(state, path, load, move |model: &mut MlDenoise| {
                     model.apply(&mut image, &cancel).map(|()| image)
                 })
                 .await?;
@@ -60,28 +66,34 @@ fn register_denoise(library: &mut LibraryBuilder, model_path: Option<&Path>) {
     );
 }
 
-fn register_star_removal(library: &mut LibraryBuilder, model_path: Option<&Path>) {
+fn register_star_removal(
+    library: &mut LibraryBuilder,
+    model_path: Option<&Path>,
+    onnx: OnnxRuntime,
+) {
     library.add(
         Func::builder(
             STAR_REMOVAL_FUNC_ID,
             "ML Star Removal",
             async_lambda!(move |Invocation { ctx, inputs, demand: output_demand, outputs, state, .. }| {
                 cancel = ctx.cancel_flag(),
+                onnx = onnx.clone(),
                 need_stars = !output_demand[1].is_skip(),
             } => {
                 debug_assert_eq!(inputs.len(), 2);
                 debug_assert_eq!(outputs.len(), 2);
                 let path = PathBuf::from(inputs[1].required_fs_path());
                 let mut image = runtime::take_planes(0, mem::take(&mut inputs[0]))?;
+                let load = move |bytes: &[u8]| star_removal(&onnx, bytes);
                 if need_stars {
-                    let result = run_model(state, path, star_removal, move |model: &mut RemoveStars| {
+                    let result = run_model(state, path, load, move |model: &mut RemoveStars| {
                         model.split(image, &cancel)
                     })
                     .await?;
                     outputs[0] = DynamicValue::from_custom(Image::from(result.starless));
                     outputs[1] = DynamicValue::from_custom(Image::from(result.stars));
                 } else {
-                    let starless = run_model(state, path, star_removal, move |model: &mut RemoveStars| {
+                    let starless = run_model(state, path, load, move |model: &mut RemoveStars| {
                         model.apply(&mut image, &cancel).map(|()| image)
                     })
                     .await?;
@@ -146,12 +158,12 @@ fn invoke_error(error: MlError) -> InvokeError {
     }
 }
 
-fn denoise(model: &[u8]) -> Result<MlDenoise, MlError> {
-    Ok(MlDenoise::new(OnnxModel::from_bytes(model)?))
+fn denoise(onnx: &OnnxRuntime, model: &[u8]) -> Result<MlDenoise, MlError> {
+    Ok(MlDenoise::new(OnnxModel::from_bytes(onnx, model)?))
 }
 
-fn star_removal(model: &[u8]) -> Result<RemoveStars, MlError> {
-    Ok(RemoveStars::new(OnnxModel::from_bytes(model)?))
+fn star_removal(onnx: &OnnxRuntime, model: &[u8]) -> Result<RemoveStars, MlError> {
+    Ok(RemoveStars::new(OnnxModel::from_bytes(onnx, model)?))
 }
 
 /// `op` over the model of the file at `path`, on the blocking pool. The model is `state`'s where it
@@ -159,7 +171,7 @@ fn star_removal(model: &[u8]) -> Result<RemoveStars, MlError> {
 async fn run_model<T, R>(
     state: &mut AnyState,
     path: PathBuf,
-    load: fn(&[u8]) -> Result<T, MlError>,
+    load: impl FnOnce(&[u8]) -> Result<T, MlError> + Send + 'static,
     op: impl FnOnce(&mut T) -> Result<R, MlError> + Send + 'static,
 ) -> InvokeResult<R>
 where

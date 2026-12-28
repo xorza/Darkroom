@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
+use lumos::OnnxRuntime;
 use scenarium::{Library as ScenariumLibrary, LibraryBuilder};
 use scenarium::{math_library, system_library, worker_events_library};
 
@@ -14,6 +15,8 @@ pub(crate) struct RuntimeLibrary {
     /// The registry as last composed, replaced whole on a recompose.
     cur: ScenariumLibrary,
     model_paths: MlModelPaths,
+    /// Kept across recomposes, as a process starts one.
+    onnx: OnnxRuntime,
     /// Where the preview func's lambda publishes. Captured by every recomposed snapshot, so values
     /// in flight survive a rebuild.
     outbox: Arc<WorkerOutbox>,
@@ -21,9 +24,11 @@ pub(crate) struct RuntimeLibrary {
 
 impl RuntimeLibrary {
     pub(crate) fn new(model_paths: &MlModelPaths, outbox: Arc<WorkerOutbox>) -> Self {
+        let onnx = OnnxRuntime::default();
         Self {
-            cur: compose(model_paths, &outbox),
+            cur: compose(model_paths, &onnx, &outbox),
             model_paths: model_paths.clone(),
+            onnx,
             outbox,
         }
     }
@@ -37,7 +42,7 @@ impl RuntimeLibrary {
     }
 
     fn recompose(&mut self) {
-        self.cur = compose(&self.model_paths, &self.outbox);
+        self.cur = compose(&self.model_paths, &self.onnx, &self.outbox);
     }
 
     pub(crate) const fn cur(&self) -> &ScenariumLibrary {
@@ -45,7 +50,11 @@ impl RuntimeLibrary {
     }
 }
 
-fn compose(model_paths: &MlModelPaths, outbox: &Arc<WorkerOutbox>) -> ScenariumLibrary {
+fn compose(
+    model_paths: &MlModelPaths,
+    onnx: &OnnxRuntime,
+    outbox: &Arc<WorkerOutbox>,
+) -> ScenariumLibrary {
     let mut library = LibraryBuilder::default();
     preview_func::register(&mut library, Arc::clone(outbox));
     library.merge(math_library());
@@ -54,7 +63,7 @@ fn compose(model_paths: &MlModelPaths, outbox: &Arc<WorkerOutbox>) -> ScenariumL
     library.merge(fs_watch_library());
     library.merge(random_library());
     library.merge(image_library());
-    library.merge(astro_library(model_paths));
+    library.merge(astro_library(model_paths, onnx));
     library.build()
 }
 
@@ -80,6 +89,7 @@ mod tests {
     use std::sync::Arc;
 
     use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
+    use lumos::OnnxRuntime;
     use scenarium::{
         Binding, DataType, GraphId, GraphSet, InputPort, LibraryBuilder, math_library,
         system_library, worker_events_library,
@@ -100,9 +110,9 @@ mod tests {
             fs_watch_library(),
             random_library(),
             image_library(),
-            astro_library(&paths),
+            astro_library(&paths, &OnnxRuntime::default()),
         ];
-        let library = compose(&paths, &Arc::default());
+        let library = compose(&paths, &OnnxRuntime::default(), &Arc::default());
         let (preview, display) = (1, 1);
         assert_eq!(
             library.iter().count(),
@@ -119,7 +129,11 @@ mod tests {
     /// Checked: built-ins, custom and enum types, and every file kind a port takes.
     #[test]
     fn every_type_name_is_title_case() {
-        let library = compose(&MlModelPaths::default(), &Arc::default());
+        let library = compose(
+            &MlModelPaths::default(),
+            &OnnxRuntime::default(),
+            &Arc::default(),
+        );
         let ports = library.iter().flat_map(|func| {
             let inputs = func.inputs().iter().map(|input| input.data_type);
             inputs.chain(func.outputs().iter().map(|output| output.data_type))
@@ -163,7 +177,11 @@ mod tests {
     /// each input of the library.
     #[test]
     fn every_input_takes_the_constant_it_starts_with() {
-        let library = compose(&MlModelPaths::default(), &Arc::default());
+        let library = compose(
+            &MlModelPaths::default(),
+            &OnnxRuntime::default(),
+            &Arc::default(),
+        );
         let mut started = 0;
         for func in &library {
             let mut graphs = GraphSet::default();
@@ -196,7 +214,7 @@ mod tests {
     #[test]
     fn a_set_model_path_is_a_default_and_an_unset_one_is_none() {
         let path_defaults = |paths: &MlModelPaths| -> Vec<PathBuf> {
-            let library = compose(paths, &Arc::default());
+            let library = compose(paths, &OnnxRuntime::default(), &Arc::default());
             library
                 .iter()
                 .flat_map(|func| func.inputs().iter())

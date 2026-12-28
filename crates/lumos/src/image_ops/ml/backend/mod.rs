@@ -13,6 +13,7 @@ use std::f64::consts;
 use common::{CancelToken, Libm};
 use imaginarium::PlanarDesc;
 use ort::session::Session;
+use ort::session::builder::AutoDevicePolicy;
 use ort::value::TensorRef;
 
 use crate::bit_buffer2::BitBuffer2;
@@ -20,6 +21,7 @@ use crate::error::Cancelled;
 use crate::image::linear_image::LinearImage;
 use crate::image::metadata::derived_facts::Edit;
 use crate::image_ops::error::MlError;
+use crate::image_ops::ml::onnx_runtime::OnnxRuntime;
 use glam::USizeVec2;
 
 pub(crate) const WINDOW: usize = 512;
@@ -40,13 +42,18 @@ pub struct OnnxModel {
 }
 
 impl OnnxModel {
-    /// The model a `.onnx` file's bytes hold, its weights copied (111 to 125 MiB for the nets these
-    /// filters run).
+    /// The model a `.onnx` file's bytes hold, loaded into `runtime`, its weights copied (111 to 125
+    /// MiB for the nets these filters run).
     ///
     /// # Errors
     /// [`MlError::Model`] when ONNX Runtime cannot start or parse the model.
-    pub fn from_bytes(model: &[u8]) -> Result<Self, MlError> {
-        let session = Session::builder()?.commit_from_memory(model)?;
+    pub fn from_bytes(runtime: &OnnxRuntime, model: &[u8]) -> Result<Self, MlError> {
+        // On the CPU on every system: `ort` prefers an NPU, and on macOS always takes CoreML, whose
+        // values differ enough to see and which ran the denoiser at half the speed.
+        let session = Session::builder(&runtime.environment()?)?
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(ort::Error::from)?
+            .commit_from_memory(model)?;
         Ok(Self { session })
     }
 

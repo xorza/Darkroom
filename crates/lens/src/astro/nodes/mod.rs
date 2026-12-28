@@ -9,7 +9,7 @@ mod stacking;
 
 use std::path::PathBuf;
 
-use lumos::Framing;
+use lumos::{Framing, OnnxRuntime};
 use scenarium::{CustomType, LibraryBuilder};
 
 use crate::astro::config;
@@ -28,7 +28,8 @@ pub struct MlModelPaths {
     pub star_removal: Option<PathBuf>,
 }
 
-pub fn astro_library(model_paths: &MlModelPaths) -> LibraryBuilder {
+/// The Astro nodes, the ML ones defaulting to `model_paths` and loading their models into `onnx`.
+pub fn astro_library(model_paths: &MlModelPaths, onnx: &OnnxRuntime) -> LibraryBuilder {
     let mut library = LibraryBuilder::default();
     library.add_custom_type(MASTERS_TYPE_ID, CustomType::new("Masters"));
     library.add_custom_type(LIGHT_SET_TYPE_ID, CustomType::new("Light Set"));
@@ -39,7 +40,7 @@ pub fn astro_library(model_paths: &MlModelPaths) -> LibraryBuilder {
     calibration::register(&mut library);
     stacking::register(&mut library);
     processing::register(&mut library);
-    ml::register(&mut library, model_paths);
+    ml::register(&mut library, model_paths, onnx);
     library
 }
 

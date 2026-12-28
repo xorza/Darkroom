@@ -10,6 +10,7 @@
 
 pub(crate) mod backend;
 pub(crate) mod ml_denoise;
+pub(crate) mod onnx_runtime;
 pub(crate) mod remove_stars;
 
 #[cfg(test)]

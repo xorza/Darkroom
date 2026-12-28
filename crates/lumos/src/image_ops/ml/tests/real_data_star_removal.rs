@@ -1,6 +1,7 @@
 use common::{CancelToken, fs};
 
 use crate::image_ops::ml::backend::OnnxModel;
+use crate::image_ops::ml::onnx_runtime;
 use crate::image_ops::ml::remove_stars::RemoveStars;
 use crate::internals::{init_tracing, real_data, visual};
 
@@ -20,8 +21,10 @@ fn starnet_removes_stars() {
     // Captured before `split` consumes `img`.
     let input = img.intensity_plane();
 
-    let mut remove =
-        RemoveStars::new(OnnxModel::from_bytes(&weights).expect("the StarNet model loads"));
+    let mut remove = RemoveStars::new(
+        OnnxModel::from_bytes(onnx_runtime::test_internals::shared(), &weights)
+            .expect("the StarNet model loads"),
+    );
     // The starless-only path must reproduce `split`'s `starless` exactly; `apply` overwrites in
     // place, so it gets its own copy.
     let mut starless_only = img.clone();

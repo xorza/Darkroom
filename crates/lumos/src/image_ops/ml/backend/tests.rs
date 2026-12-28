@@ -6,6 +6,7 @@ use imaginarium::PlanarImage;
 use crate::image::flags::pixel_flags::PixelFlags;
 use crate::image::flags::quality_flags::QualityFlags;
 use crate::image_ops::ml::backend::*;
+use crate::image_ops::ml::onnx_runtime;
 use crate::internals::assertions::{assert_close, bits};
 use common::USize2;
 
@@ -220,10 +221,35 @@ fn a_frame_under_a_tile_is_refused() {
     }
 }
 
+/// `y = x · x` over one tile: ONNX IR 8, opset 13, a single `Mul` node.
+const SQUARE_MODEL: &[u8] = b"\x08\x08:Q\x0a\x0e\x0a\x01x\x0a\x01x\x12\x01y\x22\x03Mul\x12\x01gZ\x1d\x0a\x01x\x12\x18\x0a\x16\x08\x01\x12\x12\x0a\x02\x08\x01\x0a\x03\x08\x80\x04\x0a\x03\x08\x80\x04\x0a\x02\x08\x03b\x1d\x0a\x01y\x12\x18\x0a\x16\x08\x01\x12\x12\x0a\x02\x08\x01\x0a\x03\x08\x80\x04\x0a\x03\x08\x80\x04\x0a\x02\x08\x03B\x04\x0a\x00\x10\x0d";
+
+/// A model computes in f32, on the CPU: each sample squared is the f32 product to the bit, which
+/// CoreML's is not. A second model loads into the runtime the first
+/// started, and a second runtime is refused.
+#[test]
+fn a_model_computes_in_f32_and_a_process_has_one_runtime() {
+    let runtime = onnx_runtime::test_internals::shared();
+    let input: Vec<f32> = (0..WINDOW * WINDOW * 3)
+        .map(|i| i as f32 / (WINDOW * WINDOW * 3) as f32)
+        .collect();
+    let squares: Vec<f32> = input.iter().map(|v| v * v).collect();
+    for _ in 0..2 {
+        let mut model = OnnxModel::from_bytes(runtime, SQUARE_MODEL).unwrap();
+        let mut output = vec![0.0; input.len()];
+        model.infer(&input, &mut output).unwrap();
+        assert_eq!(bits(&output), bits(&squares));
+    }
+
+    let second = OnnxModel::from_bytes(&OnnxRuntime::default(), SQUARE_MODEL).unwrap_err();
+    assert!(matches!(second, MlError::Model(_)), "{second:?}");
+}
+
 /// Bytes that hold no model are the model's own error.
 #[test]
 fn bytes_of_no_model_are_refused() {
-    let error = OnnxModel::from_bytes(b"not a model").unwrap_err();
+    let error =
+        OnnxModel::from_bytes(onnx_runtime::test_internals::shared(), b"not a model").unwrap_err();
     assert!(matches!(error, MlError::Model(_)), "{error:?}");
 }
 
