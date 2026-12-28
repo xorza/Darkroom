@@ -1476,7 +1476,7 @@ impl App {
 
     /// Record the window, under [`Self::window_settings`].
     fn show(&self, ui: &mut Ui) {
-        ui.on_close_request(|| UiAction::App(AppCommand::Quit));
+        ui.on_close_request(|()| UiAction::App(AppCommand::Quit));
         // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
         self.record_dialog(ui);
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
