@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use common::par;
+use common::par::{self, OwnedSlotJob, SlotJob};
 use imaginarium::PlanarDesc;
 
 use crate::error::Cancelled;
@@ -145,7 +145,7 @@ impl<'a> FrameIntake<'a> {
         &self,
         frames: impl IntoIterator<Item = usize>,
         slots: &mut [S],
-        job: impl Fn(&mut S, usize) -> Result<R, E> + Sync,
+        job: impl SlotJob<S, R, E>,
     ) -> Result<Vec<R>, E>
     where
         S: Send,
@@ -171,7 +171,7 @@ impl<'a> FrameIntake<'a> {
         &self,
         items: Vec<T>,
         slots: &mut [S],
-        job: impl Fn(&mut S, usize, T) -> Result<R, E> + Sync,
+        job: impl OwnedSlotJob<T, S, R, E>,
     ) -> Result<Vec<R>, E>
     where
         T: Send,

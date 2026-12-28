@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{slice, thread};
 
-use palantir::ShownFrame;
-use palantir::{AgentWindow, InspectedWidget, PlayError, UiCommands, Window};
+use palantir::{AgentWindow, AppQuery, AppRead, InspectedWidget, PlayError};
 
 use crate::driver::action::Play;
 use crate::driver::error::DriverError;
@@ -56,7 +55,7 @@ impl Backend {
     /// hidden window answers and its next settle ends as it would have.
     pub(crate) fn read<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&App, ShownFrame<'_>) -> R + Send + 'static,
+        f: impl AppRead<App, R>,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {
@@ -71,7 +70,7 @@ impl Backend {
     /// window's thread ends the process, as any panic there does.
     pub(crate) fn with_app<R: Send + 'static>(
         &mut self,
-        f: impl FnOnce(&mut App, &Window, &mut UiCommands) -> R + Send + 'static,
+        f: impl AppQuery<App, R>,
     ) -> Result<R, DriverError> {
         self.running()?;
         let answered = match self {

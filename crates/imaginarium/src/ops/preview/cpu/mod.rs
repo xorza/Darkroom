@@ -8,7 +8,7 @@ use crate::color::color_format::{ChannelCount, ColorFormat, SampleType};
 use crate::color::sample::Sample;
 use crate::interleaved::interleaved_desc::InterleavedDesc;
 use crate::interleaved::interleaved_image::InterleavedImage;
-use crate::ops::preview::Preview;
+use crate::ops::preview::{PlaneRowMap, Preview};
 use crate::planar::planar_image::PlanarImage;
 
 /// Area-averages `input` to `params`' target size, fused with the conversion to `RGBA_U8`.
@@ -43,12 +43,11 @@ pub(super) fn generate_planar(params: Preview, input: &PlanarImage) -> Interleav
     }
 }
 
-/// [`generate_planar`] of the planes through `map`, which writes a source row of a channel into the
-/// row beside it.
+/// [`generate_planar`] of the planes through `map`.
 pub(super) fn generate_mapped(
     params: Preview,
     input: &PlanarImage,
-    map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+    map: impl PlaneRowMap,
 ) -> InterleavedImage {
     let target = target(params);
     let size = input.desc().size();
@@ -272,7 +271,7 @@ fn mapped<const N: usize>(
     planes: [&[f32]; N],
     size: USize2,
     target: USize2,
-    map: impl Fn(usize, &[f32], &mut [f32]) + Sync,
+    map: impl PlaneRowMap,
 ) -> InterleavedImage {
     let mut out = InterleavedImage::new_zeroed(InterleavedDesc::new(target, ColorFormat::RGBA_U8));
     let cols: Vec<Range<usize>> = (0..target.width)

@@ -24,7 +24,7 @@ use crate::image::metadata::image_metadata::ImageMetadata;
 use crate::image::metadata::observation_header::ObservationHeader;
 use crate::internals::assertions::bits;
 use crate::internals::cfa::constant_cfa;
-use crate::internals::fits::rewrite_fits;
+use crate::internals::fits::{HduEdit, rewrite_fits};
 use crate::io::error::{ImageError, LoadError};
 use crate::io::fits::error::{FitsLoadError, FitsRefusal};
 use crate::io::fits::lumos_format::{FORMAT_KEYWORD, VERSION_KEYWORD};
@@ -268,7 +268,7 @@ fn prepared_master_fits_bundle_round_trips_flat_and_calibration_bit_exactly() {
     // defect table, whose rows are 17 bytes: KIND, INDEX (8, big-endian), EXCESS (4), NOISE (4);
     // hot 5 and 10, then cold 10.
     let malformed = dir.join("malformed.fits");
-    let refused = |edit: &mut dyn FnMut(usize, &mut Header, &mut Vec<u8>) -> bool| {
+    let refused = |edit: &mut dyn HduEdit| {
         fs::write(&malformed, &cache_bytes).unwrap();
         rewrite_fits(&malformed, edit);
         CalibrationMasters::read_bundle(&malformed, &CancelToken::never()).unwrap_err()

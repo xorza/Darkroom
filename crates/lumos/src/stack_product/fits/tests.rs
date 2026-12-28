@@ -2,7 +2,6 @@ use std::error::Error;
 
 use common::{Buffer2, TempDir, fs};
 use fits_well::FitsReader;
-use fits_well::header::Header;
 use fits_well::image::{Bitpix, Scaling};
 use imaginarium::PlanarImage;
 
@@ -21,7 +20,7 @@ use crate::image::metadata::temperature_difference::TemperatureDifference;
 use crate::image::metadata::temperature_source::TemperatureSource;
 use crate::image::quality_map::QualityMap;
 use crate::internals::assertions::bits;
-use crate::internals::fits::{fits_refusal, rewrite_fits};
+use crate::internals::fits::{HduEdit, fits_refusal, rewrite_fits};
 use crate::io::fits::error::FitsRefusal;
 use crate::io::fits::lumos_extension::LumosExtension;
 use crate::io::load_ctx::LoadCtx;
@@ -33,9 +32,6 @@ use crate::stack_product::run_report::{
 };
 use crate::stack_product::weight_plane::{WeightKind, WeightPlane};
 use common::USize2;
-
-/// An edit of one HDU by index: its header and data, `false` to drop it.
-type Edit = Box<dyn FnMut(usize, &mut Header, &mut Vec<u8>) -> bool>;
 
 const SIZE: USize2 = USize2::new(4, 3);
 /// The pixel that holds no measurement, and the one that saturated.
@@ -404,7 +400,7 @@ fn a_product_edited_out_of_its_format_is_refused() {
     let source = dir.join("product.fits");
     rgb_product().write_fits(&source).unwrap();
     let pixel_count = SIZE.pixel_count();
-    let cases: Vec<(&str, Edit, Refused)> = vec![
+    let cases: Vec<(&str, Box<dyn HduEdit>, Refused)> = vec![
         (
             "no product version",
             Box::new(|idx, header, _| {

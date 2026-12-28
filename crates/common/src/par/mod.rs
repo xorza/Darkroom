@@ -136,6 +136,20 @@ pub fn copy_from_slice<T: Copy + Send + Sync>(target: &mut [T], source: &[T]) {
         .for_each(|(target, source)| target.copy_from_slice(source));
 }
 
+/// What [`slots`] runs for each index, on the slot it is given: a name for each closure that does.
+/// Nothing implements it by hand.
+pub trait SlotJob<S, R, E>: Fn(&mut S, usize) -> Result<R, E> + Sync {}
+
+impl<S, R, E, F> SlotJob<S, R, E> for F where F: Fn(&mut S, usize) -> Result<R, E> + Sync {}
+
+/// [`SlotJob`] for [`slots_owned`], given the index's item too.
+pub trait OwnedSlotJob<T, S, R, E>: Fn(&mut S, usize, T) -> Result<R, E> + Sync {}
+
+impl<T, S, R, E, F> OwnedSlotJob<T, S, R, E> for F where
+    F: Fn(&mut S, usize, T) -> Result<R, E> + Sync
+{
+}
+
 /// Run `job` over `0..len` with up to `slots.len()` jobs in flight. Results retain index order.
 ///
 /// Each slot has a dedicated thread so jobs can start parallel loops safely. Free slots take the
@@ -144,11 +158,7 @@ pub fn copy_from_slice<T: Copy + Send + Sync>(target: &mut [T], source: &[T]) {
 ///
 /// # Panics
 /// With no slots or inside a parallel loop.
-pub fn slots<S, R, E>(
-    len: usize,
-    slots: &mut [S],
-    job: impl Fn(&mut S, usize) -> Result<R, E> + Sync,
-) -> Result<Vec<R>, E>
+pub fn slots<S, R, E>(len: usize, slots: &mut [S], job: impl SlotJob<S, R, E>) -> Result<Vec<R>, E>
 where
     S: Send,
     R: Send,
@@ -216,7 +226,7 @@ where
 pub fn slots_owned<T, S, R, E>(
     items: Vec<T>,
     slots: &mut [S],
-    job: impl Fn(&mut S, usize, T) -> Result<R, E> + Sync,
+    job: impl OwnedSlotJob<T, S, R, E>,
 ) -> Result<Vec<R>, E>
 where
     T: Send,
