@@ -20,8 +20,7 @@ use crate::io::load_ctx::LoadCtx;
 use crate::progress::stacking_progress::StackingStage;
 use crate::progress::stage_counter::StageCounter;
 
-/// One run's frame intake: it checks and measures each frame, divides threads among concurrent
-/// decodes, and takes a bounded number at a time until cancelled, reporting progress.
+/// One run's frame intake: it checks and measures each frame, until cancelled, and reports progress.
 ///
 /// Every decoded frame passes the checks before it is parked, in one order (geometry against the
 /// run's, facts against frame 0's once known, then samples), and is measured before the warp, a
@@ -40,17 +39,15 @@ pub(crate) struct FrameIntake<'a> {
     /// Each frame's facts once they passed, by frame index, one writer each. Frame 0's are the
     /// set's.
     facts: Box<[OnceLock<FrameFacts>]>,
-    ctx: LoadCtx,
+    ctx: &'a LoadCtx,
     done: StageCounter<'a>,
 }
 
-/// What an intake needs besides the run: the frames' shape, count, decode concurrency, and the
-/// progress stage.
+/// What an intake needs besides the run: the frames' shape, their count and the progress stage.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct IntakePlan {
     pub(crate) desc: PlanarDesc,
     pub(crate) frame_count: usize,
-    pub(crate) decode_slots: usize,
     pub(crate) stage: StackingStage,
 }
 
@@ -59,13 +56,13 @@ impl<'a> FrameIntake<'a> {
         Self {
             desc: plan.desc,
             facts: (0..plan.frame_count).map(|_| OnceLock::new()).collect(),
-            ctx: run.ctx.for_decode_slots(plan.decode_slots.max(1)),
+            ctx: &run.ctx,
             done: StageCounter::new(&run.progress, plan.stage, plan.frame_count),
         }
     }
 
     pub(crate) const fn ctx(&self) -> &LoadCtx {
-        &self.ctx
+        self.ctx
     }
 
     pub(crate) const fn desc(&self) -> PlanarDesc {
@@ -239,7 +236,6 @@ mod tests {
         IntakePlan {
             desc,
             frame_count,
-            decode_slots: 1,
             stage: StackingStage::Loading,
         }
     }

@@ -103,7 +103,6 @@ impl StoredSet {
             IntakePlan {
                 desc,
                 frame_count: paths.len(),
-                decode_slots: decode.width.units,
                 stage: StackingStage::Loading,
             },
             &run,

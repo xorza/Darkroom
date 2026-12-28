@@ -17,17 +17,18 @@ enum Container {
 
 /// A TIFF field type and the bytes one value of it takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Byte = 1,
     Ascii = 2,
     Short = 3,
     Long = 4,
+    Undefined = 7,
 }
 
 impl Kind {
     const fn bytes(self) -> usize {
         match self {
-            Self::Byte | Self::Ascii => 1,
+            Self::Byte | Self::Ascii | Self::Undefined => 1,
             Self::Short => 2,
             Self::Long => 4,
         }
@@ -35,14 +36,14 @@ impl Kind {
 }
 
 #[derive(Debug)]
-struct Field {
+pub(crate) struct Field {
     tag: u16,
     kind: Kind,
     values: Vec<u32>,
 }
 
 impl Field {
-    fn new(tag: u16, kind: Kind, values: impl IntoIterator<Item = u32>) -> Self {
+    pub(crate) fn new(tag: u16, kind: Kind, values: impl IntoIterator<Item = u32>) -> Self {
         Self {
             tag,
             kind,
@@ -50,7 +51,7 @@ impl Field {
         }
     }
 
-    fn text(tag: u16, text: &str) -> Self {
+    pub(crate) fn text(tag: u16, text: &str) -> Self {
         Self::new(tag, Kind::Ascii, text.bytes().chain([0]).map(u32::from))
     }
 
@@ -189,10 +190,19 @@ fn file(
         at += chunk.len() as u32;
     }
 
+    let mut out = directory(&fields);
+    assert_eq!(out.len(), samples);
+    out.extend(chunks.iter().flatten());
+    out
+}
+
+/// A little-endian TIFF of one directory of `fields`, in tag order, and no samples.
+pub(crate) fn directory(fields: &[Field]) -> Vec<u8> {
+    let beside = HEADER_BYTES + 2 + 12 * fields.len() + 4;
     let mut out = b"II*\0\x08\0\0\0".to_vec();
     out.extend((fields.len() as u16).to_le_bytes());
     let mut values = Vec::new();
-    for field in &fields {
+    for field in fields {
         out.extend(field.tag.to_le_bytes());
         out.extend((field.kind as u16).to_le_bytes());
         out.extend((field.values.len() as u32).to_le_bytes());
@@ -208,8 +218,6 @@ fn file(
     }
     out.extend([0; 4]);
     out.extend(values);
-    assert_eq!(out.len(), samples);
-    out.extend(chunks.iter().flatten());
     out
 }
 
@@ -222,9 +230,11 @@ fn lossless_jpeg_stream(size: USize2, value: u16) -> Vec<u8> {
     assert!(category < 16, "a difference of 16 bits has no extra bits");
     let [high, wide] = [size.height, size.width].map(|side| (side as u16).to_be_bytes());
     let mut out = vec![0xff, 0xd8];
-    // Seventeen categories, each its own 5-bit code.
-    out.extend([0xff, 0xc4, 0, 2 + 1 + 16 + 17, 0, 0, 0, 0, 0, 17]);
-    out.extend([0; 11]);
+    // Seventeen categories: a 5-bit code for each but the last, which no stream holds. Its 16 bits
+    // make a reader look as far ahead as a camera's table does.
+    out.extend([0xff, 0xc4, 0, 2 + 1 + 16 + 17, 0, 0, 0, 0, 0, 16]);
+    out.extend([0; 10]);
+    out.push(1);
     out.extend(0..17);
     out.extend([
         0xff, 0xc3, 0, 11, 16, high[0], high[1], wide[0], wide[1], 1, 1, 0x11, 0,

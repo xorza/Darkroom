@@ -155,7 +155,7 @@ impl AlignStackRun<'_> {
         // Bounded by the plan, which charges each in-flight light its decode and the detector's
         // whole working set. The RAW decode cannot stop midway, so the bound is also what a cancel
         // drains.
-        let intake = self.intake(shape.desc, count, slots);
+        let intake = self.intake(shape.desc, count);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
         let (parked_count, masters) = match &lights {
             LightSource::Files(files) => (
@@ -452,11 +452,11 @@ impl AlignStackRun<'_> {
             resident = pass.resident_frames,
             "Preparing, detecting and registering lights in one pass"
         );
-        let intake = self.intake(shape.desc, count, slots);
+        let intake = self.intake(shape.desc, count);
         let mut workers = LightWorker::slots(&self.config.detection, slots);
 
         Cancelled::check(self.cancel())?;
-        // The reference decodes alone, on every thread a decode may use.
+        // The reference decodes alone, the whole pool its own.
         let light = files.prepare(
             reference,
             &ingest.ctx,
@@ -554,12 +554,11 @@ impl AlignStackRun<'_> {
         }
     }
 
-    fn intake(&self, desc: PlanarDesc, count: usize, slots: usize) -> FrameIntake<'_> {
+    fn intake(&self, desc: PlanarDesc, count: usize) -> FrameIntake<'_> {
         FrameIntake::new(
             IntakePlan {
                 desc,
                 frame_count: count,
-                decode_slots: slots,
                 stage: StackingStage::Preparing,
             },
             &self.ingest,

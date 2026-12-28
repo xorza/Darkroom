@@ -1,3 +1,6 @@
+use std::array;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use crate::sys;
 
@@ -50,7 +53,7 @@ fn the_shims_read_a_sensor_dump_as_plain() {
             0
         );
         assert_eq!((enc_type, image_levels), (-1, -1), "nothing written");
-        let mut clock: [core::ffi::c_char; 20] = [0; 20];
+        let mut clock: [c_char; 20] = [0; 20];
         assert_eq!(
             libraw_lumos_camera_clock(raw, clock.as_mut_ptr(), clock.len()),
             0,
@@ -60,13 +63,22 @@ fn the_shims_read_a_sensor_dump_as_plain() {
     }
 }
 
-/// The library carries OpenMP exactly when [`crate::OPENMP`] says so; setting the decode threads is
-/// harmless either way.
+/// Every index below the count runs once, none for a count of 0.
 #[test]
-fn the_build_carries_openmp_where_the_toolchain_links_it() {
-    // SAFETY: both shims take plain integers.
-    unsafe {
-        libraw_lumos_set_decode_threads(2);
-        assert_eq!(libraw_lumos_openmp() != 0, crate::OPENMP);
+fn a_loop_runs_each_index_once() {
+    unsafe extern "C" fn count_run(context: *mut c_void, idx: c_int) {
+        // SAFETY: `context` is the `runs` below, which outlives the loop and is only read.
+        let runs = unsafe { &*context.cast::<[AtomicUsize; 100]>() };
+        runs[usize::try_from(idx).unwrap()].fetch_add(1, Ordering::Relaxed);
+    }
+    for count in [0, 1, 100] {
+        let runs: [AtomicUsize; 100] = array::from_fn(|_| AtomicUsize::new(0));
+        let context = (&raw const runs).cast_mut().cast::<c_void>();
+        // SAFETY: `count_run` reads `runs` through atomics alone, and every index is within it.
+        unsafe { for_each(count, count_run, context) };
+        for (idx, runs) in runs.iter().enumerate() {
+            let expected = usize::from(idx < usize::try_from(count).unwrap());
+            assert_eq!(runs.load(Ordering::Relaxed), expected, "{idx} of {count}");
+        }
     }
 }

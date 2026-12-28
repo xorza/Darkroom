@@ -97,7 +97,7 @@ fn load_rejects_invalid_files() {
 /// one-pixel margins, RGGB, as `dump` describes it.
 fn bayer_dump(samples: &Buffer2<u16>, dump: BayerDump) -> Result<UnpackedRaw, RawError> {
     let libraw = Libraw::open_bayer(samples, dump, &CancelToken::never())?;
-    UnpackedRaw::unpack(libraw, 1)
+    UnpackedRaw::unpack(libraw)
 }
 
 /// The preview is the science frame demosaicked and clamped, bit for bit, and what lies in the
@@ -483,7 +483,7 @@ fn a_cancelled_token_stops_libraw() {
     let libraw = Libraw::open_bayer(&samples, BayerDump::default(), &cancel).unwrap();
     cancel.cancel();
     let path = Path::new("bayer-dump");
-    let error = UnpackedRaw::unpack(libraw, 1).unwrap_err();
+    let error = UnpackedRaw::unpack(libraw).unwrap_err();
     assert!(
         matches!(
             error,
@@ -552,7 +552,7 @@ fn the_file_goes_once_the_sensor_data_is_unpacked() {
     let samples = Buffer2::from_fn((24, 24), |at| 1000 + (at.x * 24 + at.y) as u16);
     let mut libraw =
         Libraw::open_bayer(&samples, BayerDump::default(), &CancelToken::never()).unwrap();
-    libraw.unpack(1).unwrap();
+    libraw.unpack().unwrap();
     let raw = libraw.raw_image().unwrap().to_vec();
     libraw.release_file();
     assert_eq!(libraw.file_len(), 0);

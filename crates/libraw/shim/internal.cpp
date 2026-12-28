@@ -5,35 +5,123 @@
 #define LIBRAW_LIBRARY_BUILD
 #include "libraw/libraw.h"
 
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
+#include <exception>
+#include <mutex>
+#include <type_traits>
+#include <vector>
 
 #if defined(_MSC_VER) && !defined(_CPPUNWIND)
 #error "LibRaw throws, and MSVC unwinds nothing without /EHsc"
 #endif
 
-extern "C" void libraw_lumos_set_decode_threads(int threads)
+extern "C"
 {
-#ifdef _OPENMP
-  omp_set_num_threads(threads);
-#else
-  (void)threads;
-#endif
+  typedef void (*Job)(void *context, int idx);
+  // Runs `job` for each index below `count`, in any order and on any threads, and returns once every
+  // one is done: `for_each` of `src/shim/mod.rs`.
+  typedef void (*ForEach)(int count, Job job, void *context);
 }
 
-extern "C" unsigned libraw_lumos_openmp(void)
+namespace
 {
-#ifdef _OPENMP
-  return 1;
-#else
-  return 0;
-#endif
+// LibRaw with the loops its header opens "to make parallel decoder" on the caller's threads.
+class ParallelLibRaw final : public LibRaw
+{
+public:
+  explicit ParallelLibRaw(ForEach for_each) : for_each(for_each)
+  {
+    static_assert(std::is_same<decltype(memmgr), SharedMemmgr>::value,
+                  "LibRaw's decoders allocate from the threads they run on");
+  }
+
+protected:
+  void fuji_decode_loop(fuji_compressed_params *params, int count, INT64 *offsets, unsigned *sizes,
+                        uchar *q_bases) override
+  {
+    // The bases of one strip, as `fuji_compressed_load_raw` lays them out.
+    const int stride = (libraw_internal_data.unpacker_data.fuji_total_lines + 0xF) & ~0xF;
+    each(count, [&](int idx) {
+      fuji_decode_strip(params, idx, offsets[idx], sizes[idx], q_bases ? q_bases + idx * stride : nullptr);
+    });
+  }
+
+  void crxLoadDecodeLoop(void *image, int count) override
+  {
+    std::vector<int> failed(count);
+    each(count, [&](int idx) { failed[idx] = crxDecodePlane(image, idx); });
+    for (int code : failed)
+      if (code)
+        derror();
+  }
+
+  void crxLoadFinalizeLoopE3(void *image, int count) override
+  {
+    each(count, [&](int idx) { crxConvertPlaneLineDf(image, idx); });
+  }
+
+  void pana8_decode_loop(void *params) override
+  {
+    const int stripes = libraw_internal_data.unpacker_data.pana8.stripe_count;
+    each(stripes < 5 ? stripes : 5, [&](int idx) {
+      if (pana8_decode_strip(params, idx))
+        throw LIBRAW_EXCEPTION_IO_CORRUPT;
+    });
+  }
+
+private:
+  // `body` for each index below `count`. The first failure is thrown here, once the bodies already
+  // running are done, and starts no other: no exception crosses the caller's frames.
+  template <class Body> void each(int count, const Body &body)
+  {
+    struct Run
+    {
+      const Body &body;
+      std::atomic<bool> failed;
+      std::mutex mutex;
+      std::exception_ptr error;
+    } run{body, {false}, {}, {}};
+    for_each(
+        count,
+        [](void *context, int idx) {
+          Run &run = *static_cast<Run *>(context);
+          if (run.failed)
+            return;
+          try
+          {
+            run.body(idx);
+          }
+          catch (...)
+          {
+            const std::lock_guard<std::mutex> guard(run.mutex);
+            run.failed = true;
+            if (!run.error)
+              run.error = std::current_exception();
+          }
+        },
+        &run);
+    if (run.error)
+      std::rethrow_exception(run.error);
+  }
+
+  const ForEach for_each;
+};
+} // namespace
+
+extern "C" libraw_data_t *libraw_lumos_init(ForEach for_each)
+{
+  try
+  {
+    return &(new ParallelLibRaw(for_each))->imgdata;
+  }
+  catch (const std::bad_alloc &)
+  {
+    return nullptr;
+  }
 }
 
 extern "C" unsigned libraw_lumos_fuji_width(libraw_data_t *lr)
@@ -101,8 +189,8 @@ struct Access : LibRaw
 };
 
 // The file as LibRaw reads it, counting the bytes asked past its end. Many decoders drop the count
-// `fread` gives them, or take `get_char`'s -1 for a byte. LibRaw's OpenMP decoders read under
-// `omp critical`, so the count is a plain integer.
+// `fread` gives them, or take `get_char`'s -1 for a byte. The decoders on several threads hold
+// `lock` over a seek and its read, and so over the count.
 class CountingInput final : public LibRaw_buffer_datastream
 {
 public:
@@ -110,9 +198,11 @@ public:
 
   int read(void *ptr, size_t size, size_t count) override
   {
-    const INT64 start = tell();
+    const INT64 start = LibRaw_buffer_datastream::tell();
     const int items = LibRaw_buffer_datastream::read(ptr, size, count);
-    missing += uint64_t(size) * count - uint64_t(tell() - start);
+    const uint64_t short_by = uint64_t(size) * count - uint64_t(LibRaw_buffer_datastream::tell() - start);
+    missing += short_by;
+    past_end = past_end || short_by > 0;
     return items;
   }
 
@@ -120,11 +210,49 @@ public:
   {
     const int byte = LibRaw_buffer_datastream::get_char();
     if (byte < 0)
+    {
       missing++;
+      past_end = true;
+    }
     return byte;
   }
 
+  int seek(INT64 offset, int whence) override
+  {
+    past_end = false;
+    return LibRaw_buffer_datastream::seek(offset, whence);
+  }
+
+  int lock() override
+  {
+    mutex.lock();
+    return 1;
+  }
+
+  void unlock() override { mutex.unlock(); }
+
+  // `derror` asks `tell` and `eof` from a decoder's threads, outside `lock`.
+  INT64 tell() override
+  {
+    const std::lock_guard<std::mutex> guard(mutex);
+    return LibRaw_buffer_datastream::tell();
+  }
+
+  // C's `feof`: whether a read ran past the end since the last seek. LibRaw's stream over memory says
+  // whether the position is at the end, where the last strip of a whole file leaves it, and `derror`
+  // takes another strip's corrupt data for a file cut short by it. Refused: `missing > 0`, which no
+  // seek clears, so a tile that ends the file and decodes first leaves out each tile after it.
+  int eof() override
+  {
+    const std::lock_guard<std::mutex> guard(mutex);
+    return past_end;
+  }
+
   uint64_t missing = 0;
+
+private:
+  bool past_end = false;
+  std::mutex mutex;
 };
 
 // A read of the lossless-JPEG header at the input's position; whatever it allocated goes with it,

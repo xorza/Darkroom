@@ -238,7 +238,6 @@ impl DrizzleRun<'_> {
             IntakePlan {
                 desc: input,
                 frame_count,
-                decode_slots: 1,
                 stage: StackingStage::Registering,
             },
             run,

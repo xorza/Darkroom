@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fmt, mem, slice};
 
 use common::glam::USizeVec2;
-use common::{CancelToken, USize2};
+use common::{CancelToken, USize2, par};
 
 use crate::capture::Capture;
 use crate::codec_facts::{CodecFacts, CrxCoding};
@@ -34,8 +34,8 @@ pub struct Libraw {
     hooks: NonNull<Hooks>,
 }
 
-/// The state LibRaw's callbacks reach through their user data. LibRaw calls them from its decoder's
-/// OpenMP threads as well as from the calling one, so the state is shared across threads.
+/// The state LibRaw's callbacks reach through their user data. LibRaw calls them from the pool's
+/// workers as well as from the calling thread, so the state is shared across threads.
 #[derive(Debug)]
 struct Hooks {
     /// Polled at each stage LibRaw reports; set, it stops the decode with
@@ -68,8 +68,9 @@ impl Libraw {
     }
 
     fn init(file: Vec<u8>, cancel: &CancelToken) -> Result<Self, LibrawError> {
-        // SAFETY: `libraw_init` takes no pointer, and a null result is handled.
-        let handle = NonNull::new(unsafe { sys::libraw_init(0) }).ok_or(LibrawError::Init)?;
+        // SAFETY: `for_each` upholds what the shim asks of it, and a null result is handled.
+        let handle = NonNull::new(unsafe { shim::libraw_lumos_init(shim::for_each) })
+            .ok_or(LibrawError::Init)?;
         let hooks = NonNull::from(Box::leak(Box::new(Hooks {
             cancel: cancel.clone(),
             corrupt: AtomicBool::new(false),
@@ -258,26 +259,29 @@ impl Libraw {
         unsafe { shim::libraw_lumos_fuji_width(self.handle.as_ptr()) != 0 }
     }
 
-    /// Decode the sensor data, a decoder that parallelizes itself on `threads` threads.
+    /// Decode the sensor data, compressed Fuji, Canon CR3 and Panasonic v8 on `common::par`'s pool.
     ///
     /// # Errors
     ///
     /// [`LibrawError::Truncated`] when the file ends before its sensor data,
     /// [`LibrawError::Unpack`] when LibRaw fails, and [`LibrawError::CorruptData`] when it decoded
     /// past values the format cannot hold, or left tiles out.
-    pub fn unpack(&mut self, threads: usize) -> Result<(), LibrawError> {
+    ///
+    /// # Panics
+    ///
+    /// In a parallel loop's body, whatever the format.
+    pub fn unpack(&mut self) -> Result<(), LibrawError> {
+        par::enter();
         let sizes = &self.data().sizes;
         let raw = USize2::new(usize::from(sizes.raw_width), usize::from(sizes.raw_height));
         let stated_end = self.sensor_data().stated_end(self.codec_facts().name, raw);
         if stated_end.is_some_and(|end| end > self.file.len() as u64) {
             return Err(LibrawError::Truncated);
         }
-        let threads = c_int::try_from(threads.max(1)).unwrap_or(c_int::MAX);
         let mut missing = 0;
         // SAFETY: the handle is live, `&mut self` keeps any other call off it, and `file` holds
         // `len` bytes, those the handle was opened on.
         let code = unsafe {
-            shim::libraw_lumos_set_decode_threads(threads);
             shim::libraw_lumos_unpack(
                 self.handle.as_ptr(),
                 self.file.as_ptr().cast(),
@@ -480,16 +484,17 @@ pub(crate) mod internals {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::c_void;
-    use std::ptr;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::ffi::{c_int, c_void};
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::{iter, slice};
 
-    use common::{CancelToken, USize2, thread};
+    use common::{CancelToken, USize2};
 
-    use crate::error::LibrawError;
-    use crate::internals::synthetic_dng;
-    use crate::libraw::{Hooks, Libraw, record_data_error};
-    use crate::sys;
+    use crate::error::{LibrawCode, LibrawError};
+    use crate::internals::synthetic_split::Cr3Encoding;
+    use crate::internals::{synthetic_dng, synthetic_split};
+    use crate::libraw::Libraw;
+    use crate::{shim, sys};
 
     /// Two 32 × 32 tiles of 1000 and 50000, and one strip of 40000, decode to those values. With the
     /// first two bytes of a stream zeroed, as a copy that stopped leaves them, LibRaw decodes up to
@@ -500,7 +505,7 @@ mod tests {
             let file = synthetic_dng::lossless_jpeg(USize2::new(32, 32), values);
             let unpacked = |file: Vec<u8>| {
                 let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
-                libraw.unpack(1).map(|()| libraw)
+                libraw.unpack().map(|()| libraw)
             };
             let libraw = unpacked(file.clone()).unwrap();
             assert_eq!(libraw.codec_facts().name, b"lossless_dng_load_raw()");
@@ -522,6 +527,35 @@ mod tests {
                 damaged[start..start + 2].fill(0);
                 assert!(matches!(unpacked(damaged), Err(LibrawError::CorruptData)));
             }
+        }
+    }
+
+    /// The first tile stands last in the file, cut by its end mark: its reader looks past the end of
+    /// the file for bits it does not need, and the second tile decodes after it all the same.
+    #[test]
+    fn a_tile_after_a_look_past_the_end_decodes() {
+        let mut file = synthetic_dng::lossless_jpeg(USize2::new(32, 32), &[1000, 50_000]);
+        let positions = |file: &[u8], bytes: &[u8]| -> Vec<usize> {
+            file.windows(bytes.len())
+                .enumerate()
+                .filter(|(_, window)| *window == bytes)
+                .map(|(at, _)| at)
+                .collect()
+        };
+        let starts = positions(&file, &[0xff, 0xd8, 0xff, 0xc4]);
+        let [first, second] = starts[..] else {
+            panic!("two tiles: {starts:?}")
+        };
+        let offsets = |tiles: [usize; 2]| tiles.map(|at| (at as u32).to_le_bytes()).concat();
+        let tables = positions(&file, &offsets([first, second]));
+        assert_eq!(tables.len(), 1);
+        file[tables[0]..tables[0] + 8].copy_from_slice(&offsets([second, first]));
+        assert_eq!(file.split_off(file.len() - 2), [0xff, 0xd9]);
+
+        let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
+        libraw.unpack().unwrap();
+        for (idx, &sample) in libraw.raw_image().unwrap().iter().enumerate() {
+            assert_eq!(sample, [50_000, 1000][idx % 64 / 32], "{idx}");
         }
     }
 
@@ -556,7 +590,7 @@ mod tests {
             assert_eq!(opened, 0);
             assert_eq!(libraw.codec_facts().name, b"packed_load_raw()");
             libraw.file.truncate(864 - cut);
-            libraw.unpack(1)
+            libraw.unpack()
         };
         assert!(packed(0).is_ok());
         assert!(packed(24).is_ok());
@@ -567,31 +601,179 @@ mod tests {
             file.truncate(file.len() - cut);
             let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
             assert_eq!(libraw.codec_facts().name, b"sony_arw2_load_raw()");
-            libraw.unpack(1)
+            libraw.unpack()
         };
         assert!(sony(0).is_ok());
         assert!(matches!(sony(1024), Err(LibrawError::Truncated)));
     }
 
-    /// LibRaw's compressed-Fuji decoder reports a data error from each of its OpenMP threads, so
-    /// the callback runs on several threads at once against one `Hooks`.
+    /// `file` as a handle of LibRaw's own decodes it, its loops in order on one thread: the raw
+    /// buffer, or the code it fails with.
+    fn decoded_in_order(file: &[u8]) -> Result<Vec<u16>, LibrawCode> {
+        // SAFETY: `libraw_init` takes no pointer, and the handle is given away.
+        unsafe { decoded_by(sys::libraw_init(0), file) }
+    }
+
+    /// `file` decoded by the handle `raw`, which is closed.
+    ///
+    /// # Safety
+    /// `raw` is null or a live handle no one else holds.
+    unsafe fn decoded_by(
+        raw: *mut sys::libraw_data_t,
+        file: &[u8],
+    ) -> Result<Vec<u16>, LibrawCode> {
+        assert!(!raw.is_null());
+        // SAFETY: the handle is live and closed once, `file` outlives it, and the raw buffer holds
+        // `raw_height` rows of `raw_pitch` bytes once unpacked.
+        unsafe {
+            let opened = sys::libraw_open_buffer(raw, file.as_ptr().cast(), file.len());
+            assert_eq!(opened, 0);
+            let code = LibrawCode::of(sys::libraw_unpack(raw));
+            let samples = code.map_or_else(
+                || {
+                    let sizes = &(*raw).sizes;
+                    let len = usize::from(sizes.raw_height) * sizes.raw_pitch as usize / 2;
+                    Ok(slice::from_raw_parts((*raw).rawdata.raw_image, len).to_vec())
+                },
+                Err,
+            );
+            sys::libraw_close(raw);
+            samples
+        }
+    }
+
+    /// The jobs [`backwards`] ran: a static, as LibRaw hands a loop no state of the caller's. One
+    /// test alone runs it.
+    static JOBS: AtomicI32 = AtomicI32::new(0);
+
+    /// The loop from its last index to its first, on the calling thread.
+    unsafe extern "C" fn backwards(count: c_int, job: shim::Job, context: *mut c_void) {
+        JOBS.fetch_add(count, Ordering::Relaxed);
+        for idx in (0..count).rev() {
+            // SAFETY: the caller's contract, `job` for each index below `count`.
+            unsafe { job(context, idx) };
+        }
+    }
+
+    /// Every decoder LibRaw splits gives on the pool the samples its own loop gives in order, and
+    /// each strip counts: with two neighbors exchanged, the samples differ. It hands a job for each
+    /// strip to the handle's loop, and a mixed CR3 one for each of its 32 rows after.
+    ///
+    /// The third strip damaged, or all four, fails the file with one error, whichever worker reads
+    /// last: noise holds codes a RAF has none of, which its workers report; 0x3f throughout makes a
+    /// run longer than a CR3's row; 8 bytes are under the 9 a v8 stripe takes.
     #[test]
-    fn data_errors_from_several_threads_are_recorded() {
-        let hooks = Hooks {
-            cancel: CancelToken::new(),
-            corrupt: AtomicBool::new(false),
+    fn split_decoders_decode_on_the_pool_as_in_order() {
+        /// Mostly ones, short codes to a RAF.
+        fn ones(seed: u8, len: usize) -> Vec<u8> {
+            (0..len)
+                .map(|at| {
+                    if at % 7 < usize::from(seed) {
+                        0xfb
+                    } else {
+                        0xff
+                    }
+                })
+                .collect()
+        }
+        /// The high bytes of a linear congruential generator, Numerical Recipes' constants.
+        fn noise(seed: u8, len: usize) -> Vec<u8> {
+            iter::successors(Some(u32::from(seed)), |state| {
+                Some(state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223))
+            })
+            .skip(1)
+            .map(|state| (state >> 24) as u8)
+            .take(len)
+            .collect()
+        }
+        #[derive(Debug)]
+        struct Case {
+            name: &'static [u8],
+            file: fn(&[Vec<u8>; 4]) -> Vec<u8>,
+            strip: fn(u8, usize) -> Vec<u8>,
+            strip_bytes: usize,
+            sample_count: usize,
+            jobs: c_int,
+            damaged: Vec<u8>,
+            error: LibrawError,
+        }
+        let cases = [
+            Case {
+                name: b"fuji_compressed_load_raw()",
+                file: |strips| synthetic_split::fuji_raf(strips),
+                strip: ones,
+                strip_bytes: 1 << 17,
+                sample_count: 4 * 768 * 48,
+                jobs: 4,
+                damaged: noise(3, 1 << 17),
+                error: LibrawError::CorruptData,
+            },
+            Case {
+                name: b"crxLoadRaw()",
+                file: |strips| synthetic_split::canon_cr3(Cr3Encoding::Direct, strips),
+                strip: noise,
+                strip_bytes: 1 << 13,
+                sample_count: 96 * 64,
+                jobs: 4,
+                damaged: vec![0x3f; 1 << 13],
+                error: LibrawError::CorruptData,
+            },
+            Case {
+                name: b"crxLoadRaw()",
+                file: |strips| synthetic_split::canon_cr3(Cr3Encoding::Mixed, strips),
+                strip: noise,
+                strip_bytes: 1 << 13,
+                sample_count: 96 * 64,
+                jobs: 4 + 32,
+                damaged: vec![0x3f; 1 << 13],
+                error: LibrawError::CorruptData,
+            },
+            Case {
+                name: b"panasonicC8_load_raw()",
+                file: |strips| synthetic_split::panasonic_rw2(strips),
+                strip: noise,
+                strip_bytes: 1 << 13,
+                sample_count: 4 * 64 * 32,
+                jobs: 4,
+                damaged: vec![0xff; 8],
+                error: LibrawError::Unpack(LibrawCode::IoError),
+            },
+        ];
+        let unpacked = |file: Vec<u8>| {
+            let mut libraw = Libraw::open(file, &CancelToken::never()).unwrap();
+            libraw.unpack().map(|()| libraw)
         };
-        let shared = &hooks;
-        thread::scope(|scope| {
-            for offset in 0..4 {
-                scope.spawn("libraw-test", move || {
-                    let user_data = (&raw const *shared).cast_mut().cast::<c_void>();
-                    // SAFETY: `user_data` points at `hooks`, which outlives the scope, and the
-                    // callback only reads it through atomics.
-                    unsafe { record_data_error(user_data, ptr::null(), offset) };
-                });
+        for (idx, case) in cases.into_iter().enumerate() {
+            let mut strips = [1, 2, 3, 4].map(|seed| (case.strip)(seed, case.strip_bytes));
+            let file = (case.file)(&strips);
+            let libraw = unpacked(file.clone()).unwrap();
+            assert_eq!(libraw.codec_facts().name, case.name, "{idx}");
+            let samples = libraw.raw_image().unwrap();
+            assert_eq!(samples.len(), case.sample_count, "{idx}");
+            assert_eq!(samples, decoded_in_order(&file).unwrap(), "{idx}");
+            JOBS.store(0, Ordering::Relaxed);
+            // SAFETY: `backwards` runs each job once, and the handle is given away.
+            let last_first = unsafe { decoded_by(shim::libraw_lumos_init(backwards), &file) };
+            assert_eq!(samples, last_first.unwrap(), "{idx}");
+            assert_eq!(JOBS.load(Ordering::Relaxed), case.jobs, "{idx}");
+            for at in 1..4 {
+                strips.swap(at - 1, at);
+                let exchanged = decoded_in_order(&(case.file)(&strips)).unwrap();
+                assert_ne!(samples, exchanged, "{idx}, {at}");
+                strips.swap(at - 1, at);
             }
-        });
-        assert!(hooks.corrupt.load(Ordering::Relaxed));
+
+            strips[2].clone_from(&case.damaged);
+            let one = (case.file)(&strips);
+            strips.fill(case.damaged);
+            let all = (case.file)(&strips);
+            for (damaged, file) in [(1, one), (4, all)] {
+                for _ in 0..20 {
+                    let result = format!("{:?}", unpacked(file.clone()).map(|_| ()));
+                    let expected = format!("Err({:?})", case.error);
+                    assert_eq!(result, expected, "{idx}, {damaged} damaged");
+                }
+            }
+        }
     }
 }

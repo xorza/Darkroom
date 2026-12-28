@@ -54,7 +54,6 @@ impl SetFrame<'_> {
             IntakePlan {
                 desc,
                 frame_count: idx + 1,
-                decode_slots: 1,
                 stage: StackingStage::Loading,
             },
             &run,

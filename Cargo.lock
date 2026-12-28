@@ -1469,6 +1469,7 @@ dependencies = [
  "cc",
  "common",
  "libz-sys",
+ "rayon",
  "thiserror 2.0.27",
 ]
 

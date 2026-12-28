@@ -69,15 +69,15 @@ enum RawPath {
 }
 
 impl UnpackedRaw {
-    /// Unpack the file `libraw` opened on up to `threads` threads, and read what lumos needs.
+    /// Unpack the file `libraw` opened, and read what lumos needs.
     ///
     /// # Errors
     ///
     /// A [`RawError`] when LibRaw cannot unpack the file or met corrupt data, or when what it
     /// reports (geometry, sensor layout, black level) is unusable.
-    pub(super) fn unpack(mut libraw: Libraw, threads: usize) -> Result<Self, RawError> {
+    pub(super) fn unpack(mut libraw: Libraw) -> Result<Self, RawError> {
         let decoder = raw::identified(&libraw)?;
-        libraw.unpack(threads)?;
+        libraw.unpack()?;
         let layout = libraw.layout()?;
         let zero_is_bad = libraw.zero_is_bad();
 

@@ -15,6 +15,7 @@ common = { workspace = true }
 # zlib for LibRaw's `USE_ZLIB`: deflate-compressed DNG. Built from its own sources, so every
 # platform decodes the same files and the build needs no system zlib.
 libz-sys = { workspace = true, features = ["static"] }
+rayon = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

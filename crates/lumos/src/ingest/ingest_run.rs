@@ -1,8 +1,6 @@
 //! [`IngestRun`]: one run's memory reading, decode policy, storage and progress, taken once at its
 //! entry.
 
-use std::num::NonZeroUsize;
-
 use common::{SystemMemory, par};
 
 use crate::ingest::ingest_config::IngestConfig;
@@ -17,7 +15,7 @@ use crate::progress::progress_monitor::ProgressMonitor;
 pub(crate) struct IngestRun<'a> {
     pub(crate) config: &'a IngestConfig,
     pub(crate) budget: Budget,
-    /// The config's decode policy, the run's cancel token and each decode's share of the workers.
+    /// The config's decode policy and the run's cancel token.
     pub(crate) ctx: LoadCtx,
     pub(crate) progress: ProgressCallback,
 }
@@ -38,12 +36,7 @@ impl<'a> IngestRun<'a> {
         Self {
             config,
             budget,
-            ctx: LoadCtx {
-                decode: config.decode.clone(),
-                cancel,
-                decode_threads: NonZeroUsize::new(budget.workers())
-                    .expect("a budget has a worker at least"),
-            },
+            ctx: LoadCtx::new(config.decode.clone(), cancel),
             progress,
         }
     }
@@ -96,7 +89,7 @@ mod tests {
     use crate::progress::stacking_progress::StackingStage;
 
     /// The budget is 75% of the memory the run plans for (75 of 100 here), and an override of 100
-    /// replaces the system's reading. A decode takes all three of the run's workers. The null
+    /// replaces the system's reading. The null
     /// policy and storage are the config's. The monitor's halves land where the stages read them
     /// and join again whole: its token is the decode context's, cancelled through either, and its
     /// callback hears the run's reports.
@@ -131,7 +124,6 @@ mod tests {
                 .usable(),
             75
         );
-        assert_eq!(run.ctx.decode_threads.get(), 3);
         assert_eq!(run.ctx.decode.nulls, NullPolicy::Reject);
         assert_eq!(run.config.cache_dir, Path::new("cache"));
         assert!(run.config.keep_cache);

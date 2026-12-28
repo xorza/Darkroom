@@ -81,8 +81,7 @@ fn open(file: RawFile, path: &Path, ctx: &LoadCtx) -> Result<Libraw, ImageError>
 }
 
 fn open_raw(file: RawFile, path: &Path, ctx: &LoadCtx) -> Result<UnpackedRaw, ImageError> {
-    UnpackedRaw::unpack(open(file, path, ctx)?, ctx.decode_threads.get())
-        .map_err(|source| ImageError::new(path, source))
+    UnpackedRaw::unpack(open(file, path, ctx)?).map_err(|source| ImageError::new(path, source))
 }
 
 /// What the decoder of the open `libraw` holds while it makes a mosaic: the file LibRaw parses in
