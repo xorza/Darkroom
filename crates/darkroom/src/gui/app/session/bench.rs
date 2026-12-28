@@ -44,15 +44,15 @@ use common::{Buffer2, USize2};
 use criterion::{BatchSize, Criterion};
 use glam::Vec2;
 use imaginarium::PlanarImage;
+use palantir::internals::bench::backends::{Backend, Backends};
+use palantir::internals::bench::case_group::CaseGroup;
+use palantir::internals::bench::kind::{Kind, Scale};
 use palantir::internals::{BENCH_DPR, BENCH_SURFACE, Timing};
 use palantir::{
     App, Assets, ColorScheme, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window,
     WindowSettings,
 };
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
-use palantir_tests::bench::backends::{Backend, Backends};
-use palantir_tests::bench::case_group::CaseGroup;
-use palantir_tests::bench::kind::{Kind, Scale};
 use scenarium::{
     Binding, DynamicValue, Graph, GraphId, GraphSet, InputPort, Library, NodeId, OutputPort,
     PortId, ProgramId,

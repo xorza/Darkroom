@@ -673,7 +673,6 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "palantir",
- "palantir-tests",
  "rfd",
  "ron",
  "scenarium",
@@ -2393,6 +2392,7 @@ name = "palantir-render"
 version = "1.0.0"
 dependencies = [
  "bytemuck",
+ "criterion",
  "glam",
  "half",
  "hashbrown 0.17.2",
@@ -2403,26 +2403,6 @@ dependencies = [
  "palantir-derive",
  "rustc-hash 2.1.5",
  "tinyvec",
- "wgpu",
-]
-
-[[package]]
-name = "palantir-tests"
-version = "1.0.0"
-dependencies = [
- "bytemuck",
- "criterion",
- "glam",
- "half",
- "log",
- "naga",
- "palantir",
- "palantir-core",
- "palantir-derive",
- "palantir-host",
- "palantir-render",
- "palantir-widgets",
- "rustc-hash 2.1.5",
  "wgpu",
 ]
 
