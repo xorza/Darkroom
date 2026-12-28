@@ -2,9 +2,10 @@
 
 use glam::Vec2;
 use palantir::Modifiers;
-use scenarium::{CompoundId, GraphId, OutputPort};
+use scenarium::{CompoundId, ConstValue, GraphId, OutputPort};
 
 use crate::core::document::view_target::ViewTarget;
+use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
@@ -45,6 +46,11 @@ pub(crate) enum UiAction {
         graph: GraphId,
         output: OutputPort,
         pos: Vec2,
+    },
+    /// Make `value` the constant `target`.
+    SetConst {
+        target: ConstTarget,
+        value: ConstValue,
     },
     /// One change of a compound's interface.
     Interface {

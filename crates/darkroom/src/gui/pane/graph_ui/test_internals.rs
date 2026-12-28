@@ -469,6 +469,13 @@ impl App for CanvasFrame<'_> {
                 }
                 UiAction::App(command) => stage.out.push_app(command),
                 UiAction::Document(request) => stage.out.document().push(request),
+                UiAction::SetConst { target, value } => {
+                    let request = target.set(value, &ctx.document().graphs, ctx.library());
+                    stage
+                        .out
+                        .document()
+                        .push(request.expect("a canvas edits inputs alone"));
+                }
                 UiAction::Library { compound, action } => {
                     graph_ui.answer_library(compound, action, stage);
                 }

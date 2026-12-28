@@ -18,9 +18,9 @@ use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
@@ -56,8 +56,7 @@ use crate::gui::app::session::Session;
 use crate::gui::dialogs::dialog_start::DialogStart;
 use crate::gui::dialogs::{DialogFallback, Dialogs, SavedFile};
 use crate::gui::frame::app_command::{
-    AppCommand, CaptureTarget, FileCommand, MlModelKind, PathPick, PathPickTarget, RunCommand,
-    ViewCommand,
+    AppCommand, CaptureTarget, FileCommand, MlModelKind, PathPick, RunCommand, ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::dialog_choice::{
@@ -906,8 +905,8 @@ impl App {
     /// authoring.
     fn pick_path(&mut self, pick: PathPick) {
         let graph = match pick.target {
-            PathPickTarget::Input { graph, .. } => graph,
-            PathPickTarget::InterfaceDefault { compound, .. } => GraphId::Compound(compound),
+            ConstTarget::Input { graph, .. } => graph,
+            ConstTarget::InterfaceDefault { compound, .. } => GraphId::Compound(compound),
         };
         let document = self.session.open.document();
         if !document.holds_tab(TabRef::Graph(graph)) {
@@ -942,27 +941,11 @@ impl App {
         };
         self.status.succeeded(StatusFamily::Edit);
         let library = self.runtime.library.cur();
-        let edit = match pick.target {
-            PathPickTarget::Input { graph, port } => {
-                DocumentRequest::edit(graph, GraphIntent::set_input(port, Binding::Const(value)))
-            }
-            PathPickTarget::InterfaceDefault { compound, port } => {
-                let graphs = &self.session.open.document().graphs;
-                let Some(held) = graphs.compound(compound) else {
-                    return;
-                };
-                let edit = PortEdit::Default {
-                    port,
-                    value: Some(value),
-                };
-                DocumentRequest::Compound(CompoundIntent::SetInterface {
-                    id: compound,
-                    to: Box::new(edit.apply(&held.decl.interface, library)),
-                })
-            }
-        };
-        self.session
-            .apply_edits([edit], library, &mut self.requests);
+        let graphs = &self.session.open.document().graphs;
+        if let Some(edit) = pick.target.set(value, graphs, library) {
+            self.session
+                .apply_edits([edit], library, &mut self.requests);
+        }
     }
 
     /// Where the dialog of `pick` starts: at the path the constant holds, else beside the document.
@@ -970,13 +953,13 @@ impl App {
         let open = &self.session.open;
         let graphs = &open.document().graphs;
         let held = match pick.target {
-            PathPickTarget::Input { graph, port } => {
+            ConstTarget::Input { graph, port } => {
                 match graphs.graph(graph).wiring().binding(port) {
                     Some(Binding::Const(value)) => Some(value),
                     _ => None,
                 }
             }
-            PathPickTarget::InterfaceDefault { compound, port } => {
+            ConstTarget::InterfaceDefault { compound, port } => {
                 graphs.compound(compound).and_then(|held| {
                     let mut inputs = held.decl.interface.inputs().iter();
                     inputs

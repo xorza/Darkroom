@@ -213,7 +213,7 @@ fn a_picked_folder_becomes_the_interface_default() {
     for compound in [gone, held] {
         app.dialogs.queue(DialogAnswer::Path(picked.clone()));
         app.run_now(AppCommand::PickPath(PathPick {
-            target: PathPickTarget::InterfaceDefault { compound, port },
+            target: ConstTarget::InterfaceDefault { compound, port },
             path_type: PathType::Dir,
         }));
         let document = app.session.open.document();
@@ -2259,7 +2259,7 @@ fn each_dialog_starts_at_what_it_asks_about() {
     let save_as = || AppCommand::File(FileCommand::SaveAs);
     let save_image = || AppCommand::View(ViewCommand::SaveImage);
     let pick = |path_type| {
-        let target = PathPickTarget::Input {
+        let target = ConstTarget::Input {
             graph: GraphId::Main,
             port,
         };
@@ -2311,7 +2311,7 @@ fn each_dialog_starts_at_what_it_asks_about() {
     let library = DialogStart::within(Some(&held));
     assert_eq!(started(&mut app, folder), library);
 
-    let gone = PathPickTarget::Input {
+    let gone = ConstTarget::Input {
         graph: GraphId::Compound(CompoundId::from_u128(2)),
         port,
     };

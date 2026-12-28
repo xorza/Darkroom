@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use lens::MlModelPaths;
 use palantir::{Screenshot, ScreenshotError};
-use scenarium::{CompoundId, GraphId, InputPort, Node, NodeAddr, NodeId, PortId, ProgramId};
+use scenarium::{CompoundId, GraphId, Node, NodeAddr, NodeId, ProgramId};
 
+use crate::core::edit::const_target::ConstTarget;
 use crate::core::io::document::LoadedFile;
 use crate::core::io::document::error::DocumentLoadError;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
@@ -171,14 +172,7 @@ impl MlModelKind {
 /// and its filter. The dialog blocks, so it runs in `App::update`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PathPick {
-    pub(crate) target: PathPickTarget,
+    pub(crate) target: ConstTarget,
     /// Taken from the port's type — the value carries only the selected path strings.
     pub(crate) path_type: PathType,
-}
-
-/// Which constant a picked path becomes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathPickTarget {
-    Input { graph: GraphId, port: InputPort },
-    InterfaceDefault { compound: CompoundId, port: PortId },
 }

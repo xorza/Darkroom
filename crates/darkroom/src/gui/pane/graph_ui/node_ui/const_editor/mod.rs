@@ -16,14 +16,15 @@ use std::sync::Arc;
 
 use common::Libm;
 use palantir::{
-    Align, Button, Checkbox, ComboBox, Configure, DragValue, Numeric, Panel, SizeSpec, Text,
-    TextEdit, TextInput, TextWrap, VAlign, WidgetId, fmt,
+    Align, Button, Checkbox, ComboBox, Configure, DragValue, Edit, Numeric, Panel, Response,
+    SizeSpec, Text, TextEdit, TextEvent, TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain};
 
+use crate::core::edit::const_target::ConstTarget;
 use crate::gui::format::path_preview::PathPreview;
 use crate::gui::format::shown_value::{ShownValue, UNSET, float_decimals};
-use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
+use crate::gui::frame::app_command::{AppCommand, PathPick};
 use crate::gui::path_type::PathType;
 use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -41,8 +42,8 @@ pub(crate) struct ConstEditor<'a> {
     pub(crate) data_type: DataType,
     /// A span bounds a number's field and shows how far along it the value sits.
     pub(crate) domain: &'a ValueDomain,
-    /// Which constant it is, for the dialog a path's pick button opens.
-    pub(crate) target: PathPickTarget,
+    /// Which constant it is.
+    pub(crate) target: ConstTarget,
 }
 
 /// Where one editor records: its stable id and the theme its visual axes come off.
@@ -54,8 +55,8 @@ pub(crate) struct ConstField<'a> {
 }
 
 impl ConstEditor<'_> {
-    /// Renders the editor, whose commit gives the action `set` makes of the constant.
-    pub(crate) fn show(self, ui: &mut Ui, set: impl Fn(ConstValue) -> UiAction + 'static) {
+    /// Renders the editor, whose commit sets the constant [`Self::target`].
+    pub(crate) fn show(self, ui: &mut Ui) {
         let ConstEditor {
             field,
             library,
@@ -77,7 +78,12 @@ impl ConstEditor<'_> {
             // the port type so typing "42" then "hello" flips `Int` → `String`.
             DataType::Any => {
                 let shown = fmt!(ui, "{}", AnyText(value));
-                field.text(ui, shown, move |text| set(parse_any(&text)));
+                field
+                    .text(ui, shown)
+                    .on_commit(ui, move |text| UiAction::SetConst {
+                        target,
+                        value: parse_any(&text),
+                    });
             }
             DataType::Int => {
                 let cur = value.as_i64().expect(ADMITTED);
@@ -85,7 +91,12 @@ impl ConstEditor<'_> {
                     ValueDomain::Int(span) => Some(*span),
                     _ => None,
                 };
-                field.int(ui, cur, span, move |int| set(ConstValue::Int(int)));
+                field
+                    .int(ui, cur, span)
+                    .on_commit(ui, move |int| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Int(int),
+                    });
             }
             DataType::Float => {
                 let cur = value.as_f64().expect(ADMITTED);
@@ -93,18 +104,31 @@ impl ConstEditor<'_> {
                     ValueDomain::Float(span) => Some(*span),
                     _ => None,
                 };
-                field.float(ui, cur, span, move |float| set(ConstValue::Float(float)));
+                field
+                    .float(ui, cur, span)
+                    .on_commit(ui, move |float| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Float(float),
+                    });
             }
             DataType::Bool => {
                 let cur = value.as_bool().expect(ADMITTED);
                 Checkbox::new(cur)
                     .id(field.wid)
                     .show(ui)
-                    .on_change(ui, move |on| set(ConstValue::Bool(on)));
+                    .on_change(ui, move |on| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Bool(on),
+                    });
             }
             DataType::String => {
                 let cur = value.as_string().expect(ADMITTED);
-                field.text(ui, cur, move |text| set(ConstValue::String(text)));
+                field
+                    .text(ui, cur)
+                    .on_commit(ui, move |text| UiAction::SetConst {
+                        target,
+                        value: ConstValue::String(text),
+                    });
             }
             DataType::Dir | DataType::File { .. } => {
                 let path_type = PathType::of(data_type).expect("a directory or a file is a path");
@@ -153,7 +177,10 @@ impl ConstEditor<'_> {
                     .size(SizeSpec::FILL)
                     .min_size((field.theme.width, 0.0))
                     .show(ui)
-                    .on_change(ui, move |name| set(ConstValue::Enum(name.to_string())));
+                    .on_change(ui, move |name| UiAction::SetConst {
+                        target,
+                        value: ConstValue::Enum(name.to_string()),
+                    });
             }
         }
     }
@@ -191,13 +218,8 @@ impl<'a> ConstField<'a> {
             });
     }
 
-    /// A text field over `cur`, whose commit gives what `set` makes of the text.
-    fn text<'t>(
-        self,
-        ui: &mut Ui,
-        cur: impl Into<TextInput<'t>>,
-        set: impl Fn(String) -> UiAction + 'static,
-    ) {
+    /// A text field over `cur`.
+    fn text<'t>(self, ui: &mut Ui, cur: impl Into<TextInput<'t>>) -> Response<TextEvent> {
         let Self { theme, wid } = self;
         TextEdit::new(cur)
             .id(wid)
@@ -205,33 +227,20 @@ impl<'a> ConstField<'a> {
             .size(SizeSpec::FILL)
             .min_size((theme.width, 0.0))
             .show(ui)
-            .on_commit(ui, set);
     }
 
-    /// Editor for an `Int` const, whose gesture gives what `set` makes of its last value. A span
-    /// with both ends shows the value's place as palantir's range fill.
-    fn int(
-        self,
-        ui: &mut Ui,
-        cur: i64,
-        span: Option<IntSpan>,
-        set: impl Fn(i64) -> UiAction + 'static,
-    ) {
+    /// Editor for an `Int` const. A span with both ends shows the value's place as palantir's range
+    /// fill.
+    fn int(self, ui: &mut Ui, cur: i64, span: Option<IntSpan>) -> Response<Edit<i64>> {
         let mut value = self.number(DragValue::new(cur)).speed(int_speed(cur));
         if let Some(span) = span {
             value = value.range(int_end(span.min())..=span.max().map_or(f64::INFINITY, int_end));
         }
-        value.show(ui).on_commit(ui, set);
+        value.show(ui)
     }
 
     /// `Float` sibling of [`Self::int`].
-    fn float(
-        self,
-        ui: &mut Ui,
-        cur: f64,
-        span: Option<FloatSpan>,
-        set: impl Fn(f64) -> UiAction + 'static,
-    ) {
+    fn float(self, ui: &mut Ui, cur: f64, span: Option<FloatSpan>) -> Response<Edit<f64>> {
         let mut value = self
             .number(DragValue::new(cur))
             .speed(float_speed(cur, span))
@@ -239,7 +248,7 @@ impl<'a> ConstField<'a> {
         if let Some(span) = span {
             value = value.range(span.min()..=span.max().unwrap_or(f64::INFINITY));
         }
-        value.show(ui).on_commit(ui, set);
+        value.show(ui)
     }
 
     fn number<T: Numeric>(self, value: DragValue<'a, T>) -> DragValue<'a, T> {

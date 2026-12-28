@@ -18,11 +18,13 @@
 use std::mem;
 
 use scenarium::{
-    ConstValue, DataType, EventDecl, InputDecl, Interface, Library, Numbered, OutputDecl, PortId,
-    ValueDomain,
+    CompoundId, ConstValue, DataType, EventDecl, GraphSet, InputDecl, Interface, Library, Numbered,
+    OutputDecl, PortId, ValueDomain,
 };
 
 use crate::core::document::free_name::free_name;
+use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_request::DocumentRequest;
 
 /// Which list of an interface a port is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,20 @@ pub(crate) enum PortEdit {
 }
 
 impl PortEdit {
+    /// The request to change the interface of `compound` so; `None` where `graphs` lacks it.
+    pub(crate) fn of(
+        self,
+        compound: CompoundId,
+        graphs: &GraphSet,
+        library: &Library,
+    ) -> Option<DocumentRequest> {
+        let held = graphs.compound(compound)?;
+        Some(DocumentRequest::Compound(CompoundIntent::SetInterface {
+            id: compound,
+            to: Box::new(self.apply(&held.decl.interface, library)),
+        }))
+    }
+
     /// The interface this edit leaves of `interface`: the same one for an edit of a stale port or
     /// a default its port's type does not take, an enum's by the variants `library` registers.
     pub(crate) fn apply(self, interface: &Interface, library: &Library) -> Interface {

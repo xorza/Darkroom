@@ -13,10 +13,9 @@
 
 use glam::Vec2;
 use palantir::{EditableLabel, Key, Modifiers, OpenEdit};
-use scenarium::{CompoundId, GraphId, Interface, Library, PortId};
+use scenarium::{CompoundId, GraphId, Library, PortId};
 
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
@@ -88,7 +87,13 @@ impl Session {
             UiAction::App(command) => stage.out.push_app(command),
             UiAction::Document(request) => stage.out.document().push(request),
             UiAction::Interface { compound, edit } => {
-                self.edit_interface(compound, |_| edit, stage);
+                self.edit_interface(compound, edit, stage);
+            }
+            UiAction::SetConst { target, value } => {
+                let graphs = &self.open.document().graphs;
+                if let Some(request) = target.set(value, graphs, stage.ctx.library()) {
+                    stage.out.document().push(request);
+                }
             }
             UiAction::Library { compound, action } => {
                 let graph = GraphId::Compound(compound);
@@ -111,13 +116,11 @@ impl Session {
                 EditableLabel::start_editing(stage.commands, dock_panes::rename_wid(compound));
             }
             UiAction::AddEvent(compound) => {
-                let add = |interface: &Interface| PortEdit::AddEvent {
-                    port: PortId::mint(|id| {
-                        let mut events = interface.events().iter();
-                        events.any(|event| event.id == id)
-                    }),
-                };
-                self.edit_interface(compound, add, stage);
+                if let Some(held) = self.open.document().graphs.compound(compound) {
+                    let events = held.decl.interface.events();
+                    let port = PortId::mint(|id| events.iter().any(|event| event.id == id));
+                    self.edit_interface(compound, PortEdit::AddEvent { port }, stage);
+                }
             }
             UiAction::AddPreview { graph, output, pos } => {
                 let library = stage.ctx.library();
@@ -152,16 +155,12 @@ impl Session {
     fn edit_interface(
         &self,
         compound: CompoundId,
-        edit: impl FnOnce(&Interface) -> PortEdit,
+        edit: PortEdit,
         stage: &mut Stage<'_, AppCtx<'_>>,
     ) {
-        if let Some(held) = self.open.document().graphs.compound(compound) {
-            let interface = &held.decl.interface;
-            let to = edit(interface).apply(interface, stage.ctx.library());
-            stage.out.push_compound(CompoundIntent::SetInterface {
-                id: compound,
-                to: Box::new(to),
-            });
+        let graphs = &self.open.document().graphs;
+        if let Some(request) = edit.of(compound, graphs, stage.ctx.library()) {
+            stage.out.document().push(request);
         }
     }
 

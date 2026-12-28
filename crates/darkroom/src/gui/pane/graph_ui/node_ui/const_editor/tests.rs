@@ -2,38 +2,26 @@ use super::*;
 use glam::{UVec2, Vec2};
 use palantir::ColorScheme;
 use palantir::Key;
-use scenarium::{CompoundId, GraphId, InputPort, NodeId, PortId};
+use scenarium::{CompoundId, PortId};
 
-use crate::core::edit::port_edit::PortEdit;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
-/// Whose constant each editor shows, which only a path's button reads.
-const TARGET: PathPickTarget = PathPickTarget::Input {
-    graph: GraphId::Main,
-    port: InputPort::new(NodeId::from_u128(1), PortId::new(1)),
+/// The constant each editor sets.
+const TARGET: ConstTarget = ConstTarget::InterfaceDefault {
+    compound: CompoundId::from_u128(1),
+    port: PortId::new(1),
 };
-
-/// An action that carries `value`, for [`handed`] to take out again.
-const fn set(value: ConstValue) -> UiAction {
-    UiAction::Interface {
-        compound: CompoundId::from_u128(1),
-        edit: PortEdit::Default {
-            port: PortId::new(1),
-            value: Some(value),
-        },
-    }
-}
 
 /// The constants the editors' rows gave.
 fn handed(h: &mut Harness) -> Vec<ConstValue> {
     let actions = h.take_actions().into_iter();
     actions
         .map(|action| match action {
-            UiAction::Interface {
-                edit: PortEdit::Default { value, .. },
-                ..
-            } => value.expect("an editor hands over a constant"),
+            UiAction::SetConst { target, value } => {
+                assert_eq!(target, TARGET);
+                value
+            }
             other => panic!("no editor raises {other:?}"),
         })
         .collect()
@@ -87,7 +75,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
             domain: &ValueDomain::Any,
             target: TARGET,
         };
-        editor.show(ui, set);
+        editor.show(ui);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -112,7 +100,12 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
             let field = self.field;
             h.frame(|ui| {
                 Panel::hstack().id_salt("host").show(ui, |ui| {
-                    field.text(ui, "42", |text| set(ConstValue::String(text)));
+                    field
+                        .text(ui, "42")
+                        .on_commit(ui, |text| UiAction::SetConst {
+                            target: TARGET,
+                            value: ConstValue::String(text),
+                        });
                 });
             });
             handed(h)
@@ -298,7 +291,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
                 domain,
                 target: TARGET,
             };
-            editor.show(ui, set);
+            editor.show(ui);
         };
         h.frame(&mut record);
         let fill = h.rect(wid.with("fill")).map(|rect| rect.size.w);
@@ -344,7 +337,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
             domain: &span,
             target: TARGET,
         };
-        editor.show(ui, set);
+        editor.show(ui);
     };
     h.frame(&mut record);
     let center = h.rect(wid).expect("the field is arranged").center();
@@ -396,7 +389,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
         };
         // At its own height, so the list has room below it.
         Panel::vstack().id_salt("column").show(ui, |ui| {
-            editor.show(ui, set);
+            editor.show(ui);
         });
     };
     h.frame(&mut record);
@@ -459,7 +452,7 @@ fn every_editor_fills_its_column() {
                 };
                 if with_picker {
                     let picker = DataType::Custom(config);
-                    editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui, set);
+                    editor(wids[0], &wide, picker, &ValueDomain::Any).show(ui);
                 }
                 editor(
                     wids[1],
@@ -467,9 +460,9 @@ fn every_editor_fills_its_column() {
                     DataType::Float,
                     &ValueDomain::Any,
                 )
-                .show(ui, set);
+                .show(ui);
                 let text = ConstValue::String("hi".to_owned());
-                editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui, set);
+                editor(wids[2], &text, DataType::String, &ValueDomain::Any).show(ui);
                 field(wids[3]).empty(ui);
             });
         });
@@ -512,7 +505,7 @@ fn a_checkbox_hands_over_the_other_value() {
                 domain: &ValueDomain::Any,
                 target: TARGET,
             };
-            editor.show(ui, set);
+            editor.show(ui);
         };
         h.frame(&mut record);
         assert!(handed(&mut h).is_empty(), "nothing asked");

@@ -9,12 +9,10 @@
 
 use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
-use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::app_command::PathPickTarget;
+use crate::core::edit::const_target::ConstTarget;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
 use crate::gui::ui_action::Ui;
-use crate::gui::ui_action::UiAction;
 
 /// What an input's value cell holds, read once from its [`InputCtx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,19 +64,18 @@ pub(crate) fn record(
         field.empty(ui);
         return;
     };
-    let port = input.port();
-    let graph = input.graph();
     ConstEditor {
         field,
         library: input.library(),
         value,
         data_type: input.data_type(),
         domain: input.domain(),
-        target: PathPickTarget::Input { graph, port },
+        target: ConstTarget::Input {
+            graph: input.graph(),
+            port: input.port(),
+        },
     }
-    .show(ui, move |to| {
-        UiAction::edit(graph, GraphIntent::set_input(port, Binding::Const(to)))
-    });
+    .show(ui);
 }
 
 #[cfg(test)]

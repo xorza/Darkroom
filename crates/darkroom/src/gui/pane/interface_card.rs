@@ -13,9 +13,9 @@ use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, N
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
-use crate::gui::frame::app_command::PathPickTarget;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -374,10 +374,7 @@ impl PortRow<'_> {
                 .show(ui, |ui| {
                     let muted = support::muted_text(ui, theme, theme.font.caption);
                     Text::new("default").style(&muted).show(ui);
-                    let set = move |value| UiAction::Interface {
-                        compound,
-                        edit: PortEdit::Default { port, value },
-                    };
+                    let target = ConstTarget::InterfaceDefault { compound, port };
                     match &input.default_value {
                         Some(value) => {
                             let editor = ConstEditor {
@@ -389,18 +386,24 @@ impl PortRow<'_> {
                                 value,
                                 data_type,
                                 domain: &input.domain,
-                                target: PathPickTarget::InterfaceDefault { compound, port },
+                                target,
                             };
-                            editor.show(ui, move |value| set(Some(value)));
+                            editor.show(ui);
                             Link::new(wid("clear_default"), "clear")
                                 .show(ui, theme)
-                                .on_click(ui, move |_| set(None));
+                                .on_click(ui, move |_| UiAction::Interface {
+                                    compound,
+                                    edit: PortEdit::Default { port, value: None },
+                                });
                         }
                         None => {
                             if let Some(seed) = library.default_const(input) {
                                 Link::new(wid("set_default"), "set")
                                     .show(ui, theme)
-                                    .on_click(ui, move |_| set(Some(seed.clone())));
+                                    .on_click(ui, move |_| UiAction::SetConst {
+                                        target,
+                                        value: seed.clone(),
+                                    });
                             }
                         }
                     }
@@ -438,10 +441,11 @@ mod tests {
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::document::item_id::ItemId;
     use crate::core::document::tab_ref::TabRef;
+    use crate::core::edit::const_target::ConstTarget;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::edit::port_edit::InterfaceSide;
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::frame::app_command::{AppCommand, PathPick, PathPickTarget};
+    use crate::gui::frame::app_command::{AppCommand, PathPick};
     use crate::gui::pane::inspector;
     use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
     use crate::gui::path_type::PathType;
@@ -497,11 +501,11 @@ mod tests {
         };
         assert_eq!(
             picks(port_wid(card, InterfaceSide::Inputs, port, "default")),
-            PathPickTarget::InterfaceDefault { compound: id, port }
+            ConstTarget::InterfaceDefault { compound: id, port }
         );
         assert_eq!(
             picks(row),
-            PathPickTarget::Input {
+            ConstTarget::Input {
                 graph: GraphId::Main,
                 port: input
             }
@@ -570,6 +574,9 @@ mod tests {
         h.ui.click(part("set_default"));
         settle(&mut h);
         expected[0].default_value = Some(ConstValue::Int(0));
+        assert_eq!(inputs(&h), expected);
+        retyped(&mut h, part("default"), "7");
+        expected[0].default_value = Some(ConstValue::Int(7));
         assert_eq!(inputs(&h), expected);
         h.ui.click(part("clear_default"));
         settle(&mut h);
