@@ -111,16 +111,6 @@ pub(crate) struct OpenDocument {
     batch: Vec<UndoStep>,
 }
 
-impl OpenDocument {
-    /// The document File ▸ New and an empty launch open: no graph yet, on the workspace with the
-    /// graph, the viewer and the inspector.
-    pub(crate) fn new_document() -> Self {
-        let mut open = Self::default();
-        open.document.open_workspace();
-        open
-    }
-}
-
 impl Default for OpenDocument {
     /// An empty document with a fresh history, hand-written as the byte budget has no zero.
     fn default() -> Self {
@@ -139,6 +129,14 @@ impl Default for OpenDocument {
 }
 
 impl OpenDocument {
+    /// The document File ▸ New and an empty launch open: no graph yet, on the workspace with the
+    /// graph, the viewer and the inspector.
+    pub(crate) fn new_document() -> Self {
+        let mut open = Self::default();
+        open.document.open_workspace();
+        open
+    }
+
     pub(crate) const fn id(&self) -> Id<Self> {
         self.id
     }

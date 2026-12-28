@@ -1490,6 +1490,110 @@ impl App {
                 .error(StatusFamily::View, ErrorChain::new(&error).to_string()),
         }
     }
+
+    /// Record the window, under [`Self::window_settings`].
+    fn show(&self, ui: &mut Ui) {
+        ui.on_close_request(|| UiAction::App(AppCommand::Quit));
+        // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
+        self.record_dialog(ui);
+        // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
+        // timer ticks; a long node emits no progress events.
+        if self.run_state.activity().run.is_some() {
+            ui.request_repaint_after(Duration::from_millis(100));
+        }
+        let recovery_due = self
+            .recovery
+            .as_ref()
+            .and_then(|recovery| recovery.due(&self.session.open, ui.now()));
+        if let Some(due) = recovery_due {
+            ui.request_repaint_after(due);
+        }
+
+        self.session.record(
+            ui,
+            self.ctx(ui),
+            WindowParts {
+                preferences: &self.preferences,
+                status: StatusInputs {
+                    message: self.status.cur(),
+                    process_memory: self.memory_sampler.bytes(),
+                },
+                checker: self.checker.tile(),
+            },
+        );
+    }
+
+    pub(crate) const fn open_document(&self) -> &OpenDocument {
+        &self.session.open
+    }
+
+    pub(crate) const fn status(&self) -> &StatusLog {
+        &self.status
+    }
+
+    pub(crate) const fn run_state(&self) -> &RunState {
+        &self.run_state
+    }
+
+    pub(crate) const fn runs_asked(&self) -> u64 {
+        self.runtime.runs_asked()
+    }
+
+    /// Whether each run asked for so far has ended, was cancelled or had nothing to run.
+    pub(crate) const fn runs_are_over(&self) -> bool {
+        self.run_state.runs_over() == self.runtime.runs_asked()
+    }
+
+    pub(crate) const fn library(&self) -> &Library {
+        self.runtime.library.cur()
+    }
+
+    /// Open `path` for a driver, as File ▸ Open does, with what `unsaved` says for unsaved edits
+    /// in place of the prompt. A file that does not load leaves the open document as it was.
+    pub(crate) fn open_driven(
+        &mut self,
+        path: &Path,
+        unsaved: UnsavedEdits,
+    ) -> Result<(), DrivenOpenError> {
+        debug_assert!(path.is_absolute(), "{}", path.display());
+        self.check_unsaved(unsaved)?;
+        // On the frame, an archive's unpack included: the caller waits, and is owed whether it opened.
+        match OpenDocument::load(path.to_path_buf(), self.runtime.library.cur()) {
+            Ok(loaded) => {
+                self.adopt_loaded(loaded, Remember::AsLast);
+                Ok(())
+            }
+            Err(error) => {
+                self.open_failed(path, &error);
+                Err(DrivenOpenError::NotOpened {
+                    path: path.to_path_buf(),
+                    status: self.status.cur().map(|message| message.line.to_string()),
+                })
+            }
+        }
+    }
+
+    /// Start a new document for a driver, as File ▸ New does, with what `unsaved` says for
+    /// unsaved edits.
+    pub(crate) fn new_driven(&mut self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
+        self.check_unsaved(unsaved)?;
+        self.new_document();
+        Ok(())
+    }
+
+    fn check_unsaved(&self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
+        if unsaved == UnsavedEdits::Refuse && self.session.open.is_dirty() {
+            Err(DrivenOpenError::Unsaved {
+                document: self.session.open.path().map(Path::to_path_buf),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) const fn dialogs_mut(&mut self) -> &mut Dialogs {
+        &mut self.dialogs
+    }
 }
 
 /// Ask for an image of the window as this frame paints it.
@@ -1629,115 +1733,6 @@ impl palantir::App for App {
             || self.jobs.status().is_some()
             || self.image_save.is_some()
             || self.library_scan.is_scanning()
-    }
-}
-
-impl App {
-    /// Record the window, under [`Self::window_settings`].
-    fn show(&self, ui: &mut Ui) {
-        ui.on_close_request(|| UiAction::App(AppCommand::Quit));
-        // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
-        self.record_dialog(ui);
-        // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
-        // timer ticks; a long node emits no progress events.
-        if self.run_state.activity().run.is_some() {
-            ui.request_repaint_after(Duration::from_millis(100));
-        }
-        let recovery_due = self
-            .recovery
-            .as_ref()
-            .and_then(|recovery| recovery.due(&self.session.open, ui.now()));
-        if let Some(due) = recovery_due {
-            ui.request_repaint_after(due);
-        }
-
-        self.session.record(
-            ui,
-            self.ctx(ui),
-            WindowParts {
-                preferences: &self.preferences,
-                status: StatusInputs {
-                    message: self.status.cur(),
-                    process_memory: self.memory_sampler.bytes(),
-                },
-                checker: self.checker.tile(),
-            },
-        );
-    }
-}
-
-/// What the driver reads of the app between frames, and the dialogs it answers.
-impl App {
-    pub(crate) const fn open_document(&self) -> &OpenDocument {
-        &self.session.open
-    }
-
-    pub(crate) const fn status(&self) -> &StatusLog {
-        &self.status
-    }
-
-    pub(crate) const fn run_state(&self) -> &RunState {
-        &self.run_state
-    }
-
-    pub(crate) const fn runs_asked(&self) -> u64 {
-        self.runtime.runs_asked()
-    }
-
-    /// Whether each run asked for so far has ended, was cancelled or had nothing to run.
-    pub(crate) const fn runs_are_over(&self) -> bool {
-        self.run_state.runs_over() == self.runtime.runs_asked()
-    }
-
-    pub(crate) const fn library(&self) -> &Library {
-        self.runtime.library.cur()
-    }
-
-    /// Open `path` for a driver, as File ▸ Open does, with what `unsaved` says for unsaved edits
-    /// in place of the prompt. A file that does not load leaves the open document as it was.
-    pub(crate) fn open_driven(
-        &mut self,
-        path: &Path,
-        unsaved: UnsavedEdits,
-    ) -> Result<(), DrivenOpenError> {
-        debug_assert!(path.is_absolute(), "{}", path.display());
-        self.check_unsaved(unsaved)?;
-        // On the frame, an archive's unpack included: the caller waits, and is owed whether it opened.
-        match OpenDocument::load(path.to_path_buf(), self.runtime.library.cur()) {
-            Ok(loaded) => {
-                self.adopt_loaded(loaded, Remember::AsLast);
-                Ok(())
-            }
-            Err(error) => {
-                self.open_failed(path, &error);
-                Err(DrivenOpenError::NotOpened {
-                    path: path.to_path_buf(),
-                    status: self.status.cur().map(|message| message.line.to_string()),
-                })
-            }
-        }
-    }
-
-    /// Start a new document for a driver, as File ▸ New does, with what `unsaved` says for
-    /// unsaved edits.
-    pub(crate) fn new_driven(&mut self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
-        self.check_unsaved(unsaved)?;
-        self.new_document();
-        Ok(())
-    }
-
-    fn check_unsaved(&self, unsaved: UnsavedEdits) -> Result<(), DrivenOpenError> {
-        if unsaved == UnsavedEdits::Refuse && self.session.open.is_dirty() {
-            Err(DrivenOpenError::Unsaved {
-                document: self.session.open.path().map(Path::to_path_buf),
-            })
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(crate) const fn dialogs_mut(&mut self) -> &mut Dialogs {
-        &mut self.dialogs
     }
 }
 

@@ -20,7 +20,26 @@ pub(crate) enum CanvasGesture {
     Deselect,
 }
 
+/// What a bare-canvas gesture is reached by and what it does, as the reference and the status bar
+/// show.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GestureHint {
+    pub(crate) keys: GestureKeys,
+    pub(crate) does: &'static str,
+}
+
 impl CanvasGesture {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Select,
+        Self::Deselect,
+        Self::NewNode,
+        Self::Pan,
+        Self::Breaker(PointerButton::Left),
+        Self::Breaker(PointerButton::Right),
+        Self::Tie(PointerButton::Left),
+        Self::Tie(PointerButton::Right),
+    ];
+
     /// What a drag under `button` that began with `mods` held is.
     pub(crate) const fn of_drag(button: PointerButton, mods: Modifiers) -> Self {
         let shift = mods.contains(Modifiers::SHIFT);
@@ -45,27 +64,6 @@ impl CanvasGesture {
             (PointerButton::Middle, _) => None,
         }
     }
-}
-
-/// What a bare-canvas gesture is reached by and what it does, as the reference and the status bar
-/// show.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GestureHint {
-    pub(crate) keys: GestureKeys,
-    pub(crate) does: &'static str,
-}
-
-impl CanvasGesture {
-    pub(crate) const ALL: [Self; 8] = [
-        Self::Select,
-        Self::Deselect,
-        Self::NewNode,
-        Self::Pan,
-        Self::Breaker(PointerButton::Left),
-        Self::Breaker(PointerButton::Right),
-        Self::Tie(PointerButton::Left),
-        Self::Tie(PointerButton::Right),
-    ];
 
     /// The gesture's keys and what it does. Beside [`Self::of_drag`], so they change together.
     pub(crate) const fn hint(self) -> GestureHint {

@@ -138,6 +138,10 @@ pub(crate) enum CardTier {
 }
 
 impl Theme {
+    pub(crate) fn new(scheme: ColorScheme) -> Self {
+        Self::build(&Palette::load(scheme))
+    }
+
     /// The color a port of `data_type` paints at rest, and the wires touching it; see
     /// [`PortTheme::paint`]. The built-in scalars and the lens image type take a fixed hue each
     /// from [`TypeColors`]; another custom or enum type lands on a ramp slot by its type id, so
@@ -442,12 +446,6 @@ fn monospaced(base: &ButtonTheme) -> ButtonTheme {
         look.text = look.text.with_family(FontFamily::MONO);
     }
     style
-}
-
-impl Theme {
-    pub(crate) fn new(scheme: ColorScheme) -> Self {
-        Self::build(&Palette::load(scheme))
-    }
 }
 
 #[cfg(test)]

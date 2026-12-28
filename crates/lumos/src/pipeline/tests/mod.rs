@@ -865,52 +865,6 @@ struct LinearLights {
     ctx: LoadCtx,
 }
 
-impl LinearLights {
-    /// Three dithered 128 × 128 views of one star field, its channels at 1, 0.8 and 0.6 of it,
-    /// written under `scratch`. On 112 × 112 with 30 stars, most found no matching pattern.
-    fn write(scratch: &TempDir) -> Self {
-        let base = star_field(USize2::new(128, 128), 40, 4242).image;
-        let frames = [
-            base.clone(),
-            shifted(&base, 5.0, -3.0),
-            shifted(&base, -4.0, 6.0),
-        ];
-        let (width, height) = (base.width(), base.height());
-        let paths: Vec<PathBuf> = frames
-            .iter()
-            .enumerate()
-            .map(|(idx, frame)| {
-                let path = scratch.join(format!("light_{idx}.fits"));
-                let planar: Vec<f32> = [1.0f32, 0.8, 0.6]
-                    .iter()
-                    .flat_map(|&gain| frame.channel(0).pixels().iter().map(move |&v| v * gain))
-                    .collect();
-                write_fits(
-                    &path,
-                    FitsImage::new([width, height, 3], planar, Scaling::IDENTITY)
-                        .unwrap()
-                        .view(),
-                    None,
-                );
-                path
-            })
-            .collect();
-        let mut config = AlignStackConfig::default();
-        config.registration.ransac.seed = 0x5EED_0F5E;
-        let mut ingest = IngestConfig::default();
-        ingest.decode.fits.cube = FitsCubeInterpretation::Rgb;
-        ingest.decode.float_scale = FloatScale::Normalized { unit: None };
-        let ctx = LoadCtx::new(ingest.decode.clone(), CancelToken::never());
-        Self {
-            base,
-            paths,
-            config,
-            ingest,
-            ctx,
-        }
-    }
-}
-
 /// With `keep_cache` every light of a registered stack is kept on the first run, and reads back bit
 /// for bit as its source decodes, metadata and all; the kept lights edited on disk move the next
 /// run, which they would not if that run decoded the sources.
@@ -1140,6 +1094,50 @@ fn calibrated_lights_on_disk_stack_as_held_ones_do_around_a_named_reference() {
 }
 
 impl LinearLights {
+    /// Three dithered 128 × 128 views of one star field, its channels at 1, 0.8 and 0.6 of it,
+    /// written under `scratch`. On 112 × 112 with 30 stars, most found no matching pattern.
+    fn write(scratch: &TempDir) -> Self {
+        let base = star_field(USize2::new(128, 128), 40, 4242).image;
+        let frames = [
+            base.clone(),
+            shifted(&base, 5.0, -3.0),
+            shifted(&base, -4.0, 6.0),
+        ];
+        let (width, height) = (base.width(), base.height());
+        let paths: Vec<PathBuf> = frames
+            .iter()
+            .enumerate()
+            .map(|(idx, frame)| {
+                let path = scratch.join(format!("light_{idx}.fits"));
+                let planar: Vec<f32> = [1.0f32, 0.8, 0.6]
+                    .iter()
+                    .flat_map(|&gain| frame.channel(0).pixels().iter().map(move |&v| v * gain))
+                    .collect();
+                write_fits(
+                    &path,
+                    FitsImage::new([width, height, 3], planar, Scaling::IDENTITY)
+                        .unwrap()
+                        .view(),
+                    None,
+                );
+                path
+            })
+            .collect();
+        let mut config = AlignStackConfig::default();
+        config.registration.ransac.seed = 0x5EED_0F5E;
+        let mut ingest = IngestConfig::default();
+        ingest.decode.fits.cube = FitsCubeInterpretation::Rgb;
+        ingest.decode.float_scale = FloatScale::Normalized { unit: None };
+        let ctx = LoadCtx::new(ingest.decode.clone(), CancelToken::never());
+        Self {
+            base,
+            paths,
+            config,
+            ingest,
+            ctx,
+        }
+    }
+
     fn held(&self) -> Vec<LinearImage> {
         self.paths
             .iter()

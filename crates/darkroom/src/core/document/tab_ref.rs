@@ -36,6 +36,13 @@ impl TabRef {
             Self::Preferences | Self::Viewer(_) | Self::Inspector(_) | Self::Reference => None,
         }
     }
+
+    pub(crate) const fn home(self) -> TabHome {
+        match self {
+            Self::Viewer(_) | Self::Inspector(_) => TabHome::Sidebar,
+            Self::Graph(_) | Self::Preferences | Self::Reference => TabHome::Graphs,
+        }
+    }
 }
 
 /// Where a tab opens when no pane shows it yet.
@@ -45,13 +52,4 @@ pub(crate) enum TabHome {
     Graphs,
     /// Beside the graphs, at their right.
     Sidebar,
-}
-
-impl TabRef {
-    pub(crate) const fn home(self) -> TabHome {
-        match self {
-            Self::Viewer(_) | Self::Inspector(_) => TabHome::Sidebar,
-            Self::Graph(_) | Self::Preferences | Self::Reference => TabHome::Graphs,
-        }
-    }
 }

@@ -179,9 +179,7 @@ impl WirePass<'_, '_, '_> {
         }
         broken
     }
-}
 
-impl WirePass<'_, '_, '_> {
     /// Whether `wire` reads as hovered: an endpoint glyph or a tie on it is, or a tie's menu names
     /// it.
     fn hover(&self, ui: &Ui, wire: WireKey) -> Hover {

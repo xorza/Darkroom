@@ -135,6 +135,26 @@ fn read_window_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Size, 
     }
 }
 
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            document_path: None,
+            recent: RecentDocuments::default(),
+            load_last_document: true,
+            confirm_unsaved_changes: true,
+            relative_paths: true,
+            interface_size: InterfaceSize::DEFAULT,
+            color_scheme: Preference::Fixed(ColorScheme::Dark),
+            run_mode: RunMode::default(),
+            memory_headroom: MemoryHeadroom::default(),
+            window: None,
+            viewer: ViewerPreferences::default(),
+            ml_models: MlModelPaths::default(),
+            library_folder: None,
+        }
+    }
+}
+
 impl Preferences {
     /// Whether `other` holds the same choices: everything but the window's geometry, which moves
     /// with each resize and is written only on the way out.
@@ -169,29 +189,7 @@ impl Preferences {
             && *ml_models == other.ml_models
             && *library_folder == other.library_folder
     }
-}
 
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            document_path: None,
-            recent: RecentDocuments::default(),
-            load_last_document: true,
-            confirm_unsaved_changes: true,
-            relative_paths: true,
-            interface_size: InterfaceSize::DEFAULT,
-            color_scheme: Preference::Fixed(ColorScheme::Dark),
-            run_mode: RunMode::default(),
-            memory_headroom: MemoryHeadroom::default(),
-            window: None,
-            viewer: ViewerPreferences::default(),
-            ml_models: MlModelPaths::default(),
-            library_folder: None,
-        }
-    }
-}
-
-impl Preferences {
     /// How a document save writes its paths, as [`Self::relative_paths`] says.
     pub(crate) const fn saved_paths(&self) -> SavedPaths {
         if self.relative_paths {
