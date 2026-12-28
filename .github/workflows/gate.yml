@@ -1,0 +1,81 @@
+name: Gate
+run-name: gate (${{ inputs.os }})
+
+# `ci.yml` calls it for Linux and Windows, and starts it for macOS as a run of its own.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The label of the runner.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      os:
+        description: The label of the runner.
+        required: true
+        type: string
+      commit:
+        description: The commit to check. The newest of the branch where none is named.
+        type: string
+
+permissions:
+  contents: read
+
+# No RUSTFLAGS: it would replace the x86-64-v3 flags of `.cargo/config.toml`. No
+# CARGO_INCREMENTAL: rust-cache sets it to 0.
+
+# `xorza/rust-ci` holds the steps each repository and OS shares. Its actions read bash, and a `run`
+# gets `pipefail` only from a named shell.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: gate (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+          # palantir, fits-well and LibRaw. The action fetches the `git@github.com:` URLs over
+          # HTTPS, as no ssh-key is given.
+          submodules: true
+      # OpenSSL for the ONNX Runtime download of `ort-sys`.
+      - uses: xorza/rust-ci/setup@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2
+        with:
+          apt-packages: libssl-dev pkg-config
+      # imaginarium's GPU tests need a device, and a runner has no GPU.
+      - id: prepared
+        uses: xorza/rust-ci/lavapipe@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2
+      # The gate of AGENTS.md, one step per command. Each runs past an earlier failure, so one run
+      # reports every lane. palantir and fits-well are built here as dependencies alone: each
+      # repository's own CI runs its lanes. `--locked` goes before the alias, as an alias's own
+      # arguments end with clippy's.
+      - run: cargo fmt --all --check
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-lint
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-lint-nogpu
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-ship
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-doc
+      # The build apart from the run, so each shows its own time.
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-test --no-run
+      - name: Test
+        uses: xorza/rust-ci/test@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        timeout-minutes: 45
+        with:
+          command: cargo --locked gate-test
+      - if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        run: cargo --locked gate-doctest
+      - uses: xorza/rust-ci/failure-report@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2
+        if: failure()
+        with:
+          paths: test_output/**

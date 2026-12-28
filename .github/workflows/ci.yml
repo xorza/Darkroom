@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [master]
+    # A push of notes alone starts no run, and so cancels none.
+    paths: ["**", "!**/*.md"]
   pull_request:
   workflow_dispatch:
 
@@ -15,67 +17,34 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# No RUSTFLAGS: it would replace the x86-64-v3 flags of `.cargo/config.toml`. No
-# CARGO_INCREMENTAL: rust-cache sets it to 0.
-
-# `xorza/rust-ci` holds the steps each repository and OS shares. Its actions read bash, and a `run`
-# gets `pipefail` only from a named shell.
-defaults:
-  run:
-    shell: bash
-
 jobs:
   gate:
-    name: gate (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    name: gate
     strategy:
       fail-fast: false
       matrix:
-        # The newest GA image of each: x64 Linux and Windows, arm64 macOS, so `simd` runs both
+        # The newest GA image of each: x64 here and arm64 in `macos`, so `simd` runs both
         # architectures' backends.
-        os: [ubuntu-26.04, macos-26, windows-2025]
+        os: [ubuntu-26.04, windows-2025]
+    uses: ./.github/workflows/gate.yml
+    with:
+      os: ${{ matrix.os }}
+
+  # The same gate as a run of its own, as GitHub often has no Mac for a job, and fails the run that
+  # holds the job. This job only warns then, and fails where the gate failed on a Mac.
+  macos:
+    name: macos
+    if: ${{ !github.event.pull_request.head.repo.fork }} # The token of a fork may start nothing.
+    runs-on: ubuntu-26.04
+    # What GitHub takes to give up on a machine, some 17, and the limit of `gate.yml`.
+    timeout-minutes: 140
+    permissions:
+      actions: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: xorza/rust-ci/macos@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2
         with:
-          persist-credentials: false
-          # palantir, fits-well and LibRaw. The action fetches the `git@github.com:` URLs over
-          # HTTPS, as no ssh-key is given.
-          submodules: true
-      # OpenSSL for the ONNX Runtime download of `ort-sys`.
-      - uses: xorza/rust-ci/setup@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
-        with:
-          apt-packages: libssl-dev pkg-config
-      # imaginarium's GPU tests need a device, and a runner has no GPU.
-      - uses: xorza/rust-ci/lavapipe@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
-      - uses: xorza/rust-ci/crash-capture@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
-      # The gate of AGENTS.md, one step per command. Each runs past an earlier failure, so one run
-      # reports every lane. palantir and fits-well are built here as dependencies alone: each
-      # repository's own CI runs its lanes. `--locked` goes before the alias, as an alias's own
-      # arguments end with clippy's.
-      - run: cargo fmt --all --check
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-lint
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-lint-nogpu
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-ship
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-doc
-      # The build apart from the run, so each shows its own time.
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-test --no-run
-      - uses: xorza/rust-ci/test@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
-        if: ${{ !cancelled() }}
-        timeout-minutes: 45
-        with:
-          command: cargo --locked gate-test
-      - if: ${{ !cancelled() }}
-        run: cargo --locked gate-doctest
-      - uses: xorza/rust-ci/failure-report@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
-        if: failure()
-        with:
-          paths: test_output/**
+          workflow: gate.yml
+          os: macos-26
 
   workflows:
     name: workflow checks
@@ -85,4 +54,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: xorza/rust-ci/workflow-check@9e0f2bdcf19159d1b0672db25a5a539ae613087f # v1
+      - uses: xorza/rust-ci/workflow-check@49831a844bcfa8d690879c940d3ead4e013e5a75 # v2

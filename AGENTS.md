@@ -84,9 +84,12 @@ builds it, and Claude Code starts it, `darkroom --mcp --headless`, from
 file itself.
 
 CI runs on [`xorza/rust-ci`](https://github.com/xorza/rust-ci), as `palantir` and `fits-well` do: the same lane on
-every OS, and a failure that names its crashes and failed tests. Its README holds the decisions the
-three share. `rust-toolchain.toml` pins the compiler, so rustup installs that version on the first
-use in each of the three folders.
+every OS, `.github/workflows/gate.yml`, and a failure that names its crashes and failed tests. macOS
+is a run of its own, and one that no Mac took is a warning. Its README holds the decisions
+the three share. A push names a submodule commit that is on GitHub: `git config
+push.recurseSubmodules check`, once in each clone, has git refuse one that is not.
+`rust-toolchain.toml` pins the compiler, so rustup installs that version on the first use in each of
+the three folders.
 
 ## Test code
 
