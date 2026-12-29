@@ -79,7 +79,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
             }
         })
         .response;
-    if content.hovered() {
+    if content.is_hovered() {
         ui.request_cursor(CursorIcon::Pointer);
     }
     // The card's one action: show this node's value at full resolution in the viewer that follows

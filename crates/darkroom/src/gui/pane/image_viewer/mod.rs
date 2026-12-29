@@ -279,7 +279,7 @@ impl ImageViewer {
                 if let Some(&PanDrag { anchor, .. }) = held {
                     let pan = anchor + drag.travel;
                     self.view = Some(Viewport { pan, ..now });
-                    if drag.ended() {
+                    if drag.is_ended() {
                         self.pan = None;
                     }
                 }

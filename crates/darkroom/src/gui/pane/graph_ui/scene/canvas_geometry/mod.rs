@@ -142,7 +142,7 @@ impl CanvasGeometry {
                 if let Some(at) = shown.layout_rect {
                     self.measure(glyph, at.center() - rect.min);
                 }
-                if shown.hovered() {
+                if shown.is_hovered() {
                     self.hover(glyph);
                 }
             }

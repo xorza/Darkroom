@@ -69,7 +69,10 @@ pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: StatusInputs<'_>) {
                 Text::new(fmt!(ui, "{job}")).style(&style).show(ui);
             } else if let Some(outcome) = ctx.run_state().outcome() {
                 run_line(ui, ctx, outcome);
-            } else if ui.response_for(canvas::outer_wid(ctx.active())).hovered() {
+            } else if ui
+                .response_for(canvas::outer_wid(ctx.active()))
+                .is_hovered()
+            {
                 gesture_hints(ui, theme);
             }
             support::hspacer(ui, "status_spacer");

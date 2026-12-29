@@ -187,7 +187,7 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         .focusable(false)
         .show(ui);
     support::tooltip_after(ui, &control, Some("Zoom — drag to zoom"));
-    if control.hovered() || control.left.travel().is_some() {
+    if control.is_hovered() || control.left.travel().is_some() {
         ui.request_cursor(CursorIcon::Move);
     }
     handle::drags(ui, control, graph, Grip::Zoom);

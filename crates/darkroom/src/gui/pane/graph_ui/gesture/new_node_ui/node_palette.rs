@@ -368,7 +368,7 @@ struct Row<'a> {
 impl Row<'_> {
     fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
         let wid = row_wid(self.idx);
-        let hovered = ui.response_for(wid).hovered();
+        let hovered = ui.response_for(wid).is_hovered();
         let mut chrome = Chrome {
             corners: Corners::all(theme.radius.control),
             ..Chrome::default()

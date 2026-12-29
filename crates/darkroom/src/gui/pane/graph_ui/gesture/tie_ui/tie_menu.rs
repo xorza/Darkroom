@@ -35,7 +35,7 @@ fn rows(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ties: &TieLayout, tie: TieId) -> O
         }
         let label = release_label(ui, graph_ctx, wire);
         let entry = MenuItem::new(label).show(ui);
-        if entry.hovered() {
+        if entry.is_hovered() {
             lit = Some(wire);
         }
         entry.on_click(ui, move |_| {

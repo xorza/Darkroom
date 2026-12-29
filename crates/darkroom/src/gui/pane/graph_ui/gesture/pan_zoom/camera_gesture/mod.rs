@@ -104,7 +104,7 @@ impl CameraGesture {
         }
         self.held = self
             .held
-            .filter(|_| !drag.ended())
+            .filter(|_| !drag.is_ended())
             .and_then(|held| held.follow(now));
         let Some(held) = &mut self.held else {
             return;
