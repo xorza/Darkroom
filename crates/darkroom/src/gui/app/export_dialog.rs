@@ -67,7 +67,7 @@ impl ExportDialog {
 
     /// Record the dialog over this frame.
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
-        let title = ui.fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
+        let title = ui.intern_fmt(format_args!("Export \u{201c}{}\u{201d}", self.name));
         let note = if self.paths.is_empty() {
             "It holds no path."
         } else {

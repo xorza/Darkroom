@@ -32,7 +32,7 @@ impl ConflictPrompt {
             .file_name()
             .expect("a document's path names a file")
             .to_string_lossy();
-        let title = ui.fmt(format_args!(
+        let title = ui.intern_fmt(format_args!(
             "\u{201c}{name}\u{201d} changed on disk since it was opened"
         ));
         let button = |part, label, answer| DialogButton {

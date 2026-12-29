@@ -37,8 +37,8 @@ impl DiscardPrompt {
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
         let tail = self.transition.prompt_tail();
         let title = match file_name {
-            Some(name) => ui.fmt(format_args!("Save changes to “{name}” before {tail}?")),
-            None => ui.fmt(format_args!("Save changes before {tail}?")),
+            Some(name) => ui.intern_fmt(format_args!("Save changes to “{name}” before {tail}?")),
+            None => ui.intern_fmt(format_args!("Save changes before {tail}?")),
         };
         let button = |part, label, answer| DialogButton {
             part,

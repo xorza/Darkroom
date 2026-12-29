@@ -50,10 +50,10 @@ impl RecoverPrompt {
     /// Record the prompt over this frame.
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let title = match self.asked.file_name() {
-            Some(name) => ui.fmt(format_args!(
+            Some(name) => ui.intern_fmt(format_args!(
                 "Darkroom closed with unsaved changes to \u{201c}{name}\u{201d}"
             )),
-            None => ui.fmt(format_args!(
+            None => ui.intern_fmt(format_args!(
                 "Darkroom closed with unsaved changes to a new document"
             )),
         };

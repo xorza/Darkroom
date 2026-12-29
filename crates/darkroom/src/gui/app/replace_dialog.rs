@@ -29,7 +29,7 @@ impl ReplaceDialog {
     /// Record the dialog over this frame.
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
         let plan = &self.plan;
-        let title = ui.fmt(format_args!(
+        let title = ui.intern_fmt(format_args!(
             "Replace \u{201c}{}\u{201d} with {}",
             plan.from_name, plan.to_name
         ));
