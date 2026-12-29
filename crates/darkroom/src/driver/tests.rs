@@ -2101,6 +2101,13 @@ fn a_step_and_a_wait_wait_long_work_out_within_their_bounds() {
     let dir = TempDir::new("darkroom-driver-long-work");
     let path = fixture::previews_beside_a_save(dir.path());
     driver.open(&path, OpenMode::InPlace).unwrap();
+    // The run the open asks for clears every preview and publishes this one again, the slow one
+    // with them. No `wait_run`, which would leave the last one below no run to wait for.
+    while !driver.app().runs_are_over() {
+        let woken = driver.backend.wait_wake(Duration::from_secs(30)).unwrap();
+        assert!(woken, "the open's run ends");
+        driver.backend.settle("the open's run").unwrap();
+    }
     let shown = ProgramId::from(node_id(&driver, "Shown"));
     let publish_slow = |driver: &mut Driver| {
         let (release, released) = mpsc::channel();
@@ -2117,21 +2124,30 @@ fn a_step_and_a_wait_wait_long_work_out_within_their_bounds() {
     let release = publish_slow(&mut driver);
 
     let timeout = Duration::from_millis(20);
-    assert!(matches!(
-        driver.wait_run(timeout, &|| false),
-        Err(DriverError::RunTimeout { seconds }) if seconds == timeout.as_secs_f32()
-    ));
-    assert!(matches!(
-        driver.wait_run(Duration::from_secs(30), &|| true),
-        Err(DriverError::GivenUp)
-    ));
+    let timed_out = driver.wait_run(timeout, &|| false);
+    assert!(
+        matches!(
+            timed_out,
+            Err(DriverError::RunTimeout { seconds }) if seconds == timeout.as_secs_f32()
+        ),
+        "{timed_out:?}"
+    );
+    let given_up = driver.wait_run(Duration::from_secs(30), &|| true);
+    assert!(
+        matches!(given_up, Err(DriverError::GivenUp)),
+        "{given_up:?}"
+    );
     for (stalled, total) in [(timeout, Duration::MAX), (Duration::MAX, timeout)] {
         let bound = WorkBound { stalled, total };
-        assert!(matches!(
-            driver.backend.settle_in("the text", bound),
-            Err(DriverError::UnsettledInTime { step, waited })
-                if step == "the text" && waited >= timeout
-        ));
+        let settled = driver.backend.settle_in("the text", bound);
+        assert!(
+            matches!(
+                &settled,
+                Err(DriverError::UnsettledInTime { step, waited })
+                    if step == "the text" && *waited >= timeout
+            ),
+            "{settled:?}"
+        );
     }
     release.send(()).unwrap();
     driver.play_all(&[key("escape")]).unwrap();
