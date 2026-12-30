@@ -23,16 +23,14 @@ reads rasters through its codecs.
   in an op loses them. This is GIMP's float mode and the unbounded linear data
   lumos's `SampleDomain` records. Refused: a clamp to `[0, 1]` in each op,
   which makes an `f32` chain lossy.
-- **An op that moves black holds it by default.** Contrast/brightness and
-  blend take `Clamp::Black` unless told otherwise, as Nuke's Grade node has
-  its black clamp on and its white clamp off
+- **An op that moves black holds it by default.** Contrast/brightness and blend
+  take `Clamp::Black` unless told otherwise, as Nuke's Grade node has its black
+  clamp on and its white clamp off
   ([Grade](https://learn.foundry.com/nuke/content/reference_guide/color_nodes/grade.html)):
-  a stars layer darkened below black otherwise takes that much from every
-  pixel a later Add meets, while a highlight past white is data. A blend
-  holds its color channels after the alpha mix; its modes are bare formulas.
-  Refused: no clamp, as GEGL's brightness-contrast has it, which leaves that
-  Add wrong with nothing to show it; a fixed clamp per blend mode, Add at
-  white and Subtract at black, which loses a linear Add's star cores.
+  a layer darkened below black takes that much from every pixel a later Add
+  meets, while a highlight past white is data. Refused: no clamp, as GEGL's
+  brightness-contrast has it; a fixed clamp per blend mode, which loses a linear
+  Add's star cores.
 - **Pixels alone.** `InterleavedImage` and `PlanarImage` hold samples; lumos
   wraps the planes with its metadata, flags and flat gain. Refused: an image
   with a metadata field, which would carry FITS keywords into the raster ops.
@@ -56,13 +54,13 @@ reads rasters through its codecs.
 - **Nearest takes the pixel whose area holds the point**, the rule of a GPU's texture unit. Refused:
   rounding a centre-based position to even, under which a half-pixel shift doubles some pixels and
   drops others.
-- **A resample weighs color by alpha**: it mixes what a pixel covers, not what a clear one hides, as
-  `Preview` does and
-  [GEGL's transform](https://raw.githubusercontent.com/GNOME/gegl/master/operations/transform/transform-core.c)
-  samples premultiplied. The weight is folded into the bilinear fractions, three divides a pixel, so a
-  footprint of equal alphas keeps the bits of an image without one. Refused: premultiplied storage
-  crate-wide, which loses the color of integer pixels at low alpha; `Σ w·a·c / Σ w·a`, a divide a
-  channel, which rounds an opaque pixel differently from the RGB kernel.
+- **A resample weighs color by alpha**: it mixes what a pixel covers, not what a
+  clear one hides, as [GEGL's
+  transform](https://raw.githubusercontent.com/GNOME/gegl/master/operations/transform/transform-core.c)
+  samples premultiplied, and a footprint of equal alphas keeps the bits of an
+  image without one. Refused: premultiplied storage crate-wide, which loses the
+  color of integer pixels at low alpha; `Σ w·a·c / Σ w·a`, which rounds an
+  opaque pixel differently from the RGB kernel.
 - **A blend lays its source over the destination, by the source's transparency**: clear parts leave
   the destination, and the result covers what either does, by the
   [W3C](https://www.w3.org/TR/compositing-1/)'s formula and as
@@ -70,11 +68,11 @@ reads rasters through its codecs.
   composites by default. Refused: a cross-fade by the one alpha input, as Nuke's
   [Dissolve](https://learn.foundry.com/nuke/content/reference_guide/merge_nodes/dissolve.html), under
   which nothing lays a cut-out over a picture.
-- **A TIFF layout the decoder misreads is refused, not repaired**: extra samples under a predictor,
-  or in tiles that reach past the image's right edge.
-  [image-tiff](https://raw.githubusercontent.com/image-rs/image-tiff/main/CHANGES.md) lists the tiles
-  as fixed in 0.12.0 and nothing of the predictor: on that upgrade the clause of the tiles goes, and
-  the other stays until a test shows it read right. Refused: a fork, or a decoder of our own.
+- **A TIFF layout the decoder misreads is refused, not repaired**: extra samples
+  under a predictor, or in tiles that reach past the image's right edge.
+  [image-tiff](https://raw.githubusercontent.com/image-rs/image-tiff/main/CHANGES.md)
+  lists the tiles as fixed in 0.12.0: on that upgrade their clause goes, and the
+  predictor's stays until a test shows it read right.
 - **A decoder's limits come from the file**: a TIFF's chunk is never larger than the file that holds
   it, and `image`'s own 512 MiB bounds what a PNG holds beside its pixels. Refused: no limits, under
   which a few bytes ask for any memory; a fixed cap on the pixels, which refuses a large mosaic the

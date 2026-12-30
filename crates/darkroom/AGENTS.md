@@ -40,10 +40,9 @@ desktop for an agent or a test.
 
 ### The editor harness
 
-- **The driver waits the editor's work out**: palantir's settle knows of no work off the frame, so
-  each step reads `App::is_busy`, waits for the wake and settles again, until the work lands, stalls
-  or outlasts its bound. Refused: a flag palantir asks for, which each app would keep for its tests
-  alone.
+- **The driver waits the editor's work out**, as palantir's settle knows of no work off the frame:
+  each step reads `App::is_busy` and settles again until the work lands, stalls or outlasts its
+  bound. Refused: a flag palantir asks for, which each app would keep for its tests alone.
 - **Flags on one binary**: `darkroom [FILE]` is the window, `--mcp` adds the server on stdio,
   `--mcp --headless` has no window. Refused: a subcommand, and a separate server binary that
   drifts ([Playwright MCP](https://github.com/microsoft/playwright-mcp)).
@@ -54,43 +53,37 @@ desktop for an agent or a test.
 - **MCP over stdio, nothing else on stdout**; `.mcp.json` starts the binary `cargo mcp` builds.
   Refused: a loopback HTTP server, and `cargo run`, whose build outlasts the client's timeout
   ([MCP transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)).
-- **The protocol is our own code, and serves both of its generations**: six tools need five
-  methods and two notifications. Cost: a new revision is ours to follow, and the server stays on
-  the two it knows until a client drops them. Refused: `rmcp`, 25 crates more and an async
-  runtime for a server that never waits for two things at once.
-- **The process is the session**: an open replaces the project, a quit or a panic ends the
-  server. Beside a window the server stays past the session's end and answers each call with why,
-  as the window keeps the process and its pipes open. Refused: sessions inside one server.
+- **The protocol is our own code, and serves both of its generations**, as six tools need five
+  methods and two notifications. Cost: a new revision is ours to follow. Refused: `rmcp`, 25 crates
+  more and an async runtime for a server that never waits for two things at once.
+- **The process is the session**: an open replaces the project, a quit or a panic ends the server.
+  Beside a window the server answers past the session's end, with why, as the window keeps the
+  process open. Refused: sessions inside one server.
 - **A project opens in place**, as a person's Open does; `copy` opens a copy in a temp folder.
   Refused: a copy by default, whose saves a person watching would have to find.
 - **A driven session leaves the preferences file alone**: it starts on the defaults and keeps its
   changes in memory, so a test neither reads the person's settings nor writes them. Refused:
   reading the file, which makes two runs of one test differ by machine.
 - **A driven window writes a recovery copy, and no driven start offers one**: the next ordinary
-  launch does, so a client that kills its server costs a person at most 30 s of edits.
-  [Blender](https://docs.blender.org/manual/en/4.2/troubleshooting/recover.html) and
-  [Krita](https://docs.krita.org/en/user_manual/autosave.html) write theirs in every session. An
-  offscreen session writes none. Cost: the next launch may offer what only the agent did.
-- **A session's folder is swept by a later start, by its lock**, on a thread of the binary's own,
-  as one can be 20,000 files. rustc clears its incremental session folders so: a lock the system
-  frees when the process dies, and only folders past a first moment, as a new one is not locked yet
+  launch does, so a client that kills its server costs a person at most 30 s of edits. An offscreen
+  session writes none. Cost: the next launch may offer what only the agent did.
+- **A session's folder is swept by a later start, by its lock**, which the system frees when the
+  process dies, as rustc clears its incremental session folders
   ([`rustc_incremental::persist::fs`](https://doc.rust-lang.org/nightly/nightly-rustc/rustc_incremental/persist/fs/index.html)).
-  Refused: a signal handler alone, which SIGKILL, a crash and `TerminateProcess` pass by; a process
-  id as the test, which another process takes later; a removal by age, which takes a long session's
-  folder; one parent folder for all sessions, which on a shared `/tmp` belongs to the first user; a
-  sweep by each driver, by which every test sweeps the person's temp folder. Cost: the last
-  session's folder stays until the next start.
+  Refused: a signal handler alone, which SIGKILL and a crash pass by; a process id as the test,
+  which another process takes later; a removal by age, which takes a long session's folder; one
+  parent folder for all sessions, which on a shared `/tmp` belongs to the first user; a sweep by
+  each driver, by which every test sweeps the person's temp folder. Cost: the last session's folder
+  stays until the next start.
 - **The server reads from its first moment; the editor is made behind it.** `initialize`, `ping` and
   the tool list need no editor, and a client may give up on any request in time
-  ([timeouts](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)). Refused:
-  a progress notice, which not every client counts.
+  ([timeouts](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)).
 - **A launch that does not settle still has a driver.** Each later call meets the same reason itself,
   and stops meeting it once it passes. Only an editor that is gone ends the start.
 - **A report's limit is the report's**, with room by kind, the active graph served first. Refused: a
   limit per graph, which a document of many compounds multiplies; one budget for all kinds, by which
-  100 nodes hide a ghost; plain arrays beside counts, which drift.
-- **A quit has one text in every session**: that the editor quit, not who asked. Refused: a second
-  flag for the close button.
+  100 nodes hide a ghost.
+- **A quit has one text in every session**: that the editor quit, not who asked.
 - **A dialog takes a queued answer, else asks the person**, and headless refuses. An answer lives
   for the act that queued it. Refused: every dialog scripted under `--mcp`, which cancels the
   person's own; an answer that waits for a later act, which the person's own dialog would take.
@@ -125,29 +118,26 @@ desktop for an agent or a test.
 
 ### The document
 
-- **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as
-  Inkscape writes `.svg` and `.svgz`; a load reads the form the bytes show, and a save in place keeps it,
-  whatever the extension says. A `.darkroomz` also
-  carries the files it bundles, `resources/<digest>/<file name>`, unpacked beside it;
-  `core/io/document/resources` holds why. Beside the document it holds a manifest, what each
-  func its graphs name declared at the save, which a load reads to tell what changed;
-  `scenarium`'s `graph/manifest` holds why.
+- **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as Inkscape
+  writes `.svg` and `.svgz`; a load reads the form the bytes show, and a save in place keeps it,
+  whatever the extension says. A `.darkroomz` also carries the files it bundles
+  (`core/io/document/resources` holds why), and either a manifest of what each func declared at the
+  save, by which a load tells what changed (`scenarium`'s `graph/manifest`).
 - **Paths are absolute in memory and relative inside the document's folder in the file**, never
   with `..`. Refused: relative paths in memory, which an undo after Save As would point at
   another file ([Blender](https://docs.blender.org/manual/en/latest/files/blend/open_save.html)).
-- **An archive unpacks off the frame**, as a job beside the document it will replace, where something is
-  left to unpack; Kdenlive too extracts an archived project in a step of its own
+- **An archive unpacks off the frame**, as a job beside the document it will replace, as Kdenlive
+  extracts an archived project in a step of its own
   ([manual](https://docs.kdenlive.org/en/project_and_asset_management/file_management/archiving.html)).
-  The open document takes edits meanwhile, and one made since the open was asked is asked about before
-  the archive takes its place. A later open wins over one that unpacks and over a pack, and waits for an
-  export. A driver's open stays on the frame, as its caller waits. Refused: one
-  frame as long as the disk takes; a job for each open, which makes a plain file's open two steps for
+  The open document takes edits meanwhile, and one made since the open was asked is asked about
+  before the archive takes its place. A later open wins over one that unpacks and over a pack, and
+  waits for an export. A driver's open stays on the frame, as its caller waits. Refused: one frame
+  as long as the disk takes; a job for each open, which makes a plain file's open two steps for
   nothing.
 - **An interface input's path default is a path the document holds**, saved, packed, listed and
-  stripped as a constant's is; a digital asset's file parameter takes one in Houdini too
-  ([forum](https://www.sidefx.com/forum/topic/60869)). A collapse still sets none, as the port was
-  not authored for others. Refused: no default on a path port, by which each instance needs its path
-  set by hand.
+  stripped as a constant's is, as a digital asset's file parameter in Houdini. A collapse still sets
+  none, as the port was not authored for others. Refused: no default on a path port, by which each
+  instance needs its path set by hand.
 - **A path in another system's absolute form stays as the file holds it**; the load report names
   it and the node that reads it fails. Refused: refusing the load, which makes a project
   unopenable for one outside path; clearing the input, which a Save then loses.
@@ -157,10 +147,9 @@ desktop for an agent or a test.
 - **The camera is outside the undo history**, as Photoshop keeps pan and zoom out of History.
 - **A held gesture is one entry, and Esc takes it back whole.** Refused: Blender's Shift+D, where
   Esc leaves the copy.
-- **Esc puts a drag back where it began, whatever landed in between.** The open entry is withdrawn,
-  then the start is applied as a plain edit, a no-op when the entry was whole. Refused: holding a
-  landed job or library update until the drag ends, which leaves a driver that holds a button waiting
-  on work that cannot land. An edit from elsewhere still splits the undo entry, as it came between.
+- **Esc puts a drag back where it began, whatever landed in between.** Refused: holding a landed job
+  or library update until the drag ends, which leaves a driver that holds a button waiting on work
+  that cannot land. An edit from elsewhere still splits the undo entry, as it came between.
 - **A gesture that was cut off commits nothing it had only drawn**: palantir tells a release from a
   press that lost its window, as the web tells `pointerup` from `pointercancel`
   ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointercancel_event)). A value field
@@ -174,20 +163,16 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 - **A route is stored, a strand's slot is derived** each frame by the barycenter heuristic
   (Sugiyama, Tagawa, Toda 1981), as strands cross after nodes move.
-- **A strand's order comes from its wire's ends, then sweeps that read what they wrote.** The layered
-  method too orders a rank against one already reordered, forward and then back (Gansner et al., "A
-  Technique for Drawing Directed Graphs", section 3,
-  [paper](https://www.graphviz.org/documentation/TSE93.pdf)). Ties have no ranks, as two wires may
-  pass two ties in opposite orders, so a sweep goes by the bands' order and reads both neighbors.
-  Refused: the ends alone, one neighbor a sweep, and an order from the neighbors' centers, each with
-  more crossings over random layouts; the median, better by that paper on large ranks and one more
-  rule for a band of a few strands.
-- **A band's direction is the mean axis of its strands**, each angle doubled, averaged and halved, the
-  standard mean of undirected lines (Mardia and Jupp, *Directional Statistics*;
-  [the same in a CRAN package](https://cran.r-project.org/web/packages/tectonicr/vignettes/statistics.html)),
-  and it points as most of them run. Refused: the sum of the directions, which cancels for two opposite
-  wires; each turned to the first's way, which hangs on which is first and jumps as one passes a right
-  angle to it.
+- **A strand's order comes from its wire's ends, then sweeps that read what they wrote**, as the
+  layered method orders a rank against one already reordered (Gansner et al., "A Technique for
+  Drawing Directed Graphs", section 3, [paper](https://www.graphviz.org/documentation/TSE93.pdf)).
+  Ties have no ranks, as two wires may pass two ties in opposite orders, so a sweep goes by the
+  bands' order and reads both neighbors. Refused: the ends alone, one neighbor a sweep, and an order
+  from the neighbors' centers, each with more crossings over random layouts.
+- **A band's direction is the mean axis of its strands**, the standard mean of undirected lines
+  (Mardia and Jupp, *Directional Statistics*), and it points as most of them run. Refused: the sum
+  of the directions, which cancels for two opposite wires; each turned to the first's way, which
+  jumps as one passes a right angle to it.
 - **The tie line is Shift+RMB-drag**, Ctrl+Shift+LMB on a trackpad, which has no right-button
   drag, the breaker's chord plus Shift, as Blender adds reroutes; it only ties, and Delete or the
   tie's menu removes one.
@@ -202,14 +187,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### Input
 
-- **What reads the document commits the open edit first**: a chord's row says so
-  (`OpenEdit::Commit`), and a document the desktop hands over, an archive that lands and a quit that
-  waited go through `app::land`, so the field being edited hands over its text before the command is
-  answered, and the edit goes on. As AppKit has a document send its editors
-  `commitEditing`
-  ([NSEditorRegistration](https://developer.apple.com/documentation/appkit/nseditorregistration)); a
-  WPF shortcut that skips this loses the edit
-  ([Microsoft](https://learn.microsoft.com/en-us/archive/blogs/ryantrem/globally-updating-binding-sources-in-wpf)).
+- **What reads the document commits the open edit first**, so the field being edited hands over its
+  text before the command is answered, and the edit goes on. A chord's row says so
+  (`OpenEdit::Commit`), and what is no chord, as an archive that lands or a quit that waited, goes
+  through `app::land`. As AppKit has a document send its editors `commitEditing`
+  ([NSEditorRegistration](https://developer.apple.com/documentation/appkit/nseditorregistration)).
   The zooms alone leave the edit, as they read no value and hide no field. Refused: a commit call in
   each command, which the next one forgets; a live commit on every key, an undo step and a rerun a
   letter; a draft that counts as unsaved, which asks and still saves the old value.
@@ -239,26 +221,19 @@ run. Refused: a pass-through node, which changes the graph for layout.
   status bar; a type is a port dot and a wire, as Blender and Unreal draw a red Bool beside a red
   error.
 - **Every wire meets its ports head-on and level**: an output or an event sends it rightward, an
-  input or a trigger takes it from the left, on one curve rule, and a node's own trigger is an
-  arrow into the node on its header row, hung on the left edge as an input's circle is on its
-  row. As Unreal's exec input at the top-left of a node, wired with the data wires' splines
-  ([nodes](https://dev.epicgames.com/documentation/en-us/unreal-engine/nodes-in-unreal-engine)),
-  and Unity's control ports beside its data ports
-  ([nodes](https://docs.unity3d.com/Packages/com.unity.visualscripting@1.9/manual/vs-nodes.html)).
-  Refused: a trigger turned at the node's corner with event wires arriving at 45°, which bent
-  every wire into an `Outputs` node's trigger rows.
-- **An instance is a node with a compound mark**, after its title where a func's kind mark goes:
-  a small graph while its compound takes edits, a padlock while its author locked it, a chain
-  while it follows the library, and a press opens the compound. The card stays a node's, as a lock
-  guards only what lies inside, and the instance's wiring and constants live in the graph that
-  holds it; inside a read-only compound its constants, its interface's ports and each control that
-  edits a node show disabled, each editor's face kept. Its menu offers Open, Expand, Make Unique,
-  Make Local while it follows the library, and Lock or Unlock. As Blender's group node, entered
-  from the icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)), and
-  Houdini's badge of a locked or unlocked asset
-  ([editing assets](https://www.sidefx.com/docs/houdini/assets/edit.html)). Refused: a dimmed
-  card for a locked compound, which says its instance takes no edit when it does; a lock badge
-  beside a compound icon, a second slot in a header tight beside its title.
+  input or a trigger takes it from the left, on one curve rule, and a node's own trigger is an arrow
+  into the node on its header row. As Unreal's exec input at the top-left of a node
+  ([nodes](https://dev.epicgames.com/documentation/en-us/unreal-engine/nodes-in-unreal-engine)).
+  Refused: a trigger turned at the node's corner with event wires arriving at 45°, which bent every
+  wire into an `Outputs` node's trigger rows.
+- **An instance is a node with a compound mark**, after its title where a func's kind mark goes: a
+  small graph while its compound takes edits, a padlock while its author locked it, a chain while it
+  follows the library, and a press opens the compound, as Blender's group node is entered from the
+  icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)). The card
+  stays a node's, as a lock guards only what lies inside; inside a read-only compound each control
+  that edits shows disabled. Refused: a dimmed card for a locked compound, which says its instance
+  takes no edit when it does; a lock badge beside a compound icon, a second slot in a header tight
+  beside its title.
 - **A ghost is a broken line and a hollow dot in its type's hue**: what a graph keeps and cannot
   hold, under the live wires, with a footer count in the warning ink and no frame, which a run's
   status owns. A broken line reads as broken, as Blender's developers found of their dashed
@@ -267,12 +242,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
 - **A ghost moves to another port only from its row's menu**, which lists the inputs of its
   node that take it, so no move lands on a refusal. Refused: a drag from the ghost's dot, a
   fourth glyph domain in the wire gesture whose drop could still be refused.
-- **Two schemes, dark and light, picked in Preferences** on palantir's segmented track: System,
-  Light or Dark, all three in view, dark on a fresh install, as Lightroom, Photoshop and darktable
-  ship, since a neutral dark surround is the one an image is judged against. Both themes are built
-  at launch and palantir resolves the scheme each frame shows, so a turn rebuilds nothing.
-  Refused: following the system by default, which opens a Mac in light mode light; a theme file,
-  which no one asked to edit; a dropdown, which hides two of three choices behind a click.
+- **Two schemes, dark and light, picked in Preferences**: System, Light or Dark, all three in view,
+  dark on a fresh install, as Lightroom, Photoshop and darktable ship, since a neutral dark surround
+  is the one an image is judged against. Refused: following the system by default, which opens a Mac
+  in light mode light; a theme file, which no one asked to edit; a dropdown, which hides two of
+  three choices behind a click.
 - **The light scheme lifts white cards off a neutral canvas**: nodes and popups are white, hover and
   press step darker from them, and the canvas is a step lighter than the surround, as Fluent,
   macOS and FigJam build light. Refused: the mirrored ladder of Material 3's light surface
