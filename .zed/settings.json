@@ -8,10 +8,12 @@
     "lsp": {
         "rust-analyzer": {
             "initialization_options": {
+                // The submodules first: a file is read as the first project that holds it has it, and
+                // Darkroom's takes them as dependencies, without their test features.
                 "linkedProjects": [
-                    "Cargo.toml",
                     "palantir/Cargo.toml",
-                    "fits-well/Cargo.toml"
+                    "fits-well/Cargo.toml",
+                    "Cargo.toml"
                 ],
                 "cargo": {
                     "features": "all",
