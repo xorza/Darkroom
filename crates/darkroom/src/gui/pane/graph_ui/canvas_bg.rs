@@ -1,7 +1,7 @@
 use common::Libm;
 use common::LibmVec2;
 use glam::Vec2;
-use palantir::{Configure, Mesh, Panel, RgbaF32, Shape, Size, SizeSpec, TranslateScale};
+use palantir::{Canvas, Configure, Mesh, RgbaF32, Shape, Size, SizeSpec, TranslateScale};
 
 use crate::core::document::viewport::Viewport;
 use crate::gui::graph_ctx::GraphCtx;
@@ -64,15 +64,15 @@ impl CanvasBg {
             self.built = Some(wanted);
         }
         let mesh = &self.mesh;
-        Panel::canvas()
+        Canvas::new()
             .id(canvas::dots_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
             .transform(TranslateScale::new(
                 lattice_origin(pan, spacing * scale),
                 scale,
             ))
-            .show(ui, |ui| {
-                ui.add_shape(Shape::mesh(mesh), RgbaF32::WHITE);
+            .show(ui, |canvas| {
+                canvas.ui().add_shape(Shape::mesh(mesh), RgbaF32::WHITE);
             });
     }
 }

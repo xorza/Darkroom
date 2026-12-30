@@ -4,7 +4,7 @@
 
 use common::Libm;
 use glam::Vec2;
-use palantir::{Configure, Modifiers, Panel, Sense};
+use palantir::{Canvas, CanvasScope, Configure, Modifiers, Panel, Sense};
 use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
@@ -117,7 +117,7 @@ impl TiePass<'_, '_> {
     /// Paints each band with a strand on screen and records its targets: the tiles, and on a
     /// selected tie its knob. Runs after the wires and before the node bodies, so
     /// a body covers a band as it covers wires, and wins a press over it.
-    pub(crate) fn record(&mut self, ui: &mut Ui) {
+    pub(crate) fn record(&mut self, canvas: &mut CanvasScope<'_, Ui>) {
         let draw_ctx = self.draw_ctx;
         let (theme, graph) = (draw_ctx.theme(), draw_ctx.graph_ctx().graph());
         for band in self
@@ -138,13 +138,13 @@ impl TiePass<'_, '_> {
             let selected = draw_ctx.is_selected(item);
             let ink = if crossed {
                 BandInk::Crossed
-            } else if selected || ui.is_hover_within(wid::tie_body(graph, band.tie)) {
+            } else if selected || canvas.ui().is_hover_within(wid::tie_body(graph, band.tie)) {
                 BandInk::Lit
             } else {
                 BandInk::Rest
             };
             axes.paint(
-                ui,
+                canvas.ui(),
                 theme,
                 BandLook {
                     ink,
@@ -152,45 +152,49 @@ impl TiePass<'_, '_> {
                     pinned: matches!(band.angle, TieAngle::Pinned(_)),
                 },
             );
-            record_tiles(ui, graph, band.tie, axes);
+            record_tiles(canvas, graph, band.tie, axes);
             if selected || held {
-                record_knob(ui, graph, band.tie, axes.knob_center());
+                record_knob(canvas, graph, band.tie, axes.knob_center());
             }
         }
     }
 }
 
-fn record_tiles(ui: &mut Ui, graph: GraphId, tie: TieId, axes: BandAxes) {
+fn record_tiles(canvas: &mut CanvasScope<'_, Ui>, graph: GraphId, tie: TieId, axes: BandAxes) {
     // The tiles run in a line, so the outer two span them all.
     let mut tiles = axes.hit_tiles();
     let first = tiles.next().expect("a reach has two ends");
     let bounds = first.union(tiles.last().expect("a reach has two ends"));
-    Panel::canvas()
-        .id(wid::tie_body(graph, tie))
-        .at(bounds.min)
-        .size(bounds.size)
-        .show(ui, |ui| {
-            for (idx, tile) in axes.hit_tiles().enumerate() {
-                let tile = Panel::zstack()
-                    .id(wid::tie_tile(graph, tie, idx))
-                    .at(tile.min - bounds.min)
-                    .size(tile.size)
-                    .sense(Sense::CLICK | Sense::DRAG)
-                    .show(ui, |_| {})
-                    .response;
-                handle::item(ui, tile, graph, ItemId::Tie(tie));
-            }
-        });
+    canvas.at(bounds.min, |ui| {
+        Canvas::new()
+            .id(wid::tie_body(graph, tie))
+            .size(bounds.size)
+            .show(ui, |canvas| {
+                for (idx, tile) in axes.hit_tiles().enumerate() {
+                    let tile = canvas.at(tile.min - bounds.min, |ui| {
+                        Panel::zstack()
+                            .id(wid::tie_tile(graph, tie, idx))
+                            .size(tile.size)
+                            .sense(Sense::CLICK | Sense::DRAG)
+                            .show(ui, |_| {})
+                            .response
+                    });
+                    handle::item(canvas.ui(), tile, graph, ItemId::Tie(tie));
+                }
+            })
+    });
 }
 
-fn record_knob(ui: &mut Ui, graph: GraphId, tie: TieId, center: Vec2) {
-    let knob = Panel::zstack()
-        .id(wid::tie_knob(graph, tie))
-        .at(center - Vec2::splat(KNOB_HIT_RADIUS))
-        .size(KNOB_HIT_RADIUS * 2.0)
-        .sense(Sense::CLICK | Sense::DRAG)
-        .show(ui, |_| {})
-        .response;
+fn record_knob(canvas: &mut CanvasScope<'_, Ui>, graph: GraphId, tie: TieId, center: Vec2) {
+    let knob = canvas.at(center - Vec2::splat(KNOB_HIT_RADIUS), |ui| {
+        Panel::zstack()
+            .id(wid::tie_knob(graph, tie))
+            .size(KNOB_HIT_RADIUS * 2.0)
+            .sense(Sense::CLICK | Sense::DRAG)
+            .show(ui, |_| {})
+            .response
+    });
+    let ui = canvas.ui();
     handle::drags(ui, knob, graph, Grip::Knob(tie));
     knob.on_double_click(ui, move |_| UiAction::Canvas {
         graph,

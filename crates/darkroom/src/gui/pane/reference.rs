@@ -3,8 +3,8 @@
 //! the editor does not read.
 
 use palantir::{
-    Align, Configure, Grid, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle, Track,
-    WidgetId, fmt,
+    Align, Configure, Grid, GridScope, InternedStr, Scroll, SizeSpec, Spacing, Text, TextStyle,
+    Track, WidgetId, fmt,
 };
 
 use crate::gui::command::Command;
@@ -44,21 +44,21 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme) {
                 .rows(&ROWS[..row_count])
                 .gap(theme.space.md)
                 .line_gap(line_gap(theme))
-                .show(ui, |ui| {
+                .show(ui, |grid| {
                     let mut grid_row = 0_u16;
-                    caption(ui, theme, "Commands", &mut grid_row);
+                    caption(grid, theme, "Commands", &mut grid_row);
                     for command in Command::ALL {
                         let Some(keys) = command.keys() else {
                             continue;
                         };
-                        let keys = fmt!(ui, "{keys}");
-                        row(ui, theme, &mut grid_row, command.spec().label, keys);
+                        let keys = fmt!(grid.ui(), "{keys}");
+                        row(grid, theme, &mut grid_row, command.spec().label, keys);
                     }
-                    caption(ui, theme, "On the canvas", &mut grid_row);
+                    caption(grid, theme, "On the canvas", &mut grid_row);
                     for gesture in CanvasGesture::ALL {
                         let hint = gesture.hint();
-                        let keys = fmt!(ui, "{}", hint.keys);
-                        row(ui, theme, &mut grid_row, hint.does, keys);
+                        let keys = fmt!(grid.ui(), "{}", hint.keys);
+                        row(grid, theme, &mut grid_row, hint.does, keys);
                     }
                 });
         });
@@ -71,38 +71,47 @@ fn line_gap(theme: &Theme) -> f32 {
 
 /// A section's caption in the name column at `grid_row`; a section after the first stands a gap
 /// below the last row.
-fn caption(ui: &mut Ui, theme: &Theme, caption: &'static str, grid_row: &mut u16) {
+fn caption(grid: &mut GridScope<'_, Ui>, theme: &Theme, caption: &'static str, grid_row: &mut u16) {
     let above = if *grid_row == 0 {
         0.0
     } else {
         theme.space.lg - line_gap(theme)
     };
-    Text::new(caption)
-        .id_salt(caption)
-        .style(&support::caption_text(ui, theme))
-        .grid_cell((*grid_row, 0))
-        .margin(Spacing::new(0.0, above, 0.0, 0.0))
-        .show(ui);
+    grid.cell((*grid_row, 0), |ui| {
+        Text::new(caption)
+            .id_salt(caption)
+            .style(&support::caption_text(ui, theme))
+            .margin(Spacing::new(0.0, above, 0.0, 0.0))
+            .show(ui)
+    });
     *grid_row += 1;
 }
 
 /// One line at `grid_row`: what it does in the name column, its keys in the monospace keys column.
-fn row(ui: &mut Ui, theme: &Theme, grid_row: &mut u16, does: &'static str, keys: InternedStr) {
-    Text::new(does)
-        .id(does_wid(*grid_row))
-        .style(&support::body_text(ui, theme))
-        .grid_cell((*grid_row, 0))
-        .show(ui);
+fn row(
+    grid: &mut GridScope<'_, Ui>,
+    theme: &Theme,
+    grid_row: &mut u16,
+    does: &'static str,
+    keys: InternedStr,
+) {
+    grid.cell((*grid_row, 0), |ui| {
+        Text::new(does)
+            .id(does_wid(*grid_row))
+            .style(&support::body_text(ui, theme))
+            .show(ui)
+    });
     let style = TextStyle {
         color: theme.ink.muted,
-        ..support::mono_text(ui, theme.font.body)
+        ..support::mono_text(grid.ui(), theme.font.body)
     };
-    Text::new(keys)
-        .id(keys_wid(*grid_row))
-        .style(&style)
-        .grid_cell((*grid_row, 1))
-        .align(Align::LEFT)
-        .show(ui);
+    grid.cell((*grid_row, 1), |ui| {
+        Text::new(keys)
+            .id(keys_wid(*grid_row))
+            .style(&style)
+            .align(Align::LEFT)
+            .show(ui)
+    });
     *grid_row += 1;
 }
 

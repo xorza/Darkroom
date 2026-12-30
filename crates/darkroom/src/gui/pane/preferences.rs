@@ -11,9 +11,9 @@ use common::fs;
 use lens::MlModelPaths;
 use palantir::Recording;
 use palantir::{
-    Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, Panel,
-    Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit, TextWrap,
-    Track, UiCommands, VAlign, WidgetId,
+    Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, GridScope,
+    Panel, Preference, RadioGroup, RadioLook, Rect, Scroll, SizeSpec, Spacing, Text, TextEdit,
+    TextWrap, Track, UiCommands, VAlign, WidgetId,
 };
 
 use crate::core::io::preferences::Preferences;
@@ -59,12 +59,12 @@ impl PreferencesForm<'_> {
                             .rows(&form_rows(theme))
                             .gap(theme.space.sm)
                             .line_gap(theme.space.xs)
-                            .show(ui, |ui| {
-                                self.caption(ui, "Appearance", APPEARANCE_ROW);
-                                self.scheme_row(ui, preferences.color_scheme);
-                                self.interface_size_row(ui, preferences.interface_size);
+                            .show(ui, |grid| {
+                                self.caption(grid, "Appearance", APPEARANCE_ROW);
+                                self.scheme_row(grid, preferences.color_scheme);
+                                self.interface_size_row(grid, preferences.interface_size);
 
-                                self.caption(ui, "Behavior", BEHAVIOR_ROW);
+                                self.caption(grid, "Behavior", BEHAVIOR_ROW);
                                 let toggles: [(_, _, fn(bool) -> _); 3] = [
                                     (
                                         preferences.load_last_document,
@@ -83,18 +83,19 @@ impl PreferencesForm<'_> {
                                     ),
                                 ];
                                 for (row, (on, label, edit)) in (BEHAVIOR_ROW + 1..).zip(toggles) {
-                                    Checkbox::new(on)
-                                        .label(label)
-                                        .grid_cell((row, 1))
-                                        .show(ui)
-                                        .on_change(ui, move |on| prefer(edit(on)));
+                                    grid.cell((row, 1), |ui| {
+                                        Checkbox::new(on)
+                                            .label(label)
+                                            .show(ui)
+                                            .on_change(ui, move |on| prefer(edit(on)))
+                                    });
                                 }
 
                                 // ML models: caller-supplied ONNX files the ml_denoise / remove_stars nodes
                                 // load (lumos ships none).
-                                self.caption(ui, "ML Models", MODELS_ROW);
+                                self.caption(grid, "ML Models", MODELS_ROW);
                                 self.model_row(
-                                    ui,
+                                    grid,
                                     ModelRow {
                                         row: MODELS_ROW + 1,
                                         label: "Denoise (DeepSNR)",
@@ -105,7 +106,7 @@ impl PreferencesForm<'_> {
                                     &preferences.ml_models,
                                 );
                                 self.model_row(
-                                    ui,
+                                    grid,
                                     ModelRow {
                                         row: MODELS_ROW + 3,
                                         label: "Star removal (StarNet)",
@@ -116,11 +117,11 @@ impl PreferencesForm<'_> {
                                     &preferences.ml_models,
                                 );
 
-                                self.caption(ui, "Library", LIBRARY_ROW);
-                                self.library_row(ui, preferences.library_folder.as_deref());
+                                self.caption(grid, "Library", LIBRARY_ROW);
+                                self.library_row(grid, preferences.library_folder.as_deref());
 
-                                self.caption(ui, "Memory", MEMORY_ROW);
-                                self.headroom_row(ui, preferences.memory_headroom);
+                                self.caption(grid, "Memory", MEMORY_ROW);
+                                self.headroom_row(grid, preferences.memory_headroom);
                             });
                     });
             });
@@ -129,104 +130,114 @@ impl PreferencesForm<'_> {
     /// The memory left free for everything else: Automatic, or a size in GiB. The field shows only
     /// while Automatic is off, as a figure the automatic headroom does not use would read as its
     /// size; turning Automatic off starts it at [`SET_HEADROOM_GIB`].
-    fn headroom_row(&self, ui: &mut Ui, headroom: MemoryHeadroom) {
+    fn headroom_row(&self, grid: &mut GridScope<'_, Ui>, headroom: MemoryHeadroom) {
         let row = MEMORY_ROW + 1;
         let theme = self.theme;
-        self.label(ui, "Keep free", row);
-        Panel::hstack()
-            .id_salt("headroom")
-            .grid_cell((row, 1))
-            .gap(theme.space.md)
-            .child_align(VAlign::Center)
-            .show(ui, |ui| {
-                Checkbox::new(headroom == MemoryHeadroom::Auto)
-                    .label("Automatic")
-                    .show(ui)
-                    .on_change(ui, |auto| {
-                        prefer(PreferenceEdit::MemoryHeadroom(if auto {
-                            MemoryHeadroom::Auto
-                        } else {
-                            MemoryHeadroom::Gib(SET_HEADROOM_GIB)
-                        }))
-                    });
-                let MemoryHeadroom::Gib(set) = headroom else {
-                    return;
-                };
-                // Once a gesture, not each step of a scrub: the change is a write of the file.
-                DragValue::new(i64::from(set))
-                    .id(WidgetId::from_hash("darkroom.preferences.headroom"))
-                    .range(1.0..=f64::from(MAX_HEADROOM_GIB))
-                    .speed(0.1)
-                    .suffix(" GiB")
-                    .show(ui)
-                    .on_commit(ui, |gib| {
-                        let gib = u32::try_from(gib).expect("the field's range holds it in a u32");
-                        prefer(PreferenceEdit::MemoryHeadroom(MemoryHeadroom::Gib(gib)))
-                    });
-            });
+        self.label(grid, "Keep free", row);
+        grid.cell((row, 1), |ui| {
+            Panel::hstack()
+                .id_salt("headroom")
+                .gap(theme.space.md)
+                .child_align(VAlign::Center)
+                .show(ui, |ui| {
+                    Checkbox::new(headroom == MemoryHeadroom::Auto)
+                        .label("Automatic")
+                        .show(ui)
+                        .on_change(ui, |auto| {
+                            prefer(PreferenceEdit::MemoryHeadroom(if auto {
+                                MemoryHeadroom::Auto
+                            } else {
+                                MemoryHeadroom::Gib(SET_HEADROOM_GIB)
+                            }))
+                        });
+                    let MemoryHeadroom::Gib(set) = headroom else {
+                        return;
+                    };
+                    // Once a gesture, not each step of a scrub: the change is a write of the file.
+                    DragValue::new(i64::from(set))
+                        .id(WidgetId::from_hash("darkroom.preferences.headroom"))
+                        .range(1.0..=f64::from(MAX_HEADROOM_GIB))
+                        .speed(0.1)
+                        .suffix(" GiB")
+                        .show(ui)
+                        .on_commit(ui, |gib| {
+                            let gib =
+                                u32::try_from(gib).expect("the field's range holds it in a u32");
+                            prefer(PreferenceEdit::MemoryHeadroom(MemoryHeadroom::Gib(gib)))
+                        });
+                })
+        });
     }
 
     /// The library folder: a path field, empty for none, and a Browse button that raises
     /// [`AppCommand::PickLibraryFolder`].
-    fn library_row(&self, ui: &mut Ui, folder: Option<&Path>) {
+    fn library_row(&self, grid: &mut GridScope<'_, Ui>, folder: Option<&Path>) {
         let row = LIBRARY_ROW + 1;
-        self.label(ui, "Folder", row);
+        self.label(grid, "Folder", row);
         let shown = folder.map_or_else(Default::default, Path::to_string_lossy);
-        TextEdit::new(shown)
-            .id(library_folder_wid())
-            .grid_cell((row, 1))
-            .align(VAlign::Center)
-            .size(SizeSpec::FILL_W)
-            .min_size((PATH_FIELD_MIN, 0.0))
-            .placeholder("/path/to/library")
-            .show(ui)
-            .on_commit(ui, |text| {
-                prefer(PreferenceEdit::LibraryFolder(committed_path(&text)))
-            });
-        Button::new()
-            .id_salt("browse_library")
-            .label("Browse…")
-            .grid_cell((row, 2))
-            .align(VAlign::Center)
-            .show(ui)
-            .on_click(ui, |_| UiAction::App(AppCommand::PickLibraryFolder));
+        grid.cell((row, 1), |ui| {
+            TextEdit::new(shown)
+                .id(library_folder_wid())
+                .align(VAlign::Center)
+                .size(SizeSpec::FILL_W)
+                .min_size((PATH_FIELD_MIN, 0.0))
+                .placeholder("/path/to/library")
+                .show(ui)
+                .on_commit(ui, |text| {
+                    prefer(PreferenceEdit::LibraryFolder(committed_path(&text)))
+                })
+        });
+        grid.cell((row, 2), |ui| {
+            Button::new()
+                .id_salt("browse_library")
+                .label("Browse…")
+                .align(VAlign::Center)
+                .show(ui)
+                .on_click(ui, |_| UiAction::App(AppCommand::PickLibraryFolder))
+        });
     }
 
     /// The scheme: a segmented track of System, Light and Dark, each with its icon, all in view, as
     /// macOS's Appearance setting shows them.
-    fn scheme_row(&self, ui: &mut Ui, scheme: Preference<ColorScheme>) {
+    fn scheme_row(&self, grid: &mut GridScope<'_, Ui>, scheme: Preference<ColorScheme>) {
         let row = APPEARANCE_ROW + 1;
-        self.label(ui, "Theme", row);
-        RadioGroup::new(&scheme)
-            .id(scheme_wid())
-            .axis(Axis::X)
-            .look(RadioLook::Segment(None))
-            .grid_cell((row, 1))
-            .align(Align::LEFT)
-            .show(ui, |ui, options| {
-                for pick in SCHEMES {
-                    options
-                        .option(pick)
-                        .label(scheme_label(pick))
-                        .show_with(ui, |ui, text| {
-                            let side = text.line_height();
-                            scheme_icon(pick).draw(ui, Rect::new(0.0, 0.0, side, side), text.color);
-                        });
-                }
-            })
-            .on_change(ui, |scheme| prefer(PreferenceEdit::ColorScheme(scheme)));
+        self.label(grid, "Theme", row);
+        grid.cell((row, 1), |ui| {
+            RadioGroup::new(&scheme)
+                .id(scheme_wid())
+                .axis(Axis::X)
+                .look(RadioLook::Segment(None))
+                .align(Align::LEFT)
+                .show(ui, |ui, options| {
+                    for pick in SCHEMES {
+                        options
+                            .option(pick)
+                            .label(scheme_label(pick))
+                            .show_with(ui, |ui, text| {
+                                let side = text.line_height();
+                                scheme_icon(pick).draw(
+                                    ui,
+                                    Rect::new(0.0, 0.0, side, side),
+                                    text.color,
+                                );
+                            });
+                    }
+                })
+                .on_change(ui, |scheme| prefer(PreferenceEdit::ColorScheme(scheme)))
+        });
     }
 
     /// The interface size dropdown.
-    fn interface_size_row(&self, ui: &mut Ui, size: InterfaceSize) {
+    fn interface_size_row(&self, grid: &mut GridScope<'_, Ui>, size: InterfaceSize) {
         let row = APPEARANCE_ROW + 2;
-        self.label(ui, "Interface size", row);
-        ComboBox::new(&size, InterfaceSize::OFFERED, |size| size.label())
-            .id(interface_size_wid())
-            .grid_cell((row, 1))
-            .align(Align::LEFT)
-            .show(ui)
-            .on_change(ui, |size| prefer(PreferenceEdit::InterfaceSize(size)));
+        self.label(grid, "Interface size", row);
+        grid.cell((row, 1), |ui| {
+            ComboBox::new(&size, InterfaceSize::OFFERED, |size| size.label())
+                .id(interface_size_wid())
+                .align(Align::LEFT)
+                .show(ui)
+                .on_change(ui, |size| prefer(PreferenceEdit::InterfaceSize(size)))
+        });
     }
 
     /// One model-path row: a label, a path field (Enter or click-away commits, Escape drops, a
@@ -234,7 +245,7 @@ impl PreferencesForm<'_> {
     /// committed path is broken, then a download hint.
     ///
     /// Shows the path `kind` names in `paths` and raises [`AppCommand::PickMlModel`] on Browse.
-    fn model_row(&self, ui: &mut Ui, row: ModelRow, paths: &MlModelPaths) {
+    fn model_row(&self, grid: &mut GridScope<'_, Ui>, row: ModelRow, paths: &MlModelPaths) {
         let ModelRow {
             row: at,
             label: name,
@@ -246,42 +257,45 @@ impl PreferencesForm<'_> {
         let wid = path_field_wid(kind);
         // The problem is re-statted only when the stored path changes and as an edit ends: the file may
         // have appeared or vanished, and Enter is the natural retry.
-        ui.with_state::<PathField, _>(wid, |ui, field| {
+        let problem = grid.ui().with_state::<PathField, _>(wid, |_, field| {
             if field.checked.as_deref() != path {
                 field.check(path);
             }
-            let problem = field.problem;
-            self.label(ui, name, at);
-            // Borrowed for a UTF-8 path, every path that round-trips through this field.
-            let shown = path.map_or(Cow::Borrowed(""), Path::to_string_lossy);
-            let mut edit = TextEdit::new(shown)
-                .id(wid)
-                .grid_cell((at, 1))
-                .align(VAlign::Center)
-                .size(SizeSpec::FILL_W)
-                .min_size((PATH_FIELD_MIN, 0.0))
-                .placeholder("/path/to/model.onnx");
-            if problem.is_some() {
-                edit = edit.style(&theme.field_error);
-            }
+            field.problem
+        });
+        self.label(grid, name, at);
+        // Borrowed for a UTF-8 path, every path that round-trips through this field.
+        let shown = path.map_or(Cow::Borrowed(""), Path::to_string_lossy);
+        let mut edit = TextEdit::new(shown)
+            .id(wid)
+            .align(VAlign::Center)
+            .size(SizeSpec::FILL_W)
+            .min_size((PATH_FIELD_MIN, 0.0))
+            .placeholder("/path/to/model.onnx");
+        if problem.is_some() {
+            edit = edit.style(&theme.field_error);
+        }
+        grid.cell((at, 1), |ui| {
             edit.show(ui)
                 .on_commit(ui, move |text| {
                     let path = committed_path(&text);
                     UiAction::App(AppCommand::SetMlModel { kind, path })
                 })
-                .on_end(ui, move |_| UiAction::App(AppCommand::RecheckMlModel(kind)));
+                .on_end(ui, move |_| UiAction::App(AppCommand::RecheckMlModel(kind)))
+        });
 
+        grid.cell((at, 2), |ui| {
             Button::new()
                 .id_salt(("browse", name))
                 .label("Browse…")
-                .grid_cell((at, 2))
                 .align(VAlign::Center)
                 .show(ui)
-                .on_click(ui, move |_| UiAction::App(AppCommand::PickMlModel(kind)));
+                .on_click(ui, move |_| UiAction::App(AppCommand::PickMlModel(kind)))
+        });
 
+        grid.cell((at + 1, 1), |ui| {
             Panel::vstack()
                 .id_salt(("notes", name))
-                .grid_cell((at + 1, 1))
                 .size(SizeSpec::FILL_W)
                 .gap(theme.space.xs)
                 .show(ui, |ui| {
@@ -298,35 +312,37 @@ impl PreferencesForm<'_> {
                             .show(ui);
                     }
                     download_hint(ui, theme, row);
-                });
+                })
         });
     }
 
     /// A section's caption in the label column, with a gap above past the first, so proximity, not
     /// dividers, groups the rows.
-    fn caption(&self, ui: &mut Ui, title: &'static str, row: u16) {
+    fn caption(&self, grid: &mut GridScope<'_, Ui>, title: &'static str, row: u16) {
         let theme = self.theme;
         let above = if row == 0 {
             0.0
         } else {
             theme.space.xl - theme.space.xs
         };
-        Text::new(title)
-            .id_salt(("caption", title))
-            .style(&support::caption_text(ui, theme))
-            .grid_cell((row, 0))
-            .margin(Spacing::new(0.0, above, 0.0, 0.0))
-            .show(ui);
+        grid.cell((row, 0), |ui| {
+            Text::new(title)
+                .id_salt(("caption", title))
+                .style(&support::caption_text(ui, theme))
+                .margin(Spacing::new(0.0, above, 0.0, 0.0))
+                .show(ui)
+        });
     }
 
-    fn label(&self, ui: &mut Ui, text: &'static str, row: u16) {
+    fn label(&self, grid: &mut GridScope<'_, Ui>, text: &'static str, row: u16) {
         let theme = self.theme;
-        Text::new(text)
-            .id_salt(("label", text))
-            .style(&support::body_text(ui, theme))
-            .grid_cell((row, 0))
-            .align(VAlign::Center)
-            .show(ui);
+        grid.cell((row, 0), |ui| {
+            Text::new(text)
+                .id_salt(("label", text))
+                .style(&support::body_text(ui, theme))
+                .align(VAlign::Center)
+                .show(ui)
+        });
     }
 }
 
@@ -612,7 +628,14 @@ mod tests {
         fn record(&self, frame: Frame<'_, UiAction>) {
             let ui = frame.begin(WindowSettings::default());
             let theme = &Theme::new(ColorScheme::Dark);
-            PreferencesForm { theme }.model_row(ui, self.row, self.paths);
+            Grid::new()
+                .auto_id()
+                .size(SizeSpec::FILL_W)
+                .cols(&[Track::HUG, Track::FILL, Track::HUG])
+                .rows(&[Track::HUG; 2])
+                .show(ui, |grid| {
+                    PreferencesForm { theme }.model_row(grid, self.row, self.paths);
+                });
         }
     }
 

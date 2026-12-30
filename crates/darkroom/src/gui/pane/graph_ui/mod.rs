@@ -29,8 +29,8 @@ use std::iter;
 
 use glam::Vec2;
 use palantir::{
-    Chrome, ClipMode, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size, SizeSpec,
-    TranslateScale,
+    Canvas, Chrome, ClipMode, Configure, EditEnd, EditableLabel, Menu, Panel, Sense, Size,
+    SizeSpec, TranslateScale,
 };
 use scenarium::{Binding, CompoundId, GraphId, InputPort, InputState};
 
@@ -320,13 +320,14 @@ impl GraphUi {
         // The rect clip pins the inner subtree's `paint_rect`s to the outer rect: without it, at
         // high zoom one off-screen node panel's screen rect can dwarf the surface and trip
         // `Damage::Full` every pan/zoom tick.
-        let outer = Panel::canvas()
+        let outer = Canvas::new()
             .id(canvas::outer_wid(graph_ctx.graph()))
             .size(SizeSpec::FILL)
             .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
             .clip(ClipMode::Rect)
             .chrome(Chrome::new(theme.canvas.bg))
-            .show(ui, |ui| {
+            .show(ui, |canvas| {
+                let ui = canvas.ui();
                 if let Some(pane) = pane {
                     bg.draw(ui, graph_ctx, pane);
                     let shown = graph_ctx.body();
@@ -334,11 +335,11 @@ impl GraphUi {
                         empty_hint::show(ui, graph_ctx.graph(), theme, pane);
                     }
                 }
-                Panel::canvas()
+                Canvas::new()
                     .id(canvas::inner_wid(graph_ctx.graph()))
                     .size(SizeSpec::FILL)
                     .transform(TranslateScale::new(viewport.pan, viewport.zoom))
-                    .show(ui, |ui| {
+                    .show(ui, |canvas| {
                         // Built outside the probe scope so both passes read the same refs.
                         let draw_ctx = DrawCtx {
                             graph_ctx,
@@ -349,7 +350,7 @@ impl GraphUi {
                             held: self.gestures.held_item(),
                         };
                         if let Some(HeldGesture::Band(band)) = held {
-                            band.record(ui, draw_ctx);
+                            band.record(canvas.ui(), draw_ctx);
                         }
                         let (scribble, line) = match held {
                             Some(HeldGesture::Cut(scribble)) => (Some(scribble), None),
@@ -381,6 +382,7 @@ impl GraphUi {
                             ties,
                         };
                         // Under the live wires, so a live wire crossing a ghost reads whole.
+                        let ui = canvas.ui();
                         wires.draw_ghost_wires(ui);
                         wires.draw_data_wires(ui);
                         wires.draw_event_wires(ui);
@@ -391,10 +393,11 @@ impl GraphUi {
                             ties,
                             line: &mut tie_line,
                         }
-                        .record(ui);
+                        .record(canvas);
                         // Back-to-front by depth (`GraphView::paint_order`), so a clicked node
                         // raises.
-                        node_ui.draw_all(ui, draw_ctx, &mut probe);
+                        node_ui.draw_all(canvas, draw_ctx, &mut probe);
+                        let ui = canvas.ui();
                         match held {
                             Some(HeldGesture::Cut(scribble)) => {
                                 breaker_ui::record(scribble, ui, draw_ctx);

@@ -12,8 +12,8 @@ pub(crate) mod run_status;
 use std::mem;
 
 use palantir::{
-    Align, Border, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Text, TextStyle,
-    TextWrap, Track, Visibility,
+    Align, Border, CanvasScope, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Text,
+    TextStyle, TextWrap, Track, Visibility,
 };
 
 use crate::core::document::graph_view::StackedNode;
@@ -48,7 +48,7 @@ impl NodeUi {
     /// one whose widget holds the pointer; culled ones are skipped entirely.
     pub(super) fn draw_all(
         &mut self,
-        ui: &mut Ui,
+        canvas: &mut CanvasScope<'_, Ui>,
         draw_ctx: DrawCtx<'_>,
         probe: &mut BreakerProbe<'_>,
     ) {
@@ -69,7 +69,9 @@ impl NodeUi {
         for &StackedNode { node_id, placement } in &order {
             let world = geometry.node_world_rect(node_id, placement.pos);
             if !draw_ctx.cull().keeps_node(world)
-                && !ui.is_focus_within(wid::body(graph_ctx.graph(), node_id))
+                && !canvas
+                    .ui()
+                    .is_focus_within(wid::body(graph_ctx.graph(), node_id))
                 && !draw_ctx.is_held(ItemId::Node(node_id))
             {
                 // A breaker that panned or zoomed mid-stroke still cuts what it crossed out of
@@ -82,9 +84,11 @@ impl NodeUi {
             let node_ctx = graph_ctx
                 .node(node_id)
                 .expect("the paint order lists the context's own placements")
-                .with_hover(wid::hover(ui, graph_ctx.graph(), node_id));
-            self.draw_node(ui, node_ctx, draw_ctx, probe);
-            geometry.expect(ui, node_ctx);
+                .with_hover(wid::hover(canvas.ui(), graph_ctx.graph(), node_id));
+            canvas.at(node_ctx.pos, |ui| {
+                self.draw_node(ui, node_ctx, draw_ctx, probe);
+            });
+            geometry.expect(canvas.ui(), node_ctx);
         }
         self.paint_order = order;
     }
@@ -160,7 +164,6 @@ impl NodeUi {
         let shown = Panel::zstack()
             .id(body)
             .visibility(visibility)
-            .at(node.pos)
             .size(SizeSpec::HUG)
             .sense(Sense::CLICK | Sense::DRAG)
             .chrome(

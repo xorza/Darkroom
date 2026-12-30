@@ -8,8 +8,8 @@ use std::iter;
 
 use glam::Vec2;
 use palantir::{
-    Align, Configure, Grid, InternedStr, Menu, MenuItem, Panel, Response, Sense, SizeSpec, Spacing,
-    Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
+    Align, Configure, Grid, GridScope, InternedStr, Menu, MenuItem, Panel, Response, Sense,
+    SizeSpec, Spacing, Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
 use scenarium::{ConstValue, DataType, GraphId, InputPort};
@@ -94,9 +94,9 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
             theme.port.col_pad_x,
             theme.port.gap,
         ))
-        .show(ui, |ui| {
-            input_cells(ui, record);
-            output_cells(ui, record);
+        .show(ui, |grid| {
+            input_cells(grid, record);
+            output_cells(grid, record);
         });
 }
 
@@ -155,20 +155,22 @@ impl PortLabel<'_> {
     }
 }
 
-fn input_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
+fn input_cells(grid: &mut GridScope<'_, Ui>, record: &NodeRecord<'_>) {
     let node = record.node;
     for input in node.inputs() {
-        input_label_cell(ui, record, input);
-        value_cell(ui, record, input);
+        let row = grid_row(input.idx());
+        grid.cell((row, COL_INPUT), |ui| input_label_cell(ui, record, input));
+        grid.cell((row, COL_VALUE), |ui| value_cell(ui, record, input));
     }
     let input_count = node.port_count(PortKind::Input);
     for (idx, trigger) in node.trigger_rows().iter().enumerate() {
-        TriggerRow {
-            row: input_count + idx,
+        let row = TriggerRow {
             trigger: TriggerPort::new(node.node_id, trigger.id),
             name: &trigger.name,
-        }
-        .show(ui, record);
+        };
+        grid.cell((grid_row(input_count + idx), COL_INPUT), |ui| {
+            row.show(ui, record);
+        });
     }
     let declared = input_count + node.trigger_rows().len();
     let ghosts = node
@@ -180,22 +182,22 @@ fn input_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
             row: declared + idx,
             ghost,
         }
-        .show(ui, record);
+        .show(grid, record);
     }
 }
 
-fn output_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
+fn output_cells(grid: &mut GridScope<'_, Ui>, record: &NodeRecord<'_>) {
     let node = record.node;
     let output_count = node.port_count(PortKind::Output);
     for output in node.outputs() {
-        output_cell(ui, record, output);
+        grid.cell((grid_row(output.idx()), COL_OUTPUT), |ui| {
+            output_cell(ui, record, output);
+        });
     }
     for (idx, event) in node.events().iter().enumerate() {
-        EventRow {
-            row: output_count + idx,
-            event,
-        }
-        .show(ui, record);
+        grid.cell((grid_row(output_count + idx), COL_OUTPUT), |ui| {
+            EventRow { event }.show(ui, record);
+        });
     }
     let declared = output_count + node.events().len();
     let ghosts = node
@@ -207,7 +209,7 @@ fn output_cells(ui: &mut Ui, record: &NodeRecord<'_>) {
             row: declared + idx,
             ghost,
         }
-        .show(ui, record);
+        .show(grid, record);
     }
 }
 
@@ -281,7 +283,6 @@ fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
     // context-menu anchor.
     let cell = Panel::hstack()
         .id(wid::input_cell(record.node.graph_ctx.graph(), port))
-        .grid_cell((grid_row(input.idx()), COL_INPUT))
         .align(Align::LEFT)
         .size(SizeSpec::HUG)
         .sense(Sense::CLICK)
@@ -392,7 +393,6 @@ fn value_col<R>(
     Panel::hstack()
         .id_salt(("val", input.port().port))
         .visibility(words)
-        .grid_cell((grid_row(input.idx()), COL_VALUE))
         .size(SizeSpec::FILL)
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
@@ -420,7 +420,6 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
     let margin = theme.port_margin(PortKind::Output, theme.port.radius());
     let cell = Panel::hstack()
         .id_salt(("out", port.port))
-        .grid_cell((grid_row(output.idx()), COL_OUTPUT))
         .align(Align::RIGHT)
         .size(SizeSpec::HUG)
         .sense(Sense::CLICK)
@@ -480,13 +479,12 @@ const PREVIEW_SPAWN_OFFSET: Vec2 = Vec2::new(80.0, -60.0);
 /// glyph senses drags so a wire can be pulled from it (see `SubscriptionUi`).
 #[derive(Debug, Clone, Copy)]
 struct EventRow<'a> {
-    row: usize,
     event: &'a Numbered<EventDecl>,
 }
 
 impl EventRow<'_> {
     fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
-        let Self { row, event } = self;
+        let Self { event } = self;
         let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let theme = node_ctx.theme();
         let node_id = node_ctx.node_id;
@@ -502,7 +500,6 @@ impl EventRow<'_> {
             .then(|| fmt!(ui, "event: {}", event.name));
         Panel::hstack()
             .id_salt(("event", event.id))
-            .grid_cell((grid_row(row), COL_OUTPUT))
             .align(Align::RIGHT)
             .size(SizeSpec::HUG)
             .gap(theme.space.xs)
@@ -525,14 +522,13 @@ impl EventRow<'_> {
 /// a subscription inside the compound passes out as the interface event of its name.
 #[derive(Debug)]
 struct TriggerRow<'a> {
-    row: usize,
     trigger: TriggerPort,
     name: &'a str,
 }
 
 impl TriggerRow<'_> {
     fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
-        let Self { row, trigger, name } = self;
+        let Self { trigger, name } = self;
         let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let theme = node_ctx.theme();
         let margin = theme.port_margin(PortKind::Input, theme.port.radius());
@@ -544,7 +540,6 @@ impl TriggerRow<'_> {
         let tooltip = node_ctx.tooltips().then(|| fmt!(ui, "trigger: {name}"));
         Panel::hstack()
             .id_salt(("trigger", trigger.trigger))
-            .grid_cell((grid_row(row), COL_INPUT))
             .align(Align::LEFT)
             .size(SizeSpec::HUG)
             .gap(theme.space.xs)
@@ -582,7 +577,7 @@ struct GhostRow<'a> {
 }
 
 impl GhostRow<'_> {
-    fn show(self, ui: &mut Ui, record: &NodeRecord<'_>) {
+    fn show(self, grid: &mut GridScope<'_, Ui>, record: &NodeRecord<'_>) {
         let Self { row, ghost } = self;
         let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let (graph_ctx, theme) = (node_ctx.graph_ctx, node_ctx.theme());
@@ -624,6 +619,7 @@ impl GhostRow<'_> {
             GhostRowPort::Event(_) | GhostRowPort::Trigger(_) => theme.port.event,
         };
         let fill = theme.port.paint(Hover::from(hovered), dot);
+        let ui = grid.ui();
         let tooltip = node_ctx
             .tooltips()
             .then(|| match (data_type, node_ctx.ghost()) {
@@ -668,42 +664,44 @@ impl GhostRow<'_> {
             GhostRowPort::Event(_) => ("ghost_event", side as u8, number),
             GhostRowPort::Trigger(_) => ("ghost_trigger", side as u8, number),
         };
-        let cell = Panel::hstack()
-            .id_salt(salt)
-            .grid_cell((grid_row(row), col))
-            .align(align)
-            .size(SizeSpec::HUG)
-            // A row with nothing to act on lets the press reach the body.
-            .sense(if held.is_some() {
-                Sense::CLICK
-            } else {
-                Sense::NONE
-            })
-            .gap(theme.space.xs)
-            .child_align(VAlign::Center)
-            .show(ui, |ui| match side {
-                PortKind::Input => {
-                    let glyph = glyph(ui);
-                    label(ui);
-                    glyph
-                }
-                PortKind::Output => {
-                    label(ui);
-                    glyph(ui)
-                }
-            });
+        let cell = grid.cell((grid_row(row), col), |ui| {
+            Panel::hstack()
+                .id_salt(salt)
+                .align(align)
+                .size(SizeSpec::HUG)
+                // A row with nothing to act on lets the press reach the body.
+                .sense(if held.is_some() {
+                    Sense::CLICK
+                } else {
+                    Sense::NONE
+                })
+                .gap(theme.space.xs)
+                .child_align(VAlign::Center)
+                .show(ui, |ui| match side {
+                    PortKind::Input => {
+                        let glyph = glyph(ui);
+                        label(ui);
+                        glyph
+                    }
+                    PortKind::Output => {
+                        label(ui);
+                        glyph(ui)
+                    }
+                })
+        });
         if let Some(GhostBinding {
             source: GhostSource::Const(value),
             ..
         }) = held
         {
-            Panel::hstack()
-                .id_salt(("ghost_value", number))
-                .visibility(words)
-                .grid_cell((grid_row(row), COL_VALUE))
-                .size(SizeSpec::FILL)
-                .child_align(VAlign::Center)
-                .show(ui, |ui| kept_value(ui, theme, value));
+            grid.cell((grid_row(row), COL_VALUE), |ui| {
+                Panel::hstack()
+                    .id_salt(("ghost_value", number))
+                    .visibility(words)
+                    .size(SizeSpec::FILL)
+                    .child_align(VAlign::Center)
+                    .show(ui, |ui| kept_value(ui, theme, value))
+            });
         }
         let (GhostRowPort::Data(port), Some(held)) = (ghost, held) else {
             return;
@@ -713,6 +711,7 @@ impl GhostRow<'_> {
         };
         let read_only = node_ctx.read_only();
         let menu_wid = cell.response.id;
+        let ui = grid.ui();
         for response in [cell.response, cell.inner] {
             opens_port_menu(ui, response, graph, menu_wid);
             if !read_only {

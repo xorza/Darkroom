@@ -33,32 +33,33 @@ pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments) {
         .size(SizeSpec::FILL_W)
         .cols(&[Track::FILL, Track::HUG, Track::FILL])
         .rows(&[Track::HUG])
-        .show(ui, |ui| {
-            MenuBar::new()
-                .id(menus_wid())
-                .grid_cell((0, 0))
-                .size(SizeSpec::HUG)
-                .align(Align::LEFT)
-                .show(ui, |bar| {
-                    for spec in &MENU_BAR {
-                        bar.menu(spec.title, |ui| {
-                            // The rows around each recent-documents marker, the list between.
-                            let mut parts = spec
-                                .rows
-                                .split(|row| matches!(row, MenuRow::RecentDocuments));
-                            let first = parts.next().expect("a split yields a first part");
-                            rows(ui, first);
-                            for rest in parts {
-                                MenuSeparator::new().show(ui);
-                                if recent_rows(ui, recent) {
+        .show(ui, |grid| {
+            grid.cell((0, 0), |ui| {
+                MenuBar::new()
+                    .id(menus_wid())
+                    .size(SizeSpec::HUG)
+                    .align(Align::LEFT)
+                    .show(ui, |bar| {
+                        for spec in &MENU_BAR {
+                            bar.menu(spec.title, |ui| {
+                                // The rows around each recent-documents marker, the list between.
+                                let mut parts = spec
+                                    .rows
+                                    .split(|row| matches!(row, MenuRow::RecentDocuments));
+                                let first = parts.next().expect("a split yields a first part");
+                                rows(ui, first);
+                                for rest in parts {
                                     MenuSeparator::new().show(ui);
+                                    if recent_rows(ui, recent) {
+                                        MenuSeparator::new().show(ui);
+                                    }
+                                    rows(ui, rest);
                                 }
-                                rows(ui, rest);
-                            }
-                        });
-                    }
-                });
-            document_name(ui, ctx);
+                            });
+                        }
+                    })
+            });
+            grid.cell((0, 1), |ui| document_name(ui, ctx));
         });
 }
 
@@ -94,7 +95,6 @@ fn document_name(ui: &mut Ui, ctx: DocCtx<'_>) {
         .map_or_else(|| UNTITLED.into(), |name| name.to_string_lossy());
     let row = Panel::hstack()
         .id(document_wid())
-        .grid_cell((0, 1))
         .size(SizeSpec::HUG)
         .align(Align::CENTER)
         .gap(theme.space.sm)
