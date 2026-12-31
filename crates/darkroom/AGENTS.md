@@ -33,7 +33,11 @@ desktop for an agent or a test.
 - **Sizes come from the theme's scales**; a literal at a call site is a missing token.
 - **One formatter per kind of value**, shared by the canvas and the inspector.
 - **A tint over a known ground is `color::wash`**; `with_alpha` only over content the code does
-  not know. A popup over content wears `theme::GLASS`; a toolbar pill has no blur.
+  not know.
+- **Glass is for what floats over content**: a popup and a floating bar wear `theme::GLASS`. A bar
+  costs a panning frame about 0.15 ms (`docs/research/2026-12-31-glass-bars.md`), so a pane keeps
+  its bars few. Refused: glass nodes, as a graph shows dozens and a text on one must hold over any
+  wire.
 - **A widget id reads `darkroom.<area>.<name>`.**
 
 ## Decisions
@@ -252,8 +256,10 @@ run. Refused: a pass-through node, which changes the graph for layout.
   macOS and FigJam build light. Refused: the mirrored ladder of Material 3's light surface
   containers, whose nodes darker than their canvas read recessed.
 - **The accent is palantir's dark lime**, and on the light scheme its hue placed as an ink, which
-  ayu-graphite solves to read as a link on every surface; the info status keeps Ayu's blue, which
-  the Path wire shares. Refused for the light scheme: palantir's light orange, the warning frame's
+  ayu-graphite solves to read on every surface; the info status keeps Ayu's blue, which the Path
+  wire shares. It marks the selection, the focus, a checked box and a dialog's main action. A link,
+  a toggle that is on and a range's fill are neutral, as the selected node was one lime thing among
+  ten. Refused for the light scheme: palantir's light orange, the warning frame's
   and the Image wire's hue.
 - **A hovered port blends toward the scheme's far end**, white on dark and black on light, so it
   stands further off the node either way.

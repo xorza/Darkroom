@@ -17,7 +17,7 @@ assert_not_impl_any!(CardTheme: Copy);
 assert_not_impl_any!(PortTheme: Copy);
 assert_not_impl_any!(StatusColors: Copy);
 assert_not_impl_any!(TypeColors: Copy);
-assert_not_impl_any!(ConstEditorLooks: Copy);
+assert_not_impl_any!(ConstEditorTheme: Copy);
 
 /// Pin which palette role reaches which field in each scheme, plus the non-trivial palantir tweak,
 /// so a regression in `Theme::build`'s wiring or `palantir_bridge::theme` fails loudly. Checked
@@ -85,20 +85,14 @@ fn default_wiring_and_menu_tweak() {
     // stores it: #a4a4a4 is `Y = 0.371238`, so the brightest ground is
     // `(0.371238 + 0.05) / 4.5 − 0.05 = 0.043608`, which encodes to byte 58.91, so byte 58 is the
     // highest at or under it, and the composite may reach byte 57, `0.04091520`, a step under it.
-    // On the #383838 panel, `Y = 0.039546`, the ceiling is
-    // `(0.04091520 − 0.72 · 0.039546) / 0.28 = 0.04443538`. Byte 58 is
+    // On the #2b2b2b panel, `Y = 0.024158`, the ceiling is
+    // `(0.04091520 − 0.72 · 0.024158) / 0.28 = 0.08400608`. Byte 58 is
     // `0.04231141`, 4.563:1. Over white, the panel's tint alone left the ground at
-    // `0.28 + 0.72 · 0.039546 = 0.308473`, 1.18:1. While transparency is reduced the glass draws as
+    // `0.28 + 0.72 · 0.024158 = 0.297394`, 1.21:1. While transparency is reduced the glass draws as
     // a plain box of the panel's tint at the least alpha that holds the same ink over a white page:
-    // `a · 0.039546 + (1 − a)` at most byte 57's `0.04091520`, so
-    // `a ≥ (1 − 0.04091520) / (1 − 0.039546) = 0.99857`, 254.64 steps, so opaque.
-    // A toolbar pill has no blur. Over white, the #1f1f1f surround, `Y = 0.013702`, at 0.98 leaves
-    // the ground at `0.02 + 0.98 · 0.013702 = 0.033428`, so the muted ink reads
-    // `(0.371238 + 0.05) / (0.033428 + 0.05) = 5.05:1`.
-    assert_eq!(theme.pill.paint.fill, p.surround_bg.with_alpha(0.98).into());
-    let ground = 0.02 + 0.98 * p.surround_bg.luminance();
-    assert!(((p.text_muted.luminance() + 0.05) / (ground + 0.05) - 5.05).abs() < 0.01);
-
+    // `a · 0.024158 + (1 − a)` at most byte 57's `0.04091520`, so
+    // `a ≥ (1 − 0.04091520) / (1 − 0.024158) = 0.98283`, 250.62 steps, so 251 of 255.
+    // A floating bar wears the menu's glass without its shadow.
     let ui = &palantir;
     let level = |byte: u8| RgbaF32::from_srgba8(SrgbaU8::rgb(byte, byte, byte)).r;
     let muted = p.text_muted.luminance();
@@ -108,20 +102,27 @@ fn default_wiring_and_menu_tweak() {
         "byte 58 is the highest"
     );
     for (name, glass, worn, tint, want) in [
-        ("menu", &menu.panel, &menu.material, p.node_bg, 0.04443538),
+        ("menu", &menu.panel, &menu.material, p.node_bg, 0.08400608),
+        (
+            "bar",
+            &theme.bar.panel,
+            &theme.bar.material,
+            p.node_bg,
+            0.08400608,
+        ),
         (
             "tooltip",
             &ui.widgets.tooltip.panel,
             &ui.widgets.tooltip.material,
             p.node_bg,
-            0.04443538,
+            0.08400608,
         ),
         (
             "color picker",
             &ui.widgets.color_picker.popup.panel,
             &ui.widgets.color_picker.popup.material,
             p.node_bg,
-            0.04443538,
+            0.08400608,
         ),
     ] {
         let material = worn.clone().expect(name);
@@ -129,7 +130,7 @@ fn default_wiring_and_menu_tweak() {
         assert_eq!(
             material,
             Material::frosted(20.0)
-                .with_fallback(tint)
+                .with_fallback(tint.with_alpha(251.0 / 255.0))
                 .with_max_luminance(ceiling),
             "{name}"
         );
@@ -140,6 +141,8 @@ fn default_wiring_and_menu_tweak() {
         // The same f32 rounding, carried through: a few ulps of 4e-9.
         assert!((ground - level(57)).abs() < 2e-8, "{name}: {ground}");
     }
+    assert_eq!(theme.bar.panel.paint.shadow, palantir::Shadow::NONE);
+    assert_eq!(theme.bar.panel.corners, menu.panel.corners);
     assert!(ui.widgets.modal.panel_material.is_none());
     assert_eq!(
         ui.widgets.modal.panel.paint.fill,
@@ -272,8 +275,8 @@ fn a_disabled_row_is_dimmer_than_a_hint() {
 }
 
 /// A constant's text reads at 4.5:1, WCAG 1.4.3's floor for text, over its selection and a number's
-/// over its range fill as well, on each fill the box takes: at rest, with the pointer over its node,
-/// hovered and pressed. Each wash is a layer, which palantir blends in linear light.
+/// over its range fill as well, on each fill the box takes: at rest, hovered and pressed. Each wash
+/// is a layer, which palantir blends in linear light.
 #[test]
 fn a_constants_text_reads_over_its_washes() {
     for scheme in ColorScheme::ALL {
@@ -281,41 +284,85 @@ fn a_constants_text_reads_over_its_washes() {
             own: theme,
             palantir,
         } = SchemeTheme::new(scheme);
-        let looks = &theme.const_editor;
-        for (state, editor) in [("rest", &looks.rest), ("revealed", &looks.revealed)] {
-            let number = &editor.number;
-            let washes = [
-                ("range", &number.looks, number.range_fill),
-                ("number selection", &number.looks, number.selection),
-                (
-                    "field selection",
-                    &editor.field.looks,
-                    editor.field.selection,
-                ),
-            ];
-            for (wash, looks, fill) in washes {
-                for (chip, look) in [
-                    ("normal", &looks.normal),
-                    ("hovered", &looks.hovered),
-                    ("active", &looks.active),
-                ] {
-                    let ground = look.chrome.paint.fill.as_solid().expect("a solid chip");
-                    let over = |ink: f32, under: f32| under + (ink - under) * fill.a;
-                    let filled = RgbaF32::new(
-                        over(fill.r, ground.r),
-                        over(fill.g, ground.g),
-                        over(fill.b, ground.b),
-                        1.0,
-                    );
-                    let text = look.to_animated(palantir.base.text).text.color;
-                    let ratio = text.contrast_ratio(filled);
-                    assert!(
-                        ratio >= 4.5,
-                        "{scheme:?} {state} {chip} {wash}: {ratio:.2}:1"
-                    );
-                }
+        let editor = &theme.const_editor;
+        let number = &editor.number;
+        let washes = [
+            ("range", &number.looks, number.range_fill),
+            ("number selection", &number.looks, number.selection),
+            (
+                "field selection",
+                &editor.field.looks,
+                editor.field.selection,
+            ),
+        ];
+        for (wash, looks, fill) in washes {
+            for (chip, look) in [
+                ("normal", &looks.normal),
+                ("hovered", &looks.hovered),
+                ("active", &looks.active),
+            ] {
+                let ground = look.chrome.paint.fill.as_solid().expect("a solid chip");
+                let text = look.to_animated(palantir.base.text).text.color;
+                let ratio = text.contrast_ratio(layered(fill, ground));
+                assert!(ratio >= 4.5, "{scheme:?} {chip} {wash}: {ratio:.2}:1");
             }
         }
+    }
+}
+
+/// `fill` drawn over the opaque `ground`, as palantir blends a layer.
+fn layered(fill: RgbaF32, ground: RgbaF32) -> RgbaF32 {
+    let over = |ink: f32, under: f32| under + (ink - under) * fill.a;
+    RgbaF32::new(
+        over(fill.r, ground.r),
+        over(fill.g, ground.g),
+        over(fill.b, ground.b),
+        1.0,
+    )
+}
+
+/// A value's box is the surround, a well in a dark node and a gray field on a light one, and its
+/// range fill is the text ink at 14 % over it on the encoded values: on the dark scheme
+/// `0.14 · 235 + 0.86 · 31 = 59.56`, #3c, and on the light one `0.14 · 38 + 0.86 · 231 = 203.98`,
+/// #cc. A disabled one is at 10 %: `0.1 · 235 + 0.9 · 31 = 51.4`, #33, and
+/// `0.1 · 38 + 0.9 · 231 = 211.7`, #d4.
+#[test]
+fn a_value_box_sits_on_the_surround_under_a_neutral_fill() {
+    for (scheme, live, disabled) in [
+        (ColorScheme::Dark, 0x3c3c3c, 0x333333),
+        (ColorScheme::Light, 0xcccccc, 0xd4d4d4),
+    ] {
+        let theme = Theme::new(scheme);
+        let number = &theme.const_editor.number;
+        let ground = theme.colors.surround_bg;
+        for look in [&number.looks.normal, &number.looks.disabled] {
+            assert_eq!(look.chrome.paint.fill, ground.into(), "{scheme:?}");
+        }
+        for (fill, want) in [
+            (number.range_fill, live),
+            (number.range_fill_disabled, disabled),
+        ] {
+            let shown = layered(fill, ground).to_srgba8();
+            assert_eq!(shown, SrgbaU8::hex(want), "{scheme:?}");
+        }
+    }
+}
+
+/// The accent marks the selection and the focus alone: a chip or a swatch that is on, a link and
+/// the focused strip's cap wear neutral inks.
+#[test]
+fn the_accent_is_kept_for_the_selection_and_the_focus() {
+    for scheme in ColorScheme::ALL {
+        let p = Palette::load(scheme);
+        let SchemeTheme {
+            own: theme,
+            palantir,
+        } = SchemeTheme::new(scheme);
+        assert_eq!(theme.colors.link, theme.ink.text, "{scheme:?}");
+        assert_eq!(palantir.widgets.tabs.cap_focused, theme.ink.muted);
+        assert_eq!(theme.colors.accent, p.accent);
+        assert_eq!(theme.card_border(CardTier::Selected), p.accent);
+        assert_eq!(palantir_bridge::palette(&p).border_focused, p.accent);
     }
 }
 
@@ -621,7 +668,7 @@ fn every_palantir_padding_and_radius_is_on_the_scale() {
     // A dragged tab's ghost is a tab lifted off its strip; a value's box is a field's.
     assert_eq!(ui.widgets.dock.ghost_padding, ui.widgets.tabs.chip_padding);
     assert_eq!(
-        theme.const_editor.rest.button.defaults.padding,
+        theme.const_editor.button.defaults.padding,
         ui.widgets.text_edit.defaults.padding
     );
     // The values the bridge picks, not only that each is a step: a field and the button beside

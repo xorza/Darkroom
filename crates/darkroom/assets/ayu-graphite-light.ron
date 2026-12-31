@@ -16,7 +16,7 @@
     canvas_bg:      "#f3f3f3",    // (the ramp's step)            above gray_3
     canvas_dot:     "#cfcfcf",    // border                       gray_5
     surround_bg:    "#e7e7e7",    // bg                           gray_3
-    node_bg:        "#ffffff",    // elem                         gray_1
+    node_bg:        "#ffffff",    // surface                      gray_1
     node_border:    "#00000000",  // (no outline)                 the shadow carries the edge
     shadow:         "#00000024",  // overlay_black                black at 0x24
     text:           "#262626",    // text                         gray_7
@@ -43,7 +43,7 @@
     port_label:     "#5d5d5d",    // text_muted                   gray_6
 
     // Badges — what a node's head says about itself.
-    link:           "#546800",    // (solved)                     its hue, placed as an ink
+    link:           "#262626",    // text                         gray_7
     badge_cache:    "#6e6000",    // warning                      yellow_bright
     badge_kind:     "#262626",    // text                         gray_7
 

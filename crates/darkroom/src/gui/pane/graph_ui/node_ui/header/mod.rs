@@ -125,7 +125,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
             IconButton::press(
                 Icon::Inspect,
                 wid::inspect_button(graph, node_id),
-                theme.colors.accent,
+                theme.ink.text,
                 "Inspect — values, status, log",
             )
             .show(ui, theme)

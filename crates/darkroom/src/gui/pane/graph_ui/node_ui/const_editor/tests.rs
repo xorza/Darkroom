@@ -34,7 +34,7 @@ fn an_unset_field_shows_its_mark_and_takes_no_click() {
     let theme = Theme::new(ColorScheme::Dark);
     let wid = WidgetId::from_hash("const_editor::unset");
     let field = ConstField {
-        theme: &theme.const_editor.rest,
+        theme: &theme.const_editor,
         wid,
     };
     let mut h = test_internals::mono_harness(UVec2::new(200, 60));
@@ -66,7 +66,7 @@ fn an_unknown_types_constant_shows_as_written_and_takes_no_edit() {
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
-                theme: &theme.const_editor.rest,
+                theme: &theme.const_editor,
                 wid,
             },
             library: &library,
@@ -127,7 +127,7 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
     let theme = Theme::new(ColorScheme::Dark);
     let field = Probe {
         field: ConstField {
-            theme: &theme.const_editor.rest,
+            theme: &theme.const_editor,
             wid: WidgetId::from_hash("const_editor::commit_rules"),
         },
     };
@@ -282,7 +282,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
         let mut record = |ui: &mut Ui| {
             let editor = ConstEditor {
                 field: ConstField {
-                    theme: &theme.const_editor.rest,
+                    theme: &theme.const_editor,
                     wid,
                 },
                 library: &library,
@@ -328,7 +328,7 @@ fn a_spanned_number_commits_inside_its_span_and_shows_its_share() {
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
-                theme: &theme.const_editor.rest,
+                theme: &theme.const_editor,
                 wid,
             },
             library: &library,
@@ -378,7 +378,7 @@ fn an_enum_shows_its_labels_and_a_pick_writes_the_name() {
     let mut record = |ui: &mut Ui| {
         let editor = ConstEditor {
             field: ConstField {
-                theme: &theme.const_editor.rest,
+                theme: &theme.const_editor,
                 wid,
             },
             library: &library,
@@ -439,7 +439,7 @@ fn every_editor_fills_its_column() {
         h.frame(&mut |ui: &mut Ui| {
             Panel::vstack().id_salt("column").show(ui, |ui| {
                 let field = |wid| ConstField {
-                    theme: &theme.const_editor.rest,
+                    theme: &theme.const_editor,
                     wid,
                 };
                 let editor = |wid, value, data_type, domain| ConstEditor {
@@ -471,14 +471,14 @@ fn every_editor_fills_its_column() {
     let [picker_w, float_w, text_w, empty_w] = widths(&mut h, true);
     let picker_w = picker_w.expect("the picker is arranged");
     assert!(
-        picker_w > theme.const_editor.rest.width,
+        picker_w > theme.const_editor.width,
         "the label widens the column past the floor: {picker_w}"
     );
     assert_eq!(float_w, Some(picker_w));
     assert_eq!(text_w, Some(picker_w));
     assert_eq!(empty_w, Some(picker_w));
     let [picker_w, float_w, text_w, empty_w] = widths(&mut h, false);
-    let floor = Some(theme.const_editor.rest.width);
+    let floor = Some(theme.const_editor.width);
     assert_eq!(picker_w, None);
     assert_eq!(float_w, floor);
     assert_eq!(text_w, floor);
@@ -496,7 +496,7 @@ fn a_checkbox_hands_over_the_other_value() {
         let mut record = |ui: &mut Ui| {
             let editor = ConstEditor {
                 field: ConstField {
-                    theme: &theme.const_editor.rest,
+                    theme: &theme.const_editor,
                     wid,
                 },
                 library: &library,

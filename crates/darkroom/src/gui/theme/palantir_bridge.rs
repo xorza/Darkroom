@@ -57,6 +57,8 @@ pub(super) fn theme(
     theme.widgets.splitter.rule = p.surround;
     theme.widgets.splitter.rule_thickness = m.space.xs;
 
+    // The open tab already dissolves into its pane; the cap only tells which strip has the focus.
+    theme.widgets.tabs.cap_focused = p.text_muted;
     tab_close(&mut theme.widgets.tabs, icon);
 
     theme.widgets.tooltip.text = TextStyleOverrides::NONE;

@@ -6,7 +6,8 @@
 
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    Configure, ImageFilter, Panel, RgbaF32, Sizing, Text, TextInput, TextWrap, VAlign, WidgetId,
+    Configure, ImageFilter, Layers, Panel, RgbaF32, Sizing, Text, TextInput, TextWrap, VAlign,
+    WidgetId,
 };
 use scenarium::{Binding, InputPort};
 
@@ -108,7 +109,7 @@ pub(super) fn controls_wid(target: ViewTarget, key: &'static str) -> WidgetId {
 /// `ink`, cut with an ellipsis past `max_width`. Every line the viewer writes over its pane.
 #[derive(Debug)]
 pub(super) struct Readout<'a> {
-    pub(super) panel: Panel,
+    pub(super) panel: Panel<Layers>,
     pub(super) text: TextInput<'a>,
     pub(super) ink: RgbaF32,
     pub(super) max_width: f32,
@@ -125,13 +126,13 @@ impl Readout<'_> {
         panel
             .size((Sizing::HUG, pill::height(theme)))
             .max_size((max_width, f32::INFINITY))
-            .padding((theme.space.md, 0.0))
             .child_align(VAlign::Center)
-            .chrome(theme.pill.clone())
             .show(ui, |ui| {
+                pill::glass(ui, theme);
                 let style = support::colored_text(ui, ink, theme.font.body);
                 Text::new(text)
                     .style(&style)
+                    .margin((theme.space.md, 0.0))
                     .text_wrap(TextWrap::Ellipsis)
                     .show(ui);
             });

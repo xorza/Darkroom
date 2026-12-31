@@ -14,9 +14,10 @@ const LINK_HOVER_LIFT: f32 = 0.5;
 /// The colors that belong to no single widget.
 #[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct AppColors {
-    /// The accent: the inspect button, the inspector's pin and the selection (the rubber band and
-    /// the selected node's border), so "in the selection" reads as one color from sweep to
-    /// committed halo.
+    /// The accent marks the selection (the rubber band and the selected node's border, one color
+    /// from sweep to committed halo), the focus, a checked box and a dialog's main action, and
+    /// nothing else: a link, a toggle that is on and a range's fill are neutral. Refused: the
+    /// accent on every control, where the selected node was one lime thing among ten.
     pub(crate) accent: RgbaF32,
     /// The band the menu bar, the status bar and every tab strip sit on: between `canvas.bg` and
     /// the nodes, so the surround recedes and the selected tab, which takes `canvas.bg`, reads

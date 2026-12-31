@@ -3,8 +3,8 @@
 //! at the right a compound's actions on a pill, and the zoom, which opens the camera's commands, on
 //! a pill of its own.
 //!
-//! - **Pills floating over the canvas**, the viewer's toolbar pills at their alpha, so the tab
-//!   strip sits on the pane it names. As Blender's Region Overlap draws an editor's toolbar and
+//! - **Bars floating over the canvas**, in the glass the viewer's wear, so the tab strip sits
+//!   on the pane it names. As Blender's Region Overlap draws an editor's toolbar and
 //!   sidebar over its main region
 //!   ([preferences](https://docs.blender.org/manual/en/latest/editors/preferences/interface.html)).
 //!   Refused: a band fixed above the canvas, which set the tabs apart from their pane. Cost: the
@@ -59,48 +59,48 @@ impl PaneHeader {
             .size(SizeSpec::FILL_W)
             .padding(Spacing::new(margin, margin, margin, 0.0))
             .show(ui, |ui| {
-                let controls = Panel::hstack()
+                let controls = Panel::zstack()
                     .id(wid::pane_header(graph).with("controls"))
                     .align(Align::TOP_LEFT)
-                    .child_align(VAlign::Center);
-                pill::dress(controls, theme)
                     .max_size((controls_w_max, f32::INFINITY))
-                    .clip(ClipMode::Rounded)
-                    .show(ui, |ui| {
-                        run_controls(ui, graph_ctx);
-                        Panel::hstack()
-                            .id(wid::pane_header(graph).with("path"))
-                            .padding((theme.space.xs, 0.0))
-                            .gap(theme.space.sm)
-                            .child_align(VAlign::Center)
-                            .show(ui, |ui| match graph {
-                                GraphId::Main => {
-                                    let bold = TextStyle {
-                                        weight: FontWeight::BOLD,
-                                        ..support::body_text(ui, theme)
-                                    };
-                                    Text::new(MAIN).style(&bold).show(ui);
-                                }
-                                GraphId::Compound(compound) => {
-                                    crumbs::show(ui, graph_ctx, compound, &self.library);
-                                }
-                            });
-                    });
+                    .clip(ClipMode::Rect);
+                let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
+                pill::show(ui, theme, controls, row, |ui| {
+                    run_controls(ui, graph_ctx);
+                    Panel::hstack()
+                        .id(wid::pane_header(graph).with("path"))
+                        .padding((theme.space.xs, 0.0))
+                        .gap(theme.space.sm)
+                        .child_align(VAlign::Center)
+                        .show(ui, |ui| match graph {
+                            GraphId::Main => {
+                                let bold = TextStyle {
+                                    weight: FontWeight::BOLD,
+                                    ..support::body_text(ui, theme)
+                                };
+                                Text::new(MAIN).style(&bold).show(ui);
+                            }
+                            GraphId::Compound(compound) => {
+                                crumbs::show(ui, graph_ctx, compound, &self.library);
+                            }
+                        });
+                });
                 Panel::hstack()
                     .id(right_wid(graph))
                     .align(Align::TOP_RIGHT)
                     .gap(margin)
                     .show(ui, |ui| {
                         if let GraphId::Compound(compound) = graph {
-                            let actions = Panel::hstack()
-                                .id(wid::pane_header(graph).with("actions"))
-                                .child_align(VAlign::Center);
-                            pill::dress(actions, theme).show(ui, |ui| {
+                            let actions =
+                                Panel::zstack().id(wid::pane_header(graph).with("actions"));
+                            let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
+                            pill::show(ui, theme, actions, row, |ui| {
                                 self.library.show(ui, graph_ctx, compound);
                             });
                         }
-                        let zoom = Panel::hstack().id(zoom_pill_wid(graph));
-                        pill::dress(zoom, theme).show(ui, |ui| zoom_control(ui, graph_ctx));
+                        let zoom = Panel::zstack().id(zoom_pill_wid(graph));
+                        let row = Panel::hstack().id_salt("row");
+                        pill::show(ui, theme, zoom, row, |ui| zoom_control(ui, graph_ctx));
                     });
             });
     }
@@ -175,7 +175,7 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
     let control = Button::new()
         .id(wid)
         .label(fmt!(ui, "{zoom}"))
-        .style(&theme.mono_button)
+        .style(&theme.readout_button)
         // Measured to fit its widest label exactly, which a truncating label can cut at the last
         // glyph over a rounding.
         .text_wrap(TextWrap::SingleLine)

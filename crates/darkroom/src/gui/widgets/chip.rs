@@ -2,7 +2,7 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, StatefulLook,
+    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, StatefulLook,
     TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
 };
 
@@ -11,9 +11,9 @@ use crate::gui::theme::Theme;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
 
-/// One square chip button riding a group pill: an opaque rounded chip whose icon is painted by a
+/// One square chip button riding a floating bar: a bare rounded chip whose icon is painted by a
 /// caller closure in the ink the chip's state resolves, with a hover tooltip. Momentary by default:
-/// a neutral fill lifting on hover, a muted glyph that lights in the chip's ink under the pointer.
+/// no fill, which lifts on hover, and a muted glyph that lights in the chip's ink under the pointer.
 /// [`selected`](Self::selected) shows its on state, as an [`IconButton`]'s does. Builder chain
 /// ending in [`show`](Self::show), like a palantir widget.
 ///
@@ -75,7 +75,7 @@ impl Chip {
     }
 
     /// The chip's ink: its glyph while on or under the pointer, and the wash behind it while on.
-    /// Default: the accent.
+    /// Default: the text ink.
     pub(crate) const fn ink(mut self, color: RgbaF32) -> Self {
         self.ink = Some(color);
         self
@@ -113,21 +113,23 @@ impl Chip {
         button.response
     }
 
-    /// The chip's looks: off, the card's fill lifting under the pointer under the idle glyph;
-    /// on, the wash of its ink under a glyph in it; disabled, either with its glyph in the disabled
+    /// The chip's looks: off, no fill, lifting under the pointer under the idle glyph; on, the wash of its ink under a glyph in it; disabled, either with its glyph in the disabled
     /// ink.
     fn style(&self, theme: &Theme) -> ButtonTheme {
-        let ink = self.ink.unwrap_or(theme.colors.accent);
-        let look = |fill: RgbaF32, glyph: RgbaF32| WidgetLook {
-            chrome: Chrome::rounded(fill, theme.radius.card),
+        let ink = self.ink.unwrap_or(theme.ink.text);
+        let look = |fill: Option<RgbaF32>, glyph: RgbaF32| WidgetLook {
+            chrome: Chrome::rounded(
+                fill.map_or(Brush::TRANSPARENT, Brush::from),
+                theme.radius.card,
+            ),
             text: TextStyleOverrides::NONE.with_color(glyph),
         };
-        let rest = look(theme.card.fill, self.idle_glyph.unwrap_or(theme.ink.muted));
-        let lit = look(theme.card.lift, self.idle_glyph.unwrap_or(ink));
-        let on = look(theme.on_fill(ink, false), ink);
-        let on_lit = look(theme.on_fill(ink, true), ink);
-        let off = look(theme.card.fill, theme.ink.disabled);
-        let on_off = look(theme.on_fill(ink, false), theme.ink.disabled);
+        let rest = look(None, self.idle_glyph.unwrap_or(theme.ink.muted));
+        let lit = look(Some(theme.card.lift), self.idle_glyph.unwrap_or(ink));
+        let on = look(Some(theme.on_fill(ink, false)), ink);
+        let on_lit = look(Some(theme.on_fill(ink, true)), ink);
+        let off = look(None, theme.ink.disabled);
+        let on_off = look(Some(theme.on_fill(ink, false)), theme.ink.disabled);
         support::flush_button(
             StatefulLook {
                 disabled: off,

@@ -81,7 +81,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
         .size(SizeSpec::FILL_W)
         .cols(&[
             Track::HUG,
-            Track::HUG.with_max(theme.const_editor.rest.max_width),
+            Track::HUG.with_max(theme.const_editor.max_width),
             Track::FILL,
             Track::HUG,
         ])
@@ -371,7 +371,7 @@ fn value_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
         InputField::Wired(_) | InputField::Unwired | InputField::KeptWire => return,
     };
     let field = ConstField {
-        theme: node_ctx.const_editor_theme(),
+        theme: &node_ctx.theme().const_editor,
         wid: wid::const_editor(node_ctx.graph_ctx.graph(), input.port()),
     };
     let words = record.draw_ctx.words();

@@ -9,6 +9,7 @@
 
 pub(crate) mod app_colors;
 pub(crate) mod badge_colors;
+pub(crate) mod bar_theme;
 pub(crate) mod canvas_theme;
 pub(crate) mod card_theme;
 pub(crate) mod checker;
@@ -30,9 +31,9 @@ pub(crate) mod viewer_theme;
 
 use palantir::widget::{Lerp, ThemePart, ThemeSlots};
 use palantir::{
-    AnimationSpec, Border, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial, FontFamily,
-    Material, Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing, StrokeSteps,
-    TextEditTheme, TextSteps,
+    AnimationSpec, Border, Brush, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial,
+    FontFamily, Material, Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing,
+    StatefulLook, StrokeSteps, TextEditTheme, TextSteps, TextStyleOverrides, WidgetLook,
 };
 
 use scenarium::DataType;
@@ -41,9 +42,10 @@ use crate::gui::port_ref::PortKind;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::app_colors::AppColors;
 use crate::gui::theme::badge_colors::BadgeColors;
+use crate::gui::theme::bar_theme::BarTheme;
 use crate::gui::theme::canvas_theme::CanvasTheme;
 use crate::gui::theme::card_theme::CardTheme;
-use crate::gui::theme::const_editor_theme::ConstEditorLooks;
+use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::elevation_scale::ElevationScale;
 use crate::gui::theme::icon_scale::IconScale;
 use crate::gui::theme::inks::Inks;
@@ -55,6 +57,7 @@ use crate::gui::theme::tie_theme::TieTheme;
 use crate::gui::theme::tint_scale::TintScale;
 use crate::gui::theme::type_colors::TypeColors;
 use crate::gui::theme::viewer_theme::ViewerTheme;
+use crate::gui::widgets::support;
 
 /// Visual palette and layout dimensions for darkroom's UI, a part of the theme the window shows and
 /// handed to every UI subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too,
@@ -101,7 +104,7 @@ pub(crate) struct Theme {
 
     pub(crate) type_colors: TypeColors,
 
-    pub(crate) const_editor: ConstEditorLooks,
+    pub(crate) const_editor: ConstEditorTheme,
 
     /// palantir's text edit stripped to its bare surface (no padding, margin, border or fill), so a
     /// field's `Hug` height equals the plain text it replaces: a node title's rename, the palette's
@@ -112,16 +115,16 @@ pub(crate) struct Theme {
     /// is broken. Precomputed, so a broken field costs no theme clone per frame.
     pub(crate) field_error: TextEditTheme,
 
-    /// A floating toolbar's pill: the surround's color at [`PILL_ALPHA`].
-    pub(crate) pill: Chrome,
+    /// What a floating toolbar wears.
+    pub(crate) bar: BarTheme,
 
     /// A dialog's primary action, the one Return picks: palantir's button filled with the accent.
     /// Darkroom's own slot, as no palantir widget resolves against it.
     pub(crate) primary_button: ButtonTheme,
 
-    /// palantir's button with its label in the monospace family: a readout that changes while it
-    /// is watched, as the zoom, holds its width. Precomputed, as `field_error` is.
-    pub(crate) mono_button: ButtonTheme,
+    /// The zoom's readout on a floating bar: a chip's looks round a label in the monospace family,
+    /// which holds its width while it is watched. Precomputed, as `field_error` is.
+    pub(crate) readout_button: ButtonTheme,
 }
 
 /// [`Theme::row_height`] in body sizes.
@@ -321,9 +324,10 @@ impl Theme {
         let metrics = metrics(&elevation);
         let palantir = palantir_bridge::theme(&pal, &metrics, &icon);
         let primary_button = ButtonTheme::accent(&pal, &metrics);
-        let pill = Chrome::rounded(colors.surround_bg.with_alpha(PILL_ALPHA), radius.float);
+        let bar = BarTheme::over(&palantir.widgets.menu);
         let field_error = error_bordered(&palantir.widgets.text_edit, status.error);
-        let mono_button = monospaced(&palantir.widgets.button);
+        let const_editor = ConstEditorTheme::new(&pal, &metrics, &palantir.widgets, &tint);
+        let readout_button = readout_button(&card, &ink, &radius);
         let own = Self {
             canvas: CanvasTheme::from_palette(p, &space),
             tie: TieTheme::from_palette(p, &tint),
@@ -342,12 +346,12 @@ impl Theme {
             ink,
             badge: BadgeColors::from_palette(p),
             type_colors: p.type_colors.clone(),
-            const_editor: ConstEditorLooks::new(&pal, &metrics, &palantir.widgets),
+            const_editor,
             flat_text_edit: palantir.widgets.text_edit.flat(),
             field_error,
-            pill,
+            bar,
             primary_button,
-            mono_button,
+            readout_button,
         };
         SchemeTheme { own, palantir }
     }
@@ -380,8 +384,8 @@ const SPACE: SpaceSteps = SpaceSteps {
 const RADIUS: RadiusSteps = RadiusSteps {
     mark: 2.0,
     control: 4.0,
-    card: 6.0,
-    float: 10.0,
+    card: 10.0,
+    float: 14.0,
 };
 
 /// The widths every stroke reads, by what the stroke is; a wire's is the canvas's
@@ -414,13 +418,7 @@ const fn metrics(elevation: &ElevationScale) -> Metrics {
     }
 }
 
-/// A toolbar pill's alpha: over a white image, the muted ink of a readout on it holds 5.05:1, and
-/// 0.9724 is the least that holds 4.5:1. Refused: a frosted pill, whose five blurs took 0.72 ms of
-/// a 1.76 ms pan frame on an Apple laptop, as the whole window repaints; a pill at the popups'
-/// 0.72 with no blur, 1.24:1.
-const PILL_ALPHA: f32 = 0.98;
-
-/// The frosted glass the popups wear: its own solid fill at 0.72 alpha over a backdrop
+/// The frosted glass the popups and the floating bars wear: its own solid fill at 0.72 alpha over a backdrop
 /// blurred by σ 20 logical px, wide enough that a node's title under it reads as color, not as text, and bound so the
 /// dimmest ink the surface paints keeps its contrast at 4.5:1, as Fluent puts acrylic under
 /// flyouts and in-app surfaces
@@ -441,18 +439,20 @@ fn error_bordered(base: &TextEditTheme, color: RgbaF32) -> TextEditTheme {
     style
 }
 
-/// `base` with every look's label in the monospace family.
-fn monospaced(base: &ButtonTheme) -> ButtonTheme {
-    let mut style = base.clone();
-    let ButtonTheme {
-        unselected,
-        selected,
-        ..
-    } = &mut style;
-    for look in unselected.each_mut().into_iter().chain(selected.each_mut()) {
-        look.text = look.text.with_family(FontFamily::MONO);
-    }
-    style
+/// A readout on a floating bar that opens a menu: bare at rest, lifted as a chip under the pointer.
+fn readout_button(card: &CardTheme, ink: &Inks, radius: &RadiusSteps) -> ButtonTheme {
+    let look = |fill: Brush, ink| WidgetLook {
+        chrome: Chrome::rounded(fill, radius.card),
+        text: TextStyleOverrides::NONE
+            .with_family(FontFamily::MONO)
+            .with_color(ink),
+    };
+    let rest = look(Brush::TRANSPARENT, ink.text);
+    let looks = StatefulLook {
+        disabled: look(Brush::TRANSPARENT, ink.disabled),
+        ..support::hover_looks(rest, look(card.lift.into(), ink.text))
+    };
+    support::flush_button(looks.clone(), looks)
 }
 
 #[cfg(test)]

@@ -113,7 +113,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                         IconButton::press(
                             Icon::Pin,
                             base.with("pin"),
-                            theme.colors.accent,
+                            theme.ink.text,
                             "Pin — keep this node in its own tab",
                         )
                         .show(ui, theme)
@@ -469,7 +469,7 @@ fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
     let theme = input.node().theme();
     let muted = support::muted_text(ui, theme, theme.font.body);
     let field = ConstField {
-        theme: &theme.const_editor.rest,
+        theme: &theme.const_editor,
         wid: wid.with("editor"),
     };
     let value = match InputField::of(input) {

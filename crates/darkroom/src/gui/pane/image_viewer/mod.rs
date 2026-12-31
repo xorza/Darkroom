@@ -374,7 +374,7 @@ impl ImageViewer {
                         (pane.x - 2.0 * theme.space.lg).max(0.0)
                     });
                     Readout {
-                        panel: Panel::hstack().id_salt("viewer_hint").align(Align::CENTER),
+                        panel: Panel::zstack().id_salt("viewer_hint").align(Align::CENTER),
                         text: fmt!(ui, "{hint}").into(),
                         ink,
                         max_width,
@@ -441,7 +441,7 @@ impl ImageViewer {
         };
         let theme = shown.pane.theme;
         Readout {
-            panel: Panel::hstack().id(header_wid(self.target)),
+            panel: Panel::zstack().id(header_wid(self.target)),
             text: fmt!(ui, "{readout}").into(),
             ink: theme.ink.muted,
             max_width: f32::INFINITY,
@@ -462,7 +462,7 @@ impl ImageViewer {
         let theme = shown.pane.theme;
         let margin = theme.space.sm;
         Readout {
-            panel: Panel::hstack()
+            panel: Panel::zstack()
                 .id(probe_wid(self.target))
                 .align(Align::BOTTOM_LEFT)
                 .margin(Spacing::new(margin, 0.0, 0.0, margin)),
@@ -510,8 +510,8 @@ impl ImageViewer {
             .child_align(Align::TOP_RIGHT)
             .gap(theme.space.sm)
             .show(ui, |ui| {
-                let framing = Panel::hstack().id(controls.wid("pill_framing"));
-                pill::dress(framing, theme).show(ui, |ui| {
+                let framing = Panel::zstack().id(controls.wid("pill_framing"));
+                pill::show(ui, theme, framing, Panel::hstack().id_salt("row"), |ui| {
                     if shown.pane.pinnable {
                         let held = TabRef::Viewer(ViewTarget::Node(self.program_id));
                         Chip::new(
@@ -528,22 +528,30 @@ impl ImageViewer {
                         .show_icon(ui, theme, Icon::ActualSize)
                         .on_click(ui, ask(ViewerAction::Actual));
                 });
-                let appearance = Panel::vstack().id(controls.wid("pill_appearance"));
-                pill::dress(appearance, theme).show(ui, |ui| {
-                    for (mode, key, tooltip) in BACKDROPS {
-                        let selected = preferences.bg == mode;
-                        Chip::new(controls.wid(key), tooltip)
-                            .show(ui, theme, |ui, s, _| {
-                                Swatch { mode, selected }.draw(ui, s, theme);
-                            })
-                            .on_click(ui, move |_| {
-                                UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(mode)))
-                            });
-                    }
-                    pill::rule(ui, theme);
-                    controls.filter_toggle(ui, preferences.mag_filter);
-                    controls.stretch_toggle(ui, shown.pane.display);
-                });
+                let appearance = Panel::zstack().id(controls.wid("pill_appearance"));
+                pill::show(
+                    ui,
+                    theme,
+                    appearance,
+                    Panel::vstack().id_salt("row"),
+                    |ui| {
+                        for (mode, key, tooltip) in BACKDROPS {
+                            let selected = preferences.bg == mode;
+                            Chip::new(controls.wid(key), tooltip)
+                                .show(ui, theme, |ui, s, _| {
+                                    Swatch { mode, selected }.draw(ui, s, theme);
+                                })
+                                .on_click(ui, move |_| {
+                                    UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(
+                                        mode,
+                                    )))
+                                });
+                        }
+                        pill::rule(ui, theme);
+                        controls.filter_toggle(ui, preferences.mag_filter);
+                        controls.stretch_toggle(ui, shown.pane.display);
+                    },
+                );
             });
     }
 }
@@ -631,7 +639,7 @@ pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
         .chrome(Chrome::new(theme.canvas.bg))
         .show(ui, |ui| {
             Readout {
-                panel: Panel::hstack()
+                panel: Panel::zstack()
                     .id_salt("viewer_nothing_hint")
                     .align(Align::CENTER),
                 text: NOTHING_ACTIVE_HINT.into(),

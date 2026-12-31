@@ -262,7 +262,7 @@ mod tests {
         );
         assert_eq!(
             theme.footer_chrome(theme.float_inner_radius()),
-            Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 9.0, 9.0))
+            Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 13.0, 13.0))
         );
 
         assert_eq!(title.min, message.min + Vec2::splat(inset));

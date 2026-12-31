@@ -152,8 +152,6 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-1. Measure the three glass bars on the large bench graph while panning. Then the theme: corners, neutral
-   slider fill, lime only where decided, and glass if it holds.
 2. The top bar, the notes, and the status bar out.
 3. The node card: marks, controls under the pointer, the quiet footer, edge-to-edge previews.
 4. The engine's `SetShown` and `Output`, then the eye and V. A trial: if it does not earn its place, the
@@ -175,9 +173,13 @@ Steps 1 to 3 change the look most. Only step 4 touches the engine, and steps 5 t
 - **The floating bars turn to glass if step 1 measures them under 0.5 ms**, else they stay solid and only
   merge.
 
-## Not measured
+## Decisions
 
-No cost here was measured for this proposal: the blur figures come from the theme's own note. The screens
-are drawings, not the editor.
+- **The bars are glass.** Measured at 0.15 ms a bar while panning, so 0.45 ms for three
+  (`docs/research/2026-12-31-glass-bars.md`), under the 0.5 ms agreed.
+- **A value's box is a well on the surround color**, one look whether or not the pointer is over its
+  node, so the second, revealed look is gone.
+- **The darker node and the neutral link are ayu-graphite's roles**, changed in its generator and
+  copied here. That repository's edit waits, uncommitted, for its owner.
 
 Left out, each its own work: node groups, arranging a graph by itself, dropping a file on the canvas.

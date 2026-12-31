@@ -15,7 +15,6 @@ use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::port_ref::{PortKind, PortRef};
 use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeLog, NodeRunState};
 use crate::gui::theme::Theme;
-use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::hover::Hover;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
@@ -40,9 +39,8 @@ pub(crate) struct NodeCtx<'a> {
     decl: Result<NodeDecl<'a>, DetachReason>,
     run: RunView<'a>,
     /// Whether the pointer is over this node's body: [`Hover::Rest`] until the record pass sets
-    /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`. Drives the const
-    /// editors' hover chips ([`Self::const_editor_theme`]) and the port tooltips
-    /// ([`Self::tooltips`]), one field as they are one fact.
+    /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`. Drives the port
+    /// tooltips ([`Self::tooltips`]).
     hover: Hover,
 }
 
@@ -118,12 +116,6 @@ impl<'a> NodeCtx<'a> {
     /// under the pointer pays.
     pub(crate) const fn tooltips(self) -> bool {
         matches!(self.hover, Hover::Over)
-    }
-
-    /// The const-editor styling of this node's value cells: the pointer over the node surfaces
-    /// the resting boxes further, and geometry never changes.
-    pub(crate) const fn const_editor_theme(self) -> &'a ConstEditorTheme {
-        self.graph_ctx.theme().const_editor.at(self.hover)
     }
 
     pub(crate) const fn theme(self) -> &'a Theme {

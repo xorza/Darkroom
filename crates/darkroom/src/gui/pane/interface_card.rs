@@ -258,7 +258,7 @@ fn trigger_section(ui: &mut Ui, card: InterfaceCard<'_>, trigger: Option<&EventD
     let Some(trigger) = trigger else {
         return;
     };
-    let field = &theme.const_editor.rest;
+    let field = &theme.const_editor;
     Panel::hstack()
         .id(trigger_wid(wid, "row"))
         .size(SizeSpec::FILL_W)
@@ -297,7 +297,7 @@ impl PortRow<'_> {
             ..
         } = section;
         let wid = |part: &'static str| section.port_wid(port, part);
-        let field = &theme.const_editor.rest;
+        let field = &theme.const_editor;
         Panel::hstack()
             .id(wid("row"))
             .size(SizeSpec::FILL_W)

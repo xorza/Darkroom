@@ -9,7 +9,7 @@ use palantir::{Border, Rect, RgbaF32, Shape};
 use crate::core::io::preferences::ViewerBg;
 use crate::gui::theme::Theme;
 
-/// A backdrop mode's swatch, ringed with the selection accent while `selected`.
+/// A backdrop mode's swatch, ringed in the text ink while `selected`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Swatch {
     pub(super) mode: ViewerBg,
@@ -39,7 +39,7 @@ impl Swatch {
         }
         // Ring on top so the checker quads can't cover it.
         let ring = if selected {
-            theme.colors.accent
+            theme.ink.text
         } else {
             theme.viewer.swatch_ring
         };
