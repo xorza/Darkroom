@@ -221,12 +221,21 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### The look
 
+- **The ground stays neutral, and the picture is the color.** Color beside a picture changes how it is
+  judged, so the surround, the canvas and the nodes are gray, and beauty comes from the picture itself,
+  large and uncovered. Refused: a tinted or blurred picture as the canvas.
+- **The window has one bar, and a message is a note.** The menus, the document's name and the run controls
+  share the bar, as a run takes the whole document whichever pane is in front. A message stands over the
+  window's lower left and leaves by itself, but an error stays until closed. A good run leaves none, as its
+  nodes show it and Run on Change lands one at every step of a slider. Refused: a status bar, which took a
+  band to say little and hid a message behind a running job.
 - **A status and a type share a hue, never a form**: a status is a frame, a footer word and a
   note's dot; a type is a port dot and a wire, as Blender and Unreal draw a red Bool beside a red
   error.
 - **Every wire meets its ports head-on and level**: an output or an event sends it rightward, an
   input or a trigger takes it from the left, on one curve rule, and a node's own trigger is an arrow
-  into the node on its header row, or on a preview's footer row, whose title row holds its input. As Unreal's exec input at the top-left of a node
+  into the node on its header row, or on a preview's footer row, whose title row holds its input. As
+  Unreal's exec input at the top-left of a node
   ([nodes](https://dev.epicgames.com/documentation/en-us/unreal-engine/nodes-in-unreal-engine)).
   Refused: a trigger turned at the node's corner with event wires arriving at 45°, which bent every
   wire into an `Outputs` node's trigger rows.
@@ -265,10 +274,10 @@ run. Refused: a pass-through node, which changes the graph for layout.
   macOS and FigJam build light. Refused: the mirrored ladder of Material 3's light surface
   containers, whose nodes darker than their canvas read recessed.
 - **The accent is palantir's dark lime**, and on the light scheme its hue placed as an ink, which
-  ayu-graphite solves to read on every surface. It marks the selection, the focus, a checked box and a dialog's main action. A link,
-  a toggle that is on and a range's fill are neutral, as the selected node was one lime thing among
-  ten. Refused for the light scheme: palantir's light orange, the warning frame's
-  and the Image wire's hue.
+  ayu-graphite solves to read on every surface. It marks the selection, the focus, a checked box and
+  the one main action. A link, a toggle that is on and a range's fill are neutral, as the selected
+  node was one lime thing among ten. Refused for the light scheme: palantir's light orange, the
+  warning frame's and the Image wire's hue.
 - **A hovered port blends toward the scheme's far end**, white on dark and black on light, so it
   stands further off the node either way.
 - **A node carries no hue.** The library's categories name a domain, not a role, so a wash by
@@ -288,8 +297,9 @@ run. Refused: a pass-through node, which changes the graph for layout.
   and Nuke connects its viewer to the selected node
   ([viewers](https://learn.foundry.com/nuke/15.2/content/getting_started/using_interface/viewers.html)).
   `core::view_tap` gives the picture, which lives while a viewer shows it; a Preview node keeps its
-  own, for a picture that belongs on the canvas. Refused: a Preview node added by a press, which
-  makes a look an edit; the viewer following the selection.
+  own, for a picture that belongs on the canvas. In Manual a look runs that node alone, as a person
+  asked for it. Each viewed node keeps its own stretch, as one switch for every viewer would stretch
+  a JPEG with the FITS beside it. Refused: a Preview node added by a press, which makes a look an edit; the viewer following the selection.
 - **The viewer has one bar, at the foot of its picture**, dark glass in both schemes, as a picture has
   none: what it shows, its framing, how it is drawn, the pin. The corner speaks only when it has
   something to say: the pixel under the pointer, a capped or a coming texture. Refused: a bar at each

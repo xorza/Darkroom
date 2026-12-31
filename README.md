@@ -46,8 +46,9 @@ editor a person is looking at.
 - **Caching per node** — none, RAM, disk or both. The disk cache sits in a
   folder beside the project, so reproducible results reload across sessions
   instead of recomputing.
-- **Panes in docked tabs** — the graph, an image viewer, an inspector with a
-  node's live inputs and outputs, and preferences.
+- **Panes in docked tabs** — the graph, a viewer that shows any node's image,
+  and an inspector with a node's live inputs and outputs. Shift+Space gives
+  the graph or the viewer the whole window.
 - **Undo** — every edit goes through one undo history, and a held gesture is
   one entry that Esc takes back whole. Pan and zoom are saved with the project
   but never undone.

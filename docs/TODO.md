@@ -3,6 +3,7 @@
 ## Canvas
 
 - visual node groups
+- arrange a graph by itself
 - drop a file on the canvas (needs winit 0.31)
 
 ## Nodes
