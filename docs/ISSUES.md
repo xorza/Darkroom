@@ -1,5 +1,11 @@
 # Open issues
 
+- **The pointer leaving the window with the node palette open should panic the editor.** The palette's
+  row in `crates/darkroom/src/gui/pane/graph_ui/palette/node_palette.rs` takes `PointerWake::MOVE`
+  and calls every event but `Moved` unreachable, while palantir gives `PointerEvent::Left` to each
+  row whose wake is not empty (`PointerWake::takes`), which the doc of `Ui::on_pointer` does not
+  say. Found by reading, not reproduced.
+
 ## Decide
 
 - **Should looking at a node that has a pinned viewer show that viewer?** V, or a click on the
