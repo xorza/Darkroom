@@ -110,6 +110,15 @@ desktop for an agent or a test.
   out of the app. Refused: a flag beside a recovery that can still write.
 - **An answer to a conflict carries on what the save was for**, as a save that met none does. Refused:
   dropping the quit or the open, which the person then asks for twice.
+- **A save that leaves a bundled file behind stops what it was for**, as a warning in a window that
+  closes warns no one. The next quit goes through, as the document is saved. Blender's prompt likewise
+  does not close where a changed image was not saved
+  ([`wm_block_file_close_save`](https://github.com/blender/blender/blob/main/source/blender/windowmanager/intern/wm_files.cc)).
+  The save is handed what comes after it and acts on its own outcome. Refused: a caller that reads the
+  outcome off the document or an open dialog, which took such a save for a good one.
+- **`App` holds what opens, saves and ends a document.** Each of those needs the session, the runtime,
+  the preferences, the jobs, the notes, the recovery and the dialogs. Refused: a type for them, which
+  would borrow all of `App` and be a second one.
 - **A dialog about the open document dies with it; the question about a crash does not**, so it is a
   field of `App` and shows while no other is up.
 
@@ -119,6 +128,12 @@ desktop for an agent or a test.
   publish, under one lock, so what it lets go takes its value along, and it reports an eviction it
   made. Refused: a store of values beside the reports, which a clear did not empty; the editor
   predicting an eviction.
+
+- **The runtime numbers what it asks and keeps what comes back**: the runs, the clears, the refresh an
+  edit owes and the record of the last run. What is asked and what is over then stand in one place, and
+  a run that brings the previews up pays the refresh, which sent behind it would replace its report.
+  The pictures are the GUI's, as they are textures. Refused: a debt in the frame's queue, which no run
+  could pay.
 
 ### The document
 
@@ -322,7 +337,7 @@ run. Refused: a pass-through node, which changes the graph for layout.
 - **The preferences and the keyboard page are sheets**, one at a time over the whole window, as neither is
   worked in beside a graph. A sheet is solid, as it is read, and it holds the window's chords back, as a
   dialog does; a dialog stands in its place until it is answered. Which sheet is open belongs to the
-  window and is not saved. Refused: dock tabs, which hid the graph behind a half-empty pane and were
+  window, outlives the document, and is not saved. Refused: dock tabs, which hid the graph behind a half-empty pane and were
   saved into the project.
 - **An empty project offers the ways to start**: a picture, a project, a node, and the recent projects.
   Open Image adds the node that loads the picked file as one edit and shows it in the viewer. The loader
@@ -330,7 +345,7 @@ run. Refused: a pass-through node, which changes the graph for layout.
   file, and of several the one made for the fewest kinds of file; no func is named. Refused: a line that
   named the chord of Add Node alone, which left the first step to be guessed.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
-  Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
+  Shift+Space, Esc or whatever brings another tab into view gives it back. `Workspace::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The
   arrangement keeps its shape beneath and nothing is saved. Refused: Space alone, which presses the
   focused button; the inspector, which gains nothing by the room.

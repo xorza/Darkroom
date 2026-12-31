@@ -32,16 +32,15 @@ pub(crate) struct RunOutcome {
 }
 
 impl RunOutcome {
-    /// The outcome of `summary`, whose rows are in the compiled order, over the nodes `counts` a
-    /// person knows of.
-    pub(crate) fn of(summary: &RunSummary, counts: impl Fn(ProgramId) -> bool) -> Self {
+    /// The outcome of `summary`, whose rows are in the compiled order.
+    pub(crate) fn of(summary: &RunSummary) -> Self {
         let mut outcome = Self {
             cancelled: summary.cancelled,
             kind: summary.kind,
             ..Self::default()
         };
         let mut first_missing = None;
-        for row in summary.nodes.iter().filter(|row| counts(row.program_id)) {
+        for row in &summary.nodes {
             match &row.status {
                 None => {}
                 Some(NodeExecStatus::Executed { .. }) => outcome.ran_count += 1,
@@ -134,7 +133,7 @@ mod tests {
     use scenarium::{NodeId, ProgramId, RunKind};
 
     use crate::core::status_log::Severity;
-    use crate::gui::state::run_state::run_outcome::{RunNote, RunOutcome};
+    use crate::core::worker_record::run_outcome::{RunNote, RunOutcome};
 
     /// The worst of the run leads, one noun singular. A failure is told of any run, a missing input
     /// or nothing to run of one asked for, and a run that went well or stopped of none.

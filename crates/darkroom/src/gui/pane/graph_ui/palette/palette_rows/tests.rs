@@ -1,8 +1,8 @@
 use scenarium::{FuncId, GraphSet, Library, internals};
 
 use crate::core::shared_library::SharedLibrary;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::PaletteEntry;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
+use crate::gui::pane::graph_ui::palette::node_palette::PaletteEntry;
+use crate::gui::pane::graph_ui::palette::palette_rows::{
     Listing, PaletteRows, PaletteSources, Rank, name_matches,
 };
 
@@ -252,7 +252,7 @@ fn name_matches_is_case_insensitive_substring_with_empty_query_wildcard() {
 fn the_documents_compounds_list_and_an_unused_one_is_marked() {
     use scenarium::{Compound, CompoundId, GraphId, Interface, Node};
 
-    use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRow;
+    use crate::gui::pane::graph_ui::palette::palette_rows::PaletteRow;
 
     let library = library();
     let mut graphs = GraphSet::default();
@@ -307,7 +307,7 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
     };
 
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
+    use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
 
     let mut library = Library::default();
     library.add(

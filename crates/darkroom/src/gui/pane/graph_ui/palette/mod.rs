@@ -8,19 +8,20 @@ pub(crate) mod palette_rows;
 use std::iter;
 
 use glam::Vec2;
-use palantir::{Configure, Key, Menu, Scroll, Size, UiCommands, WidgetId, Window};
+use palantir::{Configure, EditEnd, Key, Menu, Scroll, Size, UiCommands, WidgetId, Window};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::canvas_action::PaletteAction;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
+use crate::gui::pane::graph_ui::aim::Aim;
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::gesture::aim::Aim;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::DroppedEnd;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::NodePalette;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::PaletteRows;
+use crate::gui::pane::graph_ui::palette::landing::DroppedEnd;
+use crate::gui::pane::graph_ui::palette::node_palette::NodePalette;
+use crate::gui::pane::graph_ui::palette::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
 use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
@@ -36,6 +37,15 @@ pub(crate) enum Purpose {
     Wire(PortRef),
     /// Replace with…: a pick raises the Replace dialog for this node instead of adding one.
     Replace(NodeId),
+}
+
+/// What the palette is asked to open for, by a command, a click or a dropped wire.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PaletteAsk {
+    pub(crate) purpose: Purpose,
+    /// Where in the window; with none, the canvas's center stands for it.
+    pub(crate) at: Option<Vec2>,
 }
 
 /// Right-click or double-click on empty canvas → popup listing every `Func` the context's library
@@ -117,6 +127,21 @@ impl NewNodeUi {
         Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
     }
 
+    /// Does what a person did in the open palette.
+    pub(crate) fn answer(&mut self, action: PaletteAction, stage: &mut Stage<'_, GraphCtx<'_>>) {
+        match action {
+            PaletteAction::Search(query) => self.search(query, stage),
+            PaletteAction::Key(key) => self.walk(key, stage.commands),
+            PaletteAction::Pointer(at) => self.point(at, stage.window),
+            PaletteAction::Category(idx) => self.pick_category(idx, stage),
+            PaletteAction::End(EditEnd::Submitted) => self.submit(stage),
+            PaletteAction::End(_) => {}
+            PaletteAction::Pick(idx) => {
+                self.pick(idx, stage);
+            }
+        }
+    }
+
     /// Lists the rows anew where the definitions they were read off moved. A closed palette's too,
     /// as one opened in this very update counts as open only after it.
     pub(crate) fn settle(&mut self, graph_ctx: GraphCtx<'_>) {
@@ -127,7 +152,7 @@ impl NewNodeUi {
     }
 
     /// The search field holds `query`.
-    pub(crate) fn search(&mut self, query: String, stage: &mut Stage<'_, GraphCtx<'_>>) {
+    fn search(&mut self, query: String, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.search.text = query;
         if self.search.fold() {
             self.search.category = None;
@@ -139,11 +164,7 @@ impl NewNodeUi {
 
     /// List one category alone, by its place among those listed, or all of them for `None`. The
     /// typing goes on in the search field.
-    pub(crate) fn pick_category(
-        &mut self,
-        idx: Option<usize>,
-        stage: &mut Stage<'_, GraphCtx<'_>>,
-    ) {
+    fn pick_category(&mut self, idx: Option<usize>, stage: &mut Stage<'_, GraphCtx<'_>>) {
         let palette = self.palette(stage.ctx);
         self.search.category = idx.and_then(|idx| palette.category(&self.search, idx));
         self.search.list(&palette);
@@ -153,7 +174,7 @@ impl NewNodeUi {
 
     /// Focus the row the pointer moved onto, at `at`. A row that a scroll brought under a pointer at
     /// rest takes no focus from the arrow keys.
-    pub(crate) fn point(&mut self, at: Vec2, window: &Window) {
+    fn point(&mut self, at: Vec2, window: &Window) {
         let holds = |wid| window.rect(wid).is_some_and(|rect| rect.contains(at));
         if holds(results_wid())
             && let Some(idx) =
@@ -164,7 +185,7 @@ impl NewNodeUi {
     }
 
     /// Move the focused row by Up or Down.
-    pub(crate) fn walk(&mut self, key: Key, commands: &mut UiCommands) {
+    fn walk(&mut self, key: Key, commands: &mut UiCommands) {
         let search = &mut self.search;
         let to = match key {
             Key::ArrowDown => (search.focused + 1).min(search.rows.len().saturating_sub(1)),
@@ -178,7 +199,7 @@ impl NewNodeUi {
     }
 
     /// Pick the focused row, which closes the palette.
-    pub(crate) fn submit(&self, stage: &mut Stage<'_, GraphCtx<'_>>) {
+    fn submit(&self, stage: &mut Stage<'_, GraphCtx<'_>>) {
         if self.pick(self.search.focused, stage) {
             Menu::close(stage.commands, canvas::outer_wid(stage.ctx.graph()));
         }
@@ -210,7 +231,7 @@ impl NewNodeUi {
     /// Raises what a pick of the row listed at `idx` means: the `AddNode` with the wire whose drop
     /// opened the palette laid onto the port the row names, or the Replace dialog. `false` where the
     /// row's entry is gone.
-    pub(crate) fn pick(&self, idx: usize, stage: &mut Stage<'_, GraphCtx<'_>>) -> bool {
+    fn pick(&self, idx: usize, stage: &mut Stage<'_, GraphCtx<'_>>) -> bool {
         let palette = self.palette(stage.ctx);
         let Some(picked) = self.search.rows.get(idx).and_then(|row| palette.pick(row)) else {
             return false;
@@ -234,7 +255,7 @@ impl NewNodeUi {
         let mut plan = Plan::default();
         plan.bring(picked.brought);
         plan.graph(graph, iter::once(picked.add).chain(picked.wire));
-        stage.out.push_plan(graph, plan);
+        stage.out.document.push_plan(graph, plan);
         true
     }
 }

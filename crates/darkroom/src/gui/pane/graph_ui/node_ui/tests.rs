@@ -101,7 +101,7 @@ fn a_read_only_compounds_nodes_offer_no_edit() {
     for locked in [true, false] {
         let cleared = !locked;
         let side = h.session.open.document_mut().sides.get_mut(&id).unwrap();
-        side.locked = locked;
+        side.marks.locked = locked;
         h.prime(3);
         let disabled = |h: &SessionHarness, wid: WidgetId| {
             let widgets = h.ui.widgets(None);

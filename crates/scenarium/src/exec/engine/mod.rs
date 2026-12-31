@@ -299,7 +299,11 @@ pub(crate) mod test_internals {
     impl ExecEngine {
         /// Compile + install in one step, the shape the in-tree tests use.
         pub(crate) fn update(&mut self, graphs: &GraphSet, library: &Library) {
-            self.install(compile::Compiler::default().compile(graphs, library).into());
+            self.install(
+                compile::Compiler::default()
+                    .compile(graphs, library, &[])
+                    .into(),
+            );
         }
 
         /// Prepare the structural plan and cache-aware resolved run without invoking lambdas.

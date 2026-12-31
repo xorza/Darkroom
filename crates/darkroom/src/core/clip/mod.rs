@@ -82,7 +82,7 @@ impl Clip {
         }
         let compounds: Vec<Carried> = order
             .into_iter()
-            .map(|id| Carried::of(document, id))
+            .map(|id| Carried::of(&document.graphs, &document.sides, id))
             .collect();
         let mut carried = GraphSet::default();
         for definition in &compounds {

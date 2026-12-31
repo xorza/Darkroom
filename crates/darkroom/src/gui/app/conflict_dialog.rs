@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::gui::ui_action::Ui;
 
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton};
-use crate::gui::app::discard_dialog::PendingTransition;
+use crate::gui::app::waiting::Waiting;
 use crate::gui::frame::dialog_choice::{ConflictChoice, DialogChoice};
 use crate::gui::theme::Theme;
 
@@ -15,14 +15,6 @@ pub(super) struct ConflictPrompt {
     pub(super) path: PathBuf,
     /// What the save was for, which goes on once an answer saves the document.
     pub(super) then: Option<Waiting>,
-}
-
-/// A transition a save clears the way for.
-#[derive(Debug)]
-pub(super) struct Waiting {
-    pub(super) transition: PendingTransition,
-    /// Whether the transition, once it goes through, turns the unsaved-changes prompt off.
-    pub(super) dont_ask_again: bool,
 }
 
 impl ConflictPrompt {

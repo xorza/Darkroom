@@ -22,17 +22,18 @@
 
 pub(crate) mod clip_commands;
 pub(crate) mod pane_kind;
-pub(crate) mod sheet;
 
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use glam::Vec2;
-use palantir::{DockOperation, Key, Shortcut, ShortcutMods, TabGroup, UiCommands};
+use palantir::{DockOperation, Key, OpenEdit, Shortcut, ShortcutMods, TabGroup, UiCommands};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::collapse;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::fragment;
@@ -43,11 +44,12 @@ use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::runtime_host::run_ask::RunAsk;
 use crate::gui::command::pane_kind::PaneKind;
-use crate::gui::command::sheet::Sheet;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
 
@@ -109,6 +111,8 @@ pub(crate) struct CommandSpec {
     pub(crate) label: &'static str,
     pub(crate) keys: Option<Shortcut>,
     pub(crate) scope: CommandScope,
+    /// Keeps an open edit only where it reads no value and hides no field.
+    pub(crate) open_edit: OpenEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub(crate) enum CommandScope {
     Window,
     /// A pane that shows the graph it acts on, so Delete removes nothing nobody is looking at.
     Graph,
+    /// [`Self::Graph`], and one that takes edits, which a locked or followed compound refuses.
+    GraphEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +132,16 @@ pub(crate) enum Availability {
     Available,
     /// In effect, and shown checked: a toggle that is on, a pane that is open.
     On,
+}
+
+/// What a raised command asks of the window's panes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PaneAsk {
+    /// Of the pane of the graph it was raised against.
+    Canvas(CanvasAction),
+    /// Give the window to one pane, that at the pointer's place `at` before the focused one, or
+    /// give it back.
+    FillWindow { at: Option<Vec2> },
 }
 
 impl Availability {
@@ -199,7 +215,8 @@ impl Command {
     ];
 
     pub(crate) const fn spec(self) -> CommandSpec {
-        use CommandScope::{Graph, Window};
+        use CommandScope::{Graph, GraphEdit, Window};
+        use OpenEdit::{Commit, Keep};
         const fn ctrl(c: char) -> Shortcut {
             Shortcut::ctrl(c)
         }
@@ -209,71 +226,78 @@ impl Command {
         const fn key(key: Key) -> Shortcut {
             Shortcut::key(key)
         }
-        let (label, keys, scope) = match self {
-            Self::NewDocument => ("New", Some(ctrl('N')), Window),
-            Self::OpenDocument => ("Open\u{2026}", Some(ctrl('O')), Window),
-            Self::SaveDocument => ("Save", Some(ctrl('S')), Window),
-            Self::SaveDocumentAs => ("Save As\u{2026}", Some(ctrl_shift('S')), Window),
-            Self::PackResources => ("Pack Resources", None, Window),
-            Self::CancelJob => ("Cancel Pack or Open", None, Window),
+        let (label, keys, scope, open_edit) = match self {
+            Self::NewDocument => ("New", Some(ctrl('N')), Window, Commit),
+            Self::OpenDocument => ("Open\u{2026}", Some(ctrl('O')), Window, Commit),
+            Self::SaveDocument => ("Save", Some(ctrl('S')), Window, Commit),
+            Self::SaveDocumentAs => ("Save As\u{2026}", Some(ctrl_shift('S')), Window, Commit),
+            Self::PackResources => ("Pack Resources", None, Window, Commit),
+            Self::CancelJob => ("Cancel Pack or Open", None, Window, Commit),
             // Through the unsaved-changes prompt, as File ▸ Quit: palantir drops winit's default
             // macOS menu, so ⌘Q reaches the editor instead of ending it.
-            Self::Quit => ("Quit", Some(ctrl('Q')), Window),
-            Self::Undo => ("Undo", Some(ctrl('Z')), Window),
-            Self::Redo => ("Redo", Some(ctrl_shift('Z')), Window),
-            Self::Cut => ("Cut", Some(ctrl('X')), Graph),
-            Self::Copy => ("Copy", Some(ctrl('C')), Graph),
-            Self::Paste => ("Paste", Some(ctrl('V')), Graph),
-            Self::Duplicate => ("Duplicate", Some(ctrl('D')), Graph),
-            Self::DuplicateWithWires => ("Duplicate with Incoming Wires", None, Graph),
-            Self::Delete => ("Delete", Some(key(Key::Delete)), Graph),
-            Self::SelectAll => ("Select All", Some(ctrl('A')), Graph),
-            Self::Rename => ("Rename", Some(key(Key::F2)), Graph),
-            Self::ZoomIn => ("Zoom In", Some(ctrl('=')), Graph),
-            Self::ZoomOut => ("Zoom Out", Some(ctrl('-')), Graph),
-            Self::ZoomToActual => ("Zoom to 100%", Some(ctrl('0')), Graph),
-            Self::ZoomToFit => ("Zoom to Fit", Some(ctrl('1')), Graph),
-            Self::ZoomToSelection => ("Zoom to Selection", Some(ctrl('2')), Graph),
-            Self::ShowPane(kind) => (kind.label(), None, Window),
+            Self::Quit => ("Quit", Some(ctrl('Q')), Window, Commit),
+            Self::Undo => ("Undo", Some(ctrl('Z')), Window, Commit),
+            Self::Redo => ("Redo", Some(ctrl_shift('Z')), Window, Commit),
+            Self::Cut => ("Cut", Some(ctrl('X')), GraphEdit, Commit),
+            Self::Copy => ("Copy", Some(ctrl('C')), Graph, Commit),
+            Self::Paste => ("Paste", Some(ctrl('V')), GraphEdit, Commit),
+            Self::Duplicate => ("Duplicate", Some(ctrl('D')), GraphEdit, Commit),
+            Self::DuplicateWithWires => ("Duplicate with Incoming Wires", None, GraphEdit, Commit),
+            Self::Delete => ("Delete", Some(key(Key::Delete)), GraphEdit, Commit),
+            Self::SelectAll => ("Select All", Some(ctrl('A')), Graph, Commit),
+            Self::Rename => ("Rename", Some(key(Key::F2)), GraphEdit, Commit),
+            Self::ZoomIn => ("Zoom In", Some(ctrl('=')), Graph, Keep),
+            Self::ZoomOut => ("Zoom Out", Some(ctrl('-')), Graph, Keep),
+            Self::ZoomToActual => ("Zoom to 100%", Some(ctrl('0')), Graph, Keep),
+            Self::ZoomToFit => ("Zoom to Fit", Some(ctrl('1')), Graph, Keep),
+            Self::ZoomToSelection => ("Zoom to Selection", Some(ctrl('2')), Graph, Keep),
+            Self::ShowPane(kind) => (kind.label(), None, Window, Commit),
             Self::ShowSheet(sheet) => {
                 let keys = match sheet {
                     Sheet::Preferences => Some(ctrl(',')),
                     Sheet::Keyboard => None,
                 };
-                (sheet.label(), keys, Window)
+                (sheet.label(), keys, Window, Commit)
             }
-            Self::CloseTab => ("Close Tab", Some(ctrl('W')), Window),
+            Self::CloseTab => ("Close Tab", Some(ctrl('W')), Window, Commit),
             Self::FillWindow => (
                 "Fill the Window",
                 Some(Shortcut::new(ShortcutMods::SHIFT, Key::Char(' '))),
                 Window,
+                Commit,
             ),
-            Self::CopyViewImage => ("Copy View as Image", None, Window),
-            Self::SaveViewImage => ("Save View as PNG\u{2026}", None, Window),
-            Self::Run => ("Run", Some(ctrl('R')), Window),
-            Self::CancelRun => ("Cancel Run", None, Window),
-            Self::RunToSelection => ("Run to Selected Node", None, Graph),
-            Self::ViewSelection => ("Show in Viewer", Some(key(Key::Char('V'))), Graph),
-            Self::ToggleEvents => ("Event Loop", None, Window),
-            Self::ToggleRunOnChange => ("Run on Change", None, Window),
+            Self::CopyViewImage => ("Copy View as Image", None, Window, Commit),
+            Self::SaveViewImage => ("Save View as PNG\u{2026}", None, Window, Commit),
+            Self::Run => ("Run", Some(ctrl('R')), Window, Commit),
+            Self::CancelRun => ("Cancel Run", None, Window, Commit),
+            Self::RunToSelection => ("Run to Selected Node", None, Graph, Commit),
+            Self::ViewSelection => ("Show in Viewer", Some(key(Key::Char('V'))), Graph, Commit),
+            Self::ToggleEvents => ("Event Loop", None, Window, Commit),
+            Self::ToggleRunOnChange => ("Run on Change", None, Window, Commit),
             Self::AddNode => (
                 "Add Node\u{2026}",
                 Some(Shortcut::new(ShortcutMods::SHIFT, Key::Char('A'))),
-                Graph,
+                GraphEdit,
+                Commit,
             ),
-            Self::ReplaceNode => ("Replace with\u{2026}", None, Graph),
-            Self::OpenCompound => ("Open", None, Graph),
-            Self::CollapseToCompound => ("Collapse to Compound", None, Graph),
-            Self::ExpandCompound => ("Expand Compound", None, Graph),
-            Self::MakeUnique => ("Make Unique", None, Graph),
-            Self::MakeLocal => ("Make Local", None, Graph),
-            Self::ToggleLock => ("Locked", None, Graph),
-            Self::ExportCompound => ("Export Compound\u{2026}", None, Window),
-            Self::SelectGhosts => ("Select Ghosts", None, Graph),
-            Self::RemoveGhosts => ("Remove Ghosts", None, Graph),
-            Self::RemoveUnusedCompounds => ("Remove Unused Compounds", None, Window),
+            Self::ReplaceNode => ("Replace with\u{2026}", None, GraphEdit, Commit),
+            Self::OpenCompound => ("Open", None, Graph, Commit),
+            Self::CollapseToCompound => ("Collapse to Compound", None, GraphEdit, Commit),
+            Self::ExpandCompound => ("Expand Compound", None, GraphEdit, Commit),
+            Self::MakeUnique => ("Make Unique", None, GraphEdit, Commit),
+            Self::MakeLocal => ("Make Local", None, Graph, Commit),
+            Self::ToggleLock => ("Locked", None, Graph, Commit),
+            Self::ExportCompound => ("Export Compound\u{2026}", None, Window, Commit),
+            Self::SelectGhosts => ("Select Ghosts", None, Graph, Commit),
+            Self::RemoveGhosts => ("Remove Ghosts", None, GraphEdit, Commit),
+            Self::RemoveUnusedCompounds => ("Remove Unused Compounds", None, Window, Commit),
         };
-        CommandSpec { label, keys, scope }
+        CommandSpec {
+            label,
+            keys,
+            scope,
+            open_edit,
+        }
     }
 
     /// The command's keys, as a menu row and a chip's tooltip show them.
@@ -288,131 +312,26 @@ impl Command {
         self.keys().into_iter().chain(backspace)
     }
 
-    /// Whether the command edits the graph it acts on, which a locked or followed compound
-    /// refuses.
-    const fn writes_graph(self) -> bool {
-        match self {
-            Self::Cut
-            | Self::Paste
-            | Self::Duplicate
-            | Self::DuplicateWithWires
-            | Self::Delete
-            | Self::Rename
-            | Self::AddNode
-            | Self::ReplaceNode
-            | Self::CollapseToCompound
-            | Self::ExpandCompound
-            | Self::MakeUnique
-            | Self::RemoveGhosts => true,
-            Self::NewDocument
-            | Self::OpenDocument
-            | Self::SaveDocument
-            | Self::SaveDocumentAs
-            | Self::PackResources
-            | Self::CancelJob
-            | Self::Quit
-            | Self::Undo
-            | Self::Redo
-            | Self::Copy
-            | Self::SelectAll
-            | Self::ZoomIn
-            | Self::ZoomOut
-            | Self::ZoomToActual
-            | Self::ZoomToFit
-            | Self::ZoomToSelection
-            | Self::ShowPane(_)
-            | Self::ShowSheet(_)
-            | Self::CloseTab
-            | Self::FillWindow
-            | Self::CopyViewImage
-            | Self::SaveViewImage
-            | Self::Run
-            | Self::CancelRun
-            | Self::RunToSelection
-            | Self::ViewSelection
-            | Self::ToggleEvents
-            | Self::ToggleRunOnChange
-            | Self::OpenCompound
-            | Self::MakeLocal
-            | Self::ToggleLock
-            | Self::ExportCompound
-            | Self::SelectGhosts
-            | Self::RemoveUnusedCompounds => false,
-        }
-    }
-
-    /// Whether the command leaves an open edit alone: it reads no value and hides no field. Any other
-    /// commits it first.
-    pub(crate) const fn keeps_edit(self) -> bool {
-        match self {
-            Self::ZoomIn
-            | Self::ZoomOut
-            | Self::ZoomToActual
-            | Self::ZoomToFit
-            | Self::ZoomToSelection => true,
-            Self::NewDocument
-            | Self::OpenDocument
-            | Self::SaveDocument
-            | Self::SaveDocumentAs
-            | Self::PackResources
-            | Self::CancelJob
-            | Self::Quit
-            | Self::Undo
-            | Self::Redo
-            | Self::Cut
-            | Self::Copy
-            | Self::Paste
-            | Self::Duplicate
-            | Self::DuplicateWithWires
-            | Self::Delete
-            | Self::SelectAll
-            | Self::Rename
-            | Self::ShowPane(_)
-            | Self::ShowSheet(_)
-            | Self::CloseTab
-            | Self::FillWindow
-            | Self::CopyViewImage
-            | Self::SaveViewImage
-            | Self::Run
-            | Self::CancelRun
-            | Self::RunToSelection
-            | Self::ViewSelection
-            | Self::ToggleEvents
-            | Self::ToggleRunOnChange
-            | Self::AddNode
-            | Self::ReplaceNode
-            | Self::OpenCompound
-            | Self::CollapseToCompound
-            | Self::ExpandCompound
-            | Self::MakeUnique
-            | Self::MakeLocal
-            | Self::ToggleLock
-            | Self::ExportCompound
-            | Self::SelectGhosts
-            | Self::RemoveGhosts
-            | Self::RemoveUnusedCompounds => false,
-        }
-    }
-
     /// Whether the command can be raised against `ctx`, the graph it acts on, and whether it
     /// shows checked. It reads the document and the frame's world alone, so a row drawn in the
     /// record and a chord read in the input stage answer alike.
     pub(crate) fn availability(self, ctx: GraphCtx<'_>) -> Availability {
         let document = ctx.document();
-        if self.spec().scope == CommandScope::Graph {
+        let scope = self.spec().scope;
+        if scope != CommandScope::Window {
             let shown = TabRef::Graph(ctx.graph());
-            if !document.shown_tabs().any(|tab| tab == shown) {
+            if !document.workspace().shown_tabs().any(|tab| tab == shown) {
                 return Availability::Unavailable;
             }
         }
         // A tie is view data, which a graph that takes no edit still gives up.
-        if self.writes_graph()
+        if scope == CommandScope::GraphEdit
             && document.read_only(ctx.graph()).is_some()
             && !(self == Self::Delete && ctx.selected().iter().any(|item| item.node().is_none()))
         {
             return Availability::Unavailable;
         }
-        let activity = ctx.run_state().activity();
+        let activity = ctx.worker_record().activity();
         match self {
             Self::NewDocument
             | Self::OpenDocument
@@ -449,10 +368,10 @@ impl Command {
             Self::CollapseToCompound => Availability::when(selects_copyable(ctx)),
             Self::ShowPane(kind) => {
                 let tab = kind.tab();
-                Availability::toggled(document.layout.all_tabs().any(|open| open == tab))
+                Availability::toggled(document.workspace().layout().all_tabs().any(|open| open == tab))
             }
             Self::CloseTab => Availability::when(closable_tab(ctx).is_some()),
-            Self::FillWindow => Availability::toggled(document.filled().is_some()),
+            Self::FillWindow => Availability::toggled(document.workspace().filled().is_some()),
             Self::Run => Availability::when(activity.run != Some(RunKind::Asked)),
             Self::CancelRun => Availability::when(activity.run.is_some()),
             Self::RunToSelection => Availability::when(runnable(ctx).is_some()),
@@ -475,11 +394,11 @@ impl Command {
                 )
             }
             Self::MakeLocal => Availability::when(
-                only_instance(ctx).is_some_and(|instance| document.sides[&instance.compound].follows),
+                only_instance(ctx).is_some_and(|instance| document.sides[&instance.compound].marks.follows),
             ),
             Self::ToggleLock => match only_instance(ctx) {
                 Some(instance) => {
-                    Availability::toggled(document.sides[&instance.compound].locked)
+                    Availability::toggled(document.sides[&instance.compound].marks.locked)
                 }
                 None => Availability::Unavailable,
             },
@@ -500,17 +419,17 @@ impl Command {
 
     /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
     /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
-    /// operation that shows it. What only the graph's pane can do comes back, for the caller to
-    /// have the pane answer. `at` is the pointer's place. The caller found the command available;
+    /// operation that shows it. What only the window's panes can do comes back, for the caller to
+    /// have them answer. `at` is the pointer's place. The caller found the command available;
     /// one whose target went since raises nothing.
-    #[must_use = "the pane answers it"]
+    #[must_use = "the window answers it"]
     pub(crate) fn raise(
         self,
         ctx: GraphCtx<'_>,
         at: Option<Vec2>,
         out: &mut Requests,
         commands: &mut UiCommands,
-    ) -> Option<CanvasAction> {
+    ) -> Option<PaneAsk> {
         let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
         match self {
             Self::NewDocument => out.push_app(AppCommand::File(FileCommand::New)),
@@ -522,27 +441,29 @@ impl Command {
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
-            Self::FillWindow | Self::ShowSheet(_) => {
-                unreachable!("the session answers it, as it holds the window")
-            }
+            Self::ShowSheet(sheet) => out.push_app(AppCommand::Sheet(Some(sheet))),
+            Self::FillWindow => return Some(PaneAsk::FillWindow { at }),
             Self::Cut => {
                 let taken = clip_commands::copy(ctx, commands);
-                out.extend_graph(graph, GraphIntent::remove(&taken));
+                out.document
+                    .extend_graph(graph, GraphIntent::remove(&taken));
             }
             Self::Copy => {
                 clip_commands::copy(ctx, commands);
             }
-            Self::Paste => return Some(CanvasAction::Paste { at }),
+            Self::Paste => return Some(PaneAsk::Canvas(CanvasAction::Paste { at })),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
             // One intent a member, batched into one undo entry by the drain.
-            Self::Delete => out.extend_graph(graph, GraphIntent::remove(ctx.selected())),
+            Self::Delete => out
+                .document
+                .extend_graph(graph, GraphIntent::remove(ctx.selected())),
             Self::SelectAll => {
                 let view = ctx.view();
                 let nodes = view.node_placements.keys().copied().map(ItemId::Node);
                 let ties = view.ties.keys().copied().map(ItemId::Tie);
-                out.push_graph(
+                out.document.push_graph(
                     graph,
                     GraphIntent::SetSelection {
                         to: nodes.chain(ties).collect::<BTreeSet<_>>(),
@@ -550,47 +471,61 @@ impl Command {
                 );
             }
             Self::Rename => {
-                return only_live_node(ctx).map(CanvasAction::Rename);
+                return only_live_node(ctx)
+                    .map(|node_id| PaneAsk::Canvas(CanvasAction::Rename(node_id)));
             }
-            Self::ZoomIn => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::In))),
-            Self::ZoomOut => return Some(CanvasAction::Frame(ViewFraming::Step(ZoomStep::Out))),
-            Self::ZoomToActual => return Some(CanvasAction::Frame(ViewFraming::Actual)),
-            Self::ZoomToFit => return Some(CanvasAction::Frame(ViewFraming::Fit)),
-            Self::ZoomToSelection => return Some(CanvasAction::Frame(ViewFraming::Selection)),
+            Self::ZoomIn => {
+                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
+                    ZoomStep::In,
+                ))));
+            }
+            Self::ZoomOut => {
+                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
+                    ZoomStep::Out,
+                ))));
+            }
+            Self::ZoomToActual => {
+                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Actual)));
+            }
+            Self::ZoomToFit => return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Fit))),
+            Self::ZoomToSelection => {
+                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Selection)));
+            }
             Self::ShowPane(kind) => {
-                out.push_show(kind.tab());
+                out.document.navigate(Navigation::Show(kind.tab()));
                 // A node that is no preview keeps its picture only while a viewer shows it.
-                if let (PaneKind::Viewer, Some(program_id)) = (kind, document.active_preview)
-                    && !ctx.run_state().previews().holds(program_id)
+                if let (PaneKind::Viewer, Some(program_id)) =
+                    (kind, document.workspace().shown_in(ViewTarget::Active))
+                    && !ctx.previews().holds(program_id)
                 {
-                    out.push_app(AppCommand::Run(RunCommand::View(program_id)));
+                    out.push_app(AppCommand::Run(RunCommand::Ask(RunAsk::View(program_id))));
                 }
             }
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
-                    out.push_view(DockOperation::CloseTab { tab });
+                    out.document
+                        .navigate(Navigation::Arrange(DockOperation::CloseTab { tab }));
                 }
             }
             Self::CopyViewImage => out.push_app(AppCommand::View(ViewCommand::CopyImage)),
             Self::SaveViewImage => out.push_app(AppCommand::View(ViewCommand::SaveImage)),
-            Self::Run => out.push_app(AppCommand::Run(RunCommand::Once)),
+            Self::Run => out.push_app(AppCommand::Run(RunCommand::Ask(RunAsk::Sinks))),
             Self::CancelRun => out.push_app(AppCommand::Run(RunCommand::Cancel)),
             Self::RunToSelection => {
                 if let Some(program_id) = runnable(ctx) {
-                    out.push_app(AppCommand::Run(RunCommand::Node(program_id)));
+                    out.push_app(AppCommand::Run(RunCommand::Ask(RunAsk::Node(program_id))));
                 }
             }
             Self::ViewSelection => {
                 if let Some(program_id) = viewable(ctx) {
-                    out.push_view_node(program_id);
-                    out.push_app(AppCommand::Run(RunCommand::View(program_id)));
+                    out.push_app(AppCommand::Look(program_id));
                 }
             }
             Self::ToggleEvents => {
-                let command = if ctx.run_state().activity().event_loop {
+                let command = if ctx.worker_record().activity().event_loop {
                     RunCommand::StopEvents
                 } else {
-                    RunCommand::StartEvents
+                    RunCommand::Ask(RunAsk::EventLoop)
                 };
                 out.push_app(AppCommand::Run(command));
             }
@@ -599,20 +534,23 @@ impl Command {
                     ctx.run_mode().toggled(),
                 )));
             }
-            Self::AddNode => return Some(CanvasAction::AddNode { at }),
+            Self::AddNode => return Some(PaneAsk::Canvas(CanvasAction::AddNode { at })),
             Self::ReplaceNode => {
-                let replace = |node_id| CanvasAction::Replace { node_id, at };
+                let replace = |node_id| PaneAsk::Canvas(CanvasAction::Replace { node_id, at });
                 return replaceable(ctx).map(replace);
             }
             Self::OpenCompound => {
                 if let Some(instance) = only_instance(ctx) {
                     let through = ctx.through().map(|path| path.child(instance.node_id));
-                    out.push_enter(instance.compound, through);
+                    out.document.navigate(Navigation::Enter {
+                        compound: instance.compound,
+                        through,
+                    });
                 }
             }
             Self::CollapseToCompound => {
                 match collapse::collapse(document, graph, library, ctx.selected()) {
-                    Some(Ok(plan)) => out.push_plan(graph, plan),
+                    Some(Ok(plan)) => out.document.push_plan(graph, plan),
                     Some(Err(refusal)) => {
                         out.push_app(AppCommand::Warn(ErrorChain::new(&refusal).to_string()));
                     }
@@ -622,18 +560,18 @@ impl Command {
             Self::ExpandCompound => {
                 if let Some(instance) = only_instance(ctx) {
                     let plan = collapse::expand(document, graph, library, instance.node_id);
-                    out.push_plan(graph, plan);
+                    out.document.push_plan(graph, plan);
                 }
             }
             // Planned on the raise alone, as a plan copies the whole definition.
             Self::MakeUnique => {
                 if let Some(unique) = MakeUnique::plan(document, graph, &selected_nodes(ctx)) {
-                    out.push_plan(graph, unique.plan);
+                    out.document.push_plan(graph, unique.plan);
                 }
             }
             Self::MakeLocal => {
                 if let Some(instance) = only_instance(ctx) {
-                    out.push_compound(CompoundIntent::SetFollows {
+                    out.document.push_compound(CompoundIntent::SetFollows {
                         id: instance.compound,
                         follows: false,
                     });
@@ -641,9 +579,9 @@ impl Command {
             }
             Self::ToggleLock => {
                 if let Some(instance) = only_instance(ctx) {
-                    out.push_compound(CompoundIntent::SetLocked {
+                    out.document.push_compound(CompoundIntent::SetLocked {
                         id: instance.compound,
-                        locked: !document.sides[&instance.compound].locked,
+                        locked: !document.sides[&instance.compound].marks.locked,
                     });
                 }
             }
@@ -652,13 +590,17 @@ impl Command {
                     out.push_app(AppCommand::Export { compound });
                 }
             }
-            Self::SelectGhosts => out.push_graph(graph, GraphIntent::select_ghosts(ctx.body())),
+            Self::SelectGhosts => out
+                .document
+                .push_graph(graph, GraphIntent::select_ghosts(ctx.body())),
             // One batch, so one undo entry.
-            Self::RemoveGhosts => out.extend_graph(graph, GraphIntent::remove_ghosts(ctx.body())),
+            Self::RemoveGhosts => out
+                .document
+                .extend_graph(graph, GraphIntent::remove_ghosts(ctx.body())),
             // One batch, so one undo entry, outermost first so each removal holds.
             Self::RemoveUnusedCompounds => {
                 for id in document.unused_compounds() {
-                    out.push_compound(CompoundIntent::Remove { id });
+                    out.document.push_compound(CompoundIntent::Remove { id });
                 }
             }
         }
@@ -743,7 +685,7 @@ fn exported(ctx: GraphCtx<'_>) -> Option<CompoundId> {
 /// The tab a Close Tab closes: the focused group's visible one, unless it is the pinned main
 /// graph's.
 fn closable_tab(ctx: GraphCtx<'_>) -> Option<TabRef> {
-    let layout = &ctx.document().layout;
+    let layout = ctx.document().workspace().layout();
     let tab = layout.group(layout.focused()).map(TabGroup::active_tab)?;
     (tab != layout.pinned()).then_some(tab)
 }
@@ -755,7 +697,7 @@ fn duplicate(ctx: GraphCtx<'_>, incoming: IncomingWires, out: &mut Requests) {
     });
     let mut plan = Plan::default();
     plan.graph(graph, copies);
-    out.push_plan(graph, plan);
+    out.document.push_plan(graph, plan);
 }
 
 #[cfg(test)]

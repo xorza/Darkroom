@@ -8,14 +8,16 @@
 //!   Grasshopper's users report "no visual sign of entanglement"
 //!   ([forum](https://discourse.mcneel.com/t/cluster-disentangled-without-notice/57955)).
 
+use std::iter;
+
 use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::document_request::DocumentRequest;
 use crate::core::shared_library::Listing;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::pane_header::MAIN;
@@ -41,13 +43,9 @@ pub(super) enum CrumbTarget {
     Here,
 }
 
-/// Hands `visit` each name on the path down to `compound`'s pane, main graph first; the enclosing
-/// graphs come from its side's `through`.
-pub(super) fn for_each_crumb<'a>(
-    document: &'a Document,
-    compound: CompoundId,
-    mut visit: impl FnMut(Crumb<'a>),
-) {
+/// The names on the path down to `compound`'s pane, main graph first; the enclosing graphs come from
+/// its side's `through`.
+pub(super) fn crumbs(document: &Document, compound: CompoundId) -> impl Iterator<Item = Crumb<'_>> {
     let graphs = &document.graphs;
     let name = |id: CompoundId| {
         graphs
@@ -57,33 +55,33 @@ pub(super) fn for_each_crumb<'a>(
             .name
             .as_str()
     };
-    visit(Crumb {
+    let main = Crumb {
         name: MAIN,
         target: CrumbTarget::Main,
-    });
-    if let Some(&through) = document.through(GraphId::Compound(compound)) {
-        let ids = through.ids();
-        for len in 1..ids.len() {
-            let prefix = InstancePath::new(&ids[..len]);
-            let GraphId::Compound(enclosing) = graphs
-                .graph_at(prefix)
-                .expect("a side's through names instances")
-            else {
-                unreachable!("a path past the main graph ends in a compound");
-            };
-            visit(Crumb {
-                name: name(enclosing),
-                target: CrumbTarget::Enter {
-                    compound: enclosing,
-                    through: prefix,
-                },
-            });
-        }
-    }
-    visit(Crumb {
+    };
+    let here = Crumb {
         name: name(compound),
         target: CrumbTarget::Here,
+    };
+    let through = document.through(GraphId::Compound(compound));
+    let ids = through.map_or(&[][..], InstancePath::ids);
+    let enclosing = (1..ids.len()).map(move |len| {
+        let prefix = InstancePath::new(&ids[..len]);
+        let GraphId::Compound(enclosing) = graphs
+            .graph_at(prefix)
+            .expect("a side's through names instances")
+        else {
+            unreachable!("a path past the main graph ends in a compound");
+        };
+        Crumb {
+            name: name(enclosing),
+            target: CrumbTarget::Enter {
+                compound: enclosing,
+                through: prefix,
+            },
+        }
     });
+    iter::once(main).chain(enclosing).chain(iter::once(here))
 }
 
 /// The path down to `compound`'s pane, its count of uses and its standing against the library.
@@ -96,8 +94,7 @@ pub(super) fn show(
     let theme = graph_ctx.theme();
     let document = graph_ctx.document();
     let muted = support::muted_text(ui, theme, theme.font.body);
-    let mut idx = 0_usize;
-    for_each_crumb(document, compound, |crumb| {
+    for (idx, crumb) in crumbs(document, compound).enumerate() {
         if idx > 0 {
             Text::new("\u{203a}").style(&muted).show(ui);
         }
@@ -118,7 +115,7 @@ pub(super) fn show(
                 Link::new(crumb_wid(compound, idx), crumb.name)
                     .show(ui, theme)
                     .on_click(ui, |_| {
-                        UiAction::Document(DocumentRequest::View(DockOperation::OpenTab {
+                        UiAction::navigate(Navigation::Arrange(DockOperation::OpenTab {
                             tab: TabRef::Graph(GraphId::Main),
                         }))
                     });
@@ -132,15 +129,14 @@ pub(super) fn show(
                 Link::new(crumb_wid(compound, idx), crumb.name)
                     .show(ui, theme)
                     .on_click(ui, move |_| {
-                        UiAction::Document(DocumentRequest::Enter {
+                        UiAction::navigate(Navigation::Enter {
                             compound: enclosing,
                             through: Some(through),
                         })
                     });
             }
         }
-        idx += 1;
-    });
+    }
     let uses = document.graphs.uses(compound).count();
     if uses > 1 {
         Text::new(fmt!(ui, "\u{b7} {uses} uses"))
@@ -148,7 +144,7 @@ pub(super) fn show(
             .show(ui);
     }
     let side = &document.sides[&compound];
-    if side.follows {
+    if side.marks.follows {
         Text::new("\u{b7} follows the library")
             .style(&muted)
             .show(ui);
@@ -160,7 +156,7 @@ pub(super) fn show(
             .style(&muted)
             .show(ui);
     }
-    if side.locked {
+    if side.marks.locked {
         Text::new("\u{b7} locked").style(&muted).show(ui);
     }
 }
@@ -173,11 +169,11 @@ fn standing(
     state: impl FnOnce() -> SyncState,
 ) -> Option<&'static str> {
     match listing {
-        Listing::One(_) if !side.follows => Some(state().label()),
+        Listing::One(_) if !side.marks.follows => Some(state().label()),
         Listing::OpenFile => Some("this is the library's file"),
         Listing::Several => Some("in several versions in the library"),
-        Listing::Absent if side.follows => Some("not found in the library"),
-        Listing::Absent if side.shared => Some("marked shared, not in the library folder"),
+        Listing::Absent if side.marks.follows => Some("not found in the library"),
+        Listing::Absent if side.marks.shared => Some("marked shared, not in the library folder"),
         Listing::One(_) | Listing::Absent | Listing::Outdated => None,
     }
 }
@@ -190,7 +186,7 @@ fn crumb_wid(compound: CompoundId, idx: usize) -> WidgetId {
 mod tests {
     use scenarium::Graph;
 
-    use crate::core::document::compound_side::CompoundSide;
+    use crate::core::document::compound_side::{CompoundSide, SideMarks};
     use crate::core::shared_library::Listing;
     use crate::gui::pane::graph_ui::pane_header::crumbs::standing;
 
@@ -207,8 +203,11 @@ mod tests {
             (true, true, gone),
         ] {
             let side = CompoundSide {
-                shared,
-                follows,
+                marks: SideMarks {
+                    shared,
+                    follows,
+                    ..SideMarks::default()
+                },
                 ..CompoundSide::new(&Graph::default())
             };
             let said = |listing| standing(listing, &side, || unreachable!("no entry is listed"));

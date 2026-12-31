@@ -1,6 +1,8 @@
 pub(crate) mod error;
 pub(crate) mod interface_size;
+pub(crate) mod live_preferences;
 pub(crate) mod memory_headroom;
+pub(crate) mod ml_model_kind;
 pub(crate) mod preference_edit;
 pub(crate) mod preferences_store;
 pub(crate) mod recent_documents;

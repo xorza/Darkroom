@@ -102,12 +102,12 @@ impl SyncState {
         if ours.whole() == theirs.whole() {
             return Self::InSync;
         }
-        let Some(synced) = &document.sides[&id].synced else {
+        let Some(synced) = &document.sides[&id].marks.synced else {
             return Self::ChangedInBoth;
         };
         let shares = || {
             let placed = ours.digests.keys();
-            placed.filter_map(|placed| document.sides[placed].synced.as_ref())
+            placed.filter_map(|placed| document.sides[placed].marks.synced.as_ref())
         };
         Self::new(
             ours.whole() != synced.local.whole
@@ -257,7 +257,7 @@ mod tests {
         for (shared, local, library, state) in cases {
             let mut document = Document::default();
             insert_compound(&mut document, OUTER, leaf(local));
-            document.sides.get_mut(&OUTER).unwrap().synced =
+            document.sides.get_mut(&OUTER).unwrap().marks.synced =
                 shared.map(|(library, local)| Synced {
                     library: digest(library),
                     local: digest(local),
@@ -367,8 +367,8 @@ mod tests {
             let mut document = Document::default();
             insert_compound(&mut document, INNER, leaf(inner));
             insert_compound(&mut document, OUTER, placing(outer, INNER));
-            document.sides.get_mut(&INNER).unwrap().synced = inner_synced.clone();
-            document.sides.get_mut(&OUTER).unwrap().synced = outer_synced.clone();
+            document.sides.get_mut(&INNER).unwrap().marks.synced = inner_synced.clone();
+            document.sides.get_mut(&OUTER).unwrap().marks.synced = outer_synced.clone();
             assert_eq!(
                 SyncState::of(&document, OUTER, &nested(their_outer, their_inner)),
                 state,
@@ -382,9 +382,9 @@ mod tests {
         insert_compound(&mut document, INNER, leaf("b"));
         insert_compound(&mut document, BESIDE, leaf("a"));
         insert_compound(&mut document, OUTER, placing("ours", BESIDE));
-        document.sides.get_mut(&INNER).unwrap().synced = shared("b", "b");
-        document.sides.get_mut(&BESIDE).unwrap().synced = base;
-        document.sides.get_mut(&OUTER).unwrap().synced = Some(Synced {
+        document.sides.get_mut(&INNER).unwrap().marks.synced = shared("b", "b");
+        document.sides.get_mut(&BESIDE).unwrap().marks.synced = base;
+        document.sides.get_mut(&OUTER).unwrap().marks.synced = Some(Synced {
             library: DefinitionDigest::of(&nested("theirs", "a"), OUTER),
             local: DefinitionDigest::of(&document.graphs, OUTER),
         });
@@ -419,7 +419,7 @@ mod tests {
             insert_compound(&mut document, inner_id, leaf("inner"));
             insert_compound(&mut document, BESIDE, leaf("beside"));
             insert_compound(&mut document, OUTER, both("outer", inner_id));
-            document.sides.get_mut(&OUTER).unwrap().synced = Some(Synced {
+            document.sides.get_mut(&OUTER).unwrap().marks.synced = Some(Synced {
                 library: DefinitionDigest::of(&library("inner", "beside"), OUTER),
                 local: DefinitionDigest::of(&document.graphs, OUTER),
             });
@@ -427,7 +427,7 @@ mod tests {
                 .graphs
                 .put_compound(BESIDE, leaf("beside, published"));
             let published = Synced::level(&document.graphs, BESIDE);
-            document.sides.get_mut(&BESIDE).unwrap().synced = Some(published);
+            document.sides.get_mut(&BESIDE).unwrap().marks.synced = Some(published);
             let standing = |document: &Document, inner: &str| {
                 let library = library(inner, "beside, published");
                 SyncState::of(document, OUTER, &library)
@@ -449,12 +449,12 @@ mod tests {
             let mut document = Document::default();
             insert_compound(&mut document, INNER, leaf("a"));
             insert_compound(&mut document, OUTER, placing("ours", INNER));
-            document.sides.get_mut(&OUTER).unwrap().synced = Some(Synced {
+            document.sides.get_mut(&OUTER).unwrap().marks.synced = Some(Synced {
                 library: DefinitionDigest::of(&library, OUTER),
                 local: DefinitionDigest::of(&document.graphs, OUTER),
             });
             document.graphs.put_compound(INNER, leaf("b"));
-            document.sides.get_mut(&INNER).unwrap().synced = Some(Synced {
+            document.sides.get_mut(&INNER).unwrap().marks.synced = Some(Synced {
                 library: DefinitionDigest::of(&library, INNER),
                 local: DefinitionDigest::of(&document.graphs, INNER),
             });
@@ -474,7 +474,7 @@ mod tests {
         let mut document = Document::default();
         insert_compound(&mut document, INNER, leaf("b"));
         insert_compound(&mut document, OUTER, placing("ours", INNER));
-        document.sides.get_mut(&OUTER).unwrap().synced = Some(Synced {
+        document.sides.get_mut(&OUTER).unwrap().marks.synced = Some(Synced {
             library: DefinitionDigest::of(&library, OUTER),
             local: DefinitionDigest::of(&document.graphs, OUTER),
         });

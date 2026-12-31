@@ -12,7 +12,7 @@ use common::internals::running_threads;
 use common::{LogRing, TempDir, fs, par, thread as threads};
 use darkroom::driver::error::DriverError;
 use darkroom::driver::listed::Listed;
-use darkroom::driver::state::{Detail, NodeRun};
+use darkroom::driver::state::{Detail, NodeRun, Note};
 use darkroom::driver::{DisplayKind, Driver, SessionConfig};
 use darkroom::internals::fixture;
 use glam::UVec2;
@@ -527,9 +527,9 @@ fn a_cut_list_says_how_many_it_omitted() {
     }
 }
 
-/// A node's run is in the protocol by the report's own names.
+/// A node's run and a note are in the protocol by the report's own names.
 #[test]
-fn a_run_is_written_in_snake_case_with_its_fields() {
+fn a_run_and_a_note_are_written_in_snake_case() {
     for (run, written) in [
         (NodeRun::NotRun, json!("not_run")),
         (
@@ -545,6 +545,11 @@ fn a_run_is_written_in_snake_case_with_its_fields() {
     ] {
         assert_eq!(serde_json::to_value(run).unwrap(), written);
     }
+    let note = Note::Warning("refused".to_owned());
+    assert_eq!(
+        serde_json::to_value(note).unwrap(),
+        json!({ "warning": "refused" })
+    );
 }
 
 /// A quit, which an action asks, ends the session and the server, and says so in place of the

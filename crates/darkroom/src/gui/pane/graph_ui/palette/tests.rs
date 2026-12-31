@@ -120,7 +120,7 @@ fn a_replace_with_no_pointer_opens_the_palette() {
     assert!(h.palette_open());
     let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
     let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
-    assert_eq!(h.graph_ui.gestures.new_node_ui.world_pos, middle);
+    assert_eq!(h.graph_ui.palette.world_pos, middle);
     assert!(!h.ui.widgets(Some("replace")).is_empty());
 }
 
@@ -192,11 +192,11 @@ fn a_category_is_picked_and_the_typing_goes_on() {
     h.frame();
     h.ui.right_click(Vec2::new(500.0, 300.0));
     h.prime(3);
-    let listed = |h: &CanvasHarness| h.graph_ui.gestures.new_node_ui.search.rows.len();
+    let listed = |h: &CanvasHarness| h.graph_ui.palette.search.rows.len();
     let specials = SPECIAL_NODES.len();
     assert_eq!(listed(&h), 3 + specials);
     let image = {
-        let search = &h.graph_ui.gestures.new_node_ui.search;
+        let search = &h.graph_ui.palette.search;
         // File leads or follows the specials' own category by name; Image is found by its text.
         let texts = h.ui.widgets(Some("Image"));
         assert!(!texts.is_empty());
@@ -222,7 +222,7 @@ fn a_category_is_picked_and_the_typing_goes_on() {
     h.prime(2);
     h.ui.type_text("load");
     h.prime(2);
-    assert_eq!(h.graph_ui.gestures.new_node_ui.search.focused, 0);
+    assert_eq!(h.graph_ui.palette.search.focused, 0);
     h.ui.key(Key::Enter);
     let raised = h.frame();
     let [GraphIntent::AddNode { node, .. }] = &*raised else {
@@ -242,7 +242,7 @@ fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
     h.frame();
     h.ui.right_click(Vec2::new(500.0, 100.0));
     h.prime(3);
-    let focused = |h: &CanvasHarness| h.graph_ui.gestures.new_node_ui.search.focused;
+    let focused = |h: &CanvasHarness| h.graph_ui.palette.search.focused;
     assert_eq!(focused(&h), 0, "the pointer that opened it chose none");
     let row = |h: &CanvasHarness, idx| h.ui.rect(node_palette::row_wid(idx)).unwrap().center();
     h.ui.hover(row(&h, 4));
@@ -344,9 +344,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     use crate::core::document::internals::insert_compound;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
-    use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::{
-        NodePalette, PaletteEntry,
-    };
+    use crate::gui::pane::graph_ui::palette::node_palette::{NodePalette, PaletteEntry};
 
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
@@ -358,7 +356,7 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     let fixture = GraphCtxFixture::over(fixture);
     let lists_inputs = |graph| {
         let palette = NodePalette {
-            graph_ctx: fixture.graph_ctx_of(graph, palantir::Display::default()),
+            graph_ctx: fixture.graph_ctx_of(graph),
             pos: Vec2::ZERO,
             replacing: false,
             dropped: None,
@@ -418,7 +416,7 @@ fn an_open_palette_follows_a_definition_that_changes() {
     h.ui.release(PointerButton::Left);
     h.prime(2);
     let landings = |h: &CanvasHarness| {
-        let search = &h.graph_ui.gestures.new_node_ui.search;
+        let search = &h.graph_ui.palette.search;
         let ports = (0..search.rows.len())
             .filter_map(|idx| search.rows.get(idx)?.landing)
             .map(|landing| landing.port.get())

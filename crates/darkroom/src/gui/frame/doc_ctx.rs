@@ -3,9 +3,10 @@
 //! # Decisions
 //!
 //! - **The window reads the document, a pane reads one graph.** `DocCtx` is what the surround and
-//!   the dock take; `GraphCtx` adds one graph, its view, its instance path and its camera, each
+//!   the dock take; `GraphCtx` adds one graph, its view and its instance path, each
 //!   resolved once when the context is made, so every accessor stays a field read. Refused: one
-//!   context that is both, which fixes "the graph" for the whole window.
+//!   context that is both, which fixes "the graph" for the whole window; the camera on `GraphCtx`, which only the canvas reads, so
+//!   the inspector and a command would name a display for it: it is on `CanvasCtx` and `DrawCtx`.
 
 use scenarium::{GraphId, Library};
 
@@ -14,8 +15,9 @@ use crate::core::io::document::file_jobs::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
+use crate::core::worker_record::WorkerRecord;
 use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::state::run_state::RunState;
+use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::theme::Theme;
 
 /// The frame's world and the open document it shows: what the top bar, the notes, the tab strip and
@@ -50,7 +52,7 @@ impl<'a> DocCtx<'a> {
 
     /// The graph the window's commands act on.
     pub(crate) const fn active(self) -> GraphId {
-        self.document().active()
+        self.document().workspace().active()
     }
 
     pub(crate) const fn theme(self) -> &'a Theme {
@@ -61,8 +63,12 @@ impl<'a> DocCtx<'a> {
         self.app.library()
     }
 
-    pub(crate) const fn run_state(self) -> &'a RunState {
-        self.app.run_state()
+    pub(crate) const fn worker_record(self) -> &'a WorkerRecord {
+        self.app.worker_record()
+    }
+
+    pub(crate) const fn previews(self) -> &'a PreviewStore {
+        self.app.previews()
     }
 
     pub(crate) const fn shared(self) -> &'a SharedLibrary {

@@ -22,9 +22,7 @@ use crate::core::document::route::Route;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::touched::Touched;
-use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::drag_start::DragStart;
@@ -34,11 +32,13 @@ use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::graph_intent::{DUPLICATE_OFFSET, GraphIntent};
 use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::undo_step::UndoStep;
+use crate::core::edit::step_facts::StepFacts;
 
-fn main_touched() -> EditFacts {
-    EditFacts {
+fn main_touched() -> StepFacts {
+    StepFacts {
+        saved: true,
         touched: Touched::Graph(GraphId::Main),
-        ..EditFacts::NONE
+        ..StepFacts::NONE
     }
 }
 
@@ -1194,75 +1194,6 @@ fn duplicate_of_nothing_asks_for_nothing() {
     );
 }
 
-#[test]
-fn invalid_viewports_are_dropped_before_mutation() {
-    let fixture = DocumentFixture::default();
-    let mut document = fixture.document;
-    let initial = document.main_view.viewport;
-    let invalid = [
-        Viewport {
-            pan: Vec2::new(f32::NAN, 0.0),
-            zoom: 1.0,
-        },
-        Viewport {
-            pan: Vec2::new(0.0, f32::INFINITY),
-            zoom: 1.0,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: 0.0,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: -1.0,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: 0.05,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: f32::NAN,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: f32::INFINITY,
-        },
-        Viewport {
-            pan: Vec2::ZERO,
-            zoom: f32::NEG_INFINITY,
-        },
-    ];
-    for to in invalid {
-        assert!(
-            matches!(
-                GraphIntent::SetViewport { to }.commit_one(&mut document, &fixture.library),
-                Err(MalformedIntent::InvalidViewport)
-            ),
-            "invalid viewport {to:?} must be dropped"
-        );
-        assert_eq!(
-            document.main_view.viewport, initial,
-            "an invalid viewport must not mutate the document"
-        );
-    }
-
-    let valid = Viewport {
-        pan: Vec2::new(10.0, -20.0),
-        zoom: 2.0,
-    };
-    assert!(
-        GraphIntent::SetViewport { to: valid }
-            .commit_one(&mut document, &fixture.library)
-            .unwrap()
-            .is_none(),
-        "a finite positive viewport commits, recording no step"
-    );
-    assert_eq!(document.main_view.viewport, valid);
-    assert_eq!(document.main_view.viewport, valid);
-    document.validate().unwrap();
-}
-
 /// A rename names the node; one to the empty text, or to the title an unnamed node reads already,
 /// leaves it with no name of its own, reading its func's.
 #[test]
@@ -2204,7 +2135,6 @@ fn tie_edits_apply_and_revert() {
             ..
         } = step
         {
-            assert!(step.dirties_document(), "{what}");
             assert_eq!(step.facts(), main_touched(), "{what}");
         }
         check(&document);
@@ -2696,7 +2626,7 @@ fn a_read_only_compound_takes_edits_of_its_view_alone() {
         .graph
         .set_input_binding(input, Binding::Wire(output));
     insert_compound(&mut fixture.document, id, compound);
-    fixture.document.sides.get_mut(&id).unwrap().locked = true;
+    fixture.document.sides.get_mut(&id).unwrap().marks.locked = true;
     let DocumentFixture {
         mut document,
         library,
@@ -2869,7 +2799,13 @@ fn a_replace_keeps_the_routes_it_moves_and_the_tabs_of_its_node() {
             .collect::<BTreeSet<_>>(),
         ties[..4].iter().copied().collect()
     );
-    let open = |document: &Document| document.layout.all_tabs().any(|open| open == tab);
+    let open = |document: &Document| {
+        document
+            .workspace()
+            .layout()
+            .all_tabs()
+            .any(|open| open == tab)
+    };
     assert!(open(&document));
     let after = document.clone();
     step.revert(&mut document);

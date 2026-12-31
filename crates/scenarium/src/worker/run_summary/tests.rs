@@ -61,7 +61,7 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
         run: None,
         event_loop: true,
     };
-    let summary = RunSummaryPublisher::default().publish(RunKind::Asked, looping, &mut outcome);
+    let summary = RunSummary::of(RunKind::Asked, looping, &mut outcome);
 
     assert_eq!(summary.kind, RunKind::Asked);
     assert_eq!(summary.activity, looping);
@@ -96,30 +96,4 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
         outcome.nodes.is_empty() && outcome.logs.is_empty(),
         "the rows moved out of the outcome rather than being copied"
     );
-}
-
-/// A summary the host dropped hands its allocation to the next run; one still held is never written
-/// into, so the next run publishes into a fresh one.
-#[test]
-fn a_dropped_summary_is_reused_and_a_held_one_is_left_alone() {
-    let row = || NodeStatus {
-        program_id: ProgramId::from(NodeId::unique()),
-        status: Some(NodeExecStatus::Cached),
-        ram_bytes: 0,
-    };
-    let mut publisher = RunSummaryPublisher::default();
-    let mut outcome = ExecOutcome::default();
-
-    outcome.nodes.push(row());
-    let first = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
-    let allocation = Arc::as_ptr(&first);
-    drop(first);
-    outcome.nodes.push(row());
-    let second = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
-    assert_eq!(Arc::as_ptr(&second), allocation);
-
-    outcome.nodes.extend([row(), row()]);
-    let third = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
-    assert!(!Arc::ptr_eq(&second, &third));
-    assert_eq!((second.nodes.len(), third.nodes.len()), (1, 2));
 }

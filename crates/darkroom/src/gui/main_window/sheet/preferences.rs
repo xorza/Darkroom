@@ -18,9 +18,9 @@ use palantir::{
 use crate::core::io::preferences::Preferences;
 use crate::core::io::preferences::interface_size::InterfaceSize;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
+use crate::core::io::preferences::ml_model_kind::MlModelKind;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::app_command::MlModelKind;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
@@ -257,7 +257,7 @@ impl PreferencesForm<'_> {
             edit.show(ui)
                 .on_commit(ui, move |text| {
                     let path = committed_path(&text);
-                    UiAction::App(AppCommand::SetMlModel { kind, path })
+                    prefer(PreferenceEdit::MlModel { kind, path })
                 })
                 .on_end(ui, move |_| UiAction::App(AppCommand::RecheckMlModel(kind)))
         });
@@ -485,7 +485,7 @@ mod tests {
     use glam::{UVec2, Vec2};
     use palantir::{Key, Modifiers, PointerButton};
 
-    use crate::gui::command::sheet::Sheet;
+    use crate::gui::frame::sheet::Sheet;
     use crate::gui::main_window::sheet;
     use crate::gui::ui_action::test_internals::{self, Harness};
     use common::{TempDir, TempFile, internals};
@@ -552,7 +552,7 @@ mod tests {
     #[derive(Debug)]
     struct ModelRowApp<'a> {
         row: ModelRow,
-        paths: &'a mut MlModelPaths,
+        preferences: &'a mut Preferences,
         picks: Vec<MlModelKind>,
     }
 
@@ -571,9 +571,7 @@ mod tests {
                         self.picks.push(kind);
                         recheck(commands, kind);
                     }
-                    UiAction::App(AppCommand::SetMlModel { kind, path }) => {
-                        *kind.path_mut(self.paths) = path;
-                    }
+                    UiAction::App(AppCommand::Prefer(edit)) => self.preferences.set(edit),
                     UiAction::App(AppCommand::RecheckMlModel(kind)) => recheck(commands, kind),
                     other => panic!("no model's row raises {other:?}"),
                 }
@@ -589,16 +587,24 @@ mod tests {
                 .cols(&[Track::HUG, Track::FILL, Track::HUG])
                 .rows(&[Track::HUG; 2])
                 .show(ui, |grid| {
-                    PreferencesForm { theme }.model_row(grid, self.row, self.paths);
+                    PreferencesForm { theme }.model_row(
+                        grid,
+                        self.row,
+                        &self.preferences.ml_models,
+                    );
                 });
         }
     }
 
     /// One frame of the row, and what its button picked in it.
-    fn model_frame(h: &mut Harness, row: ModelRow, paths: &mut MlModelPaths) -> Vec<MlModelKind> {
+    fn model_frame(
+        h: &mut Harness,
+        row: ModelRow,
+        preferences: &mut Preferences,
+    ) -> Vec<MlModelKind> {
         let mut app = ModelRowApp {
             row,
-            paths,
+            preferences,
             picks: Vec::new(),
         };
         h.frame_app(&mut app);
@@ -624,20 +630,18 @@ mod tests {
     #[test]
     fn browse_checks_the_same_path_again() {
         let file = TempFile::with_extension("darkroom-path-back", "onnx");
-        let mut paths = MlModelPaths {
-            denoise: Some(file.path().to_path_buf()),
-            star_removal: None,
-        };
+        let mut preferences = Preferences::default();
+        preferences.ml_models.denoise = Some(file.path().to_path_buf());
         let mut h = test_internals::mono_harness(UVec2::new(800, 200));
-        model_frame(&mut h, DENOISE, &mut paths);
-        model_frame(&mut h, DENOISE, &mut paths);
+        model_frame(&mut h, DENOISE, &mut preferences);
+        model_frame(&mut h, DENOISE, &mut preferences);
         assert_eq!(problem(&h), Some("File not found"));
         fs::write(file.path(), b"x").unwrap();
-        model_frame(&mut h, DENOISE, &mut paths);
+        model_frame(&mut h, DENOISE, &mut preferences);
         assert_eq!(problem(&h), Some("File not found"), "no stat a frame");
 
         h.click(h.widgets(Some("Browse"))[0].id);
-        let picked = model_frame(&mut h, DENOISE, &mut paths);
+        let picked = model_frame(&mut h, DENOISE, &mut preferences);
         assert_eq!(picked, [MlModelKind::Denoise]);
         assert_eq!(problem(&h), None);
     }
@@ -745,45 +749,45 @@ mod tests {
     fn escape_restores_the_path_and_enter_commits_it() {
         let wid = path_field_wid(DENOISE.kind);
         let committed = Some(path::absolute("/a.onnx").unwrap());
-        let mut paths = MlModelPaths {
-            denoise: committed.clone(),
-            ..MlModelPaths::default()
-        };
+        let mut preferences = Preferences::default();
+        preferences.ml_models.denoise.clone_from(&committed);
         let mut h = test_internals::mono_harness(UVec2::new(800, 200));
-        let mut frame = |h: &mut Harness, paths: &mut MlModelPaths| {
-            model_frame(h, DENOISE, paths);
+        let frame = |h: &mut Harness, preferences: &mut Preferences| {
+            model_frame(h, DENOISE, preferences);
         };
-        let type_x = |h: &mut Harness,
-                      frame: &mut dyn FnMut(&mut Harness, &mut MlModelPaths),
-                      paths: &mut MlModelPaths| {
+        let type_x = |h: &mut Harness, preferences: &mut Preferences| {
             let center = h.rect(wid).expect("path field arranged").center();
             h.click(center);
-            frame(h, paths);
+            frame(h, preferences);
             h.key(Key::End);
-            frame(h, paths);
+            frame(h, preferences);
             h.key(Key::Char('x'));
-            frame(h, paths);
-            assert_eq!(paths.denoise, committed, "typing writes nothing");
+            frame(h, preferences);
+            let typed = &preferences.ml_models.denoise;
+            assert_eq!(*typed, committed, "typing writes nothing");
         };
 
-        frame(&mut h, &mut paths);
-        type_x(&mut h, &mut frame, &mut paths);
+        frame(&mut h, &mut preferences);
+        type_x(&mut h, &mut preferences);
         h.key(Key::Escape);
         for _ in 0..3 {
-            frame(&mut h, &mut paths);
+            frame(&mut h, &mut preferences);
         }
-        assert_eq!(paths.denoise, committed, "Escape must not write the draft");
-
-        type_x(&mut h, &mut frame, &mut paths);
-        h.key(Key::Enter);
-        frame(&mut h, &mut paths);
         assert_eq!(
-            paths.denoise,
+            preferences.ml_models.denoise, committed,
+            "Escape must not write the draft"
+        );
+
+        type_x(&mut h, &mut preferences);
+        h.key(Key::Enter);
+        frame(&mut h, &mut preferences);
+        assert_eq!(
+            preferences.ml_models.denoise,
             Some(path::absolute("/a.onnxx").unwrap()),
             "Enter writes the draft"
         );
         assert_eq!(
-            paths.star_removal, None,
+            preferences.ml_models.star_removal, None,
             "the row writes only the path its kind names"
         );
         assert_eq!(problem(&h), Some("File not found"));
@@ -792,11 +796,14 @@ mod tests {
         h.hold_modifiers(Modifiers::CTRL);
         h.key(Key::Char('a'));
         h.hold_modifiers(Modifiers::NONE);
-        frame(&mut h, &mut paths);
+        frame(&mut h, &mut preferences);
         h.type_text("  ");
         h.key(Key::Enter);
-        frame(&mut h, &mut paths);
-        assert_eq!(paths.denoise, None, "a blank commit unsets the model");
+        frame(&mut h, &mut preferences);
+        assert_eq!(
+            preferences.ml_models.denoise, None,
+            "a blank commit unsets the model"
+        );
         assert_eq!(problem(&h), None, "an unset model has no problem");
     }
 }

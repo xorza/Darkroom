@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use common::{fs, task};
+use common::{TempDir, fs, task};
 use hashbrown::HashSet;
 
 use crate::exec::cache::digest::Digest;
@@ -173,6 +173,24 @@ enum StoreFile {
     Blob,
     Temp,
     Foreign,
+}
+
+/// Make the store's folder `root`, and those above it, with a `.gitignore` that keeps all in it out of
+/// version control. It is made whole under another name beside its own and then renamed, as
+/// [pytest](https://docs.pytest.org/en/stable/_modules/_pytest/cacheprovider.html) makes its cache
+/// folder, so it never stands without the file. Where another write made it first, that one stays.
+fn create_root(root: &Path) -> io::Result<()> {
+    let parent = root
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let whole = TempDir::create_in(parent, "node-cache")?;
+    fs::write(whole.join(".gitignore"), "*\n")?;
+    match fs::rename_dir(whole.path(), root) {
+        Err(_) if fs::is_dir(root) => Ok(()),
+        renamed => renamed,
+    }
 }
 
 /// Remove the file at `path`; one already gone is removed.

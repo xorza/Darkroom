@@ -13,10 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::{BgRuntime, BgThreads, ErrorChain};
-use scenarium::CompiledGraph;
-use scenarium::DiskStore;
-use scenarium::ProgramId;
-use scenarium::{ExitError, Worker, WorkerExited, WorkerMessage, WorkerReport};
+use scenarium::{ExitError, Worker, WorkerMessage, WorkerReport};
 
 use crate::core::status_log;
 use crate::core::wake::Wake;
@@ -31,22 +28,6 @@ const WORKER_THREADS: BgThreads = BgThreads {
     blocking_max: 2,
 };
 
-/// What a run is asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RunAsk {
-    /// Every sink, and these nodes, which are off for such a run by themselves.
-    Sinks { also: Vec<ProgramId> },
-    /// These program nodes, their outputs delivered.
-    Nodes(Vec<ProgramId>),
-    /// These nodes, to keep the previews current: a run the next edit takes back.
-    Refresh(Vec<ProgramId>),
-    /// The event loop, whose first run initializes its sources.
-    EventLoop,
-}
-
-/// Every command here answers whether the worker took it. A send only fails once the worker task
-/// is gone, and then no report will ever arrive, so a caller that assumed success would leave the
-/// UI waiting forever.
 pub(crate) struct WorkerBridge {
     worker: Worker,
     outbox: Arc<WorkerOutbox>,
@@ -64,7 +45,7 @@ impl Debug for WorkerBridge {
 
 impl WorkerBridge {
     /// Spin up the worker on a fresh multi-thread runtime, memory-only until the host installs the
-    /// disk-backed output cache via [`Self::set_disk_store`]. The callback runs on a worker
+    /// disk-backed output cache. The callback runs on a worker
     /// thread: it posts the result into `outbox` and wakes the host.
     pub(crate) fn new(wake: Wake, outbox: Arc<WorkerOutbox>, quit_patience: Duration) -> Self {
         let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
@@ -87,91 +68,16 @@ impl WorkerBridge {
         }
     }
 
-    /// Install `compiled`, drop what the cache holds of `unshown`, so the run computes them again,
-    /// and run `ask`, answered by `WorkerReport::Fence(fence)` once it is over. One worker commit: a
-    /// live event loop is rebuilt once, by the run asked for. Refused: a post for each, which the
-    /// worker can take apart, so it rebuilds the loop and ends a run at the install alone.
-    pub(crate) fn run(
-        &self,
-        compiled: Arc<CompiledGraph>,
-        unshown: Vec<ProgramId>,
-        ask: RunAsk,
-        fence: u64,
-    ) -> Result<(), WorkerExited> {
-        let evict = (!unshown.is_empty()).then_some(WorkerMessage::EvictCache {
-            program_ids: unshown,
-        });
-        let (ask, also) = match ask {
-            RunAsk::Sinks { also } => (
-                WorkerMessage::RunSinks,
-                (!also.is_empty()).then_some(WorkerMessage::RunNodes { program_ids: also }),
-            ),
-            RunAsk::Nodes(program_ids) => (WorkerMessage::RunNodes { program_ids }, None),
-            RunAsk::Refresh(program_ids) => (WorkerMessage::RefreshNodes { program_ids }, None),
-            RunAsk::EventLoop => (WorkerMessage::StartEventLoop, None),
-        };
-        self.worker.send_many(
-            [WorkerMessage::Update { compiled }]
-                .into_iter()
-                .chain(evict)
-                .chain([ask])
-                .chain(also)
-                .chain([WorkerMessage::Fence(fence)]),
-        )
-    }
-
-    /// Drop the installed program and everything its cache holds, and stop its event loop, acknowledged with
-    /// `WorkerReport::Cleared`.
-    pub(crate) fn clear(&self) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::Clear)
-    }
-
-    /// Install the current program and evict program nodes' cache cone as one worker commit.
-    /// Stopping the event loop keeps it from repopulating the entries being removed.
-    pub(crate) fn install_and_evict_cache(
-        &self,
-        compiled: Arc<CompiledGraph>,
-        program_ids: Vec<ProgramId>,
-    ) -> Result<(), WorkerExited> {
-        self.worker.send_many([
-            WorkerMessage::Update { compiled },
-            WorkerMessage::EvictCache { program_ids },
-            WorkerMessage::StopEventLoop,
-        ])
-    }
-
-    /// Install the current program and persist program nodes' resident disk-backed values as one
-    /// worker commit. The install has to lead: the engine reads each node's cache mode off the
-    /// installed program, so a flush against the previous one would write nothing. No
-    /// `StopEventLoop`, unlike the eviction: a flush leaves nothing for a loop to repopulate.
-    pub(crate) fn install_and_flush_cache(
-        &self,
-        compiled: Arc<CompiledGraph>,
-        program_ids: Vec<ProgramId>,
-    ) -> Result<(), WorkerExited> {
-        self.worker.send_many([
-            WorkerMessage::Update { compiled },
-            WorkerMessage::FlushCache { program_ids },
-        ])
-    }
-
-    /// Point the engine's output cache at another store root. Attaching writes nothing; see
-    /// [`Self::flush_all_caches`].
-    pub(crate) fn set_disk_store(&self, cache: DiskStore) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::SetDiskStore(cache))
-    }
-
-    /// Keep `bytes` of memory free, dropping kept values past it during and after each run
-    /// ([`WorkerMessage::SetRamHeadroom`]).
-    pub(crate) fn set_ram_headroom(&self, bytes: u64) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::SetRamHeadroom(bytes))
-    }
-
-    /// Write every installed node's resident disk-backed value into the attached store, owed by
-    /// values computed while there was nowhere to put them. The worker applies it after any
-    /// `SetDiskStore` in the same batch.
-    pub(crate) fn flush_all_caches(&self) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::FlushAllCaches)
+    /// Post `messages` as one batch.
+    ///
+    /// # Panics
+    ///
+    /// Once the worker is gone, with its own panic: the host owns its task for the session, and no
+    /// report would ever arrive, so an editor that went on would be alive and inert.
+    pub(crate) fn post(&mut self, messages: impl IntoIterator<Item = WorkerMessage>) {
+        if self.worker.send_many(messages).is_err() {
+            self.resume_end();
+        }
     }
 
     /// Cancel the in-flight run and void every run requested before it. The running node
@@ -183,10 +89,6 @@ impl WorkerBridge {
     /// Void every refresh requested before it, and cancel the in-flight run if it is one.
     pub(crate) fn cancel_refresh(&self) {
         self.worker.cancel_refresh();
-    }
-
-    pub(crate) fn stop_event_loop(&self) -> Result<(), WorkerExited> {
-        self.worker.send(WorkerMessage::StopEventLoop)
     }
 
     /// Swap all the worker said since the last frame into the empty `into` ([`WorkerOutbox`]).
@@ -203,7 +105,7 @@ impl WorkerBridge {
     }
 
     /// Panic with what ended the worker while the host still ran.
-    pub(crate) fn resume_end(&mut self) -> ! {
+    fn resume_end(&mut self) -> ! {
         let runtime = self.runtime.as_ref().expect("the drop alone takes it");
         match runtime.block_on(self.worker.exit(self.quit_patience)) {
             Err(ExitError::Panicked(error)) => panic::resume_unwind(error.into_panic()),
@@ -258,7 +160,7 @@ impl Arrival {
                 executed_node_count: summary.executed_node_count,
             }),
             WorkerReport::Installed { .. }
-            | WorkerReport::Cleared
+            | WorkerReport::Cleared(_)
             | WorkerReport::Evicted { .. }
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
@@ -337,7 +239,7 @@ pub(crate) mod test_internals {
             });
             graph.wire("held", "after");
             Self {
-                compiled: Arc::new(Compiler::default().compile(&graph.graphs, &graph.library)),
+                compiled: Arc::new(Compiler::default().compile(&graph.graphs, &graph.library, &[])),
                 held: ProgramId::from(graph.id("held")),
                 after,
                 entered,

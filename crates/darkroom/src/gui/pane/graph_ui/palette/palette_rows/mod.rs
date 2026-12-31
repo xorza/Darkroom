@@ -8,8 +8,8 @@ use scenarium::{CompoundDigest, CompoundId, FuncId, GraphSet, Library, SpecialNo
 
 use crate::core::shared_library::SharedLibrary;
 
-use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::PaletteEntry;
+use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
+use crate::gui::pane::graph_ui::palette::node_palette::PaletteEntry;
 
 /// One palette row by identity, so the list outlives the borrow of the library that filled it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,13 +169,14 @@ impl PaletteRows {
                     landing: None,
                     rank,
                 }),
-                Some(dropped) => dropped.each_landing(sources.library, entry.ports(), |landing| {
-                    self.rows.push(Listed {
+                Some(dropped) => {
+                    let landings = dropped.landings(sources.library, entry.ports());
+                    self.rows.extend(landings.map(|landing| Listed {
                         row,
                         landing: Some(landing),
                         rank,
-                    });
-                }),
+                    }));
+                }
             }
         }
         let entry = |listed: &Listed| {

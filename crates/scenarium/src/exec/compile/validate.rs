@@ -8,13 +8,16 @@ use crate::containers::col::Idx;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::compile::compiled_graph::ExecBinding;
 use crate::exec::compile::error::{CompiledGraphValidationError, PortPool};
+use crate::exec::compile::output_tap::OutputTap;
+use crate::graph::node::special::SpecialNode;
 use crate::library::Library;
 
-/// Self-consistency of a freshly linked artifact against the library it was compiled from:
+/// Self-consistency of a freshly linked artifact against the library and the taps it was compiled from:
 /// each execution node against its function, plus the linked ranges and addresses.
 pub(super) fn validate(
     compiled: &CompiledGraph,
     library: &Library,
+    taps: &[OutputTap<'_>],
 ) -> Result<(), CompiledGraphValidationError> {
     assert_eq!(
         compiled.program_ids.len(),
@@ -32,16 +35,20 @@ pub(super) fn validate(
                 program_id: *program_id,
             });
         }
-        // A special node's interface is its hardcoded spec, not a library func.
-        let func = match e_node.special {
-            Some(special) => special.func(),
-            None => library
-                .by_id(func_id)
-                .ok_or(CompiledGraphValidationError::MissingFunc {
-                    program_id: *program_id,
-                    func_id,
-                })?,
-        };
+        // A special node's interface is its hardcoded spec, and a tap's func its own: neither is in the
+        // library.
+        let func = e_node
+            .special
+            .map(SpecialNode::func)
+            .or_else(|| {
+                let tap = taps.iter().find(|tap| tap.id == *program_id)?;
+                Some(tap.func)
+            })
+            .or_else(|| library.by_id(func_id))
+            .ok_or(CompiledGraphValidationError::MissingFunc {
+                program_id: *program_id,
+                func_id,
+            })?;
         let arity = |pool| CompiledGraphValidationError::Arity {
             program_id: *program_id,
             pool,
@@ -111,9 +118,9 @@ pub(super) fn validate(
 }
 
 /// Debug-only assert form of [`validate`].
-pub(super) fn validate_debug(compiled: &CompiledGraph, library: &Library) {
+pub(super) fn validate_debug(compiled: &CompiledGraph, library: &Library, taps: &[OutputTap<'_>]) {
     if !is_debug() {
         return;
     }
-    validate(compiled, library).expect("compiled graph invariant violated");
+    validate(compiled, library, taps).expect("compiled graph invariant violated");
 }

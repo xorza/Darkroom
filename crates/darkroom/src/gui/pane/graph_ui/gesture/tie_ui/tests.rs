@@ -11,8 +11,8 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
 use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
+use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::{AngleSnap, knob_angle};
 use crate::gui::pane::graph_ui::gesture::tie_ui::preview;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
 use crate::gui::pane::graph_ui::probe::tie_line::{TieCrossing, WireCrossing};
 use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
@@ -477,7 +477,7 @@ fn two_wire_tie() -> (CanvasHarness, TieId, [WireKey; 2]) {
 #[test]
 fn the_tie_menu_releases_pins_and_removes() {
     use crate::core::document::tie::TieAngle;
-    use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
+    use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::{AngleSnap, knob_angle};
 
     let open = |h: &mut CanvasHarness| {
         let center = h.screen(Vec2::new(470.0, 250.0));

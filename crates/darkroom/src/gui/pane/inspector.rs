@@ -20,21 +20,21 @@ use palantir::{
 use scenarium::{LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::document_request::DocumentRequest;
+use crate::core::worker_record::ExecStatus;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
-use crate::gui::pane::graph_ui::node_ui::header;
-use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
-use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::interface_table::InterfaceTable;
+use crate::gui::pane::node_parts::compound_mark;
+use crate::gui::pane::node_parts::const_editor::ConstField;
+use crate::gui::pane::node_parts::input_field::{self, InputField};
+use crate::gui::pane::node_parts::run_status::RunStatus;
 use crate::gui::pane::port_dot::PortDot;
 use crate::gui::port_ref::PortRef;
-use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -102,8 +102,8 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                         .style(&support::title_text(ui, theme))
                         .text_wrap(TextWrap::Ellipsis)
                         .show(ui);
-                    header::kind_mark(ui, node, base.with("kind_mark"));
-                    header::compound_mark(ui, node, base.with("compound_mark"));
+                    kind_mark(ui, node, base.with("kind_mark"));
+                    compound_mark::show(ui, node, base.with("compound_mark"));
                     support::hspacer(ui, "inspector_title_spacer");
                     status_chip(ui, theme, base.with("status"), node.exec_status());
                     if target == InspectTarget::Selection && !node.ghost() {
@@ -118,7 +118,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                             "Pin — keep this node in its own tab",
                         )
                         .show(ui, theme)
-                        .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
+                        .on_click(ui, move |_| UiAction::navigate(Navigation::Show(held)));
                     }
                 });
             // The kind line earns its row only when it says something the title doesn't: an
@@ -444,6 +444,25 @@ fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
         .show(ui, |ui| input_field::record(ui, input, value, field));
 }
 
+/// The one mark saying what kind of node this is, after its title in the inspector: the sink icon
+/// for a sink, else the impure icon; the tooltip names every kind. Nothing for a node of neither.
+fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
+    let (icon, tooltip) = match (node.sink(), node.impure()) {
+        (true, true) => (
+            Icon::Sink,
+            "Sink \u{b7} impure — runs for its effect and recomputes every run",
+        ),
+        (true, false) => (
+            Icon::Sink,
+            "Sink — runs for its effect when what it reads changes",
+        ),
+        (false, true) => (Icon::Impure, "Impure — recomputes every run, never cached"),
+        (false, false) => return,
+    };
+    let theme = node.theme();
+    IconButton::mark(icon, wid, theme.badge.kind, tooltip).show(ui, theme);
+}
+
 #[cfg(test)]
 pub(crate) mod test_internals {
     use palantir::WidgetId;
@@ -477,8 +496,8 @@ mod tests {
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
     use crate::core::edit::graph_intent::GraphIntent;
+    use crate::core::worker_record::SkipCause;
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::state::run_state::SkipCause;
 
     /// The base of the selection's tab while it shows `node` of the main graph.
     fn selection_wid(node: NodeId) -> WidgetId {
@@ -623,7 +642,10 @@ mod tests {
 
         let mut h = SessionHarness::new(DocumentFixture::probes(2));
         h.requests
-            .push_show(TabRef::Inspector(InspectTarget::Selection));
+            .document
+            .navigate(Navigation::Show(TabRef::Inspector(
+                InspectTarget::Selection,
+            )));
         h.drain();
         let nodes: Vec<NodeId> = h
             .session

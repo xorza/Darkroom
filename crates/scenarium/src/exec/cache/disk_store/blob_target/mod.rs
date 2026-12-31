@@ -16,7 +16,7 @@ use crate::exec::cache::digest::Digest;
 use crate::exec::cache::disk_store::error::{StoreError, StoreResult};
 use crate::exec::cache::disk_store::format::{BlobReader, BlobWriter};
 use crate::exec::cache::disk_store::store_outcome::StoreOutcome;
-use crate::exec::cache::disk_store::{StorePolicy, format};
+use crate::exec::cache::disk_store::{self, StorePolicy, format};
 use crate::exec::cache::runtime_slot::OutputSnapshot;
 use crate::identity::program_id::ProgramId;
 
@@ -153,10 +153,10 @@ impl BlobTarget {
             return Ok(StoreOutcome::AlreadyCovered);
         }
         let path = || self.path.clone();
-        // Created only when a write finds it missing, so other writes cost no directory syscall.
+        // Made only when a write finds it missing, so other writes cost no directory syscall.
         let file = match AtomicFile::new(&self.path, PublicationMode::Cache) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.create_dir()?;
+                self.create_root()?;
                 AtomicFile::new(&self.path, PublicationMode::Cache)
             }
             opened => opened,
@@ -212,15 +212,12 @@ impl BlobTarget {
         }
     }
 
-    fn create_dir(&self) -> Result<(), StoreError> {
-        let Some(parent) = self
+    fn create_root(&self) -> Result<(), StoreError> {
+        let root = self
             .path
             .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        else {
-            return Ok(());
-        };
-        fs::create_dir_all(parent).map_err(|source| StoreError::Dir {
+            .expect("a blob's path is in its store's folder");
+        disk_store::create_root(root).map_err(|source| StoreError::Dir {
             path: self.path.clone(),
             source,
         })

@@ -57,7 +57,7 @@ async fn node_patches_stream_before_completion() {
                 break;
             }
             WorkerReport::Activity(activity) => panic!("unexpected activity: {activity:?}"),
-            WorkerReport::Cleared => panic!("unexpected clear"),
+            WorkerReport::Cleared(_) => panic!("unexpected clear"),
             WorkerReport::Evicted { .. } => panic!("unexpected eviction"),
             WorkerReport::Ended => panic!("unexpected end"),
             WorkerReport::Fence(fence) => panic!("unexpected fence: {fence}"),
@@ -65,8 +65,8 @@ async fn node_patches_stream_before_completion() {
         }
     }
 
-    w.send(WorkerMessage::Clear);
-    assert!(matches!(w.report().await, WorkerReport::Cleared));
+    w.send(WorkerMessage::Clear(1));
+    assert!(matches!(w.report().await, WorkerReport::Cleared(_)));
 }
 
 /// A → B with trivial sync lambdas, which give the run future no suspension point: nothing but

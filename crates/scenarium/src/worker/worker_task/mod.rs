@@ -22,7 +22,7 @@ use crate::worker::error::WorkerError;
 use crate::worker::mailbox::{Mailbox, Taken};
 use crate::worker::protocol::WorkerReport;
 use crate::worker::run_epoch::RunEpoch;
-use crate::worker::run_summary::RunSummaryPublisher;
+use crate::worker::run_summary::RunSummary;
 
 /// The event loop, as the host asked for it: on from a start until a stop, whatever a cancel does
 /// to the run that initializes its sources, and whether or not anything can fire, so the next edit
@@ -109,7 +109,6 @@ pub(crate) struct WorkerTask {
     mailbox: Arc<Mailbox>,
     reports: ReportSink,
     engine: ExecEngine,
-    summary: RunSummaryPublisher,
     outcome: ExecOutcome,
     intent: BatchIntent,
     event_loop: EventLoop,
@@ -138,7 +137,6 @@ impl WorkerTask {
             mailbox,
             reports,
             engine,
-            summary: RunSummaryPublisher::default(),
             outcome: ExecOutcome::default(),
             intent: BatchIntent::default(),
             event_loop: EventLoop::Off,
@@ -190,7 +188,7 @@ impl WorkerTask {
         } else {
             self.end_event_loop().await
         };
-        if transition == EventLoopTransition::Stop || self.intent.cleared {
+        if transition == EventLoopTransition::Stop || self.intent.cleared.is_some() {
             self.intent.void_events();
             self.mailbox.void_events();
         }
@@ -198,9 +196,9 @@ impl WorkerTask {
         // The graph op leads: every stage below is about the program it establishes. After the
         // store, the store's sweep wrote the outgoing document's values into the incoming root; see
         // [`BatchIntent`].
-        if mem::take(&mut self.intent.cleared) {
+        if let Some(clear) = self.intent.cleared.take() {
             self.engine.clear();
-            self.reports.publish(WorkerReport::Cleared);
+            self.reports.publish(WorkerReport::Cleared(clear));
         }
         if let Some(compiled) = self.intent.install.take() {
             let prev = self.engine.compiled();
@@ -358,12 +356,9 @@ impl WorkerTask {
                     self.event_loop = EventLoop::Running(active);
                 }
                 let activity = self.activity(None);
+                let summary = RunSummary::of(kind, activity, &mut self.outcome);
                 self.reports
-                    .publish(WorkerReport::Completed(self.summary.publish(
-                        kind,
-                        activity,
-                        &mut self.outcome,
-                    )));
+                    .publish(WorkerReport::Completed(Box::new(summary)));
             }
             Err(error) => {
                 self.report_activity(None);

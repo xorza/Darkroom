@@ -30,7 +30,7 @@ const WORDS_W_MIN: f32 = 960.0;
 /// centered in the window over the menus, which it overlapped in a narrow window.
 pub(super) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments, process_memory: u64) {
     let theme = ctx.theme();
-    let active = GraphCtx::of(ctx, ctx.active(), ui.display());
+    let active = GraphCtx::of(ctx, ctx.active());
     let window_w = ui.display().logical_size().w;
     let is_wide = window_w >= WORDS_W_MIN;
     Grid::new()
@@ -92,7 +92,7 @@ fn memory(ui: &mut Ui, ctx: DocCtx<'_>, process_memory: u64) {
         .text_align(Align::RIGHT)
         .sense(Sense::HOVER)
         .show(ui);
-    let cached = Bytes::new(ctx.run_state().cache_ram_bytes() as u64);
+    let cached = Bytes::new(ctx.worker_record().cache_ram_bytes() as u64);
     let told = fmt!(ui, "Memory in use \u{b7} {cached} in kept results");
     support::tooltip_after(ui, &figure, Some(told));
 }

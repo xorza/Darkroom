@@ -52,11 +52,13 @@ struct Pending {
 
 impl Pending {
     fn push(&mut self, msg: WorkerMessage) {
-        if matches!(msg, WorkerMessage::Clear) {
+        if matches!(msg, WorkerMessage::Clear(_)) {
             self.wind_down();
         }
-        if matches!(msg, WorkerMessage::Clear | WorkerMessage::SetDiskStore(_))
-            && self.intent.owes_cache_work()
+        if matches!(
+            msg,
+            WorkerMessage::Clear(_) | WorkerMessage::SetDiskStore(_)
+        ) && self.intent.owes_cache_work()
         {
             self.sealed.push_back(mem::take(&mut self.intent));
         }

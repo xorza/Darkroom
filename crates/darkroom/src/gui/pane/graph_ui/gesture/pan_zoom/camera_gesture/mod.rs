@@ -4,10 +4,10 @@ use common::FloatExt;
 use glam::Vec2;
 use palantir::{Drag, DragPhase, PointerButton, ScrollInput};
 
+use crate::core::document::navigation::Navigation;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::document_queue::DocumentQueue;
 use crate::gui::frame::grip::Grip;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
@@ -85,7 +85,13 @@ impl CameraGesture {
     /// Takes a step of the drag of `grip`: a pan by the way the pointer went since it latched, or a
     /// zoom about the pane's center ([`pan_zoom::scrub_target`]). A step after another drag took
     /// over, or after Esc, does nothing.
-    pub(crate) fn drag(&mut self, grip: Grip, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) {
+    pub(crate) fn drag(
+        &mut self,
+        grip: Grip,
+        drag: &Drag,
+        ctx: CanvasCtx<'_>,
+        out: &mut DocumentQueue,
+    ) {
         // The stored camera, not the landed one the canvas draws: the input folds onto the exact
         // pan, so a zoom keeps its pivot under the pointer.
         let now = ctx.graph_ctx().view().viewport;
@@ -121,7 +127,12 @@ impl CameraGesture {
 
     /// Takes a scroll or a pinch, as [`ScrollFrame`] reads it. A held drag goes on from where it
     /// leaves the camera.
-    pub(crate) fn scroll(&mut self, scroll: ScrollInput, ctx: CanvasCtx<'_>, out: &mut Requests) {
+    pub(crate) fn scroll(
+        &mut self,
+        scroll: ScrollInput,
+        ctx: CanvasCtx<'_>,
+        out: &mut DocumentQueue,
+    ) {
         let now = ctx.graph_ctx().view().viewport;
         let mut to = now;
         let frame = ScrollFrame::new(ctx.window(), scroll, ctx.pane().size);
@@ -144,9 +155,12 @@ impl CameraGesture {
 
     /// Drops the drag in flight and takes back its travel, as Esc does, keeping what was scrolled
     /// and zoomed meanwhile.
-    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
         if let Some(to) = self.taken_back(graph_ctx.view().viewport) {
-            out.push_graph(graph_ctx.graph(), GraphIntent::SetViewport { to });
+            out.navigate(Navigation::SetViewport {
+                graph: graph_ctx.graph(),
+                to,
+            });
         }
     }
 
@@ -163,12 +177,15 @@ impl CameraGesture {
 /// the one it has moves nothing. Exact float `!=` would emit on the last-bit noise the
 /// zoom-about-cursor algebra leaves; `approximately_eq` reads at the pan's own magnitude rather than
 /// a fixed epsilon a four-digit pan would swamp.
-fn move_camera(graph_ctx: GraphCtx<'_>, to: Viewport, out: &mut Requests) -> Viewport {
+fn move_camera(graph_ctx: GraphCtx<'_>, to: Viewport, out: &mut DocumentQueue) -> Viewport {
     let now = graph_ctx.view().viewport;
     if to.pan.approximately_eq(now.pan) && to.zoom.approximately_eq(now.zoom) {
         return now;
     }
-    out.push_graph(graph_ctx.graph(), GraphIntent::SetViewport { to });
+    out.navigate(Navigation::SetViewport {
+        graph: graph_ctx.graph(),
+        to,
+    });
     to
 }
 

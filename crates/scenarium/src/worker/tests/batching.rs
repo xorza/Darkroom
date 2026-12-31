@@ -10,19 +10,19 @@ async fn clear_resets_the_execution_graph() {
 
     // After Clear the frame event has no subscribers, so nothing runs.
     let fire = w.fire("Frame Event", 0);
-    w.settle_without_run([WorkerMessage::Clear, fire]).await;
+    w.settle_without_run([WorkerMessage::Clear(1), fire]).await;
 }
 
 /// Scan-then-commit ordering: `Clear` zeroes the execution graph, `Update` queues a replacement,
-/// and the commit reports the one, then the other, so the run asked for behind them is the
+/// and the commit reports the one by its number, then the other, so the run asked for behind them is the
 /// replacement's.
 #[tokio::test]
 async fn clear_then_update_in_one_batch_applies_the_update() {
     let mut w = TestWorker::frames();
 
-    w.send_many([WorkerMessage::Clear, w.update(), TestWorker::sinks()]);
+    w.send_many([WorkerMessage::Clear(7), w.update(), TestWorker::sinks()]);
 
-    assert!(matches!(w.report().await, WorkerReport::Cleared));
+    assert!(matches!(w.report().await, WorkerReport::Cleared(7)));
     assert!(matches!(w.report().await, WorkerReport::Installed { .. }));
     let run = w.run().await;
     assert_eq!(run.executed_node_count, 3);
@@ -33,7 +33,11 @@ async fn clear_then_update_in_one_batch_applies_the_update() {
 async fn update_then_clear_in_one_batch_leaves_the_graph_cleared() {
     let mut w = TestWorker::frames();
 
-    let batch = [w.update(), WorkerMessage::Clear, w.fire("Frame Event", 0)];
+    let batch = [
+        w.update(),
+        WorkerMessage::Clear(1),
+        w.fire("Frame Event", 0),
+    ];
     w.settle_without_run(batch).await;
 }
 

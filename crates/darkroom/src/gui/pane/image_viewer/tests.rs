@@ -5,19 +5,23 @@ use std::{slice, vec};
 use super::*;
 use common::USize2;
 use imaginarium::{Channels, ColorFormat};
-use lens::Choice;
+use lens::{Choice, DisplayStretch};
 use palantir::{
     App, ColorScheme, Commands, Frame, FrameReport, Image, WheelDelta, WindowSettings, ZoomFactor,
 };
-use scenarium::{Binding, GraphId, InputPort, PortId};
+use scenarium::{
+    Binding, Compound, CompoundId, GraphId, InputPort, InstancePath, Interface, PortId,
+};
 
-use crate::core::document::internals::DocumentFixture;
+use crate::core::document::internals::{self, DocumentFixture};
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::core::wake;
+use crate::core::worker_record::SkipCause;
+use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::state::preview_store;
-use crate::gui::state::run_state::SkipCause;
 use crate::gui::theme::checker::Checker;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
@@ -98,29 +102,26 @@ fn the_facts_and_the_corner_say_what_holds() {
 /// What a viewer's pane shows: the image of one preview node of the main graph, its Display linear.
 #[derive(Debug)]
 struct PaneInputs {
-    document: Document,
+    scene: GraphCtxFixture,
     node: ProgramId,
-    store: PreviewStore,
     checker: Checker,
-    theme: Theme,
     size: Vec2,
-    pinnable: bool,
-    display: PreviewDisplay,
 }
 
 impl PaneInputs {
-    fn pane(&self) -> ViewerPane<'_> {
-        ViewerPane {
-            document: &self.document,
-            theme: &self.theme,
-            over_picture: &self.theme,
-            title: "img",
-            previews: &self.store,
+    /// Has `node` publish an `image`-sized RGB source.
+    fn publish(&mut self, h: &Harness, node: ProgramId, image: USize2) {
+        let value = preview_store::test_internals::image_value(image, ColorFormat::RGB_U8);
+        let previews = &mut self.scene.previews;
+        previews.publish(node, value, DisplayStretch::Linear);
+        previews.settle(&mut h.assets());
+    }
+
+    const fn look(&self, preferences: ViewerPreferences) -> ViewerLook<'_> {
+        ViewerLook {
+            over_picture: &self.scene.theme,
             checker: self.checker.tile(),
-            status: &ExecStatus::None,
-            size: Some(self.size),
-            pinnable: self.pinnable,
-            display: self.display,
+            preferences,
         }
     }
 }
@@ -142,12 +143,7 @@ impl ViewerFixture {
     fn new(surface: UVec2, image: USize2) -> Self {
         let fixture = Self::empty(surface);
         let mut inputs = fixture.inputs;
-        inputs.store.publish(
-            inputs.node,
-            preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
-            DisplayStretch::Linear,
-        );
-        inputs.store.settle(&mut fixture.h.assets());
+        inputs.publish(&fixture.h, inputs.node, image);
         Self { inputs, ..fixture }
     }
 
@@ -155,26 +151,16 @@ impl ViewerFixture {
     fn empty(surface: UVec2) -> Self {
         let mut fixture = DocumentFixture::default();
         let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+        let scene = GraphCtxFixture::over(fixture);
         let h = test_internals::mono_harness(surface);
-        let theme = Theme::new(ColorScheme::Dark);
-        let checker = Checker::load(&mut h.assets(), &theme);
+        let checker = Checker::load(&mut h.assets(), &scene.theme);
         Self {
             h,
             inputs: PaneInputs {
-                document: fixture.document,
+                scene,
                 node,
-                store: PreviewStore::new(wake::internals::noop()),
                 checker,
-                theme,
                 size: surface.as_vec2(),
-                pinnable: false,
-                display: PreviewDisplay {
-                    stretch: DisplayStretch::Linear,
-                    home: StretchHome::Display {
-                        node: NodeAddr::new(GraphId::Main, node.node_id()),
-                        read_only: false,
-                    },
-                },
             },
             preferences: ViewerPreferences::default(),
             out: Requests::default(),
@@ -236,7 +222,7 @@ impl App for ViewerFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         _: &mut Commands<UiAction>,
     ) {
-        let previews = &self.inputs.store;
+        let previews = &self.inputs.scene.previews;
         for action in actions {
             match action {
                 UiAction::Viewer { target, action } => {
@@ -253,7 +239,7 @@ impl App for ViewerFrame<'_> {
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to))) => {
                     self.preferences.mag_filter = to;
                 }
-                UiAction::Document(request) => self.out.document().push(request),
+                UiAction::Document(request) => self.out.document.push(request),
                 action => panic!("no viewer raises {action:?}"),
             }
         }
@@ -274,7 +260,9 @@ impl App for ViewerFrame<'_> {
                         .id_salt(idx)
                         .size(SizeSpec::FILL)
                         .show(ui, |ui| {
-                            viewer.show(ui, self.inputs.pane(), *self.preferences);
+                            let inputs = self.inputs;
+                            let look = inputs.look(*self.preferences);
+                            viewer.show(ui, inputs.scene.doc_ctx(), look, Some(inputs.size));
                         });
                 }
             });
@@ -288,13 +276,8 @@ fn a_viewer_refits_only_for_another_size_of_image() {
     let mut f = ViewerFixture::empty(UVec2::new(800, 600));
     let mut viewer = f.viewer();
     let settle = |f: &mut ViewerFixture, viewer: &mut ImageViewer, image: USize2| {
-        f.inputs.store.publish(
-            f.inputs.node,
-            preview_store::test_internals::image_value(image, ColorFormat::RGB_U8),
-            DisplayStretch::Linear,
-        );
-        f.inputs.store.settle(&mut f.h.assets());
-        viewer.settle(&f.inputs.store, &mut f.out);
+        f.inputs.publish(&f.h, f.inputs.node, image);
+        viewer.settle(&f.inputs.scene.previews, &mut f.out);
     };
     let framing = Some(Viewport {
         pan: Vec2::new(4.0, 5.0),
@@ -419,7 +402,7 @@ fn the_frame_that_first_draws_a_viewer_frames_it_at_the_full_size() {
         zoom: 2.0,
     };
     viewer.view = Some(framing);
-    f.inputs.store.settle(&mut f.h.assets());
+    f.inputs.scene.previews.settle(&mut f.h.assets());
     f.frame(&mut viewer);
     assert_eq!(viewer.source_size, Some(UVec2::new(512, 256)));
     assert_eq!(
@@ -458,13 +441,18 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     f.frame(&mut viewer);
     let mut probe = None;
     f.h.frame(|ui| {
-        let pane = f.inputs.pane();
-        let source = ShownSource::resolve(pane.previews.get(f.inputs.node));
+        let source = ShownSource::resolve(f.inputs.scene.previews.get(f.inputs.node));
         let view = source.image().expect("an image is stored");
         let framing = viewer
-            .effective_view(ui, view.image(), pane.size)
+            .effective_view(ui, view.image(), Some(f.inputs.size))
             .expect("a pane to fit in");
-        probe = viewer.probe(ui, Shown { pane, view }, framing);
+        let shown = Shown {
+            ctx: f.inputs.scene.doc_ctx(),
+            look: f.inputs.look(f.preferences),
+            size: Some(f.inputs.size),
+            view,
+        };
+        probe = viewer.probe(ui, shown, framing);
     });
     assert_eq!(
         probe,
@@ -558,6 +546,12 @@ fn two_viewers_of_one_preview_move_apart() {
     let mut viewers = targets.map(|target| ImageViewer::new(target, node));
     f.frame_of(&mut viewers);
     f.frame_of(&mut viewers);
+    let pins = targets.map(|target| f.h.rect(toolbar::toolbar_wid(target, "pin")).is_some());
+    assert_eq!(
+        pins,
+        [true, false],
+        "the one that follows alone can be pinned"
+    );
 
     let grab =
         f.h.rect(pane_wid(targets[0]))
@@ -612,7 +606,7 @@ fn a_zoom_to_100_ends_a_held_pan() {
 #[test]
 fn an_empty_viewer_draws_in_a_pane_narrower_than_its_margins() {
     let mut f = ViewerFixture::empty(UVec2::new(20, 200));
-    assert!(2.0 * f.inputs.theme.space.lg > 20.0, "premise");
+    assert!(2.0 * f.inputs.scene.theme.space.lg > 20.0, "premise");
     let mut viewer = f.viewer();
     f.frame(&mut viewer);
     assert!(f.h.rect(pane_wid(ViewTarget::Active)).is_some());
@@ -630,8 +624,6 @@ fn each_control_sets_what_it_says() {
     let mut viewer = f.viewer();
     f.frame(&mut viewer);
     f.frame(&mut viewer);
-    let pin = toolbar::toolbar_wid(ViewTarget::Active, "pin");
-    assert_eq!(f.h.rect(pin), None, "nothing to pin");
 
     f.click(&mut viewer, "100");
     assert_eq!(
@@ -669,13 +661,10 @@ fn each_control_sets_what_it_says() {
         assert_eq!(f.preferences, expected);
     }
 
-    f.inputs.pinnable = true;
-    f.frame(&mut viewer);
-    f.frame(&mut viewer);
     f.click(&mut viewer, "pin");
-    let asked: Vec<_> = f.out.document().drain().collect();
+    let asked: Vec<_> = f.out.document.drain().collect();
     assert!(
-        matches!(asked[..], [DocumentRequest::Show(TabRef::Viewer(ViewTarget::Node(shown)))] if shown == f.inputs.node),
+        matches!(asked[..], [DocumentRequest::Navigate(Navigation::Show(TabRef::Viewer(ViewTarget::Node(shown))))] if shown == f.inputs.node),
         "{asked:?}"
     );
 }
@@ -705,45 +694,70 @@ fn the_stretch_toggle_sets_the_previews_display() {
     use crate::core::edit::document_request::DocumentRequest;
     use crate::core::edit::graph_intent::GraphIntent;
 
-    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(64, 32));
-    let node = f.inputs.node;
-    let mut viewer = f.viewer();
-    let display = |read_only| StretchHome::Display {
-        node: NodeAddr::new(GraphId::Main, node.node_id()),
-        read_only,
-    };
-    let mut toggle = |stretch: DisplayStretch, home: StretchHome| {
-        f.inputs.display = PreviewDisplay { stretch, home };
+    let mut f = ViewerFixture::empty(UVec2::new(800, 600));
+    let preview = f.inputs.node;
+    let func = preview_func::func(Arc::default());
+    let locked = CompoundId::from_u128(1);
+    let mut compound = Compound::new("Locked", Interface::default());
+    let inner = compound.graph.add_func_node(&func);
+    let document = f.inputs.scene.open.document_mut();
+    internals::insert_compound(document, locked, compound);
+    let instance = internals::add_instance(document, locked);
+    let side = document.sides.get_mut(&locked).expect("it was inserted");
+    side.marks.locked = true;
+    let held = ProgramId::of(InstancePath::MAIN.child(instance), inner);
+    // An instance is a node with no Display.
+    let plain = ProgramId::from(instance);
+    for node in [preview, held, plain] {
+        f.inputs.publish(&f.h, node, USize2::new(64, 32));
+    }
+
+    let toggle = |f: &mut ViewerFixture, node: ProgramId| {
+        let mut viewer = ImageViewer::new(ViewTarget::Active, node);
         f.frame(&mut viewer);
         f.frame(&mut viewer);
         f.click(&mut viewer, "stretch");
-        f.out.document().drain().collect::<Vec<_>>()
+        f.out.document.drain().collect::<Vec<_>>()
     };
+    let display = |node: ProgramId| InputPort::new(node.node_id(), preview_func::DISPLAY_PORT);
     for (from, to) in [
         (DisplayStretch::Linear, DisplayStretch::Auto),
         (DisplayStretch::Auto, DisplayStretch::Linear),
     ] {
-        let requests = toggle(from, display(false));
-        let [DocumentRequest::Graph { graph, intent, .. }] = requests.as_slice() else {
-            panic!("{from:?}: one graph edit, not {requests:?}");
+        let document = f.inputs.scene.open.document_mut();
+        let holds = Binding::Const(from.to_const());
+        let graphs = &mut document.graphs;
+        graphs
+            .main_mut()
+            .set_input_binding(display(preview), holds.clone());
+        let body = graphs.graph_mut(GraphId::Compound(locked));
+        body.set_input_binding(display(held), holds);
+        document.navigate(Navigation::StretchView {
+            program_id: plain,
+            stretch: from,
+        });
+
+        let requests = toggle(&mut f, preview);
+        let [
+            DocumentRequest::Graph {
+                graph: GraphId::Main,
+                intent: GraphIntent::SetInput { input, to: binding },
+                ..
+            },
+        ] = requests.as_slice()
+        else {
+            panic!("{from:?}: one input set of the main graph, not {requests:?}");
         };
-        assert_eq!(*graph, GraphId::Main);
-        let GraphIntent::SetInput { input, to: binding } = intent else {
-            panic!("{from:?}: an input set, not {intent:?}");
-        };
-        assert_eq!(
-            *input,
-            InputPort::new(node.node_id(), preview_func::DISPLAY_PORT)
-        );
+        assert_eq!(*input, display(preview));
         assert_eq!(*binding, Some(Binding::Const(to.to_const())));
-        let refused = toggle(from, display(true));
+        let refused = toggle(&mut f, held);
         assert!(refused.is_empty(), "read-only: {refused:?}");
-        let requests = toggle(from, StretchHome::View(node));
+        let requests = toggle(&mut f, plain);
         assert!(
             matches!(
                 requests[..],
-                [DocumentRequest::StretchView { program_id, stretch }]
-                    if program_id == node && stretch == to
+                [DocumentRequest::Navigate(Navigation::StretchView { program_id, stretch })]
+                    if program_id == plain && stretch == to
             ),
             "{from:?}: {requests:?}"
         );

@@ -9,12 +9,12 @@ use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::Ui;
 
-/// An event wire in flight, by the glyph it started from, which flips the drag's glyph domains.
+/// An event wire in flight, by the glyph it started from, which flips the drag's two kinds of glyph.
 /// Committed wires are painted by
 /// [`WirePass::draw_event_wires`](crate::gui::pane::graph_ui::draw::wire::WirePass::draw_event_wires).
 ///
@@ -30,14 +30,11 @@ pub(crate) enum SubscriptionUi {
 impl SubscriptionUi {
     /// Whether the node still declares the glyph the wire starts from.
     pub(crate) fn stands(self, graph_ctx: GraphCtx<'_>) -> bool {
-        match self {
-            Self::Event(GlyphDrag { from, .. }) => graph_ctx
-                .node(from.node_id)
-                .is_some_and(|node| node.event(from.event).is_some()),
-            Self::Trigger(GlyphDrag { from, .. }) => graph_ctx
-                .node(from.node_id)
-                .is_some_and(|node| node.has_trigger(from.trigger)),
-        }
+        let from = match self {
+            Self::Event(GlyphDrag { from, .. }) => Glyph::from(from),
+            Self::Trigger(GlyphDrag { from, .. }) => Glyph::from(from),
+        };
+        from.is_declared(graph_ctx)
     }
 
     /// Moves the free end to the pointer, onto a glyph of the other kind under it but the node's
@@ -80,18 +77,11 @@ impl SubscriptionUi {
         })
     }
 
-    /// Shows the glyph the wire is snapped to as hovered: palantir gives a hover to no widget but
-    /// the one that holds the drag.
-    pub(crate) const fn mark_snap(self, geometry: &mut CanvasGeometry) {
+    /// The glyph the wire would land on.
+    pub(crate) fn snapped(self) -> Option<Glyph> {
         match self {
-            Self::Event(GlyphDrag {
-                snap: Some(trigger),
-                ..
-            }) => geometry.triggers.snap(trigger),
-            Self::Trigger(GlyphDrag {
-                snap: Some(event), ..
-            }) => geometry.events.snap(event),
-            Self::Event(_) | Self::Trigger(_) => {}
+            Self::Event(GlyphDrag { snap, .. }) => snap.map(Glyph::from),
+            Self::Trigger(GlyphDrag { snap, .. }) => snap.map(Glyph::from),
         }
     }
 
@@ -103,12 +93,11 @@ impl SubscriptionUi {
         let view = graph_ctx.view();
         let ends = match self {
             Self::Event(drag) => geometry
-                .events
                 .center(view, drag.from)
-                .zip(drag.free_end(&geometry.triggers, view)),
+                .zip(drag.free_end(geometry, view)),
             Self::Trigger(drag) => drag
-                .free_end(&geometry.events, view)
-                .zip(geometry.triggers.center(view, drag.from)),
+                .free_end(geometry, view)
+                .zip(geometry.center(view, drag.from)),
         };
         let Some((p0, p3)) = ends else {
             return;
@@ -133,6 +122,7 @@ mod tests {
     use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
     use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
     use crate::gui::pane::graph_ui::gesture::subscription_ui::SubscriptionUi;
+    use crate::gui::pane::graph_ui::scene::glyph::Glyph;
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
 
@@ -189,6 +179,8 @@ mod tests {
         h.frame();
         h.ui.drag_to(trigger_at);
         h.frame();
+        let lands_on = Glyph::Trigger(TriggerPort::from(instance));
+        assert_eq!(h.graph_ui.gestures.snapped(), Some(lands_on));
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(committed(&released), "{released:?}");

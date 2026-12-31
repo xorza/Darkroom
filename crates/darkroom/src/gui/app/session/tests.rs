@@ -13,6 +13,7 @@ use scenarium::{
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
@@ -22,6 +23,7 @@ use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::preview_func;
+use crate::core::runtime_host::run_ask::RunAsk;
 use crate::gui::app::App;
 use crate::gui::app::session::Session;
 use crate::gui::app::session::test_internals::SessionHarness;
@@ -32,7 +34,7 @@ use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
 use crate::gui::main_window::run_controls;
 use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::gesture::new_node_ui;
+use crate::gui::pane::graph_ui::palette;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
 use crate::gui::state::preview_store;
@@ -86,12 +88,12 @@ fn a_settled_frame_records_without_allocating() {
     let preview = fixture.add(&preview_func::func(Arc::default()));
     fixture.document.validate().unwrap();
     app.adopt_document(OpenDocument::over(fixture.document));
-    app.run_state.previews_mut().publish(
+    app.previews.publish(
         ProgramId::from(preview),
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    app.run_state.previews_mut().settle(&mut ui.assets());
+    app.previews.settle(&mut ui.assets());
     // Each frame asked, as a wake asks one: a frame nothing asked for paints only and records
     // nothing, which would audit nothing.
     let full_frame = |ui: &mut Harness, app: &mut App| {
@@ -153,16 +155,16 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     let mut fixture = DocumentFixture::default();
     let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
     let mut test = SessionHarness::new(fixture);
-    test.run_state.previews_mut().publish(
+    test.previews.publish(
         node,
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    test.run_state.previews_mut().settle(&mut test.ui.assets());
+    test.previews.settle(&mut test.ui.assets());
     test.prime(2);
 
     let resident = |test: &SessionHarness| {
-        let Some(StoredContent::Image(image)) = test.run_state.previews().get(node) else {
+        let Some(StoredContent::Image(image)) = test.previews.get(node) else {
             panic!("the landed image is the node's stored content");
         };
         image.is_full_resident()
@@ -176,8 +178,11 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         .click(wid::preview_image(GraphId::Main, node.node_id()));
     let commands = test.frame();
     let document = test.session.open.document();
-    assert_eq!(document.active_preview, Some(node));
-    let layout = &document.layout;
+    assert_eq!(
+        document.workspace().shown_in(ViewTarget::Active),
+        Some(node)
+    );
+    let layout = document.workspace().layout();
     let viewer = layout
         .find_tab(TabRef::Viewer(ViewTarget::Active))
         .expect("the click opened the viewer tab within that same frame");
@@ -199,8 +204,8 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     }
     // As `App::run_command` applies it; nothing else asks before the settle,
     // so a conversion that lands is the one that frame asked for.
-    test.run_state.previews_mut().convert_full(node);
-    test.run_state.previews_mut().settle(&mut test.ui.assets());
+    test.previews.convert_full(node);
+    test.previews.settle(&mut test.ui.assets());
     assert!(
         resident(&test),
         "the pass that drew the new tab queued its conversion"
@@ -262,13 +267,16 @@ fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
 
     let tab = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id)));
     test.session.open.set_dirty(false);
-    test.requests.push_view(DockOperation::OpenTab { tab });
+    test.requests
+        .document
+        .navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
     test.drain();
     assert!(
         test.session
             .open
             .document()
-            .layout
+            .workspace()
+            .layout()
             .all_tabs()
             .any(|t| t == tab),
         "the viewer tab opened"
@@ -290,7 +298,8 @@ fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
             .session
             .open
             .document()
-            .layout
+            .workspace()
+            .layout()
             .all_tabs()
             .any(|t| t == tab),
         "a removed node's viewer closes"
@@ -317,7 +326,7 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
             commands[..],
             [
                 AppCommand::File(FileCommand::Save),
-                AppCommand::Run(RunCommand::Once)
+                AppCommand::Run(RunCommand::Ask(RunAsk::Sinks))
             ]
         ),
         "the chord is raised before the record, the chip during it: {commands:?}"
@@ -368,7 +377,7 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
         }
         test.frame();
         test.frame();
-        let shown = test.ui.rect(new_node_ui::results_wid()).is_some();
+        let shown = test.ui.rect(palette::results_wid()).is_some();
         assert_eq!(shown, open, "split {split}, escapes {escapes}");
     }
 }
@@ -419,8 +428,8 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
         assert_eq!(open(&test), opened);
         let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node)));
         for tab in [viewer, TabRef::Graph(GraphId::Main)] {
-            let layout = &mut test.session.open.document_mut().layout;
-            layout.apply(DockOperation::OpenTab { tab });
+            let document = test.session.open.document_mut();
+            document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
             test.ui.command(|_| {});
             test.prime(3);
             assert_eq!(open(&test), [false; 2], "{tab:?} in front");
@@ -446,16 +455,16 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
     let chip = run_controls::run_chip_wid();
     let at = test.ui.rect(chip).unwrap().center();
     for (kind, shown, expected) in [
-        (RunKind::Unasked, true, Some(RunCommand::Once)),
+        (RunKind::Unasked, true, Some(RunCommand::Ask(RunAsk::Sinks))),
         (RunKind::Asked, true, Some(RunCommand::Cancel)),
         (RunKind::Asked, false, None),
     ] {
-        test.run_state.set_activity(WorkerActivity::default());
+        test.worker_record.set_activity(WorkerActivity::default());
         test.ui.command(|_| {});
         test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
-        test.run_state.set_activity(WorkerActivity {
+        test.worker_record.set_activity(WorkerActivity {
             run: Some(kind),
             event_loop: false,
         });
@@ -482,10 +491,10 @@ fn the_event_loop_chip_starts_and_stops_it() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     let chip = run_controls::events_chip_wid();
     for (event_loop, expected) in [
-        (false, RunCommand::StartEvents),
+        (false, RunCommand::Ask(RunAsk::EventLoop)),
         (true, RunCommand::StopEvents),
     ] {
-        test.run_state.set_activity(WorkerActivity {
+        test.worker_record.set_activity(WorkerActivity {
             run: None,
             event_loop,
         });
@@ -536,14 +545,15 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
     let mut test = SessionHarness::new(fixture);
     let tab = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id)));
 
-    test.requests.push_show(tab);
-    test.requests.push_show(tab);
+    test.requests.document.navigate(Navigation::Show(tab));
+    test.requests.document.navigate(Navigation::Show(tab));
     test.drain();
     assert_eq!(
         test.session
             .open
             .document()
-            .layout
+            .workspace()
+            .layout()
             .all_tabs()
             .filter(|t| *t == tab)
             .count(),
@@ -561,8 +571,7 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
     test.session
         .open
         .document_mut()
-        .layout
-        .apply(DockOperation::CloseTab { tab });
+        .navigate(Navigation::Arrange(DockOperation::CloseTab { tab }));
     test.frame();
     assert!(
         test.session.main_window.image_viewers.is_empty(),
@@ -599,7 +608,7 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let off = |h: &SessionHarness| {
             let view = &h.session.open.document().main_view;
             assert_eq!(view.viewport.zoom, 1.0);
-            let center = h.geometry().ports.center(view, output).unwrap();
+            let center = h.geometry().center(view, output).unwrap();
             let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap().min;
             let circle = h.ui.rect(wid::port_circle(GraphId::Main, output)).unwrap();
             (circle.center() - canvas - view.viewport.pan - center).length()
@@ -637,7 +646,10 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
         view.node_placements[&node].pos
     };
     let apply = |test: &mut SessionHarness, op| {
-        test.session.open.document_mut().layout.apply(op);
+        test.session
+            .open
+            .document_mut()
+            .navigate(Navigation::Arrange(op));
         test.prime(2);
     };
     test.prime(2);
@@ -749,7 +761,7 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
         [ItemId::Node(shared)].into_iter().collect()
     );
     assert!(document.view(right).selected.is_empty());
-    assert_eq!(document.active(), left);
+    assert_eq!(document.workspace().active(), left);
 }
 
 /// One Esc acts once across the panes in view: with nothing in flight it clears the active graph's
@@ -789,7 +801,7 @@ fn an_esc_acts_in_one_pane() {
         test.drain();
         assert_eq!(place(&test), start);
         let document = test.session.open.document();
-        assert_eq!(document.active(), left);
+        assert_eq!(document.workspace().active(), left);
         [left, right].map(|graph| document.view(graph).selected.len())
     };
     assert_eq!(esc(false), [0, 1]);
@@ -1070,7 +1082,7 @@ fn a_locked_compounds_constants_show_disabled() {
             .graph
             .set_input_binding(port, Binding::Const(ConstValue::Int(3)));
         insert_compound(&mut fixture.document, id, compound);
-        fixture.document.sides.get_mut(&id).unwrap().locked = locked;
+        fixture.document.sides.get_mut(&id).unwrap().marks.locked = locked;
         let graph = GraphId::Compound(id);
         let mut test = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
         test.prime(2);
@@ -1108,7 +1120,7 @@ fn a_refused_edit_raises_its_status_line() {
     let inputs = compound.graph.inputs_node();
     insert_compound(&mut fixture.document, id, compound);
     let mut test = SessionHarness::new(fixture);
-    test.requests.push_graph(
+    test.requests.document.push_graph(
         GraphId::Compound(id),
         GraphIntent::RemoveNode { node_id: inputs },
     );
@@ -1186,9 +1198,11 @@ fn a_compounds_tab_renames_it_in_place() {
         id,
         Compound::new("Denoise", Interface::default()),
     );
-    fixture.document.layout.apply(DockOperation::OpenTab {
-        tab: TabRef::Graph(GraphId::Compound(id)),
-    });
+    fixture
+        .document
+        .navigate(Navigation::Arrange(DockOperation::OpenTab {
+            tab: TabRef::Graph(GraphId::Compound(id)),
+        }));
     let mut test = SessionHarness::new(fixture);
     let name = |test: &SessionHarness| {
         test.session
@@ -1234,7 +1248,7 @@ fn a_compounds_tab_renames_it_in_place() {
     // Locked, the open editor closes and neither route opens one.
     let lock = |test: &mut SessionHarness, locked| {
         let document = test.session.open.document_mut();
-        document.sides.get_mut(&id).unwrap().locked = locked;
+        document.sides.get_mut(&id).unwrap().marks.locked = locked;
         test.prime(2);
     };
     test.ui.double_click("Denoise");
@@ -1267,9 +1281,11 @@ fn a_tabs_menu_splits_the_dock() {
         let mut fixture = DocumentFixture::default();
         let compound = Compound::new("Denoise", Interface::default());
         insert_compound(&mut fixture.document, id, compound);
-        fixture.document.layout.apply(DockOperation::OpenTab {
-            tab: TabRef::Graph(GraphId::Compound(id)),
-        });
+        fixture
+            .document
+            .navigate(Navigation::Arrange(DockOperation::OpenTab {
+                tab: TabRef::Graph(GraphId::Compound(id)),
+            }));
         let mut test = SessionHarness::new(fixture);
         test.prime(2);
         test.ui.right_click("Denoise");
@@ -1300,7 +1316,9 @@ fn a_redone_removal_names_no_compound() {
     );
     let mut test = SessionHarness::new(fixture);
     let held = |test: &SessionHarness| test.session.open.document().graphs.compound(id).is_some();
-    test.requests.push_compound(CompoundIntent::Remove { id });
+    test.requests
+        .document
+        .push_compound(CompoundIntent::Remove { id });
     test.drain();
     assert!(!held(&test));
     let open = &mut test.session;

@@ -124,7 +124,13 @@ fn a_pack_copies_each_file_an_input_reads_once_and_names_the_copies() {
         Binding::Const(ConstValue::FsPath(b)),
     );
     insert_compound(&mut fixture.document, locked, inner);
-    fixture.document.sides.get_mut(&locked).unwrap().locked = true;
+    fixture
+        .document
+        .sides
+        .get_mut(&locked)
+        .unwrap()
+        .marks
+        .locked = true;
     // An open one whose interface reads `c.png` by default and writes the same file.
     let c = file("c.png", b"ccc");
     let opened = CompoundId::from_u128(10);

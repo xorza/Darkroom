@@ -17,17 +17,18 @@ use crate::core::document::Document;
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::route::Route;
 use crate::core::document::sync_state::DefinitionDigest;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::document::workspace::Workspace;
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::collapse::{collapse, expand};
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound, Update};
 use crate::core::edit::document_queue::DocumentQueue;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::EditRefusal;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
@@ -38,6 +39,7 @@ use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::PortEdit;
 use crate::core::open_document::OpenDocument;
+use crate::core::open_document::edit_report::EditReport;
 
 const HELD: CompoundId = CompoundId::from_u128(1);
 const LEAF: CompoundId = CompoundId::from_u128(2);
@@ -140,7 +142,7 @@ impl Scene {
         self.open.document()
     }
 
-    fn drain(&mut self, raise: impl FnOnce(&mut DocumentQueue)) -> EditFacts {
+    fn drain(&mut self, raise: impl FnOnce(&mut DocumentQueue)) -> EditReport {
         let mut queue = DocumentQueue::default();
         raise(&mut queue);
         self.open.drain_requests(&mut queue, &self.library)
@@ -243,9 +245,7 @@ fn without_navigation(document: &Document) -> Document {
         side.view.viewport = Viewport::default();
         side.through = None;
     }
-    document.layout = Document::default().layout;
-    document.activate(GraphId::Main);
-    document.active_preview = None;
+    *document.workspace_mut() = Workspace::default();
     document
 }
 
@@ -263,19 +263,17 @@ const fn graph_variant(intent: &GraphIntent) -> usize {
         GraphIntent::SetSelection { .. } => 7,
         GraphIntent::Raise { .. } => 8,
         GraphIntent::SetNodeProperty { .. } => 9,
-        // It records no step: every row moves the camera between its edit and its undo.
-        GraphIntent::SetViewport { .. } => 10,
-        GraphIntent::SetSubscription { .. } => 11,
-        GraphIntent::KeepSubscription { .. } => 12,
-        GraphIntent::TieWires { .. } => 13,
-        GraphIntent::JoinTie { .. } => 14,
-        GraphIntent::RemoveTie { .. } => 15,
-        GraphIntent::SetTieAngle { .. } => 16,
-        GraphIntent::ReleaseWire { .. } => 17,
+        GraphIntent::SetSubscription { .. } => 10,
+        GraphIntent::KeepSubscription { .. } => 11,
+        GraphIntent::TieWires { .. } => 12,
+        GraphIntent::JoinTie { .. } => 13,
+        GraphIntent::RemoveTie { .. } => 14,
+        GraphIntent::SetTieAngle { .. } => 15,
+        GraphIntent::ReleaseWire { .. } => 16,
     }
 }
 
-const GRAPH_VARIANTS: usize = 18;
+const GRAPH_VARIANTS: usize = 17;
 
 /// [`graph_variant`] for the edits of the set of graphs.
 const fn compound_variant(intent: &CompoundIntent) -> usize {
@@ -459,8 +457,8 @@ fn plans(scene: &Scene, graph: GraphId) -> Vec<(&'static str, Plan)> {
 #[track_caller]
 fn round_trip(what: &str, raise: impl FnOnce(&mut DocumentQueue), scene: &mut Scene) {
     let before = scene.document().clone();
-    let facts = scene.drain(raise);
-    assert_eq!(facts.refused, None, "{what} lands");
+    let report = scene.drain(raise);
+    assert_eq!(report.refused, None, "{what} lands");
     let after = scene.document().clone();
     assert_ne!(
         without_navigation(&after),
@@ -477,15 +475,15 @@ fn round_trip(what: &str, raise: impl FnOnce(&mut DocumentQueue), scene: &mut Sc
     let graphs: Vec<GraphId> = after.graphs.graphs().map(|(graph, _)| graph).collect();
     let _ = scene.drain(|queue| {
         for graph in graphs {
-            queue.push_graph(graph, GraphIntent::SetViewport { to: moved });
+            queue.navigate(Navigation::SetViewport { graph, to: moved });
         }
     });
     for (step, expected) in [("undo", &before), ("redo", &after), ("undo", &before)] {
-        let facts = match step {
+        let report = match step {
             "undo" => scene.open.undo(),
             _ => scene.open.redo(),
         };
-        let _ = scene.open.bring_forward(facts.touched);
+        let _ = scene.open.bring_forward(report.facts.touched);
         assert_eq!(
             without_navigation(scene.document()),
             without_navigation(expected),
@@ -501,9 +499,6 @@ fn round_trip(what: &str, raise: impl FnOnce(&mut DocumentQueue), scene: &mut Sc
 #[test]
 fn every_edit_undoes_and_redoes_the_whole_document() {
     let mut covered = [false; GRAPH_VARIANTS];
-    covered[graph_variant(&GraphIntent::SetViewport {
-        to: Viewport::default(),
-    })] = true;
     let scene = Scene::new();
     for idx in 0..graph_rows(&scene).len() {
         let mut scene = Scene::new();
@@ -557,16 +552,16 @@ fn a_plan_of_a_read_only_graph_leaves_the_document_as_it_was() {
             let (what, plan) = rows.swap_remove(idx);
             let document = scene.open.document_mut();
             let side = document.sides.get_mut(&HELD).unwrap();
-            side.locked = why == ReadOnly::Locked;
-            side.follows = why == ReadOnly::Follows;
+            side.marks.locked = why == ReadOnly::Locked;
+            side.marks.follows = why == ReadOnly::Follows;
             document.activate(graph);
             let before = document.clone();
-            let facts = scene.drain(|queue| queue.push_plan(graph, plan));
+            let report = scene.drain(|queue| queue.push_plan(graph, plan));
             assert_eq!(
-                facts,
-                EditFacts {
+                report,
+                EditReport {
                     refused: Some(EditRefusal::ReadOnly { why }),
-                    ..EditFacts::NONE
+                    ..EditReport::default()
                 },
                 "{what}, {why:?}"
             );
@@ -612,7 +607,12 @@ fn a_collapse_past_the_nesting_limit_takes_every_edit_back() {
     }
     let instance = fixture.add_instance(chain[0]);
     let tab = TabRef::Graph(GraphId::Compound(chain[3]));
-    let DocumentFixture { document, library } = fixture.with_tab(tab);
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture.with_tab(tab);
+    // The pane the plan comes from is the active one.
+    document.activate(GraphId::Main);
     document.graphs.validate_with(&library).unwrap();
     let mut open = OpenDocument::over(document);
     let before = open.document().clone();
@@ -623,16 +623,22 @@ fn a_collapse_past_the_nesting_limit_takes_every_edit_back() {
         .unwrap();
     let mut queue = DocumentQueue::default();
     queue.push_plan(GraphId::Main, plan);
-    let facts = open.drain_requests(&mut queue, &library);
+    let report = open.drain_requests(&mut queue, &library);
     assert_eq!(
-        facts.refused,
+        report.refused,
         Some(EditRefusal::Placement(PlacementRejection::TooDeep {
             graph: GraphId::Main,
             levels: 9
         }))
     );
     let after = open.document();
-    assert!(after.layout.all_tabs().any(|open| open == tab));
+    assert!(
+        after
+            .workspace()
+            .layout()
+            .all_tabs()
+            .any(|open| open == tab)
+    );
     assert_eq!(*after, before);
     assert!(!open.can_undo());
 }
@@ -647,10 +653,10 @@ fn an_update_keeps_the_camera_and_the_selection_it_still_holds() {
         zoom: 2.0,
     };
     let _ = scene.drain(|queue| {
-        queue.push_graph(
-            GraphId::Compound(HELD),
-            GraphIntent::SetViewport { to: viewport },
-        );
+        queue.navigate(Navigation::SetViewport {
+            graph: GraphId::Compound(HELD),
+            to: viewport,
+        });
     });
     let update = scene.update();
     let (a, b) = (scene.a, scene.b);

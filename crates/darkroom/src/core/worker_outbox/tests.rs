@@ -6,7 +6,8 @@ use std::time::Duration;
 use common::thread;
 use scenarium::internals::calls::Calls;
 use scenarium::{
-    CompiledGraph, CustomTypeId, CustomValue, DynamicValue, NodeId, ProgramId, WorkerReport,
+    CompiledGraph, CustomTypeId, CustomValue, DynamicValue, ExecError, NodeId, ProgramId,
+    WorkerError, WorkerReport,
 };
 
 use crate::core::worker_outbox::{Drained, WorkerOutbox};
@@ -31,18 +32,26 @@ fn published(outbox: &WorkerOutbox) -> Vec<(ProgramId, Option<i64>)> {
     published
 }
 
-/// A value goes with what the worker let go: a clear takes every one published before it, though
-/// the next program, opened from the same file, holds the same nodes, and an eviction its own
-/// nodes' alone. One published after either stays, the last of its node.
+/// A value goes with the report that takes its picture, so one drain or two leave the same: a clear
+/// takes every one published before it, though the next program, opened from the same file, holds
+/// the same nodes, a run that failed likewise, and an eviction its own nodes' alone. One published
+/// after any of them stays, the last of its node.
 #[test]
-fn a_clear_and_an_eviction_take_the_values_published_before_them() {
+fn a_report_that_takes_pictures_takes_the_values_published_before_it() {
     let [a, b] = [1, 2].map(|id| ProgramId::from(NodeId::from_u128(id)));
     let outbox = WorkerOutbox::default();
     outbox.post(installed());
     outbox.publish(a, DynamicValue::from(1_i64));
-    outbox.post(WorkerReport::Cleared);
+    outbox.post(WorkerReport::Cleared(1));
     outbox.post(installed());
     assert_eq!(published(&outbox), []);
+
+    outbox.publish(a, DynamicValue::from(1_i64));
+    outbox.post(WorkerReport::Error(WorkerError::Exec {
+        error: ExecError::NodeSeedNotFound { program_id: b },
+    }));
+    outbox.publish(b, DynamicValue::from(2_i64));
+    assert_eq!(published(&outbox), [(b, Some(2))]);
 
     outbox.publish(a, DynamicValue::from(1_i64));
     outbox.publish(b, DynamicValue::from(2_i64));
@@ -114,6 +123,6 @@ fn a_value_is_let_go_outside_the_lock() {
     });
     assert_eq!(posted.count(), 2, "the evicted one");
     publish();
-    outbox.post(WorkerReport::Cleared);
+    outbox.post(WorkerReport::Cleared(1));
     assert_eq!(posted.count(), 3, "the cleared one");
 }

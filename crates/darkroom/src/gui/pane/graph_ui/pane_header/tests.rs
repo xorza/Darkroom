@@ -3,9 +3,10 @@ use scenarium::{Compound, CompoundId, GraphId, InstancePath, Interface, Node, No
 
 use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound, library_file};
+use crate::core::document::navigation::Navigation;
 use crate::core::document::sync_state::Synced;
 use crate::core::io::document::internals::save;
-use crate::gui::pane::graph_ui::pane_header::crumbs::{Crumb, CrumbTarget, for_each_crumb};
+use crate::gui::pane::graph_ui::pane_header::crumbs::{self, CrumbTarget};
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
 };
@@ -35,9 +36,10 @@ fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
     );
     let instance = fixture.add_instance(compound);
     fixture.add_instance(compound);
-    fixture
-        .document
-        .enter(compound, Some(InstancePath::new(&[instance])));
+    fixture.document.navigate(Navigation::Enter {
+        compound,
+        through: Some(InstancePath::new(&[instance])),
+    });
     let mut h = SessionHarness::new(fixture);
     let graph = GraphId::Compound(compound);
     let rects = |h: &SessionHarness| {
@@ -88,9 +90,10 @@ fn the_bands_chips_toggle_the_lock_and_make_unique() {
     );
     let instance = fixture.add_instance(compound);
     fixture.add_instance(compound);
-    fixture
-        .document
-        .enter(compound, Some(InstancePath::new(&[instance])));
+    fixture.document.navigate(Navigation::Enter {
+        compound,
+        through: Some(InstancePath::new(&[instance])),
+    });
     let mut h = SessionHarness::new(fixture);
     h.prime(2);
     let press = |h: &mut SessionHarness, id| {
@@ -101,7 +104,7 @@ fn the_bands_chips_toggle_the_lock_and_make_unique() {
         commands
     };
 
-    let locked = |h: &SessionHarness| h.session.open.document().sides[&compound].locked;
+    let locked = |h: &SessionHarness| h.session.open.document().sides[&compound].marks.locked;
     press(&mut h, library_wid(compound, "lock"));
     assert!(locked(&h), "locked");
     press(&mut h, library_wid(compound, "lock"));
@@ -110,7 +113,7 @@ fn the_bands_chips_toggle_the_lock_and_make_unique() {
     press(&mut h, make_unique_wid(compound));
     let document = h.session.open.document();
     assert_eq!(document.graphs.uses(compound).count(), 1);
-    let GraphId::Compound(copy) = document.active() else {
+    let GraphId::Compound(copy) = document.workspace().active() else {
         panic!("the pane shows a compound");
     };
     assert_ne!(copy, compound, "the pane shows the copy");
@@ -146,9 +149,10 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
         Compound::new("Adjust, changed here", Interface::default()),
     );
     let instance = fixture.add_instance(compound);
-    fixture
-        .document
-        .enter(compound, Some(InstancePath::new(&[instance])));
+    fixture.document.navigate(Navigation::Enter {
+        compound,
+        through: Some(InstancePath::new(&[instance])),
+    });
     let mut h = SessionHarness::new(fixture);
     h.shared = scan(dir.path());
     h.prime(2);
@@ -198,12 +202,15 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     // Level by equality alone, as a pasted copy is, it starts to follow from the library's
     // definition of now, so the library's next change is an update to it.
     let sides = &mut h.session.open.document_mut().sides;
-    sides.get_mut(&compound).unwrap().synced = None;
+    sides.get_mut(&compound).unwrap().marks.synced = None;
     press(&mut h, "follow");
     let document = h.session.open.document();
     let side = &document.sides[&compound];
-    assert!(side.follows);
-    assert_eq!(side.synced, Some(Synced::level(&document.graphs, compound)));
+    assert!(side.marks.follows);
+    assert_eq!(
+        side.marks.synced,
+        Some(Synced::level(&document.graphs, compound))
+    );
 
     // The library moves on, so Follow brings its definition with it, one entry to undo.
     press(&mut h, "follow");
@@ -219,7 +226,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     let standing = |h: &SessionHarness| {
         let document = h.session.open.document();
         (
-            document.sides[&compound].follows,
+            document.sides[&compound].marks.follows,
             document.graphs.digest(compound) == h.shared.entry(compound).unwrap().digest,
         )
     };
@@ -275,20 +282,18 @@ fn the_header_names_each_graph_down_to_the_pane() {
     let outer_instance = fixture.add_instance(outer);
     let mut document = fixture.document;
     let crumbs = |document: &Document| {
-        let mut crumbs = Vec::new();
-        for_each_crumb(document, inner, |Crumb { name, target }| {
-            crumbs.push((name.to_string(), target));
-        });
-        crumbs
+        crumbs::crumbs(document, inner)
+            .map(|crumb| (crumb.name.to_string(), crumb.target))
+            .collect::<Vec<_>>()
     };
     let main = ("Main".to_string(), CrumbTarget::Main);
     let here = ("Inner".to_string(), CrumbTarget::Here);
 
     assert_eq!(crumbs(&document), [main.clone(), here.clone()]);
-    document.enter(
-        inner,
-        Some(InstancePath::new(&[outer_instance, inner_instance])),
-    );
+    document.navigate(Navigation::Enter {
+        compound: inner,
+        through: Some(InstancePath::new(&[outer_instance, inner_instance])),
+    });
     assert_eq!(
         crumbs(&document),
         [
@@ -303,5 +308,5 @@ fn the_header_names_each_graph_down_to_the_pane() {
             here,
         ]
     );
-    assert_eq!(document.active(), GraphId::Compound(inner));
+    assert_eq!(document.workspace().active(), GraphId::Compound(inner));
 }

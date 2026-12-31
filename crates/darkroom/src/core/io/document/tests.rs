@@ -17,6 +17,7 @@ use zip::{CompressionMethod, ZipWriter};
 use super::*;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::route::Route;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
@@ -51,21 +52,21 @@ fn document_round_trips_in_either_format() {
     } = fixture;
     document.main_view.ties.get_mut(&second).unwrap().angle = TieAngle::Pinned(45.0);
     document.main_view.selected = BTreeSet::from([ItemId::Node(a), ItemId::Tie(first)]);
-    let primary = document.layout.primary().id();
+    let primary = document.workspace().layout().primary().id();
     for tab in [
         TabRef::Viewer(ViewTarget::Active),
         TabRef::Viewer(ViewTarget::Node(ProgramId::from(viewer))),
     ] {
-        document.layout.apply(DockOperation::OpenTab { tab });
+        document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
     }
-    document.layout.apply(DockOperation::MoveTab {
+    document.navigate(Navigation::Arrange(DockOperation::MoveTab {
         tab: TabRef::Viewer(ViewTarget::Node(ProgramId::from(viewer))),
         to: DockDrop::Split {
             group: primary,
             side: SplitSide::Right,
             size: SplitSize::HALF,
         },
-    });
+    }));
     document.validate().unwrap();
     assert_eq!(
         document.main_view.routes[&data],

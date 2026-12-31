@@ -30,10 +30,6 @@ pub(crate) enum ViewCaptureError {
 pub(crate) enum DrivenOpenError {
     /// The open document, at `document` or unsaved, has edits the open would discard.
     Unsaved { document: Option<PathBuf> },
-    /// The file at `path` did not load; `status` is the editor's status line after it, which
-    /// names why.
-    NotOpened {
-        path: PathBuf,
-        status: Option<String>,
-    },
+    /// The file at `path` did not load; `line` is what the editor says of it, which names why.
+    NotOpened { path: PathBuf, line: String },
 }

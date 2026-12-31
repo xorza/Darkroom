@@ -18,6 +18,7 @@ use scenarium::{
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::document::workspace::Workspace;
 use crate::core::preview_func;
 use crate::core::wake;
 use crate::gui::ui_action::UiAction;
@@ -27,7 +28,7 @@ const WAIT: Duration = Duration::from_secs(10);
 
 impl PreviewStore {
     fn next_converted(&self) -> Converted {
-        self.converter.wait()
+        self.conversions.wait()
     }
 }
 
@@ -276,7 +277,7 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
         Some("7"),
         "the card keeps its value while the next converts"
     );
-    store.land_one(&mut arena.assets(), eight);
+    store.accept(&mut arena.assets(), eight);
     assert_eq!(
         shown(&store).as_deref(),
         Some("8"),
@@ -292,7 +293,7 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
     let eleven = store.next_converted();
     store.remove(node);
     store.publish(node, int(13), DisplayStretch::Linear);
-    store.land_one(&mut arena.assets(), eleven);
+    store.accept(&mut arena.assets(), eleven);
     assert_eq!(
         shown(&store),
         None,
@@ -317,6 +318,39 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
         store.entries.is_empty(),
         "deleting the node releases what it was showing"
     );
+}
+
+/// A frame's news applies in its order: the clear, the evictions, then the values, each of which
+/// converts under its node's Display where the document shows it.
+#[test]
+fn news_clears_evicts_then_publishes_what_the_document_shows() {
+    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let [node, held, gone] = [(); 3].map(|()| ProgramId::from(NodeId::unique()));
+    let document = document_with_display(node, DisplayStretch::Auto);
+    let news = |cleared, evicted, published: &[ProgramId]| ValueNews {
+        cleared,
+        evicted,
+        published: published
+            .iter()
+            .map(|&id| (id, test_internals::opaque_image_value()))
+            .collect(),
+    };
+    let mut store = PreviewStore::new(wake::internals::noop());
+    store.seed(held, StoredContent::Text("held".into()));
+
+    store.take(news(false, vec![], &[node, gone]), &document);
+    assert_eq!(
+        [node, held, gone].map(|id| store.holds(id)),
+        [true, true, false]
+    );
+    store.settle(&mut arena.assets());
+    let stretched = store.get(node).unwrap().stretched().unwrap();
+    assert_eq!(stretched.stretch, DisplayStretch::Auto);
+
+    store.take(news(false, vec![node], &[]), &document);
+    assert_eq!([node, held].map(|id| store.holds(id)), [false, true]);
+    store.take(news(true, vec![node], &[node]), &document);
+    assert_eq!([node, held].map(|id| store.holds(id)), [true, false]);
 }
 
 /// A preview whose node's Display moves converts its image again under the new stretch, once and
@@ -416,7 +450,9 @@ impl ShownPreviews {
 
     /// Show preview `idx` in the one viewer, and hold the full textures to `bytes_max`.
     fn show(&mut self, idx: usize, bytes_max: usize) {
-        self.document.active_preview = Some(self.nodes[idx]);
+        self.document
+            .workspace_mut()
+            .set_active_preview(Some(self.nodes[idx]));
         self.sync(bytes_max);
         self.store.convert_full(self.nodes[idx]);
         self.store.settle(&mut self.arena.assets());
@@ -470,7 +506,7 @@ fn the_full_textures_viewed_last_stay_within_the_bound() {
     previews.store.settle(&mut previews.arena.assets());
     previews.sync(two);
     assert_eq!(previews.resident(), [true, true, true, false]);
-    previews.document.layout = Document::default().layout;
+    *previews.document.workspace_mut() = Workspace::default();
     previews.sync(two);
     assert_eq!(previews.resident(), [false, true, true, false]);
 }
@@ -492,19 +528,22 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
         },
         other => panic!("{other:?} is no image"),
     };
-    previews.document.active_preview = Some(node);
+    previews
+        .document
+        .workspace_mut()
+        .set_active_preview(Some(node));
     previews.store.reconcile(&previews.document);
     previews.store.convert_full(node);
     let converted = previews.store.next_converted();
     previews.store.reconcile(&previews.document);
     assert_eq!(full(&previews), "converting", "still viewed");
 
-    previews.document.active_preview = None;
+    previews.document.workspace_mut().set_active_preview(None);
     previews.sync(0);
     assert_eq!(full(&previews), "unasked", "its texture was let go");
     previews
         .store
-        .land_one(&mut previews.arena.assets(), converted);
+        .accept(&mut previews.arena.assets(), converted);
     assert_eq!(full(&previews), "unasked", "so its raster lands nowhere");
 
     previews.show(0, usize::MAX);
@@ -600,7 +639,7 @@ fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
         ticket: Ticket::default(),
         outcome: Outcome::Card(kept()),
     };
-    store.land_one(&mut arena.assets(), refused);
+    store.accept(&mut arena.assets(), refused);
     freed_on("refused");
 
     // The first conversion holds the thread, so the next ones wait.
@@ -609,7 +648,7 @@ fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     let probe = || DynamicValue::from_custom(DropProbe(dropped.clone()));
     let other = ProgramId::from(NodeId::unique());
     store.publish(node, gate, DisplayStretch::Linear);
-    let waiting = |store: &PreviewStore| store.converter.jobs().waiting();
+    let waiting = |store: &PreviewStore| store.conversions.jobs().waiting();
     while waiting(&store) > 0 {
         thread::yield_now();
     }
@@ -646,7 +685,7 @@ impl App for StoreApp<'_> {
         _: &mut Commands<Self::Action>,
     ) {
         if let Some(converted) = self.converted.take() {
-            self.store.land_one(&mut self.assets, converted);
+            self.store.accept(&mut self.assets, converted);
         }
         self.store.land(&mut self.assets);
         self.store.convert_full(self.node);
@@ -687,7 +726,7 @@ fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
                 target = second.target("darkroom.test.preview_store.full", UVec2::splat(8));
             }
             // Each conversion ends before the next frame, so the frames count uploads alone.
-            let converts = !store.converting.is_empty()
+            let converts = !store.conversions.is_empty()
                 || matches!(
                     store.entries[&node].image().unwrap().full,
                     FullImage::Converting { .. }

@@ -7,8 +7,8 @@ use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::touched::Touched;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
+use crate::core::edit::step_facts::StepFacts;
 
 /// A compound's whole entry, its definition and the side the editor keeps beside it, coming
 /// into the document or leaving it. A removal holds only while no node places the compound:
@@ -95,14 +95,15 @@ impl SetCompound {
     }
 
     /// What either half changes: a graph comes or goes, with every node of it.
-    pub(super) const fn facts(&self) -> EditFacts {
-        EditFacts {
+    pub(super) const fn facts(&self) -> StepFacts {
+        StepFacts {
+            saved: true,
             node_set: true,
             entered_ghosts: self.ghosted,
             touched: Touched::Graph(GraphId::Compound(self.id)),
             program: true,
             definition: true,
-            ..EditFacts::NONE
+            ..StepFacts::NONE
         }
     }
 }

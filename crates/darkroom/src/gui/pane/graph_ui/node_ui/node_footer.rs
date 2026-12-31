@@ -5,14 +5,14 @@
 
 use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, fmt};
 
+use crate::core::worker_record::ExecStatus;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::header;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::node_ui::preview_row;
-use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::state::run_state::ExecStatus;
+use crate::gui::pane::node_parts::run_status::RunStatus;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;

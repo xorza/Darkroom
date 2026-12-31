@@ -55,7 +55,7 @@ impl CanvasScenes {
     /// Drop the scene of each graph no tab of `open` shows.
     pub(crate) fn reconcile(&mut self, open: &OpenDocument) {
         self.belong_to(open);
-        let layout = &open.document().layout;
+        let layout = open.document().workspace().layout();
         self.scenes
             .retain(|&graph, _| layout.all_tabs().any(|tab| tab.graph() == Some(graph)));
     }
@@ -133,9 +133,9 @@ impl CanvasScene {
         self.tied.clear();
     }
 
-    /// Lay the ties out for a pass that draws `graph_ctx`.
-    pub(super) fn draw_through(&mut self, graph_ctx: GraphCtx<'_>) {
-        self.camera = graph_ctx.camera();
+    /// Lay the ties out for a pass that draws `graph_ctx` through `camera`.
+    pub(super) fn draw_through(&mut self, graph_ctx: GraphCtx<'_>, camera: Viewport) {
+        self.camera = camera;
         let geometry = &self.geometry;
         self.ties.rebuild(graph_ctx.view(), |wire| {
             WireSpan::of(geometry, graph_ctx, wire, WireForm::of(graph_ctx, wire))

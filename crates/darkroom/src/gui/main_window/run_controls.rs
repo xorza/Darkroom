@@ -26,7 +26,7 @@ use crate::gui::widgets::icon::Icon;
 /// the chip and its chord differ. Cost: the chip does not show a long refresh.
 pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, face: ChipFace) {
     let theme = active.theme();
-    let activity = active.run_state().activity();
+    let activity = active.worker_record().activity();
     let asked = activity.run == Some(RunKind::Asked);
     let (run, word) = if asked {
         (Command::CancelRun, "Cancel")

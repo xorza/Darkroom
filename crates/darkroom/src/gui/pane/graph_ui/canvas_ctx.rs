@@ -3,6 +3,7 @@
 use glam::Vec2;
 use palantir::{Drag, Rect, WidgetId, Window};
 
+use crate::core::document::viewport::Viewport;
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
@@ -15,6 +16,7 @@ use crate::gui::pane::graph_ui::wid;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CanvasCtx<'a> {
     graph_ctx: GraphCtx<'a>,
+    camera: Viewport,
     window: &'a Window,
     scene: &'a CanvasScene,
     pane: Rect,
@@ -25,6 +27,7 @@ impl<'a> CanvasCtx<'a> {
     pub(crate) fn of(window: &'a Window, graph_ctx: GraphCtx<'a>) -> Option<Self> {
         Some(Self {
             graph_ctx,
+            camera: graph_ctx.view().viewport.landed(window.display()),
             window,
             scene: CanvasScenes::of(window, graph_ctx)?,
             pane: window.layout_rect(canvas::outer_wid(graph_ctx.graph()))?,
@@ -33,6 +36,12 @@ impl<'a> CanvasCtx<'a> {
 
     pub(crate) const fn graph_ctx(self) -> GraphCtx<'a> {
         self.graph_ctx
+    }
+
+    /// The camera the canvas shows now: the document's, [landed](Viewport::landed) on the display.
+    /// Only what moves the camera reads the exact one.
+    pub(crate) const fn camera(self) -> Viewport {
+        self.camera
     }
 
     pub(crate) const fn window(self) -> &'a Window {
@@ -54,7 +63,7 @@ impl<'a> CanvasCtx<'a> {
 
     /// The world point at `at`, a place in the window, under the camera the canvas has now.
     pub(crate) fn world(self, at: Vec2) -> Vec2 {
-        self.graph_ctx.camera().to_world(at - self.pane.min)
+        self.camera.to_world(at - self.pane.min)
     }
 
     /// The node that holds the widget `over`, as a [`Drag::over`] names one.

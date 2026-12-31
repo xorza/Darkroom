@@ -18,7 +18,7 @@ use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
+use crate::gui::pane::node_parts::const_editor::{ConstEditor, ConstField};
 use crate::gui::pane::port_dot::PortDot;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -135,7 +135,7 @@ impl<'a> InterfaceTable<'a> {
                     .style(&support::heading_text(ui, theme))
                     .show(ui);
                 support::hspacer(ui, "heading_spacer");
-                let shared = self.graph_ctx.document().sides[&id].shared;
+                let shared = self.graph_ctx.document().sides[&id].marks.shared;
                 let checkbox = Checkbox::new(shared)
                     .id(shared_wid(self.wid))
                     .label("Share through the library folder")
@@ -860,6 +860,7 @@ mod tests {
             .sides
             .get_mut(&id)
             .unwrap()
+            .marks
             .locked = true;
         h.prime(2);
         let disabled = |h: &SessionHarness, wid| {

@@ -3,3 +3,4 @@
 //! `crates/darkroom/AGENTS.md`, "Wire ties", holds the decisions.
 
 pub(crate) mod band;
+pub(crate) mod tie_pass;

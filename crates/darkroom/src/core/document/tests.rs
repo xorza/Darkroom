@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::Vec2;
+use palantir::{DockDrop, SplitSide, SplitSize};
 use scenarium::{
     Binding, DataType, EventPort, InputDecl, Interface, Numbered, OutputPort, PortId, Ports,
 };
@@ -88,7 +89,7 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
         TabRef::Inspector(InspectTarget::Selection),
     ];
     for tab in tabs {
-        document.layout.apply(DockOperation::OpenTab { tab });
+        document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
     }
     document
         .validate()
@@ -96,7 +97,8 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
 
     document.remove_node(GraphId::Main, node_id);
     let open: Vec<TabRef> = document
-        .layout
+        .workspace()
+        .layout()
         .all_tabs()
         .filter(|tab| tabs.contains(tab))
         .collect();
@@ -111,13 +113,13 @@ fn a_preview_is_viewed_by_the_visible_viewers_alone() {
     let mut fixture = DocumentFixture::default();
     let func = preview_func::func(Arc::default());
     let [a, b] = [(); 2].map(|()| ProgramId::from(fixture.add(&func)));
-    let viewed = |document: &Document| [a, b].map(|id| document.viewed(id));
+    let viewed = |document: &Document| [a, b].map(|id| document.workspace().viewed(id));
     assert_eq!(viewed(&fixture.document), [false, false]);
     let [following, pinned] = [ViewTarget::Active, ViewTarget::Node(b)].map(TabRef::Viewer);
 
     let mut document = fixture.with_tab(following).document;
     assert_eq!(viewed(&document), [false, false], "no active preview");
-    document.active_preview = Some(a);
+    document.workspace_mut().set_active_preview(Some(a));
     assert_eq!(viewed(&document), [true, false]);
     let mut document = DocumentFixture {
         document,
@@ -126,7 +128,7 @@ fn a_preview_is_viewed_by_the_visible_viewers_alone() {
     .with_tab(pinned)
     .document;
     assert_eq!(viewed(&document), [false, true], "the pinned one covers it");
-    document.active_preview = Some(b);
+    document.workspace_mut().set_active_preview(Some(b));
     assert_eq!(viewed(&document), [false, true]);
 }
 
@@ -140,13 +142,16 @@ fn the_active_preview_goes_with_its_node() {
     let mut document = fixture.document;
     let following = TabRef::Viewer(ViewTarget::Active);
 
-    document.view_node(ProgramId::from(preview));
-    assert_eq!(document.active_preview, Some(ProgramId::from(preview)));
-    assert!(document.layout.find_tab(following).is_some());
+    document.navigate(Navigation::ViewNode(ProgramId::from(preview)));
+    assert_eq!(
+        document.workspace().shown_in(ViewTarget::Active),
+        Some(ProgramId::from(preview))
+    );
+    assert!(document.workspace().layout().find_tab(following).is_some());
     document.remove_node(GraphId::Main, preview);
-    assert_eq!(document.active_preview, None);
+    assert_eq!(document.workspace().shown_in(ViewTarget::Active), None);
     assert!(
-        document.layout.find_tab(following).is_some(),
+        document.workspace().layout().find_tab(following).is_some(),
         "the viewer stays"
     );
     document
@@ -154,17 +159,19 @@ fn the_active_preview_goes_with_its_node() {
         .expect("no active preview names the removed node");
 
     // A ghost node is never made the active one.
-    document.view_node(ProgramId::from(plain));
-    assert_eq!(document.active_preview, None);
+    document.navigate(Navigation::ViewNode(ProgramId::from(plain)));
+    assert_eq!(document.workspace().shown_in(ViewTarget::Active), None);
     // A file that names one is cleared at load.
-    document.active_preview = Some(ProgramId::from(plain));
+    document
+        .workspace_mut()
+        .set_active_preview(Some(ProgramId::from(plain)));
     let stale = DocumentValidationError::StaleActivePreview {
         program_id: ProgramId::from(plain),
     };
     let error = document.validate().unwrap_err();
     assert_eq!(error.to_string(), stale.to_string());
     let report = document.reconcile(&DocumentFixture::sample().library, &Manifest::default());
-    assert_eq!(document.active_preview, None);
+    assert_eq!(document.workspace().shown_in(ViewTarget::Active), None);
     assert!(
         report
             .repairs
@@ -190,24 +197,40 @@ fn a_viewers_stretch_is_kept_per_node() {
     let stretches = |document: &Document| [a, b, preview].map(|id| document.preview_stretch(id));
     let (linear, auto) = (DisplayStretch::Linear, DisplayStretch::Auto);
     for id in [a, preview] {
-        document.set_view_stretch(id, auto);
+        document.navigate(Navigation::StretchView {
+            program_id: id,
+            stretch: auto,
+        });
     }
     assert_eq!(stretches(&document), [auto, linear, linear]);
     let text = ron::to_string(&document).unwrap();
     let read: ReadDocument = ron::from_str(&text).unwrap();
     assert_eq!(stretches(&read.document), [auto, linear, linear]);
 
-    document.set_view_stretch(a, linear);
-    document.set_view_stretch(preview, linear);
+    document.navigate(Navigation::StretchView {
+        program_id: a,
+        stretch: linear,
+    });
+    document.navigate(Navigation::StretchView {
+        program_id: preview,
+        stretch: linear,
+    });
     assert_eq!(stretches(&document), [linear; 3]);
     assert!(!ron::to_string(&document).unwrap().contains("auto_viewed"));
 
-    document.set_view_stretch(b, auto);
+    document.navigate(Navigation::StretchView {
+        program_id: b,
+        stretch: auto,
+    });
     document.remove_node(GraphId::Main, b.node_id());
     document.validate().expect("the stretch went with its node");
-    document.set_view_stretch(b, auto);
-    assert!(document.auto_viewed.is_empty(), "no node to keep it for");
-    document.auto_viewed.insert(b);
+    let kept = document.workspace().clone();
+    document.navigate(Navigation::StretchView {
+        program_id: b,
+        stretch: auto,
+    });
+    assert_eq!(*document.workspace(), kept, "no node to keep it for");
+    document.workspace_mut().set_stretch(b, auto);
     let stale = DocumentValidationError::StaleViewStretch { program_id: b };
     assert_eq!(
         document.validate().unwrap_err().to_string(),
@@ -221,48 +244,151 @@ fn a_viewers_stretch_is_kept_per_node() {
 }
 
 /// A tab on screen fills the window alone, and is then the one tab shown; one behind another tab
-/// and one that gains nothing by it fill none. It gives the window back when its tab closes or
-/// another comes into view, and a compound entered from a graph that fills it takes its place. A
-/// save writes nothing of it.
+/// and one that gains nothing by it fill none. A save writes nothing of it.
 #[test]
-fn one_tab_fills_the_window_until_another_comes_into_view() {
-    let id = CompoundId::from_u128(1);
-    let mut fixture = DocumentFixture::default();
-    let compound = Compound::new("placed", Interface::default());
-    insert_compound(&mut fixture.document, id, compound);
-    let mut document = fixture.document;
-    document.open_workspace();
-    let main = TabRef::Graph(GraphId::Main);
-    let inside = TabRef::Graph(GraphId::Compound(id));
-    let viewer = TabRef::Viewer(ViewTarget::Active);
-    let inspector = TabRef::Inspector(InspectTarget::Selection);
-    let shown = |document: &Document| document.shown_tabs().collect::<Vec<_>>();
-    let all = [main, viewer, inspector];
+fn a_tab_on_screen_fills_the_window() {
+    let (mut document, _) = filling_document();
+    let [main, inside, viewer, inspector] = FILL_TABS;
+    let shown = |document: &Document| document.workspace().shown_tabs().collect::<Vec<_>>();
     let bare = ron::to_string(&document).unwrap();
 
-    document.fill(Some(viewer));
-    assert_eq!(shown(&document), [viewer]);
-    assert_eq!(ron::to_string(&document).unwrap(), bare);
-    document.show_tab(viewer);
-    assert_eq!(document.filled(), Some(viewer), "it is in view");
-    document.show_tab(inspector);
-    assert_eq!(shown(&document), all);
-    for tab in [inspector, inside] {
-        document.fill(Some(tab));
-        assert_eq!(shown(&document), all, "{tab:?}");
+    for (tab, expected) in [
+        (main, vec![main]),
+        (viewer, vec![viewer]),
+        (inspector, vec![main, viewer, inspector]),
+        (inside, vec![main, viewer, inspector]),
+    ] {
+        document.navigate(Navigation::Fill(Some(tab)));
+        assert_eq!(shown(&document), expected, "{tab:?}");
+        assert_eq!(ron::to_string(&document).unwrap(), bare);
+        document.navigate(Navigation::Fill(None));
+        assert_eq!(shown(&document), [main, viewer, inspector]);
     }
-    document.fill(Some(viewer));
-    document.apply_view(DockOperation::CloseTab { tab: viewer });
-    assert_eq!(shown(&document), [main, inspector]);
-    document.show_tab(viewer);
-    assert_eq!(document.filled(), None, "opened again, it fills nothing");
+}
 
-    document.fill(Some(main));
-    document.enter(id, None);
-    assert_eq!(shown(&document), [inside]);
-    assert_eq!(document.active(), GraphId::Compound(id));
+/// The tab that fills the window yields to any other a move brings into view, also one of another
+/// pane, and goes with its own. A move that brings none, and one to what the document lacks, leaves
+/// it, and a compound entered takes its place.
+#[test]
+fn a_filled_window_yields_to_the_tab_a_move_brings() {
+    let (document, preview) = filling_document();
+    let [main, inside, viewer, inspector] = FILL_TABS;
+    let GraphId::Compound(id) = inside.graph().unwrap() else {
+        unreachable!("it is a compound's");
+    };
+    let absent = CompoundId::from_u128(2);
+    let group = document.workspace().layout().primary().id();
+    let split = |tab| DockOperation::MoveTab {
+        tab,
+        to: DockDrop::Split {
+            group,
+            side: SplitSide::Right,
+            size: SplitSize::HALF,
+        },
+    };
+    let enter = |compound| Navigation::Enter {
+        compound,
+        through: None,
+    };
+    let camera = Navigation::SetViewport {
+        graph: GraphId::Main,
+        to: Viewport::default(),
+    };
+    let arrange = Navigation::Arrange;
+    for (to, left) in [
+        (arrange(DockOperation::ActivateTab { tab: main }), None),
+        (arrange(DockOperation::ActivateTab { tab: inside }), None),
+        (arrange(DockOperation::OpenTab { tab: inside }), None),
+        (arrange(split(inside)), None),
+        (Navigation::Show(inspector), None),
+        (arrange(DockOperation::CloseTab { tab: viewer }), None),
+        (enter(id), Some(inside)),
+        (
+            arrange(DockOperation::ActivateTab { tab: viewer }),
+            Some(viewer),
+        ),
+        (Navigation::Show(viewer), Some(viewer)),
+        (Navigation::ViewNode(preview), Some(viewer)),
+        (
+            arrange(DockOperation::CloseTab { tab: inside }),
+            Some(viewer),
+        ),
+        (
+            arrange(DockOperation::CloseTab { tab: inspector }),
+            Some(viewer),
+        ),
+        (arrange(DockOperation::FocusGroup { group }), Some(viewer)),
+        (camera, Some(viewer)),
+        (enter(absent), Some(viewer)),
+        (
+            arrange(DockOperation::OpenTab {
+                tab: TabRef::Graph(GraphId::Compound(absent)),
+            }),
+            Some(viewer),
+        ),
+    ] {
+        let mut document = document.clone();
+        document.navigate(Navigation::Fill(Some(viewer)));
+        document.navigate(to);
+        assert_eq!(document.workspace().filled(), left, "{to:?}");
+        document.validate().unwrap();
+    }
+
+    let mut document = document;
+    document.navigate(Navigation::Fill(Some(viewer)));
     document.bring_forward(Touched::Graph(GraphId::Main));
-    assert_eq!(shown(&document).len(), 3);
+    assert_eq!(document.workspace().filled(), None, "an undo in the graph");
+}
+
+/// The tabs of [`filling_document`]: the main graph, a compound behind it, and at their right the
+/// viewer over the inspector.
+const FILL_TABS: [TabRef; 4] = [
+    TabRef::Graph(GraphId::Main),
+    TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1))),
+    TabRef::Viewer(ViewTarget::Active),
+    TabRef::Inspector(InspectTarget::Selection),
+];
+
+/// A document with [`FILL_TABS`] open, and a preview node of its main graph.
+fn filling_document() -> (Document, ProgramId) {
+    let mut fixture = DocumentFixture::default();
+    let preview = fixture.add(&preview_func::func(Arc::default()));
+    let compound = Compound::new("placed", Interface::default());
+    insert_compound(&mut fixture.document, CompoundId::from_u128(1), compound);
+    let mut document = fixture.document;
+    let [main, inside, viewer, inspector] = FILL_TABS;
+    for tab in [inside, main, viewer, inspector] {
+        document.navigate(Navigation::Show(tab));
+    }
+    (document, ProgramId::from(preview))
+}
+
+/// A camera the canvas takes lands in the graph's view, and one of a graph the document lacks
+/// nowhere.
+#[test]
+fn a_camera_lands_in_the_view_of_its_graph() {
+    let mut document = Document::default();
+    let to = Viewport {
+        pan: Vec2::new(10.0, -20.0),
+        zoom: 2.0,
+    };
+    let absent = GraphId::Compound(CompoundId::from_u128(1));
+    for (graph, expected) in [(absent, Viewport::default()), (GraphId::Main, to)] {
+        document.navigate(Navigation::SetViewport { graph, to });
+        assert_eq!(document.main_view.viewport, expected);
+    }
+}
+
+/// A camera the canvas does not take is a bug of whoever built it.
+#[test]
+#[should_panic(expected = "a canvas has no camera")]
+fn a_camera_the_canvas_does_not_take_is_refused() {
+    let to = Viewport {
+        pan: Vec2::ZERO,
+        zoom: 0.0,
+    };
+    let graph = GraphId::Main;
+    Document::default().navigate(Navigation::SetViewport { graph, to });
 }
 
 /// Each rule that ties the sides, the panes and the graphs together, broken alone on a document of
@@ -294,7 +420,7 @@ fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
             },
         ),
         (
-            &|document| document.active = GraphId::Compound(id),
+            &|document| document.workspace_mut().set_active(GraphId::Compound(id)),
             DocumentValidationError::ActiveMissing {
                 graph: GraphId::Compound(id),
             },
@@ -302,7 +428,7 @@ fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
         (
             &|document| {
                 let open = DockOperation::OpenTab { tab: missing };
-                document.layout.apply(open);
+                document.workspace_mut().arrange(open, None);
             },
             DocumentValidationError::MissingTab { tab: missing },
         ),
@@ -408,118 +534,6 @@ fn a_load_resets_what_no_canvas_reaches() {
     assert_eq!((repairs, x), (vec![], 16_777_216.0));
 }
 
-/// A sidebar opened where the main graph's pane is not the dock's root is sized as one opened at
-/// the root: with a compound's pane split off below at half, the inspector's split holds the fixed
-/// 520 px and the root keeps its half.
-#[test]
-fn a_sidebar_below_the_root_keeps_its_width() {
-    let main = TabRef::Graph(GraphId::Main);
-    let below = TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1)));
-    let mut document = Document::default();
-    document.layout.apply(DockOperation::OpenTab { tab: below });
-    let primary = document.layout.find_tab(main).unwrap().group;
-    document.layout.apply(DockOperation::MoveTab {
-        tab: below,
-        to: DockDrop::Split {
-            group: primary,
-            side: SplitSide::Bottom,
-            size: SplitSize::HALF,
-        },
-    });
-    document.show_tab(TabRef::Inspector(InspectTarget::Selection));
-    let saved = common::SerdeFormat::Ron
-        .serialize(document.layout.layout())
-        .unwrap();
-    // The splits' sizes in pre-order, the root first, with RON's layout whitespace taken out.
-    let saved: String = String::from_utf8(saved)
-        .unwrap()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let sizes: Vec<&str> = saved
-        .split("size:")
-        .skip(1)
-        .filter_map(|rest| rest.split_once(",first:").map(|(size, _)| size))
-        .collect();
-    assert_eq!(
-        sizes,
-        ["Ratio(0.5)", "Fixed(half:Second,px:520.0,)"],
-        "{saved}"
-    );
-}
-
-/// A tab shows in its home: a sidebar tab with none open splits off the right of the main graph's
-/// group at a fixed 520 px, a viewer goes above an inspector and an inspector below a viewer,
-/// a compound's pane joins the main graph's strip, and a tab already open is made visible where it is.
-/// The group that had the focus keeps it and its tab.
-#[test]
-fn a_tab_shows_in_its_home_and_the_focus_stays() {
-    let main = TabRef::Graph(GraphId::Main);
-    let viewer = TabRef::Viewer(ViewTarget::Active);
-    let inspector = TabRef::Inspector(InspectTarget::Selection);
-    let group = |document: &Document, tab| document.layout.find_tab(tab).unwrap().group;
-    let visible = |document: &Document, tab| {
-        let at = document.layout.find_tab(tab).unwrap();
-        document.layout.group(at.group).unwrap().active_tab() == tab
-    };
-
-    let mut document = Document::default();
-    document.show_tab(inspector);
-    assert_ne!(group(&document, inspector), group(&document, main));
-    assert_eq!(document.layout.focused(), group(&document, main));
-    let saved = common::SerdeFormat::Ron
-        .serialize(document.layout.layout())
-        .unwrap();
-    let saved: String = String::from_utf8(saved)
-        .unwrap()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    assert!(
-        saved.contains("size:Fixed(half:Second,px:520.0,)"),
-        "the sidebar keeps 520 px: {saved}"
-    );
-    document.show_tab(viewer);
-    let (viewer_group, inspector_group) = (group(&document, viewer), group(&document, inspector));
-    assert_ne!(
-        viewer_group, inspector_group,
-        "a viewer gets a pane of its own"
-    );
-    assert_ne!(viewer_group, group(&document, main));
-    assert_eq!(document.layout.focused(), group(&document, main));
-    assert_eq!(document.layout.groups().count(), 3);
-
-    let compound = TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1)));
-    document.show_tab(compound);
-    assert_eq!(group(&document, compound), group(&document, main));
-    assert!(visible(&document, compound));
-    document.show_tab(main);
-    assert!(visible(&document, main), "an open tab shows where it is");
-    assert_eq!(document.layout.groups().count(), 3);
-
-    // A pinned inspector joins the selection's, not the viewer above it.
-    let pinned = TabRef::Inspector(InspectTarget::Node {
-        addr: NodeAddr::new(GraphId::Main, NodeId::from_u128(7)),
-        through: None,
-    });
-    document.show_tab(pinned);
-    assert_eq!(group(&document, pinned), group(&document, inspector));
-    assert_eq!(document.layout.groups().count(), 3);
-
-    // A viewer behind Main in one strip, then an inspector.
-    let mut document = Document::default();
-    let pinned = TabRef::Viewer(ViewTarget::Node(ProgramId::from(NodeId::from_u128(9))));
-    document
-        .layout
-        .apply(DockOperation::OpenTab { tab: pinned });
-    document
-        .layout
-        .apply(DockOperation::ActivateTab { tab: main });
-    document.show_tab(inspector);
-    assert!(visible(&document, main), "the graph stays in front");
-    assert_eq!(document.layout.focused(), group(&document, main));
-}
-
 /// The load repairs the view and the layout around the graph, in order, and reports each repair:
 /// a bad viewport resets, a placement for no node goes, a non-finite position and a missing
 /// placement go to the origin, a viewer on a node the graph lacks closes, and an active
@@ -547,10 +561,10 @@ fn reconcile_repairs_the_view_and_the_layout() {
     document.main_view.selected = [unplaced].map(ItemId::Node).into_iter().collect();
     let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(ghost)));
     document
-        .layout
-        .apply(DockOperation::OpenTab { tab: viewer });
+        .workspace_mut()
+        .arrange(DockOperation::OpenTab { tab: viewer }, None);
     let active = GraphId::Compound(CompoundId::from_u128(4));
-    document.active = active;
+    document.workspace_mut().set_active(active);
 
     let report = document.reconcile(&library, &Manifest::default());
     assert_eq!(
@@ -572,7 +586,7 @@ fn reconcile_repairs_the_view_and_the_layout() {
         ])
         .collect::<Vec<_>>()
     );
-    assert_eq!(document.active, GraphId::Main);
+    assert_eq!(document.workspace().active(), GraphId::Main);
     assert_eq!(document.main_view.node_placements[&shown].pos, Vec2::ZERO);
     assert_eq!(
         document.main_view.node_placements[&unplaced].pos,
@@ -764,11 +778,14 @@ fn reconcile_keeps_one_side_per_compound() {
         .node_placements
         .insert(unsided_instance, NodePlacement::default());
     for graph in [unsided, missing] {
-        document.layout.apply(DockOperation::OpenTab {
-            tab: TabRef::Graph(GraphId::Compound(graph)),
-        });
+        let tab = TabRef::Graph(GraphId::Compound(graph));
+        document
+            .workspace_mut()
+            .arrange(DockOperation::OpenTab { tab }, None);
     }
-    document.active = GraphId::Compound(unsided);
+    document
+        .workspace_mut()
+        .set_active(GraphId::Compound(unsided));
 
     let report = document.reconcile(&library, &Manifest::default());
     assert_eq!(
@@ -795,7 +812,7 @@ fn reconcile_keeps_one_side_per_compound() {
         "its two boundary nodes and its node"
     );
     assert_eq!(document.sides[&sided].through, None);
-    assert_eq!(document.active, GraphId::Compound(unsided));
+    assert_eq!(document.workspace().active(), GraphId::Compound(unsided));
     assert!(document.holds_tab(TabRef::Graph(GraphId::Compound(unsided))));
     document.validate().expect("a reconciled document is valid");
     assert!(
@@ -831,7 +848,7 @@ fn removing_an_instance_clears_what_showed_through_it() {
         }),
     ];
     for tab in shown.into_iter().chain([pane]) {
-        document.layout.apply(DockOperation::OpenTab { tab });
+        document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
     }
     document
         .validate()
@@ -839,8 +856,20 @@ fn removing_an_instance_clears_what_showed_through_it() {
 
     document.remove_node(GraphId::Main, instance);
     assert_eq!(document.sides[&id].through, None);
-    assert!(document.layout.all_tabs().all(|tab| !shown.contains(&tab)));
-    assert!(document.layout.all_tabs().any(|tab| tab == pane));
+    assert!(
+        document
+            .workspace()
+            .layout()
+            .all_tabs()
+            .all(|tab| !shown.contains(&tab))
+    );
+    assert!(
+        document
+            .workspace()
+            .layout()
+            .all_tabs()
+            .any(|tab| tab == pane)
+    );
     document
         .validate()
         .expect("nothing names the removed instance");
@@ -864,24 +893,43 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
     let mut document = fixture.document;
     let path = InstancePath::new(&[instance]);
     let tab = TabRef::Graph(GraphId::Compound(id));
-    let tabs = |document: &Document| document.layout.all_tabs().filter(|&t| t == tab).count();
+    let tabs = |document: &Document| {
+        document
+            .workspace()
+            .layout()
+            .all_tabs()
+            .filter(|&t| t == tab)
+            .count()
+    };
 
-    document.enter(id, Some(InstancePath::new(&[stranger])));
+    document.navigate(Navigation::Enter {
+        compound: id,
+        through: Some(InstancePath::new(&[stranger])),
+    });
     assert_eq!(
         tabs(&document),
         0,
         "a path into another compound enters nothing"
     );
-    document.enter(CompoundId::from_u128(9), None);
-    assert_eq!(document.active, GraphId::Main);
+    document.navigate(Navigation::Enter {
+        compound: CompoundId::from_u128(9),
+        through: None,
+    });
+    assert_eq!(document.workspace().active(), GraphId::Main);
 
     for _ in 0..2 {
-        document.enter(id, Some(path));
+        document.navigate(Navigation::Enter {
+            compound: id,
+            through: Some(path),
+        });
     }
     assert_eq!(tabs(&document), 1);
     assert_eq!(document.sides[&id].through, Some(path));
-    assert_eq!(document.active, GraphId::Compound(id));
-    document.enter(id, None);
+    assert_eq!(document.workspace().active(), GraphId::Compound(id));
+    document.navigate(Navigation::Enter {
+        compound: id,
+        through: None,
+    });
     assert_eq!(
         document.sides[&id].through, None,
         "entered from no instance"
@@ -889,17 +937,23 @@ fn entering_a_compound_opens_its_one_tab_through_its_instance() {
 
     // Entered from the sidebar, as by a press in the inspector, a graph opens beside the main one.
     let inspector = TabRef::Inspector(InspectTarget::Selection);
-    document.show_tab(inspector);
-    let group = |document: &Document, tab| document.layout.find_tab(tab).unwrap().group;
+    document.navigate(Navigation::Show(inspector));
+    let group =
+        |document: &Document, tab| document.workspace().layout().find_tab(tab).unwrap().group;
     let sidebar = group(&document, inspector);
-    document.apply_view(DockOperation::FocusGroup { group: sidebar });
-    document.enter(other, None);
+    document.navigate(Navigation::Arrange(DockOperation::FocusGroup {
+        group: sidebar,
+    }));
+    document.navigate(Navigation::Enter {
+        compound: other,
+        through: None,
+    });
     let entered = GraphId::Compound(other);
     let graphs = group(&document, TabRef::Graph(GraphId::Main));
     assert_ne!(graphs, sidebar);
     assert_eq!(group(&document, TabRef::Graph(entered)), graphs);
-    assert_eq!(document.layout.focused(), graphs);
-    assert_eq!(document.active, entered);
+    assert_eq!(document.workspace().layout().focused(), graphs);
+    assert_eq!(document.workspace().active(), entered);
     document.validate().unwrap();
 }
 
@@ -920,11 +974,17 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
     }
     let mut document = fixture.document;
     let tab = TabRef::Graph(GraphId::Compound(shown));
-    document.layout.apply(DockOperation::OpenTab { tab });
-    document.layout.apply(DockOperation::ActivateTab {
+    document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
+    document.navigate(Navigation::Arrange(DockOperation::ActivateTab {
         tab: TabRef::Graph(GraphId::Main),
-    });
-    let active_tab = |document: &Document| document.layout.active_tabs().collect::<Vec<_>>();
+    }));
+    let active_tab = |document: &Document| {
+        document
+            .workspace()
+            .layout()
+            .active_tabs()
+            .collect::<Vec<_>>()
+    };
     assert!(
         !active_tab(&document).contains(&tab),
         "premise: behind the main graph"
@@ -935,12 +995,16 @@ fn an_undo_brings_its_graph_forward_or_names_it() {
         None
     );
     assert!(active_tab(&document).contains(&tab));
-    assert_eq!(document.active, GraphId::Compound(shown));
+    assert_eq!(document.workspace().active(), GraphId::Compound(shown));
     assert_eq!(
         document.bring_forward(Touched::Graph(GraphId::Compound(hidden))),
         Some(GraphId::Compound(hidden))
     );
-    assert_eq!(document.active, GraphId::Compound(shown), "nothing moved");
+    assert_eq!(
+        document.workspace().active(),
+        GraphId::Compound(shown),
+        "nothing moved"
+    );
     let absent = Touched::Graph(GraphId::Compound(CompoundId::from_u128(3)));
     let before = document.clone();
     for touched in [Touched::Nothing, Touched::Several, absent] {
@@ -963,30 +1027,36 @@ fn the_active_graph_follows_the_focused_panes_tab() {
     );
     let mut document = fixture.document;
     let pane = TabRef::Graph(GraphId::Compound(id));
-    document.apply_view(DockOperation::OpenTab { tab: pane });
-    assert_eq!(document.active, GraphId::Compound(id));
-    document.apply_view(DockOperation::OpenTab {
+    document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab: pane }));
+    assert_eq!(document.workspace().active(), GraphId::Compound(id));
+    document.navigate(Navigation::Arrange(DockOperation::OpenTab {
         tab: TabRef::Viewer(ViewTarget::Active),
-    });
+    }));
     assert_eq!(
-        document.active,
+        document.workspace().active(),
         GraphId::Compound(id),
         "no graph on that tab"
     );
-    document.apply_view(DockOperation::ActivateTab {
+    document.navigate(Navigation::Arrange(DockOperation::ActivateTab {
         tab: TabRef::Graph(GraphId::Main),
-    });
-    assert_eq!(document.active, GraphId::Main);
+    }));
+    assert_eq!(document.workspace().active(), GraphId::Main);
 
     // Tabs in order: Main, the compound, the viewer, which takes the closed tab's place.
-    document.apply_view(DockOperation::ActivateTab { tab: pane });
-    assert_eq!(document.active, GraphId::Compound(id));
-    document.apply_view(DockOperation::CloseTab { tab: pane });
-    let shown: Vec<TabRef> = document.layout.active_tabs().collect();
+    document.navigate(Navigation::Arrange(DockOperation::ActivateTab {
+        tab: pane,
+    }));
+    assert_eq!(document.workspace().active(), GraphId::Compound(id));
+    document.navigate(Navigation::Arrange(DockOperation::CloseTab { tab: pane }));
+    let shown: Vec<TabRef> = document.workspace().layout().active_tabs().collect();
     assert_eq!(shown, [TabRef::Viewer(ViewTarget::Active)]);
-    assert_eq!(document.active, GraphId::Main);
+    assert_eq!(document.workspace().active(), GraphId::Main);
     document.activate(GraphId::Compound(id));
-    assert_eq!(document.active, GraphId::Main, "no tab shows the compound");
+    assert_eq!(
+        document.workspace().active(),
+        GraphId::Main,
+        "no tab shows the compound"
+    );
 }
 
 /// The unused compounds are those no node places, then those only they place: `outer` places
@@ -1076,36 +1146,6 @@ fn the_paths_of_a_document_include_the_defaults_of_an_interface() {
     let mut visited = Vec::new();
     document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
     assert_eq!(visited, [(default, "/root/dark.tiff".to_string())]);
-}
-
-/// Run on Change seeds a preview the document holds that is not disabled: not a disabled one, not
-/// another func's node, not a node the document lacks.
-#[test]
-fn run_on_change_runs_the_previews_that_are_not_disabled() {
-    let mut fixture = DocumentFixture::probes(1);
-    let probe = fixture
-        .document
-        .graphs
-        .main()
-        .iter()
-        .next()
-        .unwrap()
-        .node_id;
-    let shown = fixture.add(&preview_func::func(Arc::default()));
-    let off = fixture.add(&preview_func::func(Arc::default()));
-    fixture
-        .document
-        .graphs
-        .main_mut()
-        .find_mut(off)
-        .unwrap()
-        .disabled = true;
-    let document = &fixture.document;
-    let runs = |node_id: NodeId| document.runs_preview(ProgramId::from(node_id));
-    assert_eq!(
-        [runs(shown), runs(off), runs(probe), runs(NodeId::unique())],
-        [true, false, false, false]
-    );
 }
 
 /// A node's name stands as it is; a cleared one, a ghost node nothing saved a name for included,

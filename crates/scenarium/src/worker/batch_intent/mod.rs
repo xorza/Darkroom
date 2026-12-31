@@ -25,8 +25,8 @@ pub(crate) enum LoopCommand {
 /// install next, and every later stage is about the program they left.
 #[derive(Debug, Default)]
 pub(crate) struct BatchIntent {
-    /// The program and all it cached go before `install` lands.
-    pub(crate) cleared: bool,
+    /// The program and all it cached go before `install` lands, by the clear of this number.
+    pub(crate) cleared: Option<u64>,
     pub(crate) install: Option<Arc<CompiledGraph>>,
     pub(crate) disk_store: Option<DiskStore>,
     pub(crate) ram_headroom: Option<u64>,
@@ -68,12 +68,12 @@ impl BatchIntent {
                     .retain(|&program_id| compiled.contains(program_id));
                 self.install = Some(compiled);
             }
-            WorkerMessage::Clear => {
+            WorkerMessage::Clear(clear) => {
                 // A loop belongs to the program it was armed over, and an `Update` merged after
                 // this one would read as an edit of that program.
                 self.wind_down();
                 self.install = None;
-                self.cleared = true;
+                self.cleared = Some(clear);
             }
             WorkerMessage::EvictCache { program_ids } => {
                 unique::extend(&mut self.evict_cache, program_ids);
@@ -186,7 +186,7 @@ impl BatchIntent {
             #[cfg(test)]
             syncs,
         } = self;
-        let empty = !cleared
+        let empty = cleared.is_none()
             && install.is_none()
             && disk_store.is_none()
             && ram_headroom.is_none()
@@ -204,7 +204,7 @@ impl BatchIntent {
 
     /// Forget the batch, keeping the buffers.
     pub(crate) fn clear(&mut self) {
-        self.cleared = false;
+        self.cleared = None;
         self.install = None;
         self.disk_store = None;
         self.ram_headroom = None;

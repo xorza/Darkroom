@@ -16,8 +16,8 @@ use windows::Win32::Storage::FileSystem::{
     DELETE, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_FLAG_WRITE_THROUGH, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO, FILE_INFO_BY_HANDLE_CLASS,
     FILE_RENAME_INFO, FileBasicInfo, FileIdInfo, FileRenameInfoEx, GetDiskFreeSpaceExW,
-    GetFileInformationByHandleEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    SetFileInformationByHandle,
+    GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileInformationByHandle,
 };
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
@@ -326,6 +326,15 @@ pub(super) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
         return Err(error.into());
     }
     rename_posix(source, &destination, mode).map_err(|_| error.into())
+}
+
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`, which fails where anything stands at the
+/// destination ([MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)).
+/// `std::fs::rename` passes the flag, and a folder then takes a file's place.
+pub(super) fn rename_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    let (source, destination) = (verbatim(source)?, verbatim(destination)?);
+    // SAFETY: both paths are live wide strings.
+    unsafe { MoveFileExW(&source, &destination, MOVE_FILE_FLAGS(0)) }.map_err(io::Error::from)
 }
 
 /// `source` renamed to `destination` through `FileRenameInfoEx`; the flags' values are the Win32

@@ -1,6 +1,6 @@
 //! Canvas viewport gesture: middle-drag and touchpad pan, wheel and pinch zoom-about-cursor
 //! within the canvas's [`ZoomRange`], a drag on the zoom control, and the camera commands' framings. The gesture emits
-//! `GraphIntent::SetViewport`, the one way the document's camera moves.
+//! `Navigation::SetViewport`, the one way the document's camera moves.
 
 pub(crate) mod camera_gesture;
 

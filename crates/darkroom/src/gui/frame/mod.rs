@@ -12,6 +12,7 @@ pub(crate) mod doc_ctx;
 pub(crate) mod grip;
 pub(crate) mod library_action;
 pub(crate) mod requests;
+pub(crate) mod sheet;
 pub(crate) mod view_framing;
 pub(crate) mod viewer_action;
 pub(crate) mod window_parts;

@@ -4,10 +4,10 @@ use scenarium::{GraphId, InputPort, InputState};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::SetTies;
+use crate::core::edit::step_facts::StepFacts;
 
 /// What one input port holds, before and after: a wire to a producer, an inline constant, a
 /// ghost of either, or nothing. Only a copy of nodes makes a ghost
@@ -34,15 +34,12 @@ impl Reversible for SetInput {
         self.state.unchanged()
     }
 
-    fn dirties_document(&self) -> bool {
-        true
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts {
+    fn facts(&self) -> StepFacts {
+        StepFacts {
+            saved: true,
             program: true,
             definition: true,
-            ..EditFacts::NONE
+            ..StepFacts::NONE
         }
     }
 }

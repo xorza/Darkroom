@@ -12,8 +12,8 @@
 use palantir::{Click, Configure, MenuItem, MenuSeparator};
 
 use crate::gui::command::pane_kind::PaneKind;
-use crate::gui::command::sheet::Sheet;
 use crate::gui::command::{Availability, Command};
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
 

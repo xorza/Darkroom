@@ -43,16 +43,22 @@ pub(crate) enum CanvasAction {
     },
     /// A wheel, a touchpad or a pinch over the canvas.
     Scroll(ScrollInput),
+    Press(PressAction),
+    Palette(PaletteAction),
+}
+
+/// What a press or a click on the canvas asks, which does nothing beside a held drag: a second
+/// button starts nothing, as Pointer Events fire no second `pointerdown` for a chorded one
+/// ([Pointer Events 3](https://www.w3.org/TR/pointerevents3/)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PressAction {
     Click {
         on: ClickTarget,
         button: PointerButton,
         click: Click,
     },
     /// Select a node or a tie, as a click on its title does.
-    Select {
-        item: ItemId,
-        mode: ClickMode,
-    },
+    Select { item: ItemId, mode: ClickMode },
     /// Clear what an input holds, or give a bare one its default constant.
     ToggleBinding(InputPort),
     /// Clear each input that reads an output.
@@ -60,21 +66,24 @@ pub(crate) enum CanvasAction {
     /// Let a tie turn with its wires again.
     FreeAngle(TieId),
     /// Open the menu `menu` of a port with its corner at `at`.
-    OpenPortMenu {
-        menu: WidgetId,
-        at: Vec2,
-    },
-    /// List what the new-node palette has for this query.
+    OpenPortMenu { menu: WidgetId, at: Vec2 },
+}
+
+/// What a person does in the open new-node palette.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PaletteAction {
+    /// List what there is for this query.
     Search(String),
-    /// A key pressed while the palette is open: Up and Down move the row Enter picks.
-    PaletteKey(Key),
-    /// The pointer moved, to here, while the palette is open.
-    PalettePointer(Vec2),
-    /// List one category of the palette by its place at the left, or all of them.
-    PickCategory(Option<usize>),
-    EndSearch(EditEnd),
-    /// Pick the row the new-node palette lists at this place.
-    PickNode(usize),
+    /// Up and Down move the row Enter picks.
+    Key(Key),
+    /// The pointer moved, to here.
+    Pointer(Vec2),
+    /// List one category by its place at the left, or all of them.
+    Category(Option<usize>),
+    /// The typing in the search field ended.
+    End(EditEnd),
+    /// Pick the row listed at this place.
+    Pick(usize),
 }
 
 /// What a click on the canvas landed on.

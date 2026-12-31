@@ -96,7 +96,7 @@ async fn exit_waits_for_active_event_cleanup_and_the_idle_report() {
         ),
         "exit returned before publishing idle, then its end: {reports:?}"
     );
-    assert!(w.worker.send(WorkerMessage::Clear).is_err());
+    assert!(w.worker.send(WorkerMessage::Clear(1)).is_err());
 }
 
 #[tokio::test]

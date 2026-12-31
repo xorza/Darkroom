@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
+use crate::core::edit::step_facts::StepFacts;
 
 /// One dragged member: where it sat, and where the drag put it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,11 +70,10 @@ impl Reversible for SetPoss {
         self.moves.iter().all(|moved| moved.pos.unchanged())
     }
 
-    fn dirties_document(&self) -> bool {
-        true
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts::NONE
+    fn facts(&self) -> StepFacts {
+        StepFacts {
+            saved: true,
+            ..StepFacts::NONE
+        }
     }
 }

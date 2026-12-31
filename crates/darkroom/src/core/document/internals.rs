@@ -22,6 +22,7 @@ use palantir::DockOperation;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
+use crate::core::document::navigation::Navigation;
 use crate::core::document::route::Route;
 use crate::core::document::sync_state::{DefinitionDigest, Synced};
 use crate::core::document::tab_ref::TabRef;
@@ -56,7 +57,11 @@ pub(crate) fn holding(id: CompoundId, compound: Compound) -> Document {
 /// The document of a library file, which shares `compound` under `id`.
 pub(crate) fn library_file(id: CompoundId, compound: Compound) -> Document {
     let mut file = holding(id, compound);
-    file.sides.get_mut(&id).expect("it was inserted").shared = true;
+    file.sides
+        .get_mut(&id)
+        .expect("it was inserted")
+        .marks
+        .shared = true;
     file
 }
 
@@ -135,7 +140,7 @@ impl Document {
     /// Take a node out as its removal's step does.
     pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) {
         self.detach_node(graph, node_id);
-        self.prune_views(&mut |_| {});
+        self.prune_views();
     }
 }
 
@@ -299,10 +304,13 @@ impl DocumentFixture {
 
     /// Open `tab` in the primary group, focused and active, as only a visible tab draws.
     pub(crate) fn with_tab(mut self, tab: TabRef) -> Self {
-        let group = self.document.layout.primary().id();
-        let layout = &mut self.document.layout;
-        layout.apply(DockOperation::FocusGroup { group });
-        layout.apply(DockOperation::OpenTab { tab });
+        let group = self.document.workspace().layout().primary().id();
+        for op in [
+            DockOperation::FocusGroup { group },
+            DockOperation::OpenTab { tab },
+        ] {
+            self.document.navigate(Navigation::Arrange(op));
+        }
         self
     }
 
@@ -311,16 +319,17 @@ impl DocumentFixture {
         use palantir::{DockDrop, SplitSide, SplitSize};
 
         let mut fixture = self.with_tab(tab);
-        let layout = &mut fixture.document.layout;
-        let group = layout.primary().id();
-        layout.apply(DockOperation::MoveTab {
-            tab,
-            to: DockDrop::Split {
-                group,
-                side: SplitSide::Right,
-                size: SplitSize::HALF,
-            },
-        });
+        let group = fixture.document.workspace().layout().primary().id();
+        fixture
+            .document
+            .navigate(Navigation::Arrange(DockOperation::MoveTab {
+                tab,
+                to: DockDrop::Split {
+                    group,
+                    side: SplitSide::Right,
+                    size: SplitSize::HALF,
+                },
+            }));
         fixture
     }
 }

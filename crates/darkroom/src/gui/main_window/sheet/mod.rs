@@ -8,7 +8,8 @@ use palantir::{
 };
 
 use crate::core::io::preferences::Preferences;
-use crate::gui::command::sheet::Sheet;
+use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::main_window::sheet::preferences::PreferencesForm;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -62,13 +63,13 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme, sheet: Sheet, preferences: &Prefe
                 });
         })
         .response
-        .on_close(ui, |_| UiAction::CloseSheet);
+        .on_close(ui, |_| UiAction::App(AppCommand::Sheet(None)));
 }
 
 fn close_button(ui: &mut Ui, theme: &Theme) -> Response {
     IconButton::press(Icon::Cross, close_wid(), theme.ink.text, "Close")
         .show(ui, theme)
-        .on_click(ui, |_| UiAction::CloseSheet)
+        .on_click(ui, |_| UiAction::App(AppCommand::Sheet(None)))
 }
 
 pub(crate) fn modal_wid() -> WidgetId {

@@ -1,46 +1,37 @@
-//! [`Gestures`]: what a pointer holds on a graph pane, and the palette over it.
+//! [`Gestures`]: what a pointer holds on a graph pane.
 
 use std::collections::BTreeSet;
 
-use palantir::{Click, Drag, DragPhase, Menu, Modifiers, PointerButton};
-use scenarium::Node;
+use palantir::{Drag, DragPhase, Modifiers};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::graph_intent::click_mode::ClickMode;
-use crate::gui::frame::canvas_action::ClickTarget;
+use crate::core::edit::document_queue::DocumentQueue;
 use crate::gui::frame::grip::Grip;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
-use crate::gui::pane::graph_ui::gesture::aim::Aim;
 use crate::gui::pane::graph_ui::gesture::breaker_ui;
 use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::{NewNodeUi, Purpose};
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture;
 use crate::gui::pane::graph_ui::gesture::preview_drag;
 use crate::gui::pane::graph_ui::gesture::selection_ui::SelectionUi;
 use crate::gui::pane::graph_ui::gesture::subscription_ui::SubscriptionUi;
 use crate::gui::pane::graph_ui::gesture::tie_ui;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::KnobDrag;
+use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::KnobDrag;
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
+use crate::gui::pane::graph_ui::palette::{PaletteAsk, Purpose};
 use crate::gui::pane::graph_ui::probe::scribble::Scribble;
 use crate::gui::pane::graph_ui::probe::tie_line::TieLine;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
-use crate::gui::pane::graph_ui::wid;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::stage::Stage;
 
-/// The one drag that holds the pointer, the camera's beside it, and what the palette was opened
-/// for.
+/// The one drag that holds the pointer, and the camera's beside it.
 #[derive(Debug, Default)]
 pub(crate) struct Gestures {
     held: Option<Held>,
     pub(crate) camera: CameraGesture,
-    pub(crate) new_node_ui: NewNodeUi,
 }
 
 /// A drag in flight, by what it holds. A step of another grip, or of one that Esc ended, finds
@@ -110,116 +101,50 @@ impl Gestures {
         self.held.as_ref()?.grip.item()
     }
 
-    /// Takes a step of the drag of `grip`.
+    /// Takes a step of the drag of `grip`. A wire dropped on the bare canvas asks for the palette.
     pub(crate) fn drag(
         &mut self,
         grip: Grip,
         drag: Drag,
         others: PointerClaim,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-    ) {
-        let ctx = stage.ctx;
+        ctx: CanvasCtx<'_>,
+        out: &mut DocumentQueue,
+    ) -> Option<PaletteAsk> {
         if CameraGesture::takes(grip) {
-            self.camera.drag(grip, &drag, ctx, stage.out);
-            return;
+            self.camera.drag(grip, &drag, ctx, out);
+            return None;
         }
         if drag.phase == DragPhase::Started && self.may_act(others) {
-            let gesture = HeldGesture::start(grip, &drag, ctx, stage.out);
+            let gesture = HeldGesture::start(grip, &drag, ctx, out);
             self.held = gesture.map(|gesture| Held {
                 grip,
                 last: drag,
-                camera: ctx.graph_ctx().camera(),
+                camera: ctx.camera(),
                 gesture,
             });
         }
-        let Some(held) = self
+        let held = self
             .held
             .as_mut()
-            .filter(|held| held.grip == grip && held.gesture.stands(ctx.graph_ctx()))
-        else {
-            return;
-        };
+            .filter(|held| held.grip == grip && held.gesture.stands(ctx.graph_ctx()))?;
         match drag.phase {
-            DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, stage.out),
+            DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, out),
             DragPhase::Stopped => {
-                let dropped = held.gesture.release(&drag, ctx, stage.out);
+                let dropped = held.gesture.release(&drag, ctx, out);
                 self.held = None;
-                if let Some(port) = dropped {
-                    let aim = Aim::of(ctx, Some(drag.at));
-                    let purpose = Purpose::Wire(port);
-                    self.new_node_ui
-                        .open(purpose, aim, &mut stage.with(ctx.graph_ctx()));
-                }
+                return dropped.map(|port| PaletteAsk {
+                    purpose: Purpose::Wire(port),
+                    at: Some(drag.at),
+                });
             }
             // Nobody finished it.
             DragPhase::Cut => self.held = None,
         }
-    }
-
-    /// Takes a click, which [`Self::may_act`] let through.
-    pub(crate) fn click(
-        &mut self,
-        on: ClickTarget,
-        button: PointerButton,
-        click: Click,
-        stage: &mut Stage<'_, CanvasCtx<'_>>,
-    ) {
-        let ctx = stage.ctx;
-        let graph_ctx = ctx.graph_ctx();
-        let graph = graph_ctx.graph();
-        let item = match on {
-            ClickTarget::Canvas => {
-                match CanvasGesture::of_click(button, click.count) {
-                    Some(CanvasGesture::NewNode) => {
-                        let aim = Aim::of(ctx, Some(click.at));
-                        self.new_node_ui
-                            .open(Purpose::Add, aim, &mut stage.with(graph_ctx));
-                    }
-                    Some(CanvasGesture::Deselect) if !graph_ctx.selected().is_empty() => {
-                        stage.out.push_graph(graph, GraphIntent::clear_selection());
-                    }
-                    _ => {}
-                }
-                return;
-            }
-            ClickTarget::Item(item) => item,
-        };
-        if !graph_ctx.view().holds(item) {
-            return;
-        }
-        if button == PointerButton::Right {
-            let trigger = match item {
-                ItemId::Node(node_id) => wid::body(graph, node_id),
-                ItemId::Tie(tie) => wid::tie_body(graph, tie),
-            };
-            Menu::open_at(stage.commands, trigger, click.at);
-            // The menu's picks act on the selection, so it takes in the item first.
-            if !graph_ctx.is_selected(item) {
-                let to = BTreeSet::from([item]);
-                stage
-                    .out
-                    .push_graph(graph, GraphIntent::SetSelection { to });
-            }
-            return;
-        }
-        // A double click on an instance enters its compound; its first click selected it.
-        if click.count == 2
-            && let ItemId::Node(node) = item
-            && let Some(compound) = graph_ctx.body().find(node).and_then(Node::compound)
-        {
-            stage
-                .out
-                .push_enter(compound, graph_ctx.through().map(|path| path.child(node)));
-            return;
-        }
-        let mode = ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT));
-        stage
-            .out
-            .extend_graph(graph, GraphIntent::click(mode, graph_ctx.selected(), item));
+        None
     }
 
     /// Takes back what is held, as Esc does.
-    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
         self.camera.cancel(graph_ctx, out);
         if let Some(held) = self.held.take() {
             held.gesture.cancel(graph_ctx, out);
@@ -233,9 +158,8 @@ impl Gestures {
         &mut self,
         graph_ctx: GraphCtx<'_>,
         ctx: Option<CanvasCtx<'_>>,
-        out: &mut Requests,
+        out: &mut DocumentQueue,
     ) {
-        self.new_node_ui.settle(graph_ctx);
         self.held = self
             .held
             .take()
@@ -245,38 +169,32 @@ impl Gestures {
         };
         // A band sweeps the items where they are now, whatever moved them.
         let swept = matches!(held.gesture, HeldGesture::Band(_));
-        if swept || held.camera != graph_ctx.camera() {
+        if swept || held.camera != ctx.camera() {
             held.step(held.last, ctx, out);
         }
     }
 
-    /// Shows the glyph a held wire would land on as hovered.
-    pub(crate) const fn mark_snap(&self, geometry: &mut CanvasGeometry) {
-        match &self.held {
-            Some(Held {
-                gesture: HeldGesture::Wire(wire),
-                ..
-            }) => wire.mark_snap(geometry),
-            Some(Held {
-                gesture: HeldGesture::Event(wire),
-                ..
-            }) => wire.mark_snap(geometry),
-            _ => {}
+    /// The glyph a held wire would land on.
+    pub(crate) fn snapped(&self) -> Option<Glyph> {
+        match self.held()? {
+            HeldGesture::Wire(wire) => wire.snapped(),
+            HeldGesture::Event(wire) => wire.snapped(),
+            _ => None,
         }
     }
 }
 
 impl Held {
-    fn step(&mut self, drag: Drag, ctx: CanvasCtx<'_>, out: &mut Requests) {
+    fn step(&mut self, drag: Drag, ctx: CanvasCtx<'_>, out: &mut DocumentQueue) {
         self.last = drag;
-        self.camera = ctx.graph_ctx().camera();
+        self.camera = ctx.camera();
         self.gesture.step(&drag, ctx, out);
     }
 }
 
 impl HeldGesture {
     /// What the drag of `grip` that just latched does; `None` for one that takes hold of nothing.
-    fn start(grip: Grip, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) -> Option<Self> {
+    fn start(grip: Grip, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut DocumentQueue) -> Option<Self> {
         let graph_ctx = ctx.graph_ctx();
         let graph = graph_ctx.graph();
         // Where the press went down, not where the drag latched past its threshold.
@@ -310,9 +228,7 @@ impl HeldGesture {
                     Self::Band(SelectionUi::new(pressed_at, base))
                 }
                 CanvasGesture::Breaker(_) => Self::Cut(Scribble::new(pressed_at)),
-                CanvasGesture::Tie(_) => {
-                    Self::Tie(TieLine::new(pressed_at, graph_ctx.camera().zoom))
-                }
+                CanvasGesture::Tie(_) => Self::Tie(TieLine::new(pressed_at, ctx.camera().zoom)),
                 CanvasGesture::Pan | CanvasGesture::NewNode | CanvasGesture::Deselect => {
                     unreachable!("the camera takes a pan, and a click is no drag")
                 }
@@ -333,9 +249,9 @@ impl HeldGesture {
         }
     }
 
-    fn step(&mut self, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) {
+    fn step(&mut self, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut DocumentQueue) {
         let graph_ctx = ctx.graph_ctx();
-        let (at, zoom) = (ctx.world(drag.at), graph_ctx.camera().zoom);
+        let (at, zoom) = (ctx.world(drag.at), ctx.camera().zoom);
         match self {
             Self::Group(group) => group.step(at, graph_ctx.graph(), out),
             Self::Wire(wire) => wire.step(drag, ctx),
@@ -349,7 +265,12 @@ impl HeldGesture {
 
     /// Does what letting go means, at the pointer's place the step before left. Returns the port of
     /// a wire dropped on the bare canvas.
-    fn release(&mut self, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut Requests) -> Option<PortRef> {
+    fn release(
+        &mut self,
+        drag: &Drag,
+        ctx: CanvasCtx<'_>,
+        out: &mut DocumentQueue,
+    ) -> Option<PortRef> {
         let graph_ctx = ctx.graph_ctx();
         let graph = graph_ctx.graph();
         match self {
@@ -373,7 +294,7 @@ impl HeldGesture {
         None
     }
 
-    fn cancel(self, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+    fn cancel(self, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
         let graph = graph_ctx.graph();
         match self {
             Self::Group(group) => group.cancel(graph, out),

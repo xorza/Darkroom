@@ -18,12 +18,12 @@ use crate::core::document::Document;
 use crate::core::edit::bring_in::{BroughtIn, CarriedFrom, Entered};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
-use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::canvas_action::{CanvasAction, PaletteAction};
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::gesture::new_node_ui;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::Search;
-use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
-use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
+use crate::gui::pane::graph_ui::palette;
+use crate::gui::pane::graph_ui::palette::Search;
+use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
+use crate::gui::pane::graph_ui::palette::palette_rows::{
     Listed, Listing, PaletteRow, PaletteSources,
 };
 use crate::gui::theme::Theme;
@@ -163,7 +163,7 @@ impl<'a> PaletteEntry<'a> {
 }
 
 fn library_decl<'a>(entry: &LibraryEntry, shared: &'a SharedLibrary) -> &'a CompoundDecl {
-    let compound = shared.document(entry).graphs.compound(entry.id);
+    let compound = shared.graphs(entry).compound(entry.id);
     compound
         .expect("an entry names a compound of its file")
         .decl
@@ -267,16 +267,19 @@ impl NodePalette<'_> {
     pub(super) fn body(&self, ui: &mut Ui, search: &Search) {
         let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let canvas = move |action| UiAction::Canvas { graph, action };
+        let palette = move |action| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Palette(action),
+        };
         self.search_row(ui, search);
         MenuSeparator::new().show(ui);
         // The search field holds the focus and its scope takes the arrow keys.
-        ui.on_keys(move |press| canvas(CanvasAction::PaletteKey(press.key)));
+        ui.on_keys(move |press| palette(PaletteAction::Key(press.key)));
         ui.on_pointer(PointerWake::MOVE, move |event| {
             let PointerEvent::Moved(at) = event else {
                 unreachable!("a wake for moves alone brings {event:?}");
             };
-            canvas(CanvasAction::PalettePointer(at))
+            palette(PaletteAction::Pointer(at))
         });
         if search.rows.len() == 0 {
             Panel::vstack()
@@ -301,16 +304,19 @@ impl NodePalette<'_> {
     fn search_row(&self, ui: &mut Ui, search: &Search) {
         let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let canvas = move |action| UiAction::Canvas { graph, action };
+        let palette = move |action| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Palette(action),
+        };
         Panel::hstack()
-            .id(new_node_ui::search_row_wid())
+            .id(palette::search_row_wid())
             .size(SizeSpec::FILL_W)
             .padding((theme.space.sm, theme.space.xs))
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 TextEdit::new(search.text.as_str())
-                    .id(new_node_ui::search_field_wid())
+                    .id(palette::search_field_wid())
                     .autofocus(true)
                     // The field filters the palette rather than editing a value, so Esc closes
                     // the whole popup instead of blurring it.
@@ -319,8 +325,8 @@ impl NodePalette<'_> {
                     .style(&theme.flat_text_edit)
                     .size((Sizing::fill(1.0), Sizing::HUG))
                     .show(ui)
-                    .on_change(ui, move |query| canvas(CanvasAction::Search(query)))
-                    .on_end(ui, move |end| canvas(CanvasAction::EndSearch(end)));
+                    .on_change(ui, move |query| palette(PaletteAction::Search(query)))
+                    .on_end(ui, move |end| palette(PaletteAction::End(end)));
                 let hint = if search.rows.len() == 0 {
                     "esc close"
                 } else if self.replacing {
@@ -360,7 +366,7 @@ impl NodePalette<'_> {
                             category_row(ui, theme, idx, name, on).on_click(ui, move |_| {
                                 UiAction::Canvas {
                                     graph,
-                                    action: CanvasAction::PickCategory(idx),
+                                    action: CanvasAction::Palette(PaletteAction::Category(idx)),
                                 }
                             });
                         }
@@ -373,7 +379,7 @@ impl NodePalette<'_> {
         let theme = self.graph_ctx.theme();
         let sources = self.sources();
         let results = Scroll::vertical()
-            .id(new_node_ui::results_wid())
+            .id(palette::results_wid())
             .size(SizeSpec::FILL);
         results.show(ui, |ui| {
             Panel::vstack()
@@ -407,7 +413,7 @@ impl NodePalette<'_> {
                             row.show(ui)
                                 .on_click(ui, move |_| UiAction::Canvas {
                                     graph,
-                                    action: CanvasAction::PickNode(idx),
+                                    action: CanvasAction::Palette(PaletteAction::Pick(idx)),
                                 })
                                 .closes_overlay(ui);
                         }
@@ -427,7 +433,7 @@ impl NodePalette<'_> {
             .and_then(|listed| listed.row.entry(self.sources()))
             .and_then(PaletteEntry::description);
         Scroll::vertical()
-            .id(new_node_ui::description_wid())
+            .id(palette::description_wid())
             .size((Sizing::fill(1.0), height))
             .margin((theme.space.sm, theme.space.xs))
             .show(ui, |ui| {

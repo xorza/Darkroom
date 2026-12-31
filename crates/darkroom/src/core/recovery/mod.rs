@@ -16,17 +16,21 @@
 //!   do nothing.
 
 mod recovery_copy;
+pub(crate) mod recovery_file;
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io;
 use std::mem;
+use std::panic;
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
+use std::sync::Arc;
+use std::thread::Result as Caught;
 use std::time::Duration;
 
 use common::fs::PublicationMode;
-use common::{ErrorChain, FileLock, Id, fs, thread};
+use common::{ErrorChain, FileLock, Id, fs};
 use scenarium::Library;
 use thiserror::Error;
 
@@ -34,14 +38,14 @@ use crate::core::document::Document;
 use crate::core::document::read_document::ReadDocument;
 use crate::core::io::document;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
-use crate::core::open_document::{OpenDocument, RecoveryFile};
+use crate::core::off_frame::OffFrame;
+use crate::core::open_document::OpenDocument;
 use crate::core::recovery::recovery_copy::RecoveryCopy;
+use crate::core::recovery::recovery_file::RecoveryFile;
+use crate::core::wake::Wake;
 
 /// The least time between two writes, and so the longest an edit waits.
 const INTERVAL: Duration = Duration::from_secs(30);
-
-/// How long after a write starts the frame looks for its end.
-const WRITE_POLL: Duration = Duration::from_secs(1);
 
 /// The most crashed sessions whose copies are kept; past it the oldest go.
 const LEFT_COUNT_MAX: usize = 10;
@@ -54,7 +58,6 @@ const CLAIM_WAIT_MAX: Duration = Duration::from_secs(2);
 const FOLDER_LOCK: &str = "folder.lock";
 
 /// This session's recovery copy.
-#[derive(Debug)]
 pub(crate) struct Recovery {
     copy: RecoveryCopy,
     /// Whether a write started since the copy was last removed, so its file may be there.
@@ -63,14 +66,15 @@ pub(crate) struct Recovery {
     written: Option<u64>,
     /// When the last write started, whatever became of it.
     wrote_at: Option<Duration>,
-    /// At most one write in flight.
-    writing: Option<JoinHandle<Result<(), DocumentSaveError>>>,
+    /// At most one write in flight; its end wakes the window for the tick that takes it.
+    writing: Option<OffFrame<Result<(), DocumentSaveError>>>,
     /// How the last write ended, until a tick hands it on.
     landed: Option<Result<(), DocumentSaveError>>,
     /// Whether the last write a tick handed on had failed.
     failed: bool,
     /// The copy this session restored, removed once its own holds that work.
     restored: Option<RecoveryCopy>,
+    wake: Wake,
 }
 
 /// A crashed session's unsaved work.
@@ -109,16 +113,31 @@ pub(crate) enum UnreadCopyError {
     Load(#[from] DocumentLoadError),
 }
 
+impl fmt::Debug for Recovery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Recovery")
+            .field("copy", &self.copy)
+            .field("stands", &self.stands)
+            .field("written", &self.written)
+            .field("wrote_at", &self.wrote_at)
+            .field("writing", &self.writing)
+            .field("landed", &self.landed)
+            .field("failed", &self.failed)
+            .field("restored", &self.restored)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Recovery {
     /// Claim a new copy in `folder`, made when it is not there, and each a crashed session left.
-    /// The error is of the new one alone.
-    pub(crate) fn open(folder: &Path) -> io::Result<OpenedRecovery> {
-        Self::open_within(folder, CLAIM_WAIT_MAX)
+    /// The error is of the new one alone. The end of each write calls `wake`.
+    pub(crate) fn open(folder: &Path, wake: Wake) -> io::Result<OpenedRecovery> {
+        Self::open_within(folder, wake, CLAIM_WAIT_MAX)
     }
 
     /// [`Self::open`], offering what crashed sessions left only where the folder's lock comes free
     /// `within` this time.
-    fn open_within(folder: &Path, within: Duration) -> io::Result<OpenedRecovery> {
+    fn open_within(folder: &Path, wake: Wake, within: Duration) -> io::Result<OpenedRecovery> {
         fs::create_dir_all(folder)?;
         let claiming = FileLock::lock_within(folder.join(FOLDER_LOCK), within);
         let mut left = Vec::new();
@@ -161,6 +180,7 @@ impl Recovery {
                 landed: None,
                 failed: false,
                 restored: None,
+                wake,
             },
             left,
             unread,
@@ -180,8 +200,9 @@ impl Recovery {
             self.remove();
             return mem::take(&mut self.failed).then_some(Ok(()));
         }
-        if self.writing.as_ref().is_some_and(JoinHandle::is_finished) {
-            self.land();
+        if let Some(ended) = self.writing.as_ref().and_then(OffFrame::poll) {
+            self.writing = None;
+            self.ended(ended);
         }
         let landed = self.landed.take().filter(|landed| {
             let had_failed = mem::replace(&mut self.failed, landed.is_err());
@@ -194,13 +215,12 @@ impl Recovery {
     }
 
     /// How long after `now` a tick over `open` has something to do; `None` until the document
-    /// changes.
+    /// changes, or a write in flight ends and wakes the window.
     pub(crate) fn due(&self, open: &OpenDocument, now: Duration) -> Option<Duration> {
-        if !open.is_dirty() {
-            None
-        } else if self.writing.is_some() {
-            Some(WRITE_POLL)
-        } else if self.written == Some(open.content_revision()) {
+        if !open.is_dirty()
+            || self.writing.is_some()
+            || self.written == Some(open.content_revision())
+        {
             None
         } else {
             let from = self.wrote_at.map_or(now, |wrote_at| wrote_at + INTERVAL);
@@ -223,7 +243,8 @@ impl Recovery {
             document: document.clone(),
         };
         let path = self.copy.file.clone();
-        self.writing = Some(thread::spawn("recovery-write", move || {
+        let wake = Arc::clone(&self.wake);
+        self.writing = Some(OffFrame::spawn("recovery-write", wake, move || {
             write(&contents, path)
         }));
     }
@@ -252,24 +273,43 @@ impl Recovery {
     }
 
     /// Wait for the write in flight, and keep its outcome.
+    ///
+    /// # Panics
+    /// With the write's own panic.
     fn land(&mut self) {
-        let Some(writing) = self.writing.take() else {
-            return;
-        };
-        let landed = writing.join().expect("a recovery write does not panic");
-        if landed.is_err() {
+        if let Some(ended) = self.wait() {
+            self.ended(ended.unwrap_or_else(|panicked| panic::resume_unwind(panicked)));
+        }
+    }
+
+    /// What the write in flight comes to, once it ends; `None` with none.
+    fn wait(&mut self) -> Option<Caught<Result<(), DocumentSaveError>>> {
+        self.writing.take()?.wait()
+    }
+
+    /// Keep how a write ended.
+    fn ended(&mut self, ended: Result<(), DocumentSaveError>) {
+        if ended.is_err() {
             self.written = None;
         } else if let Some(restored) = self.restored.take() {
             restored.remove();
         }
-        self.landed = Some(landed);
+        self.landed = Some(ended);
     }
 }
 
 impl Drop for Recovery {
-    /// Work that was neither saved nor discarded stays for the next launch.
+    /// Work that was neither saved nor discarded stays for the next launch. A write that panicked
+    /// is logged alone: a second panic of a thread that already unwinds aborts the process.
     fn drop(&mut self) {
-        self.land();
+        match self.wait() {
+            None => {}
+            Some(Ok(ended)) => self.ended(ended),
+            Some(Err(_)) => tracing::error!(
+                target: "darkroom::recovery",
+                "the write of the recovery copy panicked"
+            ),
+        }
         // No tick is left to say it.
         if let Some(Err(error)) = &self.landed {
             tracing::warn!(
@@ -388,6 +428,7 @@ pub(crate) mod test_internals {
 
     use crate::core::open_document::OpenDocument;
     use crate::core::recovery::{OpenedRecovery, Recovery};
+    use crate::core::wake;
 
     impl Recovery {
         pub(crate) const fn holds_restored(&self) -> bool {
@@ -409,7 +450,7 @@ pub(crate) mod test_internals {
     pub(crate) fn leave_behind(folder: &Path, open: &OpenDocument, written: Duration) {
         let OpenedRecovery {
             mut recovery, left, ..
-        } = Recovery::open(folder).unwrap();
+        } = Recovery::open(folder, wake::internals::noop()).unwrap();
         drop(left);
         let library = Library::default();
         let _ = recovery.tick(open, &library, Duration::ZERO);

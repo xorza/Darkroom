@@ -7,7 +7,7 @@ use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::gesture::tie_ui::tie_widget::{AngleSnap, knob_angle};
+use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::{AngleSnap, knob_angle};
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};

@@ -3,8 +3,8 @@
 use palantir::{Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, VAlign, fmt};
 use scenarium::NodeStep;
 
+use crate::core::worker_record::{ExecStatus, SkipCause};
 use crate::gui::format::elapsed::Elapsed;
-use crate::gui::state::run_state::{ExecStatus, SkipCause};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 use crate::gui::widgets::icon::Icon;

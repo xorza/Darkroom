@@ -21,6 +21,7 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::path_holder::PathHolder;
 use crate::core::document::reconciled::{DocumentRepair, ForeignPath};
 use crate::core::document::tab_ref::TabRef;
@@ -29,14 +30,14 @@ use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::edit::edit_facts::EditFacts;
-use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
+use crate::core::edit::step_facts::StepFacts;
 use crate::core::io::document;
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::internals::save;
 use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::open_document::edit_report::EditReport;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
 
@@ -58,10 +59,10 @@ fn load_returns_the_document_error() {
 fn a_new_document_opens_on_the_workspace() {
     let open = OpenDocument::default();
     assert!(open.path().is_none());
-    assert_eq!(open.document.layout.all_tabs().count(), 1);
+    assert_eq!(open.document.workspace().layout().all_tabs().count(), 1);
 
     let open = OpenDocument::new_document();
-    let layout = &open.document.layout;
+    let layout = open.document.workspace().layout();
     let main = TabRef::Graph(GraphId::Main);
     assert_eq!(
         layout.all_tabs().collect::<Vec<_>>(),
@@ -101,7 +102,7 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
 
     let same = OpenDocument::load(path.clone(), &chain.library()).unwrap();
     assert!(same.report.is_empty());
-    assert!(!same.open.dirty);
+    assert!(!same.open.is_dirty());
 
     let loaded = OpenDocument::load(path, &changed).unwrap();
     assert_eq!(
@@ -125,7 +126,7 @@ fn a_node_whose_ports_changed_keeps_the_wiring_they_admit() {
             },
         ]
     );
-    assert!(loaded.open.dirty, "a save accepts the change");
+    assert!(loaded.open.is_dirty(), "a save accepts the change");
     let document = &loaded.open.document;
     assert!(document.graphs.main().find(chain.mid_id).is_some());
     assert!(document.graphs.main().ghost_node(chain.mid_id).is_none());
@@ -200,7 +201,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
             },
         }]
     );
-    assert!(loaded.open.dirty, "a save accepts the change");
+    assert!(loaded.open.is_dirty(), "a save accepts the change");
     let document = &loaded.open.document;
     assert!(document.graphs.main().find(mid_id).is_none());
     assert_eq!(
@@ -228,7 +229,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
         kept,
         "every edge that touched it is kept as a ghost"
     );
-    let compiled = Compiler::default().compile(&document.graphs, &lacking);
+    let compiled = Compiler::default().compile(&document.graphs, &lacking, &[]);
     assert!(
         compiled.contains(ProgramId::from(src_id)) && compiled.contains(ProgramId::from(dst_id))
     );
@@ -246,7 +247,7 @@ fn a_node_whose_func_is_missing_loads_as_a_ghost_node_and_attaches_again() {
         .unwrap();
     let again = OpenDocument::load(ghosted.clone(), &lacking).unwrap();
     assert!(
-        again.report.is_empty() && !again.open.dirty,
+        again.report.is_empty() && !again.open.is_dirty(),
         "a ghost that stays one is no repair: {:?}",
         again.report
     );
@@ -348,8 +349,6 @@ impl Chain {
 /// a camera move between two frames records nothing and seals nothing.
 #[test]
 fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
-    type Edit = (Option<GestureId>, GraphIntent);
-
     let fixture = DocumentFixture::sample();
     let (node, other) = (fixture.node(0), fixture.node(1));
     let DocumentFixture { document, library } = fixture;
@@ -364,27 +363,29 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     let frame = |x: f32| {
         let offset = Vec2::new(x, 0.0);
         let members = Rc::clone(&members);
-        (
-            Some(gesture),
-            GraphIntent::MoveSelection { members, offset },
-        )
+        DocumentRequest::Graph {
+            graph: GraphId::Main,
+            intent: GraphIntent::MoveSelection { members, offset },
+            gesture: Some(gesture),
+        }
     };
     // Moving and selecting remeasure nothing; each step touches the main graph, and a camera
     // move, which records no step, touches none.
-    let main = EditFacts {
+    let main = EditReport {
+        facts: StepFacts {
+            saved: true,
+            touched: Touched::Graph(GraphId::Main),
+            ..StepFacts::NONE
+        },
         committed: true,
-        touched: Touched::Graph(GraphId::Main),
-        ..EditFacts::NONE
+        refused: None,
     };
 
-    let mut drain = |open: &mut OpenDocument, edits: Vec<Edit>, facts: EditFacts| {
-        for (gesture, intent) in edits {
-            match gesture {
-                Some(gesture) => queue.extend_graph_in(gesture, GraphId::Main, [intent]),
-                None => queue.push_graph(GraphId::Main, intent),
-            }
+    let mut drain = |open: &mut OpenDocument, edits: Vec<DocumentRequest>, report: EditReport| {
+        for edit in edits {
+            queue.push(edit);
         }
-        assert_eq!(open.drain_requests(&mut queue, &library), facts);
+        assert_eq!(open.drain_requests(&mut queue, &library), report);
     };
 
     drain(&mut open, vec![frame(5.0)], main);
@@ -394,16 +395,19 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     };
     drain(
         &mut open,
-        vec![(None, GraphIntent::SetViewport { to: zoomed })],
-        EditFacts::NONE,
+        vec![DocumentRequest::Navigate(Navigation::SetViewport {
+            graph: GraphId::Main,
+            to: zoomed,
+        })],
+        EditReport::default(),
     );
     drain(&mut open, vec![frame(9.0)], main);
     drain(
         &mut open,
         vec![
             frame(12.0),
-            (
-                None,
+            DocumentRequest::edit(
+                GraphId::Main,
                 GraphIntent::SetSelection {
                     to: BTreeSet::from([ItemId::Node(other)]),
                 },
@@ -492,7 +496,7 @@ fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
         "a move and a selection keep it"
     );
     assert_eq!(open.definition_revision(), 0, "and leave each definition");
-    assert!(open.dirty, "a move is an edit");
+    assert!(open.is_dirty(), "a move is an edit");
     drain(
         &mut open,
         GraphIntent::RenameNode {
@@ -514,15 +518,15 @@ fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
         GraphRevision::default(),
         "an edit of the main graph leaves another graph's revision"
     );
-    open.dirty = false;
+    open.set_dirty(false);
     let _ = open.undo();
-    assert!(open.dirty, "undo dirties");
+    assert!(open.is_dirty(), "undo dirties");
     let restored = open.graph_revision(GraphId::Main);
     assert_ne!(restored, removed, "undo brings the node back");
 
-    open.dirty = false;
+    open.set_dirty(false);
     let _ = open.redo();
-    assert!(open.dirty, "redo dirties");
+    assert!(open.is_dirty(), "redo dirties");
     assert_ne!(
         open.graph_revision(GraphId::Main),
         restored,
@@ -646,10 +650,10 @@ fn wiring_the_library_refuses_is_removed_at_load() {
         graph.subscribe(EventPort::new(producer, PortId::new(1)), consumer);
     });
     assert!(declared.report.is_empty());
-    assert!(!declared.open.dirty);
+    assert!(!declared.open.is_dirty());
 
     let refused = |loaded: &LoadedDocument| {
-        assert!(loaded.open.dirty);
+        assert!(loaded.open.is_dirty());
         assert_eq!(
             loaded.open.document.graphs.main().wiring().bindings().len(),
             0
@@ -758,7 +762,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
             },
         }]
     );
-    assert!(outside.open.dirty);
+    assert!(outside.open.is_dirty());
 }
 
 /// The sample project opens on the editor's own library with nothing to repair, as plain RON, its
@@ -779,10 +783,10 @@ fn the_sample_project_opens_clean() {
     let shared = shared_library::scan(&sample.parent().unwrap().join("library"));
     let mut shares = 0;
     for (&id, side) in &open.document.sides {
-        if let Some(synced) = &side.synced {
-            let theirs = shared.document(shared.entry(id).unwrap());
+        if let Some(synced) = &side.marks.synced {
+            let theirs = shared.graphs(shared.entry(id).unwrap());
             let held = Synced {
-                library: DefinitionDigest::of(&theirs.graphs, id),
+                library: DefinitionDigest::of(theirs, id),
                 local: DefinitionDigest::of(&open.document.graphs, id),
             };
             assert_eq!(*synced, held, "{id:?}");
@@ -840,7 +844,7 @@ fn a_path_of_another_system_is_reported_and_leaves_the_document_clean() {
     );
     assert_eq!(loaded.report.reconciled.foreign_paths, foreign);
     assert!(loaded.report.reconciled.repairs.is_empty());
-    assert!(!loaded.open.dirty);
+    assert!(!loaded.open.is_dirty());
     assert_eq!(
         loaded.report.to_string(),
         "the document names 1 path(s) this system cannot read as written"
@@ -860,13 +864,16 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
         mut document,
         library,
     } = fixture;
-    document.layout = OpenDocument::new_document().document.layout;
+    *document.workspace_mut() = OpenDocument::new_document().document.workspace().clone();
     insert_compound(
         &mut document,
         held,
         Compound::new("held", Interface::default()),
     );
-    document.enter(held, None);
+    document.navigate(Navigation::Enter {
+        compound: held,
+        through: None,
+    });
     save(&document, &library, &path);
     let text = fs::read_to_string(&path).unwrap();
     let ratio = text.find("Ratio(").unwrap() + "Ratio(".len();
@@ -893,9 +900,9 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
         report.reconciled.repairs[0].to_string(),
         "reset the panes: split size Ratio(7.5) out of bounds"
     );
-    let tabs: Vec<TabRef> = open.document.layout.all_tabs().collect();
+    let tabs: Vec<TabRef> = open.document.workspace().layout().all_tabs().collect();
     assert_eq!(tabs, [TabRef::Graph(GraphId::Main)]);
-    assert_eq!(open.document.active(), GraphId::Main);
+    assert_eq!(open.document.workspace().active(), GraphId::Main);
     assert_eq!(open.document.graphs, document.graphs);
     assert_eq!(open.document.main_view, document.main_view);
     assert!(open.is_dirty(), "a save keeps the reset");
@@ -1009,7 +1016,10 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
     );
     assert_eq!(loaded.open.document(), &document, "kept as written");
     assert!(loaded.report.reconciled.repairs.is_empty());
-    assert!(!loaded.open.dirty, "a type kept as written is no change");
+    assert!(
+        !loaded.open.is_dirty(),
+        "a type kept as written is no change"
+    );
 
     let ghost = NodeId::from_u128(9);
     let gone = internals::stub_func(FuncId::from_u128(99), "gone").build();
@@ -1039,7 +1049,7 @@ fn a_compounds_unknown_type_is_reported_and_its_repairs_name_the_compound() {
              its id"
         )
     );
-    assert!(loaded.open.dirty);
+    assert!(loaded.open.is_dirty());
 }
 
 /// A save over the file as this document left it meets no conflict, twice in a row and once it is
@@ -1152,15 +1162,18 @@ fn an_edit_of_the_app_leaves_the_active_graph() {
             library,
         } = fixture;
         if tabbed {
-            document.enter(id, None);
+            document.navigate(Navigation::Enter {
+                compound: id,
+                through: None,
+            });
             document.activate(GraphId::Main);
         }
         let mut open = OpenDocument::over(document);
         let to = "Renamed".to_owned();
         let edit = DocumentRequest::edit(graph, GraphIntent::RenameNode { node_id, to });
-        let facts = open.commit([edit], &library, source);
-        assert_eq!(facts.touched, Touched::Graph(graph));
-        open.document.active() == graph
+        let report = open.commit([edit], &library, source);
+        assert_eq!(report.facts.touched, Touched::Graph(graph));
+        open.document.workspace().active() == graph
     };
     assert!(active(EditSource::Pane, true));
     assert!(!active(EditSource::App, true));
@@ -1178,7 +1191,7 @@ fn a_request_about_a_graph_that_went_out_does_nothing() {
     let kept = fixture.node_at(Vec2::ZERO);
     let DocumentFixture { document, library } = fixture;
     let mut open = OpenDocument::over(document);
-    let layout = open.document().layout.clone();
+    let layout = open.document().workspace().layout().clone();
 
     let rename = |graph, node_id| {
         let to = "Renamed".to_owned();
@@ -1187,14 +1200,14 @@ fn a_request_about_a_graph_that_went_out_does_nothing() {
     let gone = GraphId::Compound(id);
     let requests = [
         rename(gone, node_id),
-        DocumentRequest::Show(TabRef::Graph(gone)),
+        DocumentRequest::Navigate(Navigation::Show(TabRef::Graph(gone))),
         rename(GraphId::Main, kept),
     ];
-    let facts = open.commit(requests, &library, EditSource::Pane);
-    assert_eq!(facts.touched, Touched::Graph(GraphId::Main));
+    let report = open.commit(requests, &library, EditSource::Pane);
+    assert_eq!(report.facts.touched, Touched::Graph(GraphId::Main));
     let document = open.document();
-    assert_eq!(document.layout, layout);
-    assert_eq!(document.active(), GraphId::Main);
+    assert_eq!(*document.workspace().layout(), layout);
+    assert_eq!(document.workspace().active(), GraphId::Main);
     let name = &document.graphs.main().find(kept).unwrap().name;
     assert_eq!(name.as_deref(), Some("Renamed"));
 }

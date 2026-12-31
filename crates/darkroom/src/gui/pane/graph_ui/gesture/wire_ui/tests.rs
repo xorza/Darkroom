@@ -1,6 +1,6 @@
 use super::*;
 use scenarium::internals::test_graph::TestGraph;
-use scenarium::{DataType, NodeId};
+use scenarium::{DataType, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
@@ -161,6 +161,8 @@ fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
         held.is_empty(),
         "a wire still held commits nothing: {held:?}"
     );
+    let input = PortRef::input(consumer, PortId::new(1));
+    assert_eq!(h.graph_ui.gestures.snapped(), Some(Glyph::Port(input)));
 
     h.ui.release(PointerButton::Left);
     let released = h.frame();

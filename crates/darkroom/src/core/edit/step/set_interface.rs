@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::core::document::Document;
 use crate::core::document::touched::Touched;
 use crate::core::document::wire_key::WireKey;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::{SetTies, TiesDraft};
+use crate::core::edit::step_facts::StepFacts;
 
 /// An edit of one compound's interface: scenarium's [`InterfaceChange`], which holds both
 /// interfaces and each binding the new one does not hold in any graph, and in each graph's view
@@ -84,7 +84,7 @@ impl SetInterface {
     /// The ports of every instance and both boundary nodes change, in every graph that places one.
     /// The ghosts an update makes in the compound's own graph go with it, as the library's
     /// definition takes its place next, so they are not counted.
-    pub(super) fn facts(&self) -> EditFacts {
+    pub(super) fn facts(&self) -> StepFacts {
         let replaced = match self.change.fate() {
             RefusedFate::Drop => None,
             RefusedFate::Ghost => Some(GraphId::Compound(self.change.id())),
@@ -100,13 +100,14 @@ impl SetInterface {
             RefusedFate::Drop => (count, 0),
             RefusedFate::Ghost => (0, count),
         };
-        EditFacts {
+        StepFacts {
+            saved: true,
             dropped,
             ghosted,
             touched: Touched::Several,
             program: true,
             definition: true,
-            ..EditFacts::NONE
+            ..StepFacts::NONE
         }
     }
 }

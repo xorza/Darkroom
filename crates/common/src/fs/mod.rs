@@ -55,6 +55,13 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+/// The folder `from` renamed to `to`, which takes the place of no file and of no folder that holds
+/// something. [`rename`] does so on Unix alone: on Windows it puts the folder in a file's place.
+/// Whether an empty folder at `to` gives way is the system's.
+pub fn rename_dir(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    platform::rename_dir(from.as_ref(), to.as_ref())
+}
+
 pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     fs::remove_file(path)
 }

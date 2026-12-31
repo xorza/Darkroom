@@ -1,18 +1,18 @@
 //! [`AppCommand`]: what a surface asks of the shell. Data only: `App::run_command` does the work,
 //! as it owns the document, runtime, preferences and dialogs they bridge.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use lens::MlModelPaths;
 use palantir::{Screenshot, ScreenshotError};
 use scenarium::{CompoundId, GraphId, Node, NodeAddr, NodeId, ProgramId};
 
 use crate::core::edit::const_target::ConstTarget;
-use crate::core::io::document::LoadedFile;
-use crate::core::io::document::error::DocumentLoadError;
+use crate::core::io::preferences::ml_model_kind::MlModelKind;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::core::runtime_host::run_ask::RunAsk;
 use crate::core::status_log::StatusFamily;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick};
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::path_type::PathType;
 
 /// What only the shell can do, run in `App::update`: each needs `&mut App`, a blocking dialog, or
@@ -26,13 +26,11 @@ pub(crate) enum AppCommand {
     /// viewer.
     OpenImage,
     Run(RunCommand),
+    /// Show the image of one node in the viewer that follows, and run what it takes: in that order, as
+    /// the program holds what the viewers show.
+    Look(ProgramId),
     /// Pick a file for one of the ML nodes' models, in a blocking dialog.
     PickMlModel(MlModelKind),
-    /// Take `path` for one of the ML nodes' models, or none.
-    SetMlModel {
-        kind: MlModelKind,
-        path: Option<PathBuf>,
-    },
     /// Look again at the file one of the ML nodes' models names.
     RecheckMlModel(MlModelKind),
     /// Pick the library folder, in a blocking dialog.
@@ -61,19 +59,16 @@ pub(crate) enum AppCommand {
     PickPath(PathPick),
     /// An image of the window, and the full-resolution image a viewer draws.
     View(ViewCommand),
+    /// Open a page over the window in place of the one that is, or close it.
+    Sheet(Option<Sheet>),
     /// As Ctrl+Z.
     Undo,
     /// As Ctrl+Shift+Z.
     Redo,
     /// Quit the app, through the unsaved-changes prompt.
     Quit,
-    /// Open the archive at `path`, unpacked by now, in place of the document that stands.
-    LandOpen {
-        path: PathBuf,
-        loaded: Result<Box<LoadedFile>, DocumentLoadError>,
-    },
-    /// Go on with the quit that waited for the export, written by now.
-    LandQuit,
+    /// Go on with the open or the quit that waited for a file job, which ended by now.
+    Land,
     /// Set one choice of the preferences.
     Prefer(PreferenceEdit),
     /// Open a web page in the browser.
@@ -134,13 +129,7 @@ pub(crate) enum ViewCommand {
 /// drive the toolbar's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunCommand {
-    Once,
-    /// Evaluate the upstream cone of every preview that is not disabled, as Run on Change does.
-    Previews,
-    /// Evaluate one program node's upstream cone and deliver its outputs.
-    Node(ProgramId),
-    /// Bring what a viewer shows of one node up to date, asked for beside the request that shows it.
-    View(ProgramId),
+    Ask(RunAsk),
     /// Remove one authored node's compiled runtime-cache cone, in every instance of its graph,
     /// from RAM and disk.
     EvictCache(NodeAddr),
@@ -148,32 +137,8 @@ pub(crate) enum RunCommand {
     /// store now; raised when its cache mode gains the disk bit.
     FlushCache(NodeAddr),
     Cancel,
-    /// Start the worker's event loop (emitter events → run subscribers).
-    StartEvents,
+    /// Stop the worker's event loop.
     StopEvents,
-}
-
-/// Which of the ML nodes' model files a Browse pick sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum MlModelKind {
-    Denoise,
-    StarRemoval,
-}
-
-impl MlModelKind {
-    pub(crate) const fn path_mut(self, paths: &mut MlModelPaths) -> &mut Option<PathBuf> {
-        match self {
-            Self::Denoise => &mut paths.denoise,
-            Self::StarRemoval => &mut paths.star_removal,
-        }
-    }
-
-    pub(crate) fn path(self, paths: &MlModelPaths) -> Option<&Path> {
-        match self {
-            Self::Denoise => paths.denoise.as_deref(),
-            Self::StarRemoval => paths.star_removal.as_deref(),
-        }
-    }
 }
 
 /// A click on a path editor's pick button: what to set and the path type that chooses the dialog

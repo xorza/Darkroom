@@ -16,7 +16,6 @@ use crate::core::document::graph_view::GraphView;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::touched::Touched;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::step::change::Change;
 use crate::core::edit::step::graph_step::GraphStep;
@@ -35,6 +34,7 @@ use crate::core::edit::step::set_side::SetSide;
 use crate::core::edit::step::set_subscription::SetSubscription;
 use crate::core::edit::step::set_ties::SetTies;
 use crate::core::edit::step::undo_step::UndoStep;
+use crate::core::edit::step_facts::StepFacts;
 
 const fn main(step: GraphStep) -> UndoStep {
     UndoStep::Graph {
@@ -134,9 +134,8 @@ fn tie_removal() -> UndoStep {
 /// here rather than as a save prompt that never fires, a drag that pays for two record passes, or
 /// a removed node's cache entries left behind:
 ///
-/// - **dirties**: navigation (selection, stacking) leaves the unsaved flag alone; graph data and
-///   layout flip it.
-/// - **facts**: only a node coming or going changes the node set, and a name or a side is all that
+/// - **saved**: navigation (selection, stacking) changes no saved content; graph data and layout do.
+/// - **the rest**: only a node coming or going changes the node set, and a name or a side is all that
 ///   a digest reads and a run does not. A move, a tie, a stacking and a selection leave what a
 ///   digest reads.
 ///
@@ -146,72 +145,65 @@ fn tie_removal() -> UndoStep {
 fn every_kind_answers_the_frame_questions() {
     let node_id = NodeId::unique();
     let port = InputPort::new(node_id, PortId::new(1));
-    // (what, step, (dirties, facts))
+    // (what, step, facts)
     let cases = [
         (
             "node removal",
             node_removal(),
-            (
-                true,
-                EditFacts {
-                    node_set: true,
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                node_set: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "move",
             set_poss(node_id, Vec2::ZERO, Vec2::new(5.0, 5.0)),
-            (true, EditFacts::NONE),
+            StepFacts {
+                saved: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "rename",
             renamed(node_id, "a", "a-much-longer-title"),
-            (
-                true,
-                EditFacts {
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "value edit",
             set_input(port, Some(constant(1.0)), Some(constant(2.0))),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "const editor appears",
             set_input(port, None, Some(constant(1.0))),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "const editor leaves, as a wire commit does",
             set_input(port, Some(constant(1.0)), None),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "a kept constant cleared leaves the value column",
@@ -223,14 +215,12 @@ fn every_kind_answers_the_frame_questions() {
                 },
                 ties: SetTies::default(),
             }))),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "a ghost wire cleared, as an unbound input, shows no constant either",
@@ -245,21 +235,19 @@ fn every_kind_answers_the_frame_questions() {
                 },
                 ties: SetTies::default(),
             }))),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "selection",
             main(GraphStep::Selection(SetSelection {
                 toggled: BTreeSet::from([ItemId::Node(node_id)]),
             })),
-            (false, EditFacts::NONE),
+            StepFacts::NONE,
         ),
         (
             "depth",
@@ -267,7 +255,7 @@ fn every_kind_answers_the_frame_questions() {
                 node_id,
                 z: Change { from: 0, to: 7 },
             })),
-            (false, EditFacts::NONE),
+            StepFacts::NONE,
         ),
         (
             "cache mode",
@@ -278,14 +266,12 @@ fn every_kind_answers_the_frame_questions() {
                     to: CacheMode::ALWAYS,
                 }),
             })),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "subscription",
@@ -300,14 +286,12 @@ fn every_kind_answers_the_frame_questions() {
                 },
                 ties: SetTies::default(),
             })),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "a ghost subscription cleared takes the port it showed",
@@ -322,16 +306,21 @@ fn every_kind_answers_the_frame_questions() {
                 },
                 ties: SetTies::default(),
             })),
-            (
-                true,
-                EditFacts {
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
-        ("tie removal", tie_removal(), (true, EditFacts::NONE)),
+        (
+            "tie removal",
+            tie_removal(),
+            StepFacts {
+                saved: true,
+                ..StepFacts::NONE
+            },
+        ),
         (
             "compound insertion",
             UndoStep::Compound(Box::new(SetCompound::insertion(
@@ -340,17 +329,15 @@ fn every_kind_answers_the_frame_questions() {
                 CompoundSide::new(&Compound::new("inner", Interface::default()).graph),
                 3,
             ))),
-            (
-                true,
-                EditFacts {
-                    node_set: true,
-                    entered_ghosts: 3,
-                    touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                node_set: true,
+                entered_ghosts: 3,
+                touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "definition updated",
@@ -366,44 +353,33 @@ fn every_kind_answers_the_frame_questions() {
                 },
                 ghosted: 3,
             })),
-            (
-                true,
-                EditFacts {
-                    node_set: true,
-                    entered_ghosts: 3,
-                    touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                node_set: true,
+                entered_ghosts: 3,
+                touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "compound marked shared",
             UndoStep::Side(SetSide {
                 id: CompoundId::from_u128(9),
                 marks: Change {
-                    from: SideMarks {
-                        shared: false,
-                        synced: None,
-                        follows: false,
-                        locked: false,
-                    },
+                    from: SideMarks::default(),
                     to: SideMarks {
                         shared: true,
-                        synced: None,
-                        follows: false,
-                        locked: false,
+                        ..SideMarks::default()
                     },
                 },
             }),
-            (
-                true,
-                EditFacts {
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
         (
             "compound renamed",
@@ -414,28 +390,24 @@ fn every_kind_answers_the_frame_questions() {
                     to: "Clean".to_owned(),
                 },
             }),
-            (
-                true,
-                EditFacts {
-                    definition: true,
-                    touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                definition: true,
+                touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
+                ..StepFacts::NONE
+            },
         ),
         (
             "interface edit dropping a constant",
             interface_port_removal(),
-            (
-                true,
-                EditFacts {
-                    dropped: 1,
-                    touched: Touched::Several,
-                    program: true,
-                    definition: true,
-                    ..EditFacts::NONE
-                },
-            ),
+            StepFacts {
+                saved: true,
+                dropped: 1,
+                touched: Touched::Several,
+                program: true,
+                definition: true,
+                ..StepFacts::NONE
+            },
         ),
     ];
     let kind = |step: &UndoStep| {
@@ -461,21 +433,17 @@ fn every_kind_answers_the_frame_questions() {
     };
     let covered: BTreeSet<u8> = cases.iter().map(|(_, step, _)| kind(step)).collect();
     assert_eq!(covered.len(), 14, "a case for every kind");
-    for (what, step, answers) in &cases {
+    for (what, step, expected) in &cases {
         assert!(
             !step.is_noop(),
             "{what}: a degenerate step would pin nothing"
         );
         // Each graph's step also touches the graph it lands in, the main graph here.
-        let (dirties, mut facts) = *answers;
+        let mut facts = *expected;
         if let UndoStep::Graph { .. } = step {
             facts.touched = Touched::Graph(GraphId::Main);
         }
-        assert_eq!(
-            (step.dirties_document(), step.facts()),
-            (dirties, facts),
-            "{what}"
-        );
+        assert_eq!(step.facts(), facts, "{what}");
     }
 }
 

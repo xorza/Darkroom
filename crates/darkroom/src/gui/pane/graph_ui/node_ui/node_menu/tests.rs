@@ -6,7 +6,9 @@ use scenarium::{Binding, GraphId, InputPort, NodeId, PortId, ProgramId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::runtime_host::run_ask::RunAsk;
 use crate::gui::command::Command;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command_menu::{MenuRow, NODE_MENU};
@@ -241,7 +243,7 @@ fn run_pick_names_the_opened_node_and_edits_nothing() {
     assert!(
         matches!(
             h.commands[..],
-            [AppCommand::Run(RunCommand::Node(program_id))] if program_id == ProgramId::from(a),
+            [AppCommand::Run(RunCommand::Ask(RunAsk::Node(program_id)))] if program_id == ProgramId::from(a),
         ),
         "the run names the node the menu opened on: {:?}",
         h.commands
@@ -346,7 +348,14 @@ fn an_instances_menu_offers_its_compounds_commands() {
         ])
     );
     pick(&mut h, instance, Command::OpenCompound);
-    assert_eq!(h.entries, [(id, Some(InstancePath::new(&[instance])))]);
+    let through = Some(InstancePath::new(&[instance]));
+    assert_eq!(
+        h.navigations,
+        [Navigation::Enter {
+            compound: id,
+            through
+        }]
+    );
     let expanded = pick(&mut h, instance, Command::ExpandCompound);
     assert!(
         expanded.iter().any(
@@ -361,7 +370,7 @@ fn an_instances_menu_offers_its_compounds_commands() {
         h.compound_edits
     );
 
-    h.document_mut().sides.get_mut(&id).unwrap().locked = true;
+    h.document_mut().sides.get_mut(&id).unwrap().marks.locked = true;
     pick(&mut h, instance, Command::ToggleLock);
     assert!(
         matches!(h.compound_edits[..], [CompoundIntent::SetLocked { id: locked, locked: false }] if locked == id),
@@ -370,7 +379,7 @@ fn an_instances_menu_offers_its_compounds_commands() {
     );
 
     let side = h.document_mut().sides.get_mut(&id).unwrap();
-    (side.locked, side.follows) = (false, true);
+    (side.marks.locked, side.marks.follows) = (false, true);
     open_menu(&mut h, instance);
     // A graph that follows the library takes no edit, so Make Unique waits for Make Local.
     assert_eq!(

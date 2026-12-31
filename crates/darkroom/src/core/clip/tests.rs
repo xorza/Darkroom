@@ -18,9 +18,9 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_queue::DocumentQueue;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::OpenDocument;
+use crate::core::open_document::edit_report::EditReport;
 
 /// A document holding compound `id`, one node inside it, and one instance of it in the main
 /// graph; returns the instance's id.
@@ -31,7 +31,7 @@ fn holder(fixture: &mut DocumentFixture, id: CompoundId) -> NodeId {
     fixture.add_instance(id)
 }
 
-fn paste(open: &mut OpenDocument, library: &Library, text: &str) -> EditFacts {
+fn paste(open: &mut OpenDocument, library: &Library, text: &str) -> EditReport {
     let clip = Clip::parse(text).expect("the text is a clip");
     let mut queue = DocumentQueue::default();
     let plan = clip
@@ -93,7 +93,7 @@ fn a_paste_brings_its_compounds_by_digest() {
     let id = CompoundId::from_u128(1);
     let mut source = DocumentFixture::default();
     let instance = holder(&mut source, id);
-    source.document.sides.get_mut(&id).unwrap().locked = true;
+    source.document.sides.get_mut(&id).unwrap().marks.locked = true;
     let text = clip_of(&source, instance).to_text();
     assert!(text.starts_with(HEADER));
     let variants = WithUnknownField::each_struct(&text);
@@ -223,8 +223,8 @@ fn a_clip_naming_a_func_this_library_lacks() {
     );
 
     let mut open = OpenDocument::over(Document::default());
-    let facts = paste(&mut open, &lacking, &copy(instance).to_text());
-    assert_eq!(facts.entered_ghosts, 1);
+    let report = paste(&mut open, &lacking, &copy(instance).to_text());
+    assert_eq!(report.facts.entered_ghosts, 1);
     let document = open.document();
     assert_eq!(placed(document), [id]);
     let held = &document.graphs.compound(id).unwrap().graph;
@@ -393,7 +393,7 @@ fn a_nested_clip_pastes_in_any_order() {
     enclosing.graph.add(Node::instance(inner));
     insert_compound(&mut source.document, outer, enclosing);
     let instance = source.add_instance(outer);
-    source.document.sides.get_mut(&inner).unwrap().locked = true;
+    source.document.sides.get_mut(&inner).unwrap().marks.locked = true;
     let mut reversed = clip_of(&source, instance);
     let order = |clip: &Clip| {
         clip.compounds
@@ -410,7 +410,7 @@ fn a_nested_clip_pastes_in_any_order() {
         assert_eq!(graphs.compound(id), source.document.graphs.compound(id));
     }
     assert_eq!(placed(open.document()), [outer]);
-    let locks = [outer, inner].map(|id| open.document().sides[&id].locked);
+    let locks = [outer, inner].map(|id| open.document().sides[&id].marks.locked);
     assert_eq!(locks, [false, true]);
 }
 
@@ -454,8 +454,8 @@ fn a_second_paste_finds_the_definition_the_first_brought() {
             (&mut own, 1 + pastes, [Some(&out), None]),
             (&mut other, pastes, [None, Some(&model)]),
         ] {
-            let facts = paste(open, &library, &text);
-            assert_eq!(facts.entered_ghosts, 0);
+            let report = paste(open, &library, &text);
+            assert_eq!(report.facts.entered_ghosts, 0);
             let document = open.document();
             assert_eq!(placed(document), vec![id; instances]);
             assert_eq!(document.graphs.compounds().len(), 1);

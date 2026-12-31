@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::touched::Touched;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::set_compound::SetCompound;
@@ -18,6 +17,7 @@ use crate::core::edit::step::set_compound_name::SetCompoundName;
 use crate::core::edit::step::set_definition::SetDefinition;
 use crate::core::edit::step::set_interface::SetInterface;
 use crate::core::edit::step::set_side::SetSide;
+use crate::core::edit::step_facts::StepFacts;
 
 /// One self-contained entry of the undo history: an edit of one graph of the document and its
 /// view, or of the set of graphs, a compound's definition or its interface.
@@ -81,20 +81,9 @@ impl UndoStep {
         }
     }
 
-    pub(crate) fn dirties_document(&self) -> bool {
+    pub(crate) fn facts(&self) -> StepFacts {
         match self {
-            Self::Graph { step, .. } => step.kind().dirties_document(),
-            Self::Compound(_)
-            | Self::Interface(_)
-            | Self::CompoundName(_)
-            | Self::Side(_)
-            | Self::Definition(_) => true,
-        }
-    }
-
-    pub(crate) fn facts(&self) -> EditFacts {
-        match self {
-            Self::Graph { graph, step } => EditFacts {
+            Self::Graph { graph, step } => StepFacts {
                 touched: Touched::Graph(*graph),
                 ..step.kind().facts()
             },
@@ -102,9 +91,10 @@ impl UndoStep {
             Self::Interface(step) => step.facts(),
             Self::CompoundName(step) => step.facts(),
             // A side holds no node and no port, but the copy's last share.
-            Self::Side(_) => EditFacts {
+            Self::Side(_) => StepFacts {
+                saved: true,
                 definition: true,
-                ..EditFacts::NONE
+                ..StepFacts::NONE
             },
             Self::Definition(step) => step.facts(),
         }

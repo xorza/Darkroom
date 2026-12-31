@@ -25,7 +25,7 @@ fn no_module_of_core_imports_against_the_order() {
             &["off_frame", "preview_func", "worker_bridge"],
             &["document"],
             &["view_tap"],
-            &["runtime_library"],
+            &["runtime_library", "worker_record"],
             &["edit", "io"],
             &["clip", "open_document", "runtime_host", "shared_library"],
             &["recovery"],
@@ -41,7 +41,7 @@ fn no_module_of_gui_imports_against_the_order() {
     ModuleOrder {
         within: "gui",
         tiers: &[
-            &["dialogs", "node_key", "path_type", "state"],
+            &["dialogs", "path_type", "state"],
             &["format", "port_ref"],
             &["theme"],
             &["frame"],
@@ -71,10 +71,28 @@ fn no_module_of_the_graph_pane_imports_against_the_order() {
             &["draw", "node_ui"],
             &["canvas_scene"],
             &["canvas_ctx"],
+            &["aim"],
+            &["palette"],
             &["gesture"],
             &["pane_header", "zoom_bar"],
         ],
         outside: &["test_internals"],
+        kept: &[],
+    }
+    .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+}
+
+/// The parts panes share stand below them, so no pane reaches into another.
+#[test]
+fn no_module_of_the_panes_imports_against_the_order() {
+    ModuleOrder {
+        within: "gui::pane",
+        tiers: &[
+            &["fill_chip", "node_parts", "port_dot"],
+            &["interface_table"],
+            &["graph_ui", "image_viewer", "inspector"],
+        ],
+        outside: &[],
         kept: &[],
     }
     .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));

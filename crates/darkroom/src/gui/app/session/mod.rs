@@ -12,18 +12,19 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{EditableLabel, Key, Modifiers, OpenEdit, TabGroup, TabGroupId};
+use palantir::{EditableLabel, Key, Modifiers, TabGroup, TabGroupId};
 use scenarium::{CompoundId, GraphId, Library};
 
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
-use crate::core::io::preferences::Preferences;
+use crate::core::edit::preview_spawn::PreviewSpawn;
 use crate::core::open_document::{EditSource, OpenDocument};
-use crate::gui::app::awaited::Awaited;
 use crate::gui::app::document_dialog::DocumentDialog;
-use crate::gui::command::{Availability, Command};
+use crate::gui::app::waiting::Awaited;
+use crate::gui::command::{Availability, Command, PaneAsk};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -31,10 +32,8 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use crate::gui::main_window::{dock_panes, sheet};
-use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
+use crate::gui::main_window::dock_panes;
 use crate::gui::stage::Stage;
-use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Debug)]
@@ -80,28 +79,28 @@ impl Session {
     pub(crate) fn answer(&mut self, action: UiAction, stage: &mut Stage<'_, AppCtx<'_>>) {
         match action {
             UiAction::Command { command, at } => {
-                let active = self.open.document().active();
+                let active = self.open.document().workspace().active();
                 self.raise(active, command, at, stage);
             }
             UiAction::PaneCommand { graph, command, at } => {
                 self.raise(graph, command, Some(at), stage);
             }
             UiAction::App(command) => stage.out.push_app(command),
-            UiAction::Document(request) => stage.out.document().push(request),
+            UiAction::Document(request) => stage.out.document.push(request),
             UiAction::Interface { compound, edit } => {
                 self.edit_interface(compound, edit, stage);
             }
             UiAction::SetConst { target, value } => {
                 let graphs = &self.open.document().graphs;
                 if let Some(request) = target.set(value, graphs, stage.ctx.library()) {
-                    stage.out.document().push(request);
+                    stage.out.document.push(request);
                 }
             }
             UiAction::Library { compound, action } => {
                 let graph = GraphId::Compound(compound);
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
                     let doc = DocCtx::new(stage.ctx, &self.open);
-                    let ctx = GraphCtx::of(doc, graph, stage.window.display());
+                    let ctx = GraphCtx::of(doc, graph);
                     self.main_window
                         .answer_library(compound, action, &mut stage.with(ctx));
                 }
@@ -109,12 +108,11 @@ impl Session {
             UiAction::Canvas { graph, action } => {
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
                     let doc = DocCtx::new(stage.ctx, &self.open);
-                    let ctx = GraphCtx::of(doc, graph, stage.window.display());
+                    let ctx = GraphCtx::of(doc, graph);
                     self.main_window.answer_canvas(action, &mut stage.with(ctx));
                 }
             }
             UiAction::Escape(mods) => self.escape(mods, stage),
-            UiAction::CloseSheet => self.main_window.sheet = None,
             UiAction::RenameTab(compound) => {
                 EditableLabel::start_editing(stage.commands, dock_panes::rename_wid(compound));
             }
@@ -127,7 +125,7 @@ impl Session {
             UiAction::AddPreview { graph, output, pos } => {
                 let library = stage.ctx.library();
                 if let Some(plan) = PreviewSpawn::plan(library, graph, output, pos) {
-                    stage.out.push_plan(graph, plan);
+                    stage.out.document.push_plan(graph, plan);
                 }
             }
             UiAction::Viewer { target, action } => {
@@ -145,16 +143,16 @@ impl Session {
         if self.main_window.cancel(&mut stage.with(ctx)) || mods != Modifiers::NONE {
             return;
         }
-        if ctx.document().filled().is_some() {
-            stage.out.document().push(DocumentRequest::Fill(None));
+        if ctx.document().workspace().filled().is_some() {
+            stage.out.document.navigate(Navigation::Fill(None));
             return;
         }
         let graph = ctx.active();
-        if !GraphCtx::of(ctx, graph, stage.window.display())
-            .selected()
-            .is_empty()
-        {
-            stage.out.push_graph(graph, GraphIntent::clear_selection());
+        if !GraphCtx::of(ctx, graph).selected().is_empty() {
+            stage
+                .out
+                .document
+                .push_graph(graph, GraphIntent::clear_selection());
         }
     }
 
@@ -162,12 +160,12 @@ impl Session {
     /// asked, to the focused one; or give it back, where a tab fills it.
     fn fill_window(&self, at: Option<Vec2>, stage: &mut Stage<'_, AppCtx<'_>>) {
         let document = self.open.document();
-        let layout = &document.layout;
+        let layout = document.workspace().layout();
         let is_under = |id: TabGroupId| {
             let pane = stage.window.rect(id.pane_id(MainWindow::dock_wid()));
             at.is_some_and(|at| pane.is_some_and(|pane| pane.contains(at)))
         };
-        let tab = if document.filled().is_some() {
+        let tab = if document.workspace().filled().is_some() {
             None
         } else {
             let under = layout.groups().find(|group| is_under(group.id()));
@@ -178,7 +176,7 @@ impl Session {
                 .map(TabGroup::active_tab);
             tabs.find(|tab| tab.fills())
         };
-        stage.out.document().push(DocumentRequest::Fill(tab));
+        stage.out.document.navigate(Navigation::Fill(tab));
     }
 
     fn edit_interface(
@@ -189,14 +187,14 @@ impl Session {
     ) {
         let graphs = &self.open.document().graphs;
         if let Some(request) = edit.of(compound, graphs, stage.ctx.library()) {
-            stage.out.document().push(request);
+            stage.out.document.push(request);
         }
     }
 
     /// Apply what was raised against the document.
     fn drain(&mut self, library: &Library, requests: &mut Requests) {
-        let facts = self.open.drain_requests(requests.document(), library);
-        requests.land(facts);
+        let report = self.open.drain_requests(&mut requests.document, library);
+        requests.land(report);
     }
 
     /// Apply one edit outside the frame's drain, as a blocking dialog's answer.
@@ -223,17 +221,17 @@ impl Session {
     /// Take back the last edit. The graph it changed comes to the front, and a note names
     /// one no tab shows.
     pub(crate) fn undo(&mut self, requests: &mut Requests) {
-        let facts = self.open.undo();
-        requests.owe_after(facts);
-        let hidden = self.open.bring_forward(facts.touched);
+        let report = self.open.undo();
+        requests.note_landed(report);
+        let hidden = self.open.bring_forward(report.facts.touched);
         self.name_hidden_edit("undid", hidden, requests);
     }
 
     /// The mirror of [`Self::undo`].
     pub(crate) fn redo(&mut self, requests: &mut Requests) {
-        let facts = self.open.redo();
-        requests.owe_after(facts);
-        let hidden = self.open.bring_forward(facts.touched);
+        let report = self.open.redo();
+        requests.note_landed(report);
+        let hidden = self.open.bring_forward(report.facts.touched);
         self.name_hidden_edit("redid", hidden, requests);
     }
 
@@ -254,13 +252,6 @@ impl Session {
         )));
     }
 
-    /// Record the page open over the window, if one is.
-    pub(crate) fn record_sheet(&self, ui: &mut Ui, theme: &Theme, preferences: &Preferences) {
-        if let Some(sheet) = self.main_window.sheet {
-            sheet::show(ui, theme, sheet, preferences);
-        }
-    }
-
     /// One record pass against `ctx`: authors the widget tree.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: AppCtx<'_>, parts: WindowParts<'_>) {
         chords(ui);
@@ -269,10 +260,8 @@ impl Session {
             .record(ui, DocCtx::new(ctx, &self.open), parts);
     }
 
-    /// Raise `command` against `graph`, where it is available there. Undo and Redo apply here, so the
-    /// tab one brings forward records in this frame; every other command goes through
-    /// [`Command::raise`]. What it asks of the pane is answered here too, ahead of the actions that
-    /// came after it.
+    /// Raise `command` against `graph`, where it is available there. What it asks of a pane is
+    /// answered here too, ahead of the actions that came after it.
     fn raise(
         &mut self,
         graph: GraphId,
@@ -283,25 +272,16 @@ impl Session {
         if !self.open.document().holds_tab(TabRef::Graph(graph)) {
             return;
         }
-        let ctx = GraphCtx::of(
-            DocCtx::new(stage.ctx, &self.open),
-            graph,
-            stage.window.display(),
-        );
+        let ctx = GraphCtx::of(DocCtx::new(stage.ctx, &self.open), graph);
         if command.availability(ctx) == Availability::Unavailable {
             return;
         }
-        match command {
-            Command::Undo => self.undo(stage.out),
-            Command::Redo => self.redo(stage.out),
-            Command::FillWindow => self.fill_window(at, stage),
-            Command::ShowSheet(sheet) => self.main_window.sheet = Some(sheet),
-            _ => {
-                let stage = &mut stage.with(ctx);
-                if let Some(action) = command.raise(ctx, at, stage.out, stage.commands) {
-                    self.main_window.answer_canvas(action, stage);
-                }
+        match command.raise(ctx, at, stage.out, stage.commands) {
+            Some(PaneAsk::Canvas(action)) => {
+                self.main_window.answer_canvas(action, &mut stage.with(ctx));
             }
+            Some(PaneAsk::FillWindow { at }) => self.fill_window(at, stage),
+            None => {}
         }
     }
 }
@@ -311,11 +291,7 @@ impl Session {
 /// focused field's own, so none of these comes while one is edited.
 fn chords(ui: &mut Ui) {
     for command in Command::ALL {
-        let edit = if command.keeps_edit() {
-            OpenEdit::Keep
-        } else {
-            OpenEdit::Commit
-        };
+        let edit = command.spec().open_edit;
         for chord in command.chords() {
             ui.on_shortcut_with(chord, edit, move |press| UiAction::Command {
                 command,

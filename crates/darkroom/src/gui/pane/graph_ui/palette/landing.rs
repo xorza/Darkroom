@@ -51,30 +51,32 @@ impl<'a> DroppedEnd<'a> {
         })
     }
 
-    /// Hands `each` every port of a new node declaring `ports` that takes the wire, in declared
-    /// order. An `Inputs` node, whose outputs mirror constants, lists no ports for a dropped wire.
-    pub(super) fn each_landing(
+    /// Every port of a new node declaring `ports` that takes the wire, in declared order. An
+    /// `Inputs` node, whose outputs mirror constants, lists no ports for a dropped wire.
+    pub(super) fn landings(
         self,
         library: &Library,
         ports: &Ports,
-        mut each: impl FnMut(Landing),
-    ) {
-        match self {
-            Self::Output { decl, is_const, .. } => {
-                for input in &ports.inputs {
-                    if library.admit_wire(input, decl, is_const).is_ok() {
-                        each(Landing { port: input.id });
-                    }
-                }
-            }
-            Self::Input { decl, .. } => {
-                for output in &ports.outputs {
-                    if library.admit_wire(decl, output, false).is_ok() {
-                        each(Landing { port: output.id });
-                    }
-                }
-            }
-        }
+    ) -> impl Iterator<Item = Landing> {
+        let (output, input) = match self {
+            Self::Output { decl, is_const, .. } => (Some((decl, is_const)), None),
+            Self::Input { decl, .. } => (None, Some(decl)),
+        };
+        let inputs = output.into_iter().flat_map(move |(output, is_const)| {
+            ports
+                .inputs
+                .iter()
+                .filter(move |input| library.admit_wire(input, output, is_const).is_ok())
+                .map(|input| input.id)
+        });
+        let outputs = input.into_iter().flat_map(move |input| {
+            ports
+                .outputs
+                .iter()
+                .filter(move |output| library.admit_wire(input, output, false).is_ok())
+                .map(|output| output.id)
+        });
+        inputs.chain(outputs).map(|port| Landing { port })
     }
 
     pub(super) fn landing_name(self, ports: &Ports, landing: Landing) -> &str {

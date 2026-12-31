@@ -1,114 +1,64 @@
-use std::iter;
-
 use super::*;
-use scenarium::NodeId;
+use crate::core::edit::step_facts::StepFacts;
 
-use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::document_request::DocumentRequest;
-use crate::gui::frame::app_command::RunCommand;
-
-fn remove_node() -> GraphIntent {
-    GraphIntent::RemoveNode {
-        node_id: NodeId::unique(),
-    }
-}
-
-fn close_viewer() -> DockOperation<TabRef> {
-    DockOperation::CloseTab {
-        tab: TabRef::Viewer(ViewTarget::Active),
-    }
-}
-
-/// The document drain takes both of its tiers in order and leaves the app tier queued, so `App`
-/// still gets every command.
+/// What landed is told once however many edits landed it: an edit apart from what it changed of what
+/// a run reads, and one refused in part as no edit.
 #[test]
-fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
-    let mut out = Requests::default();
-    out.push_graph(GraphId::Main, remove_node());
-    out.push_app(AppCommand::Run(RunCommand::Once));
-    out.push_view(close_viewer());
-    out.push_app(AppCommand::Quit);
-    out.extend_graph(GraphId::Main, [remove_node(), remove_node()]);
+fn what_landed_is_taken_once() {
+    use crate::core::document::compound_side::ReadOnly;
+    use crate::core::edit::error::EditRefusal;
 
-    let first: Vec<&str> = out
-        .document()
-        .drain()
-        .map(|item| match item {
-            DocumentRequest::Graph { .. }
-            | DocumentRequest::Cancel { .. }
-            | DocumentRequest::Compound(_)
-            | DocumentRequest::Plan { .. } => "graph",
-            DocumentRequest::View(_)
-            | DocumentRequest::Enter { .. }
-            | DocumentRequest::Show(_)
-            | DocumentRequest::ViewNode(_)
-            | DocumentRequest::Fill(_)
-            | DocumentRequest::StretchView { .. } => "view",
-        })
-        .collect();
-    assert_eq!(
-        first,
-        ["graph", "view", "graph", "graph"],
-        "both document tiers come out interleaved as raised"
-    );
-    // A second document drain — the editor runs three a frame — finds
-    // nothing left of its own and still leaves the app tier alone.
-    assert_eq!(out.document().drain().count(), 0);
-
-    let commands: Vec<AppCommand> = iter::from_fn(|| out.pop_app()).collect();
-    assert!(
-        matches!(
-            commands[..],
-            [AppCommand::Run(RunCommand::Once), AppCommand::Quit]
-        ),
-        "the app tier comes out in the order raised: {commands:?}"
-    );
-    assert!(
-        out.document().is_empty(),
-        "and the queue is empty once both have drained"
-    );
-}
-
-/// A run is owed by a document that opened, or by an edit of what a run reads and by no other, once
-/// however many owed it.
-#[test]
-fn a_run_owed_is_spent_once() {
-    let mut out = Requests::default();
-    out.owe_after(EditFacts::NONE);
-    assert!(!out.take_run(), "a move changes nothing a run reads");
-    out.owe_after(EditFacts {
-        definition: true,
-        ..EditFacts::NONE
-    });
-    assert!(!out.take_run(), "a name is not read by a run");
-
-    let program = EditFacts {
-        program: true,
-        ..EditFacts::NONE
+    let landed = EditReport {
+        committed: true,
+        ..EditReport::default()
     };
-    out.owe_after(program);
-    out.owe_after(program);
-    assert!(out.take_run(), "two edits owe one run");
-    assert!(!out.take_run(), "taken");
-
-    out.owe_run();
-    out.owe_after(program);
-    assert!(out.take_run(), "an open and an edit owe one run");
-    assert!(!out.take_run(), "taken");
+    let program = EditReport {
+        facts: StepFacts {
+            program: true,
+            ..StepFacts::NONE
+        },
+        ..landed
+    };
+    let refused = EditReport {
+        refused: Some(EditRefusal::ReadOnly {
+            why: ReadOnly::Locked,
+        }),
+        ..program
+    };
+    for (batches, edit, runs) in [
+        (vec![EditReport::default()], false, false),
+        (vec![landed], true, false),
+        (vec![program, program, landed], true, true),
+        (vec![refused], false, true),
+    ] {
+        let mut out = Requests::default();
+        for report in &batches {
+            out.note_landed(*report);
+        }
+        let expected = LandedEdits {
+            edit,
+            program: runs,
+        };
+        assert_eq!(out.take_landed(), expected, "{batches:?}");
+        assert_eq!(out.take_landed(), LandedEdits::default(), "taken");
+    }
 }
 
 /// Ghosts made of what a paste, a place or an update brought in raise one warning that counts them;
-/// an undo and a redo, which owe alone, raise none.
+/// an undo and a redo, which note alone, raise none.
 #[test]
 fn a_landed_edit_warns_of_the_ghosts_it_brought_in() {
     let mut out = Requests::default();
-    let facts = EditFacts {
-        entered_ghosts: 2,
-        ..EditFacts::NONE
+    let report = EditReport {
+        facts: StepFacts {
+            entered_ghosts: 2,
+            ..StepFacts::NONE
+        },
+        ..EditReport::default()
     };
-    out.owe_after(facts);
+    out.note_landed(report);
     assert!(out.pop_app().is_none());
-    out.land(facts | EditFacts::NONE);
+    out.land(report);
     let Some(AppCommand::Warn(line)) = out.pop_app() else {
         panic!("a warning is raised");
     };

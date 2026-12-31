@@ -162,7 +162,7 @@ impl TestWorker {
     fn observe(&mut self, report: &WorkerReport) {
         match report {
             WorkerReport::Installed { compiled, .. } => self.installed = Some(Arc::clone(compiled)),
-            WorkerReport::Cleared => self.installed = None,
+            WorkerReport::Cleared(_) => self.installed = None,
             WorkerReport::Evicted { .. }
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
@@ -195,7 +195,7 @@ impl TestWorker {
                 WorkerReport::Error(WorkerError::Exec { error }) => return Err(error),
                 WorkerReport::Ended => panic!("the worker ended with no run finished"),
                 WorkerReport::Installed { .. }
-                | WorkerReport::Cleared
+                | WorkerReport::Cleared(_)
                 | WorkerReport::Evicted { .. }
                 | WorkerReport::Activity(_)
                 | WorkerReport::Progress { .. }

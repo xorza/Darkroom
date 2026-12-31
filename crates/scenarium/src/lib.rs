@@ -53,6 +53,7 @@ pub use exec::cache::runtime_cache::error::{
 };
 pub use exec::compile::Compiler;
 pub use exec::compile::compiled_graph::CompiledGraph;
+pub use exec::compile::output_tap::OutputTap;
 pub use exec::error::{ExecError, ExecResult, RunError};
 pub use exec::report::node_status::NodeExecStatus;
 pub use exec::report::node_status::NodeStatus;

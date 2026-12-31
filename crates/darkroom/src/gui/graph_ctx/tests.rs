@@ -489,7 +489,7 @@ fn an_instance_with_an_output_is_cacheable() {
 fn a_ghost_instance_below_the_deepest_path_shows_no_run() {
     use scenarium::CompoundId;
 
-    use crate::gui::state::run_state::ExecStatus;
+    use crate::core::worker_record::ExecStatus;
 
     let mut fixture = DocumentFixture::default();
     let ghost = fixture.add_ghost_node(Node::instance(CompoundId::unique()));
@@ -514,7 +514,7 @@ fn a_result_shows_on_a_node_of_the_func_that_ran_alone() {
         GraphId, InputDecl, LogEntry, LogLevel, NodeExecStatus, NodeStatus, RunSummary,
     };
 
-    use crate::gui::state::run_state::ExecStatus;
+    use crate::core::worker_record::ExecStatus;
 
     let [one, two] = [1, 2].map(PortId::new);
     let a = internals::stub_func(FuncId::unique(), "a")
@@ -568,7 +568,7 @@ fn a_result_shows_on_a_node_of_the_func_that_ran_alone() {
     assert_shows(&fixture, true);
     let _ = fixture.open.redo();
     fixture
-        .run_state
+        .worker_record
         .install(fixture.open.document(), &fixture.library, [program_id]);
     assert_shows(&fixture, false);
 }
@@ -589,7 +589,7 @@ fn an_instance_shows_the_result_of_the_nodes_it_still_holds() {
     use crate::core::document::internals::insert_compound;
     use crate::core::edit::document_queue::DocumentQueue;
     use crate::core::edit::make_unique::MakeUnique;
-    use crate::gui::state::run_state::ExecStatus;
+    use crate::core::worker_record::ExecStatus;
 
     let mut document = DocumentFixture::default();
     let [x, y] = [1, 2].map(CompoundId::from_u128);
@@ -654,14 +654,13 @@ fn an_instance_shows_the_result_of_the_nodes_it_still_holds() {
 fn run_results_read_through_the_instance_a_pane_shows() {
     use std::io;
 
-    use palantir::Display;
     use scenarium::{
         Compound, CompoundId, GraphId, Interface, InvokeError, NodeExecStatus, NodeStatus,
         RunError, RunSummary,
     };
 
     use crate::core::document::internals::insert_compound;
-    use crate::gui::state::run_state::ExecStatus;
+    use crate::core::worker_record::ExecStatus;
 
     let mut document = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
@@ -699,19 +698,13 @@ fn run_results_read_through_the_instance_a_pane_shows() {
     };
 
     through(&mut fixture, Some(InstancePath::new(&[i1])));
-    let node = fixture
-        .graph_ctx_of(graph, Display::default())
-        .node(inside)
-        .unwrap();
+    let node = fixture.graph_ctx_of(graph).node(inside).unwrap();
     assert_eq!(node.exec_status(), &ExecStatus::Executed(1.0));
     let in_i1 = ProgramId::of(InstancePath::new(&[i1]), inside);
     assert_eq!(node.runnable(), Some(in_i1));
 
     through(&mut fixture, Some(InstancePath::new(&[i2])));
-    let node = fixture
-        .graph_ctx_of(graph, Display::default())
-        .node(inside)
-        .unwrap();
+    let node = fixture.graph_ctx_of(graph).node(inside).unwrap();
     assert!(matches!(node.exec_status(), ExecStatus::Errored(Some(_))));
     assert_ne!(
         node.runnable(),
@@ -720,10 +713,7 @@ fn run_results_read_through_the_instance_a_pane_shows() {
     );
 
     through(&mut fixture, None);
-    let node = fixture
-        .graph_ctx_of(graph, Display::default())
-        .node(inside)
-        .unwrap();
+    let node = fixture.graph_ctx_of(graph).node(inside).unwrap();
     assert_eq!(node.exec_status(), &ExecStatus::None);
     assert_eq!(node.runnable(), None);
 
@@ -737,7 +727,7 @@ fn run_results_read_through_the_instance_a_pane_shows() {
         failing.exec_status(),
         ExecStatus::Errored(Some(_))
     ));
-    let inside_ctx = fixture.graph_ctx_of(graph, Display::default());
+    let inside_ctx = fixture.graph_ctx_of(graph);
     assert_eq!(
         failing.failed_inside(),
         Some(inside_ctx.node(inside).unwrap().name()),

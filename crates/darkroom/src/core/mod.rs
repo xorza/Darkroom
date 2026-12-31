@@ -22,3 +22,4 @@ pub(crate) mod view_tap;
 pub(crate) mod wake;
 pub(crate) mod worker_bridge;
 pub(crate) mod worker_outbox;
+pub(crate) mod worker_record;

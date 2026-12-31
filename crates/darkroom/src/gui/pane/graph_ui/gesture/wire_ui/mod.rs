@@ -2,13 +2,12 @@
 
 use glam::Vec2;
 use palantir::{Drag, WidgetId};
-use scenarium::{Binding, Boundary, GraphId, InputPort, OutputPort, PortId};
+use scenarium::{Binding, GraphId};
 
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::expose_port::ExposedEnd;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
-use crate::core::edit::port_edit::{self, PortEdit};
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::canvas;
@@ -16,7 +15,7 @@ use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::draw::wire::WirePaint;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::scene::wire::Wire;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
@@ -39,15 +38,7 @@ impl WireUi {
 
     /// Whether the node still declares the port the wire starts from.
     pub(crate) fn stands(&self, graph_ctx: GraphCtx<'_>) -> bool {
-        let PortRef {
-            node_id,
-            kind,
-            port,
-        } = self.drag.from;
-        graph_ctx.node(node_id).is_some_and(|node| match kind {
-            PortKind::Input => node.input(port).is_some(),
-            PortKind::Output => node.output(port).is_some(),
-        })
+        Glyph::from(self.drag.from).is_declared(graph_ctx)
     }
 
     pub(crate) fn step(&mut self, drag: &Drag, ctx: CanvasCtx<'_>) {
@@ -63,7 +54,7 @@ impl WireUi {
         &self,
         over: Option<WidgetId>,
         ctx: CanvasCtx<'_>,
-        out: &mut Requests,
+        out: &mut DocumentQueue,
     ) -> Option<PortRef> {
         let graph = ctx.graph_ctx().graph();
         let from = self.drag.from;
@@ -85,23 +76,20 @@ impl WireUi {
         None
     }
 
-    /// Shows the port the wire is snapped to as hovered: palantir gives a hover to no widget but the
-    /// one that holds the drag.
-    pub(crate) const fn mark_snap(&self, geometry: &mut CanvasGeometry) {
-        if let Some(snap) = self.drag.snap {
-            geometry.ports.snap(snap);
-        }
+    /// The port the wire would land on.
+    pub(crate) fn snapped(&self) -> Option<Glyph> {
+        self.drag.snap.map(Glyph::from)
     }
 
     /// Paints the drag preview: a cubic from the start port's center to the snapped target's center,
     /// else the pointer. Drawn inside the inner canvas, so it shares the pan/zoom transform with
     /// committed wires.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
-        let (graph_ctx, ports) = (ctx.graph_ctx(), &ctx.geometry().ports);
+        let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
         let start_port = self.drag.from;
-        let ends = ports
+        let ends = geometry
             .center(graph_ctx.view(), start_port)
-            .zip(self.drag.free_end(ports, graph_ctx.view()));
+            .zip(self.drag.free_end(geometry, graph_ctx.view()));
         let Some((start, end)) = ends else {
             return;
         };
@@ -149,82 +137,23 @@ fn accepts_wire(graph_ctx: GraphCtx<'_>, start: PortRef, port: PortRef) -> bool 
         .is_ok()
 }
 
-/// The port a held wire from `start` adds when released on `boundary`, a boundary node of a
-/// compound's pane: an output dropped on the `Outputs` node becomes an interface output of its type
-/// and name, wired from it; an input dropped on the `Inputs` node becomes an interface input of its
-/// declaration, wired to it. The interface's edit and the wire are one plan. `None` off a boundary
-/// node, or on the side that does not take it.
+/// The port a held wire from `start` adds to the pane's compound when released on `boundary`; `None`
+/// off a boundary node, or on the side that does not take it.
 fn exposed_on_boundary(boundary: NodeCtx<'_>, start: PortRef) -> Option<Plan> {
     let graph_ctx = boundary.graph_ctx;
     let GraphId::Compound(compound) = graph_ctx.graph() else {
         return None;
     };
-    let wanted = match start.kind {
-        PortKind::Output => Boundary::Outputs,
-        PortKind::Input => Boundary::Inputs,
+    let end = match start.input_port() {
+        Some(input) => ExposedEnd::Input(input),
+        None => ExposedEnd::Output(start.output_port()?),
     };
-    let (body, boundary) = (graph_ctx.body(), boundary.node_id);
-    if body.find(boundary)?.boundary() != Some(wanted) {
-        return None;
-    }
-    let decl = graph_ctx.scope().decl(body.find(start.node_id)?);
-    let interface = &graph_ctx
-        .document()
-        .graphs
-        .compound(compound)?
-        .decl
-        .interface;
-    let (edit, wire) = match start.kind {
-        PortKind::Output => {
-            let output = decl.ports().output(start.port)?;
-            let port = PortId::mint(|id| interface.ports().output(id).is_some());
-            (
-                PortEdit::AddOutput {
-                    port,
-                    decl: output.port.clone(),
-                },
-                GraphIntent::SetInput {
-                    input: InputPort::new(boundary, port),
-                    to: Some(Binding::Wire(OutputPort::new(start.node_id, start.port))),
-                },
-            )
-        }
-        PortKind::Input => {
-            let input = decl.ports().input(start.port)?;
-            let port = PortId::mint(|id| interface.ports().input(id).is_some());
-            let mut exposed = port_edit::exposed_input(input.data_type, &[input]);
-            // What the input held is the port's default, as a run reads it, so each instance goes on
-            // as it ran. A path is this machine's.
-            if let Some(Binding::Const(value)) = body
-                .wiring()
-                .binding(InputPort::new(start.node_id, start.port))
-                && value.as_fs_paths().is_none()
-                && let Some(value) = value.to_kind(input.data_type)
-            {
-                let holding = exposed.clone().default(value);
-                if graph_ctx.library().admits_default(&holding) {
-                    exposed = holding;
-                }
-            }
-            (
-                PortEdit::AddInput {
-                    port,
-                    decl: exposed,
-                },
-                GraphIntent::SetInput {
-                    input: InputPort::new(start.node_id, start.port),
-                    to: Some(Binding::Wire(OutputPort::new(boundary, port))),
-                },
-            )
-        }
-    };
-    let mut plan = Plan::default();
-    plan.compound(CompoundIntent::SetInterface {
-        id: compound,
-        to: Box::new(edit.apply(interface, graph_ctx.library())),
-    });
-    plan.graph(graph_ctx.graph(), [wire]);
-    Some(plan)
+    end.expose(
+        graph_ctx.document(),
+        graph_ctx.library(),
+        compound,
+        boundary.node_id,
+    )
 }
 
 /// "Set const": an input-port drag released on its own `node` (and not on a compatible port) means

@@ -47,6 +47,7 @@
 pub(crate) mod compiled_graph;
 pub(crate) mod consumer_cone;
 pub(crate) mod error;
+pub(crate) mod output_tap;
 mod validate;
 
 use std::mem;
@@ -58,14 +59,16 @@ use hashbrown::{HashMap, HashSet};
 use crate::containers::col::{Col, Idx};
 use crate::data::const_value::ConstValue;
 use crate::decl::cache_mode::CacheMode;
-use crate::decl::func::FuncBehavior;
+use crate::decl::func::{Func, FuncBehavior};
 use crate::exec::compile::compiled_graph::{
     CompiledGraph, ExecBinding, ExecEvent, ExecInput, ExecNode, InputNames,
 };
+use crate::exec::compile::output_tap::OutputTap;
 use crate::exec::idx::{NodeIdx, OutputAddr};
 use crate::graph::binding::Binding;
 use crate::graph::graph_set::GraphSet;
 use crate::graph::interface::Interface;
+use crate::graph::node::special::SpecialNode;
 use crate::graph::node::{Boundary, NodeKind};
 use crate::graph::node_decl::NodeDecl;
 use crate::identity::instance_path::InstancePath;
@@ -73,15 +76,23 @@ use crate::identity::program_id::ProgramId;
 use crate::identity::{CompoundId, EventPort, GraphId, InputPort, NodeId, PortId};
 use crate::library::Library;
 
-/// One program node awaiting placement: its id, which the sort keys on, the graph it was authored
-/// in, and whether it is disabled.
+/// One program node awaiting placement: its id, which the sort keys on, and what it is emitted from.
 #[derive(Debug, Clone, Copy)]
 struct PendingNode {
     program_id: ProgramId,
-    graph: GraphId,
+    origin: Origin,
     /// The node is disabled, or lies inside a disabled instance: it fires and receives no events,
     /// which a subscription is checked against before its subscriber is emitted.
     disabled: bool,
+}
+
+/// What a program node is emitted from.
+#[derive(Debug, Clone, Copy)]
+enum Origin {
+    /// The node of its id in this graph.
+    Graph(GraphId),
+    /// The tap at this index of [`Source::taps`].
+    Tap(usize),
 }
 
 /// One graph the placement has yet to expand: the main graph, or a compound's under the instance
@@ -192,30 +203,112 @@ impl Lowered<'_> {
     }
 }
 
-/// What a compile reads: the set and the library its nodes resolve against.
+/// What a compile reads: the set, the library its nodes resolve against, and the taps on it.
 #[derive(Debug, Clone, Copy)]
 struct Source<'a> {
     graphs: &'a GraphSet,
     library: &'a Library,
+    taps: &'a [OutputTap<'a>],
+}
+
+/// What one program node is emitted from: its func, and where its bindings are read.
+#[derive(Debug)]
+struct Emitted<'a> {
+    func: &'a Func,
+    level: Level,
+    cache: CacheMode,
+    special: Option<SpecialNode>,
+    /// What a tap's one input reads, which no graph holds; `None` for a node of a graph.
+    wire: Option<Binding>,
+}
+
+impl<'a> Emitted<'a> {
+    fn of(source: Source<'a>, pending: PendingNode) -> Self {
+        match pending.origin {
+            Origin::Graph(graph) => {
+                let node = source
+                    .graphs
+                    .graph(graph)
+                    .find(pending.program_id.node_id())
+                    .expect("the placement names this graph's nodes");
+                // The placement keeps nodes with a body alone, a func and a special node, which both
+                // resolve to a `&Func` spec.
+                let (NodeKind::Body { cache, .. }, NodeDecl::Func(func)) = (
+                    node.kind,
+                    source.graphs.scope(source.library, graph).decl(node),
+                ) else {
+                    unreachable!("the placement keeps only the nodes with a body");
+                };
+                Self {
+                    func,
+                    level: Level {
+                        graph,
+                        path: pending.program_id.path(),
+                    },
+                    cache,
+                    special: node.special(),
+                    wire: None,
+                }
+            }
+            Origin::Tap(idx) => {
+                let tap = &source.taps[idx];
+                let path = tap.on.path();
+                let level = Level {
+                    graph: source
+                        .graphs
+                        .graph_at(path)
+                        .expect("a tap is on a node of the graphs"),
+                    path,
+                };
+                let scope = source.graphs.scope(source.library, level.graph);
+                let on = source
+                    .graphs
+                    .graph(level.graph)
+                    .find(tap.on.node_id())
+                    .expect("a tap is on a node of the graphs");
+                assert!(
+                    scope.decl(on).ports().output_idx(tap.output).is_some(),
+                    "a tap reads an output its node declares"
+                );
+                Self {
+                    func: tap.func,
+                    level,
+                    cache: tap.func.default_cache_mode(),
+                    special: None,
+                    wire: Some(Binding::wire(tap.on.node_id(), tap.output)),
+                }
+            }
+        }
+    }
 }
 
 impl Compiler {
-    /// Compile `graphs` against `library` into a func-only program. Pure CPU on the caller's
-    /// thread.
+    /// Compile `graphs` against `library` into a func-only program, with a sink for each of `taps`.
+    /// Pure CPU on the caller's thread.
     ///
     /// # Panics
     ///
-    /// If the set breaks the load contract against `library` ([`GraphSet::validate_with`]).
-    /// Checked in every build, so a host's bug stops here naming the bad node or binding.
-    pub fn compile(&mut self, graphs: &GraphSet, library: &Library) -> CompiledGraph {
+    /// If the set breaks the load contract against `library` ([`GraphSet::validate_with`]), or a tap
+    /// its own ([`OutputTap`]). Checked in every build, so a host's bug stops here naming the bad node
+    /// or binding.
+    pub fn compile(
+        &mut self,
+        graphs: &GraphSet,
+        library: &Library,
+        taps: &[OutputTap<'_>],
+    ) -> CompiledGraph {
         if let Err(breach) = graphs.validate_with(library) {
             panic!(
                 "a host compiled a document that breaks the load contract: {}",
                 ErrorChain::new(&breach)
             );
         }
-        let compiled = self.walk(Source { graphs, library });
-        validate::validate_debug(&compiled, library);
+        let compiled = self.walk(Source {
+            graphs,
+            library,
+            taps,
+        });
+        validate::validate_debug(&compiled, library, taps);
         compiled
     }
 
@@ -246,24 +339,15 @@ impl Compiler {
 
         for pos in 0..self.placed.len() {
             let pending = self.placed[pos];
-            let level = Level {
-                graph: pending.graph,
-                path: pending.program_id.path(),
-            };
             let node_id = pending.program_id.node_id();
-            let graph = source.graphs.graph(level.graph);
-            let node = graph
-                .find(node_id)
-                .expect("the placement names this graph's nodes");
-
-            // The placement keeps nodes with a body alone, a func and a special node, which both
-            // resolve to a `&Func` spec.
-            let (NodeKind::Body { cache, .. }, NodeDecl::Func(func)) = (
-                node.kind,
-                source.graphs.scope(source.library, level.graph).decl(node),
-            ) else {
-                unreachable!("the placement keeps only the nodes with a body");
-            };
+            let Emitted {
+                func,
+                level,
+                cache,
+                special,
+                wire,
+            } = Emitted::of(source, pending);
+            let wiring = source.graphs.graph(level.graph).wiring();
 
             // Every port is read fresh from the func each build, in its order: the program
             // addresses a port by position, and each binding is found by the id the declaration
@@ -279,9 +363,9 @@ impl Compiler {
                             .lower(
                                 source,
                                 level,
-                                graph
-                                    .wiring()
-                                    .binding(InputPort::new(node_id, func_input.id)),
+                                wire.as_ref().or_else(|| {
+                                    wiring.binding(InputPort::new(node_id, func_input.id))
+                                }),
                             )
                             .into_binding(),
                     }
@@ -313,8 +397,7 @@ impl Compiler {
             }
             let node_events = compiled.events.append(node_events);
             debug_assert!(
-                graph
-                    .wiring()
+                wiring
                     .subscriptions_from(node_id)
                     .all(|sub| func.event(sub.event.event).is_some()),
                 "every subscription names an event its emitter declares"
@@ -332,7 +415,7 @@ impl Compiler {
                 } else {
                     cache.join(self.joined_cache[pos])
                 },
-                special: node.special(),
+                special,
                 inputs: node_inputs,
                 outputs: node_outputs,
                 events: node_events,
@@ -390,7 +473,7 @@ impl Compiler {
                             graph.wiring().subscriptions_from(node.node_id).count();
                         placed.push(PendingNode {
                             program_id: frame.level.program_id(node.node_id),
-                            graph: frame.level.graph,
+                            origin: Origin::Graph(frame.level.graph),
                             disabled,
                         });
                     }
@@ -418,6 +501,18 @@ impl Compiler {
                 }
             }
         }
+        for (idx, tap) in source.taps.iter().enumerate() {
+            assert!(tap.func.sink(), "a tap is a sink");
+            assert_eq!(tap.func.inputs().len(), 1, "a tap reads one output");
+            totals.inputs += 1;
+            totals.outputs += tap.func.outputs().len();
+            totals.events += tap.func.events().len();
+            placed.push(PendingNode {
+                program_id: tap.id,
+                origin: Origin::Tap(idx),
+                disabled: false,
+            });
+        }
         assert!(
             u32::try_from(placed.len()).is_ok(),
             "program node count must fit in u32"
@@ -431,6 +526,13 @@ impl Compiler {
             reason = "a key is 129 bytes, which a by-key sort copies twice a comparison"
         )]
         placed.sort_unstable_by(|left, right| left.program_id.cmp(&right.program_id));
+        assert!(
+            source.taps.is_empty()
+                || placed
+                    .windows(2)
+                    .all(|pair| pair[0].program_id != pair[1].program_id),
+            "a tap has an id of its own"
+        );
         totals
     }
 

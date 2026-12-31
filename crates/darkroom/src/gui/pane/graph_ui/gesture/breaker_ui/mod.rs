@@ -5,8 +5,8 @@ use palantir::{LineCap, LineJoin, Shape, Stroke};
 use scenarium::NodeId;
 
 use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::probe::breaker_probe::CutMarks;
@@ -31,7 +31,7 @@ pub(crate) fn record(scribble: &Scribble, ui: &mut Ui, ctx: DrawCtx<'_>) {
 /// A wire may be gone by now, as an undo ahead of the release puts back what its input held before,
 /// which is not what the stroke crossed: only one the graph still holds is cut. One a removed node
 /// takes with it is not cut again, to avoid redundant history.
-pub(crate) fn release(cut: &CutMarks, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+pub(crate) fn release(cut: &CutMarks, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
     let CutMarks { wires, nodes } = cut;
     let (graph, body) = (graph_ctx.graph(), graph_ctx.body());
     let nodes = nodes.iter().filter(|&&node_id| body.holds(node_id));

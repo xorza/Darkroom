@@ -61,20 +61,22 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::io::preferences::Preferences;
+use crate::core::open_document::edit_report::EditReport;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument};
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::wake;
+use crate::core::worker_record::WorkerRecord;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::app_ctx::AppCtx;
@@ -82,8 +84,8 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::stage::Stage;
+use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
-use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::SchemeTheme;
@@ -223,7 +225,7 @@ impl WholeEdit {
         open
     }
 
-    fn apply(self, open: &mut OpenDocument, library: &Library) -> EditFacts {
+    fn apply(self, open: &mut OpenDocument, library: &Library) -> EditReport {
         let document = open.document();
         let intents: Vec<GraphIntent> = match self {
             Self::Delete => GraphIntent::remove(&document.main_view.selected).collect(),
@@ -254,7 +256,8 @@ struct Editor {
     library: RuntimeLibrary,
     theme: Theme,
     checker: Checker,
-    run_state: RunState,
+    worker_record: WorkerRecord,
+    previews: PreviewStore,
     shared: SharedLibrary,
     preferences: Preferences,
     /// Empty: no scenario leaves a note.
@@ -309,7 +312,9 @@ impl Editor {
         editor.pipeline = Some(pipeline);
         // The viewer follows the published node, as a press on its card makes it.
         editor.session.apply_edits(
-            [DocumentRequest::ViewNode(ProgramId::from(PUBLISHED))],
+            [DocumentRequest::Navigate(Navigation::ViewNode(
+                ProgramId::from(PUBLISHED),
+            ))],
             editor.library.cur(),
             &mut editor.requests,
         );
@@ -330,7 +335,8 @@ impl Editor {
             session: Session::new(open),
             library,
             theme: theme.own,
-            run_state: RunState::new(wake::internals::noop()),
+            worker_record: WorkerRecord::default(),
+            previews: PreviewStore::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
             status: StatusLog::default(),
@@ -345,9 +351,7 @@ impl Editor {
         let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
         for (idx, node) in pipeline.previews.iter().enumerate() {
             let card = pipeline.converted[idx % 2].card();
-            self.run_state
-                .previews_mut()
-                .land_converted(&mut self.assets, *node, card);
+            self.previews.land_converted(&mut self.assets, *node, card);
         }
     }
 
@@ -360,11 +364,7 @@ impl Editor {
     /// Run `step` until the viewer holds its full image, then stop converting.
     fn land_viewer(&mut self, mut step: impl FnMut(&mut Self)) {
         let asked = Instant::now();
-        while !self
-            .run_state
-            .previews()
-            .full_landed(ProgramId::from(PUBLISHED))
-        {
+        while !self.previews.full_landed(ProgramId::from(PUBLISHED)) {
             assert!(
                 asked.elapsed() < FULL_IMAGE_WAIT,
                 "the viewer's image lands"
@@ -386,9 +386,14 @@ impl Editor {
     fn advance(&mut self, scenario: Scenario, n: u32) {
         // One held drag for the whole run, so its frames fold into one undo entry.
         let gesture = GestureId::default().next();
-        self.run_state.previews_mut().land(&mut self.assets);
-        let mut held = None;
-        let intent = match scenario {
+        self.previews.land(&mut self.assets);
+        let camera = |to| {
+            DocumentRequest::Navigate(Navigation::SetViewport {
+                graph: GraphId::Main,
+                to,
+            })
+        };
+        let request = match scenario {
             Scenario::Cached | Scenario::Click => return,
             Scenario::Typing => {
                 let view = &self.session.open.document().main_view;
@@ -399,50 +404,43 @@ impl Editor {
                 if view.viewport == to {
                     return;
                 }
-                GraphIntent::SetViewport { to }
+                camera(to)
             }
             // Its publishes would replace the image the viewer is waiting for.
             Scenario::Preview if self.converts_full() => return,
             Scenario::Preview => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
                 let card = pipeline.converted[(n % 2) as usize].card();
-                self.run_state.previews_mut().land_converted(
-                    &mut self.assets,
-                    ProgramId::from(PUBLISHED),
-                    card,
-                );
+                self.previews
+                    .land_converted(&mut self.assets, ProgramId::from(PUBLISHED), card);
                 return;
             }
             Scenario::Pan => {
                 let mut to = self.camera;
                 to.pan += PAN_STEP * (n % PAN_FRAMES) as f32;
-                GraphIntent::SetViewport { to }
+                camera(to)
             }
             Scenario::Zoom => {
                 let mut to = self.camera;
                 if n.is_multiple_of(2) {
                     to.zoom *= ZOOM_IN;
                 }
-                GraphIntent::SetViewport { to }
+                camera(to)
             }
             Scenario::Drag => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
-                held = Some(gesture);
-                GraphIntent::MoveSelection {
-                    members: Rc::clone(&pipeline.dragged),
-                    offset: Vec2::new(if n.is_multiple_of(2) { 1.0 } else { 0.0 }, 0.0),
+                DocumentRequest::Graph {
+                    graph: GraphId::Main,
+                    intent: GraphIntent::MoveSelection {
+                        members: Rc::clone(&pipeline.dragged),
+                        offset: Vec2::new(if n.is_multiple_of(2) { 1.0 } else { 0.0 }, 0.0),
+                    },
+                    gesture: Some(gesture),
                 }
             }
         };
-        self.session.apply_edits(
-            [DocumentRequest::Graph {
-                graph: GraphId::Main,
-                intent,
-                gesture: held,
-            }],
-            self.library.cur(),
-            &mut self.requests,
-        );
+        self.session
+            .apply_edits([request], self.library.cur(), &mut self.requests);
     }
 
     fn run_commands(&mut self) {
@@ -451,7 +449,7 @@ impl Editor {
                 panic!("a frame of a scenario raises only a viewer's ask: {command:?}");
             };
             if self.converts_full() {
-                self.run_state.previews_mut().convert_full(program_id);
+                self.previews.convert_full(program_id);
             }
         }
     }
@@ -468,14 +466,13 @@ impl App for Editor {
         commands: &mut Commands<UiAction>,
     ) {
         self.run_commands();
-        self.run_state
-            .previews_mut()
-            .reconcile(self.session.open.document());
+        self.previews.reconcile(self.session.open.document());
         let mut stage = Stage {
             ctx: AppCtx::new(
                 &self.theme,
                 self.library.cur(),
-                &self.run_state,
+                &self.worker_record,
+                &self.previews,
                 &self.shared,
                 self.preferences.run_mode,
                 None,
@@ -498,7 +495,8 @@ impl App for Editor {
         let ctx = AppCtx::new(
             &theme,
             self.library.cur(),
-            &self.run_state,
+            &self.worker_record,
+            &self.previews,
             &self.shared,
             self.preferences.run_mode,
             None,
@@ -787,7 +785,10 @@ mod tests {
             (WholeEdit::UndoDelete, 1000, 1000),
         ] {
             let mut open = edit.before(runtime.cur());
-            assert!(edit.apply(&mut open, runtime.cur()).node_set, "{edit:?}");
+            assert!(
+                edit.apply(&mut open, runtime.cur()).facts.node_set,
+                "{edit:?}"
+            );
             let document = open.document();
             assert_eq!(document.graphs.main().iter().count(), nodes, "{edit:?}");
             assert_eq!(document.main_view.selected.len(), selected, "{edit:?}");

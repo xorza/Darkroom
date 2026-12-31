@@ -18,8 +18,9 @@ pub enum WorkerReport {
         /// run.
         cache_ram_bytes: usize,
     },
-    /// The engine was emptied: no program, no cache, so no footprint is carried.
-    Cleared,
+    /// The answer to [`WorkerMessage::Clear`]: the engine was emptied, so it holds no program and no
+    /// cache, and every report after this one is of what was sent after that clear.
+    Cleared(u64),
     /// The answer to [`WorkerMessage::EvictCache`].
     Evicted {
         /// The nodes that hold nothing any more: those named and what reads them, less each whose
@@ -34,9 +35,8 @@ pub enum WorkerReport {
         program_id: ProgramId,
         phase: RunPhase,
     },
-    /// A run completed. Reuses one allocation across runs while the host drops each summary
-    /// before the next arrives.
-    Completed(Arc<RunSummary>),
+    /// A run completed.
+    Completed(Box<RunSummary>),
     /// The answer to [`WorkerMessage::Fence`].
     Fence(u64),
     /// The worker's task is over, by [`Worker::exit`](crate::Worker::exit) or by a panic, which the
@@ -50,8 +50,11 @@ pub enum WorkerMessage {
     Update {
         compiled: Arc<CompiledGraph>,
     },
-    /// Drop the program, all it cached and the runs asked for so far, and stop its event loop.
-    Clear,
+    /// Drop the program, all it cached and the runs asked for so far, and stop its event loop. Answered
+    /// by [`WorkerReport::Cleared`] with its number, by which the host tells a report of the program that
+    /// went from one of the next, whose ids can be the same. Of two in one batch, the last alone is
+    /// answered.
+    Clear(u64),
     /// Drop what the cache holds of these nodes and of all that reads them, in RAM and on disk;
     /// answered by [`WorkerReport::Evicted`].
     EvictCache {

@@ -1,13 +1,15 @@
+//! The node cards of a graph pane, a preview's among them.
+//!
+//! A preview's card is the one special one, so its parts ask whether the node is a preview. Refused: a
+//! card form with an enum for each part, for one variation.
+
 mod card;
-pub(crate) mod const_editor;
 pub(crate) mod header;
-pub(crate) mod input_field;
 mod node_footer;
 mod node_menu;
 pub(super) mod node_record;
 pub(crate) mod port_row;
 pub(crate) mod preview_row;
-pub(crate) mod run_status;
 
 use std::mem;
 
@@ -18,6 +20,7 @@ use palantir::{
 
 use crate::core::document::graph_view::StackedNode;
 use crate::core::document::item_id::ItemId;
+use crate::core::worker_record::ExecStatus;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::handle;
@@ -25,7 +28,6 @@ use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::{CardTier, Theme};
 use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
@@ -83,8 +85,7 @@ impl NodeUi {
             }
             let node_ctx = graph_ctx
                 .node(node_id)
-                .expect("the paint order lists the context's own placements")
-                .with_hover(wid::hover(canvas.ui(), graph_ctx.graph(), node_id));
+                .expect("the paint order lists the context's own placements");
             canvas.at(node_ctx.pos, |ui| {
                 self.draw_node(ui, node_ctx, draw_ctx, probe);
             });
@@ -119,6 +120,7 @@ impl NodeUi {
         if broken {
             probe.mark_broken_node(node.node_id);
         }
+        let hover = wid::hover(ui, node.graph_ctx.graph(), node.node_id);
         let selected = draw_ctx.is_selected(ItemId::Node(node_ctx.node_id));
         // The border width is always the selection width so selecting never resizes the node
         // (stroke folds into padding). Only the color changes: the breaker alarm wins, then the
@@ -181,6 +183,7 @@ impl NodeUi {
                         let record = NodeRecord {
                             node: node_ctx,
                             draw_ctx,
+                            hover,
                         };
                         header::show(ui, &record);
                         port_row::show(ui, &record, row_tracks);

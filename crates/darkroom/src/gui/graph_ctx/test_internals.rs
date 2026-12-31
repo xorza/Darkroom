@@ -2,7 +2,6 @@
 //! together so one can be handed out from a `&mut` borrow. One level up from [`DocumentFixture`].
 
 use palantir::ColorScheme;
-use palantir::Display;
 use scenarium::{GraphId, Library, Node, NodeId, ProgramId, RunPhase, RunSummary};
 
 use crate::core::document::internals::{self, DocumentFixture};
@@ -14,10 +13,11 @@ use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::wake;
+use crate::core::worker_record::WorkerRecord;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::state::run_state::RunState;
+use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::theme::Theme;
 
 /// An [`OpenDocument`], which is what a [`GraphCtx`] takes, and the theme, library and run a
@@ -27,7 +27,8 @@ use crate::gui::theme::Theme;
 pub(crate) struct GraphCtxFixture {
     pub(crate) open: OpenDocument,
     pub(crate) library: Library,
-    pub(crate) run_state: RunState,
+    pub(crate) worker_record: WorkerRecord,
+    pub(crate) previews: PreviewStore,
     pub(crate) shared: SharedLibrary,
     pub(crate) theme: Theme,
 }
@@ -37,7 +38,8 @@ impl Default for GraphCtxFixture {
         Self {
             open: OpenDocument::default(),
             library: Library::default(),
-            run_state: RunState::new(wake::internals::noop()),
+            worker_record: WorkerRecord::default(),
+            previews: PreviewStore::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             theme: Theme::new(ColorScheme::Dark),
         }
@@ -72,7 +74,7 @@ impl GraphCtxFixture {
 
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
-        self.run_state.complete(
+        self.worker_record.complete(
             self.open.document(),
             &self.library,
             summary,
@@ -82,7 +84,7 @@ impl GraphCtxFixture {
 
     /// Take in `phase` as the worker's report on `node`.
     pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
-        self.run_state
+        self.worker_record
             .progress(self.open.document(), &self.library, node, phase);
     }
 
@@ -96,26 +98,33 @@ impl GraphCtxFixture {
         let _ = self.open.drain_requests(&mut queue, &self.library);
     }
 
-    /// [`Self::graph_ctx_on`] the default display, for a test that reads the context outside a
-    /// frame.
+    /// The context over the main graph, from an [`AppCtx`] at its defaults.
     pub(crate) fn graph_ctx(&self) -> GraphCtx<'_> {
-        self.graph_ctx_on(Display::default())
+        self.graph_ctx_of(GraphId::Main)
     }
 
-    /// The context over the main graph on `display`, from an [`AppCtx`] at its defaults.
-    pub(crate) fn graph_ctx_on(&self, display: Display) -> GraphCtx<'_> {
-        self.graph_ctx_of(GraphId::Main, display)
+    pub(crate) fn graph_ctx_of(&self, graph: GraphId) -> GraphCtx<'_> {
+        GraphCtx::of(self.doc_ctx(), graph)
     }
 
-    pub(crate) fn graph_ctx_of(&self, graph: GraphId, display: Display) -> GraphCtx<'_> {
+    pub(crate) fn doc_ctx(&self) -> DocCtx<'_> {
         let Self {
             open,
             library,
-            run_state,
+            worker_record,
+            previews,
             shared,
             theme,
         } = self;
-        let app = AppCtx::new(theme, library, run_state, shared, RunMode::default(), None);
-        GraphCtx::of(DocCtx::new(app, open), graph, display)
+        let app = AppCtx::new(
+            theme,
+            library,
+            worker_record,
+            previews,
+            shared,
+            RunMode::default(),
+            None,
+        );
+        DocCtx::new(app, open)
     }
 }

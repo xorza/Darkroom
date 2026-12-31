@@ -287,7 +287,13 @@ fn an_input_an_interface_edit_unwires_takes_its_default() {
         Binding::wire(inner_instance, out),
     );
     insert_compound(&mut fixture.document, holder, held);
-    fixture.document.sides.get_mut(&holder).unwrap().locked = true;
+    fixture
+        .document
+        .sides
+        .get_mut(&holder)
+        .unwrap()
+        .marks
+        .locked = true;
     let instance = fixture.add_instance(source);
     let outer = fixture.add(&consumer);
     let [knob, bare] = [1, 2].map(|port| InputPort::new(outer, PortId::new(port)));
@@ -332,8 +338,8 @@ fn a_read_only_compound_keeps_its_interface() {
         let compound = Compound::new("inner", Interface::default());
         insert_compound(&mut fixture.document, id, compound);
         let side = fixture.document.sides.get_mut(&id).unwrap();
-        side.locked = why == ReadOnly::Locked;
-        side.follows = why == ReadOnly::Follows;
+        side.marks.locked = why == ReadOnly::Locked;
+        side.marks.follows = why == ReadOnly::Follows;
         let DocumentFixture {
             mut document,
             library,

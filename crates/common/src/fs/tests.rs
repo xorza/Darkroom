@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use crate::fs::{
-    AtomicFile, PublicationMode, is_stale_temporary, publish, publish_bytes, symlink, symlink_dir,
-    temporary_destination,
+    AtomicFile, PublicationMode, is_stale_temporary, publish, publish_bytes, rename_dir, symlink,
+    symlink_dir, temporary_destination,
 };
 use crate::{FileSystem, TempDir};
 use crate::{internals, platform};
@@ -78,6 +78,34 @@ fn publication_replaces_complete_files_and_cleans_up_failures() {
     file.write_all(b"data").unwrap();
     file.commit().unwrap();
     assert_eq!(fs::read(seek_target).unwrap(), b"headerdatabody");
+}
+
+/// A renamed folder takes a free name with all it holds, and neither a file's place nor that of a
+/// folder that holds something: both stay as they were, and so does the folder.
+#[test]
+fn a_renamed_folder_takes_the_place_of_nothing() {
+    let dir = TempDir::new("common-rename-dir");
+    let from = dir.join("from");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("held"), b"held").unwrap();
+
+    let file = dir.join("file");
+    fs::write(&file, b"a file").unwrap();
+    let full = dir.join("full");
+    fs::create_dir(&full).unwrap();
+    fs::write(full.join("kept"), b"kept").unwrap();
+    for taken in [&file, &full] {
+        assert!(rename_dir(&from, taken).is_err(), "{}", taken.display());
+        assert_eq!(fs::read(from.join("held")).unwrap(), b"held");
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"a file");
+    assert_eq!(fs::read(full.join("kept")).unwrap(), b"kept");
+    assert!(!full.join("held").exists());
+
+    let free = dir.join("free");
+    rename_dir(&from, &free).unwrap();
+    assert_eq!(fs::read(free.join("held")).unwrap(), b"held");
+    assert!(!from.exists());
 }
 
 #[test]

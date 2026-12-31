@@ -12,12 +12,13 @@ use scenarium::{
 use serde::Serialize;
 
 use crate::core::document::Document;
+use crate::core::status_log::{Severity, StatusMessage};
+use crate::core::worker_record::ExecStatus;
 use crate::driver::listed::Listed;
 use crate::driver::locator;
 use crate::gui::app::App;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeRunState};
 
 /// The characters of a widget's text a report keeps: a scroll area's text is all its rows.
 pub const TEXT_CUT: usize = 120;
@@ -35,7 +36,7 @@ pub const OWN_TRIGGER: &str = "trigger";
 /// How much a [`State`] holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detail {
-    /// Each graph's nodes by name and where they are, its selection, the focus, the status and
+    /// Each graph's nodes by name and where they are, its selection, the focus, the notes and
     /// the undo.
     Concise,
     /// Also each node's id, ports, bindings and run status, whether it is disabled, and each
@@ -53,10 +54,21 @@ pub struct State {
     pub graphs: Vec<GraphSummary>,
     /// The text of the focused widget, or its id when it shows none.
     pub focus: Option<String>,
-    pub status: Option<String>,
+    /// What the window says at its lower left, the latest last.
+    pub notes: Vec<Note>,
     /// The warnings and errors logged since the last report.
     pub log: Vec<String>,
     pub can_undo: bool,
+}
+
+/// A message the window shows, by its severity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Note {
+    /// It stands until a success of its kind, or a person, takes it down.
+    Error(String),
+    /// It leaves by itself.
+    Warning(String),
 }
 
 /// One graph of the document.
@@ -204,7 +216,7 @@ impl State {
         };
         let mut room = Room::default();
         // Ahead of the others, so it is the last to be cut.
-        let mut active = Some(report.graph(document.active(), &mut room));
+        let mut active = Some(report.graph(document.workspace().active(), &mut room));
         Self {
             document: open.path().map(|path| path.display().to_string()),
             dirty: open.is_dirty(),
@@ -212,7 +224,7 @@ impl State {
                 .graphs
                 .graphs()
                 .map(|(graph, _)| {
-                    if graph == document.active() {
+                    if graph == document.workspace().active() {
                         active.take().expect("the set holds each graph once")
                     } else {
                         report.graph(graph, &mut room)
@@ -228,7 +240,7 @@ impl State {
                         |widget| cut(widget.text.clone(), TEXT_CUT),
                     )
             }),
-            status: app.status().cur().map(|message| message.line.to_string()),
+            notes: app.status().standing().map(Note::from).collect(),
             log: Vec::new(),
             can_undo: open.can_undo(),
         }
@@ -239,6 +251,16 @@ impl State {
             .iter()
             .find(|graph| graph.active)
             .expect("one graph is active")
+    }
+}
+
+impl From<StatusMessage<'_>> for Note {
+    fn from(message: StatusMessage<'_>) -> Self {
+        let line = message.line.to_owned();
+        match message.severity {
+            Severity::Error => Self::Error(line),
+            Severity::Warning => Self::Warning(line),
+        }
     }
 }
 
@@ -344,7 +366,7 @@ impl Report<'_> {
             .collect();
         GraphSummary {
             name: graph_name(document, id).to_owned(),
-            active: document.active() == id,
+            active: document.workspace().active() == id,
             nodes: Listed::first(
                 matching.into_iter().map(|node| {
                     let decl = scope.decl(&node);
@@ -413,17 +435,13 @@ impl Report<'_> {
     }
 
     fn run(&self, graph: GraphId, node_id: NodeId, decl: NodeDecl<'_>) -> NodeRun {
-        let run_state = self.app.run_state();
-        let status = self.document.through(graph).and_then(|&path| match decl {
-            NodeDecl::Func(func) => run_state
-                .node(ProgramId::of(path, node_id), func.id())
-                .map(NodeRunState::status),
-            NodeDecl::Instance(_) => run_state
-                .instance(self.document, self.app.library(), path.child(node_id))
-                .map(InstanceRunState::status),
-            NodeDecl::Boundary { .. } => None,
-        });
-        status.map_or(NodeRun::NotRun, |status| NodeRun::of(status, decl))
+        let Some(&path) = self.document.through(graph) else {
+            return NodeRun::NotRun;
+        };
+        let id = ProgramId::of(path, node_id);
+        let record = self.app.worker_record();
+        let run = record.view(self.document, self.app.library(), id, decl);
+        NodeRun::of(run.status(), decl)
     }
 }
 
@@ -667,8 +685,9 @@ mod tests {
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::runtime_library::RuntimeLibrary;
-    use crate::driver::state::{NodeRun, cut, trigger_name, wires};
-    use crate::gui::state::run_state::{ExecStatus, SkipCause};
+    use crate::core::status_log::{StatusFamily, StatusLog};
+    use crate::core::worker_record::{ExecStatus, SkipCause};
+    use crate::driver::state::{NodeRun, Note, cut, trigger_name, wires};
 
     /// A text up to the limit stays whole, and a longer one says how long it is; a character of
     /// several bytes counts as one.
@@ -707,6 +726,22 @@ mod tests {
                 "get_a.out0 -> sum.in0",
                 "get_b.out0 -> sum.in1",
                 "sum.out0 -> mult.in0",
+            ]
+        );
+    }
+
+    /// A warning after a failed save hides nothing: both stand, each by its severity, the latest last.
+    #[test]
+    fn every_note_that_stands_is_reported() {
+        let mut log = StatusLog::default();
+        log.error(StatusFamily::Document, "save failed".to_owned());
+        log.warn(StatusFamily::Edit, "refused".to_owned());
+        let notes: Vec<_> = log.standing().map(Note::from).collect();
+        assert_eq!(
+            notes,
+            [
+                Note::Error("save failed".to_owned()),
+                Note::Warning("refused".to_owned()),
             ]
         );
     }

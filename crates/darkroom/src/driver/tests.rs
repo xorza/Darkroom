@@ -19,14 +19,15 @@ use palantir::{
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
     Binding, Compiler, Compound, CompoundId, ConstValue, CustomTypeId, CustomValue, DataType,
-    DynamicValue, GraphId, InputDecl, InputPort, InstancePath, Interface, Node, NodeExecStatus,
-    NodeId, NodeStatus, Numbered, OutputPort, PortId, Ports, ProgramId, RunSummary, async_lambda,
+    DynamicValue, GraphId, InputDecl, InputPort, Interface, Node, NodeExecStatus, NodeId,
+    NodeStatus, Numbered, OutputPort, PortId, Ports, ProgramId, RunSummary, async_lambda,
 };
 use tracing::subscriber;
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::replace_plan::ReplacePlan;
@@ -35,24 +36,26 @@ use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
+use crate::core::worker_record::ExecStatus;
 use crate::driver::action::{Action, Play};
 use crate::driver::backend::{Backend, WorkBound};
 use crate::driver::error::{ActFailure, DriverError};
 use crate::driver::locator::{EditorTarget, Locator, Side};
 use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{EditorRegion, NODE_MARGIN, Shot};
-use crate::driver::state::{Detail, GhostNodeSummary, GraphSummary, NodeRun, OWN_TRIGGER, State};
+use crate::driver::state::{
+    Detail, GhostNodeSummary, GraphSummary, NodeRun, Note, OWN_TRIGGER, State,
+};
 use crate::driver::{ActReport, offscreen};
 use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
 use crate::gui::app::App;
 use crate::gui::command::Command;
-use crate::gui::command::sheet::Sheet;
 use crate::gui::dialogs::DialogAnswer;
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::main_window::MainWindow;
 use crate::gui::state::preview_store::{PreviewMessage, StoredContent};
-use crate::gui::state::run_state::{ExecStatus, InstanceRunState};
 use crate::gui::theme::Theme;
 use crate::gui::theme::themes::SchemeTheme;
 use crate::internals::fixture;
@@ -399,9 +402,9 @@ fn a_report_cuts_the_graphs_no_command_acts_on_first() {
             view.selected
                 .extend(view.node_placements.keys().copied().map(ItemId::Node));
             let graph = GraphId::Compound(id);
-            document.layout.apply(DockOperation::OpenTab {
+            document.navigate(Navigation::Arrange(DockOperation::OpenTab {
                 tab: TabRef::Graph(graph),
-            });
+            }));
             document.activate(graph);
         })
         .unwrap();
@@ -432,7 +435,7 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
             let id = CompoundId::unique();
             insert_compound(document, id, Compound::new("Main", Interface::default()));
             let tab = TabRef::Graph(GraphId::Compound(id));
-            let group = document.layout.primary().id();
+            let group = document.workspace().layout().primary().id();
             for operation in [
                 DockOperation::OpenTab { tab },
                 DockOperation::MoveTab {
@@ -444,7 +447,7 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
                     },
                 },
             ] {
-                document.layout.apply(operation);
+                document.navigate(Navigation::Arrange(operation));
             }
         })
         .unwrap();
@@ -452,7 +455,8 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
     let panes: Vec<Rect> = driver.offscreen().with_app(|app, ui| {
         app.open_document()
             .document()
-            .layout
+            .workspace()
+            .layout()
             .groups()
             .filter(|group| matches!(group.active_tab(), TabRef::Graph(_)))
             .map(|group| {
@@ -747,7 +751,7 @@ fn a_legend_lists_each_graph_on_screen() {
                 })
                 .unwrap();
             let tab = TabRef::Graph(outer);
-            let group = document.layout.primary().id();
+            let group = document.workspace().layout().primary().id();
             for operation in [
                 DockOperation::OpenTab { tab },
                 DockOperation::MoveTab {
@@ -759,7 +763,7 @@ fn a_legend_lists_each_graph_on_screen() {
                     },
                 },
             ] {
-                document.layout.apply(operation);
+                document.navigate(Navigation::Arrange(operation));
             }
         })
         .unwrap();
@@ -1108,7 +1112,7 @@ fn a_failed_action_leaves_nothing_held_and_the_log_reaches_state() {
 /// A copy that would break the project is refused: a document whose relative path climbs out of
 /// its folder, which would name another file beside the copy, and a link to a folder inside the
 /// project, which could copy the folder into itself. In place, the first opens, and a document
-/// that does not load is refused with the editor's status line. A refused open leaves the editor
+/// that does not load is refused with the line the editor shows. A refused open leaves the editor
 /// on the project it had; a new document has no file and no nodes.
 #[test]
 fn a_folder_a_copy_would_break_is_refused() {
@@ -1137,17 +1141,16 @@ fn a_folder_a_copy_would_break_is_refused() {
     }
 
     let missing = dir.join("missing.darkroom");
-    match driver.open(&missing, OpenMode::InPlace) {
-        Err(DriverError::NotOpened {
-            path,
-            status: Some(status),
-        }) => {
+    let said = match driver.open(&missing, OpenMode::InPlace) {
+        Err(DriverError::NotOpened { path, line }) => {
             assert_eq!(path, missing);
-            assert!(status.starts_with("load failed: "), "{status}");
+            assert!(line.starts_with("load failed: "), "{line}");
+            line
         }
         other => panic!("{other:?}"),
-    }
+    };
     let state = driver.state(Detail::Concise, None).unwrap();
+    assert_eq!(state.notes, [Note::Error(said)]);
     assert_eq!(
         state.document.as_deref(),
         first.to_str(),
@@ -1273,7 +1276,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
     let rect = driver
         .offscreen()
         .with_app(|app, ui| {
-            let layout = &app.open_document().document().layout;
+            let layout = app.open_document().document().workspace().layout();
             ui.response_for(layout.primary().id().pane_id(MainWindow::dock_wid()))
                 .rect
         })
@@ -1360,7 +1363,7 @@ fn the_view_menu_copies_and_saves_the_window() {
         ])
         .unwrap();
     let state = driver.state(Detail::Concise, None).unwrap();
-    assert_eq!((state.status, state.log), (None, Vec::<String>::new()));
+    assert_eq!((state.notes, state.log), (vec![], Vec::<String>::new()));
     let saved = decode(&fs::read(dir.join("view.png")).unwrap());
     let shot = driver
         .shot(&EditorRegion::Window, NonZeroU32::new(400).unwrap())
@@ -1386,7 +1389,7 @@ fn a_replaced_node_reports_no_run() {
         .with_app(move |app, _, _| {
             let library = RuntimeLibrary::stock();
             let document = app.document_mut().clone();
-            app.run_state_mut().complete(
+            app.worker_record_mut().complete(
                 &document,
                 library.cur(),
                 RunSummary {
@@ -1481,7 +1484,6 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
         nodes.map(|node| {
             let image = driver
                 .app()
-                .run_state()
                 .previews()
                 .get(node)
                 .and_then(StoredContent::image)
@@ -1504,15 +1506,15 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
 
     driver
         .backend
-        .with_app(move |app, _, _| app.document_mut().view_node(adjusted))
+        .with_app(move |app, _, _| app.document_mut().navigate(Navigation::ViewNode(adjusted)))
         .unwrap();
     driver.backend.settle("the viewer").unwrap();
     assert_eq!(shown(&driver), expected);
 
-    let publishes = |driver: &Driver| driver.app().run_state().previews().publishes();
+    let publishes = |driver: &Driver| driver.app().previews().publishes();
     let before = publishes(&driver);
     // Every preview of the sample, those inside its compounds' instances included.
-    let images = u64::try_from(driver.app().run_state().previews().image_count()).unwrap();
+    let images = u64::try_from(driver.app().previews().image_count()).unwrap();
     driver.play_all(&[Action::LoseDevice]).unwrap();
     assert!(!driver.offscreen().is_device_lost());
     assert_eq!(
@@ -1701,22 +1703,15 @@ fn a_preview_inside_nested_compounds_publishes_under_its_path() {
         .node_id;
     for outer in outers {
         let id = ProgramId::new(&[outer, inner, preview]);
-        let shown = app
-            .run_state()
-            .previews()
-            .get(id)
-            .and_then(StoredContent::message);
+        let shown = app.previews().get(id).and_then(StoredContent::message);
         assert!(
             matches!(shown, Some(PreviewMessage::Text(text)) if text == fixture::NESTED_PREVIEW_VALUE.to_string()),
             "{id:?} shows {shown:?}"
         );
-        let document = app.open_document().document();
         assert!(
             matches!(
-                app.run_state()
-                    .instance(document, app.library(), InstancePath::new(&[outer]))
-                    .map(InstanceRunState::status),
-                Some(ExecStatus::Executed(_))
+                run_status(app, ProgramId::from(outer)),
+                ExecStatus::Executed(_)
             ),
             "{outer:?} shows its inside ran"
         );
@@ -1811,7 +1806,6 @@ fn the_sample_project_runs_to_its_previews() {
         .map(|node| {
             let shown = driver
                 .app()
-                .run_state()
                 .previews()
                 .get(ProgramId::from(node_id(&driver, &node.name)))
                 .and_then(StoredContent::image)
@@ -1968,7 +1962,6 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     );
     let shown = driver
         .app()
-        .run_state()
         .previews()
         .get(ProgramId::from(node_id(&driver, "Shown")))
         .and_then(StoredContent::message);
@@ -2024,7 +2017,7 @@ fn v_shows_any_node_that_gives_an_image() {
     let nodes = |driver: &Driver| driver.app().open_document().document().graphs.main().len();
     let count = nodes(&driver);
     let shows = |driver: &Driver, name: &str| {
-        let previews = driver.app().run_state().previews();
+        let previews = driver.app().previews();
         let node = ProgramId::from(node_id(driver, name));
         previews
             .get(node)
@@ -2051,8 +2044,7 @@ fn v_shows_any_node_that_gives_an_image() {
     assert_eq!(shows(&driver, "Left"), size);
     let left = ProgramId::from(node_id(&driver, "Left"));
     let app = driver.app();
-    let document = app.open_document().document();
-    let status = app.run_state().status_of(document, app.library(), left);
+    let status = run_status(app, left);
     assert!(matches!(status, ExecStatus::Executed(_)), "{status:?}");
     assert_eq!(shows(&driver, "Right"), None);
     assert_eq!(shows(&driver, "Photo"), None, "released");
@@ -2069,8 +2061,8 @@ fn v_shows_any_node_that_gives_an_image() {
     driver
         .backend
         .with_app(move |app, _, _| {
-            let layout = &mut app.document_mut().layout;
-            layout.apply(DockOperation::CloseTab { tab });
+            app.document_mut()
+                .navigate(Navigation::Arrange(DockOperation::CloseTab { tab }));
         })
         .unwrap();
     driver.play_all(&[click(Locator::text("View"))]).unwrap();
@@ -2094,8 +2086,14 @@ fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
     let viewer = TabRef::Viewer(ViewTarget::Active);
     driver.play_all(&[click(node("Photo")), key("v")]).unwrap();
     wait_run(&mut driver).unwrap();
-    let arrangement = driver.app().open_document().document().layout.clone();
-    let filled = |driver: &Driver| driver.app().open_document().document().filled();
+    let arrangement = driver
+        .app()
+        .open_document()
+        .document()
+        .workspace()
+        .layout()
+        .clone();
+    let filled = |driver: &Driver| driver.app().open_document().document().workspace().filled();
     let over = |x, y| Action::Play(Play::Hover(Locator::point(Vec2::new(x, y))));
     // The sidebar is the right 520 px of 1600: a viewer there, and the graph left of it.
     for (x, tab) in [(1300.0, viewer), (300.0, main)] {
@@ -2116,7 +2114,7 @@ fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
     let open = driver.app().open_document();
     let document = open.document();
     assert_eq!(document.main_view.selected.len(), 1, "Esc left it");
-    assert_eq!(document.layout, arrangement);
+    assert_eq!(*document.workspace().layout(), arrangement);
     assert!(!open.is_dirty());
 
     // V looks at another node from a graph that fills the window, so the viewer comes into view.
@@ -2134,7 +2132,9 @@ fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
         .backend
         .with_app(|app, _, _| {
             app.document_mut()
-                .show_tab(TabRef::Inspector(InspectTarget::Selection));
+                .navigate(Navigation::Show(TabRef::Inspector(
+                    InspectTarget::Selection,
+                )));
         })
         .unwrap();
     driver
@@ -2144,36 +2144,46 @@ fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
 }
 
 /// Ctrl+R runs the value typed in a field and not entered: 9 over Shown's 5, which its preview then
-/// shows.
+/// shows. In On Change it is one run with what the edit owes, which would else read the node back from
+/// the cache.
 #[test]
 fn a_run_takes_the_value_being_typed() {
-    let mut driver = driver();
-    let dir = TempDir::new("darkroom-driver-typed-run");
-    let path = fixture::previews_beside_a_save(dir.path());
-    driver.open(&path, OpenMode::InPlace).unwrap();
-    wait_run(&mut driver).unwrap();
-    run_manually(&mut driver);
-    let five = fixture::SHOWN_PREVIEW_VALUE.to_string();
-    driver
-        .play_all(&[
-            click(Locator::text("Shown")),
-            click(Locator::text("View")),
-            click(Locator::text("Inspector")),
-            click(Locator::text(five)),
-            key("ctrl+a"),
-            Action::Play(Play::Type("9".to_string())),
-            key("ctrl+r"),
-        ])
-        .unwrap();
-    wait_run(&mut driver).unwrap();
-    let shown = driver
-        .app()
-        .run_state()
-        .previews()
-        .get(ProgramId::from(node_id(&driver, "Shown")))
-        .and_then(StoredContent::message)
-        .map(|message| message.to_string());
-    assert_eq!(shown.as_deref(), Some("9"));
+    for mode in [RunMode::Manual, RunMode::OnChange] {
+        let mut driver = driver();
+        let dir = TempDir::new("darkroom-driver-typed-run");
+        let path = fixture::previews_beside_a_save(dir.path());
+        driver.open(&path, OpenMode::InPlace).unwrap();
+        wait_run(&mut driver).unwrap();
+        if mode == RunMode::Manual {
+            run_manually(&mut driver);
+        }
+        let five = fixture::SHOWN_PREVIEW_VALUE.to_string();
+        driver
+            .play_all(&[
+                click(Locator::text("Shown")),
+                click(Locator::text("View")),
+                click(Locator::text("Inspector")),
+                click(Locator::text(five)),
+                key("ctrl+a"),
+                Action::Play(Play::Type("9".to_string())),
+            ])
+            .unwrap();
+        let asked = driver.app().runs_asked();
+        driver.play_all(&[key("ctrl+r")]).unwrap();
+        assert_eq!(driver.app().runs_asked(), asked + 1, "{mode:?}");
+        wait_run(&mut driver).unwrap();
+        let shown = driver
+            .app()
+            .previews()
+            .get(ProgramId::from(node_id(&driver, "Shown")))
+            .and_then(StoredContent::message)
+            .map(|message| message.to_string());
+        assert_eq!(shown.as_deref(), Some("9"), "{mode:?}");
+        let run = runs(&mut driver)
+            .into_iter()
+            .find(|(name, _)| name == "Shown");
+        assert_eq!(run.unwrap().1, EXECUTED, "{mode:?}");
+    }
 }
 
 /// A wait returns for the last run asked for, though it ended while a later act played, and only
@@ -2213,7 +2223,7 @@ fn a_wait_fails_with_the_panic_of_a_node() {
         node.sink()
             .lambda(async_lambda!(|_| { panic!("node lambda failed") }))
     });
-    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
+    let compiled = Compiler::default().compile(&graph.graphs, &graph.library, &[]);
     driver
         .backend
         .with_app(move |app, _, _| app.run_program(Arc::new(compiled)))
@@ -2264,7 +2274,7 @@ fn a_step_and_a_wait_wait_long_work_out_within_their_bounds() {
         driver
             .backend
             .with_app(move |app, _, _| {
-                let previews = app.run_state_mut().previews_mut();
+                let previews = app.previews_mut();
                 previews.publish(shown, slow, DisplayStretch::Linear);
             })
             .unwrap();
@@ -2321,7 +2331,6 @@ fn a_preview_brought_back_by_an_undo_shows_its_value_again() {
     let card = |driver: &Driver| {
         driver
             .app()
-            .run_state()
             .previews()
             .get(ProgramId::from(node_id(driver, "Shown")))
             .and_then(StoredContent::message)
@@ -2585,4 +2594,13 @@ fn a_window_that_does_not_settle_or_runs_no_frame_says_why() {
         unsettled(Some(from)),
         format!("the editor still asked for frames 5 frames after the step, last at {from}"),
     );
+}
+
+/// How `id` went in the last run, as every surface shows it.
+fn run_status(app: &App, id: ProgramId) -> &ExecStatus {
+    let document = app.open_document().document();
+    let decl = document.program_decl(app.library(), id).unwrap();
+    app.worker_record()
+        .view(document, app.library(), id, decl)
+        .status()
 }

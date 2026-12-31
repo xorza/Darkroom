@@ -1,18 +1,18 @@
 //! The tie line: Shift+RMB-drag, or Ctrl+Shift+LMB-drag, across wires ties them into a new tie, or
 //! into the first tie it crosses. `crates/darkroom/AGENTS.md`, "Wire ties", "The tie line is
-//! Shift+RMB-drag", holds the decision. The ties themselves, their targets and knobs, are
-//! [`tie_widget`].
+//! Shift+RMB-drag", holds the decision. The drag of a tie's knob is
+//! [`knob_drag`].
 
+pub(crate) mod knob_drag;
 pub(crate) mod tie_menu;
-pub(crate) mod tie_widget;
 
 use palantir::{LineCap, Shape, Stroke};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
+use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw::tie::band::{BandAxes, BandInk, BandLook};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
@@ -61,7 +61,7 @@ fn preview(tied: &TieMarks) -> Option<BandAxes> {
 /// What a released line ties, selecting the tie, of what the last pass drew it across: the wires join the first tie it
 /// crossed, less those it holds already, or tie into a new one at the mean of their crossings. A
 /// line across nothing ties nothing.
-pub(crate) fn release(tied: &TieMarks, graph_ctx: GraphCtx<'_>, out: &mut Requests) {
+pub(crate) fn release(tied: &TieMarks, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
     let (graph, view) = (graph_ctx.graph(), graph_ctx.view());
     let insert = |crossing: &WireCrossing| RouteInsert {
         wire: crossing.wire,

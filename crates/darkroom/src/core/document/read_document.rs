@@ -8,17 +8,18 @@
 //!   ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
 //!   Cost: the next save writes the default over it. Refused: failing the decode.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use palantir::{DockError, DockLayout, DockState};
-use scenarium::{CompoundId, GraphId, GraphSet, Library, Manifest, ProgramId};
-use serde::{Deserialize, Serialize, Serializer};
+use palantir::DockError;
+use scenarium::{CompoundId, GraphSet, Library, Manifest};
+use serde::Deserialize;
 
+use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::reconciled::{DocumentRepair, Reconciled};
 use crate::core::document::tab_ref::TabRef;
-use crate::core::document::{Document, new_layout};
+use crate::core::document::workspace::{LoadedWorkspace, SavedWorkspace};
 
 /// A document as a file gave it, before it is reconciled.
 #[derive(Debug, Deserialize)]
@@ -36,12 +37,7 @@ struct SavedDocument {
     graphs: GraphSet,
     main_view: GraphView,
     sides: BTreeMap<CompoundId, CompoundSide>,
-    layout: DockLayout<TabRef>,
-    active: GraphId,
-    active_preview: Option<ProgramId>,
-    /// Written only where a node has one.
-    #[serde(default)]
-    auto_viewed: BTreeSet<ProgramId>,
+    workspace: SavedWorkspace,
 }
 
 impl ReadDocument {
@@ -72,34 +68,20 @@ impl From<SavedDocument> for ReadDocument {
             graphs,
             main_view,
             sides,
-            layout,
-            active,
-            active_preview,
-            auto_viewed,
+            workspace,
         } = saved;
-        let (layout, refused_layout) = match DockState::load(layout, TabRef::Graph(GraphId::Main)) {
-            Ok(layout) => (layout, None),
-            Err(error) => (new_layout(), Some(error)),
-        };
+        let LoadedWorkspace {
+            workspace,
+            refused_layout,
+        } = workspace.load();
         Self {
             document: Document {
                 graphs,
                 main_view,
                 sides,
-                layout,
-                active,
-                active_preview,
-                auto_viewed,
-                filled: None,
+                workspace,
             },
             refused_layout,
         }
     }
-}
-
-pub(super) fn serialize_layout<S: Serializer>(
-    layout: &DockState<TabRef>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    layout.layout().serialize(serializer)
 }

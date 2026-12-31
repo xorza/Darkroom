@@ -116,7 +116,7 @@ fn collapse_then_expand_gives_back_the_wiring_but_for_ids() {
             .is_some(),
         "b keeps its id"
     );
-    Compiler::default().compile(&document.graphs, &library);
+    Compiler::default().compile(&document.graphs, &library, &[]);
     assert!(open.can_undo());
     let _ = open.undo();
     assert_eq!(
@@ -140,7 +140,7 @@ fn collapse_then_expand_gives_back_the_wiring_but_for_ids() {
         document.graphs.compound(id).is_some(),
         "the definition stays, unused"
     );
-    Compiler::default().compile(&document.graphs, &library);
+    Compiler::default().compile(&document.graphs, &library, &[]);
 }
 
 /// Selecting `a` and `c` but not `b`, which reads `a` and feeds `c`, would make an instance that
@@ -199,8 +199,8 @@ fn expanded(fixture: DocumentFixture, instance: NodeId) -> (Document, Vec<NodeId
     let plan = expand(open.document(), GraphId::Main, &library, instance);
     let mut queue = DocumentQueue::default();
     queue.push_plan(GraphId::Main, plan);
-    let facts = open.drain_requests(&mut queue, &library);
-    assert_eq!(facts.refused, None);
+    let report = open.drain_requests(&mut queue, &library);
+    assert_eq!(report.refused, None);
     let document = open.document().clone();
     document.validate().unwrap();
     document.graphs.validate_with(&library).unwrap();

@@ -9,10 +9,10 @@ use crate::data::const_value::ConstValue;
 use crate::data::dynamic_value::DynamicValue;
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::cache::digest::Digest;
-use crate::exec::cache::disk_store::StorePolicy;
 use crate::exec::cache::disk_store::blob_target::BlobTarget;
 use crate::exec::cache::disk_store::error::StoreError;
 use crate::exec::cache::disk_store::store_outcome::StoreOutcome;
+use crate::exec::cache::disk_store::{self, StorePolicy};
 use crate::exec::cache::runtime_slot::OutputSnapshot;
 use crate::identity::NodeId;
 use crate::identity::program_id::ProgramId;
@@ -286,9 +286,10 @@ fn truncated_blob_is_rejected_by_header_check_and_read() {
     assert!(!file.exists(), "a corrupt cache blob is removed");
 }
 
-/// A store creates its directory when, and only when, a write finds it missing:
-/// the first write under a root that does not exist yet publishes, and so does
-/// a write after the root was removed behind the store's back.
+/// A store makes its folder when, and only when, a write finds it missing: the first write under a
+/// root that does not exist yet publishes, and so does a write after the root was removed behind the
+/// store's back. Each folder it makes keeps itself out of version control, and nothing is left beside
+/// it.
 #[test]
 fn a_missing_store_directory_is_created_on_the_write_that_needs_it() {
     let dir = TempDir::new("missing-store-directory");
@@ -308,6 +309,31 @@ fn a_missing_store_directory_is_created_on_the_write_that_needs_it() {
             read_snapshot(&codecs, &blob, 1).unwrap().values()[0].as_i64(),
             Some(3)
         );
+        assert_eq!(fs::read_to_string(root.join(".gitignore")).unwrap(), "*\n");
+        assert_eq!(fs::read_dir(root.parent().unwrap()).unwrap().count(), 1);
         fs::remove_dir_all(&root).unwrap();
     }
+}
+
+/// A folder another write made first stays as it is, and one a file is in the way of is an error; either
+/// way nothing is left beside it.
+#[test]
+fn a_store_folder_made_first_by_another_stays() {
+    let dir = TempDir::new("store-folder-race");
+    let made = dir.join("made");
+    fs::create_dir(&made).unwrap();
+    fs::write(made.join("blob"), "kept").unwrap();
+    disk_store::create_root(&made).unwrap();
+    assert_eq!(fs::read_to_string(made.join("blob")).unwrap(), "kept");
+    assert!(!fs::exists(made.join(".gitignore")));
+
+    let blocked = dir.join("blocked");
+    fs::write(&blocked, "a file").unwrap();
+    assert!(disk_store::create_root(&blocked).is_err());
+    assert_eq!(fs::read_to_string(&blocked).unwrap(), "a file");
+    let blob = target(&blocked.join("blob"), Digest([3; 32]));
+    let values = [DynamicValue::Static(ConstValue::Int(3))];
+    let stored = blob.store_blocking(&Codecs::default(), &values, StorePolicy::KnownMiss);
+    assert!(stored.is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }

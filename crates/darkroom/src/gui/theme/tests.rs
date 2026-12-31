@@ -5,7 +5,7 @@ use scenarium::{CustomTypeId, EnumId, PortId};
 use static_assertions::assert_not_impl_any;
 
 use super::*;
-use crate::gui::state::run_state::SkipCause;
+use crate::core::worker_record::SkipCause;
 use crate::gui::theme::hover::Hover;
 use crate::gui::theme::themes::Themes;
 use crate::gui::widgets::port_glyph;

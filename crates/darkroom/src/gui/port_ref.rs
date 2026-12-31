@@ -2,8 +2,6 @@
 
 use scenarium::{InputPort, NodeId, OutputPort, PortId};
 
-use crate::gui::node_key::NodeKey;
-
 /// Whether a data port consumes a binding (`Input`) or produces a value (`Output`); an event is
 /// addressed by the graph's own [`EventPort`](scenarium::EventPort). `Input` ports live in the left
 /// column, `Output` in the right; `opposite` flips between them for snap-target tests.
@@ -34,12 +32,6 @@ pub(crate) struct PortRef {
     pub(crate) node_id: NodeId,
     pub(crate) kind: PortKind,
     pub(crate) port: PortId,
-}
-
-impl NodeKey for PortRef {
-    fn node(self) -> NodeId {
-        self.node_id
-    }
 }
 
 impl PortRef {

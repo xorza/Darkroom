@@ -163,9 +163,8 @@ pub(super) fn tie_knob(graph: GraphId, tie: TieId) -> WidgetId {
 /// already scheduled, so no `MOVE` subscription is needed, and it is occlusion-aware.
 ///
 /// Resolved against last frame's hover target and cascade, so the answer doesn't depend on where in
-/// this frame's record it is asked; the record pass settles it once per node with
-/// [`NodeCtx::with_hover`](crate::gui::graph_ctx::node_ctx::NodeCtx::with_hover) before the subtree
-/// that reads it has recorded.
+/// this frame's record it is asked; the record pass asks once per node, for the subtree that
+/// reads it.
 pub(crate) fn hover(ui: &Ui, graph: GraphId, node_id: NodeId) -> Hover {
     Hover::from(ui.is_hover_within(body(graph, node_id)))
 }

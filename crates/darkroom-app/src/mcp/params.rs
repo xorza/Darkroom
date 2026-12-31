@@ -63,7 +63,7 @@ pub(crate) struct ActParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StateParams {
-    /// `concise` (the default): each graph's nodes and selection, the focus, the status and the
+    /// `concise` (the default): each graph's nodes and selection, the focus, the notes and the
     /// undo. `detailed` adds each node's id, ports, bindings, events and run status, and each
     /// graph's wires, event wires and camera.
     #[serde(default)]

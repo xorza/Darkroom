@@ -30,7 +30,7 @@ pub(crate) fn paste(text: &str, ctx: GraphCtx<'_>, at: Vec2, out: &mut Requests)
         return;
     };
     match clip.paste(ctx.document(), ctx.graph(), ctx.library(), at) {
-        Ok(plan) => out.push_plan(ctx.graph(), plan),
+        Ok(plan) => out.document.push_plan(ctx.graph(), plan),
         Err(error) => out.push_app(AppCommand::Warn(ErrorChain::new(&error).to_string())),
     }
 }

@@ -177,7 +177,7 @@ fn pane(
     nth: Option<usize>,
 ) -> Result<Rect, DriverError> {
     let document = app.open_document().document();
-    let layout = &document.layout;
+    let layout = document.workspace().layout();
     let locator = format!("{:?}", EditorRegion::Pane(name.to_string()));
     let label = |tab: TabRef| dock_panes::tab_label(document, app.library(), tab).to_string();
     let mut named = layout
@@ -187,13 +187,13 @@ fn pane(
     if named.peek().is_none() {
         return Err(LocateError::NotFound {
             locator,
-            nearest: document.shown_tabs().map(label).collect(),
+            nearest: document.workspace().shown_tabs().map(label).collect(),
         }
         .into());
     }
     let shown: Vec<Rect> = named
         .filter_map(|group| {
-            let pane = if document.filled() == Some(group.active_tab()) {
+            let pane = if document.workspace().filled() == Some(group.active_tab()) {
                 MainWindow::filled_wid()
             } else {
                 group.id().pane_id(MainWindow::dock_wid())
@@ -290,7 +290,7 @@ fn legend(
     };
     let document = app.open_document().document();
     let mut nodes = Vec::new();
-    for id in document.shown_tabs().filter_map(TabRef::graph) {
+    for id in document.workspace().shown_tabs().filter_map(TabRef::graph) {
         let graph = document.graphs.graph(id);
         let scope = document.graphs.scope(app.library(), id);
         for (node_id, title) in state::cards(graph, scope) {

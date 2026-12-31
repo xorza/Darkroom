@@ -1,19 +1,19 @@
-//! [`EditFacts`]: what a landed edit changed of the document's shape.
+//! [`StepFacts`]: what a step changed of the document.
 
-use std::ops::{BitOr, BitOrAssign};
+use std::ops::BitOrAssign;
 
 use crate::core::document::touched::Touched;
-use crate::core::edit::error::EditRefusal;
 
-/// What an edit, its undo or its redo changed that a frontend lays its view out by. A move, a
-/// reorder or a selection changes none of them.
+/// What a step changes of the document, the same applied, undone or redone; those of a batch fold
+/// with `|=`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct EditFacts {
-    /// A step landed.
-    pub(crate) committed: bool,
+pub(crate) struct StepFacts {
+    /// Saved content changed, as opposed to navigation (a selection, a stacking), which is not
+    /// worth a save prompt on exit.
+    pub(crate) saved: bool,
+    /// A node came or went. It also sweeps the canvas's node caches, so a false one leaves a removed
+    /// node's entries.
     pub(crate) node_set: bool,
-    /// The last edit of the batch the document refused, for a note to name.
-    pub(crate) refused: Option<EditRefusal>,
     /// How many bindings an interface edit took out, in every graph.
     pub(crate) dropped: usize,
     /// How many bindings an update kept as ghosts, in every graph.
@@ -33,11 +33,10 @@ pub(crate) struct EditFacts {
     pub(crate) definition: bool,
 }
 
-impl EditFacts {
+impl StepFacts {
     pub(crate) const NONE: Self = Self {
-        committed: false,
+        saved: false,
         node_set: false,
-        refused: None,
         dropped: 0,
         ghosted: 0,
         entered_ghosts: 0,
@@ -47,26 +46,17 @@ impl EditFacts {
     };
 }
 
-impl BitOr for EditFacts {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self {
-        Self {
-            committed: self.committed || rhs.committed,
+impl BitOrAssign for StepFacts {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = Self {
+            saved: self.saved || rhs.saved,
             node_set: self.node_set || rhs.node_set,
-            refused: rhs.refused.or(self.refused),
             dropped: self.dropped + rhs.dropped,
             ghosted: self.ghosted + rhs.ghosted,
             entered_ghosts: self.entered_ghosts + rhs.entered_ghosts,
             touched: self.touched | rhs.touched,
             program: self.program || rhs.program,
             definition: self.definition || rhs.definition,
-        }
-    }
-}
-
-impl BitOrAssign for EditFacts {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = *self | rhs;
+        };
     }
 }

@@ -25,19 +25,21 @@ use std::fmt::Formatter;
 
 use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
-use lens::DisplayStretch;
 use palantir::{
     Align, Chrome, ClipMode, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
     ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, WidgetId, Window, fmt,
 };
-use scenarium::{Library, NodeAddr, ProgramId};
+use scenarium::{Library, ProgramId};
 
 use crate::core::document::Document;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
 use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
+use crate::core::worker_record::ExecStatus;
+use crate::core::worker_record::run_view::RunView;
 use crate::gui::format::shown_value::float_decimals;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
+use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::image_viewer::camera::VIEWER_ZOOM;
@@ -46,7 +48,6 @@ use crate::gui::state::preview_store::error::DrawablePreviewError;
 use crate::gui::state::preview_store::{
     DrawableImage, FullView, PreviewMessage, PreviewStore, StoredContent,
 };
-use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::zoom_range::ScrollFrame;
@@ -147,68 +148,23 @@ impl<'a> ShownSource<'a> {
     }
 }
 
+/// How the window has its viewers look, the same for each.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ViewerPane<'a> {
-    pub(crate) document: &'a Document,
-    pub(crate) theme: &'a Theme,
-    /// The tab's title, never empty — [`node_label`] supplies the fallback.
-    pub(crate) title: &'a str,
-    pub(crate) previews: &'a PreviewStore,
+pub(crate) struct ViewerLook<'a> {
     /// The dark scheme's theme, which what stands over a picture wears in both.
     pub(crate) over_picture: &'a Theme,
     /// The tile of the checkerboard backdrop.
     pub(crate) checker: &'a ImageHandle,
-    /// The node's last-run status, which says why a viewer with nothing to show has nothing.
-    pub(crate) status: &'a ExecStatus,
-    pub(crate) size: Option<Vec2>,
-    /// Whether the viewer follows the last node asked for, so its pin holds this one in a tab.
-    pub(crate) pinnable: bool,
-    pub(crate) display: PreviewDisplay,
+    pub(crate) preferences: ViewerPreferences,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PreviewDisplay {
-    pub(crate) stretch: DisplayStretch,
-    pub(crate) home: StretchHome,
-}
-
-/// Where the stretch a viewer shows is kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StretchHome {
-    /// A preview node's Display input.
-    Display {
-        node: NodeAddr,
-        /// Whether the node's graph takes no edit, so the stretch is not to be set.
-        read_only: bool,
-    },
-    /// The document's view state, for a node with no Display.
-    View(ProgramId),
-}
-
-impl PreviewDisplay {
-    pub(crate) fn of(document: &Document, program_id: ProgramId) -> Self {
-        let home = if document.holds_preview_node(program_id) {
-            let graph = document
-                .graphs
-                .graph_at(program_id.path())
-                .expect("a viewer tab's path is in the set");
-            StretchHome::Display {
-                node: NodeAddr::new(graph, program_id.node_id()),
-                read_only: document.read_only(graph).is_some(),
-            }
-        } else {
-            StretchHome::View(program_id)
-        };
-        Self {
-            stretch: document.preview_stretch(program_id),
-            home,
-        }
-    }
-}
-
+/// A picture on screen, for what is written over it.
 #[derive(Debug, Clone, Copy)]
 struct Shown<'a> {
-    pane: ViewerPane<'a>,
+    ctx: DocCtx<'a>,
+    look: ViewerLook<'a>,
+    /// The pane's, as last laid out.
+    size: Option<Vec2>,
     view: &'a FullView,
 }
 
@@ -327,18 +283,17 @@ impl ImageViewer {
     pub(crate) fn show(
         &self,
         ui: &mut Ui,
-        pane_view: ViewerPane<'_>,
-        preferences: ViewerPreferences,
+        ctx: DocCtx<'_>,
+        look: ViewerLook<'_>,
+        size: Option<Vec2>,
     ) {
-        let ViewerPane {
-            theme,
-            previews,
+        let theme = ctx.theme();
+        let ViewerLook {
             checker,
-            status,
-            size: pane,
+            preferences,
             ..
-        } = pane_view;
-        let source = ShownSource::resolve(previews.get(self.program_id));
+        } = look;
+        let source = ShownSource::resolve(ctx.previews().get(self.program_id));
 
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
         let surface = Panel::zstack()
@@ -349,7 +304,7 @@ impl ImageViewer {
             .chrome(Chrome::new(fill))
             .show(ui, |ui| {
                 if preferences.bg == ViewerBg::Checker
-                    && let Some(pane) = pane
+                    && let Some(pane) = size
                 {
                     Self::draw_checker(ui, theme, checker.clone(), pane);
                 }
@@ -359,7 +314,7 @@ impl ImageViewer {
                         .min_filter(ImageFilter::Linear)
                         .mag_filter(preferences.mag_filter)
                         .downsample(self.downsample);
-                    match self.effective_view(ui, shown, pane) {
+                    match self.effective_view(ui, shown, size) {
                         Some(v) => {
                             let at = camera::draw_rect(logical_size(shown, ui), v);
                             ui.add_shape(Shape::rect().at(at), image.fit(Fit::Fill))
@@ -368,28 +323,28 @@ impl ImageViewer {
                         None => ui.add_shape(Shape::rect(), image.fit(Fit::Contain)),
                     };
                     let shown = Shown {
-                        pane: pane_view,
+                        ctx,
+                        look,
+                        size,
                         view,
                     };
                     self.corner(ui, shown);
                     Toolbar {
                         viewer: self,
-                        pane: pane_view,
-                        image: view.image(),
-                        zoom: self.effective_view(ui, view.image(), pane).map(|v| v.zoom),
-                        preferences,
+                        shown,
+                        zoom: self.effective_view(ui, view.image(), size).map(|v| v.zoom),
                     }
                     .show(ui);
                 }
                 // Never drawn over a picture: the enum is either/or. On the readout pill, so the
                 // line stays legible over every backdrop.
-                if let Some(hint) = source.hint(status) {
+                if let Some(hint) = source.hint(self.run(ctx).status()) {
                     // A failure reads in the error ink; every other line invites, muted.
                     let ink = match hint {
                         PreviewMessage::Failure(_) => theme.status.error,
                         PreviewMessage::Text(_) => theme.ink.muted,
                     };
-                    let max_width = pane_view.size.map_or(f32::INFINITY, |pane| {
+                    let max_width = size.map_or(f32::INFINITY, |pane| {
                         (pane.x - 2.0 * theme.space.lg).max(0.0)
                     });
                     Readout {
@@ -420,6 +375,16 @@ impl ImageViewer {
             });
     }
 
+    /// The node's last run, which says why a viewer with nothing to show has nothing.
+    fn run<'a>(&self, ctx: DocCtx<'a>) -> RunView<'a> {
+        let (document, library, id) = (ctx.document(), ctx.library(), self.program_id);
+        document
+            .program_decl(library, id)
+            .map_or(RunView::None, |decl| {
+                ctx.worker_record().view(document, library, id, decl)
+            })
+    }
+
     /// The screen-fixed checkerboard backdrop across the pane, from one tiled 2×2 texture;
     /// `Nearest` keeps the squares crisp.
     fn draw_checker(ui: &mut Ui, theme: &Theme, tile: ImageHandle, pane: Vec2) {
@@ -436,7 +401,7 @@ impl ImageViewer {
     /// its foot, whose width it would move: see [`CornerNote`].
     fn corner(&self, ui: &mut Ui, shown: Shown<'_>) {
         let probe = self
-            .effective_view(ui, shown.view.image(), shown.pane.size)
+            .effective_view(ui, shown.view.image(), shown.size)
             .and_then(|v| self.probe(ui, shown, v));
         let note = CornerNote {
             view: shown.view,
@@ -445,7 +410,7 @@ impl ImageViewer {
         if note.is_empty() {
             return;
         }
-        let theme = shown.pane.over_picture;
+        let theme = shown.look.over_picture;
         Readout {
             panel: Panel::zstack()
                 .id(corner_wid(self.target))
@@ -473,8 +438,8 @@ impl ImageViewer {
             image.native_size,
         )?;
         let sample = shown
-            .pane
-            .previews
+            .ctx
+            .previews()
             .get(self.program_id)?
             .image()?
             .sample(pos)?;

@@ -20,11 +20,10 @@ use palantir::{Configure, DockTabs, DockView, Panel, Recording, SizeSpec, TabOve
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::Document;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::document_request::DocumentRequest;
 use crate::core::open_document::OpenDocument;
-use crate::gui::command::sheet::Sheet;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -36,7 +35,7 @@ use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::gesture::gestures::PointerClaim;
-use crate::gui::pane::image_viewer::ImageViewer;
+use crate::gui::pane::image_viewer::{ImageViewer, ViewerLook};
 use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
 
@@ -57,8 +56,6 @@ pub(crate) struct MainWindow {
     /// One image-viewer navigation state per rendered viewer tab ([`TabRef::Viewer`]), keyed by
     /// what the tab shows; the following viewer's is made anew when its preview changes.
     pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
-    /// The page open over the window; never saved.
-    pub(crate) sheet: Option<Sheet>,
 }
 
 impl MainWindow {
@@ -78,7 +75,7 @@ impl MainWindow {
         self.reconcile(stage.ctx.open());
         for graph in shown_graphs(stage.ctx.document()) {
             if let Some(pane) = self.graph_panes.get_mut(&graph) {
-                let ctx = GraphCtx::of(stage.ctx, graph, stage.window.display());
+                let ctx = GraphCtx::of(stage.ctx, graph);
                 pane.land_framing(&mut stage.with(ctx));
             }
         }
@@ -96,15 +93,15 @@ impl MainWindow {
             }
         }
         for graph in shown_graphs(document) {
-            let graph_ctx = GraphCtx::of(ctx, graph, stage.window.display());
+            let graph_ctx = GraphCtx::of(ctx, graph);
             let stage = &mut stage.with(graph_ctx);
             self.pane(stage).settle(stage);
         }
-        for tab in document.shown_tabs() {
+        for tab in document.workspace().shown_tabs() {
             let TabRef::Viewer(target) = tab else {
                 continue;
             };
-            let Some(program_id) = document.shown_in(target) else {
+            let Some(program_id) = document.workspace().shown_in(target) else {
                 continue;
             };
             let viewer = self
@@ -115,7 +112,7 @@ impl MainWindow {
             if viewer.program_id() != program_id {
                 *viewer = ImageViewer::new(target, program_id);
             }
-            viewer.settle(ctx.run_state().previews(), stage.out);
+            viewer.settle(ctx.previews(), stage.out);
         }
     }
 
@@ -132,12 +129,15 @@ impl MainWindow {
             ctx,
             graph_panes: &self.graph_panes,
             image_viewers: &self.image_viewers,
-            preferences,
-            over_picture,
-            checker,
+            recent: &preferences.recent,
+            viewer_look: ViewerLook {
+                over_picture,
+                checker,
+                preferences: preferences.viewer,
+            },
         };
         Panel::zstack().size(SizeSpec::FILL).show(ui, |ui| {
-            if let Some(tab) = ctx.document().filled() {
+            if let Some(tab) = ctx.document().workspace().filled() {
                 let size = ui.tracked_size(Self::filled_wid());
                 Panel::zstack()
                     .id(Self::filled_wid())
@@ -149,12 +149,12 @@ impl MainWindow {
                     .size(SizeSpec::FILL)
                     .show(ui, |ui| {
                         top_bar::show(ui, ctx, &preferences.recent, process_memory);
-                        DockView::new(&ctx.document().layout)
+                        DockView::new(ctx.document().workspace().layout())
                             .id(Self::dock_wid())
                             .min_pane(MIN_PANE)
                             .overflow(TabOverflow::Menu)
                             .show(ui, &mut panes)
-                            .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
+                            .on_event(ui, |op| UiAction::navigate(Navigation::Arrange(op)));
                     });
             }
             notes::show(ui, ctx, status);
@@ -169,8 +169,8 @@ impl MainWindow {
             if let Some(pane) = self.graph_panes.get_mut(&graph)
                 && pane.gestures.in_flight()
             {
-                let ctx = GraphCtx::of(stage.ctx, graph, stage.window.display());
-                pane.gestures.cancel(ctx, stage.out);
+                let ctx = GraphCtx::of(stage.ctx, graph);
+                pane.gestures.cancel(ctx, &mut stage.out.document);
                 took = true;
             }
         }
@@ -222,14 +222,14 @@ impl MainWindow {
         stage: &Stage<'_, AppCtx<'_>>,
     ) {
         if let Some(viewer) = self.image_viewers.get_mut(&target) {
-            viewer.answer(stage.window, action, stage.ctx.run_state().previews());
+            viewer.answer(stage.window, action, stage.ctx.previews());
         }
     }
 
     /// Drop each canvas whose graph no tab shows, and each viewer whose tab closed: scoped to the
     /// tab, not the node, as a closed tab's node may still be in the graph.
     fn reconcile(&mut self, open: &OpenDocument) {
-        let layout = &open.document().layout;
+        let layout = open.document().workspace().layout();
         self.graph_panes
             .retain(|&graph, _| layout.all_tabs().any(|tab| tab.graph() == Some(graph)));
         self.image_viewers
@@ -239,5 +239,5 @@ impl MainWindow {
 
 /// The graphs a pane shows now.
 fn shown_graphs(document: &Document) -> impl Iterator<Item = GraphId> {
-    document.shown_tabs().filter_map(TabRef::graph)
+    document.workspace().shown_tabs().filter_map(TabRef::graph)
 }

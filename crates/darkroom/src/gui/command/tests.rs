@@ -8,6 +8,7 @@ use scenarium::{
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::view_target::ViewTarget;
@@ -15,11 +16,11 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::document::file_jobs::{JobKind, JobStatus};
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::pane_kind::PaneKind;
-use crate::gui::command::sheet::Sheet;
 use crate::gui::command::{Availability, Command, CommandScope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::frame::sheet::Sheet;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas;
 
@@ -135,31 +136,33 @@ fn availability_during(
     command: Command,
     job: Option<JobStatus>,
 ) -> Availability {
-    let display = h.ui.window().display();
     let app = AppCtx::new(
         &h.theme,
         &h.library,
-        &h.run_state,
+        &h.worker_record,
+        &h.previews,
         &h.shared,
         h.preferences.run_mode,
         job,
     );
     let doc = DocCtx::new(app, &h.session.open);
-    command.availability(GraphCtx::of(doc, doc.active(), display))
+    command.availability(GraphCtx::of(doc, doc.active()))
 }
 
 /// A chord of the graph's scope waits for a pane that shows the active graph: with a viewer
 /// in front of it, Delete removes nothing, and a chord of the window's scope still fires.
 #[test]
 fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
-    assert_eq!(Command::Delete.spec().scope, CommandScope::Graph);
+    assert_eq!(Command::Delete.spec().scope, CommandScope::GraphEdit);
     assert_eq!(Command::SaveDocument.spec().scope, CommandScope::Window);
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let before = nodes(&h);
     select(&mut h, before[0]);
-    h.requests.push_view(DockOperation::OpenTab {
-        tab: TabRef::Viewer(ViewTarget::Active),
-    });
+    h.requests
+        .document
+        .navigate(Navigation::Arrange(DockOperation::OpenTab {
+            tab: TabRef::Viewer(ViewTarget::Active),
+        }));
     h.drain();
     h.prime(2);
 
@@ -174,9 +177,11 @@ fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
         "{commands:?}"
     );
 
-    h.requests.push_view(DockOperation::ActivateTab {
-        tab: TabRef::Graph(GraphId::Main),
-    });
+    h.requests
+        .document
+        .navigate(Navigation::Arrange(DockOperation::ActivateTab {
+            tab: TabRef::Graph(GraphId::Main),
+        }));
     h.drain();
     h.prime(2);
     h.ui.key(Command::Delete.chord_keys());
@@ -244,13 +249,21 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
         "the main graph's tab is pinned"
     );
 
-    h.requests.push_view(DockOperation::OpenTab {
-        tab: TabRef::Viewer(ViewTarget::Active),
-    });
+    h.requests
+        .document
+        .navigate(Navigation::Arrange(DockOperation::OpenTab {
+            tab: TabRef::Viewer(ViewTarget::Active),
+        }));
     h.drain();
     h.frame();
     let tabs = |h: &SessionHarness| -> Vec<TabRef> {
-        h.session.open.document().layout.all_tabs().collect()
+        h.session
+            .open
+            .document()
+            .workspace()
+            .layout()
+            .all_tabs()
+            .collect()
     };
     assert!(tabs(&h).contains(&TabRef::Viewer(ViewTarget::Active)));
     assert_eq!(
@@ -296,7 +309,7 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     };
     let writes: Vec<Command> = Command::ALL
         .into_iter()
-        .filter(|command| command.writes_graph())
+        .filter(|command| command.spec().scope == CommandScope::GraphEdit)
         .collect();
     assert_eq!(
         writes,
@@ -317,8 +330,8 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     );
     for why in [None, Some(ReadOnly::Locked), Some(ReadOnly::Follows)] {
         let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
-        side.locked = why == Some(ReadOnly::Locked);
-        side.follows = why == Some(ReadOnly::Follows);
+        side.marks.locked = why == Some(ReadOnly::Locked);
+        side.marks.follows = why == Some(ReadOnly::Follows);
         side.view.selected = [ItemId::Node(picked)].into();
         let offered = if why.is_none() {
             Availability::Available
@@ -441,7 +454,7 @@ fn run_and_its_cancel_follow_who_asked() {
         ),
     ] {
         let activity = WorkerActivity { run, event_loop };
-        h.run_state.set_activity(activity);
+        h.worker_record.set_activity(activity);
         let shown = commands.map(|command| availability(&h, command));
         assert_eq!(shown, expected, "{activity:?}");
     }

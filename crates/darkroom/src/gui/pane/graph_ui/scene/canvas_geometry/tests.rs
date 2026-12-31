@@ -8,7 +8,7 @@ use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::port_ref::PortRef;
 
 fn center(h: &CanvasHarness, port: PortRef) -> Option<Vec2> {
-    h.geometry().ports.center(&h.document().main_view, port)
+    h.geometry().center(&h.document().main_view, port)
 }
 
 /// A node scrolled off-screen keeps resolvable port centers, and loses them once the document stops

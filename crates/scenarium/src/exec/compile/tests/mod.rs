@@ -40,7 +40,7 @@ fn subscription_wiring_rejects_an_endpoint_outside_the_program() {
     compiled.program.subscribers[subscriber] = past_the_end;
     assert!(
         matches!(
-            validate::validate(&compiled.program, &g.library),
+            validate::validate(&compiled.program, &g.library, &[]),
             Err(CompiledGraphValidationError::MissingEventSubscriber { subscriber, .. })
                 if subscriber == past_the_end
         ),
@@ -72,7 +72,7 @@ fn validation_rejects_a_binding_that_does_not_name_a_real_output() {
     });
     assert!(
         matches!(
-            validate::validate(&compiled.program, &g.library),
+            validate::validate(&compiled.program, &g.library, &[]),
             Err(CompiledGraphValidationError::MissingBindingTarget { target, .. })
                 if target.node_idx == past_the_end
         ),
@@ -92,7 +92,7 @@ fn validation_rejects_a_binding_that_does_not_name_a_real_output() {
     });
     assert!(
         matches!(
-            validate::validate(&compiled.program, &g.library),
+            validate::validate(&compiled.program, &g.library, &[]),
             Err(CompiledGraphValidationError::BindingOutputOutOfRange { target, .. })
                 if target.port_idx == port_idx
         ),
@@ -116,7 +116,7 @@ fn dense_order_is_id_order() {
     for node_id in authored {
         graph.insert(node_id, Node::from(&func));
     }
-    let compiled = Compiler::default().compile(&GraphSet::from(graph), &fixture.library);
+    let compiled = Compiler::default().compile(&GraphSet::from(graph), &fixture.library, &[]);
 
     let program_ids: Vec<_> = compiled.program_ids.iter().copied().collect();
     let expected: Vec<ProgramId> = (1..=8u128)
@@ -135,7 +135,7 @@ fn validation_returns_compiled_mismatches() {
     let node = prog.node().func(missing_func).add();
 
     assert_eq!(
-        validate::validate(prog.program(), &Library::default())
+        validate::validate(prog.program(), &Library::default(), &[])
             .unwrap_err()
             .to_string(),
         format!(
@@ -256,9 +256,9 @@ fn a_reused_compiler_produces_what_a_fresh_one_does() {
         .collect();
 
     let mut reused = Compiler::default();
-    reused.compile(&warmup.graphs, &warmup.library);
-    let after_reuse = reused.compile(&subject.graphs, &subject.library);
-    let fresh = Compiler::default().compile(&subject.graphs, &subject.library);
+    reused.compile(&warmup.graphs, &warmup.library, &[]);
+    let after_reuse = reused.compile(&subject.graphs, &subject.library, &[]);
+    let fresh = Compiler::default().compile(&subject.graphs, &subject.library, &[]);
 
     assert_eq!(
         summary(&after_reuse, &authored),
@@ -279,9 +279,9 @@ fn recompiling_one_graph_does_not_accumulate_in_the_reused_buffers() {
         .collect();
     let mut compiler = Compiler::default();
 
-    let first = compiler.compile(&g.graphs, &g.library);
+    let first = compiler.compile(&g.graphs, &g.library, &[]);
     let first_summary = summary(&first, &authored);
-    let second = compiler.compile(&g.graphs, &g.library);
+    let second = compiler.compile(&g.graphs, &g.library, &[]);
 
     assert_eq!(summary(&second, &authored), first_summary);
     assert_eq!(second.inputs.len(), first.inputs.len());
@@ -389,7 +389,7 @@ fn a_port_lands_at_its_declared_position_whatever_its_number() {
     );
     graph.subscribe(EventPort::new(a, PortId::new(1)), b);
 
-    let compiled = Compiler::default().compile(&GraphSet::from(graph), &library);
+    let compiled = Compiler::default().compile(&GraphSet::from(graph), &library, &[]);
     let a_idx = compiled.node(ProgramId::from(a)).unwrap();
     let b_idx = compiled.node(ProgramId::from(b)).unwrap();
     let inputs = &compiled.inputs[compiled[b_idx].inputs];

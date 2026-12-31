@@ -15,6 +15,7 @@ use common::SerdeFormat;
 use crate::core::document::Document;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
+use crate::core::edit::step_facts::StepFacts;
 
 /// The newest entry, while its gesture is still held: decoded, so each frame folds into it in
 /// place. Its steps are what the gesture did in order, each frame folding into the last step
@@ -102,57 +103,36 @@ impl UndoHistory {
     }
 
     /// Take back the held `gesture`'s open entry and forget it, as Esc does: each step replays
-    /// backwards, newest first, leaving not even an entry. Nothing where the open entry is not
-    /// `gesture`'s, as an edit in between sealed it.
+    /// backwards, newest first, leaving not even an entry. What its steps changed; `None` where the
+    /// open entry is not `gesture`'s, as an edit in between sealed it.
     pub(crate) fn withdraw(
         &mut self,
         gesture: GestureId,
         document: &mut Document,
-        on_step: &mut dyn FnMut(&UndoStep),
-    ) {
-        let Some(open) = self.open.take_if(|open| open.id == gesture) else {
-            return;
-        };
-        for step in open.steps.iter().rev() {
-            step.revert(document);
-            on_step(step);
-        }
+    ) -> Option<StepFacts> {
+        let open = self.open.take_if(|open| open.id == gesture)?;
+        Some(revert_all(&open.steps, document))
     }
 
-    pub(crate) fn undo(
-        &mut self,
-        document: &mut Document,
-        on_step: &mut dyn FnMut(&UndoStep),
-    ) -> bool {
+    /// Replay the last entry backwards. What its steps changed; `None` with nothing to undo.
+    pub(crate) fn undo(&mut self, document: &mut Document) -> Option<StepFacts> {
         self.seal();
-        if self.cursor == 0 {
-            return false;
-        }
-        self.cursor -= 1;
+        self.cursor = self.cursor.checked_sub(1)?;
         let steps = deserialize_steps(&self.entries[self.cursor]);
-        for step in steps.iter().rev() {
-            step.revert(document);
-            on_step(step);
-        }
-        true
+        Some(revert_all(&steps, document))
     }
 
-    pub(crate) fn redo(
-        &mut self,
-        document: &mut Document,
-        on_step: &mut dyn FnMut(&UndoStep),
-    ) -> bool {
+    /// Replay the next entry forwards, the mirror of [`Self::undo`].
+    pub(crate) fn redo(&mut self, document: &mut Document) -> Option<StepFacts> {
         self.seal();
-        if self.cursor == self.entries.len() {
-            return false;
-        }
-        let steps = deserialize_steps(&self.entries[self.cursor]);
+        let steps = deserialize_steps(self.entries.get(self.cursor)?);
+        self.cursor += 1;
+        let mut facts = StepFacts::NONE;
         for step in &steps {
             step.apply(document);
-            on_step(step);
+            facts |= step.facts();
         }
-        self.cursor += 1;
-        true
+        Some(facts)
     }
 
     /// Drop the redoable tail (`entries[cursor..]`).
@@ -192,6 +172,16 @@ impl UndoHistory {
         }
         self.cursor = self.entries.len();
     }
+}
+
+/// Revert `steps` from the last to the first, and fold what they changed.
+fn revert_all(steps: &[UndoStep], document: &mut Document) -> StepFacts {
+    let mut facts = StepFacts::NONE;
+    for step in steps.iter().rev() {
+        step.revert(document);
+        facts |= step.facts();
+    }
+    facts
 }
 
 fn deserialize_steps(bytes: &[u8]) -> Vec<UndoStep> {

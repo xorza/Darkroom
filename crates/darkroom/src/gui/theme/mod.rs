@@ -38,8 +38,8 @@ use palantir::{
 
 use scenarium::DataType;
 
+use crate::core::worker_record::ExecStatus;
 use crate::gui::port_ref::PortKind;
-use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::app_colors::AppColors;
 use crate::gui::theme::badge_colors::BadgeColors;
 use crate::gui::theme::bar_theme::BarTheme;

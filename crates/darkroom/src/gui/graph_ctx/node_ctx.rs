@@ -9,14 +9,14 @@ use scenarium::{
 
 use crate::core::preview_func;
 use crate::core::view_tap;
+use crate::core::worker_record::run_view::RunView;
+use crate::core::worker_record::{ExecStatus, NodeLog};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::state::run_state::{ExecStatus, InstanceRunState, NodeLog, NodeRunState};
 use crate::gui::theme::Theme;
-use crate::gui::theme::hover::Hover;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
 /// position in the paint stack, and what it declares. The leaf of the context chain.
@@ -39,26 +39,12 @@ pub(crate) struct NodeCtx<'a> {
     /// user can still select, move and delete it.
     decl: Result<NodeDecl<'a>, DetachReason>,
     run: RunView<'a>,
-    /// Whether the pointer is over this node's body: [`Hover::Rest`] until the record pass sets
-    /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`.
-    hover: Hover,
 }
 
 /// The program node of `node` in the instance the pane shows: `None` when it shows none, or for a
 /// node with no body, an instance or a boundary node.
 fn program_id(graph_ctx: GraphCtx<'_>, node_id: NodeId, node: &Node) -> Option<ProgramId> {
     graph_ctx.program_id(node_id).filter(|_| node.has_body())
-}
-
-/// What the last run said about one node of a pane.
-#[derive(Clone, Copy, Debug)]
-enum RunView<'a> {
-    /// The run reported nothing of it, or the pane shows no instance.
-    None,
-    /// A node with a body, as its program node.
-    Node(&'a NodeRunState),
-    /// An instance, as the nodes inside it.
-    Instance(&'a InstanceRunState),
 }
 
 impl<'a> NodeCtx<'a> {
@@ -78,21 +64,19 @@ impl<'a> NodeCtx<'a> {
                 .expect("every placement names a graph node or a ghost node");
             (&ghost.node, Err(ghost.reason), Some(ghost))
         };
-        let run_state = graph_ctx.run_state();
-        // A ghost node ran nothing: its declaration, whose func gave the result, is gone.
-        let run = match (decl, graph_ctx.through()) {
-            (Ok(NodeDecl::Func(func)), Some(path)) => run_state
-                .node(ProgramId::of(path, node_id), func.id())
-                .map_or(RunView::None, RunView::Node),
-            (Ok(NodeDecl::Instance(_)), Some(path)) => run_state
-                .instance(
-                    graph_ctx.document(),
-                    graph_ctx.library(),
-                    path.child(node_id),
-                )
-                .map_or(RunView::None, RunView::Instance),
-            _ => RunView::None,
-        };
+        // A ghost node ran nothing: its declaration, whose func gave the result, is gone. A pane that
+        // shows no instance has no program node to ask of.
+        let run =
+            decl.ok()
+                .zip(graph_ctx.program_id(node_id))
+                .map_or(RunView::None, |(decl, id)| {
+                    graph_ctx.worker_record().view(
+                        graph_ctx.document(),
+                        graph_ctx.library(),
+                        id,
+                        decl,
+                    )
+                });
         Self {
             graph_ctx,
             node_id,
@@ -101,21 +85,7 @@ impl<'a> NodeCtx<'a> {
             ghost_node,
             decl,
             run,
-            hover: Hover::Rest,
         }
-    }
-
-    /// This node with the pointer-over question answered once by the record pass. Takes the
-    /// answer rather than a `Ui`: the widget id it comes off is
-    /// `gui::pane::graph_ui::wid::hover`'s, and this type sits below that module.
-    pub(crate) const fn with_hover(self, hover: Hover) -> Self {
-        Self { hover, ..self }
-    }
-
-    /// Whether the pointer is over the node. The port tooltips, composed per port per frame, are
-    /// built under it alone.
-    pub(crate) const fn hovered(self) -> bool {
-        matches!(self.hover, Hover::Over)
     }
 
     pub(crate) const fn theme(self) -> &'a Theme {
@@ -469,13 +439,9 @@ impl<'a> NodeCtx<'a> {
     }
 
     /// Outcome of the last run. An instance's is what the nodes inside it came to: see
-    /// [`InstanceRunState`].
+    /// [`RunView::Instance`].
     pub(crate) const fn exec_status(self) -> &'a ExecStatus {
-        match self.run {
-            RunView::None => &ExecStatus::None,
-            RunView::Node(node) => node.status(),
-            RunView::Instance(instance) => instance.status(),
-        }
+        self.run.status()
     }
 
     /// The name of the node inside this instance whose failure is its status.
@@ -491,18 +457,12 @@ impl<'a> NodeCtx<'a> {
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.
     pub(crate) const fn ram_bytes(self) -> usize {
-        match self.run {
-            RunView::Node(node) => node.ram_bytes(),
-            RunView::None | RunView::Instance(_) => 0,
-        }
+        self.run.ram_bytes()
     }
 
     /// What this node logged in the last run; none for an instance.
     pub(crate) const fn logs(self) -> &'a [NodeLog] {
-        match self.run {
-            RunView::Node(node) => node.logs(),
-            RunView::None | RunView::Instance(_) => &[],
-        }
+        self.run.logs()
     }
 
     /// Input ports in declaration order; none for a ghost node.

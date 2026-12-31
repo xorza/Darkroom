@@ -260,10 +260,9 @@ fn a_release_cuts_only_a_wire_the_graph_still_holds() {
             wires: vec![wire],
             nodes: Vec::new(),
         };
-        let mut out = Requests::default();
+        let mut out = DocumentQueue::default();
         release(&cut, ctx.graph_ctx(), &mut out);
         let cuts: Vec<_> = out
-            .document()
             .drain()
             .map(|request| {
                 matches!(

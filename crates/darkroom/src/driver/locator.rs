@@ -60,7 +60,7 @@ impl Locate<App> for EditorTarget {
         out: &mut Vec<Found>,
     ) -> Result<(), LocateMiss> {
         let document = app.open_document().document();
-        let graph = document.active();
+        let graph = document.workspace().active();
         let node = match self {
             Self::World(point) => {
                 let CanvasPoint { at, canvas } =
@@ -180,12 +180,12 @@ pub(crate) struct CanvasPoint {
 /// has no pane.
 pub(crate) fn canvas_point(app: &App, frame: ShownFrame<'_>, world: Vec2) -> Option<CanvasPoint> {
     let document = app.open_document().document();
-    let graph = document.active();
+    let graph = document.workspace().active();
     let canvas = frame.response_for(canvas::outer_wid(graph)).rect?;
     // The camera the canvas draws through, so a world point lands where it paints.
     let camera = document.view(graph).viewport.landed(frame.display());
     Some(CanvasPoint {
-        at: canvas.min + camera.pan + world * camera.zoom,
+        at: canvas.min + camera.to_local(world),
         canvas,
     })
 }

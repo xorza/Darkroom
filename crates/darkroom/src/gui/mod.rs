@@ -6,7 +6,6 @@ pub(crate) mod format;
 pub(crate) mod frame;
 pub(crate) mod graph_ctx;
 pub(crate) mod main_window;
-pub(crate) mod node_key;
 pub(crate) mod pane;
 pub(crate) mod path_type;
 pub(crate) mod port_ref;

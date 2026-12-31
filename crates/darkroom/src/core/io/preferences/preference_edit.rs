@@ -6,6 +6,7 @@ use palantir::{ColorScheme, ImageFilter, Preference};
 
 use crate::core::io::preferences::interface_size::InterfaceSize;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
+use crate::core::io::preferences::ml_model_kind::MlModelKind;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::io::preferences::{Preferences, ViewerBg};
 
@@ -20,6 +21,11 @@ pub(crate) enum PreferenceEdit {
     LibraryFolder(Option<PathBuf>),
     MemoryHeadroom(MemoryHeadroom),
     RunMode(RunMode),
+    /// The model file of one kind of ML node; none for no model.
+    MlModel {
+        kind: MlModelKind,
+        path: Option<PathBuf>,
+    },
     ViewerBg(ViewerBg),
     ViewerFilter(ImageFilter),
 }
@@ -35,6 +41,7 @@ impl Preferences {
             PreferenceEdit::LibraryFolder(folder) => self.library_folder = folder,
             PreferenceEdit::MemoryHeadroom(headroom) => self.memory_headroom = headroom,
             PreferenceEdit::RunMode(mode) => self.run_mode = mode,
+            PreferenceEdit::MlModel { kind, path } => *kind.path_mut(&mut self.ml_models) = path,
             PreferenceEdit::ViewerBg(bg) => self.viewer.bg = bg,
             PreferenceEdit::ViewerFilter(filter) => self.viewer.mag_filter = filter,
         }

@@ -33,7 +33,6 @@ use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
-use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
 use crate::core::edit::fragment::Fragment;
@@ -133,11 +132,6 @@ pub(crate) enum GraphIntent {
     SetNodeProperty {
         node_id: NodeId,
         to: NodeProperty,
-    },
-    /// Move the graph camera. Written straight into the document, it records no undo step:
-    /// `crates/darkroom/AGENTS.md`, "Undo", "The camera is outside the undo history".
-    SetViewport {
-        to: Viewport,
     },
     /// Add (`to = true`) or remove (`false`) an event subscription. Idempotent: a no-op when the
     /// subscription already matches.
@@ -586,9 +580,6 @@ impl GraphIntent {
                 };
                 GraphStep::NodeProperty(SetNodeProperty { node_id, property })
             }
-            Self::SetViewport { .. } => {
-                unreachable!("`commit` writes the camera, which no step records")
-            }
             Self::SetSubscription {
                 subscription,
                 to: subscribe,
@@ -742,7 +733,6 @@ impl GraphIntent {
             Self::MoveSelection { .. }
             | Self::SetSelection { .. }
             | Self::Raise { .. }
-            | Self::SetViewport { .. }
             | Self::TieWires { .. }
             | Self::JoinTie { .. }
             | Self::RemoveTie { .. }
@@ -770,13 +760,6 @@ impl GraphIntent {
             && let Some(why) = document.read_only(graph)
         {
             return Err(EditRefusal::ReadOnly { why }.into());
-        }
-        if let Self::SetViewport { to } = self {
-            if !to.is_valid() {
-                return Err(MalformedIntent::InvalidViewport.into());
-            }
-            document.slot_mut(graph).view.viewport = to;
-            return Ok(());
         }
         let Some(step) = self.into_step(document, graph, library)? else {
             return Ok(());

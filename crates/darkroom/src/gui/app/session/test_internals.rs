@@ -21,6 +21,7 @@ use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::wake;
+use crate::core::worker_record::WorkerRecord;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
@@ -31,7 +32,7 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::stage::Stage;
-use crate::gui::state::run_state::RunState;
+use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::SchemeTheme;
@@ -49,7 +50,8 @@ struct SessionFrame<'a> {
     theme: &'a Theme,
     checker: &'a Checker,
     library: &'a Library,
-    run_state: &'a RunState,
+    worker_record: &'a WorkerRecord,
+    previews: &'a PreviewStore,
     shared: &'a SharedLibrary,
     preferences: &'a Preferences,
     process_memory: u64,
@@ -67,7 +69,8 @@ impl<'a> SessionFrame<'a> {
         AppCtx::new(
             theme,
             self.library,
-            self.run_state,
+            self.worker_record,
+            self.previews,
             self.shared,
             self.preferences.run_mode,
             None,
@@ -130,7 +133,8 @@ pub(crate) struct SessionHarness {
     pub(crate) theme: Theme,
     checker: Checker,
     /// `App`'s in production; a test writes one here to make a node look executed.
-    pub(crate) run_state: RunState,
+    pub(crate) worker_record: WorkerRecord,
+    pub(crate) previews: PreviewStore,
     /// `App`'s library scan in production.
     pub(crate) shared: SharedLibrary,
     pub(crate) preferences: Preferences,
@@ -167,7 +171,8 @@ impl SessionHarness {
             session: Session::new(OpenDocument::over(fixture.document)),
             library: fixture.library,
             theme: theme.own,
-            run_state: RunState::new(wake::internals::noop()),
+            worker_record: WorkerRecord::default(),
+            previews: PreviewStore::new(wake::internals::noop()),
             checker,
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
@@ -185,20 +190,21 @@ impl SessionHarness {
         let app = AppCtx::new(
             &self.theme,
             &self.library,
-            &self.run_state,
+            &self.worker_record,
+            &self.previews,
             &self.shared,
             self.preferences.run_mode,
             None,
         );
         let doc = DocCtx::new(app, &self.session.open);
-        let ctx = GraphCtx::of(doc, GraphId::Main, window.display());
+        let ctx = GraphCtx::of(doc, GraphId::Main);
         let scene = CanvasScenes::of(window, ctx).expect("the canvas recorded");
         scene.geometry()
     }
 
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
-        self.run_state.complete(
+        self.worker_record.complete(
             self.session.open.document(),
             &self.library,
             summary,
@@ -231,7 +237,8 @@ impl SessionHarness {
             library,
             theme,
             checker,
-            run_state,
+            worker_record,
+            previews,
             shared,
             preferences,
             process_memory,
@@ -243,14 +250,15 @@ impl SessionHarness {
         // `App::sweep`'s work, once a frame before its first pass: the preview store against
         // the document. The rest of the sync drains a `RuntimeHost` this
         // harness has no reason to build.
-        run_state.previews_mut().reconcile(session.open.document());
+        previews.reconcile(session.open.document());
         let mut frame = SessionFrame {
             window,
             session,
             theme,
             checker,
             library,
-            run_state,
+            worker_record,
+            previews,
             shared,
             preferences,
             process_memory: *process_memory,

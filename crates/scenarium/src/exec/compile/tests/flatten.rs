@@ -71,7 +71,7 @@ struct Doc {
 
 impl Doc {
     fn compile(&self) -> CompiledGraph {
-        Compiler::default().compile(&self.graphs, &self.library)
+        Compiler::default().compile(&self.graphs, &self.library, &[])
     }
 
     fn main(&mut self) -> &mut Graph {
@@ -104,6 +104,69 @@ fn adder_doc() -> Doc {
     wire(main, (n(3), FIRST), (n(2), SUM));
     wire(main, (n(4), FIRST), (n(2), PASS));
     doc
+}
+
+/// A tap is a sink of its own beside the nodes of the graphs, on one program node alone: with `adder`
+/// placed twice, one on the `add` inside instance 2 reads that `add`, and no other node changes. One on
+/// an instance reads what makes the value inside it, on `pass` what makes it outside. A disabled
+/// instance passes nothing through and its nodes are off, but a tap on them is on.
+#[test]
+fn a_tap_reads_one_program_nodes_output() {
+    let mut doc = adder_doc();
+    doc.place(n(5), ADDER);
+    doc.main().find_mut(n(5)).unwrap().disabled = true;
+    wire(doc.main(), (n(5), A), (n(1), FIRST));
+    let plain = doc.compile();
+    let func = doc.library.by_id(SINK).unwrap();
+    let cases = [
+        (path(&[2, 13]), FIRST, Some(path(&[2, 13]))),
+        (path(&[5, 13]), FIRST, Some(path(&[5, 13]))),
+        (path(&[2]), SUM, Some(path(&[2, 13]))),
+        (path(&[2]), PASS, Some(path(&[1]))),
+        (path(&[1]), FIRST, Some(path(&[1]))),
+        (path(&[5]), SUM, Some(path(&[5, 13]))),
+        (path(&[5]), PASS, None),
+    ];
+    for (on, output, reads) in cases {
+        let id = ProgramId::of(on.path(), n(99));
+        let tap = OutputTap {
+            id,
+            on,
+            output,
+            func,
+        };
+        let compiled = Compiler::default().compile(&doc.graphs, &doc.library, &[tap]);
+        let others = compiled.program_ids.iter().filter(|&&it| it != id);
+        assert!(others.eq(plain.program_ids.iter()), "{on:?}");
+        let e_node = &compiled[compiled.node(id).unwrap()];
+        assert!(e_node.sink && !e_node.disabled, "{on:?}");
+        let [input] = &compiled.inputs[e_node.inputs] else {
+            panic!("a tap reads one output");
+        };
+        let read = match &input.binding {
+            ExecBinding::Wire(addr) => {
+                assert_eq!(addr.port_idx, 0, "{on:?}");
+                Some(compiled.program_ids[addr.node_idx])
+            }
+            ExecBinding::None => None,
+            ExecBinding::Const(value) => panic!("{on:?} gives a constant {value:?}"),
+        };
+        assert_eq!(read, reads, "{on:?}");
+    }
+}
+
+/// Two nodes of a program under one id would answer for each other.
+#[test]
+#[should_panic(expected = "a tap has an id of its own")]
+fn a_tap_named_as_a_node_of_the_graphs_panics() {
+    let doc = adder_doc();
+    let tap = OutputTap {
+        id: path(&[3]),
+        on: path(&[1]),
+        output: FIRST,
+        func: doc.library.by_id(SINK).unwrap(),
+    };
+    Compiler::default().compile(&doc.graphs, &doc.library, &[tap]);
 }
 
 /// Every program node's lowered form under its label, bindings and subscribers by label, so two
@@ -409,24 +472,6 @@ fn a_disabled_instance_hands_on_no_value() {
     adder.set_input_binding(InputPort::new(outputs, SUM), Binding::Const(5i64.into()));
     let program = labelled(&doc.compile(), &labels);
     assert_eq!(program["sum sink"][1..], ["none".to_owned()]);
-}
-
-/// Whether a program writes to disk is a question about its program nodes: an `add` inside an
-/// instance saved to disk makes it so.
-#[test]
-fn a_node_inside_an_instance_makes_the_program_persist_to_disk() {
-    let mut doc = adder_doc();
-    assert!(!doc.compile().persists_to_disk());
-    let inner = doc
-        .graphs
-        .graph_mut(GraphId::Compound(ADDER))
-        .find_mut(n(13))
-        .unwrap();
-    *inner.cache_mut().unwrap() = CacheMode {
-        ram: Keep::Never,
-        disk: true,
-    };
-    assert!(doc.compile().persists_to_disk());
 }
 
 /// A subscription inside a compound wires the emitter and subscriber of the same instance only;

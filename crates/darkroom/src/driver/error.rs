@@ -90,16 +90,11 @@ pub enum DriverError {
         document: PathBuf,
         paths: Vec<String>,
     },
-    #[error(
-        "the editor did not open {}: {}",
-        .path.display(),
-        .status.as_deref().unwrap_or("it said nothing")
-    )]
+    #[error("the editor did not open {}: {line}", .path.display())]
     NotOpened {
         path: PathBuf,
-        /// The editor's status line after the open, which names why: the load's error, as the
-        /// editor reports it to a person.
-        status: Option<String>,
+        /// What the editor says of it to a person, which names why.
+        line: String,
     },
     #[error(
         "{} has unsaved edits, which an open would discard; save them or undo them first",
@@ -157,7 +152,7 @@ impl From<DrivenOpenError> for DriverError {
     fn from(error: DrivenOpenError) -> Self {
         match error {
             DrivenOpenError::Unsaved { document } => Self::Unsaved { document },
-            DrivenOpenError::NotOpened { path, status } => Self::NotOpened { path, status },
+            DrivenOpenError::NotOpened { path, line } => Self::NotOpened { path, line },
         }
     }
 }

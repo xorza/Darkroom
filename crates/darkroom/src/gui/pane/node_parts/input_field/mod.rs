@@ -11,7 +11,7 @@ use scenarium::{Binding, ConstValue, GhostSource, OutputPort};
 
 use crate::core::edit::const_target::ConstTarget;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
-use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
+use crate::gui::pane::node_parts::const_editor::{ConstEditor, ConstField};
 use crate::gui::ui_action::Ui;
 
 /// What an input's value cell holds, read once from its [`InputCtx`].

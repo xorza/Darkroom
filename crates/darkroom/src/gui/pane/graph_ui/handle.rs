@@ -4,7 +4,7 @@ use palantir::{PointerButton, Response};
 use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
-use crate::gui::frame::canvas_action::{CanvasAction, ClickTarget};
+use crate::gui::frame::canvas_action::{CanvasAction, ClickTarget, PressAction};
 use crate::gui::frame::grip::Grip;
 use crate::gui::ui_action::{Ui, UiAction};
 
@@ -53,7 +53,7 @@ fn clicks(ui: &mut Ui, shown: Response, graph: GraphId, on: ClickTarget) {
     let clicked = move |button| {
         move |click| UiAction::Canvas {
             graph,
-            action: CanvasAction::Click { on, button, click },
+            action: CanvasAction::Press(PressAction::Click { on, button, click }),
         }
     };
     shown

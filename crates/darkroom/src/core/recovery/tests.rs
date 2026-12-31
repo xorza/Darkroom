@@ -1,18 +1,22 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{FileLock, TempDir, fs};
 use scenarium::Library;
 
 use crate::core::document::internals::DocumentFixture;
+use crate::core::io::document::error::DocumentSaveError;
+use crate::core::off_frame::OffFrame;
 use crate::core::open_document::{LoadedDocument, OpenDocument};
+use crate::core::recovery::recovery_file::RecoveryFile;
 use crate::core::recovery::test_internals::leave_behind;
-use crate::core::recovery::{
-    FOLDER_LOCK, INTERVAL, OpenedRecovery, Recovery, UnreadCopyError, WRITE_POLL,
-};
+use crate::core::recovery::{FOLDER_LOCK, INTERVAL, OpenedRecovery, Recovery, UnreadCopyError};
+use crate::core::wake;
+use crate::core::wake::internals::noop;
 
 fn opened(folder: &Path) -> Recovery {
-    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder, noop()).unwrap();
     assert!(left.is_empty(), "{left:?}");
     recovery
 }
@@ -50,10 +54,7 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
         "nothing unsaved"
     );
     open.set_dirty(true);
-    assert_eq!(
-        tick(&mut recovery, &open, &library, at(10)),
-        Some(WRITE_POLL)
-    );
+    assert_eq!(tick(&mut recovery, &open, &library, at(10)), None);
     recovery.finish_write();
     assert_eq!(tick(&mut recovery, &open, &library, at(11)), None);
     let written = fs::read(&file).unwrap();
@@ -62,20 +63,14 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
     assert!(!fs::exists(&file), "no edit since");
 
     open.touch_definition();
-    assert_eq!(
-        tick(&mut recovery, &open, &library, at(100)),
-        Some(WRITE_POLL)
-    );
+    assert_eq!(tick(&mut recovery, &open, &library, at(100)), None);
     recovery.finish_write();
     open.touch_definition();
     assert_eq!(tick(&mut recovery, &open, &library, at(101)), Some(at(29)));
     assert_eq!(tick(&mut recovery, &open, &library, at(129)), Some(at(1)));
     fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
-    assert_eq!(
-        tick(&mut recovery, &open, &library, at(130)),
-        Some(WRITE_POLL)
-    );
+    assert_eq!(tick(&mut recovery, &open, &library, at(130)), None);
     recovery.finish_write();
     assert_eq!(
         tick(&mut recovery, &open, &library, at(131)),
@@ -83,10 +78,7 @@ fn an_edit_is_written_within_the_interval_and_a_save_removes_it() {
         "the write failed, and waits its turn"
     );
     fs::remove_dir(&file).unwrap();
-    assert_eq!(
-        tick(&mut recovery, &open, &library, at(160)),
-        Some(WRITE_POLL)
-    );
+    assert_eq!(tick(&mut recovery, &open, &library, at(160)), None);
     recovery.finish_write();
     assert_eq!(tick(&mut recovery, &open, &library, at(161)), None);
     assert_eq!(fs::read(&file).unwrap(), written, "the same document");
@@ -124,13 +116,18 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
 
     let OpenedRecovery {
         mut recovery, left, ..
-    } = Recovery::open(folder).unwrap();
+    } = Recovery::open(folder, noop()).unwrap();
     let [left] = left.try_into().expect("the one copy");
     assert_eq!(left.file_name(), Some("scene.darkroom"));
     drop(opened(folder));
 
+    let RecoveryFile {
+        on_disk,
+        manifest,
+        document,
+    } = recovery.restore(left);
     let LoadedDocument { open: restored, .. } =
-        OpenDocument::restored(recovery.restore(left), &library);
+        OpenDocument::restored(on_disk, document, &manifest, &library);
     assert_eq!(restored.document(), open.document());
     assert_eq!(restored.path(), open.path());
     assert!(restored.is_dirty());
@@ -145,7 +142,7 @@ fn a_copy_is_offered_to_one_launch_and_restores_the_document() {
     fs::remove_dir(&own).unwrap();
     assert_eq!(
         tick(&mut recovery, &restored, &library, INTERVAL),
-        Some(WRITE_POLL),
+        None,
         "its turn"
     );
     recovery.finish_write();
@@ -181,7 +178,7 @@ fn the_ten_newest_copies_are_kept_and_a_broken_one_is_not_offered() {
     fs::write(dir.join(format!("{id}.ron.12.3.tmp")), b"half").unwrap();
     fs::write(dir.join("notes.ron.12.3.tmp"), b"a person's").unwrap();
 
-    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { recovery, left, .. } = Recovery::open(folder, noop()).unwrap();
     let names: Vec<_> = left.iter().map(|left| left.file_name().unwrap()).collect();
     assert_eq!(
         names,
@@ -207,7 +204,7 @@ fn the_ten_newest_copies_are_kept_and_a_broken_one_is_not_offered() {
 
     let broken = dir.join(format!("{id}.ron"));
     fs::write(&broken, b"no copy").unwrap();
-    let OpenedRecovery { left, unread, .. } = Recovery::open(folder).unwrap();
+    let OpenedRecovery { left, unread, .. } = Recovery::open(folder, noop()).unwrap();
     assert_eq!(left.len(), 9, "the newest is the broken one");
     let [unread] = unread.try_into().expect("the broken one");
     assert_eq!(unread.path, broken);
@@ -232,7 +229,7 @@ fn a_bad_file_or_a_stuck_launch_costs_no_other_copy() {
         recovery,
         left,
         unread,
-    } = Recovery::open(folder).unwrap();
+    } = Recovery::open(folder, noop()).unwrap();
     let [left] = left.try_into().expect("the good copy");
     let good = left.copy.file.clone();
     let [unread] = unread.try_into().expect("the folder");
@@ -248,7 +245,7 @@ fn a_bad_file_or_a_stuck_launch_costs_no_other_copy() {
         mut recovery,
         left,
         unread,
-    } = Recovery::open_within(folder, Duration::ZERO).unwrap();
+    } = Recovery::open_within(folder, noop(), Duration::ZERO).unwrap();
     assert!(left.is_empty());
     assert!(unread.is_empty());
     assert!(fs::exists(&good));
@@ -256,4 +253,34 @@ fn a_bad_file_or_a_stuck_launch_costs_no_other_copy() {
     recovery.finish_write();
     assert!(fs::exists(recovery.file()));
     drop(stuck);
+}
+
+/// The end of a write wakes the window, whose tick then says it failed: no frame looks for it in
+/// between. A write that panics takes the session down where a tick takes it, and is let go where
+/// the session ends.
+#[test]
+fn the_end_of_a_write_wakes_the_window() {
+    // The bound is for a hang alone.
+    let patience = at(10);
+    let dir = TempDir::new("darkroom-recovery-wake");
+    let (wake, woken) = wake::test_internals::channel();
+    let OpenedRecovery { mut recovery, .. } =
+        Recovery::open(dir.path(), Arc::clone(&wake)).unwrap();
+    fs::create_dir(recovery.file()).unwrap();
+    let mut open = OpenDocument::default();
+    open.set_dirty(true);
+    let library = Library::default();
+    assert!(recovery.tick(&open, &library, at(0)).is_none());
+    assert_eq!(recovery.due(&open, at(0)), None);
+    woken.recv_timeout(patience).unwrap();
+    assert!(matches!(
+        recovery.tick(&open, &library, at(1)),
+        Some(Err(DocumentSaveError::Publish { .. }))
+    ));
+    assert_eq!(recovery.due(&open, at(1)), Some(at(29)));
+
+    recovery.writing = Some(OffFrame::spawn("recovery-write", wake, || {
+        panic!("in the write")
+    }));
+    drop(recovery);
 }

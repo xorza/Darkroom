@@ -408,7 +408,7 @@ fn a_nest_of_empty_compounds_is_as_deep_as_any() {
     assert_eq!(set.admit_nodes(GraphId::Main, [&second]), Ok(()));
     let mut placing = set.clone();
     placing.main_mut().insert(n(1), second);
-    let compiled = Compiler::default().compile(&placing, &library);
+    let compiled = Compiler::default().compile(&placing, &library, &[]);
     assert_eq!(
         compiled.program_ids_within(InstancePath::MAIN).count(),
         0,

@@ -9,6 +9,7 @@ use scenarium::{
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusFamily;
@@ -30,9 +31,10 @@ fn the_runs_link_brings_the_main_graph_forward() {
     );
     let instance = fixture.add_instance(id);
     let cause = fixture.node(0);
-    fixture
-        .document
-        .enter(id, Some(InstancePath::new(&[instance])));
+    fixture.document.navigate(Navigation::Enter {
+        compound: id,
+        through: Some(InstancePath::new(&[instance])),
+    });
     let mut h = SessionHarness::new(fixture);
     let missing = |cancelled| RunSummary {
         kind: RunKind::Asked,
@@ -52,9 +54,9 @@ fn the_runs_link_brings_the_main_graph_forward() {
     h.complete(missing(false));
     h.prime(2);
     let document = h.session.open.document();
-    assert_eq!(document.active(), GraphId::Compound(id));
+    assert_eq!(document.workspace().active(), GraphId::Compound(id));
     let shown = |h: &SessionHarness, graph| {
-        let layout = &h.session.open.document().layout;
+        let layout = h.session.open.document().workspace().layout();
         layout.active_tabs().any(|tab| tab == TabRef::Graph(graph))
     };
     assert!(
@@ -71,7 +73,7 @@ fn the_runs_link_brings_the_main_graph_forward() {
     assert!(commands.is_empty(), "{commands:?}");
     assert!(shown(&h, GraphId::Main));
     let document = h.session.open.document();
-    assert_eq!(document.active(), GraphId::Main);
+    assert_eq!(document.workspace().active(), GraphId::Main);
     assert_eq!(
         document.main_view.selected,
         BTreeSet::from([ItemId::Node(cause)])
@@ -164,7 +166,7 @@ fn the_runs_link_enters_the_compound_of_its_cause() {
     assert!(commands.is_empty(), "{commands:?}");
     h.drain();
     let document = h.session.open.document();
-    assert_eq!(document.active(), graph);
+    assert_eq!(document.workspace().active(), graph);
     assert_eq!(document.sides[&id].through, Some(path));
     assert_eq!(
         document.view(graph).selected,

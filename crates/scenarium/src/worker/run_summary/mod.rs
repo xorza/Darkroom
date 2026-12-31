@@ -1,6 +1,6 @@
 //! What a completed run leaves behind, as the worker publishes it.
 
-use std::sync::Arc;
+use std::mem;
 
 use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::node_status::NodeStatus;
@@ -23,40 +23,18 @@ pub struct RunSummary {
     pub cache_ram_bytes: usize,
 }
 
-/// Publishes each completed run into one retained allocation. A host that dropped the last summary
-/// gets the same buffers back; one still holding it, as when frames fall behind an event loop,
-/// costs the run a new summary.
-#[derive(Default, Debug)]
-pub(crate) struct RunSummaryPublisher {
-    summary: Arc<RunSummary>,
-}
-
-impl RunSummaryPublisher {
-    /// Move `outcome`'s rows and logs into the summary, leaving the outcome's buffers empty for
-    /// the next run.
-    pub(crate) fn publish(
-        &mut self,
-        kind: RunKind,
-        activity: WorkerActivity,
-        outcome: &mut ExecOutcome,
-    ) -> Arc<RunSummary> {
-        // A summary still queued at the host cannot be written into, and `Arc::make_mut` would
-        // deep-clone the vectors cleared below, so publish into a fresh one instead.
-        if Arc::get_mut(&mut self.summary).is_none() {
-            self.summary = Arc::default();
+impl RunSummary {
+    /// The run of `outcome`, whose rows and logs move out of it.
+    pub(crate) fn of(kind: RunKind, activity: WorkerActivity, outcome: &mut ExecOutcome) -> Self {
+        Self {
+            kind,
+            activity,
+            executed_node_count: outcome.executed_node_count,
+            cancelled: outcome.cancelled,
+            nodes: mem::take(&mut outcome.nodes),
+            logs: mem::take(&mut outcome.logs),
+            cache_ram_bytes: outcome.cache_ram_bytes,
         }
-        let summary = Arc::get_mut(&mut self.summary)
-            .expect("the summary allocation is uniquely held after the swap above");
-        summary.kind = kind;
-        summary.activity = activity;
-        summary.executed_node_count = outcome.executed_node_count;
-        summary.cancelled = outcome.cancelled;
-        summary.nodes.clear();
-        summary.nodes.append(&mut outcome.nodes);
-        summary.logs.clear();
-        summary.logs.append(&mut outcome.logs);
-        summary.cache_ram_bytes = outcome.cache_ram_bytes;
-        Arc::clone(&self.summary)
     }
 }
 

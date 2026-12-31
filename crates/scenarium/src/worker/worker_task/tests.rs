@@ -32,7 +32,7 @@ fn task_over(mailbox: &Arc<Mailbox>) -> WorkerTask {
 async fn next_batch_takes_every_post_since_the_last_batch() {
     let mailbox = Arc::new(Mailbox::default());
     let program_id = ProgramId::from(NodeId::unique());
-    mailbox.post([WorkerMessage::Clear]).unwrap();
+    mailbox.post([WorkerMessage::Clear(1)]).unwrap();
     mailbox
         .post([WorkerMessage::RunNodes {
             program_ids: vec![program_id],
@@ -41,7 +41,7 @@ async fn next_batch_takes_every_post_since_the_last_batch() {
     let mut task = task_over(&mailbox);
 
     assert_eq!(task.next_batch().await, Taken::Batch);
-    assert!(task.intent.cleared);
+    assert_eq!(task.intent.cleared, Some(1));
     assert_eq!(task.intent.seeds.program_ids, [program_id]);
 
     mailbox.post([WorkerMessage::StopEventLoop]).unwrap();
@@ -52,14 +52,14 @@ async fn next_batch_takes_every_post_since_the_last_batch() {
         .unwrap();
     assert_eq!(task.next_batch().await, Taken::Batch);
     assert!(matches!(task.intent.loop_request, Some(LoopCommand::Stop)));
-    assert!(!task.intent.cleared, "the first batch took the clear");
+    assert_eq!(task.intent.cleared, None, "the first batch took the clear");
     assert_eq!(task.intent.seeds.program_ids, [program_id]);
 
-    mailbox.post([WorkerMessage::Clear]).unwrap();
+    mailbox.post([WorkerMessage::Clear(1)]).unwrap();
     mailbox.shut_down();
     assert_eq!(task.next_batch().await, Taken::Shutdown);
     drop(task);
-    assert!(mailbox.post([WorkerMessage::Clear]).is_err());
+    assert!(mailbox.post([WorkerMessage::Clear(1)]).is_err());
 }
 
 /// The batches swap buffers rather than allocate them, an applied one included: the third batch

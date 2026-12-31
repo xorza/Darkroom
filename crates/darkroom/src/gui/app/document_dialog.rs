@@ -39,7 +39,9 @@ impl DocumentDialog {
     /// Hold `tick` for the answer, where it is this dialog's.
     pub(super) fn tick(&mut self, tick: DialogTick) {
         match (self, tick) {
-            (Self::Discard(prompt), DialogTick::DontAskAgain(on)) => prompt.dont_ask_again = on,
+            (Self::Discard(prompt), DialogTick::DontAskAgain(on)) => {
+                prompt.waiting.dont_ask_again = on;
+            }
             (Self::Export(dialog), DialogTick::Bundle { idx, on }) => dialog.bundle(idx, on),
             _ => {}
         }

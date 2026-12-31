@@ -17,7 +17,7 @@ use crate::core::document::view_target::ViewTarget;
 pub(crate) enum TabRef {
     Graph(GraphId),
     /// A full-resolution viewer of a preview's runtime image. Content is runtime-only
-    /// (`crate::gui::pane::image_viewer`): a restored tab pulls the current value from `RunState`
+    /// (`crate::gui::pane::image_viewer`): a restored tab pulls the current value from `WorkerRecord`
     /// when drawn. A pinned one is pruned when its path stops naming a preview.
     Viewer(ViewTarget),
     /// A node's status, inputs, outputs and log. Content is runtime-only; a pinned one is pruned

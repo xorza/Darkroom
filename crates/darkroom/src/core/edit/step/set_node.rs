@@ -7,10 +7,10 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::wire_key::{DataWire, WireKey};
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
 use crate::core::edit::step::set_ties::SetTies;
+use crate::core::edit::step_facts::StepFacts;
 
 /// What the document holds of one node, as the record its detach leaves: a graph node with its
 /// wiring, or a ghost node with the ghosts that touch it.
@@ -202,7 +202,7 @@ impl Reversible for SetNode {
         }
         // After both, so what shows a node replaced stays open on the one in its place.
         if leaving.is_some() {
-            document.prune_views(&mut |_| {});
+            document.prune_views();
         }
         self.ties.write(document, graph, dir);
     }
@@ -214,16 +214,13 @@ impl Reversible for SetNode {
         }
     }
 
-    fn dirties_document(&self) -> bool {
-        true
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts {
+    fn facts(&self) -> StepFacts {
+        StepFacts {
+            saved: true,
             node_set: true,
             program: true,
             definition: true,
-            ..EditFacts::NONE
+            ..StepFacts::NONE
         }
     }
 }

@@ -19,7 +19,7 @@ fn batch_intent(msgs: impl IntoIterator<Item = WorkerMessage>) -> BatchIntent {
 /// A trivially-valid `Update` payload; the program's content is irrelevant to batch reduction.
 fn empty_compiled() -> Arc<CompiledGraph> {
     Compiler::default()
-        .compile(&GraphSet::default(), &Library::default())
+        .compile(&GraphSet::default(), &Library::default(), &[])
         .into()
 }
 
@@ -33,7 +33,8 @@ fn batch_intent_accumulates_simple_flags() {
     };
 
     let mut intent = batch_intent([
-        WorkerMessage::Clear,
+        WorkerMessage::Clear(1),
+        WorkerMessage::Clear(2),
         WorkerMessage::StartEventLoop,
         WorkerMessage::EvictCache {
             program_ids: vec![program_id],
@@ -59,7 +60,7 @@ fn batch_intent_accumulates_simple_flags() {
         WorkerMessage::Sync { reply: reply_ack },
     ]);
 
-    assert!(intent.cleared);
+    assert_eq!(intent.cleared, Some(2));
     assert!(matches!(intent.loop_request, Some(LoopCommand::Start)));
     assert!(intent.seeds.sinks);
     assert_eq!(intent.seeds.events, [event]);
@@ -86,7 +87,7 @@ fn batch_intent_accumulates_simple_flags() {
     intent.push(WorkerMessage::StopEventLoop);
     assert!(!intent.is_empty(), "a loop command alone is work");
 
-    assert!(!intent.cleared);
+    assert_eq!(intent.cleared, None);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Stop)));
     assert!(!intent.seeds.sinks);
     assert!(!intent.seeds.event_sources);
@@ -203,7 +204,7 @@ fn batch_intent_graph_op_drops_node_seeds_its_program_lacks() {
         run(kept),
         refresh(kept),
         WorkerMessage::RunSinks,
-        WorkerMessage::Clear,
+        WorkerMessage::Clear(1),
         update(&both),
     ]);
     assert!(
@@ -228,11 +229,13 @@ fn batch_intent_clear_voids_the_events_fired_before_it() {
 
     assert_eq!(batch_intent([fire(0), update()]).seeds.events, [event(0)]);
     assert_eq!(
-        batch_intent([fire(0), WorkerMessage::Clear]).seeds.events,
+        batch_intent([fire(0), WorkerMessage::Clear(1)])
+            .seeds
+            .events,
         []
     );
     assert_eq!(
-        batch_intent([fire(0), WorkerMessage::Clear, update(), fire(1)])
+        batch_intent([fire(0), WorkerMessage::Clear(1), update(), fire(1)])
             .seeds
             .events,
         [event(1)]
@@ -245,7 +248,7 @@ fn batch_intent_clear_voids_the_events_fired_before_it() {
 fn batch_intent_void_runs_keeps_what_is_no_run() {
     let program_id = ProgramId::from(NodeId::from_u128(1));
     let mut intent = batch_intent([
-        WorkerMessage::Clear,
+        WorkerMessage::Clear(1),
         WorkerMessage::RunSinks,
         WorkerMessage::RunNodes {
             program_ids: vec![program_id],
@@ -268,7 +271,7 @@ fn batch_intent_void_runs_keeps_what_is_no_run() {
     intent.void_runs();
     assert!(intent.seeds.is_empty());
     assert!(intent.refresh.is_empty());
-    assert!(intent.cleared);
+    assert_eq!(intent.cleared, Some(1));
     assert!(matches!(intent.loop_request, Some(LoopCommand::Start)));
     assert_eq!(intent.ram_headroom, Some(7));
     assert_eq!(intent.evict_cache, [program_id]);
@@ -287,12 +290,12 @@ fn batch_intent_last_write_wins_per_slot() {
         let intent = batch_intent(msgs);
         (intent.cleared, intent.install.as_ref().map(Arc::as_ptr))
     };
-    let clear = || WorkerMessage::Clear;
+    let clear = || WorkerMessage::Clear(1);
     let [one, two] = [&first, &second].map(|compiled| Some(Arc::as_ptr(compiled)));
-    assert_eq!(state(vec![update(&first), update(&second)]), (false, two));
+    assert_eq!(state(vec![update(&first), update(&second)]), (None, two));
     // A clear is a fact of its own, which an install after it does not hide.
-    assert_eq!(state(vec![clear(), update(&first)]), (true, one));
-    assert_eq!(state(vec![update(&first), clear()]), (true, None));
+    assert_eq!(state(vec![clear(), update(&first)]), (Some(1), one));
+    assert_eq!(state(vec![update(&first), clear()]), (Some(1), None));
 
     let intent = batch_intent([WorkerMessage::StartEventLoop, WorkerMessage::StopEventLoop]);
     assert!(matches!(intent.loop_request, Some(LoopCommand::Stop)));
@@ -318,9 +321,9 @@ fn batch_intent_clear_stops_the_loop_started_before_it() {
     };
     let start = || WorkerMessage::StartEventLoop;
     for (msgs, starts) in [
-        (vec![WorkerMessage::Clear, update()], false),
-        (vec![WorkerMessage::Clear, update(), start()], true),
-        (vec![start(), WorkerMessage::Clear, update()], false),
+        (vec![WorkerMessage::Clear(1), update()], false),
+        (vec![WorkerMessage::Clear(1), update(), start()], true),
+        (vec![start(), WorkerMessage::Clear(1), update()], false),
     ] {
         let request = batch_intent(msgs).loop_request;
         assert_eq!(matches!(request, Some(LoopCommand::Start)), starts);

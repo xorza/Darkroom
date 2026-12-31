@@ -9,11 +9,11 @@ use scenarium::{GraphId, NodeId};
 
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
+use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::drag_start::DragStart;
-use crate::gui::frame::requests::Requests;
 use crate::gui::graph_ctx::GraphCtx;
 
 /// One group drag: what was grabbed, the undo gesture every step folds into, and the world point
@@ -56,7 +56,7 @@ impl GroupDrag {
         start: GrabStart,
         pressed_at: Vec2,
         graph: GraphId,
-        out: &mut Requests,
+        out: &mut DocumentQueue,
     ) -> Self {
         let GrabStart { grab, joined } = start;
         let gesture = out.open_gesture();
@@ -73,7 +73,7 @@ impl GroupDrag {
     }
 
     /// Moves the group to the pointer at the world point `at`.
-    pub(crate) fn step(&self, at: Vec2, graph: GraphId, out: &mut Requests) {
+    pub(crate) fn step(&self, at: Vec2, graph: GraphId, out: &mut DocumentQueue) {
         out.extend_graph_in(self.gesture, graph, [self.moved(at - self.pressed_at)]);
     }
 
@@ -81,7 +81,7 @@ impl GroupDrag {
     /// one entry, and Esc takes it back whole". The gesture's open entry goes back, a joined spawn
     /// too; where an edit in between sealed the steps before it, the members go back to where the
     /// drag latched them.
-    pub(crate) fn cancel(self, graph: GraphId, out: &mut Requests) {
+    pub(crate) fn cancel(self, graph: GraphId, out: &mut DocumentQueue) {
         out.push_cancel(self.gesture, graph, self.moved(Vec2::ZERO));
     }
 

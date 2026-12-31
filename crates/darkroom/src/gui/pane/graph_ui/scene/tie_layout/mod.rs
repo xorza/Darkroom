@@ -151,12 +151,12 @@ impl WireSpan {
     ) -> Option<Self> {
         let (start, end) = match wire {
             WireKey::Data(DataWire { output, input }) => (
-                geometry.port_center(graph_ctx, PortRef::from(output), form)?,
-                geometry.port_center(graph_ctx, PortRef::from(input), form)?,
+                geometry.wire_end(graph_ctx, PortRef::from(output), form)?,
+                geometry.wire_end(graph_ctx, PortRef::from(input), form)?,
             ),
             WireKey::Event(subscription) => (
-                geometry.event_center(graph_ctx, subscription.event, form)?,
-                geometry.trigger_center(graph_ctx, subscription.trigger, form)?,
+                geometry.wire_end(graph_ctx, subscription.event, form)?,
+                geometry.wire_end(graph_ctx, subscription.trigger, form)?,
             ),
         };
         Some(Self { start, end })

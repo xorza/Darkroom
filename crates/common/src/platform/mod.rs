@@ -249,6 +249,10 @@ pub(crate) fn replace(source: &Path, destination: &Path, mode: PublicationMode) 
     files::replace(source, destination, mode)
 }
 
+pub(crate) fn rename_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    files::rename_dir(source, destination)
+}
+
 pub(crate) fn symlink(original: &Path, link: &Path) -> io::Result<()> {
     files::symlink(original, link)
 }

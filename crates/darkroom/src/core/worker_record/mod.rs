@@ -1,13 +1,9 @@
-//! Last graph run's runtime state: per-node execution outcomes and logs, plus the latest value each
-//! preview node published. One [`RunState`] per [`App`], updated as worker reports arrive.
+//! What the worker said: how each node of the last run went, and what the worker does and holds. One
+//! [`WorkerRecord`], of the [`RuntimeHost`] that sends it the runs.
 //!
-//! **Two halves with different owners.** `nodes` and `previews` belong to the open document and die
-//! with it ([`RunState::clear`]). `compiled`, `activity` and `cache_ram_bytes` describe the
-//! *worker* and are written only by what it reports: an in-flight run still reports against the
-//! program the worker acknowledged. A document swap asks the worker to drop its program and cache,
-//! and the `Cleared` acknowledgement resets `compiled` and `cache_ram_bytes`; `activity` moves by
-//! its own reports. Of the first half, `previews` is swept per node once a frame and `nodes` only
-//! wholesale; see the `nodes` field.
+//! **A document that goes takes what is said of its nodes with it**, at once
+//! ([`WorkerRecord::await_clear`]). The activity, the cache's size and the runs over are of the
+//! *worker*, which may still be busy with a run of that document.
 //!
 //! Node statuses are keyed by program id, which every report names and the worker-confirmed
 //! [`CompiledGraph`] holds; an id this install never emitted is a protocol violation, not a node to
@@ -18,7 +14,7 @@
 //! writing, while live **progress** overwrites one node in place. Progress is a liveness cue and
 //! the completed summary corrects it at the end.
 //!
-//! [`App`]: crate::gui::app::App
+//! [`RuntimeHost`]: crate::core::runtime_host::RuntimeHost
 //!
 //! # Decisions
 //!
@@ -32,18 +28,17 @@
 //!   graph each frame.
 
 pub(crate) mod run_outcome;
+pub(crate) mod run_view;
 
 use std::collections::{BTreeMap, HashMap};
-use std::mem;
 use std::ops::Bound;
 use std::sync::Arc;
 use std::time::Instant;
 
 use common::ErrorChain;
-use palantir::Assets;
 use scenarium::CompiledGraph;
-use scenarium::DynamicValue;
 use scenarium::LogLevel;
+use scenarium::NodeDecl;
 use scenarium::NodeExecStatus;
 use scenarium::NodeStep;
 use scenarium::RunError;
@@ -53,13 +48,9 @@ use scenarium::{RunPhase, RunSummary};
 use scenarium::{WorkerError, WorkerReport};
 
 use crate::core::document::Document;
-use crate::core::runtime_host::RuntimeHost;
 use crate::core::status_log::{StatusFamily, StatusLog};
-use crate::core::view_tap;
-use crate::core::wake::Wake;
-use crate::core::worker_outbox::Drained;
-use crate::gui::state::preview_store::PreviewStore;
-use crate::gui::state::run_state::run_outcome::{RunNote, RunOutcome};
+use crate::core::worker_record::run_outcome::{RunNote, RunOutcome};
+use crate::core::worker_record::run_view::RunView;
 
 /// The row of `program_id` as a run of `compiled` writes it: a fresh one where none is, or where
 /// the last one is of another func.
@@ -81,11 +72,6 @@ fn reported<'a>(
         *node = NodeRunState::new(func);
     }
     node
-}
-
-/// Whether `program_id` is a view tap of `compiled`, a node no person sees and no figure counts.
-fn is_tap(compiled: &CompiledGraph, program_id: ProgramId) -> bool {
-    compiled.func_id(program_id).is_some_and(view_tap::is_func)
 }
 
 /// Per-node execution outcome of the last run, with its detail, so the two cannot disagree.
@@ -251,8 +237,8 @@ pub(crate) struct NodeLog {
 }
 
 /// Runtime state for the current editor. Off the serialized state.
-#[derive(Debug)]
-pub(crate) struct RunState {
+#[derive(Debug, Default)]
+pub(crate) struct WorkerRecord {
     /// What the last run said about each node: a **record of that run**, not a cache swept against
     /// the document, so deliberately absent from the `NodeId`-keyed caches the once-a-frame pass
     /// sweeps.
@@ -272,51 +258,24 @@ pub(crate) struct RunState {
     /// for instances above a progress row, once the frame's reports are in.
     instances: HashMap<InstancePath, InstanceRunState>,
     /// The instances above this frame's progress rows, each once: folded again by
-    /// [`Self::apply_reports`] after the last report, so a frame of rows costs one fold per
+    /// [`Self::settle`] after the last report, so a frame of rows costs one fold per
     /// instance.
     stale_instances: Vec<InstancePath>,
-    previews: PreviewStore,
     compiled: Option<Arc<CompiledGraph>>,
     activity: WorkerActivity,
-    /// The runs asked for that are over, as [`RuntimeHost::runs_asked`] counts them.
+    /// The clear whose answer is awaited. Until it comes, what the worker says of nodes is of the
+    /// program that went, whose ids the next can hold too.
+    awaited_clear: Option<u64>,
+    /// The runs asked for that are over, as
+    /// [`RuntimeHost::runs_asked`](crate::core::runtime_host::RuntimeHost::runs_asked) counts them.
     runs_over: u64,
-    /// What the last sync drained, empty between two.
-    drained: Drained,
     /// RAM held by the worker's runtime cache, as of the last report that measured it: a completed
     /// run, an eviction, or an install, the only measurement a program with nothing to run
     /// produces.
     cache_ram_bytes: usize,
 }
 
-#[derive(Debug)]
-pub(crate) struct RunFeed<'a> {
-    pub(crate) runtime: &'a mut RuntimeHost,
-    pub(crate) status: &'a mut StatusLog,
-}
-
-impl RunState {
-    pub(crate) fn new(wake: Wake) -> Self {
-        Self {
-            nodes: BTreeMap::new(),
-            instances: HashMap::new(),
-            stale_instances: Vec::new(),
-            previews: PreviewStore::new(wake),
-            compiled: None,
-            activity: WorkerActivity::default(),
-            runs_over: 0,
-            drained: Drained::default(),
-            cache_ram_bytes: 0,
-        }
-    }
-
-    pub(crate) const fn previews(&self) -> &PreviewStore {
-        &self.previews
-    }
-
-    pub(crate) const fn previews_mut(&mut self) -> &mut PreviewStore {
-        &mut self.previews
-    }
-
+impl WorkerRecord {
     pub(crate) const fn activity(&self) -> WorkerActivity {
         self.activity
     }
@@ -329,37 +288,8 @@ impl RunState {
         self.cache_ram_bytes
     }
 
-    /// Take in what the worker reported and the preview nodes published since the last frame, then
-    /// the preview store's upkeep: land the conversions that finished and sweep what `document` no
-    /// longer holds.
-    ///
-    /// The reports fold first, so `compiled` names the program a value taken with them is of; and a
-    /// value queues before the landing, so a conversion of an older publish of the same node finds
-    /// itself superseded.
-    ///
-    /// Runs from `App::sweep`, once a frame (every sweep is idempotent, while `record` runs *twice*
-    /// on a frame carrying action input), before the session rebuilds its scene.
-    pub(crate) fn sync(&mut self, feed: RunFeed<'_>, assets: &mut Assets, document: &Document) {
-        let RunFeed { runtime, status } = feed;
-        let mut drained = mem::take(&mut self.drained);
-        runtime.drain(&mut drained);
-        self.apply_reports(drained.reports.drain(..), status);
-        self.queue_published(drained.published.drain(), document);
-        self.drained = drained;
-        self.previews.land(assets);
-        self.previews.reconcile(document);
-    }
-
-    /// Fold `reports` in order. A completed run reprojects per-node `ExecStatus` and logs; a failed
-    /// run clears both and surfaces as a note.
-    fn apply_reports(
-        &mut self,
-        reports: impl IntoIterator<Item = WorkerReport>,
-        status: &mut StatusLog,
-    ) {
-        for report in reports {
-            self.apply_report(report, status);
-        }
+    /// Fold again each instance above a progress row, once the reports of a sync are in.
+    pub(crate) fn settle(&mut self) {
         for path in self.stale_instances.drain(..) {
             let instance = path.instance().expect("a stale path names an instance");
             let parent = path.parent().expect("a stale path names an instance");
@@ -382,25 +312,27 @@ impl RunState {
         }
     }
 
-    fn apply_report(&mut self, report: WorkerReport, status: &mut StatusLog) {
+    /// Take `report` in. A completed run replaces each node's status and logs; a run that failed
+    /// drops them and says so in a note. While a clear is awaited, what the worker says of itself
+    /// counts alone.
+    pub(crate) fn apply(&mut self, report: WorkerReport, status: &mut StatusLog) {
+        let awaits_clear = self.awaited_clear.is_some();
         match report {
+            WorkerReport::Progress { .. } | WorkerReport::Error(_) if awaits_clear => {}
             WorkerReport::Installed {
                 compiled,
                 cache_ram_bytes,
             } => {
-                self.compiled = Some(compiled);
+                if !awaits_clear {
+                    self.compiled = Some(compiled);
+                }
                 // An install releases what the dropped nodes held; its figure is measured
                 // afterwards and is the only correction when the new program has nothing to run.
                 self.cache_ram_bytes = cache_ram_bytes;
             }
-            WorkerReport::Cleared => {
-                self.compiled = None;
+            WorkerReport::Cleared(clear) => {
                 self.cache_ram_bytes = 0;
-                self.clear();
-                // Every report of the program that went came ahead of this one, so a failure that
-                // stands is that program's.
-                status.clear(StatusFamily::Cache);
-                status.clear(StatusFamily::Run);
+                self.awaited_clear.take_if(|awaited| *awaited == clear);
             }
             WorkerReport::Evicted {
                 program_ids,
@@ -423,33 +355,55 @@ impl RunState {
             WorkerReport::Fence(runs_over) => self.runs_over = runs_over,
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
             WorkerReport::Completed(summary) => {
+                self.activity = summary.activity;
+                self.cache_ram_bytes = summary.cache_ram_bytes;
+                if awaits_clear {
+                    return;
+                }
                 status.clear(StatusFamily::Run);
-                let compiled = self
-                    .compiled
-                    .as_ref()
-                    .expect("worker reported results before installing a compiled graph");
                 if let Some(RunNote {
                     severity,
                     line,
                     cause,
-                }) = RunOutcome::of(&summary, |program_id| !is_tap(compiled, program_id)).note()
+                }) = RunOutcome::of(&summary).note()
                 {
                     status.park_run(severity, line, cause);
                 }
-                self.activity = summary.activity;
                 self.replace_results(&summary);
             }
         }
     }
 
+    /// How `id` went, where it still runs what `decl`, its declaration now, says. The caller has the
+    /// declaration resolved, and each node drawn asks this in every pass.
+    pub(crate) fn view(
+        &self,
+        document: &Document,
+        library: &Library,
+        id: ProgramId,
+        decl: NodeDecl<'_>,
+    ) -> RunView<'_> {
+        match decl {
+            NodeDecl::Func(func) => self
+                .node(id, func.id())
+                .map_or(RunView::None, RunView::Node),
+            NodeDecl::Instance(_) => {
+                let inside = id.path().child(id.node_id());
+                self.instance(document, library, inside)
+                    .map_or(RunView::None, RunView::Instance)
+            }
+            NodeDecl::Boundary { .. } => RunView::None,
+        }
+    }
+
     /// Everything the last run said of `id`, where it ran `func`.
-    pub(crate) fn node(&self, id: ProgramId, func: FuncId) -> Option<&NodeRunState> {
+    fn node(&self, id: ProgramId, func: FuncId) -> Option<&NodeRunState> {
         self.nodes.get(&id).filter(|node| node.func == func)
     }
 
     /// What the nodes inside `path` came to, while the node that status came from still runs the
     /// func it ran.
-    pub(crate) fn instance(
+    fn instance(
         &self,
         document: &Document,
         library: &Library,
@@ -459,22 +413,6 @@ impl RunState {
             let RanNode { program_id, func } = instance.from;
             document.program_func(library, program_id) == Some(func)
         })
-    }
-
-    /// How program node `id` went, an instance as [`Self::instance`] says.
-    pub(crate) fn status_of(
-        &self,
-        document: &Document,
-        library: &Library,
-        id: ProgramId,
-    ) -> &ExecStatus {
-        match document.program_func(library, id) {
-            Some(func) => self.node(id, func).map(NodeRunState::status),
-            None => self
-                .instance(document, library, id.path().child(id.node_id()))
-                .map(InstanceRunState::status),
-        }
-        .unwrap_or(&ExecStatus::None)
     }
 
     /// Live progress: overwrite the node's status with the newest one, so `Running` is replaced by
@@ -497,9 +435,6 @@ impl RunState {
             .compiled
             .as_ref()
             .expect("worker reported node progress before installing a compiled graph");
-        if is_tap(compiled, program_id) {
-            return;
-        }
         reported(&mut self.nodes, compiled, program_id).status = status;
         self.mark_instances_stale(program_id);
     }
@@ -552,15 +487,13 @@ impl RunState {
             .compiled
             .as_ref()
             .expect("worker reported results before installing a compiled graph");
-        self.cache_ram_bytes = update.cache_ram_bytes;
         for node in self.nodes.values_mut() {
             node.status = ExecStatus::None;
             node.logs.clear();
             node.ram_bytes = 0;
         }
         for node in &update.nodes {
-            let silent = node.status.is_none() && node.ram_bytes == 0;
-            if silent || is_tap(compiled, node.program_id) {
+            if node.status.is_none() && node.ram_bytes == 0 {
                 continue;
             }
             let row = reported(&mut self.nodes, compiled, node.program_id);
@@ -613,52 +546,28 @@ impl RunState {
             if let Some(node) = self.nodes.get_mut(program_id) {
                 node.ram_bytes = 0;
             }
-            // With its cache evicted a preview cannot be re-derived without a run; one outside the
-            // cone is still cached and stays on screen.
-            self.previews.remove(*program_id);
-            self.previews.remove(view_tap::tap(*program_id));
         }
         self.drop_empty_nodes();
     }
 
-    /// Queue the conversion of each `published` value. One whose program id belongs to an earlier
-    /// compile is dropped, as a preview only shows the current run's value.
-    fn queue_published(
-        &mut self,
-        published: impl Iterator<Item = (ProgramId, DynamicValue)>,
-        document: &Document,
-    ) {
-        // Each lands under its own node, so the order they come in changes nothing.
-        for (program_id, value) in published {
-            let Some(compiled) = &self.compiled else {
-                continue;
-            };
-            if !compiled.contains(program_id) {
-                continue;
-            }
-            let shown = if is_tap(compiled, program_id) {
-                view_tap::tap(program_id)
-            } else {
-                program_id
-            };
-            // A node the document lost since the compile, or that no viewer shows any more, shows
-            // nothing, so its value converts for none.
-            if document.shows_value(shown) {
-                let stretch = document.preview_stretch(shown);
-                self.previews.publish(shown, value, stretch);
-            }
-        }
+    /// Another document takes the place of the one this is of: nothing of a node stands, and nothing
+    /// more is taken in until `clear`, just sent, is answered.
+    pub(crate) fn await_clear(&mut self, clear: u64) {
+        self.awaited_clear = Some(clear);
+        self.compiled = None;
+        self.clear();
     }
 
-    /// Drop the document-derived half: statuses, timings, logs and published values. The worker
-    /// half is left alone; see the module doc.
-    ///
-    /// Called when a run failed or was cleared, and on a document swap (`App::adopt_document`).
-    pub(crate) fn clear(&mut self) {
+    /// The program the rows are of, and each report until the next install: `None` before the first,
+    /// and while a clear is awaited.
+    pub(crate) fn compiled(&self) -> Option<&CompiledGraph> {
+        self.compiled.as_deref()
+    }
+
+    fn clear(&mut self) {
         self.nodes.clear();
         self.instances.clear();
         self.stale_instances.clear();
-        self.previews.clear();
     }
 }
 
@@ -666,19 +575,37 @@ impl RunState {
 pub(crate) mod test_internals {
     use crate::core::document::Document;
     use crate::core::status_log::StatusLog;
-    use crate::gui::state::run_state::RunState;
+    use crate::core::worker_record::WorkerRecord;
     use scenarium::{
         CompiledGraph, Library, ProgramId, RunPhase, RunSummary, WorkerActivity, WorkerReport,
     };
     use std::sync::Arc;
 
-    impl RunState {
+    impl WorkerRecord {
+        /// Take `reports` in as one sync does.
+        pub(crate) fn take_in(
+            &mut self,
+            reports: impl IntoIterator<Item = WorkerReport>,
+            status: &mut StatusLog,
+        ) {
+            for report in reports {
+                self.apply(report, status);
+            }
+            self.settle();
+        }
+
+        /// Whether it holds a row of `id`, whatever func that ran.
+        pub(crate) fn has_row(&self, id: ProgramId) -> bool {
+            self.nodes.contains_key(&id)
+        }
+
         pub(crate) const fn set_activity(&mut self, activity: WorkerActivity) {
             self.activity = activity;
         }
 
         /// Take in the install of a program of exactly `nodes`, each running what it runs in
-        /// `document`.
+        /// `document`. A worker beside the record may still owe the answer to a clear, and says it
+        /// before it installs the next program, so none is awaited past it.
         pub(crate) fn install(
             &mut self,
             document: &Document,
@@ -691,11 +618,12 @@ pub(crate) mod test_internals {
                     .expect("a program holds nodes with a body alone");
                 (id, func)
             });
-            self.apply_report(
-                WorkerReport::Installed {
+            self.awaited_clear = None;
+            self.take_in(
+                [WorkerReport::Installed {
                     compiled: Arc::new(CompiledGraph::bare(nodes)),
                     cache_ram_bytes: 0,
-                },
+                }],
                 &mut StatusLog::default(),
             );
         }
@@ -709,11 +637,11 @@ pub(crate) mod test_internals {
             phase: RunPhase,
         ) {
             self.install(document, library, [node]);
-            self.apply_report(
-                WorkerReport::Progress {
+            self.take_in(
+                [WorkerReport::Progress {
                     program_id: node,
                     phase,
-                },
+                }],
                 &mut StatusLog::default(),
             );
         }
@@ -728,7 +656,7 @@ pub(crate) mod test_internals {
         ) {
             let nodes = summary.nodes.iter().map(|row| row.program_id);
             self.install(document, library, nodes);
-            self.apply_report(WorkerReport::Completed(Arc::new(summary)), status);
+            self.take_in([WorkerReport::Completed(Box::new(summary))], status);
         }
     }
 }

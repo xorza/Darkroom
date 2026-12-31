@@ -9,17 +9,16 @@
 
 use std::rc::Rc;
 
-use glam::Vec2;
 use palantir::Modifiers;
-use scenarium::{Binding, Func, GraphId, InputPort, Library, NodeId, OutputPort, Wiring};
+use scenarium::{NodeId, OutputPort};
 
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
-use crate::core::edit::plan::Plan;
+use crate::core::edit::preview_spawn::PreviewSpawn;
 use crate::core::preview_func;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::gesture::group_drag::{Grab, GrabStart};
+use crate::gui::port_ref::PortRef;
 
 /// Whether a drag off a port that began with `mods` held spawns a preview of an output, and is not
 /// a wire.
@@ -39,8 +38,8 @@ pub(crate) fn start(ctx: CanvasCtx<'_>, output: OutputPort) -> Option<GrabStart>
     let func = preview_func::registered(graph_ctx.library())?;
     // A port that hasn't measured has no position to start from, so no node is created, rather
     // than stranding a card at the canvas origin.
-    let ports = &ctx.scene().geometry().ports;
-    let center = ports.center(graph_ctx.view(), output.into())?;
+    let geometry = ctx.scene().geometry();
+    let center = geometry.center(graph_ctx.view(), PortRef::from(output))?;
     let node_id = NodeId::unique();
     // A brand-new node is in no selection yet, so it drags alone; started at the port, so it grows
     // out of the circle.
@@ -60,53 +59,6 @@ pub(crate) fn start(ctx: CanvasCtx<'_>, output: OutputPort) -> Option<GrabStart>
         .intents(func)
         .into(),
     })
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PreviewSpawn {
-    pub(crate) port: OutputPort,
-    pub(crate) pos: Vec2,
-    pub(crate) node_id: NodeId,
-}
-
-impl PreviewSpawn {
-    /// A new preview of `port` at `pos` in `graph`; `None` where the library holds no preview func.
-    pub(crate) fn plan(
-        library: &Library,
-        graph: GraphId,
-        port: OutputPort,
-        pos: Vec2,
-    ) -> Option<Plan> {
-        let func = preview_func::registered(library)?;
-        let node_id = NodeId::unique();
-        let mut plan = Plan::default();
-        plan.graph(graph, Self { port, pos, node_id }.intents(func));
-        Some(plan)
-    }
-
-    /// The two intents that spawn the preview `func` declares, together so one undo removes node
-    /// and wire.
-    pub(crate) fn intents(self, func: &Func) -> [GraphIntent; 2] {
-        let Self { port, pos, node_id } = self;
-        [
-            GraphIntent::AddNode {
-                pos,
-                node_id,
-                node: func.into(),
-                bindings: Wiring::defaults(node_id, func.ports()),
-            },
-            GraphIntent::SetInput {
-                input: InputPort::new(
-                    node_id,
-                    func.inputs()
-                        .first()
-                        .expect("a preview func takes the previewed value first")
-                        .id,
-                ),
-                to: Some(Binding::Wire(port)),
-            },
-        ]
-    }
 }
 
 #[cfg(test)]

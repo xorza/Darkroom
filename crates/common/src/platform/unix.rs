@@ -72,6 +72,12 @@ pub(super) fn replace(source: &Path, destination: &Path, _mode: PublicationMode)
     fs::rename(source, destination)
 }
 
+/// `rename(2)` itself refuses a file and a folder that holds something
+/// ([POSIX](https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html)).
+pub(super) fn rename_dir(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::rename(source, destination)
+}
+
 /// Passed over, as PostgreSQL's `fsync_fname` does
 /// ([source](https://github.com/postgres/postgres/blob/master/src/common/file_utils.c)): a folder
 /// this process may write and not read, and a file system that syncs no folder.

@@ -3,8 +3,8 @@
 use scenarium::GraphId;
 
 use crate::core::document::Document;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
+use crate::core::edit::step_facts::StepFacts;
 
 /// One reversible edit primitive: a slot the document holds, plus what it held before the edit
 /// and after it.
@@ -27,11 +27,6 @@ pub(super) trait Reversible {
     /// no Ctrl+Z appears to do nothing.
     fn is_noop(&self) -> bool;
 
-    /// Whether replaying this changes saved document content, as opposed to navigation (camera,
-    /// selection, stacking) not worth a save prompt on exit. Drives `OpenDocument::is_dirty`.
-    fn dirties_document(&self) -> bool;
-
-    /// What replaying this changes of the document's shape. The node set fact also sweeps the
-    /// canvas's node caches, so a false one leaves a removed node's entries.
-    fn facts(&self) -> EditFacts;
+    /// What replaying this changes, but the graph it touches.
+    fn facts(&self) -> StepFacts;
 }

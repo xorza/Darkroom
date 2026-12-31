@@ -141,7 +141,7 @@ mod tests {
             document.graphs.main().len(),
             document.main_view.selected.len(),
             document.main_view.viewport,
-            document.layout.all_tabs().collect(),
+            document.workspace().layout().all_tabs().collect(),
         )
     }
 
@@ -169,17 +169,17 @@ mod tests {
             h
         };
         let available = |h: &mut SessionHarness, command: Command| {
-            let display = h.ui.window().display();
             let app = AppCtx::new(
                 &h.theme,
                 &h.library,
-                &h.run_state,
+                &h.worker_record,
+                &h.previews,
                 &h.shared,
                 h.preferences.run_mode,
                 None,
             );
             let doc = DocCtx::new(app, &h.session.open);
-            let ctx = GraphCtx::of(doc, GraphId::Main, display);
+            let ctx = GraphCtx::of(doc, GraphId::Main);
             command.availability(ctx) != Availability::Unavailable
         };
         let mut swept = 0;

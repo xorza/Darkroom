@@ -637,7 +637,7 @@ mod test_internals {
         /// Lower this fixture, keeping the names.
         pub(crate) fn compile(&self) -> Compiled {
             Compiled::new(
-                Compiler::default().compile(&self.graphs, &self.library),
+                Compiler::default().compile(&self.graphs, &self.library, &[]),
                 self.ids
                     .iter()
                     .map(|(name, node_id)| (name.clone(), ProgramId::from(*node_id)))

@@ -1,28 +1,24 @@
 use std::collections::HashMap;
-use std::fmt::Debug;
 
 use glam::Vec2;
-use palantir::{Rect, Size, WidgetId};
-use scenarium::{EventPort, GraphId, NodeId, Subscription, TriggerPort};
+use palantir::{Rect, Size};
+use scenarium::NodeId;
 
-use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::document::graph_view::GraphView;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::node_shape::NodeShape;
-use crate::gui::node_key::NodeKey;
-use crate::gui::pane::graph_ui::scene::canvas_geometry::port_layer::PortLayer;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::port_ref::PortKind;
 use crate::gui::ui_action::Ui;
-
-pub(crate) mod port_layer;
 
 /// Where the nodes' glyphs stand and how large the nodes are, read off the layout of the last pass
 /// by one [`Self::rebuild`] on deterministic widget ids.
 ///
 /// Where a glyph sits is not stored: a center is its node's position in the view the caller reads
-/// plus the glyph's measured offset ([`PortLayer::center`]), so nothing has to move with a node an
+/// plus the glyph's measured offset ([`Self::center`]), so nothing has to move with a node an
 /// action moved. A pass that measured it otherwise than its own layout does records again
 /// ([`Self::expect`]).
 ///
@@ -32,21 +28,14 @@ pub(crate) mod port_layer;
 /// [`Drag::over`](palantir::Drag::over) says it.
 #[derive(Default, Debug)]
 pub(crate) struct CanvasGeometry {
-    pub(crate) ports: PortLayer<PortRef>,
-    /// Event glyphs (the white triangles under a node's outputs), keyed by [`EventPort`].
-    pub(crate) events: PortLayer<EventPort>,
-    /// Trigger glyphs, keyed by [`TriggerPort`]: a node's own, the arrow on the header of a sink
-    /// and of an instance with a trigger, and the `Outputs` node's rows.
-    pub(crate) triggers: PortLayer<TriggerPort>,
-    /// Ghost ports' hollow dots, where a ghost wire ends.
-    pub(crate) ghost_ports: PortLayer<PortRef>,
-    /// Ghost events' glyphs; [`Self::ghost_ports`] for a ghost subscription's emitter end.
-    pub(crate) ghost_events: PortLayer<EventPort>,
-    /// Ghost triggers, a node's own on its header and an `Outputs` node's rows;
-    /// [`Self::ghost_ports`] for a ghost subscription's subscriber end.
-    pub(crate) ghost_triggers: PortLayer<TriggerPort>,
+    /// From its node's corner to each glyph's center. It depends on the node's content alone and not
+    /// on where that stands, so it is kept across frames and tab switches: a node that was not
+    /// recorded still has its ports at its place plus this, and its wires draw.
+    offsets: HashMap<Glyph, Vec2>,
+    /// The glyph under the pointer, or the one a held drag started from, which keeps the hover.
+    hovered: Option<Glyph>,
     /// Last measured body size per node, from the pre-transform, unclipped `layout_rect`, kept
-    /// across frames like `PortLayer::offsets`: a culled node records no response, yet view-fitting
+    /// across frames like the offsets: a culled node records no response, yet view-fitting
     /// and the rubber band must see off-screen nodes. An entry whose node an edit reshaped while it
     /// was culled goes, so the node is measured again as a new one is. Refused: recording every
     /// culled node after an edit, a frame that draws the whole graph. Read through
@@ -94,12 +83,7 @@ impl CanvasGeometry {
     /// to evict, since a `NodeId` is never reused. Run beside the preview store's reconcile when
     /// the node set changed.
     pub(crate) fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
-        self.ports.retain_nodes(&keep);
-        self.events.retain_nodes(&keep);
-        self.triggers.retain_nodes(&keep);
-        self.ghost_ports.retain_nodes(&keep);
-        self.ghost_events.retain_nodes(&keep);
-        self.ghost_triggers.retain_nodes(&keep);
+        self.offsets.retain(|glyph, _| keep(glyph.node()));
         self.measured.retain(|id, _| keep(*id));
     }
 
@@ -107,12 +91,7 @@ impl CanvasGeometry {
     /// node's cached size. `laid_out` is the definition revision the rects in `ui` were recorded
     /// from.
     pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, laid_out: Option<u64>) {
-        self.ports.begin_pass();
-        self.events.begin_pass();
-        self.triggers.begin_pass();
-        self.ghost_ports.begin_pass();
-        self.ghost_events.begin_pass();
-        self.ghost_triggers.begin_pass();
+        self.hovered = None;
         self.has_unmeasured = false;
         let graph = graph_ctx.graph();
         let cur = graph_ctx.open().definition_revision();
@@ -140,10 +119,10 @@ impl CanvasGeometry {
             for glyph in glyphs(n) {
                 let shown = ui.response_for(glyph.wid(graph));
                 if let Some(at) = shown.layout_rect {
-                    self.measure(glyph, at.center() - rect.min);
+                    self.offsets.insert(glyph, at.center() - rect.min);
                 }
                 if shown.is_hovered() {
-                    self.hover(glyph);
+                    self.hovered = Some(glyph);
                 }
             }
         }
@@ -157,40 +136,7 @@ impl CanvasGeometry {
         let size = self.measured.get(&node.node_id).map(|held| held.size);
         ui.expect_center(body, body, size.map(|size| Vec2::from(size) * 0.5));
         for glyph in glyphs(node) {
-            ui.expect_center(glyph.wid(graph), body, self.offset(glyph));
-        }
-    }
-
-    fn measure(&mut self, glyph: Glyph, offset: Vec2) {
-        match glyph {
-            Glyph::Port(port) => self.ports.measure(port, offset),
-            Glyph::Event(event) => self.events.measure(event, offset),
-            Glyph::Trigger(trigger) => self.triggers.measure(trigger, offset),
-            Glyph::GhostPort(port) => self.ghost_ports.measure(port, offset),
-            Glyph::GhostEvent(event) => self.ghost_events.measure(event, offset),
-            Glyph::GhostTrigger(trigger) => self.ghost_triggers.measure(trigger, offset),
-        }
-    }
-
-    const fn hover(&mut self, glyph: Glyph) {
-        match glyph {
-            Glyph::Port(port) => self.ports.hover(port),
-            Glyph::Event(event) => self.events.hover(event),
-            Glyph::Trigger(trigger) => self.triggers.hover(trigger),
-            Glyph::GhostPort(port) => self.ghost_ports.hover(port),
-            Glyph::GhostEvent(event) => self.ghost_events.hover(event),
-            Glyph::GhostTrigger(trigger) => self.ghost_triggers.hover(trigger),
-        }
-    }
-
-    fn offset(&self, glyph: Glyph) -> Option<Vec2> {
-        match glyph {
-            Glyph::Port(port) => self.ports.offset(port),
-            Glyph::Event(event) => self.events.offset(event),
-            Glyph::Trigger(trigger) => self.triggers.offset(trigger),
-            Glyph::GhostPort(port) => self.ghost_ports.offset(port),
-            Glyph::GhostEvent(event) => self.ghost_events.offset(event),
-            Glyph::GhostTrigger(trigger) => self.ghost_triggers.offset(trigger),
+            ui.expect_center(glyph.wid(graph), body, self.offsets.get(&glyph).copied());
         }
     }
 
@@ -220,87 +166,36 @@ impl CanvasGeometry {
         }
     }
 
-    /// Where a wire of `form` ends on the data port `port`: its circle's center, or its ghost dot's
-    /// for a port its node does not declare.
-    pub(crate) fn port_center(
+    /// The glyph's center in canvas-local pre-transform coords, its node placed as `view` has it:
+    /// for a node off screen too, so a wire leaving the viewport stays anchored to the port it runs
+    /// to. `None` when the glyph hasn't measured yet or `view` does not place its node. An offset
+    /// outlives its port's declaration, so the caller asks only for a port the node shows.
+    pub(crate) fn center(&self, view: &GraphView, glyph: impl Into<Glyph>) -> Option<Vec2> {
+        let glyph = glyph.into();
+        let offset = self.offsets.get(&glyph)?;
+        Some(view.node_placements.get(&glyph.node())?.pos + *offset)
+    }
+
+    /// Where a wire of `form` ends at `end`: on its glyph, or on its ghost where its node does not
+    /// declare it. A committed wire joins two declared ports, so its ends are live. A ghost wire's end
+    /// is asked, as an offset outlives its port's declaration: that the live glyph has one says
+    /// nothing.
+    pub(crate) fn wire_end(
         &self,
         graph_ctx: GraphCtx<'_>,
-        port: PortRef,
+        end: impl Into<Glyph>,
         form: WireForm,
     ) -> Option<Vec2> {
-        let layers = [&self.ports, &self.ghost_ports];
-        end_center(layers, graph_ctx, port, form, |node| match port.kind {
-            PortKind::Input => node.input(port.port).is_some(),
-            PortKind::Output => node.output(port.port).is_some(),
-        })
+        let end = end.into();
+        let is_live = match form {
+            WireForm::Live => true,
+            WireForm::Ghost => end.is_declared(graph_ctx),
+        };
+        self.center(graph_ctx.view(), if is_live { end } else { end.ghost() })
     }
 
-    /// [`Self::port_center`] for an event wire's emitter end.
-    pub(crate) fn event_center(
-        &self,
-        graph_ctx: GraphCtx<'_>,
-        event: EventPort,
-        form: WireForm,
-    ) -> Option<Vec2> {
-        let layers = [&self.events, &self.ghost_events];
-        end_center(layers, graph_ctx, event, form, |node| {
-            node.event(event.event).is_some()
-        })
-    }
-
-    /// [`Self::port_center`] for an event wire's trigger end.
-    pub(crate) fn trigger_center(
-        &self,
-        graph_ctx: GraphCtx<'_>,
-        trigger: TriggerPort,
-        form: WireForm,
-    ) -> Option<Vec2> {
-        let layers = [&self.triggers, &self.ghost_triggers];
-        end_center(layers, graph_ctx, trigger, form, |node| {
-            node.has_trigger(trigger.trigger)
-        })
-    }
-
-    /// Whether the glyph at either end of `wire` is hovered. A port shows in one layer a frame, the
-    /// live or the ghost one, so both are asked.
-    pub(crate) fn wire_end_hovered(&self, wire: WireKey) -> bool {
-        match wire {
-            WireKey::Data(DataWire { output, input }) => {
-                [PortRef::from(output), PortRef::from(input)]
-                    .into_iter()
-                    .any(|port| self.ports.is_hovered(port) || self.ghost_ports.is_hovered(port))
-            }
-            WireKey::Event(Subscription { event, trigger }) => {
-                self.events.is_hovered(event)
-                    || self.ghost_events.is_hovered(event)
-                    || self.triggers.is_hovered(trigger)
-                    || self.ghost_triggers.is_hovered(trigger)
-            }
-        }
-    }
-}
-
-/// A glyph of a node that a wire ends on, by the layer that holds it.
-#[derive(Clone, Copy, Debug)]
-enum Glyph {
-    Port(PortRef),
-    Event(EventPort),
-    Trigger(TriggerPort),
-    GhostPort(PortRef),
-    GhostEvent(EventPort),
-    GhostTrigger(TriggerPort),
-}
-
-impl Glyph {
-    fn wid(self, graph: GraphId) -> WidgetId {
-        match self {
-            Self::Port(port) => wid::port_circle(graph, port),
-            Self::Event(event) => wid::event_glyph(graph, event),
-            Self::Trigger(trigger) => wid::trigger_glyph(graph, trigger),
-            Self::GhostPort(port) => wid::ghost_port(graph, port),
-            Self::GhostEvent(event) => wid::ghost_event(graph, event),
-            Self::GhostTrigger(trigger) => wid::ghost_trigger_glyph(graph, trigger),
-        }
+    pub(crate) fn is_hovered(&self, glyph: Glyph) -> bool {
+        self.hovered == Some(glyph)
     }
 }
 
@@ -319,25 +214,6 @@ fn glyphs(node: NodeCtx<'_>) -> impl Iterator<Item = Glyph> {
                 .map(|ghost| Glyph::GhostEvent(ghost.event)),
         )
         .chain(node.ghost_trigger_ports().map(Glyph::GhostTrigger))
-}
-
-/// The center of `key` in the layer its wire ends in, of `[live, ghost]`. A committed wire joins
-/// two declared ports, so its ends are live. A ghost's end is live where its node still `declares`
-/// the port, which is asked: an offset outlives its port's declaration, so finding one in the live
-/// layer says nothing.
-fn end_center<K: NodeKey>(
-    [live, ghost]: [&PortLayer<K>; 2],
-    graph_ctx: GraphCtx<'_>,
-    key: K,
-    form: WireForm,
-    declares: impl FnOnce(NodeCtx<'_>) -> bool,
-) -> Option<Vec2> {
-    let is_live = match form {
-        WireForm::Live => true,
-        WireForm::Ghost => graph_ctx.node(key.node()).is_some_and(declares),
-    };
-    let layer = if is_live { live } else { ghost };
-    layer.center(graph_ctx.view(), key)
 }
 
 #[cfg(test)]

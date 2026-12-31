@@ -26,6 +26,11 @@ impl Viewport {
         (local - self.pan) / self.zoom
     }
 
+    /// Where `world` shows in the surface's local space, the way back of [`Self::to_world`].
+    pub(crate) fn to_local(self, world: Vec2) -> Vec2 {
+        world * self.zoom + self.pan
+    }
+
     /// This camera as a surface on `display` draws it: the pan landed where the display lands a
     /// translation ([`Display::land_translation`]), and a zoom within palantir's [`EPS`] of 1 at
     /// exactly 1. The stored camera stays exact, so a zoom about the pointer keeps its pivot.
@@ -110,6 +115,44 @@ mod tests {
             ),
         ] {
             assert_eq!(stored.landed(display), landed, "{label}");
+        }
+    }
+
+    /// At zoom 2 with the pan (10, -4), world (3, 5) shows at (16, 6), and leads back.
+    #[test]
+    fn a_point_goes_through_the_camera_and_back() {
+        let camera = Viewport {
+            pan: Vec2::new(10.0, -4.0),
+            zoom: 2.0,
+        };
+        let world = Vec2::new(3.0, 5.0);
+        assert_eq!(camera.to_local(world), Vec2::new(16.0, 6.0));
+        assert_eq!(camera.to_world(camera.to_local(world)), world);
+    }
+
+    /// A graph's camera has a finite pan and a zoom from 0.1 to 5, both ends included.
+    #[test]
+    fn a_graph_takes_a_finite_camera_within_its_zooms() {
+        let zoom = |zoom| Viewport {
+            pan: Vec2::ZERO,
+            zoom,
+        };
+        let pan = |pan| Viewport { pan, zoom: 1.0 };
+        for (camera, valid) in [
+            (pan(Vec2::new(10.0, -20.0)), true),
+            (pan(Vec2::new(f32::NAN, 0.0)), false),
+            (pan(Vec2::new(0.0, f32::INFINITY)), false),
+            (zoom(-1.0), false),
+            (zoom(0.0), false),
+            (zoom(0.05), false),
+            (zoom(0.1), true),
+            (zoom(5.0), true),
+            (zoom(5.1), false),
+            (zoom(f32::NAN), false),
+            (zoom(f32::INFINITY), false),
+            (zoom(f32::NEG_INFINITY), false),
+        ] {
+            assert_eq!(camera.is_valid(), valid, "{camera:?}");
         }
     }
 }

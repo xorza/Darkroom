@@ -1,9 +1,8 @@
 //! The document's share of a frame's requests.
 
-use palantir::DockOperation;
-use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
+use scenarium::GraphId;
 
-use crate::core::document::tab_ref::TabRef;
+use crate::core::document::navigation::Navigation;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::gesture_id::GestureId;
@@ -80,8 +79,8 @@ impl DocumentQueue {
         });
     }
 
-    pub(crate) fn push_view(&mut self, op: DockOperation<TabRef>) {
-        self.requests.push(DocumentRequest::View(op));
+    pub(crate) fn navigate(&mut self, to: Navigation) {
+        self.requests.push(DocumentRequest::Navigate(to));
     }
 
     pub(crate) fn push_compound(&mut self, intent: CompoundIntent) {
@@ -91,19 +90,6 @@ impl DocumentQueue {
     /// Queue `plan`, whole or not at all, raised in the pane of `graph`.
     pub(crate) fn push_plan(&mut self, graph: GraphId, plan: Plan) {
         self.requests.push(DocumentRequest::Plan { graph, plan });
-    }
-
-    pub(crate) fn push_enter(&mut self, compound: CompoundId, through: Option<InstancePath>) {
-        self.requests
-            .push(DocumentRequest::Enter { compound, through });
-    }
-
-    pub(crate) fn push_show(&mut self, tab: TabRef) {
-        self.requests.push(DocumentRequest::Show(tab));
-    }
-
-    pub(crate) fn push_view_node(&mut self, program_id: ProgramId) {
-        self.requests.push(DocumentRequest::ViewNode(program_id));
     }
 
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = DocumentRequest> + '_ {

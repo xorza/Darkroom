@@ -31,27 +31,29 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use scenarium::{
-    ChangeSide, Compound, CompoundDigest, CompoundId, CompoundRef, Graph, Library,
+    ChangeSide, Compound, CompoundDigest, CompoundId, CompoundRef, Graph, GraphSet, Library,
     PlacementRejection, RefusedFate,
 };
 use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::document::reconciled::Reconciled;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
 use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, LoadedFile, Replace, SaveReport, SaveTarget};
-use crate::core::shared_library::{LibraryEntry, SharedLibrary};
+use crate::core::shared_library::{Listing, SharedLibrary};
 
-/// A publish of `document`'s compound of `entry`'s id into the library file that holds `entry`, over
-/// the definitions of that file as the scan `shared` read it, which the person was asked about.
+/// A publish of `document`'s compound `compound` into the library file `shared` lists for it, over the
+/// definitions of that file as the scan read it, which the person was asked about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Publish<'a> {
     pub(crate) shared: &'a SharedLibrary,
-    pub(crate) entry: &'a LibraryEntry,
+    pub(crate) compound: CompoundId,
     pub(crate) document: &'a Document,
+    /// What the path of `document`'s own file resolves to.
+    pub(crate) open: Option<&'a Path>,
 }
 
 #[derive(Debug)]
@@ -68,6 +70,8 @@ pub(crate) struct Published {
 /// Why a publish wrote nothing.
 #[derive(Debug, Error)]
 pub(crate) enum PublishError {
+    #[error(transparent)]
+    Unlisted(#[from] Unlisted),
     /// The file no longer holds the definitions the person was asked about, or changed while the
     /// publish ran.
     #[error(
@@ -85,6 +89,19 @@ pub(crate) enum PublishError {
     Load(#[from] DocumentLoadError),
     #[error(transparent)]
     Save(DocumentSaveError),
+}
+
+/// Why the library lists no one file to publish a compound into: each other case of a [`Listing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub(crate) enum Unlisted {
+    #[error("the library lists no definition of this compound")]
+    Absent,
+    #[error("the library's file is this one, which a save writes")]
+    OpenFile,
+    #[error("the library lists several versions of this compound")]
+    Several,
+    #[error("the library is being read again; publish once it has been")]
+    Outdated,
 }
 
 /// The paths with commas between.
@@ -109,21 +126,21 @@ impl From<DocumentSaveError> for PublishError {
     }
 }
 
-/// The names in `scanned`, a library file as the scan read it, of the compounds whose changes there
+/// The names in `scanned`, a library file's graphs as the scan read them, of the compounds whose changes there
 /// a publish of `document`'s compound `id` overwrites: `id` first, then those it places. One
 /// that is there as the last share of `id` saw it, or moved only by a compound it places, is not
 /// named.
-pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Document) -> Vec<String> {
+pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &GraphSet) -> Vec<String> {
     let mut placed = document.graphs.placed_first(id);
     placed.reverse();
-    let shared = document.sides[&id].synced.as_ref();
+    let shared = document.sides[&id].marks.synced.as_ref();
     placed
         .into_iter()
         .filter_map(|placed| {
-            let name = &scanned.graphs.compound(placed)?.decl.name;
+            let name = &scanned.compound(placed)?.decl.name;
             let seen = shared.and_then(|synced| synced.library.own.get(&placed));
-            let unseen = seen != Some(&scanned.graphs.own_digest(placed));
-            let changed = SyncState::of(document, placed, &scanned.graphs).changed_there();
+            let unseen = seen != Some(&scanned.own_digest(placed));
+            let changed = SyncState::of(document, placed, scanned).changed_there();
             (unseen && changed).then(|| name.clone())
         })
         .collect()
@@ -134,16 +151,24 @@ pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &Documen
 pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Published, PublishError> {
     let Publish {
         shared,
-        entry,
+        compound: id,
         document,
+        open,
     } = publish;
-    let (id, path, scanned) = (entry.id, shared.path(entry), shared.document(entry));
+    let entry = match shared.listing(id, open) {
+        Listing::One(entry) => entry,
+        Listing::Absent => return Err(Unlisted::Absent.into()),
+        Listing::OpenFile => return Err(Unlisted::OpenFile.into()),
+        Listing::Several => return Err(Unlisted::Several.into()),
+        Listing::Outdated => return Err(Unlisted::Outdated.into()),
+    };
+    let (path, scanned) = (shared.path(entry), shared.graphs(entry));
     let loaded = document::load(path)?;
     let moved = document
         .graphs
         .placed_first(id)
         .into_iter()
-        .any(|placed| held(&loaded.document.document, placed) != held(scanned, placed));
+        .any(|placed| held(&loaded.document.document.graphs, placed) != held(scanned, placed));
     if moved {
         return Err(PublishError::Moved {
             path: path.to_path_buf(),
@@ -178,7 +203,7 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
         let library = library.clone();
         let local = DefinitionDigest::of(&file.graphs, placed);
         let side = file.sides.get_mut(&placed).expect("the merge gave it one");
-        side.synced = Some(Synced { library, local });
+        side.marks.synced = Some(Synced { library, local });
     }
     let report = document::save(&file, library, target)?;
     Ok(Published {
@@ -231,14 +256,18 @@ fn merged(
             file.graphs.write_interface(&change, ChangeSide::After);
         }
         file.graphs.put_compound(placed, compound);
-        let held = file.sides.get(&placed);
+        let held = file.sides.get(&placed).map(|held| &held.marks);
+        let mine = &document.sides[&placed];
         let side = CompoundSide {
+            view: mine.view.clone(),
             through: None,
-            synced: None,
-            shared: placed == id || held.is_some_and(|held| held.shared),
-            // The file is what a copy follows, whatever the author's copy does.
-            follows: held.is_some_and(|held| held.follows),
-            ..document.sides[&placed].clone()
+            marks: SideMarks {
+                shared: placed == id || held.is_some_and(|held| held.shared),
+                synced: None,
+                // The file is what a copy follows, whatever the author's copy does.
+                follows: held.is_some_and(|held| held.follows),
+                locked: mine.marks.locked,
+            },
         };
         file.sides.insert(placed, side);
     }
@@ -248,9 +277,8 @@ fn merged(
     Ok(Merged { file, repairs })
 }
 
-/// The digest of compound `id` in `document`, or `None` when it holds none.
-fn held(document: &Document, id: CompoundId) -> Option<CompoundDigest> {
-    let graphs = &document.graphs;
+/// The digest of compound `id` in `graphs`, or `None` when they hold none.
+fn held(graphs: &GraphSet, id: CompoundId) -> Option<CompoundDigest> {
     graphs.compound(id).is_some().then(|| graphs.digest(id))
 }
 

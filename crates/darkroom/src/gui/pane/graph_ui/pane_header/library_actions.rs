@@ -16,6 +16,7 @@ use palantir::{Configure, Text, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath, NodeId};
 
 use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
@@ -26,7 +27,7 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
-use crate::gui::pane::graph_ui::node_ui::header::read_only_icon;
+use crate::gui::pane::node_parts::compound_mark;
 use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
@@ -86,7 +87,7 @@ impl LibraryActions {
         if self.standing.is_none()
             && let Listing::One(entry) = listing(graph_ctx, compound)
         {
-            let theirs = &graph_ctx.shared().document(entry).graphs;
+            let theirs = graph_ctx.shared().graphs(entry);
             let state = SyncState::of(graph_ctx.document(), entry.id, theirs);
             self.standing = Some(Standing { at, state });
         }
@@ -116,7 +117,7 @@ impl LibraryActions {
         }
         let side = &document.sides[&compound];
         let listed = self.listed(graph_ctx, compound);
-        let follows = side.follows;
+        let follows = side.marks.follows;
         if !follows
             && let Some(Listed { entry, state }) = listed
             && state != SyncState::InSync
@@ -139,10 +140,10 @@ impl LibraryActions {
             };
             Chip::new(library_wid(compound, "follow"), tooltip)
                 .selected(follows)
-                .show_icon(ui, theme, read_only_icon(ReadOnly::Follows))
+                .show_icon(ui, theme, compound_mark::read_only_icon(ReadOnly::Follows))
                 .on_click(ui, move |_| ask(LibraryAction::SetFollows(!follows)));
         }
-        let locked = side.locked;
+        let locked = side.marks.locked;
         let tooltip = if locked {
             "Locked \u{2014} click to allow edits of this compound again"
         } else {
@@ -150,7 +151,7 @@ impl LibraryActions {
         };
         Chip::new(library_wid(compound, "lock"), tooltip)
             .selected(locked)
-            .show_icon(ui, theme, read_only_icon(ReadOnly::Locked))
+            .show_icon(ui, theme, compound_mark::read_only_icon(ReadOnly::Locked))
             .on_click(ui, move |_| {
                 UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetLocked {
                     id: compound,
@@ -222,15 +223,18 @@ impl LibraryActions {
                 }) = unique_instance(graph_ctx, compound)
                     && let Some(unique) = MakeUnique::plan(document, holder, &[instance])
                 {
-                    out.push_plan(graph_ctx.graph(), unique.plan);
-                    out.push_enter(unique.copy, Some(through));
+                    out.document.push_plan(graph_ctx.graph(), unique.plan);
+                    out.document.navigate(Navigation::Enter {
+                        compound: unique.copy,
+                        through: Some(through),
+                    });
                 }
             }
             LibraryAction::Update => {
                 if let Some(Listed { entry, .. }) = self.listed(graph_ctx, compound) {
                     let mut plan = Plan::default();
                     plan.compound(CompoundIntent::Update(Box::new(shared.update(entry))));
-                    out.push_plan(graph_ctx.graph(), plan);
+                    out.document.push_plan(graph_ctx.graph(), plan);
                 }
             }
             LibraryAction::SetFollows(follows) => {
@@ -250,7 +254,7 @@ impl LibraryActions {
                         // read changed in both at the library's next change.
                         CompoundIntent::Synced {
                             id: compound,
-                            library: DefinitionDigest::of(&shared.document(entry).graphs, compound),
+                            library: DefinitionDigest::of(shared.graphs(entry), compound),
                         }
                     });
                 }
@@ -258,18 +262,14 @@ impl LibraryActions {
                     id: compound,
                     follows,
                 });
-                out.push_plan(graph_ctx.graph(), plan);
+                out.document.push_plan(graph_ctx.graph(), plan);
             }
             LibraryAction::AskPublish => {
                 let listed = self.listed(graph_ctx, compound);
                 self.publish_ask = match (&self.publish_ask, listed) {
                     (None, Some(Listed { entry, .. })) => Some(PublishAsk {
                         at: graph_ctx.read_at(),
-                        overwritten: publish::overwritten(
-                            document,
-                            compound,
-                            shared.document(entry),
-                        ),
+                        overwritten: publish::overwritten(document, compound, shared.graphs(entry)),
                     }),
                     _ => None,
                 };

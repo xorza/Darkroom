@@ -28,18 +28,16 @@ pub(crate) struct CompoundSide {
     /// The instance whose run results the pane shows. View state, not undoable; cleared when it
     /// stops naming an instance of the compound.
     pub(crate) through: Option<InstancePath>,
+    pub(crate) marks: SideMarks,
+}
+
+/// A compound's place in the library, which an edit changes and an undo puts back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SideMarks {
     /// Whether the library lists this compound when the document is in the library folder.
     pub(crate) shared: bool,
     /// What this copy last shared with the library; `None` for a compound made here.
-    pub(crate) synced: Option<Synced>,
-    pub(crate) follows: bool,
-    pub(crate) locked: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SideMarks {
-    pub(crate) shared: bool,
     pub(crate) synced: Option<Synced>,
     pub(crate) follows: bool,
     pub(crate) locked: bool,
@@ -57,39 +55,14 @@ impl CompoundSide {
         Self {
             view: GraphView::new(graph),
             through: None,
-            shared: false,
-            synced: None,
-            follows: false,
-            locked: false,
+            marks: SideMarks::default(),
         }
-    }
-
-    pub(crate) fn marks(&self) -> SideMarks {
-        SideMarks {
-            shared: self.shared,
-            synced: self.synced.clone(),
-            follows: self.follows,
-            locked: self.locked,
-        }
-    }
-
-    pub(crate) fn set_marks(&mut self, marks: SideMarks) {
-        let SideMarks {
-            shared,
-            synced,
-            follows,
-            locked,
-        } = marks;
-        self.shared = shared;
-        self.synced = synced;
-        self.follows = follows;
-        self.locked = locked;
     }
 
     pub(crate) const fn read_only(&self) -> Option<ReadOnly> {
-        if self.follows {
+        if self.marks.follows {
             Some(ReadOnly::Follows)
-        } else if self.locked {
+        } else if self.marks.locked {
             Some(ReadOnly::Locked)
         } else {
             None

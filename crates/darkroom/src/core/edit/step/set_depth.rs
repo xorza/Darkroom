@@ -4,9 +4,9 @@ use scenarium::{GraphId, NodeId};
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
+use crate::core::edit::step_facts::StepFacts;
 
 /// One item's paint depth, before and after.
 ///
@@ -35,11 +35,7 @@ impl Reversible for SetDepth {
     }
 
     /// Depth is saved with each item, but a bare restack shouldn't prompt a save on exit.
-    fn dirties_document(&self) -> bool {
-        false
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts::NONE
+    fn facts(&self) -> StepFacts {
+        StepFacts::NONE
     }
 }

@@ -10,14 +10,15 @@ use palantir::{
     Align, Button, Configure, ImageFilter, Layers, Menu, MenuItem, Panel, RgbaF32, Sense, SizeSpec,
     Sizing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{Binding, InputPort};
+use scenarium::{Binding, InputPort, NodeAddr, ProgramId};
 
+use crate::core::document::Document;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::io::preferences::ViewerBg;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
 use crate::core::preview_func;
 use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
@@ -25,7 +26,7 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::fill_chip;
 use crate::gui::pane::image_viewer::glyph;
-use crate::gui::pane::image_viewer::{ImageViewer, PreviewDisplay, StretchHome, ViewerPane};
+use crate::gui::pane::image_viewer::{self, ImageViewer, Shown};
 use crate::gui::state::preview_store::DrawableImage;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -55,19 +56,17 @@ const ZOOM_GLYPHS: u8 = 5;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Toolbar<'a> {
     pub(super) viewer: &'a ImageViewer,
-    pub(super) pane: ViewerPane<'a>,
-    pub(super) image: &'a DrawableImage,
+    pub(super) shown: Shown<'a>,
     /// `None` only while a viewer at fit waits for its first arranged pane.
     pub(super) zoom: Option<f32>,
-    pub(super) preferences: ViewerPreferences,
 }
 
 impl Toolbar<'_> {
     pub(super) fn show(self, ui: &mut Ui) {
-        let theme = self.pane.over_picture;
+        let theme = self.shown.look.over_picture;
         let margin = theme.space.sm;
         let width_max = self
-            .pane
+            .shown
             .size
             .map_or(f32::INFINITY, |pane| (pane.x - 2.0 * margin).max(0.0));
         let place = Panel::zstack()
@@ -83,14 +82,16 @@ impl Toolbar<'_> {
             self.stretch_toggle(ui);
             self.filter_toggle(ui);
             self.backdrop(ui);
-            if self.pane.pinnable {
+            // The following viewer moves on with the next node asked for; a pinned one is held.
+            if self.viewer.target == ViewTarget::Active {
                 let held = TabRef::Viewer(ViewTarget::Node(self.viewer.program_id));
                 Chip::new(self.wid("pin"), "Pin — keep this node in its own tab")
                     .show_icon(ui, theme, Icon::Pin)
-                    .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
+                    .on_click(ui, move |_| UiAction::navigate(Navigation::Show(held)));
             }
             let tab = TabRef::Viewer(self.viewer.target);
-            fill_chip::show(ui, theme, self.wid("fill"), self.pane.document, tab);
+            let document = self.shown.ctx.document();
+            fill_chip::show(ui, theme, self.wid("fill"), document, tab);
         });
     }
 
@@ -100,10 +101,12 @@ impl Toolbar<'_> {
 
     /// The node's name, cut where the bar would outgrow the pane, and the image's size and format.
     fn name(self, ui: &mut Ui) {
-        let theme = self.pane.over_picture;
-        let facts = ImageFacts(self.image);
+        let theme = self.shown.look.over_picture;
+        let facts = ImageFacts(self.shown.view.image());
+        let ctx = self.shown.ctx;
+        let title = image_viewer::node_label(ctx.document(), ctx.library(), self.viewer.program_id);
         let is_wide = self
-            .pane
+            .shown
             .size
             .is_some_and(|pane| pane.x >= FACTS_PANE_W_MIN);
         let words = Panel::hstack()
@@ -115,7 +118,7 @@ impl Toolbar<'_> {
             .sense(Sense::HOVER)
             .show(ui, |ui| {
                 let style = support::colored_text(ui, theme.ink.text, theme.font.body);
-                Text::new(fmt!(ui, "{}", self.pane.title))
+                Text::new(fmt!(ui, "{title}"))
                     .style(&style)
                     .text_wrap(TextWrap::Ellipsis)
                     .show(ui);
@@ -131,13 +134,13 @@ impl Toolbar<'_> {
                 }
             })
             .response;
-        let told = fmt!(ui, "{} \u{b7} {facts}", self.pane.title);
+        let told = fmt!(ui, "{title} \u{b7} {facts}");
         support::tooltip_after(ui, &words, Some(told));
     }
 
     /// Fit, on while the picture follows the pane, and the zoom, which a press sets to 100 %.
     fn framing(self, ui: &mut Ui) {
-        let (theme, target) = (self.pane.over_picture, self.viewer.target);
+        let (theme, target) = (self.shown.look.over_picture, self.viewer.target);
         let ask = move |action| move |_| UiAction::Viewer { target, action };
         Chip::new(self.wid("fit"), "Fit to view")
             .selected(self.viewer.view.is_none())
@@ -167,8 +170,9 @@ impl Toolbar<'_> {
     /// click sets its Display, one undo step, so the card and every viewer of the node agree, and
     /// it is disabled where the node takes no edit; on any other it sets how the viewers show it.
     fn stretch_toggle(self, ui: &mut Ui) {
-        let PreviewDisplay { stretch, home } = self.pane.display;
-        let auto = stretch == DisplayStretch::Auto;
+        let (document, program_id) = (self.shown.ctx.document(), self.viewer.program_id);
+        let home = StretchHome::of(document, program_id);
+        let auto = document.preview_stretch(program_id) == DisplayStretch::Auto;
         let (tooltip, to) = if auto {
             (
                 "Display: auto stretch — click for linear",
@@ -190,14 +194,14 @@ impl Toolbar<'_> {
         Chip::new(self.wid("stretch"), tooltip)
             .selected(auto)
             .disabled(read_only)
-            .show_icon(ui, self.pane.over_picture, Icon::Stretch)
+            .show_icon(ui, self.shown.look.over_picture, Icon::Stretch)
             .on_click(ui, move |_| match home {
                 StretchHome::Display { node, .. } => {
                     let port = InputPort::new(node.node_id, preview_func::DISPLAY_PORT);
                     let to = Binding::Const(to.to_const());
                     UiAction::edit(node.graph, GraphIntent::set_input(port, to))
                 }
-                StretchHome::View(program_id) => UiAction::Document(DocumentRequest::StretchView {
+                StretchHome::View(program_id) => UiAction::navigate(Navigation::StretchView {
                     program_id,
                     stretch: to,
                 }),
@@ -206,7 +210,7 @@ impl Toolbar<'_> {
 
     /// The nearest/bilinear magnification toggle: on while nearest is active.
     fn filter_toggle(self, ui: &mut Ui) {
-        let nearest = self.preferences.mag_filter == ImageFilter::Nearest;
+        let nearest = self.shown.look.preferences.mag_filter == ImageFilter::Nearest;
         let (tooltip, to) = if nearest {
             (
                 "Zoom-in sampling: nearest — click for bilinear",
@@ -220,7 +224,7 @@ impl Toolbar<'_> {
         };
         Chip::new(self.wid("filter"), tooltip)
             .selected(nearest)
-            .show_icon(ui, self.pane.over_picture, Icon::Pixels)
+            .show_icon(ui, self.shown.look.over_picture, Icon::Pixels)
             .on_click(ui, move |_| {
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to)))
             });
@@ -228,10 +232,10 @@ impl Toolbar<'_> {
 
     /// The backdrop's swatch, which opens the list of them.
     fn backdrop(self, ui: &mut Ui) {
-        let cur = self.preferences.bg;
-        let theme = self.pane.over_picture;
+        let cur = self.shown.look.preferences.bg;
+        let theme = self.shown.look.over_picture;
         // The canvas is the window's own, in the scheme it shows.
-        let fill = glyph::flat_fill(self.pane.theme, cur);
+        let fill = glyph::flat_fill(self.shown.ctx.theme(), cur);
         let chip = Chip::new(self.wid("backdrop"), "Backdrop").show(ui, theme, |ui, s, _| {
             glyph::swatch(ui, theme, s, fill);
         });
@@ -245,6 +249,35 @@ impl Toolbar<'_> {
                     });
             }
         });
+    }
+}
+
+/// Where the stretch a viewer shows is kept.
+#[derive(Debug, Clone, Copy)]
+enum StretchHome {
+    /// A preview node's Display input.
+    Display {
+        node: NodeAddr,
+        /// Whether the node's graph takes no edit, so the stretch is not to be set.
+        read_only: bool,
+    },
+    /// The document's view state, for a node with no Display.
+    View(ProgramId),
+}
+
+impl StretchHome {
+    fn of(document: &Document, program_id: ProgramId) -> Self {
+        if !document.holds_preview_node(program_id) {
+            return Self::View(program_id);
+        }
+        let graph = document
+            .graphs
+            .graph_at(program_id.path())
+            .expect("a viewer tab's path is in the set");
+        Self::Display {
+            node: NodeAddr::new(graph, program_id.node_id()),
+            read_only: document.read_only(graph).is_some(),
+        }
     }
 }
 

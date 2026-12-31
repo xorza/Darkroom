@@ -16,26 +16,27 @@ use palantir::{
 };
 use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, ProgramId, TriggerPort};
 
-use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::document_request::DocumentRequest;
+use crate::core::document::navigation::Navigation;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
+use crate::core::worker_record::ExecStatus;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
-use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::canvas_action::{CanvasAction, PressAction};
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::node_ui::port_row;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::wid;
+use crate::gui::pane::node_parts::compound_mark;
 use crate::gui::port_ref::PortKind;
-use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
 use crate::gui::theme::palantir_bridge::PROGRESS_LINE_THICKNESS;
@@ -61,20 +62,19 @@ pub(super) fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
         node.graph_ctx.graph(),
         TriggerPort::from(node.node_id),
     );
-    let geometry = record.draw_ctx.geometry();
     let (wid, ink, hovered, tooltip) = if node.has_own_trigger() {
         (
             wid::trigger_glyph(graph, own),
             theme.port.event,
-            geometry.triggers.is_hovered(own),
+            record.draw_ctx.is_hovered(own),
             Some("Trigger — drag to an event, or drop an event wire here"),
         )
     } else if node.ghost_triggered() {
         (
             wid::ghost_trigger_glyph(graph, own),
             color::wash(theme.port.event, theme.tint.ghost, theme.canvas.bg),
-            geometry.ghost_triggers.is_hovered(own),
-            node.hovered().then_some(
+            record.draw_ctx.is_hovered(Glyph::GhostTrigger(own)),
+            record.hovered().then_some(
                 "A subscription kept as a ghost ends here: this node no longer has a trigger",
             ),
         )
@@ -119,7 +119,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
                     title(ui, record);
-                    compound_mark(
+                    compound_mark::show(
                         ui,
                         node,
                         wid::of_node("compound_mark", node.graph_ctx.graph(), node.node_id),
@@ -136,7 +136,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
 fn controls(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
-    let reached = node.hovered()
+    let reached = record.hovered()
         || record.draw_ctx.is_selected(ItemId::Node(node_id))
         || Menu::is_open(ui, cache_button_wid(graph, node_id));
     let shown = |on: bool| {
@@ -152,7 +152,10 @@ fn controls(ui: &mut Ui, record: &NodeRecord<'_>) {
     }
     if let Some(program_id) = node.viewable() {
         let document = node.graph_ctx.document();
-        let viewed = document.viewed_nodes().any(|viewed| viewed == program_id);
+        let viewed = document
+            .workspace()
+            .viewed_nodes()
+            .any(|viewed| viewed == program_id);
         view_button(ui, node, program_id, viewed, shown(viewed));
     }
     if let Some(cache) = node.cache().filter(|_| node.cacheable()) {
@@ -181,68 +184,6 @@ fn progress_line(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
                     .show(ui);
             }
         });
-}
-
-/// The one mark saying what kind of node this is, after its title in the inspector: the sink icon
-/// for a sink, else the impure icon; the tooltip names every kind. Nothing for a node of neither.
-pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
-    let (icon, tooltip) = match (node.sink(), node.impure()) {
-        (true, true) => (
-            Icon::Sink,
-            "Sink \u{b7} impure — runs for its effect and recomputes every run",
-        ),
-        (true, false) => (
-            Icon::Sink,
-            "Sink — runs for its effect when what it reads changes",
-        ),
-        (false, true) => (Icon::Impure, "Impure — recomputes every run, never cached"),
-        (false, false) => return,
-    };
-    let theme = node.theme();
-    IconButton::mark(icon, wid, theme.badge.kind, tooltip).show(ui, theme);
-}
-
-/// An instance's compound mark, after its title: the glyph alone says
-/// whether the compound takes edits (small graph), is locked by its author (padlock) or follows the
-/// library (chain). A press opens the compound, as a double-click on the body does, as Blender's
-/// group node enters its group from the icon in its header. The rest of the card stays a node's: a
-/// lock guards what lies inside the compound, while the instance's wiring, constants and cache live
-/// in the graph that holds it.
-pub(crate) fn compound_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
-    let Some(compound) = node.compound() else {
-        return;
-    };
-    let graph_ctx = node.graph_ctx;
-    let (icon, tooltip) = compound_look(graph_ctx.document().sides[&compound].read_only());
-    let theme = node.theme();
-    let through = graph_ctx.through().map(|path| path.child(node.node_id));
-    IconButton::press(icon, wid, theme.badge.kind, tooltip)
-        .show(ui, theme)
-        .on_click(ui, move |_| {
-            UiAction::Document(DocumentRequest::Enter { compound, through })
-        });
-}
-
-/// The glyph a compound's read-only state wears, on instance marks and in its pane's header.
-pub(crate) const fn read_only_icon(why: ReadOnly) -> Icon {
-    match why {
-        ReadOnly::Locked => Icon::Lock,
-        ReadOnly::Follows => Icon::Link,
-    }
-}
-
-const fn compound_look(read_only: Option<ReadOnly>) -> (Icon, &'static str) {
-    match read_only {
-        None => (Icon::Compound, "Compound — open it"),
-        Some(why @ ReadOnly::Locked) => (
-            read_only_icon(why),
-            "Locked compound — open it; Unlock from this node's menu or its pane",
-        ),
-        Some(why @ ReadOnly::Follows) => (
-            read_only_icon(why),
-            "Follows the library — open it; Make Local from this node's menu or its pane",
-        ),
-    }
 }
 
 /// The share of its steps the node has done; none of a stage with no steps.
@@ -275,7 +216,7 @@ fn inspect_button(ui: &mut Ui, node: NodeCtx<'_>, visibility: Visibility) {
         )
     })
     .on_click(ui, |_| {
-        UiAction::Document(DocumentRequest::Show(PaneKind::Inspector.tab()))
+        UiAction::navigate(Navigation::Show(PaneKind::Inspector.tab()))
     });
 }
 
@@ -298,12 +239,7 @@ fn view_button(
     .visibility(visibility)
     .selected(viewed)
     .show(ui, theme)
-    .on_click(ui, move |_| {
-        UiAction::Document(DocumentRequest::ViewNode(program_id))
-    })
-    .on_click(ui, move |_| {
-        UiAction::App(AppCommand::Run(RunCommand::View(program_id)))
-    });
+    .on_click(ui, move |_| UiAction::App(AppCommand::Look(program_id)));
 }
 
 /// Exclude a sink from graph runs: on while the node is disabled.
@@ -425,10 +361,10 @@ fn title(ui: &mut Ui, record: &NodeRecord<'_>) {
         handle::drags(ui, title, graph, Grip::Item(item));
         title.on_click(ui, move |click| UiAction::Canvas {
             graph,
-            action: CanvasAction::Select {
+            action: CanvasAction::Press(PressAction::Select {
                 item,
                 mode: ClickMode::with_shift(click.mods.contains(Modifiers::SHIFT)),
-            },
+            }),
         });
     }
 }

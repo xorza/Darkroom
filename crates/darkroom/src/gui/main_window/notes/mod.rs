@@ -16,8 +16,8 @@ use palantir::{
 use scenarium::{GraphId, ProgramId};
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::status_log::{Severity, StatusFamily, StatusLog, StatusMessage};
 use crate::gui::frame::app_command::AppCommand;
@@ -124,13 +124,13 @@ fn cause_link(ui: &mut Ui, ctx: DocCtx<'_>, cause: ProgramId) {
     Link::new(cause_link_wid(), text)
         .show(ui, ctx.theme())
         .on_click(ui, move |_| {
-            UiAction::Document(match graph {
-                GraphId::Compound(compound) => DocumentRequest::Enter {
+            UiAction::navigate(match graph {
+                GraphId::Compound(compound) => Navigation::Enter {
                     compound,
                     through: Some(path),
                 },
                 // Its tab is pinned, so there is one to bring to the front.
-                GraphId::Main => DocumentRequest::View(DockOperation::ActivateTab {
+                GraphId::Main => Navigation::Arrange(DockOperation::ActivateTab {
                     tab: TabRef::Graph(GraphId::Main),
                 }),
             })

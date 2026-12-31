@@ -11,9 +11,9 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieId};
 use crate::core::document::wire_key::WireKey;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::{Change, Direction};
 use crate::core::edit::step::reversible::Reversible;
+use crate::core::edit::step_facts::StepFacts;
 
 /// Each tie and each route an edit changes, before and after: `None` is a tie or a route the
 /// document does not hold. One step kind for every tie edit, including the part of a wiring edit
@@ -95,12 +95,11 @@ impl Reversible for SetTies {
     }
 
     /// Ties are saved layout, as node positions are.
-    fn dirties_document(&self) -> bool {
-        true
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts::NONE
+    fn facts(&self) -> StepFacts {
+        StepFacts {
+            saved: true,
+            ..StepFacts::NONE
+        }
     }
 }
 

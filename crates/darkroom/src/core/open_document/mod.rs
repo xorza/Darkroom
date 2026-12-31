@@ -15,6 +15,7 @@
 //!   the next success of the document family, such as a save, clears the line. Refused: a list in
 //!   the editor, as new UI to design and build.
 
+pub(crate) mod edit_report;
 pub(crate) mod load_report;
 
 use std::collections::HashMap;
@@ -26,12 +27,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::graph_revision::GraphRevision;
+use crate::core::document::inspect_target::InspectTarget;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::read_document::ReadDocument;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::error::IntentError;
 use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::step::undo_step::UndoStep;
@@ -41,44 +44,12 @@ use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
 use crate::core::io::document::file_stamp::FileStamp;
 use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::io::document::{self, Replace, SaveReport, SaveTarget};
+use crate::core::open_document::edit_report::EditReport;
 use crate::core::open_document::load_report::LoadReport;
 
 /// Byte budget for the undo history's packed entries; the oldest drop on overflow. It holds several
 /// picks of thousands of files.
 const UNDO_HISTORY_BYTES: usize = 16 << 20;
-
-/// What applying [`UndoStep`]s obliges the caller to do, folded off the steps' own predicates.
-/// Replay folds its steps from a callback while the history is mutably borrowed, so the commit
-/// and replay paths each fold into one value and then spend it. `dirtied` lands on the document;
-/// `facts` moves the graph revision and is reported up to the frontend.
-#[derive(Default, Debug)]
-struct StepSignals {
-    dirtied: bool,
-    facts: EditFacts,
-}
-
-impl StepSignals {
-    fn fold(&mut self, step: &UndoStep) {
-        self.dirtied |= step.dirties_document();
-        self.facts |= step.facts();
-        self.facts.committed = true;
-    }
-
-    /// Fold what one request came to: the steps it `landed` and a refusal.
-    ///
-    /// # Panics
-    /// On a malformed intent; see [`OpenDocument::commit`].
-    fn settle(&mut self, outcome: Result<(), IntentError>, landed: &[UndoStep]) {
-        match outcome {
-            Ok(()) => {}
-            Err(IntentError::Refused(refusal)) => self.facts.refused = Some(refusal),
-            Err(error @ IntentError::Malformed(_)) => panic!("{}", ErrorChain::new(&error)),
-        }
-        for step in landed {
-            self.fold(step);
-        }
-    }
-}
 
 /// The name of a document never saved.
 pub(crate) const UNTITLED: &str = "Untitled";
@@ -90,18 +61,19 @@ pub(crate) struct OpenDocument {
     document: Document,
     /// Its file, once it has one.
     file: Option<OpenFile>,
-    /// Whether `document` differs from its file. Set by any content-changing edit
-    /// (including undo/redo replay), cleared by [`Self::save_to`]; navigation leaves it alone, see
-    /// [`UndoStep::dirties_document`](crate::core::edit::step::undo_step::UndoStep::dirties_document).
-    /// It can read dirty after an undo returns to the saved state, the safe direction.
-    dirty: bool,
+    /// The content revision its file holds, and an empty document that has none; `None` where no
+    /// file holds the document as it is. An undo back to the saved state still reads dirty, the
+    /// safe direction. Refused: a place in the undo history, as Qt's [clean
+    /// index](https://doc.qt.io/qt-6/qundostack.html), which reads clean there and so changes when
+    /// a person is asked.
+    saved_revision: Option<u64>,
     /// The state of each graph's node set, moved by every edit, undo or redo that adds or removes
     /// one of its nodes; an unchanged graph is at the default revision.
     revisions: HashMap<GraphId, GraphRevision>,
     /// Moved by every edit, undo or redo that changes saved content, which the recovery copies.
     content_revision: u64,
     /// Moved by every edit, undo or redo that changes what a compound's digest or its last share
-    /// reads ([`EditFacts::definition`]); caches of a value read off the definitions key on it. A
+    /// reads ([`StepFacts::definition`](crate::core::edit::step_facts::StepFacts::definition)); caches of a value read off the definitions key on it. A
     /// drag leaves it.
     definition_revision: u64,
     /// This document's undo history; opening another file replaces the pair.
@@ -118,7 +90,7 @@ impl Default for OpenDocument {
             id: Id::unique(),
             document: Document::default(),
             file: None,
-            dirty: false,
+            saved_revision: Some(0),
             revisions: HashMap::new(),
             content_revision: 0,
             definition_revision: 0,
@@ -129,11 +101,18 @@ impl Default for OpenDocument {
 }
 
 impl OpenDocument {
-    /// The document File ▸ New and an empty launch open: no graph yet, on the workspace with the
-    /// graph, the viewer and the inspector.
+    /// The document File ▸ New and an empty launch open: no graph yet, and beside the main graph's
+    /// pane, which keeps the focus, the viewer over the inspector. As Substance Designer's default.
+    /// Refused: the viewer above the graph, Fusion's and Nuke's, which halves the graph's height;
+    /// the inspector alone, which leaves the image no place.
     pub(crate) fn new_document() -> Self {
         let mut open = Self::default();
-        open.document.open_workspace();
+        for tab in [
+            TabRef::Viewer(ViewTarget::Active),
+            TabRef::Inspector(InspectTarget::Selection),
+        ] {
+            open.document.navigate(Navigation::Show(tab));
+        }
         open
     }
 
@@ -158,8 +137,9 @@ impl OpenDocument {
         self.on_disk().map(|on_disk| &*on_disk.path)
     }
 
-    pub(crate) const fn is_dirty(&self) -> bool {
-        self.dirty
+    /// Whether saved content changed since its file was read or written; navigation leaves it.
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.saved_revision != Some(self.content_revision)
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -178,27 +158,22 @@ impl OpenDocument {
         &mut self,
         requests: &mut DocumentQueue,
         library: &Library,
-    ) -> EditFacts {
+    ) -> EditReport {
         // Usually nothing is queued, and the commit is what allocates.
         if requests.is_empty() {
-            return EditFacts::NONE;
+            return EditReport::default();
         }
         self.commit(requests.drain(), library, EditSource::Pane)
     }
 
-    /// Apply `queued`: a graph edit is built, applied and recorded; a view op goes straight to the
-    /// layout.
+    /// Apply `queued`: a graph edit is built, applied and recorded; a navigation moves the
+    /// workspace in place.
     ///
     /// No-op and stale intents are dropped per intent, a refused
     /// [`Plan`](crate::core::edit::plan::Plan) whole, and an empty batch records nothing. A run of
     /// intents becomes one undo entry, and a batch whose every step joins a held gesture folds into
     /// that gesture's entry, so a drag held for N frames is one Ctrl+Z; a cancel takes the
     /// gesture's open entry back whole, then applies where it began as an edit of its own.
-    ///
-    /// Pane arrangement and entering are navigation whichever `source` raised them.
-    ///
-    /// Returns the [`EditFacts`] the batch changed, for whoever holds the `Ui`; the dirtied flag
-    /// is landed here.
     ///
     /// # Panics
     ///
@@ -211,7 +186,7 @@ impl OpenDocument {
         queued: impl IntoIterator<Item = DocumentRequest>,
         library: &Library,
         source: EditSource,
-    ) -> EditFacts {
+    ) -> EditReport {
         debug_assert!(self.batch.is_empty(), "the last commit left steps behind");
         let mut run = BatchRun::default();
         for item in queued {
@@ -244,32 +219,14 @@ impl OpenDocument {
                     // as the frames before left it.
                     self.history.push(&mut self.batch, run.gesture.named());
                     run.gesture = BatchGesture::Empty;
-                    self.history
-                        .withdraw(gesture, &mut self.document, &mut |step| {
-                            run.signals.fold(step);
-                        });
+                    run.report
+                        .landed(self.history.withdraw(gesture, &mut self.document));
                     self.record(&mut run, None, |document, steps| {
                         otherwise.commit(document, graph, library, steps)
                     });
                 }
-                // Pane arrangement is navigation: it records no step and breaks no run of edits.
-                DocumentRequest::View(op) => self.document.apply_view(op),
-                DocumentRequest::Enter { compound, through } => {
-                    self.document.enter(compound, through);
-                }
-                DocumentRequest::Show(tab) => {
-                    if self.document.holds_tab(tab) {
-                        self.document.show_tab(tab);
-                    }
-                }
-                DocumentRequest::ViewNode(program_id) => {
-                    self.document.view_node(program_id);
-                }
-                DocumentRequest::Fill(tab) => self.document.fill(tab),
-                DocumentRequest::StretchView {
-                    program_id,
-                    stretch,
-                } => self.document.set_view_stretch(program_id, stretch),
+                // It records no step and breaks no run of edits.
+                DocumentRequest::Navigate(to) => self.document.navigate(to),
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {
                     self.record(&mut run, None, |document, steps| {
@@ -284,7 +241,7 @@ impl OpenDocument {
             }
         }
         self.history.push(&mut self.batch, run.gesture.named());
-        self.land(&run.signals)
+        self.land(run.report)
     }
 
     /// Land one edit of a batch: `edit` applies its steps and pushes them onto the batch, and what
@@ -301,7 +258,13 @@ impl OpenDocument {
     ) {
         let committed = self.batch.len();
         let outcome = edit(&mut self.document, &mut self.batch);
-        run.signals.settle(outcome, &self.batch[committed..]);
+        match outcome {
+            Ok(()) => {}
+            Err(IntentError::Refused(refusal)) => run.report.refused = Some(refusal),
+            Err(error @ IntentError::Malformed(_)) => panic!("{}", ErrorChain::new(&error)),
+        }
+        run.report
+            .landed(self.batch[committed..].iter().map(UndoStep::facts));
         if self.batch.len() > committed {
             run.gesture = run.gesture.and(gesture);
         }
@@ -309,11 +272,10 @@ impl OpenDocument {
 
     /// Replay the last entry backwards and report what it changed; a no-op with nothing to undo.
     #[must_use]
-    pub(crate) fn undo(&mut self) -> EditFacts {
-        let mut signals = StepSignals::default();
-        self.history
-            .undo(&mut self.document, &mut |step| signals.fold(step));
-        self.land(&signals)
+    pub(crate) fn undo(&mut self) -> EditReport {
+        let mut report = EditReport::default();
+        report.landed(self.history.undo(&mut self.document));
+        self.land(report)
     }
 
     /// See [`Document::bring_forward`]: navigation, which records nothing and does not dirty.
@@ -323,34 +285,31 @@ impl OpenDocument {
 
     /// Replay the next entry forwards, the mirror of [`Self::undo`].
     #[must_use]
-    pub(crate) fn redo(&mut self) -> EditFacts {
-        let mut signals = StepSignals::default();
-        self.history
-            .redo(&mut self.document, &mut |step| signals.fold(step));
-        self.land(&signals)
+    pub(crate) fn redo(&mut self) -> EditReport {
+        let mut report = EditReport::default();
+        report.landed(self.history.redo(&mut self.document));
+        self.land(report)
     }
 
-    /// Land folded [`StepSignals`], for the commit path and undo/redo replay. A debug build also
+    /// Move the revisions `report` says moved, after a commit, an undo or a redo. A debug build also
     /// checks that the edits left the document valid, so a step that forgets part of what it
     /// changes fails at the edit rather than at the next save.
-    ///
-    /// Returns the facts, whose effect is a *call* rather than a stored flag.
     #[must_use]
-    fn land(&mut self, signals: &StepSignals) -> EditFacts {
+    fn land(&mut self, report: EditReport) -> EditReport {
         debug_assert!(
             self.document.validate().is_ok(),
             "the edits left the document invalid: {:?}",
             self.document.validate()
         );
-        self.dirty |= signals.dirtied;
-        if signals.dirtied {
+        let facts = report.facts;
+        if facts.saved {
             self.content_revision += 1;
         }
-        if signals.facts.definition {
+        if facts.definition {
             self.definition_revision += 1;
         }
-        if signals.facts.node_set {
-            let touched = signals.facts.touched;
+        if facts.node_set {
+            let touched = facts.touched;
             for (graph, _) in self.document.graphs.graphs() {
                 if touched.reaches(graph) {
                     let revision = self.revisions.entry(graph).or_default();
@@ -358,7 +317,7 @@ impl OpenDocument {
                 }
             }
         }
-        signals.facts
+        report
     }
 
     /// The content revision; see the field.
@@ -411,7 +370,7 @@ impl OpenDocument {
                 stamp,
                 format,
             })),
-            dirty: !report.reconciled.repairs.is_empty(),
+            saved_revision: report.reconciled.repairs.is_empty().then_some(0),
             ..Self::default()
         };
         LoadedDocument { open, report }
@@ -420,15 +379,12 @@ impl OpenDocument {
     /// Open what a crashed session left unsaved, made consistent with `library` as a load is. It is
     /// dirty: its file, if it has one, holds an older version.
     pub(crate) fn restored(
-        recovered: RecoveryFile<ReadDocument>,
+        on_disk: Option<OnDisk>,
+        document: ReadDocument,
+        manifest: &Manifest,
         library: &Library,
     ) -> LoadedDocument {
-        let RecoveryFile {
-            on_disk,
-            manifest,
-            document,
-        } = recovered;
-        let (document, reconciled) = document.reconciled(library, &manifest);
+        let (document, reconciled) = document.reconciled(library, manifest);
         let report = LoadReport {
             reconciled,
             refused_entries: Vec::new(),
@@ -436,15 +392,14 @@ impl OpenDocument {
         let open = Self {
             document,
             file: on_disk.map(OpenFile::new),
-            dirty: true,
+            saved_revision: None,
             ..Self::default()
         };
         LoadedDocument { open, report }
     }
 
     /// Write the document to `path` with `library`'s manifest, and adopt it: its own file in the
-    /// form that file has, another in the one its extension names. Clears [`dirty`](Self::dirty)
-    /// only on success; a file that changed since this document last read or wrote it is written
+    /// form that file has, another in the one its extension names. A failed one leaves it dirty; a file that changed since this document last read or wrote it is written
     /// over as `overwrite` says.
     pub(crate) fn save_to(
         &mut self,
@@ -474,7 +429,7 @@ impl OpenDocument {
             stamp: report.stamp,
             format: target.format,
         }));
-        self.dirty = false;
+        self.saved_revision = Some(self.content_revision);
         Ok(report)
     }
 }
@@ -519,19 +474,6 @@ pub(crate) struct OnDisk {
     pub(crate) format: DocumentFormat,
 }
 
-/// What a recovery copy holds of an open document, which is a [`Document`] to write and a
-/// [`ReadDocument`] read back.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RecoveryFile<D> {
-    /// So the first save after a restore still asks before it writes over another version; `None`
-    /// too for a path that is not Unicode, which the text cannot hold.
-    pub(crate) on_disk: Option<OnDisk>,
-    pub(crate) manifest: Manifest,
-    /// Its paths absolute, as memory holds them.
-    pub(crate) document: D,
-}
-
 /// What a save does with a file that changed since this document last read or wrote it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Overwrite {
@@ -552,7 +494,7 @@ pub(crate) struct LoadedDocument {
 /// What the edits of one batch came to so far.
 #[derive(Debug, Default)]
 struct BatchRun {
-    signals: StepSignals,
+    report: EditReport,
     /// It names the batch only if no step is outside.
     gesture: BatchGesture,
 }
@@ -614,7 +556,11 @@ pub(crate) mod test_internals {
         }
 
         pub(crate) const fn set_dirty(&mut self, dirty: bool) {
-            self.dirty = dirty;
+            self.saved_revision = if dirty {
+                None
+            } else {
+                Some(self.content_revision)
+            };
         }
 
         /// Count an edit of a definition, which is one of the saved content.

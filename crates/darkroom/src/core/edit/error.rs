@@ -109,9 +109,6 @@ pub(crate) enum MalformedIntent {
     /// Positions reach the view verbatim, and nothing after the load repairs a non-finite one.
     #[error("{role} position {pos:?} is not finite")]
     NonFinitePos { role: Role, pos: Vec2 },
-    /// As [`Self::NonFinitePos`], for the camera.
-    #[error("viewport needs a finite pan and a zoom the canvas takes")]
-    InvalidViewport,
     #[error("tie {tie:?} already exists in the view")]
     TieAlreadyExists { tie: TieId },
     #[error("new tie {tie:?} holds no wire")]

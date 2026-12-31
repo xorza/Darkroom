@@ -14,6 +14,35 @@ pub(crate) enum ConstTarget {
 }
 
 impl ConstTarget {
+    /// The graph whose pane shows it.
+    pub(crate) const fn graph(self) -> GraphId {
+        match self {
+            Self::Input { graph, .. } => graph,
+            Self::InterfaceDefault { compound, .. } => GraphId::Compound(compound),
+        }
+    }
+
+    /// What `graphs` hold for it; `None` for an input that holds no constant, and for the default
+    /// of a port or a compound they lack.
+    ///
+    /// # Panics
+    /// For an input of a graph they lack.
+    pub(crate) fn held(self, graphs: &GraphSet) -> Option<&ConstValue> {
+        match self {
+            Self::Input { graph, port } => match graphs.graph(graph).wiring().binding(port) {
+                Some(Binding::Const(value)) => Some(value),
+                _ => None,
+            },
+            Self::InterfaceDefault { compound, port } => {
+                let mut inputs = graphs.compound(compound)?.decl.interface.inputs().iter();
+                inputs
+                    .find(|input| input.id == port)?
+                    .default_value
+                    .as_ref()
+            }
+        }
+    }
+
     /// The edit that makes it `value`; `None` for the default of a compound `graphs` lacks.
     pub(crate) fn set(
         self,

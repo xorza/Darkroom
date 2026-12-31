@@ -12,18 +12,19 @@ use glam::Vec2;
 use palantir::Recording;
 use palantir::widget::Recorder;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, ImageHandle,
-    InternedStr, MenuItem, Panel, Size, SizeSpec, SplitSide, SplitSize, TabChip, WidgetId, fmt,
+    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, InternedStr,
+    MenuItem, Panel, Size, SizeSpec, SplitSide, SplitSize, TabChip, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
 
 use crate::core::document::Document;
 use crate::core::document::inspect_target::InspectTarget;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::io::preferences::Preferences;
+use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -31,9 +32,9 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::start;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
-use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
+use crate::gui::pane::graph_ui::pane_header;
+use crate::gui::pane::image_viewer::{self, ImageViewer, ViewerLook};
 use crate::gui::pane::inspector;
-use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 
 /// Everything a pane's body needs, borrowed for one record pass.
@@ -42,11 +43,8 @@ pub(crate) struct DockPanes<'a> {
     pub(crate) ctx: DocCtx<'a>,
     pub(crate) graph_panes: &'a BTreeMap<GraphId, GraphUi>,
     pub(crate) image_viewers: &'a HashMap<ViewTarget, ImageViewer>,
-    pub(crate) preferences: &'a Preferences,
-    /// The dark scheme's theme, which what stands over a picture wears in both.
-    pub(crate) over_picture: &'a Theme,
-    /// The tile of the image viewers' checkerboard.
-    pub(crate) checker: &'a ImageHandle,
+    pub(crate) recent: &'a RecentDocuments,
+    pub(crate) viewer_look: ViewerLook<'a>,
 }
 
 /// The name a tab's chip shows, written on demand: a compound's pane names the compound, and an
@@ -57,7 +55,7 @@ pub(crate) fn tab_label<'a>(
     tab: TabRef,
 ) -> TabLabel<'a> {
     match tab {
-        TabRef::Graph(GraphId::Main) => TabLabel::Plain("Main"),
+        TabRef::Graph(GraphId::Main) => TabLabel::Plain(pane_header::MAIN),
         TabRef::Graph(GraphId::Compound(id)) => TabLabel::Plain(
             &document
                 .graphs
@@ -118,10 +116,9 @@ impl DockTabs for DockPanes<'_> {
 
     fn body(&mut self, ui: &mut Ui, tab: TabRef, size: Option<Size>) {
         let ctx = self.ctx;
-        let display = ui.display();
         match tab {
             TabRef::Graph(graph) => {
-                let graph_ctx = GraphCtx::of(ctx, graph, display);
+                let graph_ctx = GraphCtx::of(ctx, graph);
                 let pane = self.graph_panes.get(&graph);
                 let pane = pane.expect("the update makes the pane of each graph on screen");
                 Panel::zstack()
@@ -134,7 +131,7 @@ impl DockTabs for DockPanes<'_> {
                         let body = graph_ctx.body();
                         // The main graph alone: a compound's holds its boundary nodes.
                         if body.is_empty() && body.ghost_nodes().next().is_none() {
-                            start::show(ui, ctx.theme(), &self.preferences.recent);
+                            start::show(ui, ctx.theme(), self.recent);
                         }
                     });
             }
@@ -143,36 +140,20 @@ impl DockTabs for DockPanes<'_> {
                 // the selection's is the active graph's, through the instance its pane shows.
                 let graph_ctx = match &target {
                     InspectTarget::Node { addr, through } => {
-                        GraphCtx::of(ctx, addr.graph, display).through_instance(through.as_ref())
+                        GraphCtx::of(ctx, addr.graph).through_instance(through.as_ref())
                     }
-                    InspectTarget::Selection => GraphCtx::of(ctx, ctx.active(), display),
+                    InspectTarget::Selection => GraphCtx::of(ctx, ctx.active()),
                 };
                 inspector::show(ui, graph_ctx, target);
             }
             TabRef::Viewer(target) => {
-                let Some(program_id) = ctx.document().shown_in(target) else {
+                if ctx.document().workspace().shown_in(target).is_none() {
                     image_viewer::nothing_to_show(ui, ctx.theme());
                     return;
-                };
-                let title = image_viewer::node_label(ctx.document(), ctx.library(), program_id);
-                let run_state = ctx.run_state();
-                let previews = run_state.previews();
-                let status = run_state.status_of(ctx.document(), ctx.library(), program_id);
+                }
                 let viewer = self.image_viewers.get(&target);
                 let viewer = viewer.expect("the update makes each viewer on screen");
-                let pane = ViewerPane {
-                    document: ctx.document(),
-                    theme: ctx.theme(),
-                    title,
-                    previews,
-                    over_picture: self.over_picture,
-                    checker: self.checker,
-                    status,
-                    size: size.map(Vec2::from),
-                    pinnable: target == ViewTarget::Active,
-                    display: PreviewDisplay::of(ctx.document(), program_id),
-                };
-                viewer.show(ui, pane, self.preferences.viewer);
+                viewer.show(ui, ctx, self.viewer_look, size.map(Vec2::from));
             }
         }
     }
@@ -241,7 +222,7 @@ impl DockTabs for DockPanes<'_> {
                     side,
                     size: SplitSize::HALF,
                 };
-                UiAction::Document(DocumentRequest::View(DockOperation::MoveTab { tab, to }))
+                UiAction::navigate(Navigation::Arrange(DockOperation::MoveTab { tab, to }))
             });
         }
     }

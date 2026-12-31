@@ -14,7 +14,7 @@
 use scenarium::{Compound, CompoundId, GraphId, NodeId};
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
@@ -41,10 +41,10 @@ impl MakeUnique {
         let side = CompoundSide {
             view: held.view.clone(),
             through: None,
-            shared: false,
-            synced: None,
-            follows: false,
-            locked: held.locked,
+            marks: SideMarks {
+                locked: held.marks.locked,
+                ..SideMarks::default()
+            },
         };
         let copy = CompoundId::unique();
         let mut plan = Plan::default();
@@ -164,7 +164,7 @@ mod tests {
                 locked,
             };
             let side = fixture.document.sides.get_mut(&id).unwrap();
-            side.set_marks(marks.clone());
+            side.marks = marks.clone();
             let node = fixture.plain_node();
             let DocumentFixture {
                 mut document,
@@ -174,14 +174,12 @@ mod tests {
                 MakeUnique::plan(&document, GraphId::Main, &[picked]).unwrap();
             plan.commit(&mut document, &library, &mut Vec::new())
                 .unwrap();
-            assert_eq!(document.sides[&id].marks(), marks);
+            assert_eq!(document.sides[&id].marks, marks);
             assert_eq!(
-                document.sides[&copy].marks(),
+                document.sides[&copy].marks,
                 SideMarks {
-                    shared: false,
-                    synced: None,
-                    follows: false,
                     locked,
+                    ..SideMarks::default()
                 }
             );
             let added = GraphIntent::add_node(Vec2::ZERO, NodeId::unique(), node).commit(

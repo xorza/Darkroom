@@ -8,7 +8,7 @@ use palantir::{
     Sizing, Text, TextWrap, VAlign, Visibility, fmt,
 };
 
-use crate::core::edit::document_request::DocumentRequest;
+use crate::core::document::navigation::Navigation;
 use crate::core::preview_func;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::format::pixel_size::PixelSize;
@@ -36,13 +36,13 @@ const CONVERTING_LABEL: &str = "Preparing\u{2026}";
 
 /// The value the node's program node published last, if the pane shows an instance that has one.
 fn stored(node: NodeCtx<'_>) -> Option<&StoredContent> {
-    let previews = node.graph_ctx.run_state().previews();
+    let previews = node.graph_ctx.previews();
     previews.get(node.program_id()?)
 }
 
 /// The words in place of a value: one is on its way, or there is none.
 fn absent_label(node: NodeCtx<'_>) -> &'static str {
-    let previews = node.graph_ctx.run_state().previews();
+    let previews = node.graph_ctx.previews();
     if node.program_id().is_some_and(|id| previews.converts(id)) {
         CONVERTING_LABEL
     } else {
@@ -112,7 +112,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
             .program_id()
             .expect("an image is stored only under a program node");
         content.on_click(ui, move |_| {
-            UiAction::Document(DocumentRequest::ViewNode(program_id))
+            UiAction::navigate(Navigation::ViewNode(program_id))
         });
     }
 }
@@ -125,7 +125,7 @@ fn display(ui: &mut Ui, record: &NodeRecord<'_>) {
         .input(preview_func::DISPLAY_PORT)
         .expect("a preview declares its Display");
     let editor = wid::const_editor(node.graph_ctx.graph(), input.port());
-    if !node.hovered() && !ComboBox::is_open(ui, editor) {
+    if !record.hovered() && !ComboBox::is_open(ui, editor) {
         return;
     }
     let theme = node.theme();
@@ -173,6 +173,7 @@ pub(super) fn image_facts(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
 
 #[cfg(test)]
 mod tests {
+    use crate::core::document::navigation::Navigation;
     use std::sync::Arc;
 
     use glam::Vec2;
@@ -207,12 +208,12 @@ mod tests {
         assert!(text(&h).ends_with("Not run"), "{}", text(&h));
         let height = h.node_rect(node).size.h;
 
-        h.ctx.run_state.previews_mut().publish(
+        h.ctx.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
+        h.ctx.previews.settle(&mut h.ui.assets());
         h.prime(2);
         // 2 × 1 RGB8 is 6 bytes.
         let facts = "Not run 2 \u{d7} 1 RGB u8 Source 6 B";
@@ -315,7 +316,7 @@ mod tests {
             body.expect("the body is listed").text.contains(label)
         };
         assert!(says(&h, EMPTY_LABEL));
-        h.ctx.run_state.previews_mut().publish(
+        h.ctx.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
@@ -323,7 +324,7 @@ mod tests {
         h.ui.command(|_| {});
         h.prime(2);
         assert!(says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
-        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
+        h.ctx.previews.settle(&mut h.ui.assets());
         h.ui.command(|_| {});
         h.prime(2);
         assert!(!says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
@@ -338,19 +339,22 @@ mod tests {
         let mut h = CanvasHarness::new(fixture);
         // The run projection `App` would have filled from a completed run:
         // without a value the card records `Sense::NONE` and swallows the click.
-        h.ctx.run_state.previews_mut().publish(
+        h.ctx.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
+        h.ctx.previews.settle(&mut h.ui.assets());
         h.prime(2);
-        assert!(h.viewed.is_empty(), "nothing asked for before the click");
+        assert!(
+            h.navigations.is_empty(),
+            "nothing asked for before the click"
+        );
 
         h.ui.click(wid::preview_image(GraphId::Main, node));
         let intents = h.frame();
 
-        assert_eq!(h.viewed, [ProgramId::from(node)]);
+        assert_eq!(h.navigations, [Navigation::ViewNode(ProgramId::from(node))]);
         assert!(
             intents.is_empty(),
             "opening a viewer is navigation, not a graph edit: {intents:?}"

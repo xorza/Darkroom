@@ -830,47 +830,49 @@
             ],
         ),
         sides: {},
-        layout: (
-            nodes: [
-                Split((
-                    axis: X,
-                    size: Ratio(0.6045472),
-                    first: (1),
-                    second: (2),
-                )),
-                Group((
-                    id: (0),
-                    tabs: [
-                        Graph(Main),
-                    ],
-                    active: 0,
-                )),
-                Split((
-                    axis: Y,
-                    size: Ratio(0.5),
-                    first: (3),
-                    second: (4),
-                )),
-                Group((
-                    id: (6),
-                    tabs: [
-                        Viewer(Active),
-                    ],
-                    active: 0,
-                )),
-                Group((
-                    id: (1),
-                    tabs: [
-                        Inspector(Selection),
-                    ],
-                    active: 0,
-                )),
-            ],
-            focused: (0),
-            next_group: 7,
+        workspace: (
+            layout: (
+                nodes: [
+                    Split((
+                        axis: X,
+                        size: Ratio(0.6045472),
+                        first: (1),
+                        second: (2),
+                    )),
+                    Group((
+                        id: (0),
+                        tabs: [
+                            Graph(Main),
+                        ],
+                        active: 0,
+                    )),
+                    Split((
+                        axis: Y,
+                        size: Ratio(0.5),
+                        first: (3),
+                        second: (4),
+                    )),
+                    Group((
+                        id: (6),
+                        tabs: [
+                            Viewer(Active),
+                        ],
+                        active: 0,
+                    )),
+                    Group((
+                        id: (1),
+                        tabs: [
+                            Inspector(Selection),
+                        ],
+                        active: 0,
+                    )),
+                ],
+                focused: (0),
+                next_group: 7,
+            ),
+            active: Main,
+            active_preview: None,
         ),
-        active: Main,
-        active_preview: None,
     ),
     manifest: (
         funcs: {

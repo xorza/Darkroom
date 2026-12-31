@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::edit_facts::EditFacts;
 use crate::core::edit::step::change::Direction;
 use crate::core::edit::step::reversible::Reversible;
+use crate::core::edit::step_facts::StepFacts;
 
 /// The items a selection change toggled: the symmetric difference of the sets before and after.
 /// Toggling is its own inverse, so one write serves both directions.
@@ -33,11 +33,7 @@ impl Reversible for SetSelection {
     }
 
     /// Navigation: selection is view state the user does not save.
-    fn dirties_document(&self) -> bool {
-        false
-    }
-
-    fn facts(&self) -> EditFacts {
-        EditFacts::NONE
+    fn facts(&self) -> StepFacts {
+        StepFacts::NONE
     }
 }

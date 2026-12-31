@@ -235,7 +235,7 @@ impl CompoundIntent {
                     .map(|new| (new.id, &new.compound.graph))
                     .collect();
                 definitions.insert(id, &compound.graph);
-                let last = document.sides[&id].synced.clone();
+                let last = document.sides[&id].marks.synced.clone();
                 let mut last_placed = document.graphs.placed_first(id);
                 last_placed.pop();
                 document
@@ -302,12 +302,13 @@ fn remove_left(
 ) {
     for &id in placed.iter().rev() {
         let side = &document.sides[&id];
-        let left = !side.shared
+        let left = !side.marks.shared
             && side.read_only().is_none()
             && document.graphs.uses(id).next().is_none()
             && last.own.get(&id) == Some(&document.graphs.own_digest(id))
             && document
-                .layout
+                .workspace()
+                .layout()
                 .find_tab(TabRef::Graph(GraphId::Compound(id)))
                 .is_none();
         if left {
@@ -333,7 +334,7 @@ fn mark(
     id: CompoundId,
     edit: impl FnOnce(&mut SideMarks),
 ) -> Option<UndoStep> {
-    let from = document.sides.get(&id)?.marks();
+    let from = document.sides.get(&id)?.marks.clone();
     let mut to = from.clone();
     edit(&mut to);
     Some(UndoStep::Side(SetSide {

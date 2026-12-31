@@ -7,6 +7,7 @@ use scenarium::{GraphId, Library, NodeId, PortId};
 use super::*;
 use crate::core::document::internals::{self, DocumentFixture};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::touched::Touched;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 
@@ -115,13 +116,12 @@ impl Harness {
         });
     }
 
-    /// Take back one entry; the per-step callback is not watched.
     fn undo(&mut self) -> bool {
-        self.history.undo(&mut self.document, &mut |_| {})
+        self.history.undo(&mut self.document).is_some()
     }
 
     fn redo(&mut self) -> bool {
-        self.history.redo(&mut self.document, &mut |_| {})
+        self.history.redo(&mut self.document).is_some()
     }
 }
 
@@ -366,10 +366,16 @@ fn a_withdraw_takes_the_open_gesture_back() {
     h.drag(&drag, Vec2::new(7.0, 0.0));
     let other = h.gesture();
     let moved = h.document.clone();
-    h.history.withdraw(other, &mut h.document, &mut |_| {});
+    assert_eq!(h.history.withdraw(other, &mut h.document), None);
     assert_eq!(h.document, moved);
-    h.history
-        .withdraw(drag.gesture, &mut h.document, &mut |_| {});
+    assert_eq!(
+        h.history.withdraw(drag.gesture, &mut h.document),
+        Some(StepFacts {
+            saved: true,
+            touched: Touched::Graph(GraphId::Main),
+            ..StepFacts::NONE
+        })
+    );
     assert_eq!(h.document, before);
     assert!(!h.history.can_undo(), "nothing is left");
 
@@ -377,7 +383,6 @@ fn a_withdraw_takes_the_open_gesture_back() {
     h.drag(&sealed, Vec2::new(7.0, 0.0));
     h.select([a]);
     let moved = h.document.clone();
-    h.history
-        .withdraw(sealed.gesture, &mut h.document, &mut |_| {});
+    assert_eq!(h.history.withdraw(sealed.gesture, &mut h.document), None);
     assert_eq!(h.document, moved);
 }

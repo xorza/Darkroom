@@ -11,6 +11,7 @@
 //!
 //! [`PreviewConverter`]: preview_converter::PreviewConverter
 
+mod conversions;
 pub(crate) mod error;
 mod job_queue;
 pub(crate) mod preview_converter;
@@ -27,11 +28,13 @@ use palantir::{Assets, Image as Raster, ImageHandle};
 use scenarium::{DynamicValue, ProgramId};
 
 use crate::core::document::Document;
+use crate::core::runtime_host::value_news::ValueNews;
 use crate::core::wake::Wake;
+use crate::gui::state::preview_store::conversions::Conversions;
 use crate::gui::state::preview_store::error::DrawablePreviewError;
-use crate::gui::state::preview_store::job_queue::{Jobs, Retired};
+use crate::gui::state::preview_store::job_queue::Retired;
 use crate::gui::state::preview_store::preview_converter::{
-    Card, Converted, Job, Outcome, PreviewConverter, Thumbnail, Ticket, Work,
+    Card, Converted, Job, Outcome, Thumbnail, Ticket, Work,
 };
 
 /// Longest edge of a preview card's thumbnail. A viewer's texture takes the source's own size,
@@ -45,12 +48,9 @@ const FULL_BYTES_MAX: usize = 512 << 20;
 #[derive(Debug)]
 pub(crate) struct PreviewStore {
     entries: HashMap<ProgramId, StoredContent>,
-    /// The publishes of each node still converting for its card.
-    converting: HashMap<ProgramId, Converting>,
-    last_ticket: Ticket,
+    conversions: Conversions,
     /// How many times [`Self::reconcile`] ran: the clock of [`DrawablePreview::last_viewed`].
     syncs: u64,
-    converter: PreviewConverter,
 }
 
 #[derive(Debug)]
@@ -166,17 +166,6 @@ pub(crate) struct DrawablePreview {
     ticket: Ticket,
 }
 
-/// The publishes of one node still converting: every ticket from `oldest` to `newest`.
-///
-/// A node's results arrive in publish order, so a result in this span is newer than what the card
-/// shows and lands even while a newer publish converts. Waiting for the newest alone would starve a
-/// node that publishes faster than its frames convert.
-#[derive(Debug, Clone, Copy)]
-struct Converting {
-    oldest: Ticket,
-    newest: Ticket,
-}
-
 /// What a stored image holds for a viewer: nothing until one asks for it at full resolution, the
 /// raster being converted at `texels`, the texture its raster uploads to over several frames, the
 /// whole texture from then on, or why there will never be one. A texture let go is unasked again.
@@ -221,7 +210,7 @@ pub(crate) struct DrawableImage {
 
 impl PreviewStore {
     pub(crate) fn in_flight(&self) -> bool {
-        !self.converting.is_empty()
+        !self.conversions.is_empty()
             || self.entries.values().any(|content| {
                 content.image().is_some_and(|image| {
                     matches!(
@@ -235,10 +224,8 @@ impl PreviewStore {
     pub(crate) fn new(wake: Wake) -> Self {
         Self {
             entries: HashMap::new(),
-            converting: HashMap::new(),
-            last_ticket: Ticket::default(),
+            conversions: Conversions::new(wake),
             syncs: 0,
-            converter: PreviewConverter::new(wake),
         }
     }
 
@@ -253,7 +240,28 @@ impl PreviewStore {
 
     /// Whether a newer value of `program_id` than the shown one is on its way.
     pub(crate) fn converts(&self, program_id: ProgramId) -> bool {
-        self.converting.contains_key(&program_id)
+        self.conversions.holds(program_id)
+    }
+
+    /// Take in what the worker's word did to the values. One of a node `document` lost since, or that
+    /// no viewer shows any more, shows nothing, so it converts for none.
+    pub(crate) fn take(&mut self, news: ValueNews, document: &Document) {
+        let ValueNews {
+            cleared,
+            evicted,
+            published,
+        } = news;
+        if cleared {
+            self.clear();
+        }
+        for program_id in evicted {
+            self.remove(program_id);
+        }
+        for (program_id, value) in published {
+            if document.shows_value(program_id) {
+                self.publish(program_id, value, document.preview_stretch(program_id));
+            }
+        }
     }
 
     /// Queue a preview node's published value for conversion under `stretch`, its node's Display.
@@ -266,12 +274,7 @@ impl PreviewStore {
         value: DynamicValue,
         stretch: DisplayStretch,
     ) {
-        Publisher {
-            converting: &mut self.converting,
-            last_ticket: &mut self.last_ticket,
-            converter: &self.converter,
-        }
-        .card(program_id, value, stretch);
+        self.conversions.publish(program_id, value, stretch);
     }
 
     /// Register every conversion finished since the last frame. A card replaces what the node
@@ -284,43 +287,110 @@ impl PreviewStore {
     /// unasked, so a viewer asks again at the new device's texture limit. An image whose node
     /// already converts waits for that conversion.
     pub(crate) fn land(&mut self, assets: &mut Assets) {
-        let Self {
-            entries,
-            converting,
-            last_ticket,
-            converter,
-            syncs: _,
-        } = self;
-        let mut publisher = Publisher {
-            converting,
-            last_ticket,
-            converter,
-        };
         #[expect(
             clippy::iter_over_hash_type,
             reason = "each image publishes under its own node, so the order changes no result"
         )]
-        for (&program_id, content) in entries.iter_mut() {
+        for (&program_id, content) in &mut self.entries {
             let StoredContent::Image(image) = content else {
                 continue;
             };
             image.settle_upload();
-            if image.is_lost() && !publisher.converting.contains_key(&program_id) {
-                publisher.card(program_id, image.source.clone(), image.stretch);
+            if image.is_lost() && !self.conversions.holds(program_id) {
+                self.conversions
+                    .publish(program_id, image.source.clone(), image.stretch);
             }
         }
-        let Publisher { converting, .. } = publisher;
-        for converted in converter.ready() {
-            accept(
-                Landing {
-                    entries,
-                    converting,
-                    jobs: converter.jobs(),
-                },
-                assets,
-                converted,
-            );
+        while let Some(converted) = self.conversions.next_ready() {
+            self.accept(assets, converted);
         }
+    }
+
+    /// Land one finished conversion, or retire it when it no longer has a place.
+    fn accept(&mut self, assets: &mut Assets, converted: Converted) {
+        let Converted {
+            program_id,
+            ticket,
+            outcome,
+        } = converted;
+        match outcome {
+            Outcome::Card(card) => self.land_card(assets, program_id, ticket, card),
+            Outcome::Full(raster) => match self.entries.get_mut(&program_id) {
+                Some(StoredContent::Image(image))
+                    if image.ticket == ticket
+                        && matches!(image.full, FullImage::Converting { .. }) =>
+                {
+                    image.land_full(assets, raster);
+                }
+                _ => {
+                    let raster = raster.ok().map(Retired::Full);
+                    self.conversions.jobs().retire(raster);
+                }
+            },
+        }
+    }
+
+    /// Land `program_id`'s card from publish `ticket`, where that publish still has a place.
+    fn land_card(
+        &mut self,
+        assets: &mut Assets,
+        program_id: ProgramId,
+        ticket: Ticket,
+        card: Card,
+    ) {
+        let lands = self.conversions.end(program_id, ticket);
+        let jobs = self.conversions.jobs();
+        if !lands {
+            jobs.retire(card.into_source().map(Retired::Source));
+            return;
+        }
+        let content = match card {
+            Card::Text(text) => StoredContent::Text(text),
+            Card::Failed(error) => StoredContent::Error(error),
+            Card::Unstretched {
+                error,
+                source,
+                stretch,
+            } => StoredContent::Unstretched(UnstretchedPreview {
+                error,
+                source,
+                stretch,
+            }),
+            Card::Image {
+                thumbnail,
+                source,
+                stretch,
+            } => {
+                let Thumbnail {
+                    raster,
+                    native_size,
+                    native_format,
+                } = thumbnail;
+                match assets.load_image(&raster) {
+                    Ok(handle) => StoredContent::Image(DrawablePreview {
+                        preview: DrawableImage {
+                            texels: handle.size(),
+                            handle,
+                            native_size,
+                            native_format,
+                        },
+                        source_bytes: source.ram_bytes(),
+                        full_texels: capped_target(native_size, assets.max_image_dimension()),
+                        full: FullImage::Unasked,
+                        last_viewed: 0,
+                        source,
+                        stretch,
+                        ticket,
+                    }),
+                    Err(error) => {
+                        jobs.retire([Retired::Source(source)]);
+                        StoredContent::Error(error.into())
+                    }
+                }
+            }
+        };
+        let replaced = self.entries.insert(program_id, content);
+        jobs.retire(replaced.and_then(StoredContent::into_retired));
     }
 
     /// Queue the full-resolution conversion of `program_id`'s image, its longest edge capped to
@@ -338,7 +408,7 @@ impl PreviewStore {
         }
         let texels = image.full_texels;
         image.full = FullImage::Converting { texels };
-        self.converter.jobs().send(Job {
+        self.conversions.jobs().send(Job {
             program_id,
             ticket: image.ticket,
             stretch: image.stretch,
@@ -352,16 +422,16 @@ impl PreviewStore {
     /// Drop `program_id`'s value, and void its conversions in flight.
     pub(crate) fn remove(&mut self, program_id: ProgramId) {
         let removed = self.entries.remove(&program_id);
-        self.converting.remove(&program_id);
-        let jobs = self.converter.jobs();
+        self.conversions.retain(|held| held != program_id);
+        let jobs = self.conversions.jobs();
         jobs.retire(removed.and_then(StoredContent::into_retired));
         jobs.retain(|job| job.program_id != program_id);
     }
 
     /// Drop every value, and every conversion still in flight.
     pub(crate) fn clear(&mut self) {
-        self.converting.clear();
-        let jobs = self.converter.jobs();
+        self.conversions.retain(|_| false);
+        let jobs = self.conversions.jobs();
         let dropped = self.entries.drain();
         jobs.retire(dropped.filter_map(|(_, content)| content.into_retired()));
         jobs.retain(|_| false);
@@ -380,38 +450,26 @@ impl PreviewStore {
         let gone = self
             .entries
             .extract_if(|program_id, _| !document.shows_value(*program_id));
-        self.converter
+        self.conversions
             .jobs()
             .retire(gone.filter_map(|(_, content)| content.into_retired()));
-        self.converting
-            .retain(|program_id, _| document.shows_value(*program_id));
+        self.conversions
+            .retain(|program_id| document.shows_value(program_id));
         self.syncs += 1;
         self.note_viewed(document);
         self.drop_unviewed_jobs();
         self.free_full(FULL_BYTES_MAX);
-        let Self {
-            entries,
-            converting,
-            last_ticket,
-            converter,
-            syncs: _,
-        } = self;
-        let mut publisher = Publisher {
-            converting,
-            last_ticket,
-            converter,
-        };
         #[expect(
             clippy::iter_over_hash_type,
             reason = "each image publishes under its own node, so the order changes no result"
         )]
-        for (&program_id, content) in entries.iter() {
+        for (&program_id, content) in &self.entries {
             let Some(Stretched { source, stretch }) = content.stretched() else {
                 continue;
             };
             let wanted = document.preview_stretch(program_id);
-            if wanted != stretch && !publisher.converting.contains_key(&program_id) {
-                publisher.card(program_id, source.clone(), wanted);
+            if wanted != stretch && !self.conversions.holds(program_id) {
+                self.conversions.publish(program_id, source.clone(), wanted);
             }
         }
     }
@@ -429,7 +487,7 @@ impl PreviewStore {
     fn note_viewed(&mut self, document: &Document) {
         let syncs = self.syncs;
         for (program_id, image) in self.images_mut() {
-            if document.viewed(program_id) {
+            if document.workspace().viewed(program_id) {
                 image.last_viewed = syncs;
             }
         }
@@ -440,13 +498,11 @@ impl PreviewStore {
     fn drop_unviewed_jobs(&mut self) {
         let Self {
             entries,
-            converting,
+            conversions,
             syncs,
-            converter,
-            last_ticket: _,
         } = self;
-        converter.jobs().retain(|job| match job.work {
-            Work::Thumbnail(_) => converting.contains_key(&job.program_id),
+        conversions.jobs().retain(|job| match job.work {
+            Work::Thumbnail(_) => conversions.holds(job.program_id),
             Work::Full { .. } => {
                 let Some(StoredContent::Image(image)) = entries.get_mut(&job.program_id) else {
                     return false;
@@ -483,138 +539,6 @@ impl PreviewStore {
             oldest.full = FullImage::Unasked;
         }
     }
-}
-
-/// The store's fields a publish writes, borrowed apart from the entries a restore reads.
-#[derive(Debug)]
-struct Publisher<'a> {
-    converting: &'a mut HashMap<ProgramId, Converting>,
-    last_ticket: &'a mut Ticket,
-    converter: &'a PreviewConverter,
-}
-
-impl Publisher<'_> {
-    fn card(&mut self, program_id: ProgramId, value: DynamicValue, stretch: DisplayStretch) {
-        let ticket = self.last_ticket.next();
-        *self.last_ticket = ticket;
-        self.converting
-            .entry(program_id)
-            .and_modify(|span| span.newest = ticket)
-            .or_insert(Converting {
-                oldest: ticket,
-                newest: ticket,
-            });
-        self.converter.jobs().send(Job {
-            program_id,
-            ticket,
-            stretch,
-            work: Work::Thumbnail(value),
-        });
-    }
-}
-
-/// The store's fields a landing writes, borrowed apart from the converter's result queue.
-#[derive(Debug)]
-struct Landing<'a> {
-    entries: &'a mut HashMap<ProgramId, StoredContent>,
-    converting: &'a mut HashMap<ProgramId, Converting>,
-    /// Takes what the landing lets go of.
-    jobs: &'a Jobs,
-}
-
-/// Land one finished conversion, or retire it when it no longer has a place.
-fn accept(landing: Landing<'_>, assets: &mut Assets, converted: Converted) {
-    let Converted {
-        program_id,
-        ticket,
-        outcome,
-    } = converted;
-    match outcome {
-        Outcome::Card(card) => land_card(landing, assets, program_id, ticket, card),
-        Outcome::Full(raster) => match landing.entries.get_mut(&program_id) {
-            Some(StoredContent::Image(image))
-                if image.ticket == ticket && matches!(image.full, FullImage::Converting { .. }) =>
-            {
-                image.land_full(assets, raster);
-            }
-            _ => landing.jobs.retire(raster.ok().map(Retired::Full)),
-        },
-    }
-}
-
-/// Land `program_id`'s card from publish `ticket`, unless the node has no pending conversion (its
-/// value was removed or swept) or a removal voided this publish.
-fn land_card(
-    landing: Landing<'_>,
-    assets: &mut Assets,
-    program_id: ProgramId,
-    ticket: Ticket,
-    card: Card,
-) {
-    let Landing {
-        entries,
-        converting,
-        jobs,
-    } = landing;
-    let Some(span) = converting
-        .get_mut(&program_id)
-        .filter(|span| ticket >= span.oldest)
-    else {
-        jobs.retire(card.into_source().map(Retired::Source));
-        return;
-    };
-    if ticket == span.newest {
-        converting.remove(&program_id);
-    } else {
-        span.oldest = ticket.next();
-    }
-    let content = match card {
-        Card::Text(text) => StoredContent::Text(text),
-        Card::Failed(error) => StoredContent::Error(error),
-        Card::Unstretched {
-            error,
-            source,
-            stretch,
-        } => StoredContent::Unstretched(UnstretchedPreview {
-            error,
-            source,
-            stretch,
-        }),
-        Card::Image {
-            thumbnail,
-            source,
-            stretch,
-        } => {
-            let Thumbnail {
-                raster,
-                native_size,
-                native_format,
-            } = thumbnail;
-            match assets.load_image(&raster) {
-                Ok(handle) => StoredContent::Image(DrawablePreview {
-                    preview: DrawableImage {
-                        texels: handle.size(),
-                        handle,
-                        native_size,
-                        native_format,
-                    },
-                    source_bytes: source.ram_bytes(),
-                    full_texels: capped_target(native_size, assets.max_image_dimension()),
-                    full: FullImage::Unasked,
-                    last_viewed: 0,
-                    source,
-                    stretch,
-                    ticket,
-                }),
-                Err(error) => {
-                    jobs.retire([Retired::Source(source)]);
-                    StoredContent::Error(error.into())
-                }
-            }
-        }
-    };
-    let replaced = entries.insert(program_id, content);
-    jobs.retire(replaced.and_then(StoredContent::into_retired));
 }
 
 impl FullImage {
@@ -759,26 +683,8 @@ pub(crate) mod internals {
             program_id: ProgramId,
             card: Card,
         ) {
-            let ticket = self.last_ticket.next();
-            self.last_ticket = ticket;
-            self.converting.insert(
-                program_id,
-                Converting {
-                    oldest: ticket,
-                    newest: ticket,
-                },
-            );
-            land_card(
-                Landing {
-                    entries: &mut self.entries,
-                    converting: &mut self.converting,
-                    jobs: self.converter.jobs(),
-                },
-                assets,
-                program_id,
-                ticket,
-                card,
-            );
+            let ticket = self.conversions.begin(program_id);
+            self.land_card(assets, program_id, ticket, card);
         }
     }
 }
@@ -797,20 +703,8 @@ pub(crate) mod test_internals {
         }
 
         pub(crate) fn land_next(&mut self, assets: &mut Assets) {
-            let converted = self.converter.wait();
-            self.land_one(assets, converted);
-        }
-
-        pub(crate) fn land_one(&mut self, assets: &mut Assets, converted: Converted) {
-            accept(
-                Landing {
-                    entries: &mut self.entries,
-                    converting: &mut self.converting,
-                    jobs: self.converter.jobs(),
-                },
-                assets,
-                converted,
-            );
+            let converted = self.conversions.wait();
+            self.accept(assets, converted);
         }
 
         pub(crate) fn seed(&mut self, program_id: ProgramId, content: StoredContent) {
@@ -819,11 +713,7 @@ pub(crate) mod test_internals {
 
         /// How many publishes the store has queued, a lost device's included.
         pub(crate) const fn publishes(&self) -> u64 {
-            self.last_ticket.count()
-        }
-
-        pub(crate) fn is_empty(&self) -> bool {
-            self.entries.is_empty()
+            self.conversions.publishes()
         }
 
         pub(crate) fn image_count(&self) -> usize {

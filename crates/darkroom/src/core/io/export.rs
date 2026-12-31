@@ -152,7 +152,7 @@ pub(crate) fn exported(
             .get_mut(&held)
             .expect("each compound has a side");
         side.view = document.view(GraphId::Compound(held)).clone();
-        side.shared = held == id;
+        side.marks.shared = held == id;
     }
     exported
 }
@@ -384,7 +384,7 @@ mod tests {
             ghost(ConstValue::Int(7)),
             "a ghost that names no file stays"
         );
-        assert!(written.sides[&id].shared);
+        assert!(written.sides[&id].marks.shared);
         assert_eq!(
             written
                 .graphs

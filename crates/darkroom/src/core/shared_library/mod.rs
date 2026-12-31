@@ -36,13 +36,16 @@
 pub(crate) mod publish;
 pub(crate) mod scanner;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use common::{FolderWatchError, fs};
-use scenarium::{CompoundDigest, CompoundId, Manifest};
+use scenarium::{CompoundDigest, CompoundId, GraphSet, Manifest};
 use thiserror::Error;
 
 use crate::core::document::Document;
+use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::read_document::ReadDocument;
 use crate::core::document::sync_state::SyncState;
 use crate::core::edit::bring_in::Carried;
 use crate::core::edit::compound_intent::Update;
@@ -66,13 +69,16 @@ pub(crate) struct SharedLibrary {
     problems: Vec<ScanProblem>,
 }
 
-/// One file of the folder that loaded: its path, its document and its manifest.
+/// One file of the folder that loaded, its graphs as it holds them: only what a copy takes from it
+/// is made consistent with this editor's library, where it is brought in.
 #[derive(Debug)]
 struct LibraryFile {
     path: PathBuf,
     /// `path` with its links resolved, which the open document's file compares with.
     canonical: PathBuf,
-    document: Document,
+    graphs: GraphSet,
+    /// One per compound at most.
+    sides: BTreeMap<CompoundId, CompoundSide>,
     manifest: Manifest,
 }
 
@@ -192,7 +198,7 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
                         path: path.clone(),
                         refused,
                     }));
-                library.add_file(path, loaded.document.document, loaded.manifest);
+                library.add_file(path, loaded.document, loaded.manifest);
             }
             Err(error) => library.problems.push(ScanProblem::File { path, error }),
         }
@@ -201,15 +207,16 @@ pub(crate) fn scan(folder: &Path) -> SharedLibrary {
 }
 
 impl SharedLibrary {
-    /// Take in `document` from `path`, listing each compound it shares that no entry lists with
-    /// the same id and digest.
-    fn add_file(&mut self, path: PathBuf, document: Document, manifest: Manifest) {
+    /// Take in what the file at `path` holds, listing each compound it shares that no entry lists
+    /// with the same id and digest.
+    fn add_file(&mut self, path: PathBuf, held: ReadDocument, manifest: Manifest) {
+        let Document { graphs, sides, .. } = held.document;
         let file = self.files.len();
-        for (id, compound) in document.graphs.compounds() {
-            if !document.sides.get(&id).is_some_and(|side| side.shared) {
+        for (id, compound) in graphs.compounds() {
+            if !sides.get(&id).is_some_and(|side| side.marks.shared) {
                 continue;
             }
-            let digest = document.graphs.digest(id);
+            let digest = graphs.digest(id);
             let listed = self
                 .entries
                 .iter_mut()
@@ -227,7 +234,8 @@ impl SharedLibrary {
         self.files.push(LibraryFile {
             canonical: fs::resolved(&path),
             path,
-            document,
+            graphs,
+            sides,
             manifest,
         });
     }
@@ -310,8 +318,9 @@ impl SharedLibrary {
         &self.file(entry).path
     }
 
-    pub(crate) fn document(&self, entry: &LibraryEntry) -> &Document {
-        &self.file(entry).document
+    /// The graphs of the file that holds `entry`, its definition and those it places among them.
+    pub(crate) fn graphs(&self, entry: &LibraryEntry) -> &GraphSet {
+        &self.file(entry).graphs
     }
 
     /// The manifest of the file that holds `entry`, which a place and an update read its
@@ -325,7 +334,7 @@ impl SharedLibrary {
     /// it places, so it finds them updated and brings in no second copy.
     /// `open` is where the document's file resolves to.
     pub(crate) fn follower_updates(&self, document: &Document, open: Option<&Path>) -> Vec<Update> {
-        let follows = |id: &CompoundId| document.sides[id].follows;
+        let follows = |id: &CompoundId| document.sides[id].marks.follows;
         let mut followers = Vec::new();
         for &id in document.sides.keys().filter(|&id| follows(id)) {
             for placed in document.graphs.placed_first(id) {
@@ -340,7 +349,7 @@ impl SharedLibrary {
                 let Listing::One(entry) = self.listing(id, open) else {
                     return None;
                 };
-                let state = SyncState::of(document, id, &self.document(entry).graphs);
+                let state = SyncState::of(document, id, self.graphs(entry));
                 (state == SyncState::UpdateAvailable).then(|| self.update(entry))
             })
             .collect()
@@ -357,12 +366,11 @@ impl SharedLibrary {
 
     /// `entry`'s definition with each it places, those first.
     pub(crate) fn carried(&self, entry: &LibraryEntry) -> Vec<Carried> {
-        let document = self.document(entry);
-        document
-            .graphs
+        let LibraryFile { graphs, sides, .. } = self.file(entry);
+        graphs
             .placed_first(entry.id)
             .into_iter()
-            .map(|id| Carried::of(document, id))
+            .map(|id| Carried::of(graphs, sides, id))
             .collect()
     }
 }

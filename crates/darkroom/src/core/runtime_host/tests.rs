@@ -1,24 +1,33 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use common::{TempDir, fs};
 use lens::MlModelPaths;
 use scenarium::{
-    Binding, CacheMode, Compound, CompoundId, ConstValue, EventPort, GraphId, GraphSet, InputPort,
-    InstancePath, Interface, Keep, Node, NodeAddr, NodeId, PortId, ProgramId, WorkerActivity,
-    WorkerReport,
+    Binding, CacheMode, CompiledGraph, Compound, CompoundId, ConstValue, DynamicValue, EventPort,
+    ExecError, FuncId, GraphId, GraphSet, InputPort, InstancePath, Interface, Keep, LogEntry,
+    LogLevel, Node, NodeAddr, NodeExecStatus, NodeId, NodeStatus, PortId, ProgramId, RunKind,
+    RunPhase, RunSummary, SpecialNode, WorkerActivity, WorkerError, WorkerMessage, WorkerReport,
 };
 
 use crate::core::document::Document;
+use crate::core::document::navigation::Navigation;
+use crate::core::io;
 use crate::core::io::cache;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
+use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_host::error::NoCompiledWork;
-use crate::core::runtime_host::{CacheRootChange, RuntimeHost};
+use crate::core::runtime_host::run_ask::RunAsk;
+use crate::core::runtime_host::{CacheRootChange, RuntimeHost, has_live_preview, runs_preview};
+use crate::core::status_log::StatusLog;
+use crate::core::view_tap;
 use crate::core::wake;
-use crate::core::worker_bridge::RunAsk;
 use crate::core::worker_bridge::test_internals::HeldRun;
-use crate::core::worker_outbox::test_internals::reports_until;
+use crate::core::worker_outbox::Drained;
+use crate::core::worker_outbox::test_internals::{PATIENCE, reports_until};
+use crate::internals::fixture;
 
 /// The default value seeded into `func`'s model-path input (index 1), read back through the
 /// published library.
@@ -52,18 +61,17 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     }
 
     let document = Document::from(graphs);
-    let graphs = &document.graphs;
-    host.run_once(&document, |_| true);
+    ask(&mut host, &document, RunAsk::Sinks).unwrap();
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);
     let evicted = |host: &mut RuntimeHost, addr| {
-        host.evict_cache(graphs, addr)?;
+        host.evict_cache(&document, addr)?;
         let evicted = |report: &WorkerReport| match report {
             WorkerReport::Evicted { program_ids, .. } => Some(program_ids.clone()),
             _ => None,
         };
         let reports = reports_until(
             &woken,
-            |into| host.drain(into),
+            |into| host.worker.drain(into),
             |report| evicted(report).is_some(),
         );
         Ok(reports.iter().find_map(evicted).unwrap())
@@ -89,15 +97,18 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
         "a node the program has no work for reaches nothing"
     );
     assert_eq!(
-        host.run_node(&document, |_| true, ProgramId::from(gone)),
+        ask(&mut host, &document, RunAsk::Node(ProgramId::from(gone))),
         Err(NoCompiledWork)
     );
-    assert_eq!(host.flush_cache(graphs, main(gone)), Err(NoCompiledWork));
+    assert_eq!(host.flush_cache(&document, main(gone)), Err(NoCompiledWork));
     assert_eq!(
-        host.run_node(&document, |_| true, ProgramId::from(node)),
+        ask(&mut host, &document, RunAsk::Node(ProgramId::from(node))),
         Ok(())
     );
-    assert_eq!(host.run_node(&document, |_| true, each_instance[1]), Ok(()));
+    assert_eq!(
+        ask(&mut host, &document, RunAsk::Node(each_instance[1])),
+        Ok(())
+    );
 }
 
 #[test]
@@ -144,69 +155,15 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
     );
 
     // The disk cache is memory-only until a document has a path, then repoints as documents open
-    // and the path goes away. Pointing it creates nothing on disk: the root appears, with its
-    // `.gitignore`, only when a compiled program holds a disk-backed node.
-    let first_path = dir.join("first.darkroom");
-    let second_path = dir.join("second.darkroom");
-    let (first_root, second_root) = (cache::root(&first_path), cache::root(&second_path));
-    assert_eq!(root_of(&host), None);
-    host.set_document_cache(Some(&first_path));
-    assert_eq!(root_of(&host), Some(first_root.as_path()));
-    assert!(
-        !fs::exists(&first_root),
-        "opening a document writes nothing"
-    );
-
-    let mut document = Document::default();
-    let func = host
-        .library
-        .cur()
-        .by_name("ML Denoise")
-        .expect("built-in present");
-    let node = document.graphs.main_mut().add_func_node(func);
-    host.run_once(&document, |_| true);
-    assert!(
-        !fs::exists(&first_root),
-        "a memory-only program writes nothing"
-    );
-
-    *document
-        .graphs
-        .main_mut()
-        .find_mut(node)
-        .unwrap()
-        .cache_mut()
-        .unwrap() = CacheMode {
-        ram: Keep::Never,
-        disk: true,
-    };
-    host.run_once(&document, |_| true);
-    assert!(
-        fs::is_file(first_root.join(".gitignore")),
-        "a disk-backed program prepares the root before it can write"
-    );
-
-    // A new root under a disk-backed program is prepared at once: the installed program writes
-    // into it from the next value.
-    host.set_document_cache(Some(&second_path));
-    assert_eq!(root_of(&host), Some(second_root.as_path()));
-    assert!(fs::is_file(second_root.join(".gitignore")));
+    // and the path goes away.
+    let [first, second] = ["first", "second"].map(|name| dir.join(format!("{name}.darkroom")));
+    assert_eq!(host.disk_root, None);
+    host.set_document_cache(Some(&first));
+    assert_eq!(host.disk_root, Some(cache::root(&first)));
     host.set_document_cache(None);
-    assert_eq!(root_of(&host), None);
-
-    // So is the root an unsaved document gains on its first save, which the flush writes into.
-    let third_path = dir.join("third.darkroom");
-    host.set_document_cache(Some(&third_path));
-    assert!(fs::is_file(cache::root(&third_path).join(".gitignore")));
-
-    // A cleared program holds no disk-backed node, so a root after it waits.
-    let fourth_path = dir.join("fourth.darkroom");
-    host.swap_document(Some(&fourth_path));
-    assert_eq!(root_of(&host), Some(cache::root(&fourth_path).as_path()));
-    assert!(
-        !fs::exists(cache::root(&fourth_path)),
-        "nothing can write there"
-    );
+    assert_eq!(host.disk_root, None);
+    host.swap_document(Some(&second));
+    assert_eq!(host.disk_root, Some(cache::root(&second)));
 }
 
 /// A swap ends the outgoing document's run: the sink that waits is cancelled, the one that reads it
@@ -215,30 +172,177 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
 fn a_swap_ends_the_outgoing_documents_run() {
     let mut held = HeldRun::new();
     let (mut host, woken) = host();
-    host.run_program(
-        Arc::clone(&held.compiled),
-        RunAsk::Sinks { also: Vec::new() },
-    );
+    host.run_program(Arc::clone(&held.compiled), WorkerMessage::RunSinks);
     held.wait_entered();
 
     host.swap_document(None);
     let reports = reports_until(
         &woken,
-        |into| host.drain(into),
-        |report| matches!(report, WorkerReport::Cleared),
+        |into| host.worker.drain(into),
+        |report| matches!(report, WorkerReport::Cleared(_)),
     );
     let ended: Vec<_> = reports
         .iter()
-        .filter(|report| matches!(report, WorkerReport::Completed(_) | WorkerReport::Cleared))
+        .filter(|report| {
+            matches!(
+                report,
+                WorkerReport::Completed(_) | WorkerReport::Cleared(_)
+            )
+        })
         .collect();
     assert!(
         matches!(
             ended.as_slice(),
-            [WorkerReport::Completed(summary), WorkerReport::Cleared] if summary.cancelled
+            [WorkerReport::Completed(summary), WorkerReport::Cleared(_)] if summary.cancelled
         ),
         "{reports:?}"
     );
     assert_eq!(held.after.count(), 0);
+}
+
+/// What a drain means for the pictures, each named by the node it is shown for. A value counts where
+/// the program installed with it holds its node, as the reports lead, and none of a program that went
+/// does. A run that failed takes every picture, and an eviction those of its nodes. Nothing said of a
+/// tap reaches the record.
+#[test]
+fn a_drain_answers_what_it_means_for_the_pictures() {
+    let [shown, other, viewed] = [1, 2, 3].map(|id| ProgramId::from(NodeId::from_u128(id)));
+    let tap = view_tap::tap(viewed);
+    let func = FuncId::from_u128(1);
+    let program = || WorkerReport::Installed {
+        compiled: Arc::new(CompiledGraph::bare([
+            (shown, func),
+            (viewed, func),
+            (tap, view_tap::TAP_FUNC_ID),
+        ])),
+        cache_ram_bytes: 0,
+    };
+    let evicted = WorkerReport::Evicted {
+        program_ids: vec![shown, tap],
+        cache_ram_bytes: 0,
+    };
+    let failed = WorkerReport::Error(WorkerError::Exec {
+        error: ExecError::NodeSeedNotFound { program_id: shown },
+    });
+    let cases = [
+        (vec![program()], false, vec![], vec![shown, viewed]),
+        (vec![], false, vec![], vec![]),
+        (
+            vec![program(), evicted],
+            false,
+            vec![shown, viewed],
+            vec![shown, viewed],
+        ),
+        (vec![program(), failed], true, vec![], vec![shown, viewed]),
+    ];
+    for (reports, cleared, evicted, mut published) in cases {
+        let case = format!("{reports:?}");
+        let (mut host, _woken) = host();
+        host.drained = Drained {
+            reports: reports.into(),
+            published: [shown, other, tap]
+                .map(|id| (id, DynamicValue::from(5_i64)))
+                .into(),
+        };
+        let news = host.take_in(&mut StatusLog::default());
+        assert!(host.drained.reports.is_empty());
+        assert!(host.drained.published.is_empty());
+        assert_eq!(news.cleared, cleared, "{case}");
+        assert_eq!(news.evicted, evicted, "{case}");
+        let mut news: Vec<_> = news.published.into_iter().map(|(id, _)| id).collect();
+        news.sort();
+        published.sort();
+        assert_eq!(news, published, "{case}");
+    }
+
+    let (mut host, _woken) = host();
+    let row = |program_id| NodeStatus {
+        program_id,
+        status: Some(NodeExecStatus::MissingInputs {
+            ports: vec![PortId::new(1)],
+        }),
+        ram_bytes: 5,
+    };
+    let summary = RunSummary {
+        kind: RunKind::Asked,
+        nodes: vec![row(tap), row(viewed)],
+        logs: vec![LogEntry {
+            program_id: tap,
+            level: LogLevel::Info,
+            message: "of the tap".to_owned(),
+        }],
+        ..RunSummary::default()
+    };
+    let started = WorkerReport::Progress {
+        program_id: tap,
+        phase: RunPhase::Started { at: Instant::now() },
+    };
+    host.drained.reports = [
+        program(),
+        started,
+        WorkerReport::Completed(Box::new(summary)),
+    ]
+    .into();
+    let mut status = StatusLog::default();
+    host.take_in(&mut status);
+    assert!(host.record.has_row(viewed));
+    assert!(!host.record.has_row(tap));
+    assert_eq!(
+        status.cur().unwrap().line,
+        "Run incomplete: 1 node missing an input"
+    );
+}
+
+/// A file opened again during its own run shows nothing of that run, though its nodes have the same
+/// ids: not its rows, not its values. The activity still ends.
+#[test]
+fn a_file_opened_again_during_its_run_shows_nothing_of_it() {
+    let mut held = HeldRun::new();
+    let (mut host, woken) = host();
+    let mut status = StatusLog::default();
+    host.run_program(Arc::clone(&held.compiled), WorkerMessage::RunSinks);
+    held.wait_entered();
+    host.sync(&mut status);
+    assert!(host.record.has_row(held.held));
+    assert!(host.record.activity().run.is_some());
+
+    host.swap_document(None);
+    loop {
+        assert!(!host.record.has_row(held.held));
+        assert!(host.record.compiled().is_none());
+        assert_eq!(status.cur(), None);
+        if host.record.activity().run.is_none() && host.record.cache_ram_bytes() == 0 {
+            break;
+        }
+        woken
+            .recv_timeout(PATIENCE)
+            .expect("the worker says that the run ended");
+        host.sync(&mut status);
+    }
+    host.run_program(Arc::clone(&held.compiled), WorkerMessage::RunSinks);
+    held.release();
+    while !host.runs_are_over() {
+        woken.recv_timeout(PATIENCE).expect("the run ends");
+        host.sync(&mut status);
+    }
+    assert!(host.record.has_row(held.held));
+}
+
+/// Run on Change seeds a preview the graphs hold that is not disabled: not a disabled one, not
+/// another func's node, not a node they lack.
+#[test]
+fn run_on_change_runs_the_previews_that_are_not_disabled() {
+    let (host, _woken) = host();
+    let mut graphs = GraphSet::default();
+    let [shown, off, other] = ["Preview", "Preview", "Add"].map(|name| {
+        let func = host.library.cur().by_name(name).unwrap();
+        graphs.main_mut().add_func_node(func)
+    });
+    graphs.main_mut().find_mut(off).unwrap().disabled = true;
+    assert_eq!(
+        [shown, off, other, NodeId::unique()].map(|id| runs_preview(&graphs, ProgramId::from(id))),
+        [true, false, false, false]
+    );
 }
 
 /// Run takes the place of a refresh, which would never end here: the refresh is cancelled, and the
@@ -247,14 +351,16 @@ fn a_swap_ends_the_outgoing_documents_run() {
 fn a_run_asked_for_takes_the_place_of_a_refresh() {
     let mut held = HeldRun::new();
     let (mut host, woken) = host();
-    let refresh = RunAsk::Refresh(vec![held.held]);
+    let refresh = WorkerMessage::RefreshNodes {
+        program_ids: vec![held.held],
+    };
     host.run_program(Arc::clone(&held.compiled), refresh);
     held.wait_entered();
 
-    host.run_once(&Document::default(), |_| true);
+    ask(&mut host, &Document::default(), RunAsk::Sinks).unwrap();
     let reports = reports_until(
         &woken,
-        |into| host.drain(into),
+        |into| host.worker.drain(into),
         |report| matches!(report, WorkerReport::Fence(2)),
     );
     let ended: Vec<_> = reports
@@ -298,7 +404,7 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
     let until_said = |host: &mut RuntimeHost, line: &str| {
         reports_until(
             &woken,
-            |into| host.drain(into),
+            |into| host.worker.drain(into),
             |report| {
                 matches!(report, WorkerReport::Completed(run)
                     if run.activity == looping(true)
@@ -308,9 +414,10 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
     };
 
     say(&mut document, "1");
-    host.start_event_loop(&document, |_| true);
+    ask(&mut host, &document, RunAsk::EventLoop).unwrap();
     until_said(&mut host, "1");
     say(&mut document, "2");
+    host.owe_refresh();
     host.refresh(&document, |_| true);
     assert_eq!(host.runs_asked(), 2);
     until_said(&mut host, "2");
@@ -318,24 +425,21 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
     host.stop_event_loop();
     reports_until(
         &woken,
-        |into| host.drain(into),
+        |into| host.worker.drain(into),
         |report| matches!(report, WorkerReport::Activity(activity) if *activity == looping(false)),
     );
+    host.owe_refresh();
     host.refresh(&document, |_| true);
     assert_eq!(host.runs_asked(), 2, "nothing shows by itself");
 }
 
-/// A compile alone makes no cache folder, as for the previews of a document that runs none, here
-/// one inside a compound placed nowhere, and for a node that is gone; and with no preview in it
-/// at all, nothing is asked. The first run sent makes it.
+/// Nothing is asked of the worker for the previews of a document that runs none, here one inside a
+/// compound placed nowhere, for a node that is gone, or with no preview in it at all.
 #[test]
-fn a_document_that_runs_nothing_makes_no_cache_folder() {
-    let dir = TempDir::new("darkroom-runtime-host-idle");
-    let path = dir.join("idle.darkroom");
+fn a_document_that_runs_nothing_asks_nothing() {
     let (mut host, _woken) = host();
-    host.set_document_cache(Some(&path));
     let mut document = Document::default();
-    let node = kept_on_disk(&host, &mut document);
+    kept_on_disk(&host, &mut document);
     let mut unplaced = Compound::new("unplaced", Interface::default());
     let preview = host.library.cur().by_name("Preview").unwrap();
     unplaced.graph.add_func_node(preview);
@@ -343,20 +447,19 @@ fn a_document_that_runs_nothing_makes_no_cache_folder() {
     with_preview
         .graphs
         .insert_compound(CompoundId::unique(), unplaced);
-    assert!(!document.has_live_preview());
-    assert!(with_preview.has_live_preview());
+    assert!(!has_live_preview(&document.graphs));
+    assert!(has_live_preview(&with_preview.graphs));
 
     for document in [&document, &with_preview] {
+        host.owe_refresh();
         host.refresh(document, |_| true);
         let gone = ProgramId::from(NodeId::unique());
-        assert_eq!(host.run_node(document, |_| true, gone), Err(NoCompiledWork));
+        assert_eq!(
+            ask(&mut host, document, RunAsk::Node(gone)),
+            Err(NoCompiledWork)
+        );
     }
     assert_eq!(host.runs_asked(), 0);
-    assert!(!fs::exists(cache::root(&path)));
-
-    host.run_node(&document, |_| true, ProgramId::from(node))
-        .unwrap();
-    assert!(fs::is_dir(cache::root(&path)));
 }
 
 /// A document's first save writes the values it computed while it had nowhere to keep them: a run
@@ -369,11 +472,11 @@ fn a_first_save_writes_the_values_computed_before_it() {
     let mut document = Document::default();
     let node = ProgramId::from(kept_on_disk(&host, &mut document));
     let run = |host: &mut RuntimeHost| {
-        host.run_node(&document, |_| true, node).unwrap();
+        ask(host, &document, RunAsk::Node(node)).unwrap();
         let asked = host.runs_asked();
         reports_until(
             &woken,
-            |into| host.drain(into),
+            |into| host.worker.drain(into),
             |report| matches!(report, WorkerReport::Fence(over) if *over == asked),
         );
     };
@@ -383,6 +486,140 @@ fn a_first_save_writes_the_values_computed_before_it() {
     run(&mut host);
     let kept = fs::read_dir(cache::root(&path)).unwrap().count();
     assert_eq!(kept, 2, "the folder's .gitignore and the one blob");
+}
+
+/// The refresh an edit owes goes in the batch of the run asked for after it: in On Change with any
+/// run, in Manual with a run of the graph alone, where it is owed until then. A look in On Change
+/// owes one and sends nothing, and a run of a node that is gone leaves it owed.
+#[test]
+fn a_run_asked_for_pays_the_refresh_owed() {
+    let (host, _woken) = host();
+    let library = host.library.cur();
+    let mut graphs = GraphSet::default();
+    let preview = graphs
+        .main_mut()
+        .add_func_node(library.by_name("Preview").unwrap());
+    let other = graphs
+        .main_mut()
+        .add_func_node(library.by_name("Add").unwrap());
+    let document = Document::from(graphs);
+    let node = |node_id: NodeId| ProgramId::from(node_id);
+    let cases = [
+        (RunAsk::Sinks, [true, true]),
+        (RunAsk::Node(node(other)), [false, true]),
+        (RunAsk::EventLoop, [false, true]),
+        (RunAsk::View(node(preview)), [false, false]),
+        (RunAsk::Node(node(NodeId::unique())), [false, false]),
+    ];
+    for (ask, pays) in cases {
+        for (mode, pays) in [RunMode::Manual, RunMode::OnChange].into_iter().zip(pays) {
+            let (mut host, woken) = self::host();
+            let sent = host.ask(&document, |_| true, mode, ask);
+            let gone = matches!(ask, RunAsk::Node(id) if id != node(other));
+            assert_eq!(sent.is_err(), gone);
+            let asked = host.runs_asked();
+            let sends = !gone && (mode, ask) != (RunMode::OnChange, RunAsk::View(node(preview)));
+            assert_eq!(asked, u64::from(sends), "{ask:?} in {mode:?}");
+            if pays {
+                let reports = reports_until(
+                    &woken,
+                    |into| host.worker.drain(into),
+                    |report| matches!(report, WorkerReport::Fence(1)),
+                );
+                let ran = reports.iter().any(|report| {
+                    matches!(report, WorkerReport::Completed(run)
+                        if run.nodes.iter().any(|ran| ran.program_id == node(preview)))
+                });
+                assert!(ran, "{ask:?} in {mode:?} runs the preview: {reports:?}");
+            }
+            host.refresh(&document, |_| true);
+            assert_eq!(
+                host.runs_asked(),
+                asked + u64::from(!pays),
+                "{ask:?} in {mode:?}"
+            );
+        }
+    }
+}
+
+/// Each program a cache command sends holds a tap on what a viewer shows, as a run's does: without
+/// it, the picture a run published ahead of the command is of a program that went.
+#[test]
+fn a_cache_command_keeps_what_the_viewers_show_in_the_program() {
+    let (mut host, woken) = host();
+    let load = host.library.cur().by_name("Load Image").unwrap();
+    let mut graphs = GraphSet::default();
+    let node = graphs.main_mut().add_func_node(load);
+    let addr = NodeAddr::new(GraphId::Main, node);
+    let mut document = Document::from(graphs);
+    document.navigate(Navigation::ViewNode(ProgramId::from(node)));
+    let tap = view_tap::tap(ProgramId::from(node));
+
+    ask(&mut host, &document, RunAsk::View(ProgramId::from(node))).unwrap();
+    host.flush_cache(&document, addr).unwrap();
+    host.evict_cache(&document, addr).unwrap();
+    let reports = reports_until(
+        &woken,
+        |into| host.worker.drain(into),
+        |report| matches!(report, WorkerReport::Evicted { .. }),
+    );
+    let tapped: Vec<_> = reports
+        .iter()
+        .filter_map(|report| match report {
+            WorkerReport::Installed { compiled, .. } => Some(compiled.contains(tap)),
+            _ => None,
+        })
+        .collect();
+    assert!(!tapped.is_empty());
+    assert!(tapped.iter().all(|&tapped| tapped), "{tapped:?}");
+}
+
+/// A viewer follows an event that runs the sinks, as a Preview node does, though the node it shows is
+/// no sink: the first run a frame event fires publishes the picture. A loop asked for in Manual gives
+/// none by itself.
+#[test]
+fn a_viewer_follows_an_event_that_runs_the_sinks() {
+    let dir = TempDir::new("darkroom-runtime-host-viewed-event");
+    let (mut host, woken) = host();
+    let project = fixture::pictures(dir.path());
+    let mut document = io::document::load(&project).unwrap().document.document;
+    let main = document.graphs.main_mut();
+    let photo = main
+        .iter()
+        .find(|node| node.name.as_deref() == Some("Photo"))
+        .unwrap()
+        .node_id;
+    let frame = main.add_func_node(host.library.cur().by_name("Frame Event").unwrap());
+    let run_sinks = main.add(Node::from(SpecialNode::RunSinks));
+    main.set_input_binding(
+        InputPort::new(frame, PortId::new(1)),
+        Binding::from(ConstValue::Float(100.0)),
+    );
+    main.subscribe(EventPort::new(frame, PortId::new(2)), run_sinks);
+    document.navigate(Navigation::ViewNode(ProgramId::from(photo)));
+
+    ask(&mut host, &document, RunAsk::EventLoop).unwrap();
+    let mut published = Vec::new();
+    reports_until(
+        &woken,
+        |into| {
+            host.worker.drain(into);
+            published.extend(into.published.keys().copied());
+        },
+        |report| {
+            matches!(report, WorkerReport::Completed(run)
+            if run.nodes.iter().any(|ran| {
+                ran.program_id == ProgramId::from(run_sinks)
+                    && matches!(ran.status, Some(NodeExecStatus::Executed { .. }))
+            }))
+        },
+    );
+    assert_eq!(published, [view_tap::tap(ProgramId::from(photo))]);
+}
+
+/// Ask `host` for a run of `document` in Manual, with every value shown.
+fn ask(host: &mut RuntimeHost, document: &Document, ask: RunAsk) -> Result<(), NoCompiledWork> {
+    host.ask(document, |_| true, RunMode::Manual, ask)
 }
 
 /// A host of a test, and the wakes its worker sends.
@@ -408,10 +645,6 @@ fn kept_on_disk(host: &RuntimeHost, document: &mut Document) -> NodeId {
         disk: true,
     };
     node
-}
-
-fn root_of(host: &RuntimeHost) -> Option<&Path> {
-    host.disk_root.as_ref().map(|root| root.path.as_path())
 }
 
 /// The policy behind what a root change tells the worker. Only the first save of an unsaved

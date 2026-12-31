@@ -10,6 +10,7 @@ use scenarium::{GraphId, internals::test_graph::TestGraph};
 
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
+use crate::core::document::navigation::Navigation;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::gui::frame::app_command::AppCommand;
@@ -145,13 +146,12 @@ fn the_eye_shows_a_node_that_gives_an_image() {
     h.ui.click(at);
     h.frame();
     let program_id = ProgramId::from(image);
-    assert_eq!(h.viewed, [program_id]);
     assert!(
-        matches!(h.commands[..], [AppCommand::Run(RunCommand::View(id))] if id == program_id),
+        matches!(h.commands[..], [AppCommand::Look(id)] if id == program_id),
         "{:?}",
         h.commands
     );
-    h.document_mut().view_node(program_id);
+    h.document_mut().navigate(Navigation::ViewNode(program_id));
     h.ui.hover(Vec2::new(1100.0, 700.0));
     h.prime(2);
     assert!(shows(&h, eye(image)), "a mark at rest");
@@ -467,7 +467,8 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
         h.session
             .open
             .document()
-            .layout
+            .workspace()
+            .layout()
             .all_tabs()
             .filter(|tab| *tab == TabRef::Inspector(InspectTarget::Selection))
             .count()
@@ -593,16 +594,12 @@ fn an_instance_has_a_trigger_while_its_interface_declares_one() {
 }
 
 /// An instance wears a compound mark after its title, at rest too, and a func's node none; a press opens the
-/// compound through the instance. The glyph says whether the compound takes edits (small graph), is
-/// locked (padlock) or follows the library (chain).
+/// compound through the instance.
 #[test]
-fn an_instances_compound_mark_opens_it_and_says_whether_it_takes_edits() {
+fn an_instances_compound_mark_opens_it() {
     use scenarium::{Compound, CompoundId, InstancePath, Interface};
 
-    use crate::core::document::compound_side::ReadOnly;
     use crate::core::document::internals::insert_compound;
-    use crate::gui::pane::graph_ui::node_ui::header::compound_look;
-    use crate::gui::widgets::icon::Icon;
 
     let mut fixture = DocumentFixture::probes(1);
     let id = CompoundId::from_u128(1);
@@ -619,10 +616,12 @@ fn an_instances_compound_mark_opens_it_and_says_whether_it_takes_edits() {
     assert!(h.ui.rect(mark(probe)).is_none(), "a func's node has none");
     h.ui.click(mark(instance));
     h.frame();
-    assert_eq!(h.entries, [(id, Some(InstancePath::new(&[instance])))]);
-
-    let glyph = |read_only| compound_look(read_only).0;
-    assert_eq!(glyph(None), Icon::Compound);
-    assert_eq!(glyph(Some(ReadOnly::Locked)), Icon::Lock);
-    assert_eq!(glyph(Some(ReadOnly::Follows)), Icon::Link);
+    let through = Some(InstancePath::new(&[instance]));
+    assert_eq!(
+        h.navigations,
+        [Navigation::Enter {
+            compound: id,
+            through
+        }]
+    );
 }

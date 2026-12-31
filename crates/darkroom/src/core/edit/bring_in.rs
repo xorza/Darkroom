@@ -17,7 +17,7 @@
 //!   takes the receiver's library default, as a new node's input does. A node pasted onto the canvas
 //!   keeps its own, which is in view.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
 use scenarium::{
@@ -27,7 +27,7 @@ use scenarium::{
 use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::CompoundSide;
+use crate::core::document::compound_side::{CompoundSide, SideMarks};
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::path_use::PathUse;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState};
@@ -45,22 +45,26 @@ pub(crate) struct Carried {
 }
 
 impl Carried {
-    /// Compound `id` of `document`, as it stands.
+    /// Compound `id` of `graphs`, as it stands, with its side of `sides`; one a file gave none is
+    /// laid out anew.
     ///
     /// # Panics
-    /// If `document` holds no compound `id`.
-    pub(crate) fn of(document: &Document, id: CompoundId) -> Self {
-        let compound: Compound = document
-            .graphs
+    /// If `graphs` holds no compound `id`.
+    pub(crate) fn of(
+        graphs: &GraphSet,
+        sides: &BTreeMap<CompoundId, CompoundSide>,
+        id: CompoundId,
+    ) -> Self {
+        let compound: Compound = graphs
             .compound(id)
-            .expect("a carried compound is in its document")
+            .expect("a carried compound is in its set")
             .into();
-        let side = document.sides.get(&id);
+        let side = sides.get(&id);
         Self {
             id,
             view: side.map_or_else(|| GraphView::new(&compound.graph), |side| side.view.clone()),
             compound,
-            locked: side.is_some_and(|side| side.locked),
+            locked: side.is_some_and(|side| side.marks.locked),
         }
     }
 }
@@ -233,7 +237,10 @@ impl Entered {
             brought.repoint(&mut compound.graph);
             let side = CompoundSide {
                 view,
-                locked,
+                marks: SideMarks {
+                    locked,
+                    ..SideMarks::default()
+                },
                 ..CompoundSide::new(&compound.graph)
             };
             brought.compounds.push(NewCompound {

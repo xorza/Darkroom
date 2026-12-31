@@ -141,27 +141,31 @@
                     selected: [],
                 ),
                 through: None,
-                shared: true,
-                synced: None,
-                follows: false,
-                locked: true,
+                marks: (
+                    shared: true,
+                    synced: None,
+                    follows: false,
+                    locked: true,
+                ),
             ),
         },
-        layout: (
-            nodes: [
-                Group((
-                    id: (0),
-                    tabs: [
-                        Graph(Main),
-                    ],
-                    active: 0,
-                )),
-            ],
-            focused: (0),
-            next_group: 1,
+        workspace: (
+            layout: (
+                nodes: [
+                    Group((
+                        id: (0),
+                        tabs: [
+                            Graph(Main),
+                        ],
+                        active: 0,
+                    )),
+                ],
+                focused: (0),
+                next_group: 1,
+            ),
+            active: Main,
+            active_preview: None,
         ),
-        active: Main,
-        active_preview: None,
     ),
     manifest: (
         funcs: {

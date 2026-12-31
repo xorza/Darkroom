@@ -156,7 +156,7 @@ fn the_canvas_draws_a_fractional_pan_on_whole_physical_px() {
 
     let display = h.ui.window().display();
     assert_eq!(
-        h.ctx.graph_ctx_on(display).camera(),
+        h.ctx.graph_ctx().view().viewport.landed(display),
         Viewport {
             pan: Vec2::new(10.5, 20.5),
             zoom: 1.0,

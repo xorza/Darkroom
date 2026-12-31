@@ -22,17 +22,18 @@ use crate::core::edit::plan::Plan;
 use crate::core::preview_func;
 use crate::gui::format::shown_value::ShownValue;
 use crate::gui::format::type_label::TypeLabel;
-use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::canvas_action::{CanvasAction, PressAction};
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::pane::graph_ui::handle;
-use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
-use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
+use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::wid;
+use crate::gui::pane::node_parts::const_editor::ConstField;
+use crate::gui::pane::node_parts::input_field::{self, InputField};
 use crate::gui::port_ref::PortKind;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
@@ -119,17 +120,18 @@ struct PortTooltip<'a> {
 }
 
 impl PortTooltip<'_> {
-    /// The tooltip for a port of `node_ctx`, interned into this pass's text arena so no `String`
+    /// The tooltip for a port of `record`'s node, interned into this pass's text arena so no `String`
     /// sits between. Built only for the node under the pointer; `None` off it, which
     /// [`support::tooltip_after`] and [`PortLabel`] take as "no tooltip".
-    fn intern(self, ui: &mut Ui, node_ctx: NodeCtx<'_>) -> Option<InternedStr> {
+    fn intern(self, ui: &mut Ui, record: &NodeRecord<'_>) -> Option<InternedStr> {
         let Self {
             description,
             data_type,
         } = self;
-        if !node_ctx.hovered() {
+        if !record.hovered() {
             return None;
         }
+        let node_ctx = record.node;
         let type_label = TypeLabel {
             graphs: &node_ctx.graph_ctx.document().graphs,
             library: node_ctx.graph_ctx.library(),
@@ -234,7 +236,7 @@ fn grid_row(idx: usize) -> u16 {
 fn opens_port_menu(ui: &mut Ui, response: Response, graph: GraphId, menu: WidgetId) {
     response.on_right_click(ui, move |click| UiAction::Canvas {
         graph,
-        action: CanvasAction::OpenPortMenu { menu, at: click.at },
+        action: CanvasAction::Press(PressAction::OpenPortMenu { menu, at: click.at }),
     });
 }
 
@@ -243,7 +245,7 @@ fn opens_port_menu(ui: &mut Ui, response: Response, graph: GraphId, menu: Widget
 fn toggles_binding(ui: &mut Ui, response: Response, graph: GraphId, port: InputPort) {
     response.on_double_click(ui, move |_| UiAction::Canvas {
         graph,
-        action: CanvasAction::ToggleBinding(port),
+        action: CanvasAction::Press(PressAction::ToggleBinding(port)),
     });
 }
 
@@ -282,7 +284,7 @@ fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_b
         description: input.description(),
         data_type: input.data_type(),
     }
-    .intern(ui, node_ctx);
+    .intern(ui, record);
     let label = (named_by == NamedBy::Label).then(|| PortLabel {
         name: input.name(),
         tooltip,
@@ -295,7 +297,7 @@ fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_b
         NamedBy::Title => -gap,
     };
     let fill = node_ctx.theme().port.paint(
-        Hover::from(draw_ctx.geometry().ports.is_hovered(port)),
+        Hover::from(draw_ctx.is_hovered(port)),
         node_ctx.graph_ctx.port_color(input.data_type()),
     );
     // Flag a port only once a run failed on it, so it doesn't flip as you bind/unbind: the run
@@ -450,14 +452,14 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
     let port = output.port_ref();
     let data_type = output.data_type();
     let fill = theme.port.paint(
-        Hover::from(draw_ctx.geometry().ports.is_hovered(port)),
+        Hover::from(draw_ctx.is_hovered(port)),
         node_ctx.graph_ctx.port_color(data_type),
     );
     let tooltip = PortTooltip {
         description: output.description(),
         data_type,
     }
-    .intern(ui, node_ctx);
+    .intern(ui, record);
     let wid = wid::port_circle(record.node.graph_ctx.graph(), port);
     let margin = theme.port_margin(PortKind::Output, theme.port.radius());
     let cell = Panel::hstack()
@@ -487,7 +489,7 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
     if !read_only {
         glyph.on_double_click(ui, move |_| UiAction::Canvas {
             graph,
-            action: CanvasAction::ClearConsumers(output),
+            action: CanvasAction::Press(PressAction::ClearConsumers(output)),
         });
     }
     handle::drags(ui, glyph, graph, Grip::Port(port));
@@ -501,7 +503,6 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
             // origin.
             let pos = draw_ctx
                 .geometry()
-                .ports
                 .center(node_ctx.graph_ctx.view(), port)
                 .map_or(Vec2::ZERO, |center| center + PREVIEW_SPAWN_OFFSET);
             MenuItem::new("Add preview")
@@ -533,13 +534,10 @@ impl EventRow<'_> {
         let margin = theme.port_margin(PortKind::Output, theme.port.radius());
         let ev = EventPort::new(node_id, event.id);
         let wid = wid::event_glyph(node_ctx.graph_ctx.graph(), ev);
-        let fill = theme.port.paint(
-            Hover::from(draw_ctx.geometry().events.is_hovered(ev)),
-            theme.port.event,
-        );
-        let tooltip = node_ctx
-            .hovered()
-            .then(|| fmt!(ui, "event: {}", event.name));
+        let fill = theme
+            .port
+            .paint(Hover::from(draw_ctx.is_hovered(ev)), theme.port.event);
+        let tooltip = record.hovered().then(|| fmt!(ui, "event: {}", event.name));
         Panel::hstack()
             .id_salt(("event", event.id))
             .align(Align::RIGHT)
@@ -575,11 +573,10 @@ impl TriggerRow<'_> {
         let theme = node_ctx.theme();
         let margin = theme.port_margin(PortKind::Input, theme.port.radius());
         let wid = wid::trigger_glyph(node_ctx.graph_ctx.graph(), trigger);
-        let fill = theme.port.paint(
-            Hover::from(draw_ctx.geometry().triggers.is_hovered(trigger)),
-            theme.port.event,
-        );
-        let tooltip = node_ctx.hovered().then(|| fmt!(ui, "trigger: {name}"));
+        let fill = theme
+            .port
+            .paint(Hover::from(draw_ctx.is_hovered(trigger)), theme.port.event);
+        let tooltip = record.hovered().then(|| fmt!(ui, "trigger: {name}"));
         Panel::hstack()
             .id_salt(("trigger", trigger.trigger))
             .align(Align::LEFT)
@@ -624,14 +621,12 @@ impl GhostRow<'_> {
         let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
         let (graph_ctx, theme) = (node_ctx.graph_ctx, node_ctx.theme());
         let graph = graph_ctx.graph();
-        let geometry = draw_ctx.geometry();
         let words = draw_ctx.words();
         let ink = color::wash(theme.port.label, theme.tint.ghost, theme.card.fill);
-        let (side, wid, hovered, port_label, number, data_type, held) = match ghost {
+        let (side, glyph, port_label, number, data_type, held) = match ghost {
             GhostRowPort::Data(port) => (
                 port.port.kind,
-                wid::ghost_port(graph, port.port),
-                geometry.ghost_ports.is_hovered(port.port),
+                Glyph::GhostPort(port.port),
                 port.label,
                 port.port.port.get(),
                 port.data_type,
@@ -639,8 +634,7 @@ impl GhostRow<'_> {
             ),
             GhostRowPort::Event(event) => (
                 PortKind::Output,
-                wid::ghost_event(graph, event.event),
-                geometry.ghost_events.is_hovered(event.event),
+                Glyph::GhostEvent(event.event),
                 event.label,
                 event.event.event.get(),
                 None,
@@ -648,21 +642,21 @@ impl GhostRow<'_> {
             ),
             GhostRowPort::Trigger(trigger) => (
                 PortKind::Input,
-                wid::ghost_trigger_glyph(graph, trigger.trigger),
-                geometry.ghost_triggers.is_hovered(trigger.trigger),
+                Glyph::GhostTrigger(trigger.trigger),
                 trigger.label,
                 trigger.trigger.trigger.get(),
                 None,
                 None,
             ),
         };
+        let (wid, hovered) = (glyph.wid(graph), draw_ctx.is_hovered(glyph));
         let dot = match ghost {
             GhostRowPort::Data(_) => graph_ctx.ghost_color(data_type),
             GhostRowPort::Event(_) | GhostRowPort::Trigger(_) => theme.port.event,
         };
         let fill = theme.port.paint(Hover::from(hovered), dot);
         let ui = grid.ui();
-        let tooltip = node_ctx
+        let tooltip = record
             .hovered()
             .then(|| match (data_type, node_ctx.ghost()) {
                 (Some(data_type), _) => {

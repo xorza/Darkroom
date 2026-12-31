@@ -4,6 +4,7 @@ use glam::Vec2;
 use palantir::Modifiers;
 use scenarium::{CompoundId, ConstValue, GraphId, OutputPort};
 
+use crate::core::document::navigation::Navigation;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
@@ -72,8 +73,6 @@ pub(crate) enum UiAction {
     /// Esc, under these modifiers: what is held on a canvas goes back, else a plain one clears the
     /// active graph's selection.
     Escape(Modifiers),
-    /// Close the page over the window.
-    CloseSheet,
     /// Edit a compound's name in the chip of its tab.
     RenameTab(CompoundId),
     /// Ask the viewer in `target`'s tab.
@@ -87,6 +86,10 @@ impl UiAction {
     /// An edit of `graph`.
     pub(crate) const fn edit(graph: GraphId, intent: GraphIntent) -> Self {
         Self::Document(DocumentRequest::edit(graph, intent))
+    }
+
+    pub(crate) const fn navigate(to: Navigation) -> Self {
+        Self::Document(DocumentRequest::Navigate(to))
     }
 }
 

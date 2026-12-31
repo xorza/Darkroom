@@ -555,7 +555,7 @@ async fn a_batch_resolves_its_graph_before_the_store_it_repoints_to() {
     // host asks for the sweep too, the strongest form: even an explicit sweep has nothing left to
     // write, because the graph op ran first.
     w.settle([
-        WorkerMessage::Clear,
+        WorkerMessage::Clear(1),
         TestWorker::disk_store(incoming.path()),
         WorkerMessage::FlushAllCaches,
     ])
@@ -602,7 +602,7 @@ async fn cache_work_lands_in_the_store_it_was_asked_about() {
             Behind::Clear => {
                 w.send_many([to_a, WorkerMessage::FlushAllCaches]);
                 w.worker.cancel();
-                w.send_many([WorkerMessage::Clear, to_b]);
+                w.send_many([WorkerMessage::Clear(1), to_b]);
             }
             Behind::Store => w.send_many([to_a, WorkerMessage::FlushAllCaches, to_b]),
             Behind::StoreAfterEviction => {

@@ -1,6 +1,6 @@
 //! [`ViewFraming`]: a one-shot move of the graph's camera.
 
-/// A descriptor resolved at its call site into a `GraphIntent::SetViewport`, never queued itself.
+/// A descriptor resolved at its call site into a `Navigation::SetViewport`, never queued itself.
 /// Here and not in the canvas, which resolves it, as a
 /// [`CanvasAction`](crate::gui::frame::canvas_action::CanvasAction) names it and this module
 /// imports no surface.

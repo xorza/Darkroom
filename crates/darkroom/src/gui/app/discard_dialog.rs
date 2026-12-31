@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use palantir::{Checkbox, Configure, WidgetId};
 
-use crate::gui::app::awaited::Unpacked;
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid};
+use crate::gui::app::waiting::{Unpacked, Waiting};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, DiscardChoice};
 use crate::gui::theme::Theme;
@@ -17,17 +17,14 @@ const NAME: &str = "discard";
 /// The unsaved-changes prompt while it is up.
 #[derive(Debug)]
 pub(super) struct DiscardPrompt {
-    pub(super) transition: PendingTransition,
-    /// The "Don't ask again" checkbox, honored only once the transition goes through: a cancelled
-    /// save or file picker leaves the edits open, which the guard still protects.
-    pub(super) dont_ask_again: bool,
+    /// What the answer lets through, with the "Don't ask again" checkbox.
+    pub(super) waiting: Waiting,
 }
 
 impl DiscardPrompt {
     pub(super) const fn new(transition: PendingTransition) -> Self {
         Self {
-            transition,
-            dont_ask_again: false,
+            waiting: Waiting::new(transition),
         }
     }
 
@@ -35,7 +32,7 @@ impl DiscardPrompt {
     ///
     /// The footer checkbox follows Windows task dialogs.
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
-        let tail = self.transition.prompt_tail();
+        let tail = self.waiting.transition.prompt_tail();
         let title = match file_name {
             Some(name) => ui.intern_fmt(format_args!("Save changes to “{name}” before {tail}?")),
             None => ui.intern_fmt(format_args!("Save changes before {tail}?")),
@@ -61,7 +58,7 @@ impl DiscardPrompt {
             theme,
             |_| {},
             |ui| {
-                Checkbox::new(self.dont_ask_again)
+                Checkbox::new(self.waiting.dont_ask_again)
                     .id(dont_ask_wid())
                     .label("Don't ask again")
                     .show(ui)

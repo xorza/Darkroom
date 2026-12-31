@@ -187,11 +187,6 @@ impl CompiledGraph {
         ids[start..start + len].iter().copied()
     }
 
-    /// Whether any program node persists its value to disk.
-    pub fn persists_to_disk(&self) -> bool {
-        self.e_nodes.iter().any(|e_node| e_node.cache.disk)
-    }
-
     /// Whether `event`, fired over `prev`, is one a loop over this program would fire too: both hold
     /// the emitter, with one `func_ref`, as a replaced node keeps its id, and here the event has a
     /// subscriber, which one of a disabled emitter has not.

@@ -193,17 +193,24 @@ impl StatusLog {
     pub(crate) fn standing(&self) -> impl ExactSizeIterator<Item = StatusMessage<'_>> {
         self.standing.iter().map(StatusEntry::message)
     }
-
-    /// The latest that stands.
-    pub(crate) fn cur(&self) -> Option<StatusMessage<'_>> {
-        self.standing.last().map(StatusEntry::message)
-    }
 }
 
 /// Log `line` as [`StatusLog::error`] logs it, for a failure parked later through
 /// [`StatusLog::park_error`].
 pub(crate) fn log_error(line: &str) {
     tracing::error!(target: "darkroom::status", "{line}");
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use crate::core::status_log::{StatusEntry, StatusLog, StatusMessage};
+
+    impl StatusLog {
+        /// The latest that stands.
+        pub(crate) fn cur(&self) -> Option<StatusMessage<'_>> {
+            self.standing.last().map(StatusEntry::message)
+        }
+    }
 }
 
 #[cfg(test)]

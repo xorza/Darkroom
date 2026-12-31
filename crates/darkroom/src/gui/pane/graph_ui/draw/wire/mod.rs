@@ -185,7 +185,7 @@ impl WirePass<'_, '_, '_> {
     fn hover(&self, ui: &Ui, wire: WireKey) -> Hover {
         let graph_ctx = self.draw_ctx.graph_ctx();
         Hover::from(
-            self.draw_ctx.geometry().wire_end_hovered(wire)
+            self.draw_ctx.wire_end_hovered(wire)
                 || self.lit == Some(wire)
                 || wid::lit_by_tie(ui, graph_ctx.graph(), graph_ctx.view(), wire),
         )

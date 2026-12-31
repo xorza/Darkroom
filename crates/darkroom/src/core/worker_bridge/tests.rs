@@ -9,12 +9,12 @@ use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
     Binding, CompiledGraph, Compiler, ConstValue, EventLambda, EventPort, ExecError, Graph,
     GraphSet, InputPort, NodeId, PortId, ProgramId, RunKind, RunSummary, WorkerActivity,
-    WorkerError, WorkerReport, system_library, worker_events_library,
+    WorkerError, WorkerMessage, WorkerReport, system_library, worker_events_library,
 };
 
 use crate::core::wake;
 use crate::core::worker_bridge::test_internals::HeldRun;
-use crate::core::worker_bridge::{Arrival, RunAsk, WorkerBridge};
+use crate::core::worker_bridge::{Arrival, WorkerBridge};
 use crate::core::worker_outbox::WorkerOutbox;
 use crate::core::worker_outbox::test_internals::{PATIENCE, reports_until};
 
@@ -36,11 +36,15 @@ impl Rig {
         }
     }
 
-    /// Send `ask` of `compiled`, numbered `fence`.
-    fn run(&self, compiled: &Arc<CompiledGraph>, ask: RunAsk, fence: u64) {
-        self.bridge
-            .run(Arc::clone(compiled), Vec::new(), ask, fence)
-            .expect("a live worker takes commands");
+    /// Install `compiled` and send `run`, numbered `fence`.
+    fn run(&mut self, compiled: &Arc<CompiledGraph>, run: WorkerMessage, fence: u64) {
+        self.bridge.post([
+            WorkerMessage::Update {
+                compiled: Arc::clone(compiled),
+            },
+            run,
+            WorkerMessage::Fence(fence),
+        ]);
     }
 
     fn reports_until(&mut self, last: impl Fn(&WorkerReport) -> bool) -> Vec<WorkerReport> {
@@ -49,7 +53,7 @@ impl Rig {
 }
 
 fn compile(graph: &TestGraph) -> Arc<CompiledGraph> {
-    Arc::new(Compiler::default().compile(&graph.graphs, &graph.library))
+    Arc::new(Compiler::default().compile(&graph.graphs, &graph.library, &[]))
 }
 
 /// A quit ends the event loop and waits for the worker's last words, the idle and its end, before
@@ -72,9 +76,9 @@ fn a_drop_waits_for_the_worker_to_end() {
         Binding::from(ConstValue::String("tick".to_string())),
     );
     graph.subscribe(EventPort::new(frame, PortId::new(2)), print);
-    let compiled = Arc::new(Compiler::default().compile(&GraphSet::from(graph), &library));
+    let compiled = Arc::new(Compiler::default().compile(&GraphSet::from(graph), &library, &[]));
     let mut rig = Rig::new();
-    rig.run(&compiled, RunAsk::EventLoop, 1);
+    rig.run(&compiled, WorkerMessage::StartEventLoop, 1);
     let started = rig.reports_until(|report| matches!(report, WorkerReport::Fence(1)));
     assert!(
         started.iter().any(|report| matches!(
@@ -127,8 +131,8 @@ fn a_run_beside_a_live_loop_initializes_its_sources_once() {
     let compiled = compile(&graph);
     let mut rig = Rig::new();
     for (fence, ask) in [
-        (1, RunAsk::EventLoop),
-        (2, RunAsk::Sinks { also: Vec::new() }),
+        (1, WorkerMessage::StartEventLoop),
+        (2, WorkerMessage::RunSinks),
     ] {
         rig.run(&compiled, ask, fence);
         rig.reports_until(|report| matches!(report, WorkerReport::Fence(over) if *over == fence));
@@ -136,12 +140,13 @@ fn a_run_beside_a_live_loop_initializes_its_sources_once() {
     }
 }
 
-/// A send only fails once the worker task is gone, and then no report can ever arrive.
+/// A post fails once the worker task is gone, and then no report can ever arrive.
 #[test]
-fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
+#[should_panic(expected = "the worker ended while the host still ran")]
+fn a_post_to_a_dead_worker_panics_instead_of_reading_as_queued() {
     let mut rig = Rig::new();
     let compiled = Arc::new(CompiledGraph::default());
-    rig.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
+    rig.run(&compiled, WorkerMessage::RunSinks, 1);
 
     // Stop the worker the way shutdown does, then keep issuing commands.
     let Rig { bridge, .. } = &mut rig;
@@ -152,9 +157,7 @@ fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
         .block_on(bridge.worker.exit(PATIENCE))
         .expect("worker task joins cleanly");
 
-    let run = bridge.run(compiled, Vec::new(), RunAsk::Sinks { also: Vec::new() }, 2);
-    assert!(run.is_err(), "a run to a dead worker must not read as sent");
-    assert!(bridge.stop_event_loop().is_err());
+    bridge.post([WorkerMessage::StopEventLoop]);
 }
 
 /// Cancel Run stops the run in flight and what follows it: `held` waits until it is cancelled, and
@@ -165,7 +168,7 @@ fn a_cancel_stops_the_run_in_flight_and_what_follows_it() {
     for by_edit in [false, true] {
         let mut held = HeldRun::new();
         let mut rig = Rig::new();
-        rig.run(&held.compiled, RunAsk::Sinks { also: Vec::new() }, 1);
+        rig.run(&held.compiled, WorkerMessage::RunSinks, 1);
         held.wait_entered();
         if by_edit {
             rig.bridge.cancel_refresh();
@@ -194,17 +197,17 @@ fn an_arriving_report_records_its_error_and_its_cancel() {
                 program_id: ProgramId::from(node_id),
             },
         }),
-        WorkerReport::Completed(Arc::new(RunSummary {
+        WorkerReport::Completed(Box::new(RunSummary {
             cancelled: true,
             executed_node_count: 3,
             ..RunSummary::default()
         })),
-        WorkerReport::Completed(Arc::default()),
+        WorkerReport::Completed(Box::default()),
         WorkerReport::Activity(WorkerActivity {
             run: Some(RunKind::Asked),
             event_loop: false,
         }),
-        WorkerReport::Cleared,
+        WorkerReport::Cleared(1),
     ]
     .map(|report| Arrival::of(&report));
     assert_eq!(
@@ -241,13 +244,13 @@ fn the_host_resumes_the_worker_panic() {
     };
 
     let mut drained = Rig::new();
-    drained.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
+    drained.run(&compiled, WorkerMessage::RunSinks, 1);
     resumed(&mut || {
         drained.reports_until(|_| false);
     });
 
-    let dropped = Rig::new();
-    dropped.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
+    let mut dropped = Rig::new();
+    dropped.run(&compiled, WorkerMessage::RunSinks, 1);
     reports_until(
         &dropped.woken,
         |into| dropped.outbox.drain(into),
@@ -270,7 +273,7 @@ fn a_quit_leaves_a_node_that_does_not_return() {
     let (release, released) = mpsc::channel::<()>();
     let (returned, has_returned) = mpsc::channel();
     let released = Arc::new(Mutex::new(released));
-    let bridge = WorkerBridge::new(
+    let mut bridge = WorkerBridge::new(
         wake::internals::noop(),
         Arc::default(),
         Duration::from_millis(50),
@@ -290,15 +293,13 @@ fn a_quit_leaves_a_node_that_does_not_return() {
             }
         ))
     });
-    let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
-    bridge
-        .run(
-            Arc::new(compiled),
-            Vec::new(),
-            RunAsk::Sinks { also: Vec::new() },
-            1,
-        )
-        .unwrap();
+    let compiled = Compiler::default().compile(&graph.graphs, &graph.library, &[]);
+    bridge.post([
+        WorkerMessage::Update {
+            compiled: Arc::new(compiled),
+        },
+        WorkerMessage::RunSinks,
+    ]);
     has_entered
         .recv_timeout(Duration::from_secs(5))
         .expect("the node runs");

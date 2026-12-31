@@ -18,7 +18,7 @@ pub(crate) mod read_at;
 
 use std::collections::BTreeSet;
 
-use palantir::{Display, RgbaF32};
+use palantir::RgbaF32;
 use scenarium::{
     DataType, Graph, GraphId, InputPort, InstancePath, Library, NodeId, OutputPort, ProgramId,
     SavedPort, Scope, Subscription,
@@ -27,21 +27,20 @@ use scenarium::{
 use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, StackedNode};
 use crate::core::document::item_id::ItemId;
-use crate::core::document::viewport::Viewport;
 use crate::core::io::document::file_jobs::JobStatus;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
+use crate::core::worker_record::WorkerRecord;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::state::run_state::RunState;
+use crate::gui::state::preview_store::PreviewStore;
 use crate::gui::theme::Theme;
 
 /// One graph pane's world: the frame's [`DocCtx`] and one graph of its document, with that
-/// graph's view, the instance its run results are read through and the camera this frame draws
-/// it through. `Copy`, so it threads through the draw chain like `DrawCtx`.
+/// graph's view and the instance its run results are read through. `Copy`, so it threads through the draw chain like `DrawCtx`.
 ///
 /// Composed per phase, never per frame, as its [`DocCtx`] is.
 #[derive(Clone, Copy, Debug)]
@@ -52,25 +51,21 @@ pub(crate) struct GraphCtx<'a> {
     view: &'a GraphView,
     /// Borrowed, as the context is copied into every node's and a path is 113 bytes.
     through: Option<&'a InstancePath>,
-    /// See [`Self::camera`].
-    camera: Viewport,
 }
 
 impl<'a> GraphCtx<'a> {
-    /// The context of `graph` of `doc`'s document, drawn on `display`.
+    /// The context of `graph` of `doc`'s document.
     ///
     /// # Panics
     /// If the document holds no `graph`, or no view of it.
-    pub(crate) fn of(doc: DocCtx<'a>, graph: GraphId, display: Display) -> Self {
+    pub(crate) fn of(doc: DocCtx<'a>, graph: GraphId) -> Self {
         let document = doc.document();
-        let view = document.view(graph);
         Self {
             doc,
             graph,
             body: document.graphs.graph(graph),
-            view,
+            view: document.view(graph),
             through: document.through(graph),
-            camera: view.viewport.landed(display),
         }
     }
 
@@ -104,22 +99,10 @@ impl<'a> GraphCtx<'a> {
         self.view
     }
 
-    /// The camera the canvas draws and hit-tests through: the stored one
-    /// [landed](Viewport::landed) on this frame's display. Only the gesture that moves the camera
-    /// reads the exact [`GraphView::viewport`].
-    pub(crate) const fn camera(self) -> Viewport {
-        self.camera
-    }
-
     /// The instance whose run results this pane shows: the main graph's own path, or the one a
     /// compound's side names; `None` for a compound shown through none, whose nodes show no run.
     pub(crate) const fn through(self) -> Option<InstancePath> {
         self.through.copied()
-    }
-
-    /// This context drawn through `camera`, the one the frame's record will use.
-    pub(crate) const fn with_camera(self, camera: Viewport) -> Self {
-        Self { camera, ..self }
     }
 
     /// This context read through `through` in place of the pane's instance, as a pinned
@@ -160,8 +143,12 @@ impl<'a> GraphCtx<'a> {
 
     /// The last run's results, for readers that want more of a node than its [`NodeCtx`]
     /// surfaces: its logs, its failure message, the value a preview published.
-    pub(crate) const fn run_state(self) -> &'a RunState {
-        self.doc.run_state()
+    pub(crate) const fn worker_record(self) -> &'a WorkerRecord {
+        self.doc.worker_record()
+    }
+
+    pub(crate) const fn previews(self) -> &'a PreviewStore {
+        self.doc.previews()
     }
 
     pub(crate) const fn shared(self) -> &'a SharedLibrary {

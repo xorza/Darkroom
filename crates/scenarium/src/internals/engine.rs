@@ -7,7 +7,6 @@
 
 use std::mem;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use common::{CancelToken, fs};
 use hashbrown::HashMap;
@@ -363,7 +362,7 @@ impl RunRecord {
     /// the armed events stay empty.
     ///
     /// [`Worker`]: crate::worker::Worker
-    pub(crate) fn published(graph: &TestGraph, status: Arc<RunSummary>) -> Self {
+    pub(crate) fn published(graph: &TestGraph, status: Box<RunSummary>) -> Self {
         let names = NameMap::of(graph);
         let mut outcome = Self {
             ran: Vec::new(),
@@ -465,7 +464,7 @@ impl RunRecord {
 #[derive(Debug)]
 enum Rows {
     Taken(Vec<NodeStatus>),
-    Published(Arc<RunSummary>),
+    Published(Box<RunSummary>),
 }
 
 impl Rows {

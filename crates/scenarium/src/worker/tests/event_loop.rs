@@ -150,7 +150,7 @@ async fn an_event_lambda_panic_ends_the_worker_with_it() {
     w.ended().await;
 
     assert_panicked_with(w.worker.exit(PATIENCE).await, "event loop stopped");
-    assert!(w.worker.send(WorkerMessage::Clear).is_err());
+    assert!(w.worker.send(WorkerMessage::Clear(1)).is_err());
 }
 
 /// An install voids an event fired before it whose emitter it drops: a fire of `Frame Event`
@@ -326,7 +326,7 @@ async fn a_clear_merged_with_an_update_ends_the_loop() {
     let mut w = TestWorker::frames();
     w.settle([w.update(), WorkerMessage::StartEventLoop]).await;
 
-    w.settle([WorkerMessage::Clear, w.update()]).await;
+    w.settle([WorkerMessage::Clear(1), w.update()]).await;
     let last = w.drain().into_iter().rfind(|report| {
         matches!(
             report,

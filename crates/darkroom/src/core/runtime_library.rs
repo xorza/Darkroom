@@ -8,15 +8,12 @@ use scenarium::{Library as ScenariumLibrary, LibraryBuilder};
 use scenarium::{math_library, system_library, worker_events_library};
 
 use crate::core::preview_func;
-use crate::core::view_tap;
 use crate::core::worker_outbox::WorkerOutbox;
 
 #[derive(Debug)]
 pub(crate) struct RuntimeLibrary {
     /// The registry as last composed, replaced whole on a recompose.
     cur: ScenariumLibrary,
-    /// [`Self::cur`] and the func of a view tap, which no list shows.
-    of_runs: ScenariumLibrary,
     model_paths: MlModelPaths,
     /// Kept across recomposes, as a process starts one.
     onnx: OnnxRuntime,
@@ -29,8 +26,7 @@ impl RuntimeLibrary {
     pub(crate) fn new(model_paths: &MlModelPaths, outbox: Arc<WorkerOutbox>) -> Self {
         let onnx = OnnxRuntime::default();
         Self {
-            cur: compose(model_paths, &onnx, &outbox).build(),
-            of_runs: with_taps(compose(model_paths, &onnx, &outbox), &outbox),
+            cur: compose(model_paths, &onnx, &outbox),
             model_paths: model_paths.clone(),
             onnx,
             outbox,
@@ -42,35 +38,19 @@ impl RuntimeLibrary {
             return;
         }
         self.model_paths.clone_from(paths);
-        self.recompose();
-    }
-
-    fn recompose(&mut self) {
-        let compose = || compose(&self.model_paths, &self.onnx, &self.outbox);
-        let (cur, of_runs) = (compose().build(), with_taps(compose(), &self.outbox));
-        (self.cur, self.of_runs) = (cur, of_runs);
+        self.cur = compose(&self.model_paths, &self.onnx, &self.outbox);
     }
 
     pub(crate) const fn cur(&self) -> &ScenariumLibrary {
         &self.cur
     }
-
-    /// The registry a run compiles against.
-    pub(crate) const fn of_runs(&self) -> &ScenariumLibrary {
-        &self.of_runs
-    }
-}
-
-fn with_taps(mut library: LibraryBuilder, outbox: &Arc<WorkerOutbox>) -> ScenariumLibrary {
-    view_tap::register(&mut library, Arc::clone(outbox));
-    library.build()
 }
 
 fn compose(
     model_paths: &MlModelPaths,
     onnx: &OnnxRuntime,
     outbox: &Arc<WorkerOutbox>,
-) -> LibraryBuilder {
+) -> ScenariumLibrary {
     let mut library = LibraryBuilder::default();
     preview_func::register(&mut library, Arc::clone(outbox));
     library.merge(math_library());
@@ -80,7 +60,7 @@ fn compose(
     library.merge(random_library());
     library.merge(image_library());
     library.merge(astro_library(model_paths, onnx));
-    library
+    library.build()
 }
 
 #[cfg(feature = "internals")]
@@ -128,7 +108,7 @@ mod tests {
             image_library(),
             astro_library(&paths, &OnnxRuntime::default()),
         ];
-        let library = compose(&paths, &OnnxRuntime::default(), &Arc::default()).build();
+        let library = compose(&paths, &OnnxRuntime::default(), &Arc::default());
         let (preview, display) = (1, 1);
         assert_eq!(
             library.iter().count(),
@@ -149,8 +129,7 @@ mod tests {
             &MlModelPaths::default(),
             &OnnxRuntime::default(),
             &Arc::default(),
-        )
-        .build();
+        );
         let ports = library.iter().flat_map(|func| {
             let inputs = func.inputs().iter().map(|input| input.data_type);
             inputs.chain(func.outputs().iter().map(|output| output.data_type))
@@ -198,8 +177,7 @@ mod tests {
             &MlModelPaths::default(),
             &OnnxRuntime::default(),
             &Arc::default(),
-        )
-        .build();
+        );
         let mut started = 0;
         for func in &library {
             let mut graphs = GraphSet::default();
@@ -232,7 +210,7 @@ mod tests {
     #[test]
     fn a_set_model_path_is_a_default_and_an_unset_one_is_none() {
         let path_defaults = |paths: &MlModelPaths| -> Vec<PathBuf> {
-            let library = compose(paths, &OnnxRuntime::default(), &Arc::default()).build();
+            let library = compose(paths, &OnnxRuntime::default(), &Arc::default());
             library
                 .iter()
                 .flat_map(|func| func.inputs().iter())

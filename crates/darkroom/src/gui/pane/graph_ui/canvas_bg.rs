@@ -43,8 +43,14 @@ struct Lattice {
 
 impl CanvasBg {
     /// Draws the backdrop in the outer-canvas (screen-local) frame, beneath every wire and node.
-    pub(super) fn draw(&mut self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, pane: Size) {
-        let Viewport { pan, zoom } = graph_ctx.camera();
+    pub(super) fn draw(
+        &mut self,
+        ui: &mut Ui,
+        graph_ctx: GraphCtx<'_>,
+        camera: Viewport,
+        pane: Size,
+    ) {
+        let Viewport { pan, zoom } = camera;
         let theme = graph_ctx.theme();
         let spacing = theme.canvas.dot_spacing;
         if zoom <= f32::EPSILON || spacing <= f32::EPSILON {

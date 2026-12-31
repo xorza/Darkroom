@@ -19,7 +19,7 @@ use crate::worker::protocol::WorkerMessage;
 #[test]
 fn a_replaced_update_drops_its_program_on_merge() {
     let program =
-        || Arc::new(Compiler::default().compile(&GraphSet::default(), &Library::default()));
+        || Arc::new(Compiler::default().compile(&GraphSet::default(), &Library::default(), &[]));
     let (first, second) = (program(), program());
     let mailbox = Mailbox::default();
     mailbox
@@ -100,7 +100,7 @@ async fn what_replaces_a_program_or_a_store_closes_a_batch_that_owes_cache_work(
         program_ids: vec![node],
     };
     let run = || WorkerMessage::RunSinks;
-    let clear = || WorkerMessage::Clear;
+    let clear = || WorkerMessage::Clear(1);
     for (msgs, owing) in [
         (vec![run(), store(), clear(), store()], vec![false]),
         (vec![store(), evict(), flush(), run()], vec![true]),

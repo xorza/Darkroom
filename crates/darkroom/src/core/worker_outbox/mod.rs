@@ -16,13 +16,14 @@ use scenarium::{DynamicValue, ProgramId, RunPhase, WorkerError, WorkerReport};
 /// full-resolution images. A preview in a compound is one program node per instance.
 ///
 /// Each report is merged as it is posted: a report the
-/// [fold](crate::gui::state::run_state::RunState) would overwrite before a frame shows it goes. A hidden window drains nothing, so a
-/// queue that kept each report would grow for as long as an event loop runs. This one holds, back
-/// to the last structural report, at most one `Activity`, one `Completed`, one run error, one
-/// `Fence` and the progress of the run after them, of each node's steps the last; a structural report answers a command or ends the event loop,
-/// so the commands bound their count. Refused: pausing the event loops while the window is
+/// [fold](crate::core::worker_record::WorkerRecord) would overwrite before a frame shows it goes. A
+/// hidden window drains nothing, so a queue that kept each report would grow for as long as an event
+/// loop runs. This one holds, back to the last structural report, at most one `Activity`, one
+/// `Completed`, one run error, one `Fence` and the progress of the run after them, of each node's
+/// steps the last; a structural report answers a command or ends the event loop, so the commands
+/// bound their count. Refused: pausing the event loops while the window is
 /// hidden, as a browser stops `requestAnimationFrame`, which would stop a Watch Directory too; a
-/// `RunState` shared with the worker thread.
+/// `WorkerRecord` shared with the worker thread.
 ///
 /// What a report logs is logged before it is posted ([`WorkerBridge`]), so a merge loses no log
 /// line.
@@ -41,14 +42,15 @@ pub(crate) struct Drained {
 }
 
 impl WorkerOutbox {
-    /// Add `report`, after removing what it supersedes since the last structural report. A clear
-    /// and an eviction take the values with them that the worker let go.
+    /// Add `report`, after removing what it supersedes since the last structural report. A clear, a
+    /// run error and an eviction take the values whose pictures they take, so a value drained with
+    /// one shows no more than a value drained ahead of it.
     pub(crate) fn post(&self, report: WorkerReport) {
         let mut released: Vec<DynamicValue> = Vec::new();
         let mut guard = self.pending.lock_unpoisoned();
         let pending = &mut *guard;
         match &report {
-            WorkerReport::Cleared => {
+            WorkerReport::Cleared(_) | WorkerReport::Error(WorkerError::Exec { .. }) => {
                 released.extend(pending.published.drain().map(|(_, value)| value));
             }
             WorkerReport::Evicted { program_ids, .. } => {
@@ -99,7 +101,7 @@ impl WorkerOutbox {
 const fn is_structural(report: &WorkerReport) -> bool {
     match report {
         WorkerReport::Installed { .. }
-        | WorkerReport::Cleared
+        | WorkerReport::Cleared(_)
         | WorkerReport::Evicted { .. }
         | WorkerReport::Ended => true,
         WorkerReport::Error(error) => !matches!(error, WorkerError::Exec { .. }),
@@ -137,7 +139,7 @@ fn supersedes(new: &WorkerReport, old: &WorkerReport) -> bool {
                 if held == program_id
         ),
         WorkerReport::Installed { .. }
-        | WorkerReport::Cleared
+        | WorkerReport::Cleared(_)
         | WorkerReport::Evicted { .. }
         | WorkerReport::Error(_)
         | WorkerReport::Progress { .. }
