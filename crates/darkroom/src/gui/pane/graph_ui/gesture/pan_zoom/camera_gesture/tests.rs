@@ -60,37 +60,44 @@ fn a_pan_drag_measures_from_its_latch() {
     }
 }
 
-/// What the wheel and a pinch do during a held pan stays: the next frame pans on from it. A drag of
-/// 100 px zoomed by 1.05 about (600, 600) gives (600 − 500 · 1.05, 600 − 600 · 1.05) = (75, −30),
-/// and one more px (76, −30); 40 px scrolled then stay beside the drag, (76, 10). Within 1e-3, as
-/// 1.05 is not an f32. Esc takes the drag's 101 px back and keeps the rest.
+/// What a wheel, a pinch and a touchpad do during a held pan stays: the next frame pans on from it. A
+/// drag of 100 px zoomed by 1.05 about (600, 600), by a pinch or a notch up, gives
+/// (600 − 500 · 1.05, 600 − 600 · 1.05) = (75, −30), and one more px (76, −30); 40 px scrolled then
+/// stay beside the drag, (76, 10). Within 1e-3, as 1.05 is not an f32. Esc takes the drag's 101 px
+/// back and keeps the rest.
 #[test]
 fn a_scroll_during_a_pan_stays() {
-    let mut h = CanvasHarness::new(DocumentFixture::probes(1));
-    h.prime(2);
     let expect = |h: &mut CanvasHarness, want: Vec2| {
         h.frame_applied();
         let pan = camera(h).pan;
         assert!((pan - want).abs().max_element() < 1e-3, "{pan} not {want}");
     };
     let (from, to) = (Vec2::new(500.0, 600.0), Vec2::new(600.0, 600.0));
-    h.ui.press(from, PointerButton::Middle);
-    h.ui.drag_to(to);
-    expect(&mut h, Vec2::new(100.0, 0.0));
-    h.ui.pinch(to, ZoomFactor::new(1.05).unwrap());
-    expect(&mut h, Vec2::new(75.0, -30.0));
-    let on = to + Vec2::X;
-    h.ui.drag_to(on);
-    expect(&mut h, Vec2::new(76.0, -30.0));
-    h.ui.scroll(on, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
-    expect(&mut h, Vec2::new(76.0, 10.0));
-    expect(&mut h, Vec2::new(76.0, 10.0));
-    h.ui.key(Key::Escape);
-    expect(&mut h, Vec2::new(-25.0, 10.0));
-    assert_eq!(camera(&h).zoom, 1.05);
+    for wheel in [false, true] {
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        h.prime(2);
+        h.ui.press(from, PointerButton::Middle);
+        h.ui.drag_to(to);
+        expect(&mut h, Vec2::new(100.0, 0.0));
+        if wheel {
+            h.ui.scroll(to, WheelDelta::notches(Vec2::new(0.0, -1.0)));
+        } else {
+            h.ui.pinch(to, ZoomFactor::new(1.05).unwrap());
+        }
+        expect(&mut h, Vec2::new(75.0, -30.0));
+        let on = to + Vec2::X;
+        h.ui.drag_to(on);
+        expect(&mut h, Vec2::new(76.0, -30.0));
+        h.ui.scroll(on, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
+        expect(&mut h, Vec2::new(76.0, 10.0));
+        expect(&mut h, Vec2::new(76.0, 10.0));
+        h.ui.key(Key::Escape);
+        expect(&mut h, Vec2::new(-25.0, 10.0));
+        assert_eq!(camera(&h).zoom, 1.05);
+    }
 }
 
-/// What the wheel does during a held zoom drag stays. In a 1200 × 800 pane, 200 px down halve the
+/// What a touchpad does during a held zoom drag stays. In a 1200 × 800 pane, 200 px down halve the
 /// zoom from 1 at pan (0, 0) to 0.5 at (300, 200). 40 px scrolled up put the pan at 240, and the
 /// drag goes on from there: its anchor is the camera at twice that zoom about the center, pan
 /// 400 − (400 − 240) · 2 = 80. Esc leaves that one.
@@ -122,6 +129,49 @@ fn a_scroll_during_a_zoom_drag_stays() {
     h.frame_applied();
     assert_eq!(camera(&h), at(0.0, 80.0, 1.0));
     assert!(!h.graph_ui.gestures.camera.in_flight());
+}
+
+/// A wheel's zoom during a held zoom drag stays, and the drag goes on from it. 200 px down halve the
+/// zoom to 0.5 at (300, 200), and a notch up about the pointer makes it 0.525. The same x − y keeps
+/// that camera, and Esc leaves it at twice the zoom about the pane's center. Within 1e-3, as 1.05 is
+/// not an f32.
+#[test]
+fn a_wheel_zoom_during_a_zoom_drag_stays() {
+    let expect = |h: &mut CanvasHarness, want: Viewport| {
+        h.frame_applied();
+        let got = camera(h);
+        assert!(
+            got.pan.distance(want.pan) < 1e-3 && (got.zoom - want.zoom).abs() < 1e-6,
+            "{got:?} not {want:?}"
+        );
+    };
+    let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+    h.prime(2);
+    let from =
+        h.ui.rect(wid::zoom_control(GraphId::Main))
+            .expect("the zoom control shows")
+            .center();
+    let to = from - Vec2::new(200.0, 0.0);
+    h.ui.press(from, PointerButton::Left);
+    h.ui.drag_to(to);
+    h.frame_applied();
+    h.ui.scroll(to, WheelDelta::notches(Vec2::new(0.0, -1.0)));
+    let wheeled = Viewport {
+        pan: to - (to - Vec2::new(300.0, 200.0)) * 1.05,
+        zoom: 0.525,
+    };
+    expect(&mut h, wheeled);
+    h.ui.drag_to(to + Vec2::ONE);
+    expect(&mut h, wheeled);
+    h.ui.key(Key::Escape);
+    let center = h.pane_size() * 0.5;
+    expect(
+        &mut h,
+        Viewport {
+            pan: center - (center - wheeled.pan) * 2.0,
+            zoom: 1.05,
+        },
+    );
 }
 
 /// A camera command during a held drag stays. A pan by 100 px in a 1200 × 800 pane puts the world's

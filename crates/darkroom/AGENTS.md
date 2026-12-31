@@ -199,13 +199,17 @@ run. Refused: a pass-through node, which changes the graph for layout.
   The zooms alone leave the edit, as they read no value and hide no field. Refused: a commit call in
   each command, which the next one forgets; a live commit on every key, an undo step and a rerun a
   letter; a draft that counts as unsaved, which asks and still saves the old value.
-- **One scroll rule on every OS**: a scroll pans, the command key with a scroll zooms about the
-  pointer, and a pinch zooms, as
-  [Figma](https://help.figma.com/hc/en-us/articles/360041065034-Adjust-your-zoom-and-view-options)
-  does; Windows and X11 report a touchpad in lines, so a rule by unit leaves a touchpad no way to
-  pan. Cost: a plain wheel does not zoom. Refused: a setting for it, as
-  [Godot](https://docs.godotengine.org/en/4.3/classes/class_graphedit.html) offers; reading the
-  device through platform code, as
+- **A wheel zooms, a touchpad pans**, on the canvas and in the viewer alike: a wheel's notches zoom
+  about the pointer, as in [Godot](https://docs.godotengine.org/en/4.3/classes/class_graphedit.html)
+  and [ComfyUI](https://docs.comfy.org/interface/settings/lite-graph) by default, a touchpad's pixels
+  pan, and a sideways turn, as Shift makes, pans sideways. The command key with either zooms, and so
+  does a pinch. Cost: Windows and X11 report a touchpad in notches, so there it zooms, and a
+  middle-drag pans; a mouse that reports pixels, as Apple's Magic Mouse, pans. Refused: a wheel that
+  pans, as
+  [Figma](https://help.figma.com/hc/en-us/articles/360041065034-Adjust-your-zoom-and-view-options)'s
+  does, one rule on every OS that puts a mouse's zoom behind a key; every scroll a zoom, which takes a
+  touchpad's pan away everywhere; a setting for it, one more pick; reading the device through platform
+  code, as
   [Blender](https://lists.blender.org/pipermail/bf-blender-cvs/2022-May/173122.html) does.
 - **One value is the drag a canvas holds** (`HeldGesture`), so a second button starts nothing beside
   it and Esc ends it at one place; the camera's drag alone goes on beside any. A held drag takes its

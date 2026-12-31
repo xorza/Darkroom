@@ -1,44 +1,45 @@
 //! [`ZoomRange`]: the zoom algebra a pannable, zoomable surface folds its scroll and pinch input
 //! through, each surface with its own range.
 
-use common::Libm;
 use glam::Vec2;
-use palantir::{Modifiers, ScrollDelta, ScrollInput, Size, Window, ZoomFactor};
+use palantir::{Modifiers, ScrollInput, Size, Window, ZoomFactor};
 
 use crate::core::document::viewport::Viewport;
 
-/// What a scroll does on a surface: `crates/darkroom/AGENTS.md`, "One scroll rule".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScrollAction {
-    Pan,
-    /// The command key is held.
-    Zoom,
-}
+/// The zoom of one wheel notch: small enough that a fast touchpad swipe under the command key, a few
+/// lines in one frame, does not jump.
+const NOTCH_ZOOM: f32 = 1.05;
 
-/// One frame's scroll and pinch input on a surface, as [`ZoomRange::fold_scroll`] reads it.
-#[derive(Clone, Copy, Debug)]
+/// What one frame's scroll and pinch input does on a surface: `crates/darkroom/AGENTS.md`, "A wheel
+/// zooms, a touchpad pans".
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScrollFrame {
-    delta: ScrollDelta,
     /// The pointer, from the surface's corner.
     pivot: Vec2,
-    pane: Size,
-    line_px: f32,
-    action: ScrollAction,
+    /// How far the content scrolls, so the surface's pan goes the other way.
+    scrolled: Vec2,
+    zoom: ZoomFactor,
 }
 
 impl ScrollFrame {
     /// What `scroll` does on a surface of `pane`'s size.
     pub(crate) fn new(window: &Window, scroll: ScrollInput, pane: Size) -> Self {
+        let ScrollInput {
+            delta, local, mods, ..
+        } = scroll;
+        let line_px = window.theme().text.line_height();
+        let (scrolled, turned) = if mods.contains(Modifiers::CTRL) {
+            (Vec2::ZERO, delta.wheel_zoom(NOTCH_ZOOM, line_px))
+        } else {
+            (
+                Vec2::new(delta.pan(line_px, pane).x, delta.wheel.pixels.y),
+                ZoomFactor::from_wheel(NOTCH_ZOOM, delta.wheel.notches.y),
+            )
+        };
         Self {
-            delta: scroll.delta,
-            pivot: scroll.local,
-            pane,
-            line_px: window.theme().text.line_height(),
-            action: if scroll.mods.contains(Modifiers::CTRL) {
-                ScrollAction::Zoom
-            } else {
-                ScrollAction::Pan
-            },
+            pivot: local,
+            scrolled,
+            zoom: turned.combine(delta.zoom),
         }
     }
 }
@@ -54,28 +55,12 @@ pub(crate) struct ZoomRange {
 }
 
 impl ZoomRange {
-    /// Fold one frame's scroll and pinch input into `v`, clamped to this range: a scroll pans, a
-    /// scroll under the command key and a pinch zoom about the cursor. Drag panning stays with
-    /// each caller, whose button policy differs.
+    /// Fold one frame's scroll and pinch input into `v`, clamped to this range. Drag panning stays
+    /// with each caller, whose button policy differs.
     pub(crate) fn fold_scroll(self, v: &mut Viewport, frame: ScrollFrame) {
-        let ScrollFrame {
-            delta,
-            pivot,
-            pane,
-            line_px,
-            action,
-        } = frame;
-        match action {
-            ScrollAction::Pan => v.pan -= delta.pan(line_px, pane),
-            ScrollAction::Zoom => {
-                let delta_y = delta.wheel.pixels.y + delta.wheel.notches.y * line_px;
-                if delta_y != 0.0 {
-                    self.zoom_about(v, pivot, scroll_to_zoom_factor(delta_y));
-                }
-            }
-        }
-        if delta.zoom != ZoomFactor::ONE {
-            self.zoom_about(v, pivot, delta.zoom.get());
+        v.pan -= frame.scrolled;
+        if frame.zoom != ZoomFactor::ONE {
+            self.zoom_about(v, frame.pivot, frame.zoom.get());
         }
     }
 
@@ -97,17 +82,6 @@ impl ZoomRange {
     pub(crate) const fn clamp(self, zoom: f32) -> f32 {
         zoom.clamp(self.min, self.max)
     }
-}
-
-/// Per-pixel base turning a scroll under the command key into a zoom factor. Tuned so a classic
-/// wheel notch (~16-20 logical px) steps the zoom ~4-5% and a fast touchpad swipe (~50-100 px in
-/// one frame) ~13-22%; higher is snappier but jumps on a touchpad.
-const SCROLL_ZOOM_BASE: f32 = 1.0025;
-
-/// Map a one-frame vertical scroll delta (logical px, `+y` = scroll content down) to a zoom
-/// factor: negative (wheel up) zooms in, positive (wheel down) zooms out.
-fn scroll_to_zoom_factor(delta_y: f32) -> f32 {
-    SCROLL_ZOOM_BASE.libm_powf(-delta_y)
 }
 
 #[cfg(test)]

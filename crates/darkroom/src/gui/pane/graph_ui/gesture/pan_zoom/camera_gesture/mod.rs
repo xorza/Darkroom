@@ -119,10 +119,8 @@ impl CameraGesture {
         held.left = move_camera(ctx.graph_ctx(), to, out);
     }
 
-    /// Takes a scroll or a pinch: a wheel or a touchpad swipe pans, and either zooms about the
-    /// cursor under the command key (`crates/darkroom/AGENTS.md`, "One scroll rule"), as a pinch
-    /// does. Palantir gives the scroll delta already negated, so `+y` means "scroll content down" →
-    /// zoom out, and `-y` (wheel up) → zoom in. A held drag goes on from where it leaves the camera.
+    /// Takes a scroll or a pinch, as [`ScrollFrame`] reads it. A held drag goes on from where it
+    /// leaves the camera.
     pub(crate) fn scroll(&mut self, scroll: ScrollInput, ctx: CanvasCtx<'_>, out: &mut Requests) {
         let now = ctx.graph_ctx().view().viewport;
         let mut to = now;

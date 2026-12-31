@@ -287,24 +287,28 @@ fn clicks_drags_and_keys_edit_the_document() {
     assert!(detail.wires.items.is_empty(), "undone: {:?}", detail.wires);
 }
 
-/// A notched wheel pans the canvas as a touchpad does, through the real input path: two lines at
-/// the theme's line height, with the zoom left alone.
+/// A notched wheel zooms the canvas about the pointer, through the real input path: two notches up
+/// over a node's corner are 1.05² = 1.1025, and the corner stays under the pointer.
 #[test]
-fn a_wheel_pans_the_canvas() {
+fn a_wheel_zooms_the_canvas_about_the_pointer() {
     let mut driver = opened(driver(), &[BRIGHTNESS]);
-    let before = driver.app().open_document().document().main_view.viewport;
+    let pos = placed(&driver, BRIGHTNESS);
+    let camera = |driver: &Driver| driver.app().open_document().document().main_view.viewport;
+    let before = camera(&driver);
+    assert_eq!(before.zoom, 1.0, "premise");
+    let pointer = before.pan + pos;
     driver
         .play_all(&[Action::Play(Play::Scroll {
-            at: Locator::point(Vec2::new(800.0, 500.0)),
+            at: Locator::app(EditorTarget::World(pos)),
             delta: WheelDelta::notches(Vec2::new(0.0, -2.0)),
         })])
         .unwrap();
-    let line_px = driver
-        .offscreen()
-        .with_app(|_, ui| ui.theme().text.line_height());
-    let after = driver.app().open_document().document().main_view.viewport;
-    assert_eq!(after.pan, before.pan + Vec2::new(0.0, 2.0 * line_px));
-    assert_eq!(after.zoom, before.zoom);
+    let after = camera(&driver);
+    assert_eq!(after.zoom, ZoomFactor::from_wheel(1.05, -2.0).get());
+    // The stored camera, as the canvas draws the pan landed on a whole pixel. The zoom and its
+    // inverse each round.
+    let under = after.to_world(pointer);
+    assert!(under.distance(pos) < 1e-3, "{under} is not {pos}");
 }
 
 /// A world point resolves to the screen point where the canvas draws it: a node placed at its

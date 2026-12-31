@@ -1,32 +1,10 @@
 use glam::UVec2;
-use palantir::{Harness, WheelDelta};
+use palantir::{Harness, ScrollDelta, WheelDelta};
 
 use super::*;
 
 /// The canvas's range; any range does, and this one has room on both sides of 1:1.
 const RANGE: ZoomRange = ZoomRange { min: 0.1, max: 5.0 };
-
-/// Wheel up zooms in, wheel down zooms out, and each notch multiplies by the same step. The
-/// expected values are `1.00250005722045898^n` in f64, the base being `1.0025` as f32 rounds it, so
-/// they test the formula, not repeat it.
-#[test]
-fn scroll_to_zoom_factor_is_one_step_per_pixel() {
-    assert_eq!(scroll_to_zoom_factor(0.0), 1.0, "no scroll, no zoom");
-    let cases: [(f32, f64); 4] = [
-        (-18.0, 1.045_970_195_001_467_5),
-        (18.0, 0.956_050_186_495_607_6),
-        (-36.0, 1.094_053_648_831_408),
-        (-72.0, 1.196_953_386_521_317_8),
-    ];
-    for (delta, expected) in cases {
-        let got = f64::from(scroll_to_zoom_factor(delta));
-        // `powf` is accurate to one ulp, not correctly rounded.
-        assert!(
-            (got - expected).abs() <= f64::from(f32::EPSILON) * expected,
-            "scroll {delta}: factor {got}, expected {expected}",
-        );
-    }
-}
 
 /// The world point under the pivot stays under it, also when the zoom clamps
 /// and the factor that applies is not the one asked for. A zoom outside the
@@ -53,8 +31,8 @@ fn zoom_about_holds_the_pivot_and_clamps() {
             pan: Vec2::new(-15.0, 75.0),
             zoom: 0.8,
             pivot: Vec2::new(300.0, 200.0),
-            factor: scroll_to_zoom_factor(-36.0),
-            expected_zoom: 0.8 * scroll_to_zoom_factor(-36.0),
+            factor: 1.1,
+            expected_zoom: 0.8 * 1.1,
         },
         Case {
             pan: Vec2::new(10.0, 10.0),
@@ -142,181 +120,96 @@ fn zoom_about_ignores_non_positive_or_non_finite_factor() {
     }
 }
 
-/// A frame reads the scroll's delta and pointer and the theme's line height, and the command key
-/// alone selects the zoom: Shift, which turns a wheel sideways, does not.
+/// A wheel's vertical notches zoom, 1.05 each and up in, whatever lines or pages the system's
+/// setting makes of them; a touchpad's pixels pan both ways, and a sideways turn, as Shift makes of
+/// a wheel, pans by its lines or by a page, max(0.875 × 70, 70 − 40) = 61.25 px. The command key
+/// zooms by both devices' vertical travel, a line of pixels as a notch. A pinch zooms under either.
 #[test]
-fn a_scroll_frame_reads_the_scroll_and_the_command_key() {
-    let delta = ScrollDelta {
-        wheel: WheelDelta {
-            pixels: Vec2::new(1.0, 2.0),
-            ..WheelDelta::ZERO
-        },
-        ..ScrollDelta::default()
-    };
+fn a_scroll_frame_goes_by_the_device_and_the_command_key() {
     let h = Harness::new(UVec2::new(100, 100));
     let line_px = h.window().theme().text.line_height();
-    for (mods, action) in [
-        (Modifiers::NONE, ScrollAction::Pan),
-        (Modifiers::SHIFT, ScrollAction::Pan),
-        (Modifiers::CTRL, ScrollAction::Zoom),
-        (Modifiers::CTRL | Modifiers::SHIFT, ScrollAction::Zoom),
+    let pixels = WheelDelta::pixels(Vec2::new(3.0, -line_px));
+    let notch = WheelDelta::notches(Vec2::new(0.0, -1.0));
+    let three_lines = WheelDelta {
+        lines: Vec2::new(0.0, -3.0),
+        ..notch
+    };
+    let page = WheelDelta {
+        lines: Vec2::ZERO,
+        pages: Vec2::new(0.0, -1.0),
+        ..notch
+    };
+    let sideways = WheelDelta::notches(Vec2::new(2.0, 0.0));
+    let sideways_page = WheelDelta {
+        lines: Vec2::ZERO,
+        pages: Vec2::new(1.0, 0.0),
+        ..sideways
+    };
+    let swipe = Vec2::new(3.0, -line_px);
+    let still = Vec2::ZERO;
+    let none = Modifiers::NONE;
+    let shift = Modifiers::SHIFT;
+    let ctrl = Modifiers::CTRL;
+    for (wheel, pinch, mods, scrolled, zoom) in [
+        (notch, 1.0, none, still, 1.05),
+        (three_lines, 1.0, none, still, 1.05),
+        (page, 1.0, none, still, 1.05),
+        (pixels, 1.0, none, swipe, 1.0),
+        (notch + pixels, 1.0, none, swipe, 1.05),
+        (sideways, 1.0, shift, Vec2::new(2.0 * line_px, 0.0), 1.0),
+        (sideways_page, 1.0, shift, Vec2::new(61.25, 0.0), 1.0),
+        (notch, 1.0, ctrl, still, 1.05),
+        (three_lines, 1.0, ctrl, still, 1.05),
+        (pixels, 1.0, ctrl, still, 1.05),
+        (sideways, 1.0, ctrl, still, 1.0),
+        (WheelDelta::ZERO, 1.5, none, still, 1.5),
+        (WheelDelta::ZERO, 1.5, ctrl, still, 1.5),
     ] {
         let scroll = ScrollInput {
-            delta,
+            delta: ScrollDelta {
+                wheel,
+                zoom: ZoomFactor::new(pinch).unwrap(),
+            },
             at: Vec2::new(30.0, 40.0),
             local: Vec2::new(3.0, 4.0),
             mods,
         };
-        let frame = ScrollFrame::new(h.window(), scroll, Size::new(70.0, 80.0));
-        assert_eq!(frame.action, action, "{mods:?}");
-        assert_eq!(frame.delta, delta);
-        assert_eq!(frame.pivot, Vec2::new(3.0, 4.0));
-        assert_eq!(frame.pane, Size::new(70.0, 80.0));
-        assert_eq!(frame.line_px, line_px);
-    }
-}
-
-/// A frame at the viewport's start, 20 px a line, in an 800 × 600 pane.
-fn frame(action: ScrollAction, delta: ScrollDelta) -> ScrollFrame {
-    ScrollFrame {
-        delta,
-        pivot: Vec2::new(100.0, 50.0),
-        pane: Size::new(800.0, 600.0),
-        line_px: 20.0,
-        action,
-    }
-}
-
-const START: Viewport = Viewport {
-    pan: Vec2::new(10.0, 20.0),
-    zoom: 2.0,
-};
-
-fn folded(frame: ScrollFrame) -> Viewport {
-    let mut v = START;
-    RANGE.fold_scroll(&mut v, frame);
-    v
-}
-
-fn zoomed(factor: f32) -> Viewport {
-    let mut v = START;
-    RANGE.zoom_about(&mut v, Vec2::new(100.0, 50.0), factor);
-    v
-}
-
-/// With no command key every unit pans, on both axes, whatever device sent it: pixels as they
-/// are, lines at 20 px, a page at max(0.875 × 600, 600 − 40) = 560 px. The zoom does not move.
-#[test]
-fn a_scroll_pans_in_every_unit() {
-    let rows = [
-        (
-            ScrollDelta {
-                wheel: WheelDelta {
-                    pixels: Vec2::new(3.0, 4.0),
-                    ..WheelDelta::ZERO
-                },
-                ..ScrollDelta::default()
-            },
-            Vec2::new(7.0, 16.0),
-        ),
-        (
-            ScrollDelta {
-                wheel: WheelDelta {
-                    lines: Vec2::new(1.0, -2.0),
-                    notches: Vec2::new(1.0, -2.0),
-                    ..WheelDelta::ZERO
-                },
-                ..ScrollDelta::default()
-            },
-            Vec2::new(-10.0, 60.0),
-        ),
-        (
-            ScrollDelta {
-                wheel: WheelDelta {
-                    notches: Vec2::new(0.0, 1.0),
-                    pages: Vec2::new(0.0, 1.0),
-                    ..WheelDelta::ZERO
-                },
-                ..ScrollDelta::default()
-            },
-            Vec2::new(10.0, -540.0),
-        ),
-        (
-            ScrollDelta {
-                wheel: WheelDelta {
-                    notches: Vec2::new(0.0, 1.0),
-                    ..WheelDelta::ZERO
-                },
-                ..ScrollDelta::default()
-            },
-            START.pan,
-        ),
-    ];
-    for (delta, pan) in rows {
         assert_eq!(
-            folded(frame(ScrollAction::Pan, delta)),
-            Viewport { pan, zoom: 2.0 },
-            "{delta:?}",
+            ScrollFrame::new(h.window(), scroll, Size::new(70.0, 80.0)),
+            ScrollFrame {
+                pivot: Vec2::new(3.0, 4.0),
+                scrolled,
+                zoom: ZoomFactor::new(zoom).unwrap(),
+            },
+            "{wheel:?}, pinch {pinch}, {mods:?}",
         );
     }
 }
 
-/// Under the command key a scroll zooms about the pointer and pans nothing else: a notch is 20 px
-/// of zoom, and a setting of three lines per notch leaves that step alone.
+/// A frame pans against its travel, then zooms about its pivot. From pan (10, 20) at 2×, a scroll of
+/// (3, 4) pans to (7, 16); doubling about (100, 50) then puts it at 100 − 93 × 2 = −86 and
+/// 50 − 34 × 2 = −18.
 #[test]
-fn a_scroll_under_the_command_key_zooms_by_notches() {
-    let notch = ScrollDelta {
-        wheel: WheelDelta {
-            notches: Vec2::new(0.0, -1.0),
-            lines: Vec2::new(0.0, -1.0),
-            ..WheelDelta::ZERO
-        },
-        ..ScrollDelta::default()
+fn a_fold_pans_then_zooms_about_the_pivot() {
+    let folded = |zoom: f32| {
+        let mut v = Viewport {
+            pan: Vec2::new(10.0, 20.0),
+            zoom: 2.0,
+        };
+        RANGE.fold_scroll(
+            &mut v,
+            ScrollFrame {
+                pivot: Vec2::new(100.0, 50.0),
+                scrolled: Vec2::new(3.0, 4.0),
+                zoom: ZoomFactor::new(zoom).unwrap(),
+            },
+        );
+        v
     };
-    let three_lines = ScrollDelta {
-        wheel: WheelDelta {
-            lines: Vec2::new(0.0, -3.0),
-            ..notch.wheel
-        },
-        ..notch
-    };
-    let one_step = zoomed(scroll_to_zoom_factor(-20.0));
-    assert_ne!(one_step, START);
-    assert_eq!(folded(frame(ScrollAction::Zoom, notch)), one_step);
-    assert_eq!(folded(frame(ScrollAction::Zoom, three_lines)), one_step);
-
-    let pixels = ScrollDelta {
-        wheel: WheelDelta {
-            pixels: Vec2::new(0.0, 8.0),
-            ..WheelDelta::ZERO
-        },
-        ..ScrollDelta::default()
-    };
-    assert_eq!(
-        folded(frame(ScrollAction::Zoom, pixels)),
-        zoomed(scroll_to_zoom_factor(8.0)),
-    );
-
-    // A sideways scroll has no step to zoom by.
-    let sideways = ScrollDelta {
-        wheel: WheelDelta {
-            notches: Vec2::new(1.0, 0.0),
-            lines: Vec2::new(1.0, 0.0),
-            ..WheelDelta::ZERO
-        },
-        ..ScrollDelta::default()
-    };
-    assert_eq!(folded(frame(ScrollAction::Zoom, sideways)), START);
-}
-
-/// A pinch zooms about the pointer with or without the command key.
-#[test]
-fn a_pinch_zooms_under_either_action() {
-    let pinch = ScrollDelta {
-        zoom: ZoomFactor::new(1.5).unwrap(),
-        ..ScrollDelta::default()
-    };
-    for action in [ScrollAction::Pan, ScrollAction::Zoom] {
-        assert_eq!(folded(frame(action, pinch)), zoomed(1.5), "{action:?}");
+    for (zoom, pan, to) in [
+        (1.0, Vec2::new(7.0, 16.0), 2.0),
+        (2.0, Vec2::new(-86.0, -18.0), 4.0),
+    ] {
+        assert_eq!(folded(zoom), Viewport { pan, zoom: to }, "zoom {zoom}");
     }
 }

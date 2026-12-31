@@ -134,7 +134,8 @@ pub(crate) enum ActionParam {
         /// Pointer moves on the way, at least 1.
         steps: Option<NonZeroU32>,
     },
-    /// Scroll there by `delta` logical pixels; a positive `y` scrolls content down.
+    /// Scroll there by `delta` logical pixels, as a touchpad does; a positive `y` scrolls content
+    /// down.
     Scroll {
         at: LocatorParam,
         delta: [Finite; 2],

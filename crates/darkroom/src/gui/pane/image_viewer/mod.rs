@@ -252,9 +252,8 @@ impl ImageViewer {
         }
     }
 
-    /// Do what a row over the image asked: a drag and a scroll pan, and a scroll under the command
-    /// key and a pinch zoom about the cursor. The fit materializes into an explicit viewport on the
-    /// first of them.
+    /// Do what a row over the image asked. A drag materializes the fit into an explicit viewport, and
+    /// so does a scroll or a pinch that moves it: one the zoom range refuses keeps the fit.
     pub(crate) fn answer(
         &mut self,
         window: &Window,
@@ -301,7 +300,9 @@ impl ImageViewer {
                 if let Some(held) = &mut self.pan {
                     held.anchor += to.pan - now.pan;
                 }
-                self.view = Some(to);
+                if to != now {
+                    self.view = Some(to);
+                }
             }
         }
     }

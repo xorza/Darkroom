@@ -319,8 +319,8 @@ impl GraphUi {
         };
 
         // Outer canvas: covers the pane, paints the background and owns input routing for the bare
-        // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` pans
-        // (zooms about the cursor under the command key), `PINCH` zooms about the cursor.
+        // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` a wheel's
+        // zoom and a touchpad's pan, `PINCH` a zoom about the cursor.
         //
         // The rect clip pins the inner subtree's `paint_rect`s to the outer rect: without it, at
         // high zoom one off-screen node panel's screen rect can dwarf the surface and trip

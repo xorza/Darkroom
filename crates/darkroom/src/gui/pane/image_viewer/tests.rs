@@ -6,7 +6,9 @@ use super::*;
 use common::USize2;
 use imaginarium::{Channels, ColorFormat};
 use lens::Choice;
-use palantir::{App, ColorScheme, Commands, Frame, FrameReport, Image, WindowSettings};
+use palantir::{
+    App, ColorScheme, Commands, Frame, FrameReport, Image, WheelDelta, WindowSettings, ZoomFactor,
+};
 use scenarium::{Binding, GraphId, InputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
@@ -508,12 +510,40 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     f.h.release(PointerButton::Left);
     f.frame(&mut viewer);
 
+    // A wheel notch up zooms by 1.05 about the pointer.
+    f.h.scroll(grab, WheelDelta::notches(Vec2::new(0.0, -1.0)));
+    f.frame(&mut viewer);
+    let mut wheeled = Viewport {
+        pan: Vec2::new(40.0, 80.0),
+        zoom: 1.5625,
+    };
+    VIEWER_ZOOM.zoom_about(&mut wheeled, grab, 1.05);
+    assert_eq!(viewer.view, Some(wheeled));
+
     f.h.advance_past_double_click();
     for _ in 0..2 {
         f.h.click(grab);
         f.frame(&mut viewer);
     }
     assert_eq!(viewer.view, None, "fitting again");
+}
+
+/// A 16 × 16 image fits a 800 × 600 pane at 600 / 16 = 37.5, past the zoom range's 32: a notch in
+/// moves nothing and goes on fitting, and one out zooms from the fit.
+#[test]
+fn a_wheel_the_zoom_range_refuses_keeps_the_fit() {
+    let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(16, 16));
+    let mut viewer = f.viewer();
+    f.frame(&mut viewer);
+    f.frame(&mut viewer);
+    let at = Vec2::new(400.0, 300.0);
+    f.h.scroll(at, WheelDelta::notches(Vec2::new(0.0, -1.0)));
+    f.frame(&mut viewer);
+    assert_eq!(viewer.view, None, "still at fit");
+    f.h.scroll(at, WheelDelta::notches(Vec2::new(0.0, 1.0)));
+    f.frame(&mut viewer);
+    let zoom = viewer.view.expect("the notch out moved the view").zoom;
+    assert_eq!(zoom, 37.5 * ZoomFactor::from_wheel(1.05, 1.0).get());
 }
 
 /// The following viewer and one pinned on the preview it follows stand side by side: no widget id
