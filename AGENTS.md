@@ -68,6 +68,9 @@ builds the gate's own test shape, so the gate finds that build fresh. A change
 in `palantir` or `fits-well` also runs that submodule's own gate, from its
 folder, as its `AGENTS.md` says.
 
+A test's 1 s limit is its time alone, `--test-threads 1` with its name as the filter: in the whole
+suite its time also counts the wait for a core.
+
 `cargo real-data [filter]` runs the tests that read the gitignored dataset. A
 change in `simd` also lints the other architecture, with `cargo lint-x86` or
 `cargo lint-aarch64`.
