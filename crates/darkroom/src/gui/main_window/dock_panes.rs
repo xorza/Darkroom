@@ -28,12 +28,12 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::main_window::sheet::keyboard;
+use crate::gui::main_window::sheet::preferences::PreferencesForm;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
 use crate::gui::pane::inspector;
-use crate::gui::pane::preferences::PreferencesForm;
-use crate::gui::pane::reference;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 
@@ -134,7 +134,7 @@ impl DockTabs for DockPanes<'_> {
             TabRef::Preferences => {
                 PreferencesForm { theme: ctx.theme() }.show(ui, self.preferences);
             }
-            TabRef::Reference => reference::show(ui, ctx.theme()),
+            TabRef::Reference => keyboard::show(ui, ctx.theme()),
             TabRef::Inspector(target) => {
                 // A held inspector reads its node's graph through the instance it was pinned to;
                 // the selection's is the active graph's, through the instance its pane shows.

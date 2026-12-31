@@ -31,10 +31,10 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::main_window::sheet::preferences::library_folder_wid;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
-use crate::gui::pane::preferences::library_folder_wid;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
 /// Write an empty document to `path`.

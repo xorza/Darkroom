@@ -65,7 +65,7 @@ use crate::gui::frame::dialog_choice::{
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::main_window::notes;
-use crate::gui::pane::preferences;
+use crate::gui::main_window::sheet::preferences;
 use crate::gui::path_type::PathType;
 use crate::gui::stage::Stage;
 use crate::gui::state::memory_sampler::MemorySampler;

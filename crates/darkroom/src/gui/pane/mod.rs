@@ -8,5 +8,3 @@ pub(crate) mod image_viewer;
 pub(crate) mod inspector;
 pub(crate) mod interface_table;
 pub(crate) mod port_dot;
-pub(crate) mod preferences;
-pub(crate) mod reference;
