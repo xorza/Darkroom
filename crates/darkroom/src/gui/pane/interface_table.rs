@@ -34,7 +34,7 @@ const SCALARS: [DataType; 6] = [
 
 /// What the interface card shows: one compound's interface, and whether the library shares it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InterfaceCard<'a> {
+pub(crate) struct InterfaceTable<'a> {
     /// The card's own id, which every id in it derives from.
     pub(crate) wid: WidgetId,
     pub(crate) theme: &'a Theme,
@@ -48,8 +48,8 @@ pub(crate) struct InterfaceCard<'a> {
     pub(crate) read_only: Option<ReadOnly>,
 }
 
-pub(crate) fn show(ui: &mut Ui, card: InterfaceCard<'_>) {
-    let InterfaceCard {
+pub(crate) fn show(ui: &mut Ui, card: InterfaceTable<'_>) {
+    let InterfaceTable {
         wid,
         theme,
         library,
@@ -230,8 +230,8 @@ struct RowData<'a> {
 
 /// The trigger's caption, with its add while the interface has none, and its row: name and removal,
 /// no moves, as an interface has one trigger at most.
-fn trigger_section(ui: &mut Ui, card: InterfaceCard<'_>, trigger: Option<&EventDecl>) {
-    let InterfaceCard {
+fn trigger_section(ui: &mut Ui, card: InterfaceTable<'_>, trigger: Option<&EventDecl>) {
+    let InterfaceTable {
         theme,
         wid,
         compound,
@@ -447,7 +447,7 @@ mod tests {
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::{AppCommand, PathPick};
     use crate::gui::pane::inspector;
-    use crate::gui::pane::interface_card::{port_wid, shared_wid, trigger_wid};
+    use crate::gui::pane::interface_table::{port_wid, shared_wid, trigger_wid};
     use crate::gui::path_type::PathType;
 
     /// The pick button of a path default asks for a dialog for that default, as the button of a

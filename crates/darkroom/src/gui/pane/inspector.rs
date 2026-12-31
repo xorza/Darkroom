@@ -14,10 +14,10 @@
 //!   editors, which would drift from the node's.
 
 use palantir::{
-    Block, Border, Chrome, ClipMode, Configure, Corners, Panel, RgbaF32, Scroll, Sense, SizeSpec,
-    Sizing, Spacing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Block, Chrome, ClipMode, Configure, Panel, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing,
+    Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{DataType, GraphId, LogLevel, NodeAddr};
+use scenarium::{GraphId, LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
@@ -31,7 +31,8 @@ use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::header;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
-use crate::gui::pane::interface_card::{self, InterfaceCard};
+use crate::gui::pane::interface_table::{self, InterfaceTable};
+use crate::gui::pane::port_dot::PortDot;
 use crate::gui::port_ref::PortRef;
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
@@ -221,7 +222,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     }
     if let Some(compound) = node.shows_interface() {
         let document = node.graph_ctx.document();
-        let card = InterfaceCard {
+        let table = InterfaceTable {
             wid: base.with(compound),
             theme,
             library,
@@ -231,7 +232,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
             has_library_folder: node.graph_ctx.shared().has_folder(),
             read_only: document.read_only(GraphId::Compound(compound)),
         };
-        interface_card::show(ui, card);
+        interface_table::show(ui, table);
     }
     // This node's lines from the last run, level-colored, capped to the most recent few, in a
     // card of their own so they read as the run's record, not as the node's fields.
@@ -375,52 +376,6 @@ fn line<'a>(ui: &mut Ui, text: impl Into<TextInput<'a>>, style: TextStyle) {
         .show(ui);
 }
 
-/// A port's dot as the node paints it: a disc in its type's hue, a ring for an input that takes
-/// any type, or a blank for an input that takes only a constant, which the node draws no port
-/// for; the blank keeps the names in one column.
-#[derive(Clone, Copy, Debug)]
-struct PortDot {
-    color: RgbaF32,
-    fill: DotFill,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DotFill {
-    Disc,
-    Ring,
-    Blank,
-}
-
-impl PortDot {
-    const BLANK: Self = Self {
-        color: RgbaF32::TRANSPARENT,
-        fill: DotFill::Blank,
-    };
-
-    fn of(graph_ctx: GraphCtx<'_>, data_type: DataType) -> Self {
-        Self {
-            color: graph_ctx.port_color(data_type),
-            fill: if data_type == DataType::Any {
-                DotFill::Ring
-            } else {
-                DotFill::Disc
-            },
-        }
-    }
-
-    fn show(self, ui: &mut Ui, theme: &Theme, wid: WidgetId) {
-        let side = theme.port.row_dot;
-        let corners = Corners::all(side * 0.5);
-        let chrome = match self.fill {
-            DotFill::Disc => Chrome::rounded(self.color, corners),
-            DotFill::Ring => Chrome::rounded(RgbaF32::TRANSPARENT, corners)
-                .with_border(Border::new(self.color, theme.stroke.line)),
-            DotFill::Blank => Chrome::NONE,
-        };
-        Block::new().id(wid).size(side).chrome(chrome).show(ui);
-    }
-}
-
 /// One port row on one line: the port's dot, the name in the muted ink, its type the name's
 /// tooltip, and at the right what the caller records there: an input's value, an output's type.
 #[derive(Debug)]
@@ -536,7 +491,7 @@ pub(crate) mod test_internals {
 mod tests {
     use super::*;
     use palantir::ColorScheme;
-    use scenarium::{InputPort, NodeId, PortId};
+    use scenarium::{DataType, InputPort, NodeId, PortId};
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
@@ -554,7 +509,7 @@ mod tests {
     }
 
     /// Two inspectors side by side on one node share no widget id: on a func's node, and on an
-    /// instance, whose interface card shows its fields twice.
+    /// instance, whose interface table shows its fields twice.
     #[test]
     fn two_inspectors_of_one_node_share_no_id() {
         use scenarium::{Compound, CompoundId, InputDecl, Interface, Numbered, Ports};
@@ -853,37 +808,6 @@ mod tests {
         };
         assert!(shows_mark(&mut h, instance));
         assert!(!shows_mark(&mut h, probe));
-    }
-
-    /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
-    /// port's ink, and a type the library does not register is a disc in that neutral ink.
-    #[test]
-    fn a_port_dot_wears_its_type_hue() {
-        use scenarium::CustomTypeId;
-
-        use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
-
-        let fixture = GraphCtxFixture::default();
-        let (ctx, theme) = (fixture.graph_ctx(), &fixture.theme);
-        let float = PortDot::of(ctx, DataType::Float);
-        assert_eq!(
-            (float.color, float.fill),
-            (theme.type_colors.float, DotFill::Disc)
-        );
-        let any = PortDot::of(ctx, DataType::Any);
-        assert_eq!((any.color, any.fill), (theme.port.input, DotFill::Ring));
-        assert_ne!(float.color, any.color);
-        let unknown = DataType::Custom(CustomTypeId::from_u128(77));
-        assert_ne!(
-            theme.port_color(unknown),
-            theme.port.input,
-            "premise: it has a hue"
-        );
-        let unknown = PortDot::of(ctx, unknown);
-        assert_eq!(
-            (unknown.color, unknown.fill),
-            (theme.port.input, DotFill::Disc)
-        );
     }
 
     /// The callout shows a failure's message, and nothing for a failure without one or any
