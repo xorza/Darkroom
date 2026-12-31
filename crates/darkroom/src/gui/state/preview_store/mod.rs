@@ -248,7 +248,12 @@ impl PreviewStore {
 
     /// Whether `program_id` has a value here, or one converting.
     pub(crate) fn holds(&self, program_id: ProgramId) -> bool {
-        self.entries.contains_key(&program_id) || self.converting.contains_key(&program_id)
+        self.entries.contains_key(&program_id) || self.converts(program_id)
+    }
+
+    /// Whether a newer value of `program_id` than the shown one is on its way.
+    pub(crate) fn converts(&self, program_id: ProgramId) -> bool {
+        self.converting.contains_key(&program_id)
     }
 
     /// Queue a preview node's published value for conversion under `stretch`, its node's Display.

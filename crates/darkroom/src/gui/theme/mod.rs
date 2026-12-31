@@ -173,13 +173,14 @@ impl Theme {
         hues.ramp[usize::try_from(slot).expect("a slot is below the ramp's length")]
     }
 
-    /// The ink of a node's last-run `status` in its footer and its inspector: the muted ink for a
-    /// node that did not run, and for one another's failure stopped.
+    /// The ink of a node's last-run `status` in its footer and its inspector: a hue only where the
+    /// node asks for attention, so a good run reads as quietly as one that did not happen.
     pub(crate) const fn exec_ink(&self, status: &ExecStatus) -> RgbaF32 {
         match status {
-            ExecStatus::None | ExecStatus::Skipped(_) => self.ink.muted,
-            ExecStatus::Cached => self.status.info,
-            ExecStatus::Executed(_) => self.status.success,
+            ExecStatus::None
+            | ExecStatus::Skipped(_)
+            | ExecStatus::Cached
+            | ExecStatus::Executed(_) => self.ink.muted,
             ExecStatus::Running { .. } => self.status.busy,
             ExecStatus::MissingInputs(_) => self.status.warning,
             ExecStatus::Errored(_) => self.status.error,
@@ -229,27 +230,12 @@ impl Theme {
         Chrome::rounded(self.card.fill, self.radius.card).with_shadow(self.elevation.resting)
     }
 
-    /// The corner radius of a footer strip seated flush inside a card's stroke: the card's radius
-    /// less the stroke, else the strip's corner leaves a wedge of fill between it and a
-    /// selection-lit stroke.
-    #[inline]
-    pub(crate) fn card_inner_radius(&self) -> f32 {
-        (self.radius.card - self.card.border_width).max(0.0)
-    }
-
-    /// The corner radius of a strip seated flush inside a floating panel's hairline, a dialog's
-    /// footer: the float radius less the hairline, as [`Self::card_inner_radius`] is a card's.
-    #[inline]
-    pub(crate) fn float_inner_radius(&self) -> f32 {
-        (self.radius.float - self.stroke.hairline).max(0.0)
-    }
-
-    /// A footer strip's chrome: the surround fill, rounded on its bottom two corners at `radius`,
-    /// the inner radius of the surface it closes, so it seats inside that surface's stroke. A
-    /// node's fact strip and a dialog's button row are one band: the surround the top bar
-    /// and the tab strips sit on, as Fluent's dialog sets its commands on a band of their own
+    /// A dialog's footer strip: the surround fill, rounded on its bottom two corners at the float
+    /// radius less the panel's hairline, so it seats inside that line. The surround the top bar and
+    /// the tab strips sit on, as Fluent's dialog sets its commands on a band of their own
     /// ([ContentDialog](https://learn.microsoft.com/windows/apps/design/controls/dialogs-and-flyouts/dialogs)).
-    pub(crate) fn footer_chrome(&self, radius: f32) -> Chrome {
+    pub(crate) fn dialog_footer_chrome(&self) -> Chrome {
+        let radius = (self.radius.float - self.stroke.hairline).max(0.0);
         Chrome::rounded(
             self.colors.surround_bg,
             Corners::new(0.0, 0.0, radius, radius),

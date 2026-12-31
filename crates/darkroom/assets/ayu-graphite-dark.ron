@@ -49,7 +49,6 @@
 
     // Status — what a node's head says about its last run.
     status_success: "#8bdd79",    // success                      green_bright
-    status_info:    "#44b5ff",    // accent                       blue_bright
     status_busy:    "#a4a4a4",    // text_muted                   gray_6
     status_warning: "#fa993b",    // syn_keyword                  orange_bright
     status_error:   "#ff8b8c",    // error                        red_bright

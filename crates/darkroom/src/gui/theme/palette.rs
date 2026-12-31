@@ -71,8 +71,6 @@ pub(crate) struct Palette {
     pub(crate) badge_kind: RgbaF32,
     /// It worked / it ran.
     pub(crate) status_success: RgbaF32,
-    /// It was reused from cache.
-    pub(crate) status_info: RgbaF32,
     /// It is happening right now.
     pub(crate) status_busy: RgbaF32,
     /// It is incomplete but not broken.

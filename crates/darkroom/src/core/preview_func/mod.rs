@@ -19,7 +19,7 @@ use crate::core::worker_outbox::WorkerOutbox;
 /// Stable `FuncId` for the preview node. Persisted in documents, so it must never change.
 const PREVIEW_FUNC_ID: FuncId = FuncId::literal("7d08e8c7-fd22-46d4-bb86-c0bd3c9e76fe");
 
-const VALUE_PORT: PortId = PortId::new(1);
+pub(crate) const VALUE_PORT: PortId = PortId::new(1);
 
 /// The port of how a preview's picture maps an image to the screen.
 pub(crate) const DISPLAY_PORT: PortId = PortId::new(2);

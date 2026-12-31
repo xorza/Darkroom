@@ -1,5 +1,4 @@
 use std::mem;
-use std::sync::Arc;
 
 use glam::{UVec2, Vec2};
 use palantir::{EditableLabel, PointerButton};
@@ -13,7 +12,6 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
-use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
@@ -25,20 +23,20 @@ use crate::gui::port_ref::PortRef;
 /// Room for the node and the cache menu opened below its header.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
 
-/// The header is one row: run, the title, then the cache and inspect buttons pinned right, each
-/// centered on one line. A button is its 16 px icon with 6 px a side, 16 + 2 · 6 = 28 square at
-/// zoom 1.
+/// The header is one row: the title, then the inspect and cache buttons pinned right, each centered
+/// on one line. A button is its 16 px icon with 6 px a side, 16 + 2 · 6 = 28 square at zoom 1.
 #[test]
-fn the_header_is_one_row_of_run_title_cache_and_inspect() {
+fn the_header_is_one_row_of_title_inspect_and_cache() {
     let mut h = CanvasHarness::sized(DocumentFixture::probes(1), SURFACE);
     let node_id = h.node(0);
     h.prime(2);
+    h.ui.hover(wid::rename(GraphId::Main, node_id));
+    h.prime(2);
     let rect = |h: &CanvasHarness, id| h.ui.rect(id).expect("recorded");
     let row = [
-        wid::of_node("run_button", GraphId::Main, node_id),
         wid::rename(GraphId::Main, node_id),
-        cache_button_wid(GraphId::Main, node_id),
         wid::inspect_button(GraphId::Main, node_id),
+        cache_button_wid(GraphId::Main, node_id),
     ]
     .map(|id| rect(&h, id));
     for pair in row.windows(2) {
@@ -46,15 +44,117 @@ fn the_header_is_one_row_of_run_title_cache_and_inspect() {
         let center = |r: palantir::Rect| r.min.y + r.size.h * 0.5;
         assert!((center(pair[0]) - center(pair[1])).abs() < 1.0, "{pair:?}");
     }
-    for button in &row[2..] {
+    for button in &row[1..] {
         assert_eq!((button.size.w, button.size.h), (28.0, 28.0), "{button:?}");
     }
     let body = h.node_rect(node_id);
     assert_eq!(
-        row[3].max().x + 12.0,
+        row[2].max().x + 12.0,
         body.max().x - 2.0,
-        "the inspect button ends the row"
+        "the cache button ends the row"
     );
+}
+
+/// A node at rest shows no control but one that is on: a probe that keeps its result always shows
+/// its cache button, a sink that is off its disable button, and neither its inspect button. Under
+/// the pointer, or selected, each shows all it has, and none of it moves the node's edge or a
+/// button.
+#[test]
+fn a_control_at_rest_shows_only_where_it_is_on() {
+    use crate::core::document::item_id::ItemId;
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Reach {
+        Rest,
+        Hover,
+        Selected,
+    }
+    for (on, reach) in [
+        (false, Reach::Rest),
+        (true, Reach::Rest),
+        (true, Reach::Hover),
+        (false, Reach::Hover),
+        (false, Reach::Selected),
+    ] {
+        let mut fixture = DocumentFixture::probes(1);
+        let sink = fixture.node_at(Vec2::new(40.0, 300.0));
+        let mut h = CanvasHarness::sized(fixture, SURFACE);
+        let probe = h.node(0);
+        h.prime(2);
+        let widths = [probe, sink].map(|node| h.node_rect(node).size);
+        let graph = h.document_mut().graphs.main_mut();
+        if on {
+            *graph.find_mut(probe).unwrap().cache_mut().unwrap() = CacheMode::ALWAYS;
+            graph.find_mut(sink).unwrap().disabled = true;
+        }
+        let disable = wid::of_node("disable_button", GraphId::Main, sink);
+        let cache = cache_button_wid(GraphId::Main, probe);
+        for (node, mark) in [(probe, cache), (sink, disable)] {
+            match reach {
+                Reach::Rest => {}
+                Reach::Hover => {
+                    h.ui.hover(wid::rename(GraphId::Main, node));
+                }
+                Reach::Selected => {
+                    h.document_mut().main_view.selected = [ItemId::Node(node)].into();
+                }
+            }
+            h.prime(2);
+            // A hidden control is laid out and not listed.
+            let widgets = h.ui.widgets(None);
+            let shows = |id| widgets.iter().any(|widget| widget.id == id);
+            let reached = reach != Reach::Rest;
+            assert_eq!(shows(mark), on || reached, "{node:?}: {on} {reach:?}");
+            assert_eq!(
+                shows(wid::inspect_button(GraphId::Main, node)),
+                reached,
+                "{node:?}: {on} {reach:?}"
+            );
+        }
+        assert_eq!([probe, sink].map(|node| h.node_rect(node).size), widths);
+    }
+}
+
+/// A running node draws its progress under its name, as wide as the row between its insets and
+/// 2 px thick, and the node is as tall as at rest. The line fills by the steps done.
+#[test]
+fn a_running_nodes_progress_is_a_line_under_its_name() {
+    use std::time::Instant;
+
+    use scenarium::{NodeStep, ProgramId, RunPhase};
+
+    use crate::gui::pane::graph_ui::node_ui::header::fraction;
+
+    let mut h = CanvasHarness::sized(DocumentFixture::probes(1), SURFACE);
+    let node_id = h.node(0);
+    let line = wid::of_node("progress", GraphId::Main, node_id);
+    h.prime(2);
+    assert_eq!(h.ui.rect(line), None, "no line at rest");
+    let height = h.node_rect(node_id).size.h;
+    let at = Instant::now();
+    h.ctx
+        .progress(ProgramId::from(node_id), RunPhase::Started { at });
+    // The spinner's own wakes only paint, so each frame is asked for.
+    for _ in 0..2 {
+        h.ui.command(|_| {});
+        h.prime(1);
+    }
+    let (track, body) = (h.ui.rect(line).expect("a line"), h.node_rect(node_id));
+    assert_eq!(track.size.h, 2.0);
+    // The body's 2 px stroke and the row's 12 px inset a side.
+    assert_eq!(track.min.x, body.min.x + 14.0);
+    assert_eq!(track.max().x, body.max().x - 14.0);
+    let title = h.ui.rect(wid::rename(GraphId::Main, node_id)).unwrap();
+    assert!(title.max().y <= track.min.y, "{title:?} over {track:?}");
+    assert_eq!(body.size.h, height);
+
+    let step = |done, total| NodeStep {
+        label: "Registering",
+        done,
+        total,
+    };
+    let filled = [step(0, 80), step(20, 80), step(80, 80), step(0, 0)].map(fraction);
+    assert_eq!(filled, [0.0, 0.25, 1.0, 0.0]);
 }
 
 /// A ghost node with no name of its own is titled by its func's saved name, and one nothing saved
@@ -98,12 +198,12 @@ fn a_ghost_nodes_title_is_the_name_it_saved() {
 }
 
 /// A node's own trigger hangs on its left edge at the header's middle, as an input port's circle
-/// hangs on its row: its center on the body's left edge, level with the title, and the run button
-/// keeps the place it has on a node with no trigger.
+/// hangs on its row: its center on the body's left edge, level with the title, which keeps the
+/// place it has on a node with no trigger.
 #[test]
 fn a_nodes_own_trigger_hangs_on_its_left_edge_level_with_the_title() {
-    // A glyph hung on the edge lands 1/320 px past it, so the edge, the title's middle and the run
-    // button are held to 0.01 px, far under what a screen shows.
+    // A glyph hung on the edge lands 1/320 px past it, so the edge, the title's middle and its
+    // start are held to 0.01 px, far under what a screen shows.
     const SUBPIXEL: f32 = 0.01;
     let mut fixture = DocumentFixture::probes(1);
     let sink = fixture.node_at(Vec2::new(40.0, 300.0));
@@ -135,14 +235,11 @@ fn a_nodes_own_trigger_hangs_on_its_left_edge_level_with_the_title() {
         (middle(trigger) - middle(title)).abs() < SUBPIXEL,
         "{trigger:?} level with {title:?}"
     );
-    let run_offset = |h: &CanvasHarness, node_id| {
-        rect(h, wid::of_node("run_button", GraphId::Main, node_id))
-            .min
-            .x
-            - h.node_rect(node_id).min.x
+    let title_offset = |h: &CanvasHarness, node_id| {
+        rect(h, wid::rename(GraphId::Main, node_id)).min.x - h.node_rect(node_id).min.x
     };
     assert!(
-        (run_offset(&h, sink) - run_offset(&h, probe)).abs() < SUBPIXEL,
+        (title_offset(&h, sink) - title_offset(&h, probe)).abs() < SUBPIXEL,
         "the trigger takes no room in the row"
     );
 }
@@ -208,6 +305,8 @@ fn pick(from: CacheMode, row: usize) -> Pick {
         .unwrap()
         .cache_mut()
         .unwrap() = from;
+    h.prime(2);
+    h.ui.hover(wid::rename(GraphId::Main, node_id));
     h.prime(2);
     let button =
         h.ui.rect(cache_button_wid(GraphId::Main, node_id))
@@ -333,6 +432,8 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
     };
     for node_id in [ids[0], ids[1]] {
         h.prime(2);
+        h.ui.hover(wid::rename(GraphId::Main, node_id));
+        h.prime(2);
         h.ui.click(
             h.ui.rect(wid::inspect_button(GraphId::Main, node_id))
                 .expect("the widget shows")
@@ -345,33 +446,6 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
             BTreeSet::from([ItemId::Node(node_id)])
         );
         assert_eq!(inspectors(&h), 1, "one inspector tab");
-    }
-}
-
-/// A preview node is a sink, and says so with one kind mark between its title and the controls
-/// pinned right, not a mark for each kind.
-#[test]
-fn a_preview_node_shows_one_kind_mark_after_its_title() {
-    let mut fixture = DocumentFixture::default();
-    let preview = fixture.add(&preview_func::func(Arc::default()));
-    let mut h = CanvasHarness::sized(fixture, SURFACE);
-    h.prime(2);
-    let title =
-        h.ui.rect(wid::rename(GraphId::Main, preview))
-            .expect("recorded");
-    let mark =
-        h.ui.rect(wid::of_node("kind_mark", GraphId::Main, preview))
-            .expect("a preview has a kind mark");
-    let disable =
-        h.ui.rect(wid::of_node("disable_button", GraphId::Main, preview))
-            .expect("a sink can be disabled");
-    assert!(title.max().x <= mark.min.x && mark.max().x <= disable.min.x);
-    for gone in ["sink_mark", "impure_mark"] {
-        assert_eq!(
-            h.ui.rect(wid::of_node(gone, GraphId::Main, preview)),
-            None,
-            "{gone}"
-        );
     }
 }
 
@@ -476,7 +550,7 @@ fn an_instance_has_a_trigger_while_its_interface_declares_one() {
     )));
 }
 
-/// An instance wears a compound mark after its title and a func's node none; a press opens the
+/// An instance wears a compound mark after its title, at rest too, and a func's node none; a press opens the
 /// compound through the instance. The glyph says whether the compound takes edits (small graph), is
 /// locked (padlock) or follows the library (chain).
 #[test]

@@ -3,7 +3,7 @@
 use palantir::widget::Recorder;
 use palantir::{
     Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Sense, StatefulLook,
-    TextStyleOverrides, WidgetId, WidgetLook,
+    TextStyleOverrides, Visibility, WidgetId, WidgetLook,
 };
 
 use crate::gui::theme::Theme;
@@ -33,6 +33,7 @@ pub(crate) struct IconButton {
     kind: Kind,
     selected: bool,
     disabled: bool,
+    visibility: Visibility,
 }
 
 impl IconButton {
@@ -50,6 +51,7 @@ impl IconButton {
             kind: Kind::Press,
             selected: false,
             disabled: false,
+            visibility: Visibility::Visible,
         }
     }
 
@@ -67,7 +69,14 @@ impl IconButton {
             kind: Kind::Mark,
             selected: false,
             disabled: false,
+            visibility: Visibility::Visible,
         }
+    }
+
+    /// A hidden button keeps its place and answers nothing.
+    pub(crate) const fn visibility(mut self, visibility: Visibility) -> Self {
+        self.visibility = visibility;
+        self
     }
 
     pub(crate) const fn selected(mut self, selected: bool) -> Self {
@@ -90,6 +99,7 @@ impl IconButton {
             kind,
             selected,
             disabled,
+            visibility,
         } = self;
         let control = theme.icon.control;
         let (inset, side) = (control.inset, control.icon);
@@ -99,6 +109,7 @@ impl IconButton {
         };
         let button = Button::new()
             .id(wid)
+            .visibility(visibility)
             .size(control.side())
             .sense(sense)
             .focusable(false)

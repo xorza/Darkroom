@@ -94,7 +94,7 @@ impl ConfirmDialog<'_> {
                     .padding((inset, theme.space.lg))
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
-                    .chrome(theme.footer_chrome(theme.float_inner_radius()))
+                    .chrome(theme.dialog_footer_chrome())
                     .show(ui, |ui| {
                         leading(ui);
                         support::hspacer(ui, "confirm_dialog_spacer");
@@ -261,7 +261,7 @@ mod tests {
             "flush at the bottom"
         );
         assert_eq!(
-            theme.footer_chrome(theme.float_inner_radius()),
+            theme.dialog_footer_chrome(),
             Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 13.0, 13.0))
         );
 

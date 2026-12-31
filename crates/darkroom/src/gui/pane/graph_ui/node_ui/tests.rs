@@ -108,8 +108,12 @@ fn a_read_only_compounds_nodes_offer_no_edit() {
             let shown = widgets.iter().find(|widget| widget.id == wid);
             shown.map(|widget| widget.disabled)
         };
+        h.ui.hover(wid::rename(graph, producer));
+        h.prime(2);
         let disable = wid::of_node("disable_button", graph, producer);
         assert_eq!(disabled(&h, disable), Some(locked), "disable");
+        h.ui.hover(wid::rename(graph, consumer));
+        h.prime(2);
         let inspect = wid::inspect_button(graph, consumer);
         assert_eq!(disabled(&h, inspect), Some(false), "inspect");
 

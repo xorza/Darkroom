@@ -1,15 +1,20 @@
-//! Node header: the title and the node's controls (run, kind mark, disable, cache menu and inspect)
-//! in one row, drawn as the first child of each node body by
-//! [`crate::gui::pane::graph_ui::node_ui::NodeUi`] over a rule that divides it from the ports. What
-//! each control does is this module's business; how one looks belongs to [`IconButton`].
+//! Node header: the title and the node's controls (inspect, disable and the cache menu) in one row
+//! over the line of a run's progress, drawn as the first child of each node body by
+//! [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. What each control does is this module's
+//! business; how one looks belongs to [`IconButton`].
+//!
+//! - **A control shows while the pointer is over the node or it is selected**, and stands at rest
+//!   only as a mark, where it is on: the node is off, or keeps its result otherwise than by
+//!   default. A hidden one keeps its place, so nothing in the row moves, and the two that can
+//!   stand end the row.
 
 use std::collections::BTreeSet;
 
 use palantir::{
-    Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, Separator, SizeSpec,
-    VAlign, WidgetId,
+    Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, ProgressBar,
+    SizeSpec, Sizing, Spacing, VAlign, Visibility, WidgetId,
 };
-use scenarium::{CacheMode, GraphId, Keep, NodeId, ProgramId, TriggerPort};
+use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, TriggerPort};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
@@ -27,10 +32,13 @@ use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
+use crate::gui::pane::graph_ui::node_ui::port_row;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::port_ref::PortKind;
+use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
+use crate::gui::theme::palantir_bridge::PROGRESS_LINE_THICKNESS;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
@@ -41,12 +49,12 @@ use crate::gui::widgets::support;
 /// doesn't collapse when the draft is emptied.
 const NODE_NAME_MIN_WIDTH: f32 = 40.0;
 
-/// A node's own trigger, the first item of its header row: an event-colored arrow into the node,
-/// hung on its left edge at the header's middle as an input port's circle hangs on its row. It is a
-/// drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
+/// A node's own trigger, the first item of its header row, or of a preview's footer row, whose title
+/// row holds the input: an event-colored arrow into the node, hung on its left edge at the row's
+/// middle as an input port's circle hangs on its row. It is a drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
 /// feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
 /// dimmed, where nothing starts or lands.
-fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
+pub(super) fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
     let (theme, graph, own) = (
         node.theme(),
@@ -86,69 +94,91 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
     }
 }
 
-/// The header row: the node's own trigger, the run button, the title and its kind or compound mark,
-/// then, pinned right by a `FILL` spacer, the disable, cache and inspect buttons.
+/// The header: the node's own trigger, or a preview's input, the title and an instance's compound
+/// mark, then, pinned right by a `FILL` spacer, the controls; the progress line under them.
 pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let (theme, node) = (record.node.theme(), record.node);
+    let words = record.draw_ctx.words();
     Panel::hstack()
         .id_salt("header")
-        .visibility(record.draw_ctx.words())
         .size(SizeSpec::FILL_W)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
-            own_trigger(ui, record);
-            if let Some(program_id) = node.runnable() {
-                run_button(ui, node, program_id);
+            if node.preview() {
+                port_row::preview_input(ui, record);
+            } else {
+                own_trigger(ui, record);
             }
-            title(ui, record);
-            kind_mark(
-                ui,
-                node,
-                wid::of_node("kind_mark", node.graph_ctx.graph(), node.node_id),
-            );
-            compound_mark(
-                ui,
-                node,
-                wid::of_node("compound_mark", node.graph_ctx.graph(), node.node_id),
-            );
-            support::hspacer(ui, "header_spacer");
-            if node.can_disable() {
-                disable_button(ui, node);
-            }
-            if node.cacheable() {
-                cache_button(ui, node);
-            }
-            let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
-            // Select this node alone, and show the inspector.
-            IconButton::press(
-                Icon::Inspect,
-                wid::inspect_button(graph, node_id),
-                theme.ink.text,
-                "Inspect — values, status, log",
-            )
-            .show(ui, theme)
-            .on_click(ui, move |_| {
-                UiAction::edit(
-                    graph,
-                    GraphIntent::SetSelection {
-                        to: BTreeSet::from([ItemId::Node(node_id)]),
-                    },
-                )
-            })
-            .on_click(ui, |_| {
-                UiAction::Document(DocumentRequest::Show(PaneKind::Inspector.tab()))
-            });
+            Panel::hstack()
+                .id_salt("header_words")
+                .visibility(words)
+                .size(SizeSpec::FILL_W)
+                .gap(theme.space.xs)
+                .child_align(VAlign::Center)
+                .show(ui, |ui| {
+                    title(ui, record);
+                    compound_mark(
+                        ui,
+                        node,
+                        wid::of_node("compound_mark", node.graph_ctx.graph(), node.node_id),
+                    );
+                    support::hspacer(ui, "header_spacer");
+                    controls(ui, record);
+                });
         });
-    // The rule goes with the words: a node at the title level reads as one face.
-    Separator::horizontal()
-        .visibility(record.draw_ctx.words())
-        .show(ui);
+    progress_line(ui, node, words);
 }
 
-/// The one mark saying what kind of node this is, after its title on the node and in the inspector:
-/// the sink icon for a sink, else the impure icon; the tooltip names every kind. Nothing for a node
+/// The node's controls, those at rest hidden in place. The cache menu holds them shown while it is
+/// open, as the pointer is then over the menu.
+fn controls(ui: &mut Ui, record: &NodeRecord<'_>) {
+    let node = record.node;
+    let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
+    let reached = node.hovered()
+        || record.draw_ctx.is_selected(ItemId::Node(node_id))
+        || Menu::is_open(ui, cache_button_wid(graph, node_id));
+    let shown = |on: bool| {
+        if reached || on {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        }
+    };
+    inspect_button(ui, node, shown(false));
+    if node.can_disable() {
+        disable_button(ui, node, shown(node.disabled()));
+    }
+    if let Some(cache) = node.cache().filter(|_| node.cacheable()) {
+        cache_button(ui, node, cache, shown(cache != CacheMode::AUTO));
+    }
+}
+
+/// How far a running node is, a thin line under its name: its own steps, or the track alone where it
+/// reports none. Its height is kept at rest, so a run moves nothing.
+fn progress_line(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
+    let inset = node.theme().space.md;
+    Panel::hstack()
+        .id_salt("progress_line")
+        .visibility(words)
+        .size((Sizing::FILL, PROGRESS_LINE_THICKNESS))
+        .padding(Spacing::xy(inset, 0.0))
+        .show(ui, |ui| {
+            if let ExecStatus::Running { step, .. } = node.exec_status() {
+                ProgressBar::new(step.map_or(0.0, fraction))
+                    .id(wid::of_node(
+                        "progress",
+                        node.graph_ctx.graph(),
+                        node.node_id,
+                    ))
+                    .size(SizeSpec::FILL)
+                    .show(ui);
+            }
+        });
+}
+
+/// The one mark saying what kind of node this is, after its title in the inspector: the sink icon for a sink, else the impure icon; the tooltip names every kind. Nothing for a node
 /// of neither.
 pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     let (icon, tooltip) = match (node.sink(), node.impure()) {
@@ -167,7 +197,7 @@ pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     IconButton::mark(icon, wid, theme.badge.kind, tooltip).show(ui, theme);
 }
 
-/// An instance's compound mark, after its title where a func's kind mark goes: the glyph alone says
+/// An instance's compound mark, after its title: the glyph alone says
 /// whether the compound takes edits (small graph), is locked by its author (padlock) or follows the
 /// library (chain). A press opens the compound, as a double-click on the body does, as Blender's
 /// group node enters its group from the icon in its header. The rest of the card stays a node's: a
@@ -210,28 +240,42 @@ const fn compound_look(read_only: Option<ReadOnly>) -> (Icon, &'static str) {
     }
 }
 
-/// Run to this node: muted at rest, the success ink under the pointer, as the press runs it.
-fn run_button(ui: &mut Ui, node: NodeCtx<'_>, program_id: ProgramId) {
-    let tooltip = if node.disabled() {
-        "Run to this node once — temporarily override its disabled flag"
-    } else {
-        "Run to this node — execute its upstream cone and keep the output for preview"
-    };
+/// The share of its steps the node has done; none of a stage with no steps.
+fn fraction(step: NodeStep) -> f32 {
+    let NodeStep { done, total, .. } = step;
+    if total == 0 {
+        return 0.0;
+    }
+    (done as f64 / total as f64) as f32
+}
+
+/// Select this node alone, and show the inspector.
+fn inspect_button(ui: &mut Ui, node: NodeCtx<'_>, visibility: Visibility) {
     let theme = node.theme();
+    let (graph, node_id) = (node.graph_ctx.graph(), node.node_id);
     IconButton::press(
-        Icon::Run,
-        wid::of_node("run_button", node.graph_ctx.graph(), node.node_id),
-        theme.status.success,
-        tooltip,
+        Icon::Inspect,
+        wid::inspect_button(graph, node_id),
+        theme.ink.text,
+        "Inspect — values, status, log",
     )
+    .visibility(visibility)
     .show(ui, theme)
     .on_click(ui, move |_| {
-        UiAction::App(AppCommand::Run(RunCommand::Node(program_id)))
+        UiAction::edit(
+            graph,
+            GraphIntent::SetSelection {
+                to: BTreeSet::from([ItemId::Node(node_id)]),
+            },
+        )
+    })
+    .on_click(ui, |_| {
+        UiAction::Document(DocumentRequest::Show(PaneKind::Inspector.tab()))
     });
 }
 
 /// Exclude a sink from graph runs: on while the node is disabled.
-fn disable_button(ui: &mut Ui, node: NodeCtx<'_>) {
+fn disable_button(ui: &mut Ui, node: NodeCtx<'_>, visibility: Visibility) {
     let theme = node.theme();
     let (graph, node_id, disabled) = (node.graph_ctx.graph(), node.node_id, node.disabled());
     IconButton::press(
@@ -240,6 +284,7 @@ fn disable_button(ui: &mut Ui, node: NodeCtx<'_>) {
         theme.ink.muted,
         "Disable — exclude this sink from graph runs",
     )
+    .visibility(visibility)
     .selected(disabled)
     .disabled(node.read_only())
     .show(ui, theme)
@@ -257,18 +302,16 @@ fn disable_button(ui: &mut Ui, node: NodeCtx<'_>) {
 /// The cache button and its menu: how long RAM keeps the output (a row per choice, current picked),
 /// whether disk saves it, and clearing what the node and the nodes after it hold. On while the node
 /// keeps its output otherwise than by default.
-fn cache_button(ui: &mut Ui, node: NodeCtx<'_>) {
+fn cache_button(ui: &mut Ui, node: NodeCtx<'_>, cache: CacheMode, visibility: Visibility) {
     let theme = node.theme();
     let wid = cache_button_wid(node.graph_ctx.graph(), node.node_id);
-    let cache = node
-        .cache()
-        .expect("a header shows the cache button of a node with a body");
     let trigger = IconButton::press(
         Icon::Cache,
         wid,
         theme.badge.cache,
         "Cache — how this node's output is kept across runs",
     )
+    .visibility(visibility)
     .selected(cache != CacheMode::AUTO)
     .show(ui, theme);
     let read_only = node.read_only();

@@ -61,6 +61,11 @@ pub(super) fn theme(
     theme.widgets.tabs.cap_focused = p.text_muted;
     tab_close(&mut theme.widgets.tabs, icon);
 
+    // A running node's line under its name: thin, and in the busy ink, as the accent is the
+    // selection's.
+    theme.widgets.progress_bar.fill = p.text;
+    theme.widgets.progress_bar.thickness = PROGRESS_LINE_THICKNESS;
+
     theme.widgets.tooltip.text = TextStyleOverrides::NONE;
     let menu = &mut theme.widgets.menu;
     menu.min_width = MENU_MIN_WIDTH;
@@ -97,6 +102,9 @@ pub(super) fn theme(
     theme.widgets.modal.scrim_material = Some(Material::blur(SCRIM_BLUR).with_fallback(dim));
     theme
 }
+
+/// The thickness of a progress bar, which on a node reads as a rule under its name.
+pub(crate) const PROGRESS_LINE_THICKNESS: f32 = 2.0;
 
 /// The blur under a modal's scrim, σ in logical px: a slight one, CSS's `blur(4px)` that
 /// Tailwind names `backdrop-blur-sm`, so the window behind the dialog softens while its nodes

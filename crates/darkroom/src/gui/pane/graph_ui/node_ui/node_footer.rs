@@ -1,14 +1,14 @@
-//! The node body's footer: a strip under the ports with the last run's status at the left and the
-//! RAM the cached output holds at the right; a failed node says why beside its cross, and a
-//! preview, which has no output, ends in the facts of its image. Recorded on every node, "Not run"
-//! before its first run, so a run's end changes no node's height.
+//! The node body's footer: the last run's status at the left and the memory the kept output holds at
+//! the right, in muted ink; a failed node says why there, and a preview, which has no output, ends
+//! in the facts of its image. Recorded on every node, "Not run" before its first run, so a run's end
+//! changes no node's height.
 
-use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, Visibility, fmt};
+use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, fmt};
 
 use crate::gui::format::bytes::Bytes;
-use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::node_ui::card;
-use crate::gui::pane::graph_ui::node_ui::card::LabeledValue;
+use crate::gui::pane::graph_ui::node_ui::header;
+use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
 use crate::gui::pane::graph_ui::node_ui::preview_row;
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
 use crate::gui::pane::graph_ui::wid;
@@ -17,45 +17,53 @@ use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 use crate::gui::widgets::support;
 
-/// Draw the node's footer. The RAM shows only when non-zero.
-pub(super) fn show(ui: &mut Ui, node_ctx: NodeCtx<'_>, words: Visibility) {
-    let node = node_ctx;
+/// Draw the node's footer. The memory shows only when non-zero.
+pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
+    let node = record.node;
+    let words = record.draw_ctx.words();
     let ram_bytes = node.ram_bytes();
     let status = node.exec_status();
-    let theme = node_ctx.theme();
+    let theme = node.theme();
     Panel::vstack()
         .id(wid::footer(node.graph_ctx.graph(), node.node_id))
-        .visibility(words)
         .size(SizeSpec::FILL_W)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
-        .chrome(theme.footer_chrome(theme.card_inner_radius()))
         .show(ui, |ui| {
             Panel::hstack()
                 .id_salt("node_footer_row")
                 .size(SizeSpec::FILL_W)
-                .gap(theme.space.md)
+                .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    let run = RunStatus::new(status);
-                    match status {
-                        ExecStatus::Errored(Some(_)) => run.failure_explained().show(ui, theme),
-                        _ => run.show(ui, theme),
+                    // Its title row holds a preview's input, so its trigger hangs here.
+                    if node.preview() {
+                        header::own_trigger(ui, record);
                     }
-                    ghost_count(ui, theme, node.ghost_count());
-                    // A failure's message takes the row's free width, where the spacer would.
-                    match status {
-                        ExecStatus::Errored(Some(message)) => {
-                            error_line(ui, theme, node.failed_inside(), message);
-                        }
-                        _ => support::hspacer(ui, "node_footer_spacer"),
-                    }
-                    if ram_bytes > 0 {
-                        ram_meter(ui, theme, ram_bytes);
-                    }
+                    Panel::hstack()
+                        .id_salt("node_footer_words")
+                        .visibility(words)
+                        .size(SizeSpec::FILL_W)
+                        .gap(theme.space.md)
+                        .child_align(VAlign::Center)
+                        .show(ui, |ui| {
+                            // A failure's message says more than "Failed", and takes the row's free
+                            // width, where the spacer would.
+                            if let ExecStatus::Errored(Some(message)) = status {
+                                error_line(ui, theme, node.failed_inside(), message);
+                                ghost_count(ui, theme, node.ghost_count());
+                            } else {
+                                RunStatus::new(status).show(ui, theme);
+                                ghost_count(ui, theme, node.ghost_count());
+                                support::hspacer(ui, "node_footer_spacer");
+                            }
+                            if ram_bytes > 0 {
+                                kept_memory(ui, record, ram_bytes);
+                            }
+                        });
                 });
             if node.preview() {
-                preview_row::image_facts(ui, node);
+                preview_row::image_facts(ui, node, words);
             }
         });
 }
@@ -99,22 +107,17 @@ fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) 
     support::tooltip_after(ui, &line, Some(message));
 }
 
-/// What the node's cached output holds: a dot in the cache badge's hue, as a cache is what holds
-/// it, a muted label and the byte figure.
-fn ram_meter(ui: &mut Ui, theme: &Theme, bytes: usize) {
-    Panel::hstack()
-        .id_salt("node_mem_meter")
-        .size(SizeSpec::HUG)
-        .gap(theme.space.xs)
-        .child_align(VAlign::Center)
-        .show(ui, |ui| {
-            support::dot_cell(ui, "node_mem_dot", theme, theme.badge.cache);
-            LabeledValue {
-                label: "RAM",
-                value: Bytes::new(bytes as u64),
-            }
-            .show(ui, theme);
-        });
+/// The memory the node's kept output holds.
+fn kept_memory(ui: &mut Ui, record: &NodeRecord<'_>, bytes: usize) {
+    let node = record.node;
+    let style = card::figure_style(ui, node.theme());
+    let figure = fmt!(ui, "{}", Bytes::new(bytes as u64));
+    let figure = Text::new(figure)
+        .id(wid::kept_memory(node.graph_ctx.graph(), node.node_id))
+        .style(&style)
+        .sense(Sense::HOVER)
+        .show(ui);
+    support::tooltip_after(ui, &figure, Some("Memory its kept result holds"));
 }
 
 #[cfg(test)]
@@ -127,8 +130,8 @@ mod tests {
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::theme::Theme;
 
-    /// A failed node's footer is one row: the cross and the message's first line, the whole message
-    /// its tooltip, one label line tall inside the band's padding, no "Failed".
+    /// A failed node's footer is one row: the message's first line, the whole message its tooltip,
+    /// one label line tall inside the band's padding, no "Failed".
     #[test]
     fn a_failed_node_says_why_on_one_row() {
         use std::io;
@@ -256,7 +259,8 @@ mod tests {
                     .h;
             assert_eq!(before, after, "{ram_bytes} bytes held");
             assert_eq!(
-                h.ui.widgets(Some("RAM")).is_empty(),
+                h.ui.rect(wid::kept_memory(GraphId::Main, node_id))
+                    .is_none(),
                 ram_bytes == 0,
                 "{ram_bytes} bytes held"
             );

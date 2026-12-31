@@ -20,39 +20,21 @@ use crate::gui::widgets::support;
 /// a fixed width, so a rare longer value still renders rather than clipping.
 const RUN_TIME_GLYPHS: u8 = 7;
 
-/// The last run's word on a node, in its status ink: a check and the time when it ran, the
-/// spinner, the live time and the node's own step while it runs, a cross and "Failed" when it
-/// failed, and a word for the rest. One table of words, so the node and the inspector say one thing.
+/// The last run's word on a node, in its status ink: the time when it ran, the spinner, the live time
+/// and the node's own step while it runs, a cross and "Failed" when it failed, and a word for the
+/// rest. One table of words, so the node and the inspector say one thing.
 #[derive(Debug)]
 pub(crate) struct RunStatus<'a> {
     status: &'a ExecStatus,
-    failure: Failure,
-}
-
-/// Whether a failure's "Failed" shows beside its cross.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Failure {
-    Named,
-    /// The caller shows the failure's message beside the cross, which says more.
-    Explained,
 }
 
 impl<'a> RunStatus<'a> {
     pub(crate) const fn new(status: &'a ExecStatus) -> Self {
-        Self {
-            status,
-            failure: Failure::Named,
-        }
-    }
-
-    /// The caller draws a failure's message beside it, so a failure shows its cross alone.
-    pub(crate) const fn failure_explained(mut self) -> Self {
-        self.failure = Failure::Explained;
-        self
+        Self { status }
     }
 
     pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) {
-        let Self { status, failure } = self;
+        let Self { status } = self;
         let color = theme.exec_ink(status);
         Panel::hstack()
             .id_salt("run_status")
@@ -60,10 +42,7 @@ impl<'a> RunStatus<'a> {
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| match status {
-                ExecStatus::Executed(secs) => {
-                    status_icon(ui, theme, Icon::Check, color);
-                    run_time(ui, theme, *secs, color);
-                }
+                ExecStatus::Executed(secs) => run_time(ui, theme, *secs, color),
                 ExecStatus::Running { since, step } => {
                     Spinner::new()
                         .size(theme.icon.inline.icon)
@@ -75,10 +54,8 @@ impl<'a> RunStatus<'a> {
                     }
                 }
                 ExecStatus::Errored(_) => {
-                    status_icon(ui, theme, Icon::Cross, color);
-                    if failure == Failure::Named {
-                        word(ui, theme, "Failed", color);
-                    }
+                    cross(ui, theme, color);
+                    word(ui, theme, "Failed", color);
                 }
                 ExecStatus::None => word(ui, theme, "Not run", color),
                 ExecStatus::Cached => word(ui, theme, "Cached", color),
@@ -93,13 +70,13 @@ impl<'a> RunStatus<'a> {
     }
 }
 
-fn status_icon(ui: &mut Ui, theme: &Theme, icon: Icon, color: RgbaF32) {
+fn cross(ui: &mut Ui, theme: &Theme, color: RgbaF32) {
     let side = theme.icon.inline.icon;
     Panel::zstack()
-        .id_salt("run_status_icon")
+        .id_salt("run_status_cross")
         .size(side)
         .show(ui, |ui| {
-            icon.draw(ui, Rect::new(0.0, 0.0, side, side), color);
+            Icon::Cross.draw(ui, Rect::new(0.0, 0.0, side, side), color);
         });
 }
 

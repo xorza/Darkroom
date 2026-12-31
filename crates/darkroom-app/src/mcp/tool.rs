@@ -119,6 +119,8 @@ impl Tool {
             Self::Ui => format!(
                 "The visible widgets that take input, in paint order: each one's text, its rect \
                  in logical pixels, and whether it clicks, drags, takes the focus or is disabled. \
+                 A node's controls show while the pointer is over it or it is selected: hover it \
+                 first. \
                  Use it to find the text a text locator names. filter keeps the widgets whose \
                  text contains it, ignoring case; limit caps the list, at {UI_LIMIT} by default, \
                  and the answer says how many it omitted. Example: {{\"filter\": \"save\"}}"
@@ -139,8 +141,8 @@ impl Tool {
                  {RUN_TIMEOUT_S} by default and up to {RUN_TIMEOUT_S_MAX}; a run that finished \
                  already answers at once, and with none started since the last wait the answer is \
                  an error that says so. An open runs the previews in Run on Change; else start \
-                 the run in a darkroom_act, as with the toolbar's run button, a node's run chip \
-                 or ctrl+r. Example: {{\"timeout_s\": 120}}"
+                 the run in a darkroom_act, as with Run in the top bar, Run to Selected Node in \
+                 a node's menu or ctrl+r. Example: {{\"timeout_s\": 120}}"
             ),
         }
     }

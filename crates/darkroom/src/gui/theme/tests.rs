@@ -222,7 +222,7 @@ fn badges_are_told_apart_from_each_other() {
             }
         }
         let s = &theme.status;
-        let statuses = [s.success, s.info, s.busy, s.warning, s.error];
+        let statuses = [s.success, s.busy, s.warning, s.error];
         assert!(
             !statuses.contains(&b.kind),
             "{scheme:?}: the kind mark wears a status hue"
@@ -751,15 +751,15 @@ fn a_tab_chip_and_its_close_button_are_bare() {
 
 /// Only a status that asks for attention frames the node: one in progress, one the run could
 /// not feed, and the one that failed. A good run, a cache hit and a node a failure stopped keep
-/// the resting shadow; their inks still tell them apart in the footer.
+/// the resting shadow and the muted ink: a hue is left for what asks for attention.
 #[test]
 fn only_a_status_that_asks_for_attention_frames_the_node() {
     let theme = Theme::new(ColorScheme::Dark);
     let s = &theme.status;
     let cases = [
         (ExecStatus::None, None, theme.ink.muted),
-        (ExecStatus::Cached, None, s.info),
-        (ExecStatus::Executed(0.5), None, s.success),
+        (ExecStatus::Cached, None, theme.ink.muted),
+        (ExecStatus::Executed(0.5), None, theme.ink.muted),
         (
             ExecStatus::Skipped(SkipCause::Upstream),
             None,
@@ -798,7 +798,6 @@ fn no_untyped_port_borrows_a_status_or_a_type_hue() {
         let s = &t.status;
         let statuses = [
             s.success,
-            s.info,
             s.warning,
             s.error,
             t.canvas.wire_broken,

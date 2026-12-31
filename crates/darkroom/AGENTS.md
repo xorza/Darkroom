@@ -226,11 +226,20 @@ run. Refused: a pass-through node, which changes the graph for layout.
   error.
 - **Every wire meets its ports head-on and level**: an output or an event sends it rightward, an
   input or a trigger takes it from the left, on one curve rule, and a node's own trigger is an arrow
-  into the node on its header row. As Unreal's exec input at the top-left of a node
+  into the node on its header row, or on a preview's footer row, whose title row holds its input. As Unreal's exec input at the top-left of a node
   ([nodes](https://dev.epicgames.com/documentation/en-us/unreal-engine/nodes-in-unreal-engine)).
   Refused: a trigger turned at the node's corner with event wires arriving at 45°, which bent every
   wire into an `Outputs` node's trigger rows.
-- **An instance is a node with a compound mark**, after its title where a func's kind mark goes: a
+- **A node at rest is its name, its ports, its values and a quiet footer.** Its controls show while the
+  pointer is over it or it is selected, in places they keep, and at rest only what is on stands: the
+  node is off, or keeps its result. A hue is left for what asks for attention, so a good run's time
+  is muted ink. Refused: every control on every node, which repeats one row of icons across the
+  graph; a run button, as Run to Selected Node is in the node's menu; a sink or impure mark, which
+  the inspector shows.
+- **A preview is its picture**, from edge to edge under a title row that holds its input, with
+  Display over it under the pointer. The picture is shown whole on the canvas's ground. Refused: a
+  picture cropped to fill, which hides what the edges hold.
+- **An instance is a node with a compound mark**, after its title: a
   small graph while its compound takes edits, a padlock while its author locked it, a chain while it
   follows the library, and a press opens the compound, as Blender's group node is entered from the
   icon in its header ([issue](https://projects.blender.org/blender/blender/issues/117530)). The card
@@ -264,7 +273,7 @@ run. Refused: a pass-through node, which changes the graph for layout.
 - **A hovered port blends toward the scheme's far end**, white on dark and black on light, so it
   stands further off the node either way.
 - **A node carries no hue.** The library's categories name a domain, not a role, so a wash by
-  category paints an astro graph one hue; the title level, the sink and compound marks and a
+  category paints an astro graph one hue; the title level, the compound mark and a
   preview's picture do the reading at a distance. Refused: Blender's header wash by category
   ([ThemeNodeEditor](https://docs.blender.org/api/current/bpy.types.ThemeNodeEditor.html)), a third
   use of seven hues; a color a person gives a node, which belongs with visual node groups.

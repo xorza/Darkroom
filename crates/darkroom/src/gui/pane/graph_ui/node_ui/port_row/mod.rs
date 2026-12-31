@@ -56,7 +56,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
     let (theme, node) = (record.node.theme(), record.node);
     // Events list under the outputs in the same column, a row per output and per event; ghost ports
     // list under the declared ones on their side.
-    let row_count = (node.port_count(PortKind::Input)
+    let row_count = (input_rows(node)
         + node.trigger_rows().len()
         + node.ghost_inputs().count()
         + node.ghost_triggers().count())
@@ -98,6 +98,16 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
             input_cells(grid, record);
             output_cells(grid, record);
         });
+}
+
+/// The rows the declared inputs take: none on a preview, whose value enters on its title row and
+/// whose Display lies over its picture.
+fn input_rows(node: NodeCtx<'_>) -> usize {
+    if node.preview() {
+        0
+    } else {
+        node.port_count(PortKind::Input)
+    }
 }
 
 /// A port's hover tooltip: its `description` (empty when the func declares none) above a dimmer
@@ -157,12 +167,14 @@ impl PortLabel<'_> {
 
 fn input_cells(grid: &mut GridScope<'_, Ui>, record: &NodeRecord<'_>) {
     let node = record.node;
-    for input in node.inputs() {
+    let input_count = input_rows(node);
+    for input in node.inputs().take(input_count) {
         let row = grid_row(input.idx());
-        grid.cell((row, COL_INPUT), |ui| input_label_cell(ui, record, input));
+        grid.cell((row, COL_INPUT), |ui| {
+            input_cell(ui, record, input, NamedBy::Label);
+        });
         grid.cell((row, COL_VALUE), |ui| value_cell(ui, record, input));
     }
-    let input_count = node.port_count(PortKind::Input);
     for (idx, trigger) in node.trigger_rows().iter().enumerate() {
         let row = TriggerRow {
             trigger: TriggerPort::new(node.node_id, trigger.id),
@@ -242,9 +254,27 @@ fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
     }
 }
 
-/// Column 0: the input port circle and label, plus the right-click binding menu. The circle's
-/// `WidgetId` is `wid::port_circle(port)`, so `CanvasGeometry`, snap and draw reconstruct it.
-fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
+/// What tells an input's circle from another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NamedBy {
+    /// The port's name beside it.
+    Label,
+    /// The node's title on its row, as a preview's one wired input.
+    Title,
+}
+
+/// The input a preview shows, a circle on its title row: the card has no row of its own for it.
+pub(super) fn preview_input(ui: &mut Ui, record: &NodeRecord<'_>) {
+    let value = record
+        .node
+        .input(preview_func::VALUE_PORT)
+        .expect("a preview declares the value it shows");
+    input_cell(ui, record, value, NamedBy::Title);
+}
+
+/// An input's port circle and label, plus the right-click binding menu. The circle's `WidgetId` is
+/// `wid::port_circle(port)`, so `CanvasGeometry`, snap and draw reconstruct it.
+fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_by: NamedBy) {
     let (node_ctx, draw_ctx) = (record.node, record.draw_ctx);
     let theme = node_ctx.theme();
     let port = input.port_ref();
@@ -253,10 +283,16 @@ fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
         data_type: input.data_type(),
     }
     .intern(ui, node_ctx);
-    let label = PortLabel {
+    let label = (named_by == NamedBy::Label).then(|| PortLabel {
         name: input.name(),
         tooltip,
         words: draw_ctx.words(),
+    });
+    // The glyph takes back its cell's gap to the label; with none, the cell takes back its row's.
+    let gap = theme.space.xs;
+    let title_gap = match named_by {
+        NamedBy::Label => 0.0,
+        NamedBy::Title => -gap,
     };
     let fill = node_ctx.theme().port.paint(
         Hover::from(draw_ctx.geometry().ports.is_hovered(port)),
@@ -285,13 +321,19 @@ fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
         .id(wid::input_cell(record.node.graph_ctx.graph(), port))
         .align(Align::LEFT)
         .size(SizeSpec::HUG)
+        .margin(Spacing::new(0.0, 0.0, title_gap, 0.0))
         .sense(Sense::CLICK)
-        .gap(theme.space.xs)
+        .gap(gap)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
+            let show_label = |ui: &mut Ui| {
+                if let Some(label) = label {
+                    label.show(ui, theme);
+                }
+            };
             // A const-only input can't be wired, so it has no wire anchor: just the label.
             if input.const_only() {
-                label.show(ui, theme);
+                show_label(ui);
                 None
             } else {
                 let mut circle = PortGlyph::circle(wid, diameter, fill)
@@ -304,7 +346,7 @@ fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
                     circle = circle.hollow();
                 }
                 let glyph = circle.show(ui, theme);
-                label.show(ui, theme);
+                show_label(ui);
                 Some(glyph)
             }
         });
@@ -354,10 +396,10 @@ fn input_label_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
     });
 }
 
-/// Column 1: the inline const editor for an input bound to a `Const`, the empty field for one bound
+/// An input's value, column 1 of its row: the inline const editor for an input bound to a `Const`, the empty field for one bound
 /// to nothing that could hold one, a ghost constant's kept value; a wired input's value is its
 /// wire.
-fn value_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
+pub(super) fn value_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>) {
     let node_ctx = record.node;
     let value = match InputField::of(input) {
         InputField::Const(value) => Some(value),

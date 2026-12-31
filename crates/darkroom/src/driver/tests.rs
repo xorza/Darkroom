@@ -1160,8 +1160,8 @@ fn a_folder_a_copy_would_break_is_refused() {
 /// frame: the canvas's ground and the node's body show the theme's colours exactly, and the
 /// legend's node rect is the rect `state` reports, as the scale is 1. A `max_side` of 100 scales
 /// it to 100 × 95 and the legend by 1/4, exactly. A node's shot is its body as the canvas shows
-/// it, (40, 119) to (317, 351), with 24 px around it, clamped to the window and rounded out:
-/// (16, 95) to (341, 375), 325 × 280, the body at (24, 24) in it. A rect of the canvas at the
+/// it, (40, 119) to (316, 352), with 24 px around it, clamped to the window and rounded out:
+/// (16, 95) to (340, 376), 324 × 281, the body at (24, 24) in it. A rect of the canvas at the
 /// node's place, 100 × 50 at zoom 1, starts at the body's corner, and one past the window, of
 /// negative size or whose far edge overflows an `f32` is empty. A pane's shot is its rect, rounded out; a name no visible tab shows
 /// lists those that are. The CPU display lays the node out where the GPU one does, and has no
@@ -1178,7 +1178,8 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .items[0]
         .screen
         .unwrap();
-    assert_eq!(screen, [40.0, 119.0, 277.0, 232.0]);
+    // A port circle's overhang puts the width a hair under a whole pixel.
+    assert_eq!(screen.map(f32::round), [40.0, 119.0, 276.0, 233.0]);
 
     let theme = Theme::new(ColorScheme::Dark);
     let whole = driver
@@ -1234,7 +1235,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         )
         .unwrap();
     assert_eq!(NODE_MARGIN, 24.0);
-    assert_eq!(node.size, UVec2::new(325, 280));
+    assert_eq!(node.size, UVec2::new(324, 281));
     assert_eq!(node.legend[0].rect[..2], [24.0, 24.0]);
     assert!(
         node.path
@@ -2013,6 +2014,9 @@ fn a_run_takes_the_value_being_typed() {
     let five = fixture::SHOWN_PREVIEW_VALUE.to_string();
     driver
         .play_all(&[
+            click(Locator::text("Shown")),
+            click(Locator::text("View")),
+            click(Locator::text("Inspector")),
             click(Locator::text(five)),
             key("ctrl+a"),
             Action::Play(Play::Type("9".to_string())),

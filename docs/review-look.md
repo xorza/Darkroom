@@ -152,7 +152,6 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-3. The node card: marks, controls under the pointer, the quiet footer, edge-to-edge previews.
 4. The engine's `SetShown` and `Output`, then the eye and V. A trial: if it does not earn its place, the
    step is dropped whole and the viewer keeps to Preview nodes.
 5. The viewer's one toolbar, the wider pane (520 px), and Shift+Space.
@@ -161,7 +160,7 @@ Each step leaves the gate green and the editor whole.
 8. The sheets, then the start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
-Steps 1 to 3 change the look most. Only step 4 touches the engine, and steps 5 to 8 can go in any order.
+Only step 4 touches the engine, and steps 5 to 8 can go in any order.
 
 ## Decided
 
@@ -190,5 +189,18 @@ Steps 1 to 3 change the look most. Only step 4 touches the engine, and steps 5 t
   to Fit beside it, as the drawing has it, and the main graph's name is its tab alone.
 - **Under 960 px the run chips lose their words and the memory leaves**, so the document's name keeps
   its room.
+
+- **A control keeps its place while hidden**, so nothing on a node moves under the pointer. The two that
+  can stand as marks, off and kept, end the row, with inspect before them.
+- **The kind mark leaves the node and stays in the inspector.** The compound mark stays on an instance,
+  as a press on it opens the compound.
+- **A preview's trigger hangs on its footer row**, as its input took the title row where a sink's
+  trigger hangs.
+- **A picture on a preview is shown whole**, its area 3:2, so a camera's frame fills it and another shape
+  stands on the canvas's ground. Refused: a crop to fill.
+- **Display over the picture is the value's own box, not glass**, so a graph of previews adds no blur.
+- **A run that reports no steps shows an empty line** and its spinner. Refused: a moving line, which
+  repaints every frame to say what the spinner says.
+- **The info status goes**, as "Cached" reads in muted ink like a good run's time.
 
 Left out, each its own work: node groups, arranging a graph by itself, dropping a file on the canvas.

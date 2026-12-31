@@ -154,7 +154,7 @@ impl NodeUi {
         // two; its size is the rows' alone, which the title's box takes from the last frame that
         // measured the node, before a cull or not. The
         // minimum width sits on the rows, less the stroke the body pads with, not on the body: a
-        // wider body would leave the header rule, footer band and output ports short of its right
+        // wider body would leave the header, the footer and the output ports short of its right
         // edge.
         let min_width = if node.preview() {
             theme.card.preview_min_width
@@ -187,7 +187,7 @@ impl NodeUi {
                         if node.preview() {
                             preview_row::show(ui, &record);
                         }
-                        node_footer::show(ui, node_ctx, draw_ctx.words());
+                        node_footer::show(ui, &record);
                     });
                 if draw_ctx.detail() == DetailLevel::Title
                     && let Some(rect) = world
