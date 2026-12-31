@@ -78,8 +78,7 @@ fn note(ui: &mut Ui, ctx: DocCtx<'_>, message: StatusMessage<'_>) {
         Severity::Warning => theme.status.warning,
     };
     let place = Panel::zstack().id(note_wid(family));
-    let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
-    pill::show(ui, theme, place, row, |ui| {
+    pill::show(ui, theme, place, |ui| {
         Panel::hstack()
             .id_salt("text")
             .size(SizeSpec::HUG)

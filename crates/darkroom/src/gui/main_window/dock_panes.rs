@@ -34,6 +34,7 @@ use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPa
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
+use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 
 /// Everything a pane's body needs, borrowed for one record pass.
@@ -43,6 +44,8 @@ pub(crate) struct DockPanes<'a> {
     pub(crate) graph_panes: &'a BTreeMap<GraphId, GraphUi>,
     pub(crate) image_viewers: &'a HashMap<ViewTarget, ImageViewer>,
     pub(crate) preferences: &'a Preferences,
+    /// The dark scheme's theme, which what stands over a picture wears in both.
+    pub(crate) over_picture: &'a Theme,
     /// The tile of the image viewers' checkerboard.
     pub(crate) checker: &'a ImageHandle,
 }
@@ -158,6 +161,7 @@ impl DockTabs for DockPanes<'_> {
                     theme: ctx.theme(),
                     title,
                     previews,
+                    over_picture: self.over_picture,
                     checker: self.checker,
                     status,
                     size: size.map(Vec2::from),

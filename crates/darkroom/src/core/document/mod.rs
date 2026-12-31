@@ -995,10 +995,10 @@ fn is_live_preview(node: &Node) -> bool {
     !node.disabled && node.func_id().is_some_and(preview_func::is_func)
 }
 
-/// The sidebar the editor opens beside the graphs: 450 logical px, kept as the window grows.
+/// The sidebar the editor opens beside the graphs: 520 logical px, kept as the window grows.
 const SIDEBAR: SplitSize = SplitSize::Fixed {
     half: SplitHalf::Second,
-    px: 450.0,
+    px: 520.0,
 };
 
 /// A fresh dock: one pane showing the main graph, the pinned tab, so the tree is never empty.

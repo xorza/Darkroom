@@ -3,7 +3,7 @@
 
 use palantir::{
     Align, Button, Configure, CursorIcon, FontFamily, Menu, Panel, Sense, TextRun, TextStyle,
-    TextWrap, VAlign, fmt,
+    TextWrap, fmt,
 };
 
 use crate::gui::command::Command;
@@ -25,8 +25,7 @@ pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         .id(wid::zoom_bar(graph))
         .align(Align::BOTTOM_RIGHT)
         .margin(theme.space.sm);
-    let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
-    pill::show(ui, theme, place, row, |ui| {
+    pill::show(ui, theme, place, |ui| {
         Chip::command(wid::zoom_bar(graph).with("fit"), Command::ZoomToFit)
             .show_icon(ui, theme, Icon::Fit)
             .on_click(ui, move |click| UiAction::PaneCommand {

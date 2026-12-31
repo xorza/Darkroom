@@ -1,24 +1,31 @@
-//! The viewer's overlay: the readout pill, the backdrop roster the control panel loops over, and
-//! the one toggle with a state of its own.
-//!
-//! The panel's layout stays on [`ImageViewer`](crate::gui::pane::image_viewer::ImageViewer),
-//! which reads and writes the viewer's framing; everything it stamps out is here.
+//! What a viewer writes over its picture: the one [`Toolbar`] at its foot, and the [`Readout`] every
+//! other line stands on.
+
+use std::fmt;
+use std::fmt::Display;
+use std::fmt::Formatter;
 
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    Configure, ImageFilter, Layers, Panel, RgbaF32, Sizing, Text, TextInput, TextWrap, VAlign,
-    WidgetId,
+    Align, Button, Configure, ImageFilter, Layers, Menu, MenuItem, Panel, RgbaF32, Sense, SizeSpec,
+    Sizing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{Binding, InputPort};
 
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::io::preferences::ViewerBg;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
 use crate::core::preview_func;
+use crate::gui::format::percent::Percent;
+use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::pane::image_viewer::{PreviewDisplay, StretchHome};
+use crate::gui::frame::viewer_action::ViewerAction;
+use crate::gui::pane::image_viewer::glyph;
+use crate::gui::pane::image_viewer::{ImageViewer, PreviewDisplay, StretchHome, ViewerPane};
+use crate::gui::state::preview_store::DrawableImage;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
@@ -26,31 +33,177 @@ use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::pill;
 use crate::gui::widgets::support;
 
-/// The backdrop radio roster — mode, widget-id key, tooltip — the one
-/// table behind the controls loop and the swatch ids.
-pub(super) const BACKDROPS: [(ViewerBg, &str, &str); 4] = [
-    (ViewerBg::Theme, "bg_theme", "Theme background"),
-    (ViewerBg::Black, "bg_black", "Black background"),
-    (ViewerBg::White, "bg_white", "White background"),
-    (ViewerBg::Checker, "bg_checker", "Checkerboard background"),
+/// The backdrops in the order the menu lists them, each by its name there.
+const BACKDROPS: [(ViewerBg, &str); 4] = [
+    (ViewerBg::Theme, "Canvas"),
+    (ViewerBg::Black, "Black"),
+    (ViewerBg::White, "White"),
+    (ViewerBg::Checker, "Checkerboard"),
 ];
 
-/// One viewer's control panel as its widgets are stamped out: the tab's target keying their ids,
-/// and the theme they paint with.
+/// The narrowest pane whose bar has room for the image's size and format beside the node's name; in
+/// a narrower one the name's tooltip says them.
+const FACTS_PANE_W_MIN: f32 = 640.0;
+
+/// The zoom's width floor: a gesture zooms from 2 % to 3200 %, written in five glyphs at most, so
+/// the controls beside it stand still.
+const ZOOM_GLYPHS: u8 = 5;
+
+/// A viewer's one bar, centered at the pane's foot over the picture: what it shows, how it is
+/// framed, how it is drawn, and the pin. Dark in both schemes, as a picture has none.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Controls<'a> {
-    pub(super) target: ViewTarget,
-    pub(super) theme: &'a Theme,
+pub(super) struct Toolbar<'a> {
+    pub(super) viewer: &'a ImageViewer,
+    pub(super) pane: ViewerPane<'a>,
+    pub(super) image: &'a DrawableImage,
+    /// `None` only while a viewer at fit waits for its first arranged pane.
+    pub(super) zoom: Option<f32>,
+    pub(super) preferences: ViewerPreferences,
 }
 
-impl Controls<'_> {
-    pub(super) fn wid(self, key: &'static str) -> WidgetId {
-        controls_wid(self.target, key)
+impl Toolbar<'_> {
+    pub(super) fn show(self, ui: &mut Ui) {
+        let theme = self.pane.over_picture;
+        let margin = theme.space.sm;
+        let width_max = self
+            .pane
+            .size
+            .map_or(f32::INFINITY, |pane| (pane.x - 2.0 * margin).max(0.0));
+        let place = Panel::zstack()
+            .id(self.wid("bar"))
+            .align(Align::BOTTOM)
+            .margin(margin)
+            .max_size((width_max, f32::INFINITY));
+        pill::show(ui, theme, place, |ui| {
+            self.name(ui);
+            pill::rule(ui, theme, "framing_rule");
+            self.framing(ui);
+            pill::rule(ui, theme, "drawing_rule");
+            self.stretch_toggle(ui);
+            self.filter_toggle(ui);
+            self.backdrop(ui);
+            if self.pane.pinnable {
+                let held = TabRef::Viewer(ViewTarget::Node(self.viewer.program_id));
+                Chip::new(self.wid("pin"), "Pin — keep this node in its own tab")
+                    .show_icon(ui, theme, Icon::Pin)
+                    .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
+            }
+        });
     }
 
-    /// The nearest/bilinear magnification toggle: accent-filled while nearest is active.
-    pub(super) fn filter_toggle(self, ui: &mut Ui, filter: ImageFilter) {
-        let nearest = filter == ImageFilter::Nearest;
+    fn wid(self, key: &'static str) -> WidgetId {
+        toolbar_wid(self.viewer.target, key)
+    }
+
+    /// The node's name, cut where the bar would outgrow the pane, and the image's size and format.
+    fn name(self, ui: &mut Ui) {
+        let theme = self.pane.over_picture;
+        let facts = ImageFacts(self.image);
+        let is_wide = self
+            .pane
+            .size
+            .is_some_and(|pane| pane.x >= FACTS_PANE_W_MIN);
+        let words = Panel::hstack()
+            .id(self.wid("name"))
+            .size(SizeSpec::HUG)
+            .padding((theme.space.sm, 0.0))
+            .gap(theme.space.sm)
+            .child_align(VAlign::Center)
+            .sense(Sense::HOVER)
+            .show(ui, |ui| {
+                let style = support::colored_text(ui, theme.ink.text, theme.font.body);
+                Text::new(fmt!(ui, "{}", self.pane.title))
+                    .style(&style)
+                    .text_wrap(TextWrap::Ellipsis)
+                    .show(ui);
+                if is_wide {
+                    let style = TextStyle {
+                        color: theme.ink.muted,
+                        ..support::mono_text(ui, theme.font.body)
+                    };
+                    Text::new(fmt!(ui, "{facts}"))
+                        .style(&style)
+                        .text_wrap(TextWrap::SingleLine)
+                        .show(ui);
+                }
+            })
+            .response;
+        let told = fmt!(ui, "{} \u{b7} {facts}", self.pane.title);
+        support::tooltip_after(ui, &words, Some(told));
+    }
+
+    /// Fit, on while the picture follows the pane, and the zoom, which a press sets to 100 %.
+    fn framing(self, ui: &mut Ui) {
+        let (theme, target) = (self.pane.over_picture, self.viewer.target);
+        let ask = move |action| move |_| UiAction::Viewer { target, action };
+        Chip::new(self.wid("fit"), "Fit to view")
+            .selected(self.viewer.view.is_none())
+            .show_icon(ui, theme, Icon::Fit)
+            .on_click(ui, ask(ViewerAction::Fit));
+        let label = match self.zoom {
+            Some(zoom) => fmt!(ui, "{}", Percent::new(zoom)),
+            None => fmt!(ui, ""),
+        };
+        let style = support::mono_text(ui, theme.font.body);
+        let width = support::figure_width(ui, &style, ZOOM_GLYPHS) + 2.0 * theme.space.xs;
+        let zoom = Button::new()
+            .id(self.wid("100"))
+            .label(label)
+            .style(&support::readout_button(theme))
+            .text_wrap(TextWrap::SingleLine)
+            .padding((theme.space.xs, 0.0))
+            .size((Sizing::HUG, theme.icon.toolbar.side()))
+            .min_size((width, 0.0))
+            .focusable(false)
+            .show(ui);
+        support::tooltip_after(ui, &zoom, Some("Zoom — press for 100%"));
+        zoom.on_click(ui, ask(ViewerAction::Actual));
+    }
+
+    /// The Display toggle: on while the node shows through the auto stretch. On a preview node a
+    /// click sets its Display, one undo step, so the card and every viewer of the node agree, and
+    /// it is disabled where the node takes no edit; on any other it sets how the viewers show it.
+    fn stretch_toggle(self, ui: &mut Ui) {
+        let PreviewDisplay { stretch, home } = self.pane.display;
+        let auto = stretch == DisplayStretch::Auto;
+        let (tooltip, to) = if auto {
+            (
+                "Display: auto stretch — click for linear",
+                DisplayStretch::Linear,
+            )
+        } else {
+            (
+                "Display: linear — click for an auto stretch",
+                DisplayStretch::Auto,
+            )
+        };
+        let read_only = matches!(
+            home,
+            StretchHome::Display {
+                read_only: true,
+                ..
+            }
+        );
+        Chip::new(self.wid("stretch"), tooltip)
+            .selected(auto)
+            .disabled(read_only)
+            .show_icon(ui, self.pane.over_picture, Icon::Stretch)
+            .on_click(ui, move |_| match home {
+                StretchHome::Display { node, .. } => {
+                    let port = InputPort::new(node.node_id, preview_func::DISPLAY_PORT);
+                    let to = Binding::Const(to.to_const());
+                    UiAction::edit(node.graph, GraphIntent::set_input(port, to))
+                }
+                StretchHome::View(program_id) => UiAction::Document(DocumentRequest::StretchView {
+                    program_id,
+                    stretch: to,
+                }),
+            });
+    }
+
+    /// The nearest/bilinear magnification toggle: on while nearest is active.
+    fn filter_toggle(self, ui: &mut Ui) {
+        let nearest = self.preferences.mag_filter == ImageFilter::Nearest;
         let (tooltip, to) = if nearest {
             (
                 "Zoom-in sampling: nearest — click for bilinear",
@@ -64,61 +217,56 @@ impl Controls<'_> {
         };
         Chip::new(self.wid("filter"), tooltip)
             .selected(nearest)
-            .show_icon(ui, self.theme, Icon::Pixels)
+            .show_icon(ui, self.pane.over_picture, Icon::Pixels)
             .on_click(ui, move |_| {
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to)))
             });
     }
 
-    /// The Display toggle: on while the node shows through the auto stretch. On a preview node a
-    /// click sets its Display, one undo step, so the card and every viewer of the node agree, and
-    /// it is disabled where the node takes no edit; on any other it sets how the viewers show it.
-    pub(super) fn stretch_toggle(self, ui: &mut Ui, display: PreviewDisplay) {
-        let auto = display.stretch == DisplayStretch::Auto;
-        let (tooltip, to) = if auto {
-            (
-                "Display: auto stretch — click for linear",
-                DisplayStretch::Linear,
-            )
-        } else {
-            (
-                "Display: linear — click for an auto stretch",
-                DisplayStretch::Auto,
-            )
-        };
-        let read_only = matches!(
-            display.home,
-            StretchHome::Display {
-                read_only: true,
-                ..
+    /// The backdrop's swatch, which opens the list of them.
+    fn backdrop(self, ui: &mut Ui) {
+        let cur = self.preferences.bg;
+        let theme = self.pane.over_picture;
+        // The canvas is the window's own, in the scheme it shows.
+        let fill = glyph::flat_fill(self.pane.theme, cur);
+        let chip = Chip::new(self.wid("backdrop"), "Backdrop").show(ui, theme, |ui, s, _| {
+            glyph::swatch(ui, theme, s, fill);
+        });
+        Menu::below(&chip).show(ui, |ui| {
+            for (bg, label) in BACKDROPS {
+                MenuItem::new(label)
+                    .selected(bg == cur)
+                    .show(ui)
+                    .on_click(ui, move |_| {
+                        UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(bg)))
+                    });
             }
-        );
-        Chip::new(self.wid("stretch"), tooltip)
-            .selected(auto)
-            .disabled(read_only)
-            .show_icon(ui, self.theme, Icon::Stretch)
-            .on_click(ui, move |_| match display.home {
-                StretchHome::Display { node, .. } => {
-                    let port = InputPort::new(node.node_id, preview_func::DISPLAY_PORT);
-                    let to = Binding::Const(to.to_const());
-                    UiAction::edit(node.graph, GraphIntent::set_input(port, to))
-                }
-                StretchHome::View(program_id) => UiAction::Document(DocumentRequest::StretchView {
-                    program_id,
-                    stretch: to,
-                }),
-            });
+        });
     }
 }
 
-/// [`Controls::wid`] for `target`'s panel, read without building one.
-pub(super) fn controls_wid(target: ViewTarget, key: &'static str) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.controls", target, key))
+/// A shown image's size and pixel format, of the source.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ImageFacts<'a>(pub(super) &'a DrawableImage);
+
+impl Display for ImageFacts<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let DrawableImage {
+            native_size,
+            native_format,
+            ..
+        } = self.0;
+        write!(f, "{} \u{b7} {native_format}", PixelSize(*native_size))
+    }
 }
 
-/// A readout pill, the text sibling of the toolbar pills at their height: dresses `panel`
-/// (caller-configured id and placement) in the shared pill chrome around one line of `text` in
-/// `ink`, cut with an ellipsis past `max_width`. Every line the viewer writes over its pane.
+/// A part of `target`'s bar, `bar` being the whole of it.
+pub(super) fn toolbar_wid(target: ViewTarget, key: &'static str) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.toolbar", target, key))
+}
+
+/// A line of `text` in `ink` on a bar's glass, as tall as a bar and cut with an ellipsis past
+/// `max_width`: every line the viewer writes over its pane. `panel` carries its id and place.
 #[derive(Debug)]
 pub(super) struct Readout<'a> {
     pub(super) panel: Panel<Layers>,

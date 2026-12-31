@@ -114,6 +114,7 @@ impl MainWindow {
             preferences,
             status,
             process_memory,
+            over_picture,
             checker,
         } = parts;
         ui.with_singleton(|_, scenes: &mut CanvasScenes| scenes.reconcile(ctx.open()));
@@ -128,6 +129,7 @@ impl MainWindow {
                         graph_panes: &self.graph_panes,
                         image_viewers: &self.image_viewers,
                         preferences,
+                        over_picture,
                         checker,
                     };
                     DockView::new(&ctx.document().layout)

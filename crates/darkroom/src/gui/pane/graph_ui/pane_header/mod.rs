@@ -52,8 +52,7 @@ impl PaneHeader {
                     .align(Align::TOP_LEFT)
                     .max_size((path_w_max, f32::INFINITY))
                     .clip(ClipMode::Rect);
-                let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
-                pill::show(ui, theme, path, row, |ui| {
+                pill::show(ui, theme, path, |ui| {
                     // As tall as a chip, so the bar lines up with the actions'.
                     Panel::hstack()
                         .id_salt("path")
@@ -68,8 +67,7 @@ impl PaneHeader {
                 let actions = Panel::zstack()
                     .id(actions_wid(graph))
                     .align(Align::TOP_RIGHT);
-                let row = Panel::hstack().id_salt("row").child_align(VAlign::Center);
-                pill::show(ui, theme, actions, row, |ui| {
+                pill::show(ui, theme, actions, |ui| {
                     self.library.show(ui, graph_ctx, compound);
                 });
             });

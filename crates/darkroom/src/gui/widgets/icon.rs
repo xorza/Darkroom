@@ -43,9 +43,6 @@ pub(crate) enum Icon {
     Impure,
     /// Fit the image to the view: four corner brackets.
     Fit,
-    /// Show the image at its actual size: a ratio of one to one, drawn as the set's strokes and
-    /// dots.
-    ActualSize,
     /// Nearest sampling: a 2 × 2 grid of squares.
     Pixels,
     /// A display stretch: a tone curve rising steeply from black and easing into white, in its
@@ -165,13 +162,6 @@ impl Icon {
                 pen.open(ui, &[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]);
                 pen.open(ui, &[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]);
                 pen.open(ui, &[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]);
-            }
-            Self::ActualSize => {
-                for x in [6.0, 18.0] {
-                    pen.open(ui, &[(x - 2.0, 8.0), (x, 6.0), (x, 18.0)]);
-                }
-                pen.dot(ui, (12.0, 10.0), 1.25);
-                pen.dot(ui, (12.0, 15.0), 1.25);
             }
             Self::Check => pen.open(ui, &[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
             Self::Cross => {

@@ -510,6 +510,7 @@ impl App for Editor {
                 preferences: &self.preferences,
                 status: &self.status,
                 process_memory: 0,
+                over_picture: &theme,
                 checker: self.checker.tile(),
             },
         );

@@ -1519,6 +1519,7 @@ impl App {
                 preferences: &self.preferences,
                 status: &self.status,
                 process_memory: self.memory_sampler.bytes(),
+                over_picture: &self.themes.get(ColorScheme::Dark).own,
                 checker: self.checker.tile(),
             },
         );

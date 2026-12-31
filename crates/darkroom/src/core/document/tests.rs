@@ -365,7 +365,7 @@ fn a_load_resets_what_no_canvas_reaches() {
 
 /// A sidebar opened where the main graph's pane is not the dock's root is sized as one opened at
 /// the root: with Preferences split off below at half, the inspector's split holds the fixed
-/// 450 px and the root keeps its half.
+/// 520 px and the root keeps its half.
 #[test]
 fn a_sidebar_below_the_root_keeps_its_width() {
     let main = TabRef::Graph(GraphId::Main);
@@ -399,13 +399,13 @@ fn a_sidebar_below_the_root_keeps_its_width() {
         .collect();
     assert_eq!(
         sizes,
-        ["Ratio(0.5)", "Fixed(half:Second,px:450.0,)"],
+        ["Ratio(0.5)", "Fixed(half:Second,px:520.0,)"],
         "{saved}"
     );
 }
 
 /// A tab shows in its home: a sidebar tab with none open splits off the right of the main graph's
-/// group at a fixed 450 px, a viewer goes above an inspector and an inspector below a viewer,
+/// group at a fixed 520 px, a viewer goes above an inspector and an inspector below a viewer,
 /// Preferences joins the main graph's strip, and a tab already open is made visible where it is.
 /// The group that had the focus keeps it and its tab.
 #[test]
@@ -432,8 +432,8 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        saved.contains("size:Fixed(half:Second,px:450.0,)"),
-        "the sidebar keeps 450 px: {saved}"
+        saved.contains("size:Fixed(half:Second,px:520.0,)"),
+        "the sidebar keeps 520 px: {saved}"
     );
     document.show_tab(viewer);
     let (viewer_group, inspector_group) = (group(&document, viewer), group(&document, inspector));

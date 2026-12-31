@@ -1,15 +1,15 @@
-//! Full-resolution viewers for preview nodes' runtime images: one tab that follows the active
-//! preview, and one a pin holds on a node ([`TabRef::Viewer`]), as the inspector follows the
-//! selection and pins a node. As Blender's compositor shows one Viewer node behind its tree
+//! Full-resolution viewers for nodes' runtime images: one tab that follows the node last asked for,
+//! and one a pin holds on a node ([`TabRef::Viewer`]), as the inspector follows the selection and
+//! pins a node. As Blender's compositor shows one Viewer node behind its tree
 //! ([backdrop](https://docs.blender.org/manual/en/3.6/compositing/sidebar.html)). Refused: a tab
-//! a preview, which piles tabs up. A viewer borrows its node's texture from the preview store and
+//! a node, which piles tabs up. A viewer borrows its node's texture from the preview store and
 //! keeps only navigation state.
 //!
 //! The store converts the full RGBA8 texture on demand, when a viewer on screen first asks for it. A
 //! viewer behind another tab asks for none until activated; one just activated frames itself at full
-//! size at once, the thumbnail standing in until the texture lands. The store keeps the textures last viewed, up to
-//! 512 MiB with those on screen, so two previews compared in one viewer flip at once; an older one
-//! converts again when it is viewed again.
+//! size at once, the thumbnail standing in until the texture lands. The store keeps the textures
+//! last viewed, up to 512 MiB with those on screen, so two previews compared in one viewer flip at
+//! once; an older one converts again when it is viewed again.
 //!
 //! This file is [`ImageViewer`]: the state one viewer tab keeps across frames, and the record pass.
 //!
@@ -28,26 +28,20 @@ use imaginarium::PixelSample;
 use lens::DisplayStretch;
 use palantir::{
     Align, Chrome, ClipMode, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
-    ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, Spacing, WidgetId, Window, fmt,
+    ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, WidgetId, Window, fmt,
 };
 use scenarium::{Library, NodeAddr, ProgramId};
 
 use crate::core::document::Document;
-use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
-use crate::core::edit::document_request::DocumentRequest;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
-use crate::gui::format::percent::Percent;
-use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::format::shown_value::float_decimals;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::image_viewer::camera::VIEWER_ZOOM;
-use crate::gui::pane::image_viewer::glyph::Swatch;
-use crate::gui::pane::image_viewer::toolbar::{BACKDROPS, Controls, Readout};
+use crate::gui::pane::image_viewer::toolbar::{Readout, Toolbar};
 use crate::gui::state::preview_store::error::DrawablePreviewError;
 use crate::gui::state::preview_store::{
     DrawableImage, FullView, PreviewMessage, PreviewStore, StoredContent,
@@ -55,10 +49,6 @@ use crate::gui::state::preview_store::{
 use crate::gui::state::run_state::ExecStatus;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::chip::Chip;
-use crate::gui::widgets::icon::Icon;
-use crate::gui::widgets::pill;
-use crate::gui::widgets::support;
 use crate::gui::widgets::zoom_range::ScrollFrame;
 
 /// One image-viewer tab's state: what it shows and how it's framed; never persisted.
@@ -163,12 +153,14 @@ pub(crate) struct ViewerPane<'a> {
     /// The tab's title, never empty — [`node_label`] supplies the fallback.
     pub(crate) title: &'a str,
     pub(crate) previews: &'a PreviewStore,
+    /// The dark scheme's theme, which what stands over a picture wears in both.
+    pub(crate) over_picture: &'a Theme,
     /// The tile of the checkerboard backdrop.
     pub(crate) checker: &'a ImageHandle,
     /// The node's last-run status, which says why a viewer with nothing to show has nothing.
     pub(crate) status: &'a ExecStatus,
     pub(crate) size: Option<Vec2>,
-    /// Whether the viewer follows the active preview, so its pin holds this one in a tab.
+    /// Whether the viewer follows the last node asked for, so its pin holds this one in a tab.
     pub(crate) pinnable: bool,
     pub(crate) display: PreviewDisplay,
 }
@@ -377,8 +369,15 @@ impl ImageViewer {
                         pane: pane_view,
                         view,
                     };
-                    self.top_row(ui, shown, preferences);
-                    self.probe_readout(ui, shown);
+                    self.corner(ui, shown);
+                    Toolbar {
+                        viewer: self,
+                        pane: pane_view,
+                        image: view.image(),
+                        zoom: self.effective_view(ui, view.image(), pane).map(|v| v.zoom),
+                        preferences,
+                    }
+                    .show(ui);
                 }
                 // Never drawn over a picture: the enum is either/or. On the readout pill, so the
                 // line stays legible over every backdrop.
@@ -431,60 +430,26 @@ impl ImageViewer {
         );
     }
 
-    /// The row along the pane's top: the readout at the left, cut with an ellipsis where it would
-    /// reach the control panel. One row lays both out, so the readout yields in the frame they
-    /// share.
-    fn top_row(&self, ui: &mut Ui, shown: Shown<'_>, preferences: ViewerPreferences) {
-        let margin = shown.pane.theme.space.sm;
-        Panel::hstack()
-            .id(top_row_wid(self.target))
-            .size(SizeSpec::FILL_W)
-            .padding(Spacing::new(margin, margin, margin, 0.0))
-            .gap(margin)
-            .child_align(Align::TOP_LEFT)
-            .show(ui, |ui| {
-                self.header(ui, shown);
-                support::hspacer(ui, "viewer_top_spacer");
-                self.controls(ui, shown, preferences);
-            });
-    }
-
-    fn header(&self, ui: &mut Ui, shown: Shown<'_>) {
-        let readout = HeaderReadout {
-            title: shown.pane.title,
-            shown: shown.view,
-            zoom: self
-                .effective_view(ui, shown.view.image(), shown.pane.size)
-                .map(|v| v.zoom),
-        };
-        let theme = shown.pane.theme;
-        Readout {
-            panel: Panel::zstack().id(header_wid(self.target)),
-            text: fmt!(ui, "{readout}").into(),
-            ink: theme.ink.muted,
-            max_width: f32::INFINITY,
-        }
-        .show(ui, theme);
-    }
-
-    /// The pixel under the pointer, in a pill of its own at the pane's bottom left, as Nuke's
-    /// viewer writes it along its foot: apart from the header, which a narrow pane cuts and whose
-    /// width it would move.
-    fn probe_readout(&self, ui: &mut Ui, shown: Shown<'_>) {
-        let Some(probe) = self
+    /// What the picture has to say of itself, in the pane's upper left corner, clear of the bar at
+    /// its foot, whose width it would move: see [`CornerNote`].
+    fn corner(&self, ui: &mut Ui, shown: Shown<'_>) {
+        let probe = self
             .effective_view(ui, shown.view.image(), shown.pane.size)
-            .and_then(|v| self.probe(ui, shown, v))
-        else {
-            return;
+            .and_then(|v| self.probe(ui, shown, v));
+        let note = CornerNote {
+            view: shown.view,
+            probe,
         };
-        let theme = shown.pane.theme;
-        let margin = theme.space.sm;
+        if note.is_empty() {
+            return;
+        }
+        let theme = shown.pane.over_picture;
         Readout {
             panel: Panel::zstack()
-                .id(probe_wid(self.target))
-                .align(Align::BOTTOM_LEFT)
-                .margin(Spacing::new(margin, 0.0, 0.0, margin)),
-            text: fmt!(ui, "{probe}").into(),
+                .id(corner_wid(self.target))
+                .align(Align::TOP_LEFT)
+                .margin(theme.space.sm),
+            text: fmt!(ui, "{note}").into(),
             ink: theme.ink.muted,
             max_width: f32::INFINITY,
         }
@@ -513,77 +478,47 @@ impl ImageViewer {
             .sample(pos)?;
         Some(Probe { pos, sample })
     }
+}
 
-    /// The floating control panel in the pane's top-right corner, the viewer twin of the graph
-    /// toolbar: the top pill frames the view (fit, 100%), the column below edits the shared
-    /// backdrop and sampling preferences. Drawn after the image so buttons hit-test above the
-    /// gesture surface.
-    fn controls(&self, ui: &mut Ui, shown: Shown<'_>, preferences: ViewerPreferences) {
-        let (theme, target) = (shown.pane.theme, self.target);
-        let ask = move |action| move |_| UiAction::Viewer { target, action };
-        let controls = Controls { target, theme };
-        Panel::vstack()
-            .id(controls.wid("panel"))
-            .size(SizeSpec::HUG)
-            .child_align(Align::TOP_RIGHT)
-            .gap(theme.space.sm)
-            .show(ui, |ui| {
-                let framing = Panel::zstack().id(controls.wid("pill_framing"));
-                pill::show(ui, theme, framing, Panel::hstack().id_salt("row"), |ui| {
-                    if shown.pane.pinnable {
-                        let held = TabRef::Viewer(ViewTarget::Node(self.program_id));
-                        Chip::new(
-                            controls.wid("pin"),
-                            "Pin — keep this preview in its own tab",
-                        )
-                        .show_icon(ui, theme, Icon::Pin)
-                        .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
-                    }
-                    Chip::new(controls.wid("fit"), "Fit to view")
-                        .show_icon(ui, theme, Icon::Fit)
-                        .on_click(ui, ask(ViewerAction::Fit));
-                    Chip::new(controls.wid("100"), "Zoom to 100%")
-                        .show_icon(ui, theme, Icon::ActualSize)
-                        .on_click(ui, ask(ViewerAction::Actual));
-                });
-                let appearance = Panel::zstack().id(controls.wid("pill_appearance"));
-                pill::show(
-                    ui,
-                    theme,
-                    appearance,
-                    Panel::vstack().id_salt("row"),
-                    |ui| {
-                        for (mode, key, tooltip) in BACKDROPS {
-                            let selected = preferences.bg == mode;
-                            Chip::new(controls.wid(key), tooltip)
-                                .show(ui, theme, |ui, s, _| {
-                                    Swatch { mode, selected }.draw(ui, s, theme);
-                                })
-                                .on_click(ui, move |_| {
-                                    UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(
-                                        mode,
-                                    )))
-                                });
-                        }
-                        pill::rule(ui, theme);
-                        controls.filter_toggle(ui, preferences.mag_filter);
-                        controls.stretch_toggle(ui, shown.pane.display);
-                    },
-                );
-            });
+/// Whether the shown texture is capped below the source, whether the full one is still on its way,
+/// and the pixel under the pointer, as Nuke's viewer writes it apart from its controls.
+#[derive(Debug)]
+struct CornerNote<'a> {
+    view: &'a FullView,
+    probe: Option<Probe>,
+}
+
+impl CornerNote<'_> {
+    fn is_capped(&self) -> bool {
+        let image = self.view.image();
+        image.texels != image.native_size
+    }
+
+    const fn is_coming(&self) -> bool {
+        matches!(self.view, FullView::Coming(_) | FullView::Unasked(_))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.probe.is_none() && !self.is_capped() && !self.is_coming()
     }
 }
 
-/// The viewer's top-left readout: source node, native size and pixel format, then whether the
-/// texture is capped below the source, whether the full texture is still on its way, and the zoom.
-///
-/// Rendered on demand: `fmt!` puts the finished line into the record pass's text arena every frame.
-#[derive(Debug)]
-struct HeaderReadout<'a> {
-    title: &'a str,
-    shown: &'a FullView,
-    /// `None` only while a fit-mode viewer waits for its first arranged pane.
-    zoom: Option<f32>,
+impl Display for CornerNote<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let clauses = [
+            self.is_capped().then_some("downscaled view"),
+            self.is_coming().then_some("preparing full resolution"),
+        ];
+        let mut sep = "";
+        for clause in clauses.into_iter().flatten() {
+            write!(f, "{sep}{clause}")?;
+            sep = " \u{b7} ";
+        }
+        if let Some(probe) = &self.probe {
+            write!(f, "{sep}{probe}")?;
+        }
+        Ok(())
+    }
 }
 
 /// The source pixel under the pointer, and its samples in the source's own type, as Nuke's
@@ -621,34 +556,7 @@ impl Display for Probe {
     }
 }
 
-impl Display for HeaderReadout<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let DrawableImage {
-            texels,
-            native_size,
-            native_format,
-            ..
-        } = self.shown.image();
-        write!(
-            f,
-            "{} · {} · {native_format}",
-            self.title,
-            PixelSize(*native_size)
-        )?;
-        if texels != native_size {
-            f.write_str(" · downscaled view")?;
-        }
-        if matches!(self.shown, FullView::Coming(_) | FullView::Unasked(_)) {
-            f.write_str(" · preparing full resolution")?;
-        }
-        if let Some(zoom) = self.zoom {
-            write!(f, " · {}", Percent::new(zoom))?;
-        }
-        Ok(())
-    }
-}
-
-/// What the following viewer draws while no preview is active: one muted line that says how to
+/// What the following viewer draws while it shows no node: one muted line that says how to
 /// show one.
 pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
     Panel::zstack()
@@ -694,16 +602,8 @@ fn logical_size(image: &DrawableImage, ui: &Window) -> Vec2 {
     image.native_size.as_vec2() / ui.display().scale_factor()
 }
 
-fn header_wid(target: ViewTarget) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.header", target))
-}
-
-fn probe_wid(target: ViewTarget) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.probe", target))
-}
-
-fn top_row_wid(target: ViewTarget) -> WidgetId {
-    WidgetId::from_hash(("darkroom.image_viewer.top_row", target))
+fn corner_wid(target: ViewTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.image_viewer.corner", target))
 }
 
 /// A viewer's pane id, keyed by its tab's target, as two tabs can show one preview.

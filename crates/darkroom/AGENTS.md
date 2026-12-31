@@ -290,6 +290,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   `core::view_tap` gives the picture, which lives while a viewer shows it; a Preview node keeps its
   own, for a picture that belongs on the canvas. Refused: a Preview node added by a press, which
   makes a look an edit; the viewer following the selection.
+- **The viewer has one bar, at the foot of its picture**, dark glass in both schemes, as a picture has
+  none: what it shows, its framing, how it is drawn, the pin. The corner speaks only when it has
+  something to say: the pixel under the pointer, a capped or a coming texture. Refused: a bar at each
+  edge, which covers a picture on three sides; a swatch for each backdrop, three of them always the
+  ones not picked.
 - **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
   device. Refused: the texture's, which a device's limit changes.
 - **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and

@@ -114,6 +114,7 @@ impl App for SessionFrame<'_> {
                 preferences: self.preferences,
                 status: self.status,
                 process_memory: self.process_memory,
+                over_picture: &theme,
                 checker: self.checker.tile(),
             },
         );

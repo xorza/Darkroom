@@ -9,45 +9,30 @@ use palantir::{Border, Rect, RgbaF32, Shape};
 use crate::core::io::preferences::ViewerBg;
 use crate::gui::theme::Theme;
 
-/// A backdrop mode's swatch, ringed in the text ink while `selected`.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Swatch {
-    pub(super) mode: ViewerBg,
-    pub(super) selected: bool,
-}
-
-impl Swatch {
-    /// A square the toolbar icon's size centered in the `s`-sized box, filled with the mode
-    /// itself (mini checker for `Checker`), rounded as a mark, and ringed at one width whose ink
-    /// alone says whether it is on.
-    pub(super) fn draw(self, ui: &mut Recorder, s: f32, theme: &Theme) {
-        let Self { mode, selected } = self;
-        let d = theme.icon.toolbar.icon;
-        let o = (s - d) * 0.5;
-        let radius = theme.radius.mark;
-        let rect = Rect::new(o, o, d, d);
-        if let Some(fill) = flat_fill(theme, mode) {
-            ui.add_shape(Shape::rect().at(rect).corners(radius), fill);
-        } else {
-            let (light, dark) = (theme.viewer.checker_light, theme.viewer.checker_dark);
-            ui.add_shape(Shape::rect().at(rect).corners(radius), dark);
-            // Two light quads on the diagonal make the 2×2 mini checker.
-            let h = d * 0.5;
-            for cell in [Rect::new(o, o, h, h), Rect::new(o + h, o + h, h, h)] {
-                ui.add_shape(Shape::rect().at(cell), light);
-            }
+/// A backdrop's swatch: a square the toolbar icon's size centered in the `s`-sized box, filled with
+/// the one color it paints, `fill`, or a mini checker, rounded as a mark and ringed, so that it stands
+/// off a bar of its own color.
+pub(super) fn swatch(ui: &mut Recorder, theme: &Theme, s: f32, fill: Option<RgbaF32>) {
+    let d = theme.icon.toolbar.icon;
+    let o = (s - d) * 0.5;
+    let radius = theme.radius.mark;
+    let rect = Rect::new(o, o, d, d);
+    if let Some(fill) = fill {
+        ui.add_shape(Shape::rect().at(rect).corners(radius), fill);
+    } else {
+        let (light, dark) = (theme.viewer.checker_light, theme.viewer.checker_dark);
+        ui.add_shape(Shape::rect().at(rect).corners(radius), dark);
+        // Two light quads on the diagonal make the 2×2 mini checker.
+        let h = d * 0.5;
+        for cell in [Rect::new(o, o, h, h), Rect::new(o + h, o + h, h, h)] {
+            ui.add_shape(Shape::rect().at(cell), light);
         }
-        // Ring on top so the checker quads can't cover it.
-        let ring = if selected {
-            theme.ink.text
-        } else {
-            theme.viewer.swatch_ring
-        };
-        ui.add_shape(
-            Shape::rect().at(rect).corners(radius),
-            Border::new(ring, theme.stroke.line),
-        );
     }
+    // Ring on top so the checker quads can't cover it.
+    ui.add_shape(
+        Shape::rect().at(rect).corners(radius),
+        Border::new(theme.viewer.swatch_ring, theme.stroke.line),
+    );
 }
 
 /// The single color `mode` paints, or `None` for the checker, which is a

@@ -10,6 +10,8 @@ use palantir::{App, ColorScheme, Commands, Frame, FrameReport, Image, WindowSett
 use scenarium::{Binding, GraphId, InputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
+use crate::core::document::tab_ref::TabRef;
+use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::core::wake;
 use crate::gui::state::preview_store;
@@ -17,11 +19,11 @@ use crate::gui::state::run_state::SkipCause;
 use crate::gui::theme::checker::Checker;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
-/// The header line: the fixed head, then the conditional clauses (the capped-texture note,
-/// the still-converting note and the zoom readout, with two significant digits under 10 %),
-/// rendered in every combination to check their order.
+/// The bar's facts are the source's size and format, whatever texture shows it. The corner says
+/// nothing of a whole image with no pointer over it, else that the texture is capped below its
+/// source, that the full one is on its way, and the pixel under the pointer, in that order.
 #[test]
-fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
+fn the_facts_and_the_corner_say_what_holds() {
     let h = test_internals::mono_harness(UVec2::ONE);
     let handle = h
         .assets()
@@ -35,30 +37,37 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
         native_size,
         native_format: ColorFormat::RGBA_U8,
     };
-    let line = |view: &FullView, zoom| {
-        HeaderReadout {
-            title: "img",
-            shown: view,
-            zoom,
-        }
-        .to_string()
+    let capped = UVec2::new(8192, 4096);
+    assert_eq!(
+        toolbar::ImageFacts(&shown(capped)).to_string(),
+        "8192 × 4096 · RGBA u8"
+    );
+    let pixel = Probe {
+        pos: USizeVec2::new(4, 5),
+        sample: PixelSample::U8(Channels::Mono(7)),
     };
-
-    let full = FullView::Ready(shown(UVec2::new(2, 2)));
-    assert_eq!(line(&full, None), "img · 2 × 2 · RGBA u8");
-    assert_eq!(line(&full, Some(1.25)), "img · 2 × 2 · RGBA u8 · 125%");
-    // Under 10 % two significant digits, so a fit far below the range reads as what it is.
-    for (zoom, percent) in [
-        (0.1, "10%"),
-        (0.05, "5.0%"),
-        (0.004, "0.40%"),
-        (0.000_4, "0.040%"),
+    for (view, probe, text) in [
+        (FullView::Ready(shown(UVec2::new(2, 2))), None, ""),
+        (
+            FullView::Ready(shown(UVec2::new(2, 2))),
+            Some(pixel),
+            "x 4 y 5 · 7",
+        ),
+        (FullView::Ready(shown(capped)), None, "downscaled view"),
+        (
+            FullView::Coming(shown(UVec2::new(2, 2))),
+            None,
+            "preparing full resolution",
+        ),
+        (
+            FullView::Coming(shown(capped)),
+            Some(pixel),
+            "downscaled view · preparing full resolution · x 4 y 5 · 7",
+        ),
     ] {
-        assert_eq!(
-            line(&full, Some(zoom)),
-            format!("img · 2 × 2 · RGBA u8 · {percent}"),
-            "{zoom}"
-        );
+        let note = CornerNote { view: &view, probe };
+        assert_eq!(note.to_string(), text);
+        assert_eq!(note.is_empty(), text.is_empty(), "{text}");
     }
 
     // The pixel under the pointer reads its position, then its samples: an integer as stored, a
@@ -82,22 +91,6 @@ fn header_readout_adds_its_conditional_clauses_only_when_they_apply() {
             format!("x 2 y 3 · {text}")
         );
     }
-
-    let capped = FullView::Ready(shown(UVec2::new(8192, 4096)));
-    assert_eq!(
-        line(&capped, None),
-        "img · 8192 × 4096 · RGBA u8 · downscaled view"
-    );
-    assert_eq!(
-        line(&capped, Some(0.5)),
-        "img · 8192 × 4096 · RGBA u8 · downscaled view · 50%"
-    );
-
-    let converting = FullView::Coming(shown(UVec2::new(8192, 4096)));
-    assert_eq!(
-        line(&converting, Some(0.5)),
-        "img · 8192 × 4096 · RGBA u8 · downscaled view · preparing full resolution · 50%"
-    );
 }
 
 /// What a viewer's pane shows: the image of one preview node of the main graph, its Display linear.
@@ -116,6 +109,7 @@ impl PaneInputs {
     fn pane(&self) -> ViewerPane<'_> {
         ViewerPane {
             theme: &self.theme,
+            over_picture: &self.theme,
             title: "img",
             previews: &self.store,
             checker: self.checker.tile(),
@@ -211,9 +205,9 @@ impl ViewerFixture {
         report
     }
 
-    /// Click the control `key` of the following viewer's panel, and show the frame that hears it.
+    /// Click the control `key` of the following viewer's bar, and show the frame that hears it.
     fn click(&mut self, viewer: &mut ImageViewer, key: &'static str) {
-        self.h.click(toolbar::controls_wid(ViewTarget::Active, key));
+        self.h.click(toolbar::toolbar_wid(ViewTarget::Active, key));
         self.frame(viewer);
     }
 }
@@ -441,13 +435,13 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     f.frame(&mut viewer);
     f.frame(&mut viewer);
     assert_eq!(viewer.view, None, "at fit, no framing of its own");
-    // The readout pill stands as tall as the control pill beside it: an 18 px icon in a 30 px
-    // chip, and 4 px of the pill's padding above and below, 38.
-    let controls = toolbar::controls_wid(ViewTarget::Active, "pill_framing");
-    let [header, pill] =
-        [header_wid(ViewTarget::Active), controls].map(|wid| f.h.rect(wid).expect("recorded"));
-    assert_eq!(header.size.h, 38.0);
-    assert_eq!((header.min.y, header.size.h), (pill.min.y, pill.size.h));
+    // The bar stands centered 8 px over the pane's foot: an 18 px icon in a 30 px chip, and 4 px of
+    // the bar's padding above and below, 38.
+    let bar =
+        f.h.rect(toolbar::toolbar_wid(ViewTarget::Active, "bar"))
+            .expect("recorded");
+    assert_eq!((bar.min.y, bar.size.h), (600.0 - 8.0 - 38.0, 38.0));
+    assert!((bar.center().x - 400.0).abs() < 1.0, "{bar:?}");
 
     let grab =
         f.h.rect(pane_wid(ViewTarget::Active))
@@ -479,7 +473,7 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
     f.frame(&mut viewer);
     f.frame(&mut viewer);
     assert!(
-        f.h.rect(probe_wid(ViewTarget::Active)).is_some(),
+        f.h.rect(corner_wid(ViewTarget::Active)).is_some(),
         "the probe's pill shows"
     );
 
@@ -560,9 +554,9 @@ fn a_zoom_to_100_ends_a_held_pan() {
     let mut viewer = f.viewer();
     f.frame(&mut viewer);
     f.frame(&mut viewer);
-    let chip = toolbar::controls_wid(ViewTarget::Active, "100");
+    let chip = toolbar::toolbar_wid(ViewTarget::Active, "100");
     let chip = f.h.rect(chip).expect("the control shows").center();
-    f.h.press(chip - Vec2::new(200.0, -100.0), PointerButton::Middle);
+    f.h.press(chip - Vec2::new(200.0, 100.0), PointerButton::Middle);
     f.frame(&mut viewer);
     f.h.drag_to(chip);
     f.frame(&mut viewer);
@@ -591,7 +585,7 @@ fn an_empty_viewer_draws_in_a_pane_narrower_than_its_margins() {
     assert!(f.h.rect(pane_wid(ViewTarget::Active)).is_some());
 }
 
-/// The panel's controls over a 512 × 256 image in an 800 × 600 pane: 100 % shows one source pixel
+/// The bar's controls over a 512 × 256 image in an 800 × 600 pane: 100 % shows one source pixel
 /// a display pixel about the pane's center, where the fit had it, so (400 − 256, 300 − 128); Fit
 /// goes back to following the pane. A backdrop and the sampling toggle write the preferences. The
 /// pin, which the following viewer alone shows, asks for the preview's own tab.
@@ -603,7 +597,7 @@ fn each_control_sets_what_it_says() {
     let mut viewer = f.viewer();
     f.frame(&mut viewer);
     f.frame(&mut viewer);
-    let pin = toolbar::controls_wid(ViewTarget::Active, "pin");
+    let pin = toolbar::toolbar_wid(ViewTarget::Active, "pin");
     assert_eq!(f.h.rect(pin), None, "nothing to pin");
 
     f.click(&mut viewer, "100");
@@ -619,15 +613,22 @@ fn each_control_sets_what_it_says() {
 
     let mut expected = ViewerPreferences::default();
     assert_eq!(expected.bg, ViewerBg::Theme, "premise");
-    for (key, bg) in [
-        ("bg_black", ViewerBg::Black),
-        ("bg_white", ViewerBg::White),
-        ("bg_checker", ViewerBg::Checker),
-        ("bg_theme", ViewerBg::Theme),
+    for (label, bg) in [
+        ("Black", ViewerBg::Black),
+        ("White", ViewerBg::White),
+        ("Checkerboard", ViewerBg::Checker),
+        ("Canvas", ViewerBg::Theme),
     ] {
-        f.click(&mut viewer, key);
+        f.click(&mut viewer, "backdrop");
+        f.frame(&mut viewer);
+        f.frame(&mut viewer);
+        let rows = f.h.widgets(Some(label));
+        let row = rows.iter().find(|row| row.text == label);
+        f.h.click(row.expect("the menu lists each").id);
+        f.frame(&mut viewer);
+        f.frame(&mut viewer);
         expected.bg = bg;
-        assert_eq!(f.preferences, expected, "{key}");
+        assert_eq!(f.preferences, expected, "{label}");
     }
     for mag_filter in [ImageFilter::Linear, ImageFilter::Nearest] {
         f.click(&mut viewer, "filter");

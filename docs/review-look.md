@@ -127,7 +127,7 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-5. The viewer's one toolbar, the wider pane (520 px), and Shift+Space.
+5. Shift+Space.
 6. The palette.
 7. The inspector and the interface table.
 8. The sheets, then the start screen.
@@ -181,6 +181,10 @@ Steps 5 to 8 can go in any order.
   input. Refused: one switch for every viewer, refused before, as it stretches a JPEG with the FITS beside it.
 - **A viewed node's picture lives while a viewer shows it**, and a viewer opened again computes it anew.
   A preview node keeps its own, as its card shows it.
+- **The viewer's bar keeps the node's name whole**: the size and format join it from 640 px, and stand in
+  its tooltip under that. The zoom itself goes to 100 % on a press, and the backdrops are a list.
+- **The pixel under the pointer reads in the upper left corner**, where it covers neither the bar nor
+  moves it.
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
 
 ## Changed
