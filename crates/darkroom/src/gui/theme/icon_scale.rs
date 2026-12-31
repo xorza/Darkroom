@@ -1,6 +1,7 @@
 //! [`IconScale`]: the theme's icon boxes, and the grid their artwork is drawn on.
 
 use palantir::TextSteps;
+use palantir::widget::{Lerp, ThemeSlots};
 
 /// The side of the grid an icon's artwork is drawn on, scaled to the box it paints in.
 ///
@@ -22,7 +23,7 @@ pub(crate) const fn cross_span(side: f32) -> f32 {
 }
 
 /// An icon's side and the room around it in its button, each side.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct IconBox {
     pub(crate) icon: f32,
     pub(crate) inset: f32,
@@ -36,7 +37,7 @@ impl IconBox {
 
 /// The icon sizes, by where an icon sits. Every icon of the set strokes on a 24-unit grid, so a
 /// tier is a box size, not a weight.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct IconScale {
     /// A toolbar chip: 18 in 30.
     pub(crate) toolbar: IconBox,

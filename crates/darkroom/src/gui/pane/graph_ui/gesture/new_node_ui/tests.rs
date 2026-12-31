@@ -13,9 +13,9 @@ use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 
 fn enlarge(t: &mut palantir::Theme) {
-    t.text.font_size *= 3.0;
-    t.menu.padding = palantir::Spacing::all(24.0);
-    t.menu.gap = 12.0;
+    t.base.text.font_size *= 3.0;
+    t.widgets.menu.padding = palantir::Spacing::all(24.0);
+    t.widgets.menu.gap = 12.0;
 }
 
 fn bulk_library(n: usize) -> Library {
@@ -106,14 +106,14 @@ fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
 
     let plain = palantir::Theme::stock(ColorScheme::Dark);
     let small = open_palette(|_| {});
-    assert_fits(small, &plain.menu, "default theme");
+    assert_fits(small, &plain.widgets.menu, "default theme");
 
     // Restyle both terms a fixed allowance could never track; the results area has to give up
     // exactly what they took.
     let mut restyled = palantir::Theme::stock(ColorScheme::Dark);
     enlarge(&mut restyled);
     let big = open_palette(enlarge);
-    assert_fits(big, &restyled.menu, "bigger field and popup");
+    assert_fits(big, &restyled.widgets.menu, "bigger field and popup");
 
     assert!(
         big.field.size.h > small.field.size.h,

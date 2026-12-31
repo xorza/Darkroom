@@ -1,6 +1,7 @@
 //! [`ViewerTheme`]: what the image viewer paints past the shared widgets.
 
 use glam::UVec2;
+use palantir::widget::{Lerp, ThemeSlots};
 use palantir::{Image, RgbaF32, SpaceSteps};
 
 use crate::gui::theme::inks::Inks;
@@ -12,7 +13,7 @@ const SWATCH_RING_ALPHA: f32 = 0.4;
 
 /// The image viewer's own inks: the checker behind a transparent image and the ring around a
 /// backdrop swatch.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct ViewerTheme {
     /// The checker's light square.
     pub(crate) checker_light: RgbaF32,

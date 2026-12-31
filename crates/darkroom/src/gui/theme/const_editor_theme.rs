@@ -1,6 +1,7 @@
 //! [`ConstEditorTheme`]: how an inline const editor is styled.
 
-use palantir::{ButtonTheme, DragValueTheme, FontFamily, RgbaF32, TextEditTheme, Theme};
+use palantir::widget::{Lerp, ThemeSlots};
+use palantir::{ButtonTheme, DragValueTheme, FontFamily, RgbaF32, TextEditTheme, WidgetsTheme};
 
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
@@ -15,7 +16,7 @@ const VALUE_EDITOR_MAX_WIDTH: f32 = 240.0;
 ///
 /// A value reads as a field at rest, as Blender's and Unreal's node inputs do: its chip wears a
 /// quiet box, a step over the node's fill at half strength.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct ConstEditorTheme {
     /// The chip a path pick, an enum and a preset show.
     pub(crate) button: ButtonTheme,
@@ -43,7 +44,7 @@ const REVEAL_ALPHA: f32 = 0.8;
 /// The const editor at rest and with the pointer over its node, built beside each other so they
 /// cannot drift. Precomputed: deriving the revealed look per frame would clone the nested bundle
 /// in the record path.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct ConstEditorLooks {
     pub(crate) rest: ConstEditorTheme,
     /// The boxes surface to [`REVEAL_ALPHA`] as soon as the pointer is anywhere over the node.
@@ -53,15 +54,19 @@ pub(crate) struct ConstEditorLooks {
 
 impl ConstEditorLooks {
     /// Shared shape: palantir's `subtle` button over `p` and `m` (no border) as the chip, inset as
-    /// the text field of the bridged `theme`; the inline editor derives from that chip so both
+    /// the text field of the bridged `widgets`; the inline editor derives from that chip so both
     /// modes share one box, and the rest comes from `theme`, as [`ConstEditorTheme::with_box`]
     /// takes it.
-    pub(super) fn new(p: &palantir::Palette, m: &palantir::Metrics, theme: &Theme) -> Self {
+    pub(super) fn new(
+        p: &palantir::Palette,
+        m: &palantir::Metrics,
+        widgets: &WidgetsTheme,
+    ) -> Self {
         let mut button = ButtonTheme::subtle(p, m);
-        button.defaults.padding = theme.text_edit.defaults.padding;
+        button.defaults.padding = widgets.text_edit.defaults.padding;
         Self {
-            rest: ConstEditorTheme::with_box(&button, theme, p, REST_ALPHA),
-            revealed: ConstEditorTheme::with_box(&button, theme, p, REVEAL_ALPHA),
+            rest: ConstEditorTheme::with_box(&button, widgets, p, REST_ALPHA),
+            revealed: ConstEditorTheme::with_box(&button, widgets, p, REVEAL_ALPHA),
         }
     }
 
@@ -76,10 +81,15 @@ impl ConstEditorLooks {
 impl ConstEditorTheme {
     /// `button`'s resting box at `alpha` of the hover fill, worn by button, number and field alike
     /// so every value surfaces together; number and field take the caret and placeholder of
-    /// `theme`'s text field, and the selection and range fill of its drag value, which hold the
+    /// `widgets`' text field, and the selection and range fill of its drag value, which hold the
     /// text over them at 4.5:1 on each fill the box takes.
-    fn with_box(button: &ButtonTheme, theme: &Theme, p: &palantir::Palette, alpha: f32) -> Self {
-        let field = &theme.text_edit;
+    fn with_box(
+        button: &ButtonTheme,
+        widgets: &WidgetsTheme,
+        p: &palantir::Palette,
+        alpha: f32,
+    ) -> Self {
+        let field = &widgets.text_edit;
         let mut button = button.clone();
         button.unselected.normal.chrome.paint.fill =
             color::wash(p.element_mid, alpha, p.element).into();
@@ -88,9 +98,9 @@ impl ConstEditorTheme {
             defaults: button.defaults,
             caret: field.caret,
             caret_width: field.caret_width,
-            selection: theme.drag_value.selection,
-            range_fill: theme.drag_value.range_fill,
-            range_fill_disabled: theme.drag_value.range_fill_disabled,
+            selection: widgets.drag_value.selection,
+            range_fill: widgets.drag_value.range_fill,
+            range_fill_disabled: widgets.drag_value.range_fill_disabled,
         };
         let mut number = proportional.clone();
         for look in number.looks.each_mut() {

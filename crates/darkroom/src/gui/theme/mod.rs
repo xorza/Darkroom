@@ -28,6 +28,7 @@ pub(crate) mod tint_scale;
 pub(crate) mod type_colors;
 pub(crate) mod viewer_theme;
 
+use palantir::widget::{Lerp, ThemePart, ThemeSlots};
 use palantir::{
     AnimationSpec, Border, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial, FontFamily,
     Material, Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing, StrokeSteps,
@@ -49,18 +50,19 @@ use crate::gui::theme::inks::Inks;
 use crate::gui::theme::palette::Palette;
 use crate::gui::theme::port_theme::PortTheme;
 use crate::gui::theme::status_colors::StatusColors;
+use crate::gui::theme::themes::SchemeTheme;
 use crate::gui::theme::tie_theme::TieTheme;
 use crate::gui::theme::tint_scale::TintScale;
 use crate::gui::theme::type_colors::TypeColors;
 use crate::gui::theme::viewer_theme::ViewerTheme;
 
-/// Visual palette and layout dimensions for darkroom's UI, owned by `App` and handed to every UI
-/// subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too, so a theme swap
-/// restyles geometry as well as color.
+/// Visual palette and layout dimensions for darkroom's UI, a part of the theme the window shows and
+/// handed to every UI subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too,
+/// so a theme swap restyles geometry as well as color.
 ///
 /// One per scheme, built at launch from that scheme's baked-in [`Palette`]; there is no theme file.
 /// [`Themes`](themes::Themes) holds the pair.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct Theme {
     /// Font sizes by hierarchy tier: [`TEXT`].
     pub(crate) font: TextSteps,
@@ -120,9 +122,6 @@ pub(crate) struct Theme {
     /// palantir's button with its label in the monospace family: a readout that changes while it
     /// is watched, as the zoom, holds its width. Precomputed, as `field_error` is.
     pub(crate) mono_button: ButtonTheme,
-
-    /// The palantir widget theme, set on the `Ui` once at startup by [`crate::gui::app::App::new`].
-    pub(crate) palantir: palantir::Theme,
 }
 
 /// [`Theme::row_height`] in body sizes.
@@ -137,9 +136,17 @@ pub(crate) enum CardTier {
     Resting,
 }
 
+/// A window shows darkroom's theme as it shows palantir's own, so a turn of the scheme fades the
+/// canvas with the controls around it.
+impl ThemePart for Theme {
+    fn stock(scheme: ColorScheme) -> Self {
+        Self::new(scheme)
+    }
+}
+
 impl Theme {
     pub(crate) fn new(scheme: ColorScheme) -> Self {
-        Self::build(&Palette::load(scheme))
+        Self::build(&Palette::load(scheme)).own
     }
 
     /// The color a port of `data_type` paints at rest, and the wires touching it; see
@@ -296,10 +303,10 @@ impl Theme {
         }
     }
 
-    /// Assemble the full theme from `p`, the darkroom peer of `palantir::Theme::from_parts`.
-    /// Dimensions are palette-independent; every color and sub-recipe cascades from `p`, so a
-    /// palette edit reaches the whole app.
-    fn build(p: &Palette) -> Self {
+    /// Assemble the full theme from `p` beside palantir's, which some of its slots are made of, the
+    /// darkroom peer of `palantir::Theme::from_parts`. Dimensions are palette-independent; every
+    /// color and sub-recipe cascades from `p`, so a palette edit reaches the whole app.
+    fn build(p: &Palette) -> SchemeTheme {
         let colors = AppColors::from_palette(p);
         let (font, space, radius, stroke) = (TEXT, SPACE, RADIUS, STROKE);
         let icon = IconScale::new(&font);
@@ -315,9 +322,9 @@ impl Theme {
         let palantir = palantir_bridge::theme(&pal, &metrics, &icon);
         let primary_button = ButtonTheme::accent(&pal, &metrics);
         let pill = Chrome::rounded(colors.surround_bg.with_alpha(PILL_ALPHA), radius.float);
-        let field_error = error_bordered(&palantir.text_edit, status.error);
-        let mono_button = monospaced(&palantir.button);
-        Self {
+        let field_error = error_bordered(&palantir.widgets.text_edit, status.error);
+        let mono_button = monospaced(&palantir.widgets.button);
+        let own = Self {
             canvas: CanvasTheme::from_palette(p, &space),
             tie: TieTheme::from_palette(p, &tint),
             viewer: ViewerTheme::new(p, &space, &ink),
@@ -335,14 +342,14 @@ impl Theme {
             ink,
             badge: BadgeColors::from_palette(p),
             type_colors: p.type_colors.clone(),
-            const_editor: ConstEditorLooks::new(&pal, &metrics, &palantir),
-            flat_text_edit: palantir.text_edit.flat(),
+            const_editor: ConstEditorLooks::new(&pal, &metrics, &palantir.widgets),
+            flat_text_edit: palantir.widgets.text_edit.flat(),
             field_error,
             pill,
             primary_button,
             mono_button,
-            palantir,
-        }
+        };
+        SchemeTheme { own, palantir }
     }
 }
 

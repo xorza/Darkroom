@@ -1,13 +1,14 @@
 //! [`ElevationScale`]: the theme's shadows.
 
 use glam::Vec2;
+use palantir::widget::{Lerp, ThemeSlots};
 use palantir::{RgbaF32, Shadow};
 
 use crate::gui::theme::palette::Palette;
 
 /// The shadows a surface casts, by how far it sits above the canvas: one recipe a tier, so every
 /// card casts the same kind of shadow and every floating surface another.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct ElevationScale {
     /// A card at rest on the canvas or in a pane: a node, an inspector card.
     pub(crate) resting: Shadow,

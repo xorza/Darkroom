@@ -1,11 +1,12 @@
 //! [`StatusColors`]: the run-status inks a node header reports with.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 use crate::gui::theme::palette::Palette;
 
 /// Semantic feedback colors shared across surfaces.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct StatusColors {
     /// It worked / it ran.
     pub(crate) success: RgbaF32,

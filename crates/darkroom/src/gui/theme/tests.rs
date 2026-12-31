@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use palantir::{CloseShown, SrgbaU8};
 use scenarium::{CustomTypeId, EnumId, PortId};
 use static_assertions::assert_not_impl_any;
@@ -25,7 +27,10 @@ assert_not_impl_any!(ConstEditorLooks: Copy);
 fn default_wiring_and_menu_tweak() {
     for scheme in ColorScheme::ALL {
         let p = Palette::load(scheme);
-        let theme = Theme::new(scheme);
+        let SchemeTheme {
+            own: theme,
+            palantir,
+        } = SchemeTheme::new(scheme);
         assert_eq!(theme.canvas.bg, p.canvas_bg, "{scheme:?}");
         assert_eq!(theme.card.lift, p.element_strong, "{scheme:?}");
         assert_eq!(theme.port.input, p.input_port, "{scheme:?}");
@@ -36,9 +41,9 @@ fn default_wiring_and_menu_tweak() {
         // Distinct roles: a palette that collapsed them onto one color would pass every assertion
         // above.
         assert_ne!(theme.canvas.bg, theme.card.lift, "{scheme:?}");
-        assert_eq!(theme.palantir.window_bg, p.canvas_bg, "{scheme:?}");
-        assert_eq!(theme.palantir.menu_bar.bar, Chrome::new(p.surround_bg));
-        assert_eq!(theme.palantir.tabs.strip, Chrome::new(p.surround_bg));
+        assert_eq!(palantir.base.window_bg, p.canvas_bg, "{scheme:?}");
+        assert_eq!(palantir.widgets.menu_bar.bar, Chrome::new(p.surround_bg));
+        assert_eq!(palantir.widgets.tabs.strip, Chrome::new(p.surround_bg));
     }
     assert_ne!(
         Theme::new(ColorScheme::Light).canvas.bg,
@@ -46,17 +51,20 @@ fn default_wiring_and_menu_tweak() {
     );
 
     let p = Palette::load(ColorScheme::Dark);
-    let theme = Theme::new(ColorScheme::Dark);
-    assert!(theme.palantir.tooltip.max_size.h.is_infinite());
+    let SchemeTheme {
+        own: theme,
+        palantir,
+    } = SchemeTheme::new(ColorScheme::Dark);
+    assert!(palantir.widgets.tooltip.max_size.h.is_infinite());
 
     // The open menu's trigger rests lit, as the hovered one does; a shut one rests flat.
-    let title = &theme.palantir.menu_bar.title;
+    let title = &palantir.widgets.menu_bar.title;
     let open = &title.selected.normal;
     assert_eq!(open, &title.unselected.hovered);
     assert_ne!(open, &title.unselected.normal);
     assert_eq!(title.unselected.normal.text.color, Some(p.text_muted));
-    assert_eq!(open.to_animated(theme.palantir.text).text.color, p.text);
-    let menu = &theme.palantir.menu;
+    assert_eq!(open.to_animated(palantir.base.text).text.color, p.text);
+    let menu = &palantir.widgets.menu;
     assert_eq!(
         menu.item.defaults.padding,
         Spacing::xy(theme.space.md, theme.space.sm)
@@ -68,8 +76,8 @@ fn default_wiring_and_menu_tweak() {
     // Every floating surface sits on one tier.
     let floating = theme.elevation.floating;
     assert_eq!(menu.panel.paint.shadow, floating);
-    assert_eq!(theme.palantir.tooltip.panel.paint.shadow, floating);
-    assert_eq!(theme.palantir.modal.panel.paint.shadow, floating);
+    assert_eq!(palantir.widgets.tooltip.panel.paint.shadow, floating);
+    assert_eq!(palantir.widgets.modal.panel.paint.shadow, floating);
 
     // Every light-dismiss popup is frosted glass under its own color at
     // 0.72 alpha; a modal stays opaque under its scrim. The hand figures are the dark scheme's. The glass's ceiling holds the muted ink,
@@ -91,7 +99,7 @@ fn default_wiring_and_menu_tweak() {
     let ground = 0.02 + 0.98 * p.surround_bg.luminance();
     assert!(((p.text_muted.luminance() + 0.05) / (ground + 0.05) - 5.05).abs() < 0.01);
 
-    let ui = &theme.palantir;
+    let ui = &palantir;
     let level = |byte: u8| RgbaF32::from_srgba8(SrgbaU8::rgb(byte, byte, byte)).r;
     let muted = p.text_muted.luminance();
     assert!((muted + 0.05) / (level(58) + 0.05) >= 4.5);
@@ -103,15 +111,15 @@ fn default_wiring_and_menu_tweak() {
         ("menu", &menu.panel, &menu.material, p.node_bg, 0.04443538),
         (
             "tooltip",
-            &ui.tooltip.panel,
-            &ui.tooltip.material,
+            &ui.widgets.tooltip.panel,
+            &ui.widgets.tooltip.material,
             p.node_bg,
             0.04443538,
         ),
         (
             "color picker",
-            &ui.color_picker.popup.panel,
-            &ui.color_picker.popup.material,
+            &ui.widgets.color_picker.popup.panel,
+            &ui.widgets.color_picker.popup.material,
             p.node_bg,
             0.04443538,
         ),
@@ -132,19 +140,19 @@ fn default_wiring_and_menu_tweak() {
         // The same f32 rounding, carried through: a few ulps of 4e-9.
         assert!((ground - level(57)).abs() < 2e-8, "{name}: {ground}");
     }
-    assert!(ui.modal.panel_material.is_none());
+    assert!(ui.widgets.modal.panel_material.is_none());
     assert_eq!(
-        ui.modal.panel.paint.fill,
+        ui.widgets.modal.panel.paint.fill,
         p.node_bg.into(),
         "the modal sits on the card tier"
     );
     assert_eq!(
-        ui.modal.scrim,
+        ui.widgets.modal.scrim,
         Chrome::new(RgbaF32::hexa(0x00000080)),
         "palantir's half-clear dim"
     );
     assert_eq!(
-        ui.modal.scrim_material,
+        ui.widgets.modal.scrim_material,
         Some(Material::blur(4.0).with_fallback(RgbaF32::hexa(0x00000080))),
         "over a slight blur, a plain box of the dim while transparency is reduced"
     );
@@ -154,31 +162,37 @@ fn default_wiring_and_menu_tweak() {
 /// default: the ambient size is the body tier, and no look pins a size of its own.
 #[test]
 fn every_palantir_widget_resolves_to_the_body_tier() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let ui = &theme.palantir;
-    assert_eq!(ui.text.font_size, theme.font.body);
+    let SchemeTheme {
+        own: theme,
+        palantir,
+    } = SchemeTheme::new(ColorScheme::Dark);
+    let ui = &palantir;
+    assert_eq!(ui.base.text.font_size, theme.font.body);
     let looks = [
-        ("button", &ui.button.unselected),
-        ("menu bar title", &ui.menu_bar.title.unselected),
-        ("open menu bar title", &ui.menu_bar.title.selected),
-        ("menu item", &ui.menu.item.unselected),
-        ("selected menu item", &ui.menu.item.selected),
-        ("selected tab", &ui.tabs.selected),
-        ("unselected tab", &ui.tabs.unselected),
-        ("text edit", &ui.text_edit.looks),
-        ("unchecked checkbox", &ui.checkbox.toggle.unchecked),
-        ("checked checkbox", &ui.checkbox.toggle.checked),
+        ("button", &ui.widgets.button.unselected),
+        ("menu bar title", &ui.widgets.menu_bar.title.unselected),
+        ("open menu bar title", &ui.widgets.menu_bar.title.selected),
+        ("menu item", &ui.widgets.menu.item.unselected),
+        ("selected menu item", &ui.widgets.menu.item.selected),
+        ("selected tab", &ui.widgets.tabs.selected),
+        ("unselected tab", &ui.widgets.tabs.unselected),
+        ("text edit", &ui.widgets.text_edit.looks),
+        ("unchecked checkbox", &ui.widgets.checkbox.toggle.unchecked),
+        ("checked checkbox", &ui.widgets.checkbox.toggle.checked),
     ];
     for (widget, look) in looks {
         for state in [&look.normal, &look.hovered, &look.active, &look.disabled] {
             assert_eq!(
-                state.text.apply(&ui.text).font_size,
+                state.text.apply(&ui.base.text).font_size,
                 theme.font.body,
                 "{widget}"
             );
         }
     }
-    assert_eq!(ui.tooltip.text.apply(&ui.text).font_size, theme.font.body);
+    assert_eq!(
+        ui.widgets.tooltip.text.apply(&ui.base.text).font_size,
+        theme.font.body
+    );
 }
 
 /// Every badge is legible against every other in each scheme, because a node's head can carry
@@ -263,7 +277,10 @@ fn a_disabled_row_is_dimmer_than_a_hint() {
 #[test]
 fn a_constants_text_reads_over_its_washes() {
     for scheme in ColorScheme::ALL {
-        let theme = Theme::new(scheme);
+        let SchemeTheme {
+            own: theme,
+            palantir,
+        } = SchemeTheme::new(scheme);
         let looks = &theme.const_editor;
         for (state, editor) in [("rest", &looks.rest), ("revealed", &looks.revealed)] {
             let number = &editor.number;
@@ -290,7 +307,7 @@ fn a_constants_text_reads_over_its_washes() {
                         over(fill.b, ground.b),
                         1.0,
                     );
-                    let text = look.to_animated(theme.palantir.text).text.color;
+                    let text = look.to_animated(palantir.base.text).text.color;
                     let ratio = text.contrast_ratio(filled);
                     assert!(
                         ratio >= 4.5,
@@ -308,7 +325,7 @@ fn themes_hand_out_each_schemes_theme() {
     let themes = Themes::new();
     for scheme in ColorScheme::ALL {
         assert_eq!(
-            themes.get(scheme).canvas.bg,
+            themes.get(scheme).own.canvas.bg,
             Palette::load(scheme).canvas_bg,
             "{scheme:?}"
         );
@@ -316,7 +333,7 @@ fn themes_hand_out_each_schemes_theme() {
     let mut h = palantir::Harness::new(glam::UVec2::new(64, 64));
     let mut assets = h.assets();
     for scheme in ColorScheme::ALL {
-        let loaded = themes.load(scheme, &mut assets);
+        let loaded = themes.get(scheme).load(&mut assets);
         h.edit_settings(|settings| {
             *settings.theme_mut(scheme) = loaded;
             settings.preferences.scheme = palantir::Preference::Fixed(scheme);
@@ -324,16 +341,68 @@ fn themes_hand_out_each_schemes_theme() {
         h.frame(|_| {});
         let ui = h.window();
         assert_eq!(ui.color_scheme(), scheme);
-        assert_eq!(themes.shown(ui).canvas.bg, Palette::load(scheme).canvas_bg);
+        assert_eq!(
+            themes.settled(ui).canvas.bg,
+            Palette::load(scheme).canvas_bg
+        );
     }
+}
+
+/// A turn of the scheme fades the canvas with palantir's widgets: its ground is the window's in each
+/// scheme, so it is at every step between, and halfway it is neither end's.
+#[test]
+fn the_canvas_fades_with_the_window_around_it() {
+    let mut h = palantir::Harness::new(glam::UVec2::new(64, 64));
+    let mut assets = h.assets();
+    let themes = Themes::new();
+    h.edit_settings(|settings| {
+        for scheme in ColorScheme::ALL {
+            *settings.theme_mut(scheme) = themes.get(scheme).load(&mut assets);
+        }
+        settings.preferences.scheme = palantir::Preference::Fixed(ColorScheme::Dark);
+    });
+    let grounds = |h: &mut palantir::Harness| {
+        let mut read = None;
+        h.frame(|ui| {
+            read = Some((ui.theme_part::<Theme>().canvas.bg, ui.theme().window_bg));
+        });
+        read.expect("the frame recorded")
+    };
+    let [light, dark] =
+        [ColorScheme::Light, ColorScheme::Dark].map(|scheme| Palette::load(scheme).canvas_bg);
+    // A change right after a window's first frame lands at once.
+    for _ in 0..2 {
+        assert_eq!(grounds(&mut h), (dark, dark));
+    }
+
+    h.edit_settings(|settings| {
+        settings.preferences.scheme = palantir::Preference::Fixed(ColorScheme::Light);
+    });
+    assert_eq!(grounds(&mut h), (dark, dark), "the fade starts at the old");
+    h.advance(Duration::from_millis(100));
+    let (canvas, window) = grounds(&mut h);
+    assert_eq!(canvas, window);
+    assert_ne!(canvas, dark);
+    assert_ne!(canvas, light);
+
+    // An animation moves at most 0.1 s a frame, and this one takes 0.3 s.
+    for _ in 0..3 {
+        h.advance(Duration::from_millis(100));
+        let (canvas, window) = grounds(&mut h);
+        assert_eq!(canvas, window);
+    }
+    assert_eq!(grounds(&mut h), (light, light));
 }
 
 /// The broken-path look is palantir's text edit with every state's border in
 /// the error color, at the width each state already had.
 #[test]
 fn the_error_path_field_recolors_every_border_and_keeps_its_width() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let (base, error) = (&theme.palantir.text_edit, &theme.field_error);
+    let SchemeTheme {
+        own: theme,
+        palantir,
+    } = SchemeTheme::new(ColorScheme::Dark);
+    let (base, error) = (&palantir.widgets.text_edit, &theme.field_error);
     for (base, error) in [
         (&base.looks.normal, &error.looks.normal),
         (&base.looks.hovered, &error.looks.hovered),
@@ -490,8 +559,8 @@ fn a_frosted_popup_bounds_its_backdrop_on_the_side_its_ink_needs() {
         (ColorScheme::Dark, false, true),
         (ColorScheme::Light, true, false),
     ] {
-        let theme = Theme::new(scheme);
-        let material = theme.palantir.menu.material.expect("frosted");
+        let palantir = SchemeTheme::new(scheme).palantir;
+        let material = palantir.widgets.menu.material.expect("frosted");
         assert_eq!(material.min_luminance.is_some(), floor, "{scheme:?}");
         assert_eq!(material.max_luminance.is_some(), ceiling, "{scheme:?}");
     }
@@ -529,8 +598,11 @@ fn the_checker_is_one_2x2_period() {
 /// palantir control lines up with a darkroom one beside it.
 #[test]
 fn every_palantir_padding_and_radius_is_on_the_scale() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let ui = &theme.palantir;
+    let SchemeTheme {
+        own: theme,
+        palantir,
+    } = SchemeTheme::new(ColorScheme::Dark);
+    let ui = &palantir;
     let SpaceSteps { xs, sm, md, .. } = theme.space;
     let RadiusSteps {
         mark,
@@ -538,37 +610,53 @@ fn every_palantir_padding_and_radius_is_on_the_scale() {
         float,
         ..
     } = theme.radius;
-    assert_eq!(ui.text.font_size, theme.font.body);
-    assert_eq!(ui.menu.panel.paint.shadow, theme.elevation.floating);
+    assert_eq!(ui.base.text.font_size, theme.font.body);
+    assert_eq!(ui.widgets.menu.panel.paint.shadow, theme.elevation.floating);
     // The tab strip starts its tabs at the surround's inset, as the menu bar starts its titles.
     assert_eq!(
-        theme.palantir.tabs.strip_padding.left(),
+        palantir.widgets.tabs.strip_padding.left(),
         theme.surround_inset()
     );
-    assert_eq!(ui.dock.preview.corners, Corners::all(mark));
+    assert_eq!(ui.widgets.dock.preview.corners, Corners::all(mark));
     // A dragged tab's ghost is a tab lifted off its strip; a value's box is a field's.
-    assert_eq!(ui.dock.ghost_padding, ui.tabs.chip_padding);
+    assert_eq!(ui.widgets.dock.ghost_padding, ui.widgets.tabs.chip_padding);
     assert_eq!(
         theme.const_editor.rest.button.defaults.padding,
-        ui.text_edit.defaults.padding
+        ui.widgets.text_edit.defaults.padding
     );
     // The values the bridge picks, not only that each is a step: a field and the button beside
     // it share a height, and a menu rounds like a floating surface.
-    assert_eq!(ui.button.defaults.padding.to_array(), [md, xs, md, xs]);
-    assert_eq!(ui.text_edit.defaults.padding.to_array(), [sm, xs, sm, xs]);
-    assert_eq!(ui.menu.panel.corners.to_array(), [float; 4]);
-    assert_eq!(ui.tabs.strip_padding.to_array(), [sm, xs, sm, 0.0]);
-    assert_eq!(ui.menu_bar.bar_padding.to_array(), [sm, xs, sm, xs]);
-    assert_eq!(ui.tabs.chip_padding, ui.menu.item.defaults.padding);
-    assert_eq!(ui.menu_bar.title.defaults.padding, ui.tabs.chip_padding);
-    assert_eq!(ui.menu_bar.gap, xs);
-    assert_eq!(ui.tabs.chip_padding.to_array(), [md, sm, md, sm]);
     assert_eq!(
-        (ui.tabs.gap, ui.tabs.label_gap, ui.tabs.trailing_inset),
+        ui.widgets.button.defaults.padding.to_array(),
+        [md, xs, md, xs]
+    );
+    assert_eq!(
+        ui.widgets.text_edit.defaults.padding.to_array(),
+        [sm, xs, sm, xs]
+    );
+    assert_eq!(ui.widgets.menu.panel.corners.to_array(), [float; 4]);
+    assert_eq!(ui.widgets.tabs.strip_padding.to_array(), [sm, xs, sm, 0.0]);
+    assert_eq!(ui.widgets.menu_bar.bar_padding.to_array(), [sm, xs, sm, xs]);
+    assert_eq!(
+        ui.widgets.tabs.chip_padding,
+        ui.widgets.menu.item.defaults.padding
+    );
+    assert_eq!(
+        ui.widgets.menu_bar.title.defaults.padding,
+        ui.widgets.tabs.chip_padding
+    );
+    assert_eq!(ui.widgets.menu_bar.gap, xs);
+    assert_eq!(ui.widgets.tabs.chip_padding.to_array(), [md, sm, md, sm]);
+    assert_eq!(
+        (
+            ui.widgets.tabs.gap,
+            ui.widgets.tabs.label_gap,
+            ui.widgets.tabs.trailing_inset
+        ),
         (xs, sm, xs)
     );
     assert_eq!(
-        ui.tabs.close.hovered.chrome.corners.to_array(),
+        ui.widgets.tabs.close.hovered.chrome.corners.to_array(),
         [control; 4]
     );
 }
@@ -580,12 +668,12 @@ fn every_palantir_padding_and_radius_is_on_the_scale() {
 /// on the selected chip and the one under the pointer.
 #[test]
 fn a_tab_chip_and_its_close_button_are_bare() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let tabs = &theme.palantir.tabs;
+    let palantir = SchemeTheme::new(ColorScheme::Dark).palantir;
+    let tabs = &palantir.widgets.tabs;
     let looks = &tabs.unselected;
     assert_eq!(looks.normal.chrome.paint.fill, Chrome::NONE.paint.fill);
     assert_eq!(looks.disabled.chrome.paint.fill, Chrome::NONE.paint.fill);
-    let titles = &theme.palantir.menu_bar.title.unselected;
+    let titles = &palantir.widgets.menu_bar.title.unselected;
     assert_eq!(
         looks.hovered.chrome.paint.fill,
         titles.hovered.chrome.paint.fill

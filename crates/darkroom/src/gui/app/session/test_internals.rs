@@ -34,6 +34,7 @@ use crate::gui::stage::Stage;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
+use crate::gui::theme::themes::SchemeTheme;
 use crate::gui::ui_action::UiAction;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
@@ -59,9 +60,12 @@ struct SessionFrame<'a> {
 }
 
 impl<'a> SessionFrame<'a> {
-    const fn ctx(&self) -> AppCtx<'a> {
+    const fn ctx<'b>(&self, theme: &'b Theme) -> AppCtx<'b>
+    where
+        'a: 'b,
+    {
         AppCtx::new(
-            self.theme,
+            theme,
             self.library,
             self.run_state,
             self.shared,
@@ -86,7 +90,7 @@ impl App for SessionFrame<'_> {
         commands: &mut Commands<UiAction>,
     ) {
         let mut stage = Stage {
-            ctx: self.ctx(),
+            ctx: self.ctx(self.theme),
             window,
             out: &mut *self.requests,
             commands,
@@ -102,9 +106,10 @@ impl App for SessionFrame<'_> {
     fn record(&self, frame: Frame<'_, UiAction>) {
         self.records.update(|records| records + 1);
         let ui = frame.begin(self.window.clone());
+        let theme = ui.theme_part::<Theme>();
         self.session.record(
             ui,
-            self.ctx(),
+            self.ctx(&theme),
             WindowParts {
                 preferences: self.preferences,
                 status: StatusInputs {
@@ -147,23 +152,23 @@ impl SessionHarness {
     /// Uses real text shaping: the dock strip and node headers size to their labels, so mono
     /// metrics would put every chip in the wrong place.
     pub(crate) fn new(fixture: DocumentFixture) -> Self {
-        let theme = Theme::new(ColorScheme::Dark);
+        let theme = SchemeTheme::new(ColorScheme::Dark);
         let ui = test_internals::harness(SURFACE);
         // As `App::new` does before frame 1: without it a geometry assertion measures palantir's
         // stock theme rather than darkroom's.
         let mut assets = ui.assets();
-        let dark = assets.load_theme(theme.palantir.clone()).unwrap();
+        let dark = theme.load(&mut assets);
         let window = WindowSettings {
             dark,
             ..WindowSettings::default()
         };
-        let checker = Checker::load(&mut assets, &theme);
+        let checker = Checker::load(&mut assets, &theme.own);
         Self {
             ui,
             window,
             session: Session::new(OpenDocument::over(fixture.document)),
             library: fixture.library,
-            theme,
+            theme: theme.own,
             run_state: RunState::new(wake::internals::noop()),
             checker,
             shared: SharedLibrary::default(),

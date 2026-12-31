@@ -51,6 +51,7 @@ use crate::gui::main_window::MainWindow;
 use crate::gui::state::preview_store::{PreviewMessage, StoredContent};
 use crate::gui::state::run_state::{ExecStatus, InstanceRunState};
 use crate::gui::theme::Theme;
+use crate::gui::theme::themes::SchemeTheme;
 use crate::internals::fixture;
 
 impl Driver {
@@ -2377,7 +2378,7 @@ fn a_theme_pick_turns_the_scheme() {
             .offscreen()
             .with_app(|_, ui| (ui.color_scheme(), ui.theme().window_bg))
     };
-    let light = Theme::new(ColorScheme::Light);
+    let light = SchemeTheme::new(ColorScheme::Light);
     assert_eq!(
         shown(&mut driver).0,
         ColorScheme::Dark,
@@ -2395,7 +2396,7 @@ fn a_theme_pick_turns_the_scheme() {
         .unwrap();
     assert_eq!(
         shown(&mut driver),
-        (ColorScheme::Light, light.palantir.window_bg)
+        (ColorScheme::Light, light.palantir.base.window_bg)
     );
 }
 

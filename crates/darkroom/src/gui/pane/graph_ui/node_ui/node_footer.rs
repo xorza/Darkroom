@@ -160,7 +160,11 @@ mod tests {
         let theme = Theme::new(ColorScheme::Dark);
         // One label line, 12 × 1.2 = 14.4 px, on the 1/64 px grid the measurer keeps metrics on,
         // which `line_height` snaps to: 922 / 64, a block rounded up to 15 px.
-        let caption = theme.palantir.text.with_font_size(theme.font.caption);
+        let caption =
+            h.ui.window()
+                .theme()
+                .text
+                .with_font_size(theme.font.caption);
         assert_eq!(caption.line_height(), 922.0 / 64.0);
         let line = caption.block_height(1);
         assert_eq!(line, 15.0);

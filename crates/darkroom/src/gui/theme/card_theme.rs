@@ -1,13 +1,14 @@
 //! [`CardTheme`]: the elevated rounded surface node bodies and the inspector's cards read.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 use crate::gui::theme::palette::Palette;
 
 /// An elevated rounded surface: a node's body and an inspector card. Its radius is the theme's
 /// `radius.card` and its shadow `elevation.resting`;
 /// [`Theme::card_chrome`](crate::gui::theme::Theme::card_chrome) puts them together.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct CardTheme {
     pub(crate) fill: RgbaF32,
     /// Resting outline. Transparent: the resting shadow carries the edge, and the stroke slot is

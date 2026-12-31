@@ -1,9 +1,11 @@
 //! [`TintScale`]: the strengths of a wash.
 
+use palantir::widget::{Lerp, ThemeSlots};
+
 /// How strongly an ink washes over the ground under it, composited by
 /// [`color::wash`](crate::gui::theme::color::wash): three strengths the eye tells apart, so a
 /// tinted surface reads at one of them wherever it sits, and the one a ghost's ink keeps.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct TintScale {
     /// A callout's ground: the body ink stays the loudest thing on it.
     pub(crate) faint: f32,

@@ -54,13 +54,13 @@ pub(super) fn theme(
 
     // The resting seam paints the surround band, so the gap reads as part of it rather than a
     // dark line; a wider seam does the separating. Hovered/active fill still marks the grab target.
-    theme.splitter.rule = p.surround;
-    theme.splitter.rule_thickness = m.space.xs;
+    theme.widgets.splitter.rule = p.surround;
+    theme.widgets.splitter.rule_thickness = m.space.xs;
 
-    tab_close(&mut theme.tabs, icon);
+    tab_close(&mut theme.widgets.tabs, icon);
 
-    theme.tooltip.text = TextStyleOverrides::NONE;
-    let menu = &mut theme.menu;
+    theme.widgets.tooltip.text = TextStyleOverrides::NONE;
+    let menu = &mut theme.widgets.menu;
     menu.min_width = MENU_MIN_WIDTH;
     // A chord's hint in the monospace face, as the Keyboard and Mouse page sets every chord.
     menu.item.shortcut = menu.item.shortcut.with_family(FontFamily::MONO);
@@ -71,19 +71,28 @@ pub(super) fn theme(
     // its opaque panel: its scrim dims and slightly blurs what is behind it, so there is nothing
     // to see through.
     for (panel, material) in [
-        (&mut theme.menu.panel, &mut theme.menu.material),
-        (&mut theme.popup.panel, &mut theme.popup.material),
-        (&mut theme.tooltip.panel, &mut theme.tooltip.material),
         (
-            &mut theme.color_picker.popup.panel,
-            &mut theme.color_picker.popup.material,
+            &mut theme.widgets.menu.panel,
+            &mut theme.widgets.menu.material,
+        ),
+        (
+            &mut theme.widgets.popup.panel,
+            &mut theme.widgets.popup.material,
+        ),
+        (
+            &mut theme.widgets.tooltip.panel,
+            &mut theme.widgets.tooltip.material,
+        ),
+        (
+            &mut theme.widgets.color_picker.popup.panel,
+            &mut theme.widgets.color_picker.popup.material,
         ),
     ] {
         theme::GLASS.dress(panel, material, p.text_muted);
     }
     // A plain box of its own dim while transparency is reduced, as iOS keeps a scrim's dim.
-    let dim = theme.modal.scrim.paint.fill.clone();
-    theme.modal.scrim_material = Some(Material::blur(SCRIM_BLUR).with_fallback(dim));
+    let dim = theme.widgets.modal.scrim.paint.fill.clone();
+    theme.widgets.modal.scrim_material = Some(Material::blur(SCRIM_BLUR).with_fallback(dim));
     theme
 }
 

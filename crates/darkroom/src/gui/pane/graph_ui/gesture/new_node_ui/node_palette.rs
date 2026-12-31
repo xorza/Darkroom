@@ -5,7 +5,8 @@ use std::ops::Range;
 use glam::Vec2;
 use palantir::{
     Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, Response, RgbaF32, Scroll,
-    Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign, WidgetId,
+    WidgetsTheme, fmt,
 };
 use scenarium::{
     Boundary, CompoundDecl, CompoundId, Func, GraphId, Library, Node, NodeId, Ports, SPECIAL_NODES,
@@ -377,7 +378,7 @@ impl Row<'_> {
             chrome.paint.fill = focus_fill(theme).into();
         } else if hovered {
             chrome.paint.fill = ui
-                .theme()
+                .theme_part::<WidgetsTheme>()
                 .menu
                 .item
                 .unselected

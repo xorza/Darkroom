@@ -85,6 +85,7 @@ use crate::gui::state::preview_store::preview_converter::internals::ConvertedIma
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
+use crate::gui::theme::themes::SchemeTheme;
 use crate::gui::ui_action::UiAction;
 
 const DOCUMENT: &str = "src/gui/app/session/bench.darkroom";
@@ -315,17 +316,17 @@ impl Editor {
 
     fn over(open: OpenDocument, library: RuntimeLibrary, mut assets: Assets) -> Self {
         let camera = open.document().main_view.viewport;
-        let theme = Theme::new(ColorScheme::Dark);
+        let theme = SchemeTheme::new(ColorScheme::Dark);
         Self {
             window: WindowSettings {
-                dark: assets.load_theme(theme.palantir.clone()).unwrap(),
+                dark: theme.load(&mut assets),
                 ..WindowSettings::default()
             },
-            checker: Checker::load(&mut assets, &theme),
+            checker: Checker::load(&mut assets, &theme.own),
             assets,
             session: Session::new(open),
             library,
-            theme,
+            theme: theme.own,
             run_state: RunState::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
@@ -489,8 +490,9 @@ impl App for Editor {
 
     fn record(&self, frame: Frame<'_, UiAction>) {
         let ui = frame.begin(self.window.clone());
+        let theme = ui.theme_part::<Theme>();
         let ctx = AppCtx::new(
-            &self.theme,
+            &theme,
             self.library.cur(),
             &self.run_state,
             &self.shared,

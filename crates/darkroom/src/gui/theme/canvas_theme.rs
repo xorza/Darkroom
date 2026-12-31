@@ -1,12 +1,13 @@
 //! [`CanvasTheme`]: the graph canvas ground, the grid ruled across it, and the alarm inks drawn
 //! on it.
 
+use palantir::widget::{Lerp, ThemeSlots};
 use palantir::{Dash, RgbaF32, SpaceSteps};
 
 use crate::gui::theme::palette::Palette;
 
 /// The graph canvas: its ground, and the dotted grid ruled across it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct CanvasTheme {
     pub(crate) bg: RgbaF32,
     pub(crate) dot: RgbaF32,

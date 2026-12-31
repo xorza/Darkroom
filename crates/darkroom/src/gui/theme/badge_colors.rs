@@ -1,12 +1,13 @@
 //! [`BadgeColors`]: the inks of what a node's head says about itself.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 use crate::gui::theme::palette::Palette;
 
 /// The marks a node's head carries beside its title. Two can show on one head, so
 /// `theme::tests::badges_are_told_apart_from_each_other` holds them apart.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct BadgeColors {
     /// The persist-to-disk cache button.
     pub(crate) cache: RgbaF32,

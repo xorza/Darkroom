@@ -69,6 +69,7 @@ use crate::gui::path_type::PathType;
 use crate::gui::stage::Stage;
 use crate::gui::state::memory_sampler::MemorySampler;
 use crate::gui::state::run_state::{RunFeed, RunState};
+use crate::gui::theme::Theme;
 use crate::gui::theme::checker::Checker;
 use crate::gui::theme::themes::Themes;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -107,7 +108,7 @@ pub(crate) struct App {
     /// most of what reports here is not the runtime's: file outcomes, load repairs, preferences
     /// failures and the startup restore.
     status: StatusLog,
-    /// The theme in each scheme; a frame reads the one `Ui` shows.
+    /// The theme in each scheme, which an update reads; a record reads the one `Ui` shows.
     themes: Themes,
     checker: Checker,
     assets: Assets,
@@ -234,8 +235,8 @@ impl App {
         let wake = wake_of(waker.clone());
         let themes = Themes::new();
         let window = WindowSettings {
-            light: themes.load(ColorScheme::Light, &mut assets),
-            dark: themes.load(ColorScheme::Dark, &mut assets),
+            light: themes.get(ColorScheme::Light).load(&mut assets),
+            dark: themes.get(ColorScheme::Dark).load(&mut assets),
             debug_overlay,
             ..WindowSettings::default()
         };
@@ -261,7 +262,7 @@ impl App {
             library_scan,
             jobs,
             status,
-            checker: Checker::load(&mut assets, themes.get(ColorScheme::Dark)),
+            checker: Checker::load(&mut assets, &themes.get(ColorScheme::Dark).own),
             themes,
             assets,
             window,
@@ -564,10 +565,10 @@ impl App {
         self.handed_over = Some(path);
     }
 
-    /// What a frame reads, under the theme `window` shows in.
-    fn ctx(&self, window: &Window) -> AppCtx<'_> {
+    /// What a frame reads, under `theme`.
+    fn ctx<'a>(&'a self, theme: &'a Theme) -> AppCtx<'a> {
         AppCtx::new(
-            self.themes.shown(window),
+            theme,
             self.runtime.library.cur(),
             &self.run_state,
             self.library_scan.library(),
@@ -583,7 +584,7 @@ impl App {
         commands: &'a mut Commands<UiAction>,
     ) -> (&'a mut Session, Stage<'a, AppCtx<'a>>) {
         let ctx = AppCtx::new(
-            self.themes.shown(window),
+            self.themes.settled(window),
             self.runtime.library.cur(),
             &self.run_state,
             self.library_scan.library(),
@@ -675,13 +676,13 @@ impl App {
 
     /// The dialog that is up, the document's ahead of the question about a crashed session.
     fn record_dialog(&self, ui: &mut Ui) {
-        let theme = self.themes.shown(ui);
+        let theme = ui.theme_part::<Theme>();
         if let Some(dialog) = &self.session.dialog {
             let path = self.session.open.path();
             let file_name = path.and_then(Path::file_name).and_then(OsStr::to_str);
-            dialog.record(ui, theme, file_name);
+            dialog.record(ui, &theme, file_name);
         } else if let Some(prompt) = &self.recover {
-            prompt.record(ui, theme);
+            prompt.record(ui, &theme);
         }
     }
 
@@ -1374,7 +1375,7 @@ impl App {
             self.session.open.document(),
         );
         self.checker
-            .refill(&mut self.assets, self.themes.shown(window));
+            .refill(&mut self.assets, self.themes.settled(window));
         let (session, mut stage) = self.staged(window, commands);
         session.open_update(&mut stage);
         self.land_job(commands);
@@ -1492,9 +1493,10 @@ impl App {
             ui.request_repaint_after(due);
         }
 
+        let theme = ui.theme_part::<Theme>();
         self.session.record(
             ui,
-            self.ctx(ui),
+            self.ctx(&theme),
             WindowParts {
                 preferences: &self.preferences,
                 status: StatusInputs {

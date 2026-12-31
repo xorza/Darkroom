@@ -152,6 +152,7 @@ mod tests {
 
     use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
     use crate::gui::theme::Theme;
+    use crate::gui::theme::themes::SchemeTheme;
 
     const NAME: &str = "test";
 
@@ -198,7 +199,10 @@ mod tests {
     /// its measure; Return picks the last button, and Esc the dismissed answer.
     #[test]
     fn the_last_button_ends_the_footer_in_the_accent_and_return_picks_it() {
-        let theme = Theme::new(ColorScheme::Dark);
+        let SchemeTheme {
+            own: theme,
+            palantir,
+        } = SchemeTheme::new(ColorScheme::Dark);
         let mut h = test_internals::harness(UVec2::new(1200, 800));
         let long = "Save changes to “a file name long enough to run well past the title's \
                     measure.darkroom” before quitting?";
@@ -238,7 +242,7 @@ mod tests {
 
         let edge = theme.stroke.hairline;
         assert_eq!(edge, 1.0);
-        assert_eq!(theme.palantir.modal.panel.paint.border.width, edge);
+        assert_eq!(palantir.widgets.modal.panel.paint.border.width, edge);
         assert_eq!(
             message.min,
             panel.min + Vec2::splat(edge),
@@ -286,8 +290,8 @@ mod tests {
 
         let measure = title_measure(&theme) + 2.0 * inset;
         assert!(message.size.w <= measure, "{}", message.size.w);
-        let line = theme
-            .palantir
+        let line = palantir
+            .base
             .text
             .with_font_size(theme.font.title)
             .line_height();

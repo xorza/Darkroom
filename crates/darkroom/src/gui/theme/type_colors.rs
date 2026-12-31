@@ -1,6 +1,7 @@
 //! [`TypeColors`]: the per-data-type ink roster.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 /// Data-type → wire/port-circle hue roster (consumed by
 /// [`Theme::port_color`](crate::gui::theme::Theme::port_color)). `ramp` backs the open-ended
@@ -9,7 +10,7 @@ use palantir::RgbaF32;
 /// A field of [`Palette`](crate::gui::theme::palette::Palette), so its shape has to suit RON:
 /// `ramp` is a fixed-size array, which serde reads as a tuple, so the palette file writes it in
 /// parentheses, not brackets.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Lerp, ThemeSlots)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TypeColors {
     pub(crate) boolean: RgbaF32,

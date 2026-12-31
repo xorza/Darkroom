@@ -2,6 +2,7 @@
 //! and the link.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 use crate::gui::theme::color;
 use crate::gui::theme::palette::Palette;
@@ -11,7 +12,7 @@ use crate::gui::theme::palette::Palette;
 const LINK_HOVER_LIFT: f32 = 0.5;
 
 /// The colors that belong to no single widget.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct AppColors {
     /// The accent: the inspect button, the inspector's pin and the selection (the rubber band and
     /// the selected node's border), so "in the selection" reads as one color from sweep to

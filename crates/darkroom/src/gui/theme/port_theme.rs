@@ -1,5 +1,6 @@
 //! [`PortTheme`]: how a node's input and output ports are drawn.
 
+use palantir::widget::{Lerp, ThemeSlots};
 use palantir::{RgbaF32, SpaceSteps};
 
 use crate::gui::theme::color;
@@ -17,7 +18,7 @@ const HOVER_LIFT: f32 = 0.28;
 /// [`Theme::port_color`](crate::gui::theme::Theme::port_color), which needs this roster and the
 /// type roster together. Every color here is a resting one; [`Self::paint`] lifts one under the
 /// pointer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct PortTheme {
     /// Color for an untyped (`Any`) input port. No output is untyped.
     pub(crate) input: RgbaF32,

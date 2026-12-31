@@ -1087,7 +1087,7 @@ fn wires_anchored(app: &App, window: &Window) -> usize {
     use crate::gui::port_ref::PortRef;
 
     let session = &app.session;
-    let doc = DocCtx::new(app.ctx(window), &session.open);
+    let doc = DocCtx::new(app.ctx(app.themes.settled(window)), &session.open);
     let graph_ctx = GraphCtx::of(doc, GraphId::Main, window.display());
     let geometry = CanvasScenes::of(window, graph_ctx)
         .expect("the canvas recorded")

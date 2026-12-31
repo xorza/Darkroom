@@ -1,6 +1,7 @@
 //! [`TieTheme`]: the inks of a wire tie's band.
 
 use palantir::RgbaF32;
+use palantir::widget::{Lerp, ThemeSlots};
 
 use crate::gui::theme::palette::Palette;
 use crate::gui::theme::tint_scale::TintScale;
@@ -8,7 +9,7 @@ use crate::gui::theme::tint_scale::TintScale;
 /// A tie's band in the neutral inks, so the wire colours, which are the types, stay clear:
 /// `crates/darkroom/AGENTS.md`, "Wire ties", "The band is neutral and paints over wires, under
 /// nodes".
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct TieTheme {
     /// The band and its head at rest (palette `text_muted`).
     pub(crate) band: RgbaF32,
