@@ -132,6 +132,7 @@ desktop for an agent or a test.
 - **The runtime numbers what it asks and keeps what comes back**: the runs, the clears, the refresh an
   edit owes and the record of the last run. What is asked and what is over then stand in one place, and
   a run that brings the previews up pays the refresh, which sent behind it would replace its report.
+  A run cancelled in Manual owes it again, or turning Run on Change on would show old pictures.
   The pictures are the GUI's, as they are textures. Refused: a debt in the frame's queue, which no run
   could pay.
 

@@ -542,6 +542,36 @@ fn a_run_asked_for_pays_the_refresh_owed() {
     }
 }
 
+/// A run cancelled in Manual brought up nothing it is sure of, so the refresh it paid is owed again, and
+/// turning Run on Change on shows what changed. In On Change a cancel stops the work, and one that finds
+/// each run over owes nothing.
+#[test]
+fn a_run_cancelled_in_manual_owes_the_refresh_again() {
+    let (host, _woken) = host();
+    let mut graphs = GraphSet::default();
+    graphs
+        .main_mut()
+        .add_func_node(host.library.cur().by_name("Preview").unwrap());
+    let document = Document::from(graphs);
+    let cases = [
+        (RunMode::Manual, false, 2),
+        (RunMode::OnChange, false, 1),
+        (RunMode::Manual, true, 1),
+        (RunMode::OnChange, true, 1),
+    ];
+    for (mode, over, asked) in cases {
+        let (mut host, woken) = self::host();
+        host.ask(&document, |_| true, mode, RunAsk::Sinks).unwrap();
+        while over && !host.runs_are_over() {
+            woken.recv_timeout(PATIENCE).unwrap();
+            host.sync(&mut StatusLog::default());
+        }
+        host.cancel_run(mode);
+        host.refresh(&document, |_| true);
+        assert_eq!(host.runs_asked(), asked, "{mode:?}, over: {over}");
+    }
+}
+
 /// Each program a cache command sends holds a tap on what a viewer shows, as a run's does: without
 /// it, the picture a run published ahead of the command is of a program that went.
 #[test]

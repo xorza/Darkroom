@@ -59,7 +59,7 @@ pub(crate) struct RuntimeHost {
     /// What shows by itself is behind the document: one opened, or an edit changed what a run reads.
     /// Paid by the next batch that brings it up, a run asked for among them. A refresh sent behind
     /// such a run would replace its times, its logs and its failure with its own. In Manual it stays
-    /// owed until a run of the graph, or until Run on Change is turned on.
+    /// owed until a run of the graph that is not cancelled, or until Run on Change is turned on.
     refresh_owed: bool,
     /// The runs asked of the worker. Only grows, so a reader that noted it knows when one was
     /// asked for after.
@@ -343,8 +343,13 @@ impl RuntimeHost {
     }
 
     /// Request cancellation of the in-flight run: the running node finishes and nothing further is
-    /// scheduled.
-    pub(crate) fn cancel_run(&self) {
+    /// scheduled. In Manual the refresh is owed again, as the run may have been the one that paid it;
+    /// one already current is served from the cache. In On Change it is not, or the work a person
+    /// stopped would start again at once.
+    pub(crate) fn cancel_run(&mut self, mode: RunMode) {
+        if mode == RunMode::Manual && !self.runs_are_over() {
+            self.refresh_owed = true;
+        }
         self.worker.cancel_run();
     }
 

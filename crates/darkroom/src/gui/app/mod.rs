@@ -1271,7 +1271,9 @@ impl App {
                 StatusFamily::Cache,
                 self.runtime.flush_cache(document, addr),
             ),
-            RunCommand::Cancel => return self.runtime.cancel_run(),
+            RunCommand::Cancel => {
+                return self.runtime.cancel_run(self.preferences.cur().run_mode);
+            }
             RunCommand::StopEvents => return self.runtime.stop_event_loop(),
         };
         match outcome {
