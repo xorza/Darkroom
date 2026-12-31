@@ -20,8 +20,7 @@ pub(crate) enum CanvasGesture {
     Deselect,
 }
 
-/// What a bare-canvas gesture is reached by and what it does, as the reference and the status bar
-/// show.
+/// What a bare-canvas gesture is reached by and what it does, as the reference shows.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GestureHint {
     pub(crate) keys: GestureKeys,

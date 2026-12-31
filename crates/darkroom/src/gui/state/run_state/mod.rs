@@ -58,7 +58,7 @@ use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::core::wake::Wake;
 use crate::core::worker_outbox::Drained;
 use crate::gui::state::preview_store::PreviewStore;
-use crate::gui::state::run_state::run_outcome::RunOutcome;
+use crate::gui::state::run_state::run_outcome::{RunNote, RunOutcome};
 
 /// The row of `program_id` as a run of `compiled` writes it: a fresh one where none is, or where
 /// the last one is of another func.
@@ -280,8 +280,6 @@ pub(crate) struct RunState {
     /// run, an eviction, or an install, the only measurement a program with nothing to run
     /// produces.
     cache_ram_bytes: usize,
-    /// What the last completed run came to; `None` before one and after a [`Self::clear`].
-    outcome: Option<RunOutcome>,
 }
 
 #[derive(Debug)]
@@ -302,12 +300,7 @@ impl RunState {
             runs_over: 0,
             drained: Drained::default(),
             cache_ram_bytes: 0,
-            outcome: None,
         }
-    }
-
-    pub(crate) const fn outcome(&self) -> Option<RunOutcome> {
-        self.outcome
     }
 
     pub(crate) const fn previews(&self) -> &PreviewStore {
@@ -352,7 +345,7 @@ impl RunState {
     }
 
     /// Fold `reports` in order. A completed run reprojects per-node `ExecStatus` and logs; a failed
-    /// run clears both and surfaces in the status bar.
+    /// run clears both and surfaces as a note.
     fn apply_reports(
         &mut self,
         reports: impl IntoIterator<Item = WorkerReport>,
@@ -425,6 +418,14 @@ impl RunState {
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
             WorkerReport::Completed(summary) => {
                 status.clear(StatusFamily::Run);
+                if let Some(RunNote {
+                    severity,
+                    line,
+                    cause,
+                }) = RunOutcome::of(&summary).note()
+                {
+                    status.park_run(severity, line, cause);
+                }
                 self.activity = summary.activity;
                 self.replace_results(&summary);
             }
@@ -523,7 +524,6 @@ impl RunState {
             .as_ref()
             .expect("worker reported results before installing a compiled graph");
         self.cache_ram_bytes = update.cache_ram_bytes;
-        self.outcome = Some(RunOutcome::of(update));
         for node in self.nodes.values_mut() {
             node.status = ExecStatus::None;
             node.logs.clear();
@@ -622,7 +622,6 @@ impl RunState {
         self.instances.clear();
         self.stale_instances.clear();
         self.previews.clear();
-        self.outcome = None;
     }
 }
 
@@ -688,13 +687,11 @@ pub(crate) mod test_internals {
             document: &Document,
             library: &Library,
             summary: RunSummary,
+            status: &mut StatusLog,
         ) {
             let nodes = summary.nodes.iter().map(|row| row.program_id);
             self.install(document, library, nodes);
-            self.apply_report(
-                WorkerReport::Completed(Arc::new(summary)),
-                &mut StatusLog::default(),
-            );
+            self.apply_report(WorkerReport::Completed(Arc::new(summary)), status);
         }
     }
 }

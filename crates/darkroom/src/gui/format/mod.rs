@@ -1,5 +1,5 @@
 //! Small display formatters shared across the GUI. Every reader of a magnitude or a constant (the
-//! status bar, a node's footer and fields, the inspector, a preview card's info strip) formats
+//! top bar, a node's footer and fields, the inspector, a preview card's info strip) formats
 //! through here, so the same value never renders two ways.
 
 pub(crate) mod bytes;

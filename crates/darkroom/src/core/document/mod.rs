@@ -26,7 +26,7 @@
 //!   in the framework; a `GraphSet` generic over what a host keeps beside a compound, which
 //!   threads a type parameter through the scope and the compile.
 //! - **The window has one active graph, which an open tab shows**, the graph of the pane that last
-//!   took input: the menu bar, the status bar, the selection's inspector and each shortcut act on
+//!   took input: the top bar, the selection's inspector and each shortcut act on
 //!   it. Where its last tab goes, a graph on screen takes its place, else the main graph. As VS
 //!   Code's active editor, the one that "currently has focus"
 //!   ([`window.activeTextEditor`](https://code.visualstudio.com/api/references/vscode-api)).
@@ -461,7 +461,7 @@ impl Document {
     }
 
     /// Bring the graph an undo or a redo wrote to the front when it has a tab. Returns the graph
-    /// left with no tab, for the status bar to name; `None` when the edit wrote no one graph, one
+    /// left with no tab, for a note to name; `None` when the edit wrote no one graph, one
     /// on screen now, or one the document no longer holds, as a redo of its removal leaves it.
     pub(crate) fn bring_forward(&mut self, touched: Touched) -> Option<GraphId> {
         let Touched::Graph(graph) = touched else {

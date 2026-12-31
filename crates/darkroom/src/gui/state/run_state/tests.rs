@@ -10,6 +10,7 @@ use scenarium::NodeId;
 use scenarium::NodeStatus;
 use scenarium::RunKind;
 
+use crate::core::status_log::Severity;
 use crate::core::wake;
 use crate::core::worker_outbox::WorkerOutbox;
 use crate::gui::state::preview_store::StoredContent;
@@ -554,35 +555,28 @@ fn a_skipped_node_is_not_a_failure_and_the_outcome_names_the_cause() {
         ],
         ..RunSummary::default()
     };
-    assert_eq!(rs.outcome(), None, "no run yet");
-    rs.apply_report(
-        WorkerReport::Completed(Arc::new(summary)),
-        &mut StatusLog::default(),
-    );
+    let mut log = StatusLog::default();
+    rs.apply_report(WorkerReport::Completed(Arc::new(summary)), &mut log);
     assert_eq!(
         rs.status(failed),
         ExecStatus::Errored(Some("boom".to_owned()))
     );
     assert_eq!(rs.status(skipped), ExecStatus::Skipped(SkipCause::Upstream));
     assert_eq!(rs.status(twin), ExecStatus::Skipped(SkipCause::Twin));
-    assert_eq!(
-        rs.outcome(),
-        Some(RunOutcome {
-            ran_count: 1,
-            cached_count: 0,
-            failed_count: 2,
-            skipped_count: 2,
-            missing_count: 0,
-            cause: Some(failed),
-            cancelled: false,
-        })
-    );
-    rs.clear();
-    assert_eq!(
-        rs.outcome(),
-        None,
-        "a clear drops the tally with the statuses"
-    );
+    let told = |log: &StatusLog| {
+        log.cur()
+            .map(|message| (message.severity, message.line.to_owned(), message.cause))
+    };
+    let two_failed = Some((
+        Severity::Error,
+        "Run failed: 2 errors, 2 skipped".to_owned(),
+        Some(failed),
+    ));
+    assert_eq!(told(&log), two_failed);
+    // The next run that ends takes it down.
+    let summary = Arc::new(RunSummary::default());
+    rs.apply_report(WorkerReport::Completed(summary), &mut log);
+    assert_eq!(told(&log), None);
 }
 
 /// With no failure, the cause is the first node the run could not feed.
@@ -617,6 +611,7 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
             missing_count: 1,
             cause: Some(missing),
             cancelled: true,
+            kind: RunKind::Unasked,
         }
     );
 }
@@ -717,7 +712,6 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
             merged.cache_ram_bytes, folded.cache_ram_bytes,
             "prefix {prefix_len}"
         );
-        assert_eq!(merged.outcome, folded.outcome, "prefix {prefix_len}");
         assert_eq!(
             format!("{:?}", merged_log.cur()),
             format!("{:?}", folded_log.cur()),

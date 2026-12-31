@@ -19,14 +19,14 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::Preferences;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
-use crate::core::status_log::StatusMessage;
+use crate::core::status_log::StatusLog;
 use crate::core::wake;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
@@ -53,7 +53,7 @@ struct SessionFrame<'a> {
     shared: &'a SharedLibrary,
     preferences: &'a Preferences,
     process_memory: u64,
-    status_message: Option<StatusMessage<'a>>,
+    status: &'a StatusLog,
     requests: &'a mut Requests,
     commands: Vec<AppCommand>,
     records: Cell<u32>,
@@ -112,10 +112,8 @@ impl App for SessionFrame<'_> {
             self.ctx(&theme),
             WindowParts {
                 preferences: self.preferences,
-                status: StatusInputs {
-                    message: self.status_message,
-                    process_memory: self.process_memory,
-                },
+                status: self.status,
+                process_memory: self.process_memory,
                 checker: self.checker.tile(),
             },
         );
@@ -135,11 +133,10 @@ pub(crate) struct SessionHarness {
     /// `App`'s library scan in production.
     pub(crate) shared: SharedLibrary,
     pub(crate) preferences: Preferences,
-    /// Footprint handed to the status bar. `0`, the default, is the no-reading path, so a
-    /// geometry assertion does not read a figure that moves between runs; set it to pin `Memory`.
+    /// The figure the top bar shows. `0`, the default, is the no-reading path.
     pub(crate) process_memory: u64,
     /// `App`'s status log in production.
-    pub(crate) status_message: Option<StatusMessage<'static>>,
+    pub(crate) status: StatusLog,
     /// `App`'s in production; a test seeds it as a widget does.
     pub(crate) requests: Requests,
     /// Whether the last [`Self::frame`] asked for another.
@@ -174,7 +171,7 @@ impl SessionHarness {
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
             process_memory: 0,
-            status_message: None,
+            status: StatusLog::default(),
             requests: Requests::default(),
             repaint_requested: false,
             records: 0,
@@ -200,8 +197,12 @@ impl SessionHarness {
 
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
-        self.run_state
-            .complete(self.session.open.document(), &self.library, summary);
+        self.run_state.complete(
+            self.session.open.document(),
+            &self.library,
+            summary,
+            &mut self.status,
+        );
     }
 
     pub(crate) fn apply(&mut self, intent: GraphIntent) {
@@ -233,7 +234,7 @@ impl SessionHarness {
             shared,
             preferences,
             process_memory,
-            status_message,
+            status,
             requests,
             repaint_requested,
             records,
@@ -252,7 +253,7 @@ impl SessionHarness {
             shared,
             preferences,
             process_memory: *process_memory,
-            status_message: *status_message,
+            status,
             requests,
             commands: Vec::new(),
             records: Cell::new(0),

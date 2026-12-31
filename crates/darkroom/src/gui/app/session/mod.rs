@@ -191,7 +191,7 @@ impl Session {
         requests.land(self.open.commit(edits, library, EditSource::App));
     }
 
-    /// Take back the last edit. The graph it changed comes to the front, and the status bar names
+    /// Take back the last edit. The graph it changed comes to the front, and a note names
     /// one no tab shows.
     pub(crate) fn undo(&mut self, requests: &mut Requests) {
         let facts = self.open.undo();

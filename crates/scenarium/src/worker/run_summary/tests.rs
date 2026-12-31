@@ -61,8 +61,9 @@ fn a_summary_publishes_the_runs_rows_verbatim() {
         run: None,
         event_loop: true,
     };
-    let summary = RunSummaryPublisher::default().publish(looping, &mut outcome);
+    let summary = RunSummaryPublisher::default().publish(RunKind::Asked, looping, &mut outcome);
 
+    assert_eq!(summary.kind, RunKind::Asked);
     assert_eq!(summary.activity, looping);
     assert_eq!((summary.executed_node_count, summary.cancelled), (2, true));
     assert_eq!(summary.cache_ram_bytes, 13);
@@ -110,15 +111,15 @@ fn a_dropped_summary_is_reused_and_a_held_one_is_left_alone() {
     let mut outcome = ExecOutcome::default();
 
     outcome.nodes.push(row());
-    let first = publisher.publish(WorkerActivity::default(), &mut outcome);
+    let first = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
     let allocation = Arc::as_ptr(&first);
     drop(first);
     outcome.nodes.push(row());
-    let second = publisher.publish(WorkerActivity::default(), &mut outcome);
+    let second = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
     assert_eq!(Arc::as_ptr(&second), allocation);
 
     outcome.nodes.extend([row(), row()]);
-    let third = publisher.publish(WorkerActivity::default(), &mut outcome);
+    let third = publisher.publish(RunKind::Unasked, WorkerActivity::default(), &mut outcome);
     assert!(!Arc::ptr_eq(&second, &third));
     assert_eq!((second.nodes.len(), third.nodes.len()), (1, 2));
 }

@@ -32,6 +32,7 @@ use crate::core::io::document as io_document;
 use crate::core::io::document::internals::save;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
+use crate::core::status_log::StatusLog;
 use crate::driver::action::{Action, Play};
 use crate::driver::backend::{Backend, WorkBound};
 use crate::driver::error::{ActFailure, DriverError};
@@ -1259,7 +1260,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
             Err(DriverError::EmptyRegion { .. })
         ));
     }
-    // The title: a short window's status bar covers the footer a node's locator presses.
+    // The title: a short window cuts the footer a node's locator presses.
     let settled = driver.play_all(&[click(header(BRIGHTNESS))]);
     assert!(settled.is_ok(), "settled after the failure: {settled:?}");
 
@@ -1392,6 +1393,7 @@ fn a_replaced_node_reports_no_run() {
                     }],
                     ..RunSummary::default()
                 },
+                &mut StatusLog::default(),
             );
         })
         .unwrap();

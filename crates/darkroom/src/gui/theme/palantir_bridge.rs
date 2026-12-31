@@ -10,7 +10,7 @@ use crate::gui::theme::palette::Palette;
 /// darkroom's roles as the [`palantir::Palette`] that [`palantir::Theme::from_parts`] wants, so
 /// every widget palantir paints reads the same palette as darkroom's own. Two notes on the mapping:
 /// - `window_bg` is the window clear and the selected tab chip, the graph canvas, so a chip
-///   dissolves into the pane below it; `surround` is the band the menu bar, status bar and every
+///   dissolves into the pane below it; `surround` is the band the top bar and every
 ///   tab strip sit on.
 /// - `element` and `node_bg` are one color by design: nodes and palantir's own surfaces sit on the
 ///   same tier.

@@ -1,8 +1,8 @@
-//! This process's own memory, for the status bar's `Memory` clause.
+//! This process's own memory, for the top bar's figure.
 //!
-//! It counts everything the process alone holds: the graph cache the bar already reports, plus
-//! decoded images, GPU driver allocations, and the allocator's own retained arenas, which is why it
-//! reads well above the bar's `Cache` clause. A frame spilled to a mapped file is not in it.
+//! It counts everything the process alone holds: the graph's cache, which the figure's tooltip
+//! tells, plus decoded images, GPU driver allocations, and the allocator's own retained arenas, which
+//! is why it reads well above that cache. A frame spilled to a mapped file is not in it.
 
 use std::time::Duration;
 

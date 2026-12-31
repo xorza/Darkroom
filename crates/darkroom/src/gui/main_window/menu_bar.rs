@@ -1,65 +1,44 @@
-use palantir::{
-    Align, Configure, Grid, MenuBar, MenuItem, MenuSeparator, Panel, Sense, SizeSpec, Text,
-    TextWrap, Track, VAlign, WidgetId, fmt,
-};
+//! The window's menus, at the left of the top bar.
+
+use palantir::{Align, Configure, MenuBar, MenuItem, MenuSeparator, SizeSpec, WidgetId, fmt};
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
-use crate::core::open_document::UNTITLED;
 use crate::gui::command_menu::{self, MENU_BAR, MenuRow, Unavailable};
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
 
-/// Top-of-window menu bar: palantir's [`MenuBar`] at the left, and the document's name, with a
-/// dot while it has unsaved edits, centered on the window while the menus leave it room, pushed
-/// right against them where they do not, and cut in its middle where even that is too narrow.
-/// A grid of a fill, a hug and a fill track (CSS's `1fr auto 1fr`): each fill keeps its content's
-/// floor, so the menus widen theirs and the name moves over. Refused: a name centered in the
-/// window over the menus, which it overlapped in a narrow window.
-///
-/// The menus are [`MENU_BAR`]'s, each row a [`Command`](crate::gui::command::Command) raised
-/// against the active graph.
-pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments) {
-    let active = GraphCtx::of(ctx, ctx.active(), ui.display());
+/// [`MENU_BAR`]'s menus, each row a [`Command`](crate::gui::command::Command) raised against
+/// `active`, the active graph.
+pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, recent: &RecentDocuments) {
     let rows = |ui: &mut Ui, rows: &[MenuRow]| {
         command_menu::record(ui, rows, active, Unavailable::Greyed, |command, _| {
             UiAction::Command { command, at: None }
         });
     };
-    Grid::new()
-        .id(bar_wid())
-        .size(SizeSpec::FILL_W)
-        .cols(&[Track::FILL, Track::HUG, Track::FILL])
-        .rows(&[Track::HUG])
-        .show(ui, |grid| {
-            grid.cell((0, 0), |ui| {
-                MenuBar::new()
-                    .id(menus_wid())
-                    .size(SizeSpec::HUG)
-                    .align(Align::LEFT)
-                    .show(ui, |bar| {
-                        for spec in &MENU_BAR {
-                            bar.menu(spec.title, |ui| {
-                                // The rows around each recent-documents marker, the list between.
-                                let mut parts = spec
-                                    .rows
-                                    .split(|row| matches!(row, MenuRow::RecentDocuments));
-                                let first = parts.next().expect("a split yields a first part");
-                                rows(ui, first);
-                                for rest in parts {
-                                    MenuSeparator::new().show(ui);
-                                    if recent_rows(ui, recent) {
-                                        MenuSeparator::new().show(ui);
-                                    }
-                                    rows(ui, rest);
-                                }
-                            });
+    MenuBar::new()
+        .id(wid())
+        .size(SizeSpec::HUG)
+        .align(Align::LEFT)
+        .show(ui, |bar| {
+            for spec in &MENU_BAR {
+                bar.menu(spec.title, |ui| {
+                    // The rows around each recent-documents marker, the list between.
+                    let mut parts = spec
+                        .rows
+                        .split(|row| matches!(row, MenuRow::RecentDocuments));
+                    let first = parts.next().expect("a split yields a first part");
+                    rows(ui, first);
+                    for rest in parts {
+                        MenuSeparator::new().show(ui);
+                        if recent_rows(ui, recent) {
+                            MenuSeparator::new().show(ui);
                         }
-                    })
-            });
-            grid.cell((0, 1), |ui| document_name(ui, ctx));
+                        rows(ui, rest);
+                    }
+                });
+            }
         });
 }
 
@@ -85,55 +64,14 @@ fn recent_rows(ui: &mut Ui, recent: &RecentDocuments) -> bool {
     any
 }
 
-/// The open document's file name, or [`UNTITLED`] before its first save, with a dot while it has
-/// unsaved edits; its folder is the tooltip.
-fn document_name(ui: &mut Ui, ctx: DocCtx<'_>) {
-    let (open, theme) = (ctx.open(), ctx.theme());
-    let path = open.path();
-    let name = path
-        .and_then(|path| path.file_name())
-        .map_or_else(|| UNTITLED.into(), |name| name.to_string_lossy());
-    let row = Panel::hstack()
-        .id(document_wid())
-        .size(SizeSpec::HUG)
-        .align(Align::CENTER)
-        .gap(theme.space.sm)
-        .child_align(VAlign::Center)
-        .sense(Sense::HOVER)
-        .show(ui, |ui| {
-            if open.is_dirty() {
-                support::dot_cell(ui, "menu_bar_dirty", theme, theme.ink.muted);
-            }
-            let style = support::body_text(ui, theme);
-            Text::new(fmt!(ui, "{name}"))
-                .style(&style)
-                .text_wrap(TextWrap::EllipsisMiddle)
-                .show(ui);
-        })
-        .response;
-    let folder = path
-        .and_then(|path| path.parent())
-        .map(|folder| fmt!(ui, "{}", folder.display()));
-    support::tooltip_after(ui, &row, folder);
-}
-
-fn bar_wid() -> WidgetId {
+pub(super) fn wid() -> WidgetId {
     WidgetId::from_hash("darkroom.menu_bar")
-}
-
-fn menus_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.menu_bar.menus")
-}
-
-fn document_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.menu_bar.document")
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use glam::UVec2;
     use palantir::{InspectedWidget, Key};
     use scenarium::{Compound, CompoundId, GraphId, Interface};
 
@@ -149,7 +87,7 @@ mod tests {
     use crate::gui::frame::app_ctx::AppCtx;
     use crate::gui::frame::doc_ctx::DocCtx;
     use crate::gui::graph_ctx::GraphCtx;
-    use crate::gui::main_window::menu_bar::{bar_wid, document_wid, menus_wid};
+    use crate::gui::main_window::menu_bar::wid;
 
     /// The visible widget whose text starts with `label`: a menu row's text is its label, then
     /// its chord.
@@ -160,13 +98,23 @@ mod tests {
             .unwrap_or_else(|| panic!("no widget reads {label:?}"))
     }
 
-    fn pick(h: &mut SessionHarness, menu: &str, row: &str) -> Vec<AppCommand> {
+    /// [`widget`] under the bar, where a chip reads as a command's row does.
+    fn menu_row(h: &SessionHarness, label: &str) -> InspectedWidget {
+        let bar = h.ui.rect(wid()).expect("the bar").max().y;
+        h.ui.widgets(Some(label))
+            .into_iter()
+            .filter(|widget| widget.rect.min.y >= bar)
+            .find(|widget| widget.text == label || widget.text.starts_with(&format!("{label} ")))
+            .unwrap_or_else(|| panic!("no row reads {label:?}"))
+    }
+
+    fn pick(h: &mut SessionHarness, menu: &str, label: &str) -> Vec<AppCommand> {
         h.prime(2);
         let trigger = widget(h, menu).id;
         h.ui.click(trigger);
         h.frame();
         h.prime(2);
-        let row = widget(h, row).id;
+        let row = menu_row(h, label).id;
         h.ui.click(row);
         h.frame()
     }
@@ -248,7 +196,7 @@ mod tests {
                 picked.ui.click(trigger);
                 picked.frame();
                 picked.prime(2);
-                let shown = widget(&picked, label);
+                let shown = menu_row(&picked, label);
                 let text = match command.keys() {
                     Some(keys) => format!("{label} {keys}"),
                     None => label.to_owned(),
@@ -371,46 +319,5 @@ mod tests {
         h.prime(2);
         assert!(!widget(&h, "Undo").disabled, "the selection is an entry");
         assert!(!widget(&h, "Delete").disabled, "one node selected");
-    }
-
-    /// At 1200 px the name's center is the bar's; at 680 px the even split, (680 − name) / 2, is
-    /// under the menus' width, so the name starts where the menus end, at its full width; at 470
-    /// px it has less than that width past the menus, so it is cut to fit there, centered in it.
-    #[test]
-    fn the_name_centers_then_moves_past_the_menus_then_is_cut() {
-        let mut h = SessionHarness::new(DocumentFixture::probes(1));
-        h.session.open.set_path(PathBuf::from(
-            "/tmp/a-document-name-long-enough-to-cut.darkroom",
-        ));
-        let mut at = |width: u32| {
-            h.ui.resize(UVec2::new(width, 800));
-            h.prime(2);
-            let rect = |wid| h.ui.rect(wid).expect("recorded");
-            [bar_wid(), menus_wid(), document_wid()].map(rect)
-        };
-
-        let [bar, menus, name] = at(1200);
-        let full = name.size.w;
-        assert_eq!(menus.min.x, bar.min.x);
-        assert_eq!(name.center().x, bar.center().x, "centered on the window");
-        assert!(name.min.x > menus.max().x, "clear of the menus");
-
-        let [bar, menus, name] = at(680);
-        assert!((bar.size.w - full) / 2.0 < menus.size.w);
-        assert!(menus.size.w + full <= bar.size.w);
-        assert_eq!(menus.min.x, bar.min.x);
-        assert_eq!(name.min.x, menus.max().x, "moved against the menus");
-        assert_eq!(name.size.w, full, "whole");
-
-        let [bar, menus, name] = at(470);
-        let left = bar.max().x - menus.max().x;
-        assert!(left < full);
-        assert_eq!(menus.min.x, bar.min.x);
-        assert!(name.size.w <= left, "cut to what is left: {}", name.size.w);
-        assert_eq!(
-            name.center().x,
-            f32::midpoint(menus.max().x, bar.max().x),
-            "centered in what is left"
-        );
     }
 }

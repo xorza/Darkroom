@@ -73,12 +73,13 @@ use crate::core::io::preferences::Preferences;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument};
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::shared_library::SharedLibrary;
+use crate::core::status_log::StatusLog;
 use crate::core::wake;
 use crate::gui::app::session::Session;
 use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::stage::Stage;
 use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
@@ -256,6 +257,8 @@ struct Editor {
     run_state: RunState,
     shared: SharedLibrary,
     preferences: Preferences,
+    /// Empty: no scenario leaves a note.
+    status: StatusLog,
     requests: Requests,
     /// The camera the document was saved with, which the `pan` and `zoom` scenarios move from.
     camera: Viewport,
@@ -330,6 +333,7 @@ impl Editor {
             run_state: RunState::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             preferences: Preferences::default(),
+            status: StatusLog::default(),
             requests: Requests::default(),
             camera,
             pipeline: None,
@@ -504,7 +508,8 @@ impl App for Editor {
             ctx,
             WindowParts {
                 preferences: &self.preferences,
-                status: StatusInputs::default(),
+                status: &self.status,
+                process_memory: 0,
                 checker: self.checker.tile(),
             },
         );

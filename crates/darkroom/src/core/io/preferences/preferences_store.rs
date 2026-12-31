@@ -66,7 +66,7 @@ pub(crate) enum OpenFailure {
 }
 
 impl OpenFailure {
-    /// Say on the status bar what failed, and what became of the file.
+    /// Say in a note what failed, and what became of the file.
     pub(crate) fn report(&self, status: &mut StatusLog) {
         const FAMILY: StatusFamily = StatusFamily::Preferences;
         match self {

@@ -19,7 +19,7 @@ pub(crate) struct AppColors {
     /// nothing else: a link, a toggle that is on and a range's fill are neutral. Refused: the
     /// accent on every control, where the selected node was one lime thing among ten.
     pub(crate) accent: RgbaF32,
-    /// The band the menu bar, the status bar and every tab strip sit on: between `canvas.bg` and
+    /// The band the top bar and every tab strip sit on: between `canvas.bg` and
     /// the nodes, so the surround recedes and the selected tab, which takes `canvas.bg`, reads
     /// as one with the graph.
     pub(crate) surround_bg: RgbaF32,

@@ -152,7 +152,6 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-2. The top bar, the notes, and the status bar out.
 3. The node card: marks, controls under the pointer, the quiet footer, edge-to-edge previews.
 4. The engine's `SetShown` and `Output`, then the eye and V. A trial: if it does not earn its place, the
    step is dropped whole and the viewer keeps to Preview nodes.
@@ -181,5 +180,15 @@ Steps 1 to 3 change the look most. Only step 4 touches the engine, and steps 5 t
   node, so the second, revealed look is gone.
 - **The darker node and the neutral link are ayu-graphite's roles**, changed in its generator and
   copied here. That repository's edit waits, uncommitted, for its owner.
+
+- **A good run leaves no note.** With Run on Change one lands at every step of a slider, and its nodes
+  show what they did. A failure is always told; a missing input, or nothing to run, only of a run a
+  person asked for, so the engine's run summary now says who asked.
+- **A warning leaves after ten seconds, and the pointer over a note holds it.** At most three notes
+  show, the latest.
+- **Only a compound's pane keeps a band on top.** The zoom stands at each pane's lower right with Zoom
+  to Fit beside it, as the drawing has it, and the main graph's name is its tab alone.
+- **Under 960 px the run chips lose their words and the memory leaves**, so the document's name keeps
+  its room.
 
 Left out, each its own work: node groups, arranging a graph by itself, dropping a file on the canvas.

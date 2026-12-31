@@ -1821,6 +1821,29 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
     );
 }
 
+/// A warning takes itself down ten seconds after the frame that showed it first, and an error waits
+/// for its cross.
+#[test]
+fn a_warning_leaves_by_itself_and_an_error_by_its_cross() {
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
+    ui.frame_app(&mut app);
+    app.status
+        .error(StatusFamily::Document, "save failed".to_owned());
+    app.status.warn(StatusFamily::Edit, "refused".to_owned());
+    ui.frame_app(&mut app);
+    let standing = |app: &App| app.status.standing().map(|m| m.family).collect::<Vec<_>>();
+    let both = [StatusFamily::Document, StatusFamily::Edit];
+    ui.advance(Duration::from_millis(9_900));
+    ui.frame_app(&mut app);
+    assert_eq!(standing(&app), both);
+    ui.advance(Duration::from_millis(200));
+    ui.frame_app(&mut app);
+    assert_eq!(standing(&app), [StatusFamily::Document]);
+    app.run_now(AppCommand::CloseNote(StatusFamily::Document));
+    assert_eq!(standing(&app), []);
+}
+
 /// A compound that follows the library takes the library's definition as the scan lands, the
 /// constant its new interface has no port for kept as a ghost, which the frame ends saying; and
 /// as a document opens after the scan, as one undo entry. A follower in sync leaves its document

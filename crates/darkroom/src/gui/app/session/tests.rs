@@ -30,9 +30,9 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
+use crate::gui::main_window::run_controls;
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::gesture::new_node_ui;
-use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
 use crate::gui::state::preview_store;
@@ -60,7 +60,7 @@ const AUDITED_FRAMES: usize = 64;
 ///
 /// The scene is the one the record path is widest over: a graph pane of nodes with const editors,
 /// wires run through two ties, one selected and pinned, a preview card holding an image, and the
-/// status bar's memory readout, which recomputes its whole line every frame.
+/// top bar's memory figure, which every frame writes again.
 ///
 /// Each frame is audited on its own rather than summed, so a grow-on-the-Nth-frame allocation, a
 /// `Vec` doubling or a map rehash, fails on the frame that performed it.
@@ -309,7 +309,7 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
 
     test.ui.hold_modifiers(Modifiers::CTRL);
     test.ui.key(Key::Char('S'));
-    test.ui.click(pane_header::run_chip_wid(GraphId::Main));
+    test.ui.click(run_controls::run_chip_wid());
 
     let commands = test.frame();
     assert!(
@@ -443,7 +443,7 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
 fn the_run_chip_cancels_only_a_run_asked_for() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
-    let chip = pane_header::run_chip_wid(GraphId::Main);
+    let chip = run_controls::run_chip_wid();
     let at = test.ui.rect(chip).unwrap().center();
     for (kind, shown, expected) in [
         (RunKind::Unasked, true, Some(RunCommand::Once)),
@@ -480,7 +480,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
 #[test]
 fn the_event_loop_chip_starts_and_stops_it() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let chip = pane_header::events_chip_wid(GraphId::Main);
+    let chip = run_controls::events_chip_wid();
     for (event_loop, expected) in [
         (false, RunCommand::StartEvents),
         (true, RunCommand::StopEvents),
@@ -500,13 +500,12 @@ fn the_event_loop_chip_starts_and_stops_it() {
 }
 
 /// A right-click on the run chip opens its menu, whose Run on Change switches the start's On
-/// Change to Manual.
+/// Change to Manual, as its own chip does.
 #[test]
 fn the_run_chip_menu_switches_run_on_change() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
-    test.ui
-        .right_click(pane_header::run_chip_wid(GraphId::Main));
+    test.ui.right_click(run_controls::run_chip_wid());
     assert!(test.frame().is_empty(), "the menu opens and raises nothing");
     test.ui.click(Locator::text("Run on Change"));
     assert!(
@@ -515,6 +514,15 @@ fn the_run_chip_menu_switches_run_on_change() {
             [AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))]
         ),
         "the toggle raises the other mode"
+    );
+    test.prime(2);
+    test.ui.click(run_controls::run_on_change_chip_wid());
+    assert!(
+        matches!(
+            test.frame()[..],
+            [AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))]
+        ),
+        "the chip raises it too"
     );
 }
 

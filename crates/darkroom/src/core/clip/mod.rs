@@ -3,7 +3,7 @@
 //! - **Copy and paste go through the system clipboard as text**: RON under a header line, so a
 //!   clip crosses documents and windows. Text with no header, or past [`MAX_BYTES`], is no clip
 //!   and pastes nothing. Refused: a clipboard of the app's own, which no other window reads.
-//! - **A clip that does not fit the document pastes nothing**, and the status bar names why. A
+//! - **A clip that does not fit the document pastes nothing**, and a note says why. A
 //!   clip is text from outside, so the paste lands on a copy of the document first, through the
 //!   edit gate a widget's edit takes; a compound it carries comes in reconciled, a node it cannot
 //!   hold kept as a ghost node. Refused: queueing it unchecked, which turns another build's clip

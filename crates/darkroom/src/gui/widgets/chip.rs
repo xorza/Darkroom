@@ -2,8 +2,8 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, StatefulLook,
-    TextInput, TextStyleOverrides, WidgetId, WidgetLook, fmt,
+    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, Sizing,
+    Spacing, StatefulLook, TextInput, TextStyleOverrides, TextWrap, WidgetId, WidgetLook, fmt,
 };
 
 use crate::gui::command::Command;
@@ -15,7 +15,8 @@ use crate::gui::widgets::support;
 /// caller closure in the ink the chip's state resolves, with a hover tooltip. Momentary by default:
 /// no fill, which lifts on hover, and a muted glyph that lights in the chip's ink under the pointer.
 /// [`selected`](Self::selected) shows its on state, as an [`IconButton`]'s does. Builder chain
-/// ending in [`show`](Self::show), like a palantir widget.
+/// ending in [`show`](Self::show), like a palantir widget. One with a [`word`](Self::word) is as
+/// wide as its icon and the word take.
 ///
 /// [`IconButton`]: crate::gui::widgets::icon_button::IconButton
 #[derive(Debug)]
@@ -27,6 +28,15 @@ pub(crate) struct Chip {
     disabled: bool,
     idle_glyph: Option<RgbaF32>,
     ink: Option<RgbaF32>,
+    word: Option<&'static str>,
+}
+
+/// Whether a bar has the room for its chips' words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChipFace {
+    Icon,
+    /// The icon, then a word that says it.
+    IconAndWord,
 }
 
 impl Chip {
@@ -39,6 +49,7 @@ impl Chip {
             disabled: false,
             idle_glyph: None,
             ink: None,
+            word: None,
         }
     }
 
@@ -53,6 +64,7 @@ impl Chip {
             disabled: false,
             idle_glyph: None,
             ink: None,
+            word: None,
         }
     }
 
@@ -68,7 +80,7 @@ impl Chip {
         self
     }
 
-    /// Glyph ink while off. Default: the muted ink, lighting in the chip's ink under the pointer.
+    /// Glyph ink while off, whatever its word's. Default: the muted ink, lighting in the chip's ink under the pointer.
     pub(crate) const fn idle_glyph(mut self, color: RgbaF32) -> Self {
         self.idle_glyph = Some(color);
         self
@@ -78,6 +90,15 @@ impl Chip {
     /// Default: the text ink.
     pub(crate) const fn ink(mut self, color: RgbaF32) -> Self {
         self.ink = Some(color);
+        self
+    }
+
+    /// Say the chip in `word` beside its icon, where `face` has the room.
+    pub(crate) const fn word(mut self, face: ChipFace, word: &'static str) -> Self {
+        self.word = match face {
+            ChipFace::Icon => None,
+            ChipFace::IconAndWord => Some(word),
+        };
         self
     }
 
@@ -97,14 +118,22 @@ impl Chip {
     ) -> Response {
         let s = theme.icon.toolbar.side();
         let style = self.style(theme);
-        let button = Button::new()
-            .id(self.wid)
-            .size(s)
-            .focusable(false)
-            .style(&style)
-            .selected(self.selected)
-            .disabled(self.disabled)
-            .show_with(ui, |ui, text| draw_glyph(ui, s, text.color));
+        let idle = self.idle_glyph.filter(|_| !self.selected && !self.disabled);
+        let button = match self.word {
+            None => Button::new().size(s),
+            // The icon's square, then the word, which starts at the square's inner edge.
+            Some(word) => Button::new()
+                .label(word)
+                .text_wrap(TextWrap::SingleLine)
+                .padding(Spacing::new(s, 0.0, theme.space.md, 0.0))
+                .size((Sizing::HUG, s)),
+        }
+        .id(self.wid)
+        .focusable(false)
+        .style(&style)
+        .selected(self.selected)
+        .disabled(self.disabled)
+        .show_with(ui, |ui, text| draw_glyph(ui, s, idle.unwrap_or(text.color)));
         let tooltip: TextInput<'_> = match self.shortcut {
             Some(shortcut) => fmt!(ui, "{} \u{b7} {shortcut}", self.tooltip).into(),
             None => self.tooltip.into(),
@@ -113,8 +142,8 @@ impl Chip {
         button.response
     }
 
-    /// The chip's looks: off, no fill, lifting under the pointer under the idle glyph; on, the wash of its ink under a glyph in it; disabled, either with its glyph in the disabled
-    /// ink.
+    /// The chip's looks: off, no fill, lifting under the pointer under the idle glyph; on, the wash of
+    /// its ink under a glyph in it; disabled, either with its glyph in the disabled ink.
     fn style(&self, theme: &Theme) -> ButtonTheme {
         let ink = self.ink.unwrap_or(theme.ink.text);
         let look = |fill: Option<RgbaF32>, glyph: RgbaF32| WidgetLook {
@@ -124,8 +153,8 @@ impl Chip {
             ),
             text: TextStyleOverrides::NONE.with_color(glyph),
         };
-        let rest = look(None, self.idle_glyph.unwrap_or(theme.ink.muted));
-        let lit = look(Some(theme.card.lift), self.idle_glyph.unwrap_or(ink));
+        let rest = look(None, theme.ink.muted);
+        let lit = look(Some(theme.card.lift), ink);
         let on = look(Some(theme.on_fill(ink, false)), ink);
         let on_lit = look(Some(theme.on_fill(ink, true)), ink);
         let off = look(None, theme.ink.disabled);

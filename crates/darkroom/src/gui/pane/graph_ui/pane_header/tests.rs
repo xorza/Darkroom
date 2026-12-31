@@ -1,4 +1,3 @@
-use glam::Vec2;
 use palantir::ColorScheme;
 use scenarium::{Compound, CompoundId, GraphId, InstancePath, Interface, Node, NodeId};
 
@@ -6,160 +5,18 @@ use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound, library_file};
 use crate::core::document::sync_state::Synced;
 use crate::core::io::document::internals::save;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::gui::pane::graph_ui::pane_header::crumbs::{Crumb, CrumbTarget, for_each_crumb};
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
 };
-use crate::gui::pane::graph_ui::pane_header::right_wid;
+use crate::gui::pane::graph_ui::pane_header::{actions_wid, path_wid};
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::theme::Theme;
 
-/// The band floats over the main graph's canvas, which fills the pane from its top, reads
-/// Main, and its zoom control lists the camera's commands, each raising its framing of the
-/// pane it sits on.
-#[test]
-fn the_band_names_the_pane_and_its_zoom_lists_the_camera() {
-    use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::command::Command;
-
-    use crate::gui::pane::graph_ui::canvas;
-    use crate::gui::pane::graph_ui::pane_header::MAIN;
-
-    let mut h = SessionHarness::new(DocumentFixture::probes(1));
-    h.prime(2);
-    let band =
-        h.ui.rect(wid::pane_header(GraphId::Main))
-            .expect("the band");
-    let canvas =
-        h.ui.rect(canvas::outer_wid(GraphId::Main))
-            .expect("the canvas");
-    assert_eq!(canvas.min, band.min, "the band over the canvas's top");
-    assert!(
-        h.ui.widgets(Some(MAIN))
-            .iter()
-            .any(|widget| widget.text == MAIN)
-    );
-    let zoom = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
-    assert!(
-        h.ui.widgets(Some("100%"))
-            .iter()
-            .any(|widget| widget.text == "100%")
-    );
-
-    h.ui.click(zoom.center());
-    h.frame();
-    h.prime(2);
-    let label = Command::ZoomToFit.spec().label;
-    let row =
-        h.ui.widgets(Some(label))
-            .into_iter()
-            .find(|widget| widget.text.starts_with(label))
-            .expect("the zoom control lists Zoom to Fit");
-    h.ui.click(row.id);
-    let before = h.session.open.document().main_view.viewport;
-    h.frame();
-    assert_ne!(h.session.open.document().main_view.viewport, before);
-}
-
-/// A drag on the zoom control zooms the camera, 200 px right from 100 % to 200 %, then 400 px
-/// down from there to 50 %, and opens no menu; its width holds while its figures go from four
-/// glyphs to three.
-#[test]
-fn a_drag_on_the_zoom_control_zooms_and_holds_its_width() {
-    use palantir::PointerButton;
-
-    use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::command::Command;
-
-    let mut h = SessionHarness::new(DocumentFixture::probes(1));
-    h.prime(2);
-    let control = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
-    let drag = |h: &mut SessionHarness, by: Vec2| {
-        let at = control.center();
-        h.ui.press(at, PointerButton::Left);
-        h.frame();
-        h.ui.drag_to(at + by);
-        h.prime(2);
-        h.ui.release(PointerButton::Left);
-        h.prime(2);
-        h.session.open.document().main_view.viewport.zoom
-    };
-    assert_eq!(drag(&mut h, Vec2::new(200.0, 0.0)), 2.0);
-    assert_eq!(drag(&mut h, Vec2::new(0.0, 400.0)), 0.5);
-    let label = Command::ZoomToFit.spec().label;
-    assert!(
-        !h.ui
-            .widgets(Some(label))
-            .iter()
-            .any(|widget| widget.text.starts_with(label)),
-        "a drag opens no menu"
-    );
-    assert!(
-        h.ui.widgets(Some("50%"))
-            .iter()
-            .any(|widget| widget.text == "50%")
-    );
-    let after = h.ui.rect(wid::zoom_control(GraphId::Main)).unwrap();
-    assert_eq!(after.size, control.size);
-}
-
-/// Esc on a held zoom drag puts the camera back and ends the drag, though the button stays down,
-/// and leaves the selection, which it clears once nothing is held.
-#[test]
-fn esc_on_a_held_zoom_drag_ends_it_and_keeps_the_selection() {
-    use palantir::{Key, PointerButton};
-
-    use crate::core::document::item_id::ItemId;
-    use crate::gui::app::session::test_internals::SessionHarness;
-
-    let mut fixture = DocumentFixture::probes(1);
-    let node = *fixture
-        .document
-        .main_view
-        .node_placements
-        .keys()
-        .next()
-        .unwrap();
-    fixture
-        .document
-        .main_view
-        .selected
-        .insert(ItemId::Node(node));
-    let mut h = SessionHarness::new(fixture);
-    h.prime(2);
-    let start = h.session.open.document().main_view.viewport;
-    let view = |h: &SessionHarness| {
-        let view = &h.session.open.document().main_view;
-        (view.viewport, view.selected.contains(&ItemId::Node(node)))
-    };
-    let at =
-        h.ui.rect(wid::zoom_control(GraphId::Main))
-            .unwrap()
-            .center();
-    h.ui.press(at, PointerButton::Left);
-    h.frame();
-    h.ui.drag_to(at + Vec2::new(200.0, 0.0));
-    h.prime(2);
-    assert_eq!(view(&h).0.zoom, 2.0);
-
-    h.ui.key(Key::Escape);
-    h.prime(2);
-    assert_eq!(view(&h), (start, true));
-    h.ui.drag_to(at + Vec2::new(400.0, 0.0));
-    h.prime(2);
-    assert_eq!(view(&h), (start, true), "the drag is over");
-    h.ui.release(PointerButton::Left);
-    h.prime(2);
-    h.ui.key(Key::Escape);
-    h.prime(2);
-    assert_eq!(view(&h), (start, false));
-}
-
 /// A compound's band in a 500 px pane, its path, count of uses and actions wider than the
-/// pane, cuts the pane's name: the controls' pill narrows from its width in a 1400 px pane and
-/// ends at least a margin clear of the right side, whose actions keep their places, Lock as in
-/// the wide pane, and which stands whole a margin inside the pane.
+/// pane, cuts the pane's name: the path's bar narrows from its width in a 1400 px pane and
+/// ends at least a margin clear of the actions, Lock as wide as in the wide pane, whose bar stands
+/// whole a margin inside the pane.
 #[test]
 fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
     use glam::UVec2;
@@ -187,26 +44,26 @@ fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
         let rect = |id| h.ui.rect(id).expect("recorded");
         [
             rect(wid::pane_header(graph)),
-            rect(wid::pane_header(graph).with("controls")),
-            rect(right_wid(graph)),
+            rect(path_wid(graph)),
+            rect(actions_wid(graph)),
             rect(library_wid(compound, "lock")),
         ]
     };
     h.ui.resize(UVec2::new(1400, 800));
     h.prime(2);
-    let [_, wide_controls, _, wide_lock] = rects(&h);
+    let [_, wide_path, _, wide_lock] = rects(&h);
     h.ui.resize(UVec2::new(500, 800));
     h.prime(2);
-    let [band, controls, right, lock] = rects(&h);
+    let [band, path, right, lock] = rects(&h);
     let margin = Theme::new(ColorScheme::Dark).space.sm;
     assert_eq!(band.size.w, 500.0, "{band:?}");
-    assert!(controls.size.w < wide_controls.size.w, "{controls:?}");
+    assert!(path.size.w < wide_path.size.w, "{path:?}");
     assert_eq!(lock.size, wide_lock.size, "Lock reads whole");
     assert!(right.min.x <= lock.min.x, "{lock:?} in {right:?}");
     assert!(lock.max().x <= right.max().x, "{lock:?} in {right:?}");
     assert!(
-        controls.max().x + margin <= right.min.x,
-        "{controls:?} before {right:?}"
+        path.max().x + margin <= right.min.x,
+        "{path:?} before {right:?}"
     );
     assert_eq!(
         right.max().x,
@@ -215,15 +72,12 @@ fn a_compound_band_too_wide_for_its_pane_cuts_the_name() {
     );
 }
 
-/// The band's chips act: Run on Change, on at the start, asks for Manual; on a compound placed
-/// twice and shown through one instance, Lock locks it and shows its on state, a second press
+/// The band's chips act: on a compound placed twice and shown through one instance, Lock locks it and shows its on state, a second press
 /// unlocks it, and Make Unique gives that instance a copy of its own, which the pane then
 /// shows, the compound left with its other use.
 #[test]
-fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
-    use crate::core::io::preferences::run_mode::RunMode;
+fn the_bands_chips_toggle_the_lock_and_make_unique() {
     use crate::gui::app::session::test_internals::SessionHarness;
-    use crate::gui::frame::app_command::AppCommand;
 
     let mut fixture = DocumentFixture::default();
     let compound = CompoundId::from_u128(1);
@@ -239,7 +93,6 @@ fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
         .enter(compound, Some(InstancePath::new(&[instance])));
     let mut h = SessionHarness::new(fixture);
     h.prime(2);
-    let graph = GraphId::Compound(compound);
     let press = |h: &mut SessionHarness, id| {
         let at = h.ui.rect(id).expect("the chip").center();
         h.ui.click(at);
@@ -247,15 +100,6 @@ fn the_bands_chips_toggle_the_run_mode_the_lock_and_make_unique() {
         h.prime(2);
         commands
     };
-
-    let commands = press(&mut h, wid::pane_header(graph).with("run_on_change"));
-    assert!(
-        commands.iter().any(|command| matches!(
-            command,
-            AppCommand::Prefer(PreferenceEdit::RunMode(RunMode::Manual))
-        )),
-        "{commands:?}"
-    );
 
     let locked = |h: &SessionHarness| h.session.open.document().sides[&compound].locked;
     press(&mut h, library_wid(compound, "lock"));

@@ -1683,7 +1683,7 @@ fn malformed_payloads_are_refused_before_they_can_invalidate_the_document() {
 fn stale_references_still_refuse_quietly() {
     // Widgets read identities out of the live document, so they only get staleness wrong: an
     // anchor removed between the gesture starting and the intent draining. Those stay silent, as
-    // reporting them would spam the status bar.
+    // reporting them would spam the notes.
     let mut fixture = DocumentFixture::default();
     let live = fixture.node_at(Vec2::ZERO);
     let plain = fixture.plain_node();

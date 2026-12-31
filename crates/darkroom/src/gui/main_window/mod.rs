@@ -8,13 +8,13 @@
 
 pub(crate) mod dock_panes;
 pub(crate) mod menu_bar;
-pub(crate) mod status_bar;
+pub(crate) mod notes;
+pub(crate) mod run_controls;
+pub(crate) mod top_bar;
 
 use std::collections::{BTreeMap, HashMap};
 
-use palantir::{
-    Chrome, Configure, DockView, Panel, Recording, SizeSpec, TabOverflow, VAlign, WidgetId,
-};
+use palantir::{Configure, DockView, Panel, Recording, SizeSpec, TabOverflow, WidgetId};
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::Document;
@@ -40,7 +40,7 @@ use crate::gui::ui_action::{Ui, UiAction};
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
 const MIN_PANE: f32 = 220.0;
 
-/// Top of darkroom's UI tree: the surround (menu bar, status bar) around the dock, plus the
+/// Top of darkroom's UI tree: the top bar, the dock under it and the notes over both, plus the
 /// per-view state the dock's panes render into. The pane machinery is [`DockView`]'s, and what
 /// each tab kind looks like is [`DockPanes`]'s.
 ///
@@ -113,33 +113,31 @@ impl MainWindow {
         let WindowParts {
             preferences,
             status,
+            process_memory,
             checker,
         } = parts;
-        let fill = ctx.theme().colors.surround_bg;
         ui.with_singleton(|_, scenes: &mut CanvasScenes| scenes.reconcile(ctx.open()));
-        Panel::vstack().size(SizeSpec::FILL).show(ui, |ui| {
-            Panel::hstack()
-                .id_salt("surround_row")
-                .size(SizeSpec::FILL_W)
-                .child_align(VAlign::Bottom)
-                .chrome(Chrome::new(fill))
+        Panel::zstack().size(SizeSpec::FILL).show(ui, |ui| {
+            Panel::vstack()
+                .id_salt("panes")
+                .size(SizeSpec::FILL)
                 .show(ui, |ui| {
-                    menu_bar::show(ui, ctx, &preferences.recent);
+                    top_bar::show(ui, ctx, &preferences.recent, process_memory);
+                    let mut panes = DockPanes {
+                        ctx,
+                        graph_panes: &self.graph_panes,
+                        image_viewers: &self.image_viewers,
+                        preferences,
+                        checker,
+                    };
+                    DockView::new(&ctx.document().layout)
+                        .id(Self::dock_wid())
+                        .min_pane(MIN_PANE)
+                        .overflow(TabOverflow::Menu)
+                        .show(ui, &mut panes)
+                        .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
                 });
-            let mut panes = DockPanes {
-                ctx,
-                graph_panes: &self.graph_panes,
-                image_viewers: &self.image_viewers,
-                preferences,
-                checker,
-            };
-            DockView::new(&ctx.document().layout)
-                .id(Self::dock_wid())
-                .min_pane(MIN_PANE)
-                .overflow(TabOverflow::Menu)
-                .show(ui, &mut panes)
-                .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
-            status_bar::show(ui, ctx, status);
+            notes::show(ui, ctx, status);
         });
     }
 

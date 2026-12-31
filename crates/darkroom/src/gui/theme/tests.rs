@@ -659,11 +659,8 @@ fn every_palantir_padding_and_radius_is_on_the_scale() {
     } = theme.radius;
     assert_eq!(ui.base.text.font_size, theme.font.body);
     assert_eq!(ui.widgets.menu.panel.paint.shadow, theme.elevation.floating);
-    // The tab strip starts its tabs at the surround's inset, as the menu bar starts its titles.
-    assert_eq!(
-        palantir.widgets.tabs.strip_padding.left(),
-        theme.surround_inset()
-    );
+    // The tab strip starts its tabs where the top bar ends its controls.
+    assert_eq!(ui.widgets.tabs.strip_padding.left(), sm);
     assert_eq!(ui.widgets.dock.preview.corners, Corners::all(mark));
     // A dragged tab's ghost is a tab lifted off its strip; a value's box is a field's.
     assert_eq!(ui.widgets.dock.ghost_padding, ui.widgets.tabs.chip_padding);

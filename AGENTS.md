@@ -319,7 +319,7 @@ One word, one meaning, in the workspace crates; the submodules keep their own.
   act on; a *fragment* is a set of nodes as Duplicate, Copy, Paste, Collapse and Expand move it.
 - **The library folder holds what documents share**; `Library` stays scenarium's registry of
   funcs and types, and a *file kind* is a registered set of file extensions under a name.
-- **The surround is the editor's menu bar, tab strip and status bar**;
+- **The surround is the editor's top bar and tab strips**; a *note* is a message over its lower left.
   `chrome` is palantir's `Chrome` alone, a widget's fill, border, radii and
   shadow. Refused: chrome for the surround, and frame, which is one pass of the
   render loop.

@@ -35,7 +35,7 @@ struct HeldDrag {
 enum Held {
     /// A pan, which gives back the pan alone.
     Pan(Vec2),
-    /// A drag of the pane header's zoom.
+    /// A drag of the zoom bar's zoom.
     Zoom(Viewport),
 }
 

@@ -2,7 +2,7 @@
 //! hashed and written off the frame.
 //!
 //! - **One job at a time**, so its progress is one line and two jobs do not fight over one disk. A
-//!   pack or an export asked for while one runs is refused with a word on the status bar. An open
+//!   pack or an export asked for while one runs is refused with a note. An open
 //!   is what the person turns to next: it stops a pack or an open, waits for an export, and a later
 //!   one takes its place. Refused: a queue of more than one, whose earlier entries nobody would
 //!   see.
@@ -62,7 +62,7 @@ pub(crate) enum JobResult {
     },
 }
 
-/// What the status bar says of a job: `Packing 12 of 100`, the file it is at, and `Packing…` until
+/// What the top bar says of a job: `Packing 12 of 100`, the file it is at, and `Packing…` until
 /// it knows how many there are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct JobStatus {

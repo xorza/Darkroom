@@ -6,8 +6,8 @@ use std::fmt::{Display, Formatter};
 use palantir::ShortcutMods;
 
 /// The modifiers a pointer gesture holds and the pointer's part of it, as `Ctrl+Shift+drag`, or
-/// `⇧⌘ drag` where the host writes a chord in symbols. The reference and the status bar's hints
-/// read it, so a gesture's keys never render two ways.
+/// `⇧⌘ drag` where the host writes a chord in symbols. The reference
+/// reads it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GestureKeys {
     pub(crate) mods: ShortcutMods,

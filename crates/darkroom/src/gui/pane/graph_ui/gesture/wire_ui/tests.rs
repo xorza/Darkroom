@@ -270,21 +270,19 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
     }
 }
 
-/// A wire let go over the bare canvas opens the palette on it, and one over the pane's header, which
-/// lies on the canvas, opens none.
+/// A wire let go over the bare canvas opens the palette on it, and one over the zoom bar, which lies
+/// on the canvas, opens none.
 #[test]
-fn a_wire_let_go_on_the_header_opens_no_palette() {
+fn a_wire_let_go_on_the_zoom_bar_opens_no_palette() {
     use glam::Vec2;
     use palantir::PointerButton;
 
-    use crate::gui::pane::graph_ui::pane_header;
-
-    for on_header in [true, false] {
+    for on_bar in [true, false] {
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         h.prime(2);
-        let chip = h.ui.rect(pane_header::run_chip_wid(GraphId::Main));
-        let at = if on_header {
-            chip.expect("the header shows").center()
+        let bar = h.ui.rect(wid::zoom_control(GraphId::Main));
+        let at = if on_bar {
+            bar.expect("the bar shows").center()
         } else {
             Vec2::new(600.0, 600.0)
         };
@@ -295,7 +293,7 @@ fn a_wire_let_go_on_the_header_opens_no_palette() {
         h.frame();
         h.ui.release(PointerButton::Left);
         assert_eq!(h.frame().len(), 0);
-        assert_eq!(h.palette_open(), !on_header);
+        assert_eq!(h.palette_open(), !on_bar);
     }
 }
 

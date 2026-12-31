@@ -11,6 +11,7 @@ use crate::core::edit::const_target::ConstTarget;
 use crate::core::io::document::LoadedFile;
 use crate::core::io::document::error::DocumentLoadError;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::core::status_log::StatusFamily;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick};
 use crate::gui::path_type::PathType;
 
@@ -74,7 +75,9 @@ pub(crate) enum AppCommand {
     Prefer(PreferenceEdit),
     /// Open a web page in the browser.
     OpenUrl(&'static str),
-    /// Park a warning on the status bar: an edit the document's rules refused, or what an edit
+    /// Close the note of this family.
+    CloseNote(StatusFamily),
+    /// Park a warning as a note: an edit the document's rules refused, or what an edit
     /// dropped, its causes included.
     Warn(String),
 }

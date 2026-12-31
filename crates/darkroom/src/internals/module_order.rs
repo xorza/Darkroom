@@ -70,7 +70,7 @@ fn no_module_of_the_graph_pane_imports_against_the_order() {
             &["canvas_scene"],
             &["canvas_ctx"],
             &["gesture"],
-            &["pane_header"],
+            &["pane_header", "zoom_bar"],
         ],
         outside: &["test_internals"],
         kept: &[],

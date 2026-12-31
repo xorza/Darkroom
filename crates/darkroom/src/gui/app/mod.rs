@@ -63,7 +63,8 @@ use crate::gui::frame::dialog_choice::{
     ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, RecoverChoice, ReplaceChoice,
 };
 use crate::gui::frame::requests::Requests;
-use crate::gui::frame::window_parts::{StatusInputs, WindowParts};
+use crate::gui::frame::window_parts::WindowParts;
+use crate::gui::main_window::notes;
 use crate::gui::pane::preferences;
 use crate::gui::path_type::PathType;
 use crate::gui::stage::Stage;
@@ -104,7 +105,7 @@ pub(crate) struct App {
     jobs: FileJobs,
     /// The library folder's shared compounds, scanned off the frame; lent through [`AppCtx`].
     library_scan: LibraryScanner,
-    /// The outcome log behind the status bar's sticky slot. On `App` rather than the runtime as
+    /// The outcome log behind the notes. On `App` rather than the runtime as
     /// most of what reports here is not the runtime's: file outcomes, load repairs, preferences
     /// failures and the startup restore.
     status: StatusLog,
@@ -136,7 +137,7 @@ pub(crate) struct App {
     dialogs: Dialogs,
     /// The image a capture took, while it is written.
     image_save: Option<ImageSave>,
-    /// Throttled sampler behind the status bar's `Memory` clause. On `App` as it measures the
+    /// Throttled sampler behind the top bar's memory. On `App` as it measures the
     /// process.
     memory_sampler: MemorySampler,
     /// The document the desktop handed over since the last frame, which opens it; the last one, as
@@ -444,6 +445,7 @@ impl App {
             AppCommand::OpenUrl(url) => process::open_url(url, move |error| {
                 tracing::warn!("failed to open url {url}: {}", ErrorChain::new(&error));
             }),
+            AppCommand::CloseNote(family) => self.status.clear(family),
             AppCommand::Warn(line) => self.status.warn(StatusFamily::Edit, line),
         }
     }
@@ -1009,7 +1011,7 @@ impl App {
     /// acknowledged; the worker's `Cleared` acknowledgement resets `compiled` and
     /// `cache_ram_bytes`, and `activity` moves by its own reports.
     ///
-    /// The worker's disk cache repoints to the new document's store, a status-bar failure about the
+    /// The worker's disk cache repoints to the new document's store, a note about the
     /// replaced document is cleared, and the new document owes a run. Its followers update from
     /// the library last, as one undo entry of its own.
     fn adopt_document(&mut self, open: OpenDocument) {
@@ -1022,7 +1024,7 @@ impl App {
 
     fn replace_session(&mut self, open: OpenDocument) {
         // A pack's copies are the old document's, and an open was to take its place. An export is
-        // written from a document of its own, and how it ended stays on the status bar.
+        // written from a document of its own, and how it ended stays in a note.
         self.jobs.cancel_running();
         if self.session.awaited.as_ref().is_some_and(Awaited::is_quit) {
             // Its word that the editor will close.
@@ -1201,7 +1203,7 @@ impl App {
         self.save_preferences();
     }
 
-    /// Persist the preferences, surfacing a failed write in the status bar. The next change tries a
+    /// Persist the preferences, surfacing a failed write as a note. The next change tries a
     /// failed one again, and an unchanged frame writes nothing.
     fn save_preferences(&mut self) {
         let store = &self.preferences_store;
@@ -1284,7 +1286,7 @@ impl App {
         }
     }
 
-    /// Warn of each of `lines`, on the status bar's one line; of none, nothing.
+    /// Warn of each of `lines`, in one note; of none, nothing.
     fn warn_lines<const N: usize>(&mut self, family: StatusFamily, lines: [Option<String>; N]) {
         let lines: Vec<String> = lines.into_iter().flatten().collect();
         if !lines.is_empty() {
@@ -1334,6 +1336,9 @@ impl App {
             }
         };
         match outcome {
+            // A refresh follows an edit by itself: what the last run left stands until the refresh
+            // lands, so a failure does not blink at each step of a slider.
+            Ok(()) if command == RunCommand::Previews => {}
             Ok(()) => self.status.clear(family),
             Err(error) => self
                 .status
@@ -1392,7 +1397,7 @@ impl App {
     }
 
     /// Name each library file the last scan could not load, and each bundled file it could not
-    /// unpack: logged, and counted on the status bar, which a scan with none clears.
+    /// unpack: logged, and counted in a note, which a scan with none clears.
     fn report_library_scan(&mut self) {
         let problems = self.library_scan.library().problems();
         for problem in problems {
@@ -1492,6 +1497,9 @@ impl App {
         if let Some(due) = recovery_due {
             ui.request_repaint_after(due);
         }
+        if let Some(due) = self.status.next_leave(ui.now()) {
+            ui.request_repaint_after(due);
+        }
 
         let theme = ui.theme_part::<Theme>();
         self.session.record(
@@ -1499,10 +1507,8 @@ impl App {
             self.ctx(&theme),
             WindowParts {
                 preferences: &self.preferences,
-                status: StatusInputs {
-                    message: self.status.cur(),
-                    process_memory: self.memory_sampler.bytes(),
-                },
+                status: &self.status,
+                process_memory: self.memory_sampler.bytes(),
                 checker: self.checker.tile(),
             },
         );
@@ -1710,6 +1716,9 @@ impl palantir::App for App {
         self.spend_run();
 
         self.sync_preferences();
+        // Past every command that may park one, so each counts from the frame that shows it first.
+        self.status
+            .age(window.now(), notes::are_held(window, &self.status));
         if self.quitting.is_raised() {
             commands.close_window(MAIN_WINDOW);
         } else {

@@ -1,17 +1,30 @@
 //! The user-facing outcome log shared by every frontend: the last failure or warning of each
-//! family, which stands until a success of its family clears it. The status bar shows the latest.
+//! family, which stands until a success of its family clears it or a person closes it. The window
+//! shows each as a note at its lower left.
 //! As each of VS Code's diagnostic collections is cleared alone
 //! ([API](https://code.visualstudio.com/api/references/vscode-api#DiagnosticCollection)). Refused:
 //! one slot, where an unrelated success erased a failed save.
+//!
+//! **A warning leaves by itself, an error does not**: what a warning tells is done, and what an error
+//! tells is still to do. The pointer over a note holds the warnings, as a reader takes their own time
+//! ([WCAG 2.2.1](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)).
 //!
 //! **`tracing` is the record.** Every entry is emitted through it, so nothing here keeps a
 //! history. A worker report's entry is emitted as the worker posts it and parked later through
 //! [`StatusLog::park_error`]. The history beside what stands is `cfg(test)` only, so a test can
 //! assert which failures a path reported, and how many.
 
+use std::time::Duration;
+
+use scenarium::ProgramId;
+
+/// How long a warning stands once shown: ten seconds, the longest a passing message stays in
+/// [Material's snackbar](https://m3.material.io/components/snackbar/guidelines).
+const WARNING_LIFE: Duration = Duration::from_secs(10);
+
 /// What a failure, or the success that clears it, is about. A success clears only its own
 /// family's failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum StatusFamily {
     /// Compiling and running the graph.
     Run,
@@ -63,8 +76,11 @@ pub(crate) enum Severity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StatusMessage<'a> {
+    pub(crate) family: StatusFamily,
     pub(crate) severity: Severity,
     pub(crate) line: &'a str,
+    /// The node to look at first, of a run's message.
+    pub(crate) cause: Option<ProgramId>,
 }
 
 #[derive(Debug, Default)]
@@ -82,6 +98,20 @@ struct StatusEntry {
     family: StatusFamily,
     severity: Severity,
     line: String,
+    cause: Option<ProgramId>,
+    /// The UI time its life counts from; `None` until [`StatusLog::age`] first sees it.
+    since: Option<Duration>,
+}
+
+impl StatusEntry {
+    const fn message(&self) -> StatusMessage<'_> {
+        StatusMessage {
+            family: self.family,
+            severity: self.severity,
+            line: self.line.as_str(),
+            cause: self.cause,
+        }
+    }
 }
 
 impl StatusLog {
@@ -93,17 +123,29 @@ impl StatusLog {
 
     /// Park a failure that [`log_error`] logged where it happened, such as a worker report.
     pub(crate) fn park_error(&mut self, family: StatusFamily, line: String) {
-        self.park(family, Severity::Error, line);
+        self.park(family, Severity::Error, line, None);
+    }
+
+    /// Park what a completed run left to look at, `cause` first. The worker logged each node's
+    /// failure.
+    pub(crate) fn park_run(&mut self, severity: Severity, line: String, cause: Option<ProgramId>) {
+        self.park(StatusFamily::Run, severity, line, cause);
     }
 
     /// Record something the user has to know that is not a failure: logged as a warning and
     /// parked like a failure.
     pub(crate) fn warn(&mut self, family: StatusFamily, line: String) {
         tracing::warn!(target: "darkroom::status", "{line}");
-        self.park(family, Severity::Warning, line);
+        self.park(family, Severity::Warning, line, None);
     }
 
-    fn park(&mut self, family: StatusFamily, severity: Severity, line: String) {
+    fn park(
+        &mut self,
+        family: StatusFamily,
+        severity: Severity,
+        line: String,
+        cause: Option<ProgramId>,
+    ) {
         #[cfg(test)]
         self.lines.push(line.clone());
         self.clear(family);
@@ -111,6 +153,8 @@ impl StatusLog {
             family,
             severity,
             line,
+            cause,
+            since: None,
         });
     }
 
@@ -124,12 +168,35 @@ impl StatusLog {
         self.standing.retain(|entry| !entry.family.of_document());
     }
 
+    /// Take down each warning whose life is over at `now`, the frame's UI time. While `held`, a
+    /// reader is over the notes, so every life starts over.
+    pub(crate) fn age(&mut self, now: Duration, held: bool) {
+        self.standing.retain_mut(|entry| {
+            let since = *entry.since.get_or_insert(now);
+            if held {
+                entry.since = Some(now);
+            }
+            held || entry.severity == Severity::Error || now.saturating_sub(since) < WARNING_LIFE
+        });
+    }
+
+    /// How long from `now` until the next warning leaves; `None` with none standing.
+    pub(crate) fn next_leave(&self, now: Duration) -> Option<Duration> {
+        self.standing
+            .iter()
+            .filter(|entry| entry.severity == Severity::Warning)
+            .map(|entry| (entry.since.unwrap_or(now) + WARNING_LIFE).saturating_sub(now))
+            .min()
+    }
+
+    /// What stands, the latest last.
+    pub(crate) fn standing(&self) -> impl ExactSizeIterator<Item = StatusMessage<'_>> {
+        self.standing.iter().map(StatusEntry::message)
+    }
+
     /// The latest that stands.
     pub(crate) fn cur(&self) -> Option<StatusMessage<'_>> {
-        self.standing.last().map(|entry| StatusMessage {
-            severity: entry.severity,
-            line: &entry.line,
-        })
+        self.standing.last().map(StatusEntry::message)
     }
 }
 

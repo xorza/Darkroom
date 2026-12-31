@@ -18,7 +18,7 @@ use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::state::run_state::RunState;
 use crate::gui::theme::Theme;
 
-/// The frame's world and the open document it shows: what the menu bar, status bar, tab strip and
+/// The frame's world and the open document it shows: what the top bar, the notes, the tab strip and
 /// dock read, and what each graph pane's [`GraphCtx`](crate::gui::graph_ctx::GraphCtx) narrows to
 /// one graph. `Copy`.
 ///

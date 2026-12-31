@@ -31,9 +31,9 @@ pub(crate) mod viewer_theme;
 
 use palantir::widget::{Lerp, ThemePart, ThemeSlots};
 use palantir::{
-    AnimationSpec, Border, Brush, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial,
-    FontFamily, Material, Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing,
-    StatefulLook, StrokeSteps, TextEditTheme, TextSteps, TextStyleOverrides, WidgetLook,
+    AnimationSpec, Border, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial, Material,
+    Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing, StrokeSteps, TextEditTheme,
+    TextSteps,
 };
 
 use scenarium::DataType;
@@ -57,7 +57,6 @@ use crate::gui::theme::tie_theme::TieTheme;
 use crate::gui::theme::tint_scale::TintScale;
 use crate::gui::theme::type_colors::TypeColors;
 use crate::gui::theme::viewer_theme::ViewerTheme;
-use crate::gui::widgets::support;
 
 /// Visual palette and layout dimensions for darkroom's UI, a part of the theme the window shows and
 /// handed to every UI subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too,
@@ -121,10 +120,6 @@ pub(crate) struct Theme {
     /// A dialog's primary action, the one Return picks: palantir's button filled with the accent.
     /// Darkroom's own slot, as no palantir widget resolves against it.
     pub(crate) primary_button: ButtonTheme,
-
-    /// The zoom's readout on a floating bar: a chip's looks round a label in the monospace family,
-    /// which holds its width while it is watched. Precomputed, as `field_error` is.
-    pub(crate) readout_button: ButtonTheme,
 }
 
 /// [`Theme::row_height`] in body sizes.
@@ -251,8 +246,8 @@ impl Theme {
 
     /// A footer strip's chrome: the surround fill, rounded on its bottom two corners at `radius`,
     /// the inner radius of the surface it closes, so it seats inside that surface's stroke. A
-    /// node's fact strip and a dialog's button row are one band: the surround the menu bar and
-    /// the status bar sit on, as Fluent's dialog sets its commands on a band of their own
+    /// node's fact strip and a dialog's button row are one band: the surround the top bar
+    /// and the tab strips sit on, as Fluent's dialog sets its commands on a band of their own
     /// ([ContentDialog](https://learn.microsoft.com/windows/apps/design/controls/dialogs-and-flyouts/dialogs)).
     pub(crate) fn footer_chrome(&self, radius: f32) -> Chrome {
         Chrome::rounded(
@@ -276,14 +271,6 @@ impl Theme {
     #[inline]
     pub(crate) fn pane_padding(&self) -> Spacing {
         Spacing::all(self.space.lg)
-    }
-
-    /// Where the surround's controls start from the window's edge: the menu bar's first title and
-    /// the first tab, whose text then sits a control's `space.md` further in, as the status bar's
-    /// does. palantir's tab strip and menu bar pad their bands by the same `space.sm`.
-    #[inline]
-    pub(crate) const fn surround_inset(&self) -> f32 {
-        self.space.sm
     }
 
     /// The height of a row that holds a field: a node's port row, an inspector's port row. Two
@@ -327,7 +314,6 @@ impl Theme {
         let bar = BarTheme::over(&palantir.widgets.menu);
         let field_error = error_bordered(&palantir.widgets.text_edit, status.error);
         let const_editor = ConstEditorTheme::new(&pal, &metrics, &palantir.widgets, &tint);
-        let readout_button = readout_button(&card, &ink, &radius);
         let own = Self {
             canvas: CanvasTheme::from_palette(p, &space),
             tie: TieTheme::from_palette(p, &tint),
@@ -351,7 +337,6 @@ impl Theme {
             field_error,
             bar,
             primary_button,
-            readout_button,
         };
         SchemeTheme { own, palantir }
     }
@@ -437,22 +422,6 @@ fn error_bordered(base: &TextEditTheme, color: RgbaF32) -> TextEditTheme {
         look.chrome.paint.border = Border::new(color, look.chrome.paint.border.width);
     }
     style
-}
-
-/// A readout on a floating bar that opens a menu: bare at rest, lifted as a chip under the pointer.
-fn readout_button(card: &CardTheme, ink: &Inks, radius: &RadiusSteps) -> ButtonTheme {
-    let look = |fill: Brush, ink| WidgetLook {
-        chrome: Chrome::rounded(fill, radius.card),
-        text: TextStyleOverrides::NONE
-            .with_family(FontFamily::MONO)
-            .with_color(ink),
-    };
-    let rest = look(Brush::TRANSPARENT, ink.text);
-    let looks = StatefulLook {
-        disabled: look(Brush::TRANSPARENT, ink.disabled),
-        ..support::hover_looks(rest, look(card.lift.into(), ink.text))
-    };
-    support::flush_button(looks.clone(), looks)
 }
 
 #[cfg(test)]

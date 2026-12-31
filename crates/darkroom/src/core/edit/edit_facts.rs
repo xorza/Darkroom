@@ -12,7 +12,7 @@ pub(crate) struct EditFacts {
     /// A step landed.
     pub(crate) committed: bool,
     pub(crate) node_set: bool,
-    /// The last edit of the batch the document refused, for the status bar to name.
+    /// The last edit of the batch the document refused, for a note to name.
     pub(crate) refused: Option<EditRefusal>,
     /// How many bindings an interface edit took out, in every graph.
     pub(crate) dropped: usize,

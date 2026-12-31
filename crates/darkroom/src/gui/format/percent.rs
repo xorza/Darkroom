@@ -6,7 +6,7 @@ use std::fmt::{Display, Formatter};
 
 /// A zoom factor written as a percentage with no space before the sign, as a zoom control
 /// labels it ("Zoom to 100%"): whole from 10 %, else two significant digits, so a fit far below
-/// a view's range never reads as `0%`. The status bar's canvas zoom and the viewer's header read
+/// a view's range never reads as `0%`. The canvas's zoom bar and the viewer's header read
 /// it, so one zoom never renders two ways.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Percent(f32);

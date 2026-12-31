@@ -5,9 +5,9 @@
 use palantir::Window;
 use palantir::widget::Recorder;
 use palantir::{
-    AnimationSpec, Block, ButtonTheme, Chrome, CircleShape, Configure, FontFamily, FontWeight,
-    Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing, StatefulLook, TextInput,
-    TextRun, TextStyle, Tooltip, WidgetLook,
+    AnimationSpec, Block, Brush, ButtonTheme, Chrome, CircleShape, Configure, FontFamily,
+    FontWeight, Rect, Response, RgbaF32, Shape, Size, SizeSpec, SlotDefaults, Spacing,
+    StatefulLook, TextInput, TextRun, TextStyle, TextStyleOverrides, Tooltip, WidgetLook,
 };
 
 use glam::Vec2;
@@ -124,6 +124,19 @@ pub(crate) const fn flush_button(unselected: StatefulLook, selected: StatefulLoo
             press: None,
         },
     }
+}
+
+/// A readout on a floating bar that opens a menu: a label in the monospace family, bare at rest and
+/// lifted as a chip under the pointer.
+pub(crate) fn readout_button(theme: &Theme) -> ButtonTheme {
+    let look = |fill: Brush| WidgetLook {
+        chrome: Chrome::rounded(fill, theme.radius.card),
+        text: TextStyleOverrides::NONE
+            .with_family(FontFamily::MONO)
+            .with_color(theme.ink.text),
+    };
+    let looks = hover_looks(look(Brush::TRANSPARENT), look(theme.card.lift.into()));
+    flush_button(looks.clone(), looks)
 }
 
 /// Shows `tooltip` as a hover tooltip anchored to the widget whose response is `trigger`; `None`

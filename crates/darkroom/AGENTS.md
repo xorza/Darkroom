@@ -221,8 +221,8 @@ run. Refused: a pass-through node, which changes the graph for layout.
 
 ### The look
 
-- **A status and a type share a hue, never a form**: a status is a frame, a footer word and the
-  status bar; a type is a port dot and a wire, as Blender and Unreal draw a red Bool beside a red
+- **A status and a type share a hue, never a form**: a status is a frame, a footer word and a
+  note's dot; a type is a port dot and a wire, as Blender and Unreal draw a red Bool beside a red
   error.
 - **Every wire meets its ports head-on and level**: an output or an event sends it rightward, an
   input or a trigger takes it from the left, on one curve rule, and a node's own trigger is an arrow

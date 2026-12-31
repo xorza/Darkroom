@@ -254,5 +254,10 @@ async fn a_run_says_who_asked_for_it() {
             WorkerActivity { run, event_loop },
             "{label}"
         );
+        let ended = w.drain().into_iter().find_map(|report| match report {
+            WorkerReport::Completed(summary) => Some(summary.kind),
+            _ => None,
+        });
+        assert_eq!(ended, run, "{label}");
     }
 }

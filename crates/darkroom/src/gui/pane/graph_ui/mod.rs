@@ -253,7 +253,7 @@ impl GraphUi {
         }
     }
 
-    /// Records one graph pane: its popups, the canvas and the band over it, scoped to `graph_ctx`,
+    /// Records one graph pane: its popups, the canvas and the bars over it, scoped to `graph_ctx`,
     /// with what it reads off the layout kept in `scene`.
     pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, scene: &mut CanvasScene) {
         scene.open_pass(ui, graph_ctx);
@@ -275,13 +275,16 @@ impl GraphUi {
 
         self.gestures.new_node_ui.record(ui, graph_ctx);
         scene.lit = tie_menu::show(ui, graph_ctx, &scene.ties);
-        // The band records after the canvas, so its pills hit-test above it.
+        // The bars record after the canvas, so they hit-test above it.
         Panel::zstack()
             .id_salt("graph_pane")
             .size(SizeSpec::FILL)
             .show(ui, |ui| {
                 self.record_canvas(ui, graph_ctx, scene, pane);
-                self.header.show(ui, graph_ctx);
+                if let GraphId::Compound(compound) = graph_ctx.graph() {
+                    self.header.show(ui, graph_ctx, compound);
+                }
+                zoom_bar::show(ui, graph_ctx);
             });
     }
 

@@ -107,7 +107,7 @@ fn a_scroll_during_a_zoom_drag_stays() {
         h.ui.rect(wid::zoom_control(GraphId::Main))
             .expect("the zoom control shows")
             .center();
-    let to = from + Vec2::new(0.0, 200.0);
+    let to = from - Vec2::new(200.0, 0.0);
     h.ui.press(from, PointerButton::Left);
     h.ui.drag_to(to);
     h.frame_applied();

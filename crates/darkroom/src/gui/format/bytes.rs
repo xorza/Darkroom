@@ -7,7 +7,7 @@ use crate::gui::format;
 
 /// A byte magnitude, 1024-based, that renders on demand rather than into a `String`: bare `B` under
 /// 1 KiB, then `KiB`/`MiB` at one decimal and `GiB` at two. The unit names are IEC 80000-13's, as
-/// `KB` names 1000: `AGENTS.md`, "Names", "Bytes are KiB, MiB and GiB". The status bar and each
+/// `KB` names 1000: `AGENTS.md`, "Names", "Bytes are KiB, MiB and GiB". The top bar and each
 /// node body's memory readout format through it, so both show identical figures.
 ///
 /// `Display` for the same reason [`Elapsed`](crate::gui::format::elapsed::Elapsed) is.

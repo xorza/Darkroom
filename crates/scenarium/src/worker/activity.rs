@@ -9,10 +9,11 @@ pub struct WorkerActivity {
 }
 
 /// Who asked for a run. One that runs what a person asked for and more is `Asked`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum RunKind {
     /// A person: Run, or a run to a node.
     Asked,
     /// It started by itself: a refresh, a fired event, the sources of an event loop.
+    #[default]
     Unasked,
 }

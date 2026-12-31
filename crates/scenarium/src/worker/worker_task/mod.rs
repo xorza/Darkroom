@@ -358,9 +358,12 @@ impl WorkerTask {
                     self.event_loop = EventLoop::Running(active);
                 }
                 let activity = self.activity(None);
-                self.reports.publish(WorkerReport::Completed(
-                    self.summary.publish(activity, &mut self.outcome),
-                ));
+                self.reports
+                    .publish(WorkerReport::Completed(self.summary.publish(
+                        kind,
+                        activity,
+                        &mut self.outcome,
+                    )));
             }
             Err(error) => {
                 self.report_activity(None);

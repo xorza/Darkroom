@@ -23,7 +23,7 @@ pub(crate) enum IntentError {
 }
 
 /// An edit a person can ask for that the document's rules refuse: it writes nothing, and the
-/// status bar names why.
+/// note says why.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditRefusal {
     /// A node [`scenarium::GraphSet::admit_nodes`] refuses: an instance of a compound inside

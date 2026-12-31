@@ -12,6 +12,7 @@ use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
 use crate::core::shared_library::SharedLibrary;
+use crate::core::status_log::StatusLog;
 use crate::core::wake;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -71,8 +72,12 @@ impl GraphCtxFixture {
 
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
-        self.run_state
-            .complete(self.open.document(), &self.library, summary);
+        self.run_state.complete(
+            self.open.document(),
+            &self.library,
+            summary,
+            &mut StatusLog::default(),
+        );
     }
 
     /// Take in `phase` as the worker's report on `node`.
