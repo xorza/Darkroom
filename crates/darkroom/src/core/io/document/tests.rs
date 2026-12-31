@@ -53,7 +53,7 @@ fn document_round_trips_in_either_format() {
     document.main_view.selected = BTreeSet::from([ItemId::Node(a), ItemId::Tie(first)]);
     let primary = document.layout.primary().id();
     for tab in [
-        TabRef::Preferences,
+        TabRef::Viewer(ViewTarget::Active),
         TabRef::Viewer(ViewTarget::Node(ProgramId::from(viewer))),
     ] {
         document.layout.apply(DockOperation::OpenTab { tab });

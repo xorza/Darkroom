@@ -676,8 +676,9 @@ impl App {
         }
     }
 
-    /// The dialog that is up, the document's ahead of the question about a crashed session.
-    fn record_dialog(&self, ui: &mut Ui) {
+    /// What stands over the window, one at a time: the document's dialog, then the question about a
+    /// crashed session, then the open sheet, which waits behind either.
+    fn record_over(&self, ui: &mut Ui) {
         let theme = ui.theme_part::<Theme>();
         if let Some(dialog) = &self.session.dialog {
             let path = self.session.open.path();
@@ -685,6 +686,8 @@ impl App {
             dialog.record(ui, &theme, file_name);
         } else if let Some(prompt) = &self.recover {
             prompt.record(ui, &theme);
+        } else {
+            self.session.record_sheet(ui, &theme, &self.preferences);
         }
     }
 
@@ -1493,8 +1496,8 @@ impl App {
     /// Record the window, under [`Self::window_settings`].
     fn show(&self, ui: &mut Ui) {
         ui.on_close_request(|()| UiAction::App(AppCommand::Quit));
-        // Ahead of the session, so a menu open when the dialog comes up is gone from its frame.
-        self.record_dialog(ui);
+        // Ahead of the session, so a menu open when one comes up is gone from its frame.
+        self.record_over(ui);
         // While nodes are computing, wake ten times a second so the running node's elapsed-so-far
         // timer ticks; a long node emits no progress events.
         if self.run_state.activity().run.is_some() {

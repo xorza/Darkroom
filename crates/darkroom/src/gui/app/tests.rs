@@ -7,7 +7,7 @@ use super::*;
 use common::{TempDir, fs};
 use glam::{UVec2, Vec2};
 use lens::MlModelPaths;
-use palantir::{AgentWindow, DragValue, Key, WidgetId, WindowCommand};
+use palantir::{AgentWindow, DragValue, Key, PointerButton, WidgetId, WindowCommand};
 use scenarium::{
     Compound, DataType, Func, InputPort, Interface, Manifest, Node, NodeId, OutputPort, PortId,
 };
@@ -27,11 +27,12 @@ use crate::core::runtime_library::RuntimeLibrary;
 use crate::gui::app::confirm_dialog::part_wid;
 use crate::gui::app::export_dialog::bundle_wid;
 use crate::gui::command::Command;
-use crate::gui::command::pane_kind::PaneKind;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::sheet::preferences::library_folder_wid;
+use crate::gui::main_window::sheet::{close_wid, modal_wid};
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
@@ -1236,8 +1237,6 @@ fn the_canvas_answers_the_pointer_in_one_record() {
 /// failed write does not retry until the next change.
 #[test]
 fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
-    use crate::core::document::tab_ref::TabRef;
-
     let dir = TempDir::new("darkroom-preferences-saves");
     let file = dir.join("darkroom.preferences.ron");
     let store = PreferencesStore::File(file.clone());
@@ -1253,21 +1252,15 @@ fn a_change_saves_once_a_resize_nothing_and_an_edit_back_again() {
     frame(&mut ui, &mut app);
     assert!(!fs::exists(&file), "a launch writes nothing");
 
-    // The Preferences tab's own checkbox, through a real click.
-    app.session
-        .open
-        .document_mut()
-        .layout
-        .apply(palantir::DockOperation::OpenTab {
-            tab: TabRef::Preferences,
-        });
+    // The sheet's own checkbox, through a real click.
+    ui.key(Command::ShowSheet(Sheet::Preferences).chord_keys());
     frame(&mut ui, &mut app);
     frame(&mut ui, &mut app);
-    let label = "Ask to save unsaved changes";
+    let label = "Ask to save changes";
     let checkbox = |ui: &Harness| {
         ui.widgets(Some(label))
             .first()
-            .expect("the tab shows the checkbox")
+            .expect("the sheet shows the checkbox")
             .id
     };
     let id = checkbox(&ui);
@@ -2624,8 +2617,8 @@ fn a_chord_acts_on_what_the_open_field_holds() {
     assert_eq!(t.quality(), 7, "the tab closed over it");
 
     let mut t = typed(QualityField::Node);
-    t.press(Command::ShowPane(PaneKind::Preferences));
-    assert!(shows(&t.app, PaneKind::Preferences.tab()));
+    t.press(Command::ShowSheet(Sheet::Preferences));
+    assert!(t.ui.rect(modal_wid()).is_some());
     assert_eq!(t.quality(), 7, "the preferences cover it");
 
     let mut t = typed(QualityField::Inspector);
@@ -2679,12 +2672,62 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
     assert!(t.app.session.awaited.is_none());
 }
 
+/// A sheet opens over the window by its command, holds the window's chords back, and closes by its
+/// button, Esc and a press outside, which hands over what is typed in it. A dialog stands in its
+/// place, and gives it back.
+#[test]
+fn a_sheet_covers_the_window_until_it_is_closed() {
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
+    let open = |ui: &mut Harness, app: &mut App| {
+        ui.key(Command::ShowSheet(Sheet::Preferences).chord_keys());
+        frame(ui, app);
+        frame(ui, app);
+        assert!(ui.rect(modal_wid()).is_some(), "premise: open");
+    };
+    let is_open = |ui: &mut Harness, app: &mut App| {
+        frame(ui, app);
+        frame(ui, app);
+        ui.rect(modal_wid()).is_some()
+    };
+    frame(&mut ui, &mut app);
+
+    open(&mut ui, &mut app);
+    ui.key(Command::Quit.chord_keys());
+    assert!(is_open(&mut ui, &mut app));
+    assert!(!app.quit_flag().is_raised(), "the chord is held back");
+    ui.click(close_wid());
+    assert!(!is_open(&mut ui, &mut app), "its button");
+
+    open(&mut ui, &mut app);
+    ui.key(Key::Escape);
+    assert!(!is_open(&mut ui, &mut app), "Esc");
+
+    open(&mut ui, &mut app);
+    ui.click(library_folder_wid());
+    frame(&mut ui, &mut app);
+    ui.type_text("/shared");
+    frame(&mut ui, &mut app);
+    ui.press(Vec2::new(5.0, 400.0), PointerButton::Left);
+    ui.release(PointerButton::Left);
+    assert!(!is_open(&mut ui, &mut app), "a press outside");
+    // On Windows it takes the working drive.
+    let folder = Some(path::absolute("/shared").unwrap());
+    assert_eq!(app.preferences.library_folder, folder);
+
+    open(&mut ui, &mut app);
+    app.prompt_discard(PendingTransition::Quit);
+    assert!(!is_open(&mut ui, &mut app), "the dialog alone");
+    ui.key(Key::Escape);
+    assert!(is_open(&mut ui, &mut app), "back once it is answered");
+}
+
 /// A quit saves the library folder typed in Preferences and not entered.
 #[test]
 fn a_quit_keeps_the_preference_being_typed() {
     let mut ui = test_internals::harness(UVec2::new(1200, 800));
     let mut app = App::offscreen(ui.assets(), ui.window().waker());
-    app.document_mut().show_tab(PaneKind::Preferences.tab());
+    ui.key(Command::ShowSheet(Sheet::Preferences).chord_keys());
     for _ in 0..3 {
         frame(&mut ui, &mut app);
     }
@@ -2693,7 +2736,7 @@ fn a_quit_keeps_the_preference_being_typed() {
     ui.type_text("/shared");
     frame(&mut ui, &mut app);
     assert_eq!(app.preferences.library_folder, None);
-    ui.key(Command::Quit.chord_keys());
+    ui.request_close();
     frame(&mut ui, &mut app);
     assert!(app.quit_flag().is_raised());
     // On Windows it takes the working drive.

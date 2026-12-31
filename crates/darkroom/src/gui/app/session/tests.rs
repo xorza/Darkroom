@@ -654,7 +654,7 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
     };
     assert!(held(&test), "premise");
 
-    let tab = TabRef::Preferences;
+    let tab = TabRef::Viewer(ViewTarget::Active);
     apply(&mut test, DockOperation::OpenTab { tab });
     assert_eq!(test.ui.rect(footer), None, "premise: the tab covers it");
     assert!(!held(&test));

@@ -305,6 +305,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   port, whose buttons show under the pointer in places they keep, and a pane too narrow for its
   columns scrolls the table alone. Refused: a card a group, a box in a box in a pane; a default on a
   line under its port, which read as another port.
+- **The preferences and the keyboard page are sheets**, one at a time over the whole window, as neither is
+  worked in beside a graph. A sheet is solid, as it is read, and it holds the window's chords back, as a
+  dialog does; a dialog stands in its place until it is answered. Which sheet is open belongs to the
+  window and is not saved. Refused: dock tabs, which hid the graph behind a half-empty pane and were
+  saved into the project.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
   Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The

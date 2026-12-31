@@ -41,7 +41,7 @@ pub(crate) struct Preferences {
     pub(crate) load_last_document: bool,
     /// Prompt to save unsaved changes before any transition that would discard them (window
     /// close, ⌘Q, File ▸ Quit, New, Open). The prompt's "Don't ask again" checkbox clears it; the
-    /// Preferences tab can restore it.
+    /// Preferences sheet can restore it.
     pub(crate) confirm_unsaved_changes: bool,
     /// Save the paths inside a document's folder relative to it, so the folder moves or is copied
     /// whole and its files go with it. When `false`, a save writes every path absolute.

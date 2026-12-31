@@ -22,6 +22,7 @@
 
 pub(crate) mod clip_commands;
 pub(crate) mod pane_kind;
+pub(crate) mod sheet;
 
 use std::collections::BTreeSet;
 
@@ -43,6 +44,7 @@ use crate::core::edit::plan::Plan;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::pane_kind::PaneKind;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
@@ -75,6 +77,7 @@ pub(crate) enum Command {
     ZoomToFit,
     ZoomToSelection,
     ShowPane(PaneKind),
+    ShowSheet(Sheet),
     CloseTab,
     FillWindow,
     CopyViewImage,
@@ -169,8 +172,8 @@ impl Command {
         Self::ZoomToSelection,
         Self::ShowPane(PaneKind::Viewer),
         Self::ShowPane(PaneKind::Inspector),
-        Self::ShowPane(PaneKind::Preferences),
-        Self::ShowPane(PaneKind::Reference),
+        Self::ShowSheet(Sheet::Preferences),
+        Self::ShowSheet(Sheet::Keyboard),
         Self::CloseTab,
         Self::FillWindow,
         Self::CopyViewImage,
@@ -231,10 +234,14 @@ impl Command {
             Self::ZoomToActual => ("Zoom to 100%", Some(ctrl('0')), Graph),
             Self::ZoomToFit => ("Zoom to Fit", Some(ctrl('1')), Graph),
             Self::ZoomToSelection => ("Zoom to Selection", Some(ctrl('2')), Graph),
-            Self::ShowPane(PaneKind::Preferences) => {
-                (PaneKind::Preferences.label(), Some(ctrl(',')), Window)
-            }
             Self::ShowPane(kind) => (kind.label(), None, Window),
+            Self::ShowSheet(sheet) => {
+                let keys = match sheet {
+                    Sheet::Preferences => Some(ctrl(',')),
+                    Sheet::Keyboard => None,
+                };
+                (sheet.label(), keys, Window)
+            }
             Self::CloseTab => ("Close Tab", Some(ctrl('W')), Window),
             Self::FillWindow => (
                 "Fill the Window",
@@ -314,6 +321,7 @@ impl Command {
             | Self::ZoomToFit
             | Self::ZoomToSelection
             | Self::ShowPane(_)
+            | Self::ShowSheet(_)
             | Self::CloseTab
             | Self::FillWindow
             | Self::CopyViewImage
@@ -360,6 +368,7 @@ impl Command {
             | Self::SelectAll
             | Self::Rename
             | Self::ShowPane(_)
+            | Self::ShowSheet(_)
             | Self::CloseTab
             | Self::FillWindow
             | Self::CopyViewImage
@@ -419,6 +428,7 @@ impl Command {
             | Self::ZoomToFit
             | Self::CopyViewImage
             | Self::SaveViewImage
+            | Self::ShowSheet(_)
             | Self::AddNode => Availability::Available,
             Self::PackResources => Availability::when(ctx.job().is_none()),
             Self::CancelJob => {
@@ -512,8 +522,8 @@ impl Command {
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
-            Self::FillWindow => {
-                unreachable!("the session answers it, as it holds the window's panes")
+            Self::FillWindow | Self::ShowSheet(_) => {
+                unreachable!("the session answers it, as it holds the window")
             }
             Self::Cut => {
                 let taken = clip_commands::copy(ctx, commands);

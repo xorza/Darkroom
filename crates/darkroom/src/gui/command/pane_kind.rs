@@ -9,8 +9,6 @@ use crate::core::document::view_target::ViewTarget;
 pub(crate) enum PaneKind {
     Viewer,
     Inspector,
-    Preferences,
-    Reference,
 }
 
 impl PaneKind {
@@ -18,8 +16,6 @@ impl PaneKind {
         match self {
             Self::Viewer => "Viewer",
             Self::Inspector => "Inspector",
-            Self::Preferences => "Preferences",
-            Self::Reference => "Keyboard and Mouse",
         }
     }
 
@@ -28,8 +24,6 @@ impl PaneKind {
         match self {
             Self::Viewer => TabRef::Viewer(ViewTarget::Active),
             Self::Inspector => TabRef::Inspector(InspectTarget::Selection),
-            Self::Preferences => TabRef::Preferences,
-            Self::Reference => TabRef::Reference,
         }
     }
 }

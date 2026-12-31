@@ -48,7 +48,7 @@ use crate::driver::{
 };
 use crate::gui::app::App;
 use crate::gui::command::Command;
-use crate::gui::command::pane_kind::PaneKind;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::main_window::MainWindow;
 use crate::gui::state::preview_store::{PreviewMessage, StoredContent};
@@ -2487,7 +2487,7 @@ fn a_dropped_wire_lands_on_the_port_its_palette_row_names() {
     );
 }
 
-/// The Preferences tab's interface size reaches the window: a pick of 125 % sets palantir's
+/// The Preferences sheet's interface size reaches the window: a pick of 125 % sets palantir's
 /// user scale to 1.25 from the next frame.
 #[test]
 fn an_interface_size_pick_scales_the_ui() {
@@ -2503,7 +2503,7 @@ fn an_interface_size_pick_scales_the_ui() {
             click(Locator::text("File".to_string())),
             click(Locator::text(format!(
                 "Preferences {}",
-                Command::ShowPane(PaneKind::Preferences).chord_keys()
+                Command::ShowSheet(Sheet::Preferences).chord_keys()
             ))),
             click(Locator::text("100%".to_string())),
             click(Locator::text("125%".to_string())),
@@ -2512,7 +2512,7 @@ fn an_interface_size_pick_scales_the_ui() {
     assert_eq!(scale(&mut driver), 1.25);
 }
 
-/// The Preferences tab's theme reaches the window: a fresh launch shows dark, and a click on the
+/// The Preferences sheet's theme reaches the window: a fresh launch shows dark, and a click on the
 /// Light segment turns palantir's scheme, whose theme is darkroom's light one, from the next frame.
 #[test]
 fn a_theme_pick_turns_the_scheme() {
@@ -2533,7 +2533,7 @@ fn a_theme_pick_turns_the_scheme() {
             click(Locator::text("File".to_string())),
             click(Locator::text(format!(
                 "Preferences {}",
-                Command::ShowPane(PaneKind::Preferences).chord_keys()
+                Command::ShowSheet(Sheet::Preferences).chord_keys()
             ))),
             click(Locator::text("Light".to_string())),
         ])

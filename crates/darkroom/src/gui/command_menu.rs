@@ -12,6 +12,7 @@
 use palantir::{Click, Configure, MenuItem, MenuSeparator};
 
 use crate::gui::command::pane_kind::PaneKind;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::command::{Availability, Command};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -56,7 +57,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
             Row(C::PackResources),
             Row(C::CancelJob),
             Separator,
-            Row(C::ShowPane(PaneKind::Preferences)),
+            Row(C::ShowSheet(Sheet::Preferences)),
             Separator,
             Row(C::Quit),
         ],
@@ -122,7 +123,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
     },
     MenuSpec {
         title: "Help",
-        rows: &[Row(C::ShowPane(PaneKind::Reference))],
+        rows: &[Row(C::ShowSheet(Sheet::Keyboard))],
     },
 ];
 

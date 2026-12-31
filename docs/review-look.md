@@ -73,9 +73,6 @@ gesture hints live in the keyboard sheet.
 **Lime marks the selection, the focus, a checked box and the one main action.** Links, arrows and a pressed
 toggle take the text ink, and a slider's fill is neutral.
 
-**Preferences and the keyboard page are sheets** over the blurred window, closed by Esc or a press
-outside. A sheet is solid, as the modal is today: it is read, not looked through.
-
 **An empty document starts something**: Open Image, which adds the loader for that file and shows it, Open
 Project, Add a Node, and the recent projects.
 
@@ -88,7 +85,6 @@ change with them:
 |---|---|---|
 | A pill has no blur, as five cost 0.72 ms of a 1.76 ms frame | Glass, at most three in the default window | By the same figures about 0.14 ms each, so near 0.43 ms. An estimate: step 1 measures it, and over 0.5 ms the pills stay solid |
 | A viewer shows Preview nodes | Any node | Looking should not edit the graph |
-| Preferences and Keyboard are dock tabs | Sheets | Neither is worked in beside a graph |
 
 The drawings also use a node fill one step darker, `#2b2b2b` for `#383838`, and rounder corners: 10 px
 for a card, 14 for a popup. The fill is a role of ayu-graphite, so it changes there first. The corners are
@@ -96,30 +92,14 @@ the editor's own scale.
 
 ## The code
 
-**The editor's state gains a field**, not saved:
-
-```rust
-// The window: which sheet is open.
-sheet: Option<Sheet>,      // enum Sheet { Preferences, Keyboard }
-```
-
-```
-MainWindow
-├─ TopBar          new: menus, name, run controls, memory
-├─ DockPanes       the graph, viewer and inspector panes, or the filled one alone
-├─ Notes           new: reads StatusLog
-└─ Sheet           Preferences or Keyboard, over the scrim
-```
-
-- **New files:** `main_window/{top_bar,notes,sheet}.rs`, and `graph_ui/start.rs` in place of `empty_hint.rs`.
-- **Deleted:** `status_bar/`, two variants of `PaneKind`, and the run controls in `pane_header/`.
+- **New file:** `graph_ui/start.rs` in place of `empty_hint.rs`.
 - **Each part stays a plain function or a struct with a `show`.** No new trait, macro or type parameter.
 
 ## Order of work
 
 Each step leaves the gate green and the editor whole.
 
-8. The sheets, then the start screen.
+8. The start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
 
@@ -181,12 +161,18 @@ Each step leaves the gate green and the editor whole.
 - **Only a graph and a viewer fill the window**, and a press elsewhere fills it with the focused pane.
   What brings another tab into view gives it back, and a compound entered from a filled graph takes its
   place.
+- **A sheet holds the window's chords back**, Quit and Close Tab with them, as a dialog does. The window's
+  own close button still asks as ever.
+- **The preferences have no captions**, as each row's label says what it is, and a gap groups them.
+
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
 
 ## Changed
 
 - **The inspector keeps its status chip and a caption over its ports.** The drawing had a bare time, but a
   chip also says why a node did not run.
+- **The keyboard page lists a section a menu**, its keys at one left edge as before, where the drawing put
+  Run under File and the keys at the right edge. It follows the menus by itself, and wraps.
 - **Removing a port is a bin and clearing its default a cross**, as one cross for both in one row would
   be pressed for the other.
 - **The palette's marked row keeps its faint wash and its type dots**, where the drawing put a solid lime

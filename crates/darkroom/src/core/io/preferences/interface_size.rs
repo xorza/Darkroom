@@ -1,4 +1,4 @@
-//! [`InterfaceSize`]: the whole UI's size, as the Preferences tab offers it.
+//! [`InterfaceSize`]: the whole UI's size, as the Preferences sheet offers it.
 
 use palantir::UserScale;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -16,7 +16,7 @@ pub(crate) struct InterfaceSize {
 impl InterfaceSize {
     pub(crate) const DEFAULT: Self = Self { percent: 100 };
 
-    /// Every size the Preferences tab offers, smallest first: palantir's rungs from 80 to
+    /// Every size the Preferences sheet offers, smallest first: palantir's rungs from 80 to
     /// 150 %, which a test holds to [`UserScale::LADDER`].
     pub(crate) const OFFERED: [Self; 6] = [
         Self { percent: 80 },

@@ -7,6 +7,7 @@ use scenarium::{PortId, TriggerPort, internals::test_graph::NodeSpec};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::document::view_target::ViewTarget;
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
@@ -19,8 +20,9 @@ fn a_context_reads_the_graph_whichever_tab_shows() {
     let empty_but_shown = GraphCtxFixture::over(DocumentFixture::default());
     assert_eq!(empty_but_shown.graph_ctx().nodes().count(), 0);
 
-    let populated_but_hidden =
-        GraphCtxFixture::over(DocumentFixture::probes(2).with_tab(TabRef::Preferences));
+    let populated_but_hidden = GraphCtxFixture::over(
+        DocumentFixture::probes(2).with_tab(TabRef::Viewer(ViewTarget::Active)),
+    );
     assert_eq!(populated_but_hidden.graph_ctx().nodes().count(), 2);
 }
 

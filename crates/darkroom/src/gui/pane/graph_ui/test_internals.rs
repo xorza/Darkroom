@@ -500,6 +500,7 @@ impl App for CanvasFrame<'_> {
                     }
                 }
                 UiAction::Command { .. }
+                | UiAction::CloseSheet
                 | UiAction::RenameTab(_)
                 | UiAction::Interface { .. }
                 | UiAction::AddPort { .. }

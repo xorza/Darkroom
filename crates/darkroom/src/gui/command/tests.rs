@@ -10,10 +10,12 @@ use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::document::file_jobs::{JobKind, JobStatus};
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::pane_kind::PaneKind;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::command::{Availability, Command, CommandScope};
 use crate::gui::frame::app_command::{AppCommand, FileCommand};
 use crate::gui::frame::app_ctx::AppCtx;
@@ -49,8 +51,8 @@ const fn ordinal(command: Command) -> usize {
         Command::ZoomToSelection => 21,
         Command::ShowPane(PaneKind::Viewer) => 22,
         Command::ShowPane(PaneKind::Inspector) => 23,
-        Command::ShowPane(PaneKind::Preferences) => 24,
-        Command::ShowPane(PaneKind::Reference) => 25,
+        Command::ShowSheet(Sheet::Preferences) => 24,
+        Command::ShowSheet(Sheet::Keyboard) => 25,
         Command::CloseTab => 26,
         Command::FillWindow => 27,
         Command::CopyViewImage => 28,
@@ -146,7 +148,7 @@ fn availability_during(
     command.availability(GraphCtx::of(doc, doc.active(), display))
 }
 
-/// A chord of the graph's scope waits for a pane that shows the active graph: with Preferences
+/// A chord of the graph's scope waits for a pane that shows the active graph: with a viewer
 /// in front of it, Delete removes nothing, and a chord of the window's scope still fires.
 #[test]
 fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
@@ -156,7 +158,7 @@ fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
     let before = nodes(&h);
     select(&mut h, before[0]);
     h.requests.push_view(DockOperation::OpenTab {
-        tab: TabRef::Preferences,
+        tab: TabRef::Viewer(ViewTarget::Active),
     });
     h.drain();
     h.prime(2);
@@ -233,23 +235,26 @@ fn select_all_cut_and_paste() {
 #[test]
 fn a_pane_shows_checked_and_close_tab_closes_it() {
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
-    let reference = Command::ShowPane(PaneKind::Reference);
+    let inspector = Command::ShowPane(PaneKind::Inspector);
     h.prime(2);
-    assert_eq!(availability(&h, reference), Availability::Available);
+    assert_eq!(availability(&h, inspector), Availability::Available);
     assert_eq!(
         availability(&h, Command::CloseTab),
         Availability::Unavailable,
         "the main graph's tab is pinned"
     );
 
-    h.ui.key(Command::ShowPane(PaneKind::Preferences).chord_keys());
+    h.requests.push_view(DockOperation::OpenTab {
+        tab: TabRef::Viewer(ViewTarget::Active),
+    });
+    h.drain();
     h.frame();
     let tabs = |h: &SessionHarness| -> Vec<TabRef> {
         h.session.open.document().layout.all_tabs().collect()
     };
-    assert!(tabs(&h).contains(&TabRef::Preferences));
+    assert!(tabs(&h).contains(&TabRef::Viewer(ViewTarget::Active)));
     assert_eq!(
-        availability(&h, Command::ShowPane(PaneKind::Preferences)),
+        availability(&h, Command::ShowPane(PaneKind::Viewer)),
         Availability::On
     );
 

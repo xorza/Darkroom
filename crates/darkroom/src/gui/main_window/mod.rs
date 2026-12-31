@@ -23,6 +23,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::open_document::OpenDocument;
+use crate::gui::command::sheet::Sheet;
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::doc_ctx::DocCtx;
@@ -55,6 +56,8 @@ pub(crate) struct MainWindow {
     /// One image-viewer navigation state per rendered viewer tab ([`TabRef::Viewer`]), keyed by
     /// what the tab shows; the following viewer's is made anew when its preview changes.
     pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
+    /// The page open over the window; never saved.
+    pub(crate) sheet: Option<Sheet>,
 }
 
 impl MainWindow {

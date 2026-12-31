@@ -72,6 +72,8 @@ pub(crate) enum UiAction {
     /// Esc, under these modifiers: what is held on a canvas goes back, else a plain one clears the
     /// active graph's selection.
     Escape(Modifiers),
+    /// Close the page over the window.
+    CloseSheet,
     /// Edit a compound's name in the chip of its tab.
     RenameTab(CompoundId),
     /// Ask the viewer in `target`'s tab.

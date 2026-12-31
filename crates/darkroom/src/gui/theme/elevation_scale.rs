@@ -10,7 +10,7 @@ use crate::gui::theme::palette::Palette;
 /// card casts the same kind of shadow and every floating surface another.
 #[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct ElevationScale {
-    /// A card at rest on the canvas or in a pane: a node, an inspector card.
+    /// A card at rest on the canvas: a node.
     pub(crate) resting: Shadow,
     /// A surface over the others: a menu, a tooltip, a modal.
     pub(crate) floating: Shadow,

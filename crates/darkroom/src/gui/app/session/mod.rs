@@ -19,6 +19,7 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
+use crate::core::io::preferences::Preferences;
 use crate::core::open_document::{EditSource, OpenDocument};
 use crate::gui::app::awaited::Awaited;
 use crate::gui::app::document_dialog::DocumentDialog;
@@ -30,9 +31,10 @@ use crate::gui::frame::requests::Requests;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::MainWindow;
-use crate::gui::main_window::dock_panes;
+use crate::gui::main_window::{dock_panes, sheet};
 use crate::gui::pane::graph_ui::gesture::preview_drag::PreviewSpawn;
 use crate::gui::stage::Stage;
+use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 
 #[derive(Debug)]
@@ -112,6 +114,7 @@ impl Session {
                 }
             }
             UiAction::Escape(mods) => self.escape(mods, stage),
+            UiAction::CloseSheet => self.main_window.sheet = None,
             UiAction::RenameTab(compound) => {
                 EditableLabel::start_editing(stage.commands, dock_panes::rename_wid(compound));
             }
@@ -251,6 +254,13 @@ impl Session {
         )));
     }
 
+    /// Record the page open over the window, if one is.
+    pub(crate) fn record_sheet(&self, ui: &mut Ui, theme: &Theme, preferences: &Preferences) {
+        if let Some(sheet) = self.main_window.sheet {
+            sheet::show(ui, theme, sheet, preferences);
+        }
+    }
+
     /// One record pass against `ctx`: authors the widget tree.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: AppCtx<'_>, parts: WindowParts<'_>) {
         chords(ui);
@@ -285,6 +295,7 @@ impl Session {
             Command::Undo => self.undo(stage.out),
             Command::Redo => self.redo(stage.out),
             Command::FillWindow => self.fill_window(at, stage),
+            Command::ShowSheet(sheet) => self.main_window.sheet = Some(sheet),
             _ => {
                 let stage = &mut stage.with(ctx);
                 if let Some(action) = command.raise(ctx, at, stage.out, stage.commands) {

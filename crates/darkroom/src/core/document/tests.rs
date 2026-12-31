@@ -51,7 +51,7 @@ fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     // The same rule asked of a tab: a viewer dies with its node, the non-node tabs never do.
     assert!(document.holds_tab(TabRef::Viewer(ViewTarget::Node(preview_id))));
     assert!(document.holds_tab(TabRef::Graph(GraphId::Main)));
-    assert!(document.holds_tab(TabRef::Preferences));
+    assert!(document.holds_tab(TabRef::Viewer(ViewTarget::Active)));
 
     document.graphs.main_mut().detach_node(preview);
     assert!(
@@ -409,18 +409,17 @@ fn a_load_resets_what_no_canvas_reaches() {
 }
 
 /// A sidebar opened where the main graph's pane is not the dock's root is sized as one opened at
-/// the root: with Preferences split off below at half, the inspector's split holds the fixed
+/// the root: with a compound's pane split off below at half, the inspector's split holds the fixed
 /// 520 px and the root keeps its half.
 #[test]
 fn a_sidebar_below_the_root_keeps_its_width() {
     let main = TabRef::Graph(GraphId::Main);
+    let below = TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1)));
     let mut document = Document::default();
-    document.layout.apply(DockOperation::OpenTab {
-        tab: TabRef::Preferences,
-    });
+    document.layout.apply(DockOperation::OpenTab { tab: below });
     let primary = document.layout.find_tab(main).unwrap().group;
     document.layout.apply(DockOperation::MoveTab {
-        tab: TabRef::Preferences,
+        tab: below,
         to: DockDrop::Split {
             group: primary,
             side: SplitSide::Bottom,
@@ -451,7 +450,7 @@ fn a_sidebar_below_the_root_keeps_its_width() {
 
 /// A tab shows in its home: a sidebar tab with none open splits off the right of the main graph's
 /// group at a fixed 520 px, a viewer goes above an inspector and an inspector below a viewer,
-/// Preferences joins the main graph's strip, and a tab already open is made visible where it is.
+/// a compound's pane joins the main graph's strip, and a tab already open is made visible where it is.
 /// The group that had the focus keeps it and its tab.
 #[test]
 fn a_tab_shows_in_its_home_and_the_focus_stays() {
@@ -490,12 +489,10 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
     assert_eq!(document.layout.focused(), group(&document, main));
     assert_eq!(document.layout.groups().count(), 3);
 
-    document.show_tab(TabRef::Preferences);
-    assert_eq!(
-        group(&document, TabRef::Preferences),
-        group(&document, main)
-    );
-    assert!(visible(&document, TabRef::Preferences));
+    let compound = TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1)));
+    document.show_tab(compound);
+    assert_eq!(group(&document, compound), group(&document, main));
+    assert!(visible(&document, compound));
     document.show_tab(main);
     assert!(visible(&document, main), "an open tab shows where it is");
     assert_eq!(document.layout.groups().count(), 3);
@@ -969,7 +966,7 @@ fn the_active_graph_follows_the_focused_panes_tab() {
     document.apply_view(DockOperation::OpenTab { tab: pane });
     assert_eq!(document.active, GraphId::Compound(id));
     document.apply_view(DockOperation::OpenTab {
-        tab: TabRef::Preferences,
+        tab: TabRef::Viewer(ViewTarget::Active),
     });
     assert_eq!(
         document.active,
@@ -981,12 +978,12 @@ fn the_active_graph_follows_the_focused_panes_tab() {
     });
     assert_eq!(document.active, GraphId::Main);
 
-    // Tabs in order: Main, the compound, Preferences, which takes the closed tab's place.
+    // Tabs in order: Main, the compound, the viewer, which takes the closed tab's place.
     document.apply_view(DockOperation::ActivateTab { tab: pane });
     assert_eq!(document.active, GraphId::Compound(id));
     document.apply_view(DockOperation::CloseTab { tab: pane });
     let shown: Vec<TabRef> = document.layout.active_tabs().collect();
-    assert_eq!(shown, [TabRef::Preferences]);
+    assert_eq!(shown, [TabRef::Viewer(ViewTarget::Active)]);
     assert_eq!(document.active, GraphId::Main);
     document.activate(GraphId::Compound(id));
     assert_eq!(document.active, GraphId::Main, "no tab shows the compound");

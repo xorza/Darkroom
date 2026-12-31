@@ -592,16 +592,15 @@ impl Document {
         }
     }
 
-    /// Whether a tab may be open: `Preferences`, the reference, the following viewer and the
+    /// Whether a tab may be open: the following viewer and the
     /// selection's inspector always, a graph's pane while the set holds the graph, a pinned viewer
     /// while its path names a node, and a pinned inspector while its graph holds its node
     /// and its `through` names an instance of that graph.
     pub(crate) fn holds_tab(&self, tab: TabRef) -> bool {
         match tab {
-            TabRef::Preferences
-            | TabRef::Reference
-            | TabRef::Viewer(ViewTarget::Active)
-            | TabRef::Inspector(InspectTarget::Selection) => true,
+            TabRef::Viewer(ViewTarget::Active) | TabRef::Inspector(InspectTarget::Selection) => {
+                true
+            }
             TabRef::Graph(graph) => holds_graph(&self.graphs, graph),
             TabRef::Viewer(ViewTarget::Node(program_id)) => self.holds_node(program_id),
             TabRef::Inspector(InspectTarget::Node { addr, through }) => {
@@ -617,9 +616,7 @@ impl Document {
         self.shown_tabs().any(|tab| match tab {
             TabRef::Viewer(ViewTarget::Node(shown)) => shown == program_id,
             TabRef::Viewer(ViewTarget::Active) => self.active_preview == Some(program_id),
-            TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
-                false
-            }
+            TabRef::Graph(_) | TabRef::Inspector(_) => false,
         })
     }
 
@@ -627,9 +624,7 @@ impl Document {
     pub(crate) fn viewed_nodes(&self) -> impl Iterator<Item = ProgramId> {
         self.layout.all_tabs().filter_map(|tab| match tab {
             TabRef::Viewer(target) => self.shown_in(target),
-            TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
-                None
-            }
+            TabRef::Graph(_) | TabRef::Inspector(_) => None,
         })
     }
 

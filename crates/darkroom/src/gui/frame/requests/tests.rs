@@ -3,6 +3,7 @@ use std::iter;
 use super::*;
 use scenarium::NodeId;
 
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::gui::frame::app_command::RunCommand;
 
@@ -12,9 +13,9 @@ fn remove_node() -> GraphIntent {
     }
 }
 
-fn close_preferences() -> DockOperation<TabRef> {
+fn close_viewer() -> DockOperation<TabRef> {
     DockOperation::CloseTab {
-        tab: TabRef::Preferences,
+        tab: TabRef::Viewer(ViewTarget::Active),
     }
 }
 
@@ -25,7 +26,7 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
     let mut out = Requests::default();
     out.push_graph(GraphId::Main, remove_node());
     out.push_app(AppCommand::Run(RunCommand::Once));
-    out.push_view(close_preferences());
+    out.push_view(close_viewer());
     out.push_app(AppCommand::Quit);
     out.extend_graph(GraphId::Main, [remove_node(), remove_node()]);
 
