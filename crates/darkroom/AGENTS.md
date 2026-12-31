@@ -310,6 +310,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   dialog does; a dialog stands in its place until it is answered. Which sheet is open belongs to the
   window and is not saved. Refused: dock tabs, which hid the graph behind a half-empty pane and were
   saved into the project.
+- **An empty project offers the ways to start**: a picture, a project, a node, and the recent projects.
+  Open Image adds the node that loads the picked file as one edit and shows it in the viewer. The loader
+  is found by what the library's funcs declare, one that gives an image once its one open input names a
+  file, and of several the one made for the fewest kinds of file; no func is named. Refused: a line that
+  named the chord of Add Node alone, which left the first step to be guessed.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
   Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The

@@ -22,6 +22,9 @@ pub(crate) enum AppCommand {
     File(FileCommand),
     /// Open the document at this path, as a pick of a recent document asks.
     OpenAt(PathBuf),
+    /// Pick a picture's file, in a blocking dialog, and add the node that loads it, shown in the
+    /// viewer.
+    OpenImage,
     Run(RunCommand),
     /// Pick a file for one of the ML nodes' models, in a blocking dialog.
     PickMlModel(MlModelKind),

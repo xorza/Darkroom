@@ -6,6 +6,7 @@ use std::time::Duration;
 use std::vec;
 
 use common::{ErrorChain, process};
+use glam::Vec2;
 use palantir::{
     Assets, ColorScheme, Commands, DebugOverlayConfig, Frame, Image, UiPreferences, Waker, Window,
     WindowSettings,
@@ -14,13 +15,15 @@ use scenarium::Binding;
 use scenarium::ConstValue;
 use scenarium::FileMode;
 use scenarium::Library;
-use scenarium::{CompoundId, GraphId};
+use scenarium::{CompoundId, GraphId, NodeId, ProgramId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::image_loader::ImageLoader;
+use crate::core::edit::plan::Plan;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document;
 use crate::core::io::document::document_format::DocumentFormat;
@@ -59,10 +62,12 @@ use crate::gui::frame::app_command::{
     AppCommand, CaptureTarget, FileCommand, MlModelKind, PathPick, RunCommand, ViewCommand,
 };
 use crate::gui::frame::app_ctx::AppCtx;
+use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::dialog_choice::{
     ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, RecoverChoice, ReplaceChoice,
 };
 use crate::gui::frame::requests::Requests;
+use crate::gui::frame::view_framing::ViewFraming;
 use crate::gui::frame::window_parts::WindowParts;
 use crate::gui::main_window::notes;
 use crate::gui::main_window::sheet::preferences;
@@ -357,6 +362,7 @@ impl App {
                 self.guard_discard(PendingTransition::OpenPicked);
             }
             AppCommand::OpenAt(path) => self.open_document_at(path),
+            AppCommand::OpenImage => self.open_image(commands),
             AppCommand::File(FileCommand::Save) => self.save_cur(),
             AppCommand::File(FileCommand::SaveAs) => self.save_document_as(),
             AppCommand::File(FileCommand::PackResources) => self.pack_resources(),
@@ -905,6 +911,51 @@ impl App {
             remember,
         }));
         self.go_on(&awaited, transition);
+    }
+
+    /// Pick a picture's file, add the node that loads it to the main graph, show it in the viewer
+    /// and bring the node into view.
+    fn open_image(&mut self, commands: &mut Commands<UiAction>) {
+        let library = self.runtime.library.cur();
+        let extensions = ImageLoader::extensions(library);
+        let start = DialogStart::beside(self.session.open.path());
+        let Some(path) = self.dialogs.existing_file(&extensions, &start) else {
+            return;
+        };
+        let Some(loader) = ImageLoader::of(library, &path) else {
+            let refused = format!("no node loads {}", path.display());
+            self.status.error(StatusFamily::Edit, refused);
+            return;
+        };
+        let file = match fs_path(path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status
+                    .error(StatusFamily::Edit, ErrorChain::new(&error).to_string());
+                return;
+            }
+        };
+        self.status.clear(StatusFamily::Edit);
+        let graph = GraphId::Main;
+        let node_id = NodeId::unique();
+        let mut plan = Plan::default();
+        // The framing below decides where it shows.
+        plan.graph(graph, loader.intents(node_id, Vec2::ZERO, file));
+        let program_id = ProgramId::from(node_id);
+        self.session.apply_edits(
+            [
+                DocumentRequest::Plan { graph, plan },
+                DocumentRequest::ViewNode(program_id),
+            ],
+            library,
+            &mut self.requests,
+        );
+        self.requests
+            .push_app(AppCommand::Run(RunCommand::View(program_id)));
+        commands.send(UiAction::Canvas {
+            graph,
+            action: CanvasAction::Frame(ViewFraming::Fit),
+        });
     }
 
     /// Open a file dialog for a path constant and apply what it answered as an edit, after

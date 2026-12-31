@@ -66,7 +66,7 @@ fn no_module_of_the_graph_pane_imports_against_the_order() {
         within: "gui::pane::graph_ui",
         tiers: &[
             &["canvas", "canvas_input", "handle", "selection", "wid"],
-            &["canvas_bg", "empty_hint", "scene"],
+            &["canvas_bg", "scene"],
             &["draw_ctx", "probe"],
             &["draw", "node_ui"],
             &["canvas_scene"],

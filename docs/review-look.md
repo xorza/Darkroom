@@ -73,9 +73,6 @@ gesture hints live in the keyboard sheet.
 **Lime marks the selection, the focus, a checked box and the one main action.** Links, arrows and a pressed
 toggle take the text ink, and a slider's fill is neutral.
 
-**An empty document starts something**: Open Image, which adds the loader for that file and shows it, Open
-Project, Add a Node, and the recent projects.
-
 ## What it reopens
 
 Three recorded decisions change, and their entries in `crates/darkroom/AGENTS.md` and the doc comments
@@ -92,14 +89,12 @@ the editor's own scale.
 
 ## The code
 
-- **New file:** `graph_ui/start.rs` in place of `empty_hint.rs`.
 - **Each part stays a plain function or a struct with a `show`.** No new trait, macro or type parameter.
 
 ## Order of work
 
 Each step leaves the gate green and the editor whole.
 
-8. The start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
 
@@ -165,6 +160,8 @@ Each step leaves the gate green and the editor whole.
   own close button still asks as ever.
 - **The preferences have no captions**, as each row's label says what it is, and a gap groups them.
 
+- **The start screen lists five recent projects**, about as tall as the ways beside them; File lists all.
+
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
 
 ## Changed
@@ -173,6 +170,8 @@ Each step leaves the gate green and the editor whole.
   chip also says why a node did not run.
 - **The keyboard page lists a section a menu**, its keys at one left edge as before, where the drawing put
   Run under File and the keys at the right edge. It follows the menus by itself, and wraps.
+- **The start screen stands over the main graph's pane, in the window's module, not the graph's**, as what
+  it opens is the window's business. A compound's graph is never empty, so the old hint is gone.
 - **Removing a port is a bin and clearing its default a cross**, as one cross for both in one row would
   be pressed for the other.
 - **The palette's marked row keeps its faint wash and its type dots**, where the drawing put a solid lime

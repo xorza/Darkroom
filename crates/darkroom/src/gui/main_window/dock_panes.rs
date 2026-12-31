@@ -13,7 +13,7 @@ use palantir::Recording;
 use palantir::widget::Recorder;
 use palantir::{
     Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, ImageHandle,
-    InternedStr, MenuItem, Size, SplitSide, SplitSize, TabChip, WidgetId, fmt,
+    InternedStr, MenuItem, Panel, Size, SizeSpec, SplitSide, SplitSize, TabChip, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
 
@@ -28,6 +28,7 @@ use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::main_window::start;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPane};
@@ -123,9 +124,19 @@ impl DockTabs for DockPanes<'_> {
                 let graph_ctx = GraphCtx::of(ctx, graph, display);
                 let pane = self.graph_panes.get(&graph);
                 let pane = pane.expect("the update makes the pane of each graph on screen");
-                ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
-                    pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
-                });
+                Panel::zstack()
+                    .id_salt("graph")
+                    .size(SizeSpec::FILL)
+                    .show(ui, |ui| {
+                        ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                            pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
+                        });
+                        let body = graph_ctx.body();
+                        // The main graph alone: a compound's holds its boundary nodes.
+                        if body.is_empty() && body.ghost_nodes().next().is_none() {
+                            start::show(ui, ctx.theme(), &self.preferences.recent);
+                        }
+                    });
             }
             TabRef::Inspector(target) => {
                 // A held inspector reads its node's graph through the instance it was pinned to;

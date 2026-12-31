@@ -5,11 +5,11 @@ use std::vec;
 
 use super::*;
 use common::{TempDir, fs};
-use glam::{UVec2, Vec2};
+use glam::UVec2;
 use lens::MlModelPaths;
 use palantir::{AgentWindow, DragValue, Key, PointerButton, WidgetId, WindowCommand};
 use scenarium::{
-    Compound, DataType, Func, InputPort, Interface, Manifest, Node, NodeId, OutputPort, PortId,
+    Compound, DataType, Func, InputPort, Interface, Manifest, Node, OutputPort, PortId,
 };
 
 use crate::core::clip::Clip;
@@ -20,6 +20,7 @@ use crate::core::document::internals::{
     DocumentFixture, add_instance, holding, insert_compound, library_file,
 };
 use crate::core::document::item_id::ItemId;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::error::EditRefusal;
 use crate::core::io::document::internals::save;
 use crate::core::recovery::test_internals::leave_behind;
@@ -33,6 +34,8 @@ use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::sheet::preferences::library_folder_wid;
 use crate::gui::main_window::sheet::{close_wid, modal_wid};
+use crate::gui::main_window::start::{self, open_image_wid};
+use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::inspector;
@@ -2670,6 +2673,76 @@ fn a_document_gives_way_only_past_what_the_open_field_holds() {
     settle(&mut t.ui, &mut t.app);
     asked(&t, "an archive that lands");
     assert!(t.app.session.awaited.is_none());
+}
+
+/// An empty project offers the ways to start and the recent projects, the newest first. Open Image
+/// adds the node that loads the picked file as one edit, at the middle of its pane, and shows it in
+/// the viewer; a file no node loads adds none and says so. A graph with a node offers nothing.
+#[test]
+fn an_empty_project_starts_from_a_picture_or_a_recent_project() {
+    let dir = TempDir::new("darkroom-start");
+    let [older, newer] = ["older.darkroom", "newer.darkroom"].map(|name| dir.join(name));
+    for path in [&older, &newer] {
+        save_empty(path);
+    }
+    let mut ui = test_internals::harness(UVec2::new(1200, 800));
+    let mut app = App::offscreen(ui.assets(), ui.window().waker());
+    frame(&mut ui, &mut app);
+    frame(&mut ui, &mut app);
+    assert!(ui.widgets(Some("Recent")).is_empty(), "none is recent");
+    app.preferences.recent.note(&older);
+    app.preferences.recent.note(&newer);
+    settle(&mut ui, &mut app);
+    let row = |ui: &Harness, name| ui.widgets(Some(name))[0].clone();
+    let [first, second] = ["newer.darkroom", "older.darkroom"].map(|name| row(&ui, name));
+    assert!(first.rect.min.y < second.rect.min.y);
+    ui.click(second.id);
+    settle(&mut ui, &mut app);
+    assert_eq!(app.session.open.path(), Some(older.as_path()));
+
+    let text = dir.join("a.txt");
+    app.dialogs.queue(DialogAnswer::Path(text));
+    ui.click(open_image_wid());
+    settle(&mut ui, &mut app);
+    assert!(app.session.open.document().graphs.main().is_empty());
+    assert!(app.status.cur().is_some(), "no node loads it");
+
+    let picture = dir.join("a.png");
+    let bytes = include_bytes!("../../../assets/icons/darkroom-256.png");
+    fs::write(&picture, bytes).unwrap();
+    app.dialogs.queue(DialogAnswer::Path(picture.clone()));
+    ui.click(open_image_wid());
+    settle(&mut ui, &mut app);
+    assert_eq!(app.status.cur(), None);
+    let document = app.session.open.document();
+    let main = document.graphs.main();
+    let [node_id] = main.iter().map(|node| node.node_id).collect::<Vec<_>>()[..] else {
+        panic!("one node");
+    };
+    let library = app.runtime.library.cur();
+    assert_eq!(
+        document.node_name(library, GraphId::Main, node_id),
+        Some("Load Image")
+    );
+    let file = ConstValue::FsPath(picture.to_str().unwrap().to_owned());
+    assert_eq!(
+        main.wiring()
+            .binding(InputPort::new(node_id, PortId::new(1))),
+        Some(&Binding::Const(file))
+    );
+    assert_eq!(document.active_preview, Some(ProgramId::from(node_id)));
+    let viewer = TabRef::Viewer(ViewTarget::Active);
+    assert!(document.shown_tabs().any(|tab| tab == viewer));
+    assert_eq!(ui.rect(start::wid()), None);
+    let pane = ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let node = ui.rect(wid::body(GraphId::Main, node_id)).unwrap();
+    let off = (node.center() - pane.center()).abs().max_element();
+    assert!(off <= 1.0, "whole pixels: {node:?} in {pane:?}");
+
+    app.run_now(AppCommand::Undo);
+    settle(&mut ui, &mut app);
+    assert!(app.session.open.document().graphs.main().is_empty());
+    assert!(ui.rect(start::wid()).is_some());
 }
 
 /// A sheet opens over the window by its command, holds the window's chords back, and closes by its

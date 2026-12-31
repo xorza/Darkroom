@@ -47,6 +47,10 @@ pub(crate) enum Icon {
     Expand,
     /// Give the window back: two arrows in from opposite corners (Lucide `minimize-2`).
     Shrink,
+    /// Open a picture: a sun over a hill, in its frame (Lucide `image`).
+    Picture,
+    /// Open a project: a folder with its tab (Lucide `folder`).
+    Folder,
     /// Nearest sampling: a 2 × 2 grid of squares.
     Pixels,
     /// A display stretch: a tone curve rising steeply from black and easing into white, in its
@@ -192,6 +196,22 @@ impl Icon {
                 pen.line(ui, (5.0, 12.0), (19.0, 12.0));
                 pen.line(ui, (12.0, 5.0), (12.0, 19.0));
             }
+            Self::Picture => {
+                pen.frame(ui, (3.0, 3.0, 18.0, 18.0), 2.0);
+                pen.circle(ui, (9.0, 9.0), 2.0);
+                pen.open(ui, &[(21.0, 15.0), (16.5, 10.5), (6.0, 21.0)]);
+            }
+            Self::Folder => pen.closed(
+                ui,
+                &[
+                    (3.0, 4.0),
+                    (9.0, 4.0),
+                    (11.5, 7.0),
+                    (21.0, 7.0),
+                    (21.0, 20.0),
+                    (3.0, 20.0),
+                ],
+            ),
             Self::Up => pen.open(ui, &[(6.0, 15.0), (12.0, 9.0), (18.0, 15.0)]),
             Self::Down => pen.open(ui, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]),
             Self::Bin => {

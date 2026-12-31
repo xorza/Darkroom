@@ -11,6 +11,7 @@ pub(crate) mod menu_bar;
 pub(crate) mod notes;
 pub(crate) mod run_controls;
 pub(crate) mod sheet;
+pub(crate) mod start;
 pub(crate) mod top_bar;
 
 use std::collections::{BTreeMap, HashMap};

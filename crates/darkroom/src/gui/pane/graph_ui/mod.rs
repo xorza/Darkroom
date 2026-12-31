@@ -15,7 +15,6 @@ pub(crate) mod canvas_input;
 pub(crate) mod canvas_scene;
 pub(crate) mod draw;
 pub(crate) mod draw_ctx;
-pub(crate) mod empty_hint;
 pub(crate) mod gesture;
 pub(crate) mod handle;
 pub(crate) mod node_ui;
@@ -336,10 +335,6 @@ impl GraphUi {
                 let ui = canvas.ui();
                 if let Some(pane) = pane {
                     bg.draw(ui, graph_ctx, pane);
-                    let shown = graph_ctx.body();
-                    if shown.is_empty() && shown.ghost_nodes().next().is_none() {
-                        empty_hint::show(ui, graph_ctx.graph(), theme, pane);
-                    }
                 }
                 Canvas::new()
                     .id(canvas::inner_wid(graph_ctx.graph()))
@@ -535,24 +530,6 @@ mod tests {
         h.document_mut().main_view.viewport.zoom = TITLE_ZOOM;
         h.prime(2);
         assert!(listed(&h), "the focused node keeps its words");
-    }
-
-    /// An empty graph says how to add a node, at the pane's center; a graph with a node says
-    /// nothing.
-    #[test]
-    fn an_empty_graph_says_how_to_add_a_node() {
-        use crate::core::document::internals::DocumentFixture;
-        use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
-
-        let mut empty = CanvasHarness::new(DocumentFixture::default());
-        empty.prime(2);
-        let hint = empty.ui.rect(empty_hint::wid(GraphId::Main));
-        let pane = empty.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
-        assert_eq!(hint.map(palantir::Rect::center), Some(pane.center()));
-
-        let mut probe = CanvasHarness::new(DocumentFixture::probes(1));
-        probe.prime(2);
-        assert_eq!(probe.ui.rect(empty_hint::wid(GraphId::Main)), None);
     }
 
     /// A body click selects, as a click on the title does once, a right
