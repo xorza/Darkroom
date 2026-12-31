@@ -66,7 +66,7 @@ fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
             wid::ghost_trigger_glyph(graph, own),
             color::wash(theme.port.event, theme.tint.ghost, theme.canvas.bg),
             geometry.ghost_triggers.is_hovered(own),
-            node.tooltips().then_some(
+            node.hovered().then_some(
                 "A subscription kept as a ghost ends here: this node no longer has a trigger",
             ),
         )

@@ -117,7 +117,7 @@ impl PortTooltip<'_> {
             description,
             data_type,
         } = self;
-        if !node_ctx.tooltips() {
+        if !node_ctx.hovered() {
             return None;
         }
         let type_label = TypeLabel {
@@ -496,7 +496,7 @@ impl EventRow<'_> {
             theme.port.event,
         );
         let tooltip = node_ctx
-            .tooltips()
+            .hovered()
             .then(|| fmt!(ui, "event: {}", event.name));
         Panel::hstack()
             .id_salt(("event", event.id))
@@ -537,7 +537,7 @@ impl TriggerRow<'_> {
             Hover::from(draw_ctx.geometry().triggers.is_hovered(trigger)),
             theme.port.event,
         );
-        let tooltip = node_ctx.tooltips().then(|| fmt!(ui, "trigger: {name}"));
+        let tooltip = node_ctx.hovered().then(|| fmt!(ui, "trigger: {name}"));
         Panel::hstack()
             .id_salt(("trigger", trigger.trigger))
             .align(Align::LEFT)
@@ -621,7 +621,7 @@ impl GhostRow<'_> {
         let fill = theme.port.paint(Hover::from(hovered), dot);
         let ui = grid.ui();
         let tooltip = node_ctx
-            .tooltips()
+            .hovered()
             .then(|| match (data_type, node_ctx.ghost()) {
                 (Some(data_type), _) => {
                     let type_label = TypeLabel {

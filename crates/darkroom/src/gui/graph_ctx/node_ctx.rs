@@ -39,8 +39,7 @@ pub(crate) struct NodeCtx<'a> {
     decl: Result<NodeDecl<'a>, DetachReason>,
     run: RunView<'a>,
     /// Whether the pointer is over this node's body: [`Hover::Rest`] until the record pass sets
-    /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`. Drives the port
-    /// tooltips ([`Self::tooltips`]).
+    /// it through [`Self::with_hover`], as [`Self::resolve`] takes no `Ui`.
     hover: Hover,
 }
 
@@ -112,9 +111,9 @@ impl<'a> NodeCtx<'a> {
         Self { hover, ..self }
     }
 
-    /// Whether the port rows build hover tooltips, composed per port per frame, so only the node
-    /// under the pointer pays.
-    pub(crate) const fn tooltips(self) -> bool {
+    /// Whether the pointer is over the node. The port tooltips, composed per port per frame, are
+    /// built under it alone.
+    pub(crate) const fn hovered(self) -> bool {
         matches!(self.hover, Hover::Over)
     }
 
