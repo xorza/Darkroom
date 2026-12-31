@@ -12,8 +12,8 @@ use glam::Vec2;
 use palantir::Recording;
 use palantir::widget::Recorder;
 use palantir::{
-    Configure, DockDrop, DockOperation, DockTabMenu, DockTabs, EditableLabel, InternedStr,
-    MenuItem, Panel, Size, SizeSpec, SplitSide, SplitSize, TabChip, WidgetId, fmt,
+    Configure, DockDrop, DockOperation, DockTabs, EditableLabel, InternedStr, MenuItem, Panel,
+    Size, Sizing, SplitSide, SplitSize, TabChip, TabGroupId, WidgetId, fmt,
 };
 use scenarium::{CompoundId, GraphId, Library};
 
@@ -123,19 +123,16 @@ impl DockTabs for DockPanes<'_> {
                 let graph_ctx = GraphCtx::of(ctx, graph);
                 let pane = self.graph_panes.get(&graph);
                 let pane = pane.expect("the update makes the pane of each graph on screen");
-                Panel::zstack()
-                    .id_salt("graph")
-                    .size(SizeSpec::FILL)
-                    .show(ui, |ui| {
-                        ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
-                            pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
-                        });
-                        let body = graph_ctx.body();
-                        // The main graph alone: a compound's holds its boundary nodes.
-                        if body.is_empty() && body.ghost_nodes().next().is_none() {
-                            start::show(ui, ctx.theme(), self.recent);
-                        }
+                Panel::zstack().size(Sizing::FILL).show(ui, |ui| {
+                    ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
+                        pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
                     });
+                    let body = graph_ctx.body();
+                    // The main graph alone: a compound's holds its boundary nodes.
+                    if body.is_empty() && body.ghost_nodes().next().is_none() {
+                        start::show(ui, ctx.theme(), self.recent);
+                    }
+                });
             }
             TabRef::Inspector(target) => {
                 // A held inspector reads its node's graph through the instance it was pinned to;
@@ -219,8 +216,7 @@ impl DockTabs for DockPanes<'_> {
     }
 
     /// The keyboard-free route to the split a chip drag performs.
-    fn tab_menu(&mut self, ui: &mut Ui, menu: DockTabMenu<TabRef>) {
-        let DockTabMenu { tab, group } = menu;
+    fn tab_menu(&mut self, ui: &mut Ui, tab: TabRef, group: TabGroupId) {
         if let TabRef::Graph(GraphId::Compound(compound)) = tab {
             MenuItem::new("Rename")
                 .disabled(self.read_only(compound))

@@ -1,7 +1,7 @@
 //! The glass bar a floating toolbar's [`Chip`](crate::gui::widgets::chip::Chip)s ride on, over the
 //! graph canvas and over the image viewer's picture.
 
-use palantir::{Block, Chrome, Configure, Layers, Panel, Sense, Shape, SizeSpec, VAlign};
+use palantir::{Block, Chrome, Configure, Layers, Panel, Sense, Shape, VAlign};
 
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
@@ -12,13 +12,10 @@ use crate::gui::ui_action::Ui;
 /// beneath.
 pub(crate) fn show(ui: &mut Ui, theme: &Theme, place: Panel<Layers>, body: impl FnOnce(&mut Ui)) {
     place
-        .size(SizeSpec::HUG)
         .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL)
         .show(ui, |ui| {
             glass(ui, theme);
             Panel::hstack()
-                .id_salt("row")
-                .size(SizeSpec::HUG)
                 .child_align(VAlign::Center)
                 .gap(theme.space.xs)
                 .padding(theme.space.xs)
@@ -44,9 +41,8 @@ pub(crate) fn height(theme: &Theme) -> f32 {
 }
 
 /// A thin upright rule between groups of controls that share one bar.
-pub(crate) fn rule(ui: &mut Ui, theme: &Theme, salt: &'static str) {
+pub(crate) fn rule(ui: &mut Ui, theme: &Theme) {
     Block::new()
-        .id_salt(salt)
         .size((theme.stroke.line, theme.icon.toolbar.icon))
         .margin((theme.space.xs, 0.0))
         .chrome(Chrome::new(theme.on_fill(theme.ink.text, true)))

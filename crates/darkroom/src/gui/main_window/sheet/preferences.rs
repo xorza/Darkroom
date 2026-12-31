@@ -11,7 +11,7 @@ use lens::MlModelPaths;
 use palantir::Recording;
 use palantir::{
     Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, GridScope,
-    Panel, Preference, RadioGroup, RadioLook, Rect, SizeSpec, Spacing, Text, TextEdit, TextWrap,
+    Panel, Preference, RadioGroup, RadioLook, Rect, Sizing, Spacing, Text, TextEdit, TextWrap,
     Track, UiCommands, VAlign, WidgetId,
 };
 
@@ -25,7 +25,11 @@ use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
-use crate::gui::widgets::support;
+
+pub(crate) const LIBRARY_FOLDER_WID: WidgetId =
+    WidgetId::named("darkroom.preferences.library_folder");
+const SCHEME_WID: WidgetId = WidgetId::named("darkroom.preferences.scheme");
+const INTERFACE_SIZE_WID: WidgetId = WidgetId::named("darkroom.preferences.interface_size");
 
 /// The preferences form for one record pass.
 #[derive(Debug)]
@@ -38,8 +42,7 @@ impl PreferencesForm<'_> {
         let theme = self.theme;
         // One grid for every group, so the label, control and button columns line up.
         Grid::new()
-            .id_salt("preferences_form")
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .cols(&[Track::HUG, Track::FILL, Track::HUG])
             .rows(&form_rows(theme))
             .gap(theme.space.md)
@@ -114,7 +117,6 @@ impl PreferencesForm<'_> {
         self.label(grid, "Free memory", row);
         grid.cell((row, 1), |ui| {
             Panel::hstack()
-                .id_salt("headroom")
                 .gap(theme.space.md)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -155,10 +157,10 @@ impl PreferencesForm<'_> {
         let shown = folder.map_or_else(Default::default, Path::to_string_lossy);
         grid.cell((row, 1), |ui| {
             TextEdit::new(shown)
-                .id(library_folder_wid())
+                .id(LIBRARY_FOLDER_WID)
                 .align(VAlign::Center)
-                .size(SizeSpec::FILL_W)
-                .min_size((PATH_FIELD_MIN, 0.0))
+                .width(Sizing::FILL)
+                .min_width(PATH_FIELD_MIN)
                 .placeholder("No folder")
                 .show(ui)
                 .on_commit(ui, |text| {
@@ -166,9 +168,7 @@ impl PreferencesForm<'_> {
                 })
         });
         grid.cell((row, 2), |ui| {
-            Button::new()
-                .id_salt("browse_library")
-                .label("Browse…")
+            Button::new("Browse…")
                 .align(VAlign::Center)
                 .show(ui)
                 .on_click(ui, |_| UiAction::App(AppCommand::PickLibraryFolder))
@@ -182,7 +182,7 @@ impl PreferencesForm<'_> {
         self.label(grid, "Theme", row);
         grid.cell((row, 1), |ui| {
             RadioGroup::new(&scheme)
-                .id(scheme_wid())
+                .id(SCHEME_WID)
                 .axis(Axis::X)
                 .look(RadioLook::Segment(None))
                 .align(Align::LEFT)
@@ -211,7 +211,7 @@ impl PreferencesForm<'_> {
         self.label(grid, "Interface size", row);
         grid.cell((row, 1), |ui| {
             ComboBox::new(&size, InterfaceSize::OFFERED, |size| size.label())
-                .id(interface_size_wid())
+                .id(INTERFACE_SIZE_WID)
                 .align(Align::LEFT)
                 .show(ui)
                 .on_change(ui, |size| prefer(PreferenceEdit::InterfaceSize(size)))
@@ -247,8 +247,8 @@ impl PreferencesForm<'_> {
         let mut edit = TextEdit::new(shown)
             .id(wid)
             .align(VAlign::Center)
-            .size(SizeSpec::FILL_W)
-            .min_size((PATH_FIELD_MIN, 0.0))
+            .width(Sizing::FILL)
+            .min_width(PATH_FIELD_MIN)
             .placeholder("No model");
         if problem.is_some() {
             edit = edit.style(&theme.field_error);
@@ -263,9 +263,8 @@ impl PreferencesForm<'_> {
         });
 
         grid.cell((at, 2), |ui| {
-            Button::new()
+            Button::new("Browse…")
                 .id_salt(("browse", name))
-                .label("Browse…")
                 .align(VAlign::Center)
                 .show(ui)
                 .on_click(ui, move |_| UiAction::App(AppCommand::PickMlModel(kind)))
@@ -274,20 +273,15 @@ impl PreferencesForm<'_> {
         grid.cell((at + 1, 1), |ui| {
             Panel::vstack()
                 .id_salt(("notes", name))
-                .size(SizeSpec::FILL_W)
-                .margin(Spacing::new(0.0, 0.0, 0.0, theme.space.sm))
+                .width(Sizing::FILL)
+                .margin(Spacing::ZERO.with_bottom(theme.space.sm))
                 .gap(theme.space.xs)
                 .show(ui, |ui| {
                     if let Some(problem) = problem {
                         Text::new(problem)
-                            .id_salt("problem")
-                            .style(&support::colored_text(
-                                ui,
-                                theme.status.error,
-                                theme.font.caption,
-                            ))
+                            .style(&theme.text.small.with_color(theme.status.error))
                             .text_wrap(TextWrap::Wrap)
-                            .size(SizeSpec::FILL_W)
+                            .width(Sizing::FILL)
                             .show(ui);
                     }
                     download_hint(ui, theme, row);
@@ -300,7 +294,7 @@ impl PreferencesForm<'_> {
         grid.cell((row, 0), |ui| {
             Text::new(text)
                 .id_salt(("label", text))
-                .style(&support::muted_text(ui, theme, theme.font.body))
+                .style(&theme.text.body_muted)
                 .align(VAlign::Center)
                 .show(ui)
         });
@@ -438,18 +432,6 @@ const fn scheme_label(scheme: Preference<ColorScheme>) -> &'static str {
     }
 }
 
-pub(crate) fn library_folder_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.preferences.library_folder")
-}
-
-fn scheme_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.preferences.scheme")
-}
-
-fn interface_size_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.preferences.interface_size")
-}
-
 /// Guidance line under a model row: a link to the download URL, then muted unzip instructions.
 fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
     let ModelRow {
@@ -459,8 +441,7 @@ fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
     } = row;
     let wid = WidgetId::from_hash(("darkroom.preferences.download_hint", link_label));
     Panel::hstack()
-        .id_salt("hint")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .child_align(VAlign::Top)
         .show(ui, |ui| {
             // The destination shows under the pointer, as the text does not spell it out.
@@ -470,9 +451,9 @@ fn download_hint(ui: &mut Ui, theme: &Theme, row: ModelRow) {
                 .show(ui, theme)
                 .on_click(ui, move |_| UiAction::App(AppCommand::OpenUrl(url)));
             Text::new(DOWNLOAD_HINT)
-                .style(&support::muted_text(ui, theme, theme.font.caption))
+                .style(&theme.text.small_muted)
                 .text_wrap(TextWrap::Wrap)
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .show(ui);
         });
 }
@@ -583,7 +564,7 @@ mod tests {
             let theme = &Theme::new(ColorScheme::Dark);
             Grid::new()
                 .auto_id()
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .cols(&[Track::HUG, Track::FILL, Track::HUG])
                 .rows(&[Track::HUG; 2])
                 .show(ui, |grid| {

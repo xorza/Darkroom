@@ -10,7 +10,7 @@
 
 use std::iter;
 
-use palantir::{DockOperation, FontWeight, Text, TextStyle, TextWrap, WidgetId, fmt};
+use palantir::{DockOperation, Text, TextWrap, WidgetId, fmt};
 use scenarium::{CompoundId, GraphId, InstancePath};
 
 use crate::core::document::Document;
@@ -24,7 +24,6 @@ use crate::gui::pane::graph_ui::pane_header::MAIN;
 use crate::gui::pane::graph_ui::pane_header::library_actions::{LibraryActions, listing};
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::link::Link;
-use crate::gui::widgets::support;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Crumb<'a> {
@@ -93,7 +92,7 @@ pub(super) fn show(
 ) {
     let theme = graph_ctx.theme();
     let document = graph_ctx.document();
-    let muted = support::muted_text(ui, theme, theme.font.body);
+    let muted = theme.text.body_muted;
     for (idx, crumb) in crumbs(document, compound).enumerate() {
         if idx > 0 {
             Text::new("\u{203a}").style(&muted).show(ui);
@@ -102,12 +101,8 @@ pub(super) fn show(
             // The pane's own name gives way first where the band runs short, cut with an
             // ellipsis, so what follows it keeps its place.
             CrumbTarget::Here => {
-                let bold = TextStyle {
-                    weight: FontWeight::BOLD,
-                    ..support::body_text(ui, theme)
-                };
                 Text::new(crumb.name)
-                    .style(&bold)
+                    .style(&theme.text.body.bold())
                     .text_wrap(TextWrap::Ellipsis)
                     .show(ui);
             }

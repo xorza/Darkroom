@@ -122,7 +122,7 @@ impl IconButton {
             Kind::Press => (press_style(theme, color), Sense::CLICK),
             Kind::Mark => (mark_style(theme, color), Sense::HOVER),
         };
-        let button = Button::new()
+        let button = Button::unlabeled()
             .id(wid)
             .visibility(visibility)
             .size(fit.side())
@@ -134,8 +134,8 @@ impl IconButton {
             .show_with(ui, |ui, text| {
                 icon.draw(ui, Rect::new(inset, inset, side, side), text.color);
             });
-        support::tooltip_after(ui, &button.response, Some(tooltip));
-        button.response
+        support::tooltip_after(ui, &button, Some(tooltip));
+        button
     }
 }
 

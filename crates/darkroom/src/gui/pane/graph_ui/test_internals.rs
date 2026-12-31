@@ -9,7 +9,7 @@ use std::{iter, mem, vec};
 
 use glam::{UVec2, Vec2};
 use palantir::Recording;
-use palantir::{App, Commands, Frame, Key, Modifiers, SizeSpec, Window, WindowSettings};
+use palantir::{App, Commands, Frame, Key, Modifiers, Sizing, Window, WindowSettings};
 use palantir::{Configure, Menu, Panel, Rect, SystemScale, WidgetId};
 use scenarium::{CompoundId, GraphId, Interface, NodeId};
 
@@ -503,7 +503,7 @@ impl App for CanvasFrame<'_> {
         recorder.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
         Panel::vstack()
             .id_salt("pane")
-            .size(SizeSpec::FILL)
+            .size(Sizing::FILL)
             .show(recorder, |ui| {
                 let ctx = self.ctx.graph_ctx();
                 ui.with_singleton(|ui, scenes: &mut CanvasScenes| {

@@ -14,8 +14,7 @@ pub(crate) mod preview_row;
 use std::mem;
 
 use palantir::{
-    Align, Border, CanvasScope, Configure, FontWeight, Panel, Sense, Shadow, Size, SizeSpec, Text,
-    TextStyle, TextWrap, Track, Visibility,
+    Align, Border, CanvasScope, Configure, Panel, Shadow, Size, Text, TextWrap, Track, Visibility,
 };
 
 use crate::core::document::graph_view::StackedNode;
@@ -30,7 +29,6 @@ use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::theme::{CardTier, Theme};
 use crate::gui::ui_action::Ui;
-use crate::gui::widgets::support;
 
 /// What the recorder of every graph node keeps for the next pass, scratch alone; `draw_all` is the
 /// single entry point.
@@ -166,8 +164,6 @@ impl NodeUi {
         let shown = Panel::zstack()
             .id(body)
             .visibility(visibility)
-            .size(SizeSpec::HUG)
-            .sense(Sense::CLICK | Sense::DRAG)
             .chrome(
                 theme
                     .card_chrome()
@@ -176,9 +172,7 @@ impl NodeUi {
             )
             .show(ui, |ui| {
                 Panel::vstack()
-                    .id_salt("rows")
-                    .min_size((min_width - 2.0 * border_width, 0.0))
-                    .size(SizeSpec::HUG)
+                    .min_width(min_width - 2.0 * border_width)
                     .show(ui, |ui| {
                         let record = NodeRecord {
                             node: node_ctx,
@@ -199,8 +193,7 @@ impl NodeUi {
                     let rows = Size::new(rect.size.w - stroke, rect.size.h - stroke);
                     standing_title(ui, node_ctx, rows);
                 }
-            })
-            .response;
+            });
         let graph = node.graph_ctx.graph();
         handle::item(ui, shown, graph, ItemId::Node(node.node_id));
         node_menu::show(ui, node.graph_ctx, node.node_id);
@@ -220,12 +213,12 @@ fn standing_title(ui: &mut Ui, node: NodeCtx<'_>, size: Size) {
     } else {
         (Align::CENTER, 0.0)
     };
-    let style = TextStyle {
-        weight: FontWeight::BOLD,
-        ..support::sized_text(ui, scaled(theme.font.caption))
-    };
+    let style = theme
+        .text
+        .small
+        .with_font_size(scaled(theme.font.caption))
+        .bold();
     Panel::zstack()
-        .id_salt("standing_title")
         .size(size)
         .padding((scaled(theme.space.sm), inset))
         .child_align(align)

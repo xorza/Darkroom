@@ -3,7 +3,7 @@
 //! in the facts of its image. Recorded on every node, "Not run" before its first run, so a run's end
 //! changes no node's height.
 
-use palantir::{Configure, Panel, Sense, SizeSpec, Text, TextWrap, VAlign, fmt};
+use palantir::{Configure, Panel, Sizing, Text, TextWrap, VAlign, fmt};
 
 use crate::core::worker_record::ExecStatus;
 use crate::gui::format::bytes::Bytes;
@@ -26,13 +26,12 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let theme = node.theme();
     Panel::vstack()
         .id(wid::footer(node.graph_ctx.graph(), node.node_id))
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
         .show(ui, |ui| {
             Panel::hstack()
-                .id_salt("node_footer_row")
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -41,9 +40,8 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                         header::own_trigger(ui, record);
                     }
                     Panel::hstack()
-                        .id_salt("node_footer_words")
                         .visibility(words)
-                        .size(SizeSpec::FILL_W)
+                        .width(Sizing::FILL)
                         .gap(theme.space.md)
                         .child_align(VAlign::Center)
                         .show(ui, |ui| {
@@ -55,7 +53,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                             } else {
                                 RunStatus::new(status).show(ui, theme);
                                 ghost_count(ui, theme, node.ghost_count());
-                                support::hspacer(ui, "node_footer_spacer");
+                                support::hspacer(ui);
                             }
                             if ram_bytes > 0 {
                                 kept_memory(ui, record, ram_bytes);
@@ -74,13 +72,13 @@ fn ghost_count(ui: &mut Ui, theme: &Theme, count: usize) {
     if count == 0 {
         return;
     }
-    let style = support::colored_text(ui, theme.status.warning, theme.font.caption);
+    let style = theme.text.small.with_color(theme.status.warning);
     let text = if count == 1 {
         ui.intern("1 ghost")
     } else {
         fmt!(ui, "{count} ghosts")
     };
-    let label = Text::new(text).style(&style).sense(Sense::HOVER).show(ui);
+    let label = Text::new(text).style(&style).show(ui);
     support::tooltip_after(
         ui,
         &label,
@@ -93,7 +91,7 @@ fn ghost_count(ui: &mut Ui, theme: &Theme, count: usize) {
 /// before it.
 fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) {
     let first = message.lines().next().unwrap_or(message);
-    let style = support::colored_text(ui, theme.status.error, theme.font.caption);
+    let style = theme.text.small.with_color(theme.status.error);
     let text = match culprit {
         Some(name) => fmt!(ui, "{name}: {first}"),
         None => ui.intern(first),
@@ -101,8 +99,7 @@ fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) 
     let line = Text::new(text)
         .style(&style)
         .text_wrap(TextWrap::Ellipsis)
-        .size(SizeSpec::FILL_W)
-        .sense(Sense::HOVER)
+        .width(Sizing::FILL)
         .show(ui);
     support::tooltip_after(ui, &line, Some(message));
 }
@@ -110,12 +107,11 @@ fn error_line(ui: &mut Ui, theme: &Theme, culprit: Option<&str>, message: &str) 
 /// The memory the node's kept output holds.
 fn kept_memory(ui: &mut Ui, record: &NodeRecord<'_>, bytes: usize) {
     let node = record.node;
-    let style = card::figure_style(ui, node.theme());
+    let style = node.theme().text.small_figure_muted;
     let figure = fmt!(ui, "{}", Bytes::new(bytes as u64));
     let figure = Text::new(figure)
         .id(wid::kept_memory(node.graph_ctx.graph(), node.node_id))
         .style(&style)
-        .sense(Sense::HOVER)
         .show(ui);
     support::tooltip_after(ui, &figure, Some("Memory its kept result holds"));
 }

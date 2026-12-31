@@ -1,14 +1,13 @@
 //! The Replace dialog: where each port of a node would go in the node put in its place, and the
 //! replace it confirms.
 
-use palantir::{Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
+use palantir::{Configure, Panel, Sizing, Text, TextWrap, VAlign, WidgetId, fmt};
 
 use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::frame::dialog_choice::{DialogChoice, ReplaceChoice};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
-use crate::gui::widgets::support;
 
 const NAME: &str = "replace";
 
@@ -76,7 +75,7 @@ impl ReplaceDialog {
 fn port_row(ui: &mut Ui, theme: &Theme, idx: usize, port: &PlannedPort) {
     Panel::hstack()
         .id(WidgetId::from_hash(("darkroom.replace.port", idx)))
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .gap(theme.space.sm)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
@@ -85,20 +84,18 @@ fn port_row(ui: &mut Ui, theme: &Theme, idx: usize, port: &PlannedPort) {
                 PortSide::Output => "output",
                 PortSide::Event => "event",
             };
-            Text::new(side)
-                .style(&support::muted_text(ui, theme, theme.font.caption))
-                .show(ui);
+            Text::new(side).style(&theme.text.small_muted).show(ui);
             Text::new(port.name.as_str())
-                .style(&support::body_text(ui, theme))
+                .style(&theme.text.body)
                 .show(ui);
             let to = match &port.to {
                 Some(name) => fmt!(ui, "\u{2192} {name}"),
                 None => ui.intern("kept as a ghost"),
             };
             Text::new(to)
-                .style(&support::muted_text(ui, theme, theme.font.body))
+                .style(&theme.text.body_muted)
                 .text_wrap(TextWrap::Ellipsis)
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .show(ui);
         });
 }

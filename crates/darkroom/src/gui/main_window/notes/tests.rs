@@ -15,7 +15,7 @@ use crate::core::document::viewport::Viewport;
 use crate::core::status_log::StatusFamily;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::main_window::notes::{are_held, cause_link_wid, close_wid, note_wid};
+use crate::gui::main_window::notes::{CAUSE_LINK_WID, are_held, close_wid, note_wid};
 use crate::gui::pane::graph_ui::{canvas, wid};
 
 /// A run asked for that missed an input links to its node, and one cancelled does not. With a compound's tab in front, a click brings the main
@@ -50,7 +50,7 @@ fn the_runs_link_brings_the_main_graph_forward() {
     };
     h.complete(missing(true));
     h.prime(2);
-    assert!(h.ui.rect(cause_link_wid()).is_none(), "cancelled");
+    assert!(h.ui.rect(CAUSE_LINK_WID).is_none(), "cancelled");
     h.complete(missing(false));
     h.prime(2);
     let document = h.session.open.document();
@@ -64,11 +64,7 @@ fn the_runs_link_brings_the_main_graph_forward() {
         "one group, the compound in front"
     );
 
-    h.ui.click(
-        h.ui.rect(cause_link_wid())
-            .expect("the link shows")
-            .center(),
-    );
+    h.ui.click(h.ui.rect(CAUSE_LINK_WID).expect("the link shows").center());
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");
     assert!(shown(&h, GraphId::Main));
@@ -112,11 +108,7 @@ fn the_runs_link_selects_and_frames_the_cause() {
         ..RunSummary::default()
     });
     h.prime(2);
-    h.ui.click(
-        h.ui.rect(cause_link_wid())
-            .expect("the link shows")
-            .center(),
-    );
+    h.ui.click(h.ui.rect(CAUSE_LINK_WID).expect("the link shows").center());
     let before = h.session.open.document().main_view.viewport;
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");
@@ -156,11 +148,7 @@ fn the_runs_link_enters_the_compound_of_its_cause() {
         ..RunSummary::default()
     });
     h.prime(2);
-    h.ui.click(
-        h.ui.rect(cause_link_wid())
-            .expect("the link shows")
-            .center(),
-    );
+    h.ui.click(h.ui.rect(CAUSE_LINK_WID).expect("the link shows").center());
     let graph = GraphId::Compound(id);
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");

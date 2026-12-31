@@ -737,7 +737,7 @@ pub(crate) mod test_internals {
         DynamicValue::from_custom(Image::from(raw))
     }
 
-    /// The smallest opaque image a preview card renders, 2×1 RGB8. A card records `Sense::NONE`
+    /// The smallest opaque image a preview card renders, 2×1 RGB8. A card takes no click
     /// until a value is published, so tests of the chip or its viewer tab publish and settle this.
     pub(crate) fn opaque_image_value() -> DynamicValue {
         image_value(USize2::new(2, 1), ColorFormat::RGB_U8)

@@ -4,7 +4,7 @@ mod keyboard;
 pub(crate) mod preferences;
 
 use palantir::{
-    Configure, Modal, Panel, Response, Scroll, SizeSpec, Sizing, Spacing, Text, VAlign, WidgetId,
+    Configure, Modal, Panel, Response, Scroll, Sizing, Spacing, Text, VAlign, WidgetId,
 };
 
 use crate::core::io::preferences::Preferences;
@@ -16,6 +16,9 @@ use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::support;
+
+pub(crate) const MODAL_WID: WidgetId = WidgetId::named("darkroom.sheet");
+pub(crate) const CLOSE_WID: WidgetId = WidgetId::named("darkroom.sheet.close");
 
 /// The preferences' width, in logical px: a path field beside its Browse button, and no wider, so a
 /// label and its control stay in one glance.
@@ -30,31 +33,26 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme, sheet: Sheet, preferences: &Prefe
         Sheet::Keyboard => Sizing::HUG,
     };
     Modal::new()
-        .id(modal_wid())
-        .size((width, Sizing::HUG))
+        .id(MODAL_WID)
+        .width(width)
         .margin(inset)
         .padding(Spacing::ZERO)
         .show(ui, |ui| {
             Panel::hstack()
-                .id_salt("header")
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .padding(Spacing::new(inset, inset, inset, theme.space.sm))
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    Text::new(sheet.label())
-                        .id_salt("title")
-                        .style(&support::title_text(ui, theme))
-                        .show(ui);
-                    support::hspacer(ui, "sheet_spacer");
+                    Text::new(sheet.label()).style(&theme.text.title).show(ui);
+                    support::hspacer(ui);
                     close_button(ui, theme);
                 });
             Scroll::vertical()
                 .id_salt(("page", sheet))
-                .size((Sizing::FILL, Sizing::HUG))
+                .width(Sizing::FILL)
                 .show(ui, |ui| {
                     Panel::vstack()
-                        .id_salt("body")
-                        .size(SizeSpec::FILL_W)
+                        .width(Sizing::FILL)
                         .padding(Spacing::new(inset, theme.space.sm, inset, inset))
                         .show(ui, |ui| match sheet {
                             Sheet::Preferences => PreferencesForm { theme }.show(ui, preferences),
@@ -62,20 +60,11 @@ pub(crate) fn show(ui: &mut Ui, theme: &Theme, sheet: Sheet, preferences: &Prefe
                         });
                 });
         })
-        .response
         .on_close(ui, |_| UiAction::App(AppCommand::Sheet(None)));
 }
 
 fn close_button(ui: &mut Ui, theme: &Theme) -> Response {
-    IconButton::press(Icon::Cross, close_wid(), theme.ink.text, "Close")
+    IconButton::press(Icon::Cross, CLOSE_WID, theme.ink.text, "Close")
         .show(ui, theme)
         .on_click(ui, |_| UiAction::App(AppCommand::Sheet(None)))
-}
-
-pub(crate) fn modal_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.sheet")
-}
-
-pub(crate) fn close_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.sheet.close")
 }

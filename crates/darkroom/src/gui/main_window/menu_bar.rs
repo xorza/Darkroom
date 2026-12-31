@@ -1,6 +1,6 @@
 //! The window's menus, at the left of the top bar.
 
-use palantir::{Align, Configure, MenuBar, MenuItem, MenuSeparator, SizeSpec, WidgetId, fmt};
+use palantir::{Align, Configure, MenuBar, MenuItem, MenuSeparator, Sizing, WidgetId, fmt};
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::gui::command_menu::{self, MENU_BAR, MenuRow, Unavailable};
@@ -8,6 +8,8 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
+
+pub(super) const WID: WidgetId = WidgetId::named("darkroom.menu_bar");
 
 /// [`MENU_BAR`]'s menus, each row a [`Command`](crate::gui::command::Command) raised against
 /// `active`, the active graph.
@@ -18,8 +20,8 @@ pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, recent: &RecentDocuments) 
         });
     };
     MenuBar::new()
-        .id(wid())
-        .size(SizeSpec::HUG)
+        .id(WID)
+        .width(Sizing::HUG)
         .align(Align::LEFT)
         .show(ui, |bar| {
             for spec in &MENU_BAR {
@@ -64,10 +66,6 @@ fn recent_rows(ui: &mut Ui, recent: &RecentDocuments) -> bool {
     any
 }
 
-pub(super) fn wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.menu_bar")
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -87,7 +85,7 @@ mod tests {
     use crate::gui::frame::app_ctx::AppCtx;
     use crate::gui::frame::doc_ctx::DocCtx;
     use crate::gui::graph_ctx::GraphCtx;
-    use crate::gui::main_window::menu_bar::wid;
+    use crate::gui::main_window::menu_bar::WID;
 
     /// The visible widget whose text starts with `label`: a menu row's text is its label, then
     /// its chord.
@@ -100,7 +98,7 @@ mod tests {
 
     /// [`widget`] under the bar, where a chip reads as a command's row does.
     fn menu_row(h: &SessionHarness, label: &str) -> InspectedWidget {
-        let bar = h.ui.rect(wid()).expect("the bar").max().y;
+        let bar = h.ui.rect(WID).expect("the bar").max().y;
         h.ui.widgets(Some(label))
             .into_iter()
             .filter(|widget| widget.rect.min.y >= bar)

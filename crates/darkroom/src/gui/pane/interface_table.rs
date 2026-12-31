@@ -8,8 +8,8 @@
 //!   enter and leave.
 
 use palantir::{
-    Block, Checkbox, ComboBox, Configure, Panel, Response, Scroll, Sense, SizeSpec, Sizing, Text,
-    TextEdit, TextEvent, VAlign, Visibility, WidgetId,
+    Block, Checkbox, ComboBox, Configure, Panel, Response, Scroll, Sense, Sizing, Text, TextEdit,
+    TextEvent, VAlign, Visibility, WidgetId,
 };
 use scenarium::{CompoundId, DataType, EventDecl, GraphId, InputDecl, Interface, PortId};
 
@@ -76,7 +76,7 @@ impl<'a> InterfaceTable<'a> {
         // A pane narrower than the columns scrolls the table alone, and keeps its other rows whole.
         let scroll = Scroll::horizontal().id(wid.with("scroll"));
         scroll
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .show(ui, |ui| self.body(ui, interface));
     }
 
@@ -89,8 +89,8 @@ impl<'a> InterfaceTable<'a> {
         let (theme, document) = (graph_ctx.theme(), graph_ctx.document());
         Panel::vstack()
             .id(wid)
-            .size(SizeSpec::FILL_W)
-            .min_size((TABLE_WIDTH_MIN, 0.0))
+            .width(Sizing::FILL)
+            .min_width(TABLE_WIDTH_MIN)
             .gap(theme.space.sm)
             .show(ui, |ui| {
                 self.heading(ui);
@@ -99,8 +99,7 @@ impl<'a> InterfaceTable<'a> {
                 // interface and stays.
                 let read_only = document.read_only(GraphId::Compound(compound));
                 Panel::vstack()
-                    .id_salt("ports")
-                    .size(SizeSpec::FILL_W)
+                    .width(Sizing::FILL)
                     .gap(theme.space.sm)
                     .disabled(read_only.is_some())
                     .show(ui, |ui| {
@@ -127,14 +126,11 @@ impl<'a> InterfaceTable<'a> {
     fn heading(self, ui: &mut Ui) {
         let (theme, id) = (self.graph_ctx.theme(), self.compound);
         Panel::hstack()
-            .id_salt("heading")
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                Text::new("Interface")
-                    .style(&support::heading_text(ui, theme))
-                    .show(ui);
-                support::hspacer(ui, "heading_spacer");
+                Text::new("Interface").style(&theme.text.heading).show(ui);
+                support::hspacer(ui);
                 let shared = self.graph_ctx.document().sides[&id].marks.shared;
                 let checkbox = Checkbox::new(shared)
                     .id(shared_wid(self.wid))
@@ -169,7 +165,7 @@ impl<'a> InterfaceTable<'a> {
         };
         Panel::vstack()
             .id_salt(caption)
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .gap(theme.space.xs)
             .show(ui, |ui| {
                 let count = rows.len();
@@ -211,17 +207,16 @@ impl<'a> InterfaceTable<'a> {
             if let Some(data_type) = row.data_type {
                 self.type_picker(ui, row, data_type);
             } else {
-                blank(ui, "type", TYPE_WIDTH);
+                blank(ui, TYPE_WIDTH);
             }
             if let Some(input) = row.input {
                 Panel::hstack()
-                    .id_salt("default_cell")
                     .size((default_width(theme), Sizing::FILL))
                     .gap(theme.space.xs)
                     .child_align(VAlign::Center)
                     .show(ui, |ui| self.default(ui, row, input, tools));
             } else {
-                blank(ui, "default", default_width(theme));
+                blank(ui, default_width(theme));
             }
             for (icon, part, tooltip, shift, at_end) in [
                 (Icon::Up, "earlier", "Move up", Shift::Earlier, row.first),
@@ -288,8 +283,7 @@ impl<'a> InterfaceTable<'a> {
         let target = ConstTarget::InterfaceDefault { compound, port };
         if let Some(value) = &input.default_value {
             Panel::hstack()
-                .id_salt("editor_cell")
-                .size(SizeSpec::FILL)
+                .size(Sizing::FILL)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
                     let editor = ConstEditor {
@@ -339,23 +333,20 @@ impl<'a> InterfaceTable<'a> {
             return;
         };
         Panel::vstack()
-            .id_salt("Trigger")
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .gap(theme.space.xs)
             .show(ui, |ui| {
-                Text::new("Trigger")
-                    .style(&support::caption_text(ui, theme))
-                    .show(ui);
+                Text::new("Trigger").style(&theme.text.caption).show(ui);
                 let tools = row_visibility(ui, wid("row"));
                 row_panel(theme, wid("row")).show(ui, |ui| {
                     PortDot::BLANK.show(ui, theme, wid("dot"));
                     name_field(ui, theme, wid("name"), &trigger.name)
                         .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
-                    blank(ui, "type", TYPE_WIDTH);
-                    blank(ui, "default", default_width(theme));
+                    blank(ui, TYPE_WIDTH);
+                    blank(ui, default_width(theme));
                     // No moves, as an interface has one trigger at most.
-                    for salt in ["earlier", "later"] {
-                        blank(ui, salt, theme.icon.control.side());
+                    for _ in 0..2 {
+                        blank(ui, theme.icon.control.side());
                     }
                     let tooltip = "Remove the trigger, and every wire on it";
                     IconButton::press(Icon::Bin, wid("remove"), theme.ink.text, tooltip)
@@ -405,21 +396,17 @@ fn name_field(ui: &mut Ui, theme: &Theme, wid: WidgetId, name: &str) -> Response
     TextEdit::new(name)
         .id(wid)
         .style(&theme.const_editor.field)
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .show(ui)
 }
 
 /// A column's room in a row that has nothing there, so each column has one edge down the table.
-fn blank(ui: &mut Ui, salt: &'static str, width: f32) {
-    Block::new()
-        .id_salt(salt)
-        .size((width, Sizing::HUG))
-        .show(ui);
+fn blank(ui: &mut Ui, width: f32) {
+    Block::new().width(width).show(ui);
 }
 
 /// The names of the columns `side` has, over them.
 fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static str) {
-    let style = support::caption_text(ui, theme);
     let (type_caption, default_caption) = match side {
         InterfaceSide::Inputs => ("Type", "Default"),
         InterfaceSide::Outputs => ("Type", ""),
@@ -427,20 +414,18 @@ fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static s
     };
     let tools = 3.0 * theme.icon.control.side() + 2.0 * theme.space.xs;
     Panel::hstack()
-        .id_salt("captions")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .gap(theme.space.xs)
         .show(ui, |ui| {
-            for (salt, text, width) in [
-                ("name", caption, Sizing::FILL),
-                ("type", type_caption, TYPE_WIDTH.into()),
-                ("default", default_caption, default_width(theme).into()),
-                ("tools", "", tools.into()),
+            for (text, width) in [
+                (caption, Sizing::FILL),
+                (type_caption, TYPE_WIDTH.into()),
+                (default_caption, default_width(theme).into()),
+                ("", tools.into()),
             ] {
                 Text::new(text)
-                    .id_salt(salt)
-                    .style(&style)
-                    .size((width, Sizing::HUG))
+                    .style(&theme.text.caption)
+                    .width(width)
                     .show(ui);
             }
         });

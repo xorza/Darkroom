@@ -143,7 +143,7 @@ fn default_wiring_and_menu_tweak() {
     }
     assert_eq!(theme.bar.panel.paint.shadow, palantir::Shadow::NONE);
     assert_eq!(theme.bar.panel.corners, menu.panel.corners);
-    assert!(ui.widgets.modal.panel_material.is_none());
+    assert!(ui.widgets.modal.material.is_none());
     assert_eq!(
         ui.widgets.modal.panel.paint.fill,
         p.node_bg.into(),
@@ -161,8 +161,8 @@ fn default_wiring_and_menu_tweak() {
     );
 }
 
-/// Every palantir widget resolves its text to the type scale's body, not to palantir's 16 px
-/// default: the ambient size is the body tier, and no look pins a size of its own.
+/// Every palantir widget resolves its text to the type scale's body, not to palantir's default: the
+/// ambient text is the body tier whole, and no look pins a size of its own.
 #[test]
 fn every_palantir_widget_resolves_to_the_body_tier() {
     let SchemeTheme {
@@ -170,7 +170,8 @@ fn every_palantir_widget_resolves_to_the_body_tier() {
         palantir,
     } = SchemeTheme::new(ColorScheme::Dark);
     let ui = &palantir;
-    assert_eq!(ui.base.text.font_size, theme.font.body);
+    assert_eq!(ui.base.text, theme.text.body);
+    assert_eq!(theme.text.body.font_size, theme.font.body);
     let looks = [
         ("button", &ui.widgets.button.unselected),
         ("menu bar title", &ui.widgets.menu_bar.title.unselected),
@@ -383,7 +384,7 @@ fn themes_hand_out_each_schemes_theme() {
         let loaded = themes.get(scheme).load(&mut assets);
         h.edit_settings(|settings| {
             *settings.theme_mut(scheme) = loaded;
-            settings.preferences.scheme = palantir::Preference::Fixed(scheme);
+            settings.preferences.color_scheme = palantir::Preference::Fixed(scheme);
         });
         h.frame(|_| {});
         let ui = h.window();
@@ -406,7 +407,7 @@ fn the_canvas_fades_with_the_window_around_it() {
         for scheme in ColorScheme::ALL {
             *settings.theme_mut(scheme) = themes.get(scheme).load(&mut assets);
         }
-        settings.preferences.scheme = palantir::Preference::Fixed(ColorScheme::Dark);
+        settings.preferences.color_scheme = palantir::Preference::Fixed(ColorScheme::Dark);
     });
     let grounds = |h: &mut palantir::Harness| {
         let mut read = None;
@@ -423,7 +424,7 @@ fn the_canvas_fades_with_the_window_around_it() {
     }
 
     h.edit_settings(|settings| {
-        settings.preferences.scheme = palantir::Preference::Fixed(ColorScheme::Light);
+        settings.preferences.color_scheme = palantir::Preference::Fixed(ColorScheme::Light);
     });
     assert_eq!(grounds(&mut h), (dark, dark), "the fade starts at the old");
     h.advance(Duration::from_millis(100));

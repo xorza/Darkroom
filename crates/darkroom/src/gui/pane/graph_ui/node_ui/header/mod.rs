@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 
 use palantir::{
-    Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, ProgressBar,
-    SizeSpec, Sizing, Spacing, VAlign, Visibility, WidgetId,
+    Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, ProgressBar, Sizing,
+    Spacing, VAlign, Visibility, WidgetId,
 };
 use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, ProgramId, TriggerPort};
 
@@ -100,8 +100,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     let (theme, node) = (record.node.theme(), record.node);
     let words = record.draw_ctx.words();
     Panel::hstack()
-        .id_salt("header")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .padding(card::band_padding(theme))
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
@@ -112,9 +111,8 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                 own_trigger(ui, record);
             }
             Panel::hstack()
-                .id_salt("header_words")
                 .visibility(words)
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -124,7 +122,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                         node,
                         wid::of_node("compound_mark", node.graph_ctx.graph(), node.node_id),
                     );
-                    support::hspacer(ui, "header_spacer");
+                    support::hspacer(ui);
                     controls(ui, record);
                 });
         });
@@ -168,7 +166,6 @@ fn controls(ui: &mut Ui, record: &NodeRecord<'_>) {
 fn progress_line(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
     let inset = node.theme().space.md;
     Panel::hstack()
-        .id_salt("progress_line")
         .visibility(words)
         .size((Sizing::FILL, PROGRESS_LINE_THICKNESS))
         .padding(Spacing::xy(inset, 0.0))
@@ -180,7 +177,7 @@ fn progress_line(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
                         node.graph_ctx.graph(),
                         node.node_id,
                     ))
-                    .size(SizeSpec::FILL)
+                    .size(Sizing::FILL)
                     .show(ui);
             }
         });
@@ -351,7 +348,7 @@ fn title(ui: &mut Ui, record: &NodeRecord<'_>) {
         .bold()
         .max_chars(format::NAME_MAX_CHARS)
         .editable(!node.ghost() && !node.read_only())
-        .min_size((NODE_NAME_MIN_WIDTH, 0.0))
+        .min_width(NODE_NAME_MIN_WIDTH)
         .show(ui)
         .on_commit(ui, move |to| {
             UiAction::edit(graph, GraphIntent::RenameNode { node_id, to })

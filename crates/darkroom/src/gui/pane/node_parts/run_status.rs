@@ -1,6 +1,6 @@
 //! [`RunStatus`]: the last run's word on a node, as its footer and the inspector's chip draw it.
 
-use palantir::{Configure, Panel, Rect, RgbaF32, SizeSpec, Spinner, Text, TextStyle, VAlign, fmt};
+use palantir::{Configure, Panel, Rect, RgbaF32, Spinner, Text, VAlign, fmt};
 use scenarium::NodeStep;
 
 use crate::core::worker_record::{ExecStatus, SkipCause};
@@ -37,8 +37,6 @@ impl<'a> RunStatus<'a> {
         let Self { status } = self;
         let color = theme.exec_ink(status);
         Panel::hstack()
-            .id_salt("run_status")
-            .size(SizeSpec::HUG)
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| match status {
@@ -72,30 +70,16 @@ impl<'a> RunStatus<'a> {
 
 fn cross(ui: &mut Ui, theme: &Theme, color: RgbaF32) {
     let side = theme.icon.inline.icon;
-    Panel::zstack()
-        .id_salt("run_status_cross")
-        .size(side)
-        .show(ui, |ui| {
-            Icon::Cross.draw(ui, Rect::new(0.0, 0.0, side, side), color);
-        });
-}
-
-/// The run time's style: the figure face, in the status ink.
-fn run_time_style(ui: &Ui, theme: &Theme, color: RgbaF32) -> TextStyle {
-    TextStyle {
-        color,
-        ..support::figure_text(ui, theme)
-    }
+    Panel::zstack().size(side).show(ui, |ui| {
+        Icon::Cross.draw(ui, Rect::new(0.0, 0.0, side, side), color);
+    });
 }
 
 fn run_time(ui: &mut Ui, theme: &Theme, secs: f64, color: RgbaF32) {
     let elapsed = fmt!(ui, "{}", Elapsed::new(secs));
-    let style = run_time_style(ui, theme, color);
+    let style = theme.text.small_figure.with_color(color);
     let floor = support::figure_width(ui, &style, RUN_TIME_GLYPHS);
-    Text::new(elapsed)
-        .style(&style)
-        .min_size((floor, 0.0))
-        .show(ui);
+    Text::new(elapsed).style(&style).min_width(floor).show(ui);
 }
 
 /// `Registering 12 / 80`: the count's floor is its width at the last step, so the node's right edge
@@ -103,19 +87,16 @@ fn run_time(ui: &mut Ui, theme: &Theme, secs: f64, color: RgbaF32) {
 fn node_step(ui: &mut Ui, theme: &Theme, step: NodeStep, color: RgbaF32) {
     let NodeStep { label, done, total } = step;
     word(ui, theme, label, color);
-    let style = run_time_style(ui, theme, color);
+    let style = theme.text.small_figure.with_color(color);
     let count = fmt!(ui, "{done} / {total}");
     let digits = total.checked_ilog10().map_or(1, |power| power + 1);
     let glyphs = u8::try_from(2 * digits + 3).expect("two counts take at most 43 glyphs");
     let floor = support::figure_width(ui, &style, glyphs);
-    Text::new(count)
-        .style(&style)
-        .min_size((floor, 0.0))
-        .show(ui);
+    Text::new(count).style(&style).min_width(floor).show(ui);
 }
 
 fn word(ui: &mut Ui, theme: &Theme, text: &'static str, color: RgbaF32) {
-    let style = support::colored_text(ui, color, theme.font.caption);
+    let style = theme.text.small.with_color(color);
     Text::new(text).style(&style).show(ui);
 }
 
@@ -140,10 +121,9 @@ mod tests {
         let id = |i: usize| WidgetId::from_hash(("run_time", i));
         let mut floor = 0.0;
         h.frame(|ui| {
-            let style = run_time_style(ui, &theme, RgbaF32::WHITE);
+            let style = theme.text.small_figure;
             floor = support::figure_width(ui, &style, RUN_TIME_GLYPHS);
             for (i, &s) in secs.iter().enumerate() {
-                let style = run_time_style(ui, &theme, RgbaF32::WHITE);
                 Text::new(Elapsed::new(s).to_string())
                     .id(id(i))
                     .style(&style)

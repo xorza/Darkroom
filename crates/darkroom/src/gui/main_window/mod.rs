@@ -17,7 +17,7 @@ pub(crate) mod top_bar;
 use std::collections::{BTreeMap, HashMap};
 
 use palantir::{
-    Configure, DockTabs, DockView, Panel, Recording, Scroll, SizeSpec, TabOverflow, WidgetId,
+    Configure, DockTabs, DockView, Panel, Recording, Scroll, Sizing, TabOverflow, WidgetId,
 };
 use scenarium::{CompoundId, GraphId};
 
@@ -63,14 +63,10 @@ pub(crate) struct MainWindow {
 
 impl MainWindow {
     /// Every pane's id derives from it.
-    pub(crate) fn dock_wid() -> WidgetId {
-        WidgetId::from_hash("darkroom.dock")
-    }
+    pub(crate) const DOCK_WID: WidgetId = WidgetId::named("darkroom.dock");
 
     /// The stack a tab that fills the window is recorded into.
-    pub(crate) fn filled_wid() -> WidgetId {
-        WidgetId::from_hash("darkroom.filled")
-    }
+    pub(crate) const FILLED_WID: WidgetId = WidgetId::named("darkroom.filled");
 
     /// Ready the window for the frame's actions: drop what it keeps for a subject the document no
     /// longer holds, and land each framing that waited for the last record's layout.
@@ -139,26 +135,23 @@ impl MainWindow {
                 preferences: preferences.viewer,
             },
         };
-        Panel::zstack().size(SizeSpec::FILL).show(ui, |ui| {
+        Panel::zstack().size(Sizing::FILL).show(ui, |ui| {
             if let Some(tab) = ctx.document().workspace().filled() {
-                let size = ui.tracked_size(Self::filled_wid());
+                let size = ui.tracked_size(Self::FILLED_WID);
                 Panel::zstack()
-                    .id(Self::filled_wid())
-                    .size(SizeSpec::FILL)
+                    .id(Self::FILLED_WID)
+                    .size(Sizing::FILL)
                     .show(ui, |ui| panes.body(ui, tab, size));
             } else {
-                Panel::vstack()
-                    .id_salt("panes")
-                    .size(SizeSpec::FILL)
-                    .show(ui, |ui| {
-                        top_bar::show(ui, ctx, &preferences.recent, process_memory);
-                        DockView::new(ctx.document().workspace().layout())
-                            .id(Self::dock_wid())
-                            .min_pane(MIN_PANE)
-                            .overflow(TabOverflow::Menu)
-                            .show(ui, &mut panes)
-                            .on_event(ui, |op| UiAction::navigate(Navigation::Arrange(op)));
-                    });
+                Panel::vstack().size(Sizing::FILL).show(ui, |ui| {
+                    top_bar::show(ui, ctx, &preferences.recent, process_memory);
+                    DockView::new(ctx.document().workspace().layout())
+                        .id(Self::DOCK_WID)
+                        .min_pane(MIN_PANE)
+                        .overflow(TabOverflow::Menu)
+                        .show(ui, &mut panes)
+                        .on_event(ui, |op| UiAction::navigate(Navigation::Arrange(op)));
+                });
             }
             notes::show(ui, ctx, status);
         });

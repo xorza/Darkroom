@@ -4,8 +4,8 @@
 //! dragging, the breaker and the input wire come from the node machinery.
 
 use palantir::{
-    Align, Chrome, ComboBox, Configure, CursorIcon, Fit, ImagePaint, Panel, Sense, Shape, SizeSpec,
-    Sizing, Text, TextWrap, VAlign, Visibility, fmt,
+    Align, Chrome, ComboBox, Configure, CursorIcon, Fit, ImagePaint, Panel, Shape, Sizing, Text,
+    TextWrap, VAlign, Visibility, fmt,
 };
 
 use crate::core::document::navigation::Navigation;
@@ -21,7 +21,6 @@ use crate::gui::pane::graph_ui::wid;
 use crate::gui::state::preview_store::StoredContent;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::support;
 
 /// The picture's width over its height on a card of the least width: the 3:2 of a camera's sensor,
 /// so its image fills the area from edge to edge.
@@ -70,8 +69,6 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
         .size((Sizing::FILL, picture_height(theme)))
         .chrome(Chrome::new(theme.canvas.bg))
         .child_align(Align::CENTER)
-        // Only an image opens a viewer, so only an image is clickable.
-        .sense(if has_image { Sense::CLICK } else { Sense::NONE })
         .show(ui, |ui| {
             if let Some(image) = stored.and_then(StoredContent::image) {
                 ui.add_shape(
@@ -83,14 +80,8 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                 // that failed to prepare, in the body ink; having nothing takes the muted ink of
                 // every empty state.
                 let (text, style) = match stored.and_then(StoredContent::message) {
-                    Some(message) => (
-                        fmt!(ui, "{message}"),
-                        support::sized_text(ui, theme.font.caption),
-                    ),
-                    None => (
-                        ui.intern(absent_label(node)),
-                        support::muted_text(ui, theme, theme.font.caption),
-                    ),
+                    Some(message) => (fmt!(ui, "{message}"), theme.text.small),
+                    None => (ui.intern(absent_label(node)), theme.text.small_muted),
                 };
                 Text::new(text)
                     .style(&style)
@@ -100,13 +91,13 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
                     .show(ui);
             }
             display(ui, record);
-        })
-        .response;
+        });
     if content.is_hovered() {
-        ui.request_cursor(CursorIcon::Pointer);
+        ui.set_cursor(CursorIcon::Pointer);
     }
     // The card's one action: show this node's value at full resolution in the viewer that follows
     // the active preview. Navigation, not a graph edit, as the pane arrangement is the dock's.
+    // Without an image a press reaches the node's body.
     if has_image {
         let program_id = node
             .program_id()
@@ -130,7 +121,6 @@ fn display(ui: &mut Ui, record: &NodeRecord<'_>) {
     }
     let theme = node.theme();
     Panel::hstack()
-        .id_salt("preview_display")
         .size((Sizing::FILL, theme.row_height()))
         .align(Align::BOTTOM)
         .margin(theme.space.sm)
@@ -142,12 +132,11 @@ fn display(ui: &mut Ui, record: &NodeRecord<'_>) {
 pub(super) fn image_facts(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
     let theme = node.theme();
     let image = stored(node).and_then(StoredContent::image);
-    let line = card::figure_style(ui, theme).block_height(1);
+    let line = theme.text.small_figure_muted.block_height(1);
     Panel::hstack()
-        .id_salt("preview_info")
         .visibility(words)
-        .size(SizeSpec::FILL_W)
-        .min_size((0.0, line))
+        .width(Sizing::FILL)
+        .min_height(line)
         .gap(theme.space.md)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
@@ -157,8 +146,6 @@ pub(super) fn image_facts(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
             card::bare_value(ui, theme, PixelSize(image.preview.native_size));
             card::bare_value(ui, theme, image.preview.native_format);
             Panel::hstack()
-                .id_salt("preview_info_size")
-                .size(SizeSpec::HUG)
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
@@ -338,7 +325,7 @@ mod tests {
         let node = fixture.add(&preview_func::func(Arc::default()));
         let mut h = CanvasHarness::new(fixture);
         // The run projection `App` would have filled from a completed run:
-        // without a value the card records `Sense::NONE` and swallows the click.
+        // without a value the card takes no click.
         h.ctx.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),

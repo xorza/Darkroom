@@ -27,6 +27,11 @@ use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 
+pub(crate) const SEARCH_FIELD_WID: WidgetId = WidgetId::named("darkroom.palette.search");
+pub(crate) const SEARCH_ROW_WID: WidgetId = WidgetId::named("darkroom.palette.search_row");
+pub(crate) const DESCRIPTION_WID: WidgetId = WidgetId::named("darkroom.palette.description");
+pub(crate) const RESULTS_WID: WidgetId = WidgetId::named("darkroom.palette.results");
+
 /// What an open palette picks a node for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Purpose {
@@ -98,7 +103,7 @@ impl Search {
 
     /// Have the list show the focused row, as the query or a key moved it.
     fn reveal(&self, commands: &mut UiCommands) {
-        Scroll::reveal(commands, results_wid(), node_palette::row_wid(self.focused));
+        Scroll::reveal(commands, RESULTS_WID, node_palette::row_wid(self.focused));
     }
 
     /// List the rows anew: the focus stays on its row, or goes to the first where that row went.
@@ -124,7 +129,7 @@ impl NewNodeUi {
         let palette = self.palette(stage.ctx);
         self.search.list(&palette);
         // One opened again before the last was gone from a record keeps that one's scroll.
-        Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
+        Scroll::set_offset(stage.commands, RESULTS_WID, Vec2::ZERO);
     }
 
     /// Does what a person did in the open palette.
@@ -168,15 +173,15 @@ impl NewNodeUi {
         let palette = self.palette(stage.ctx);
         self.search.category = idx.and_then(|idx| palette.category(&self.search, idx));
         self.search.list(&palette);
-        Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
-        stage.commands.focus(search_field_wid());
+        Scroll::set_offset(stage.commands, RESULTS_WID, Vec2::ZERO);
+        stage.commands.focus(SEARCH_FIELD_WID);
     }
 
     /// Focus the row the pointer moved onto, at `at`. A row that a scroll brought under a pointer at
     /// rest takes no focus from the arrow keys.
     fn point(&mut self, at: Vec2, window: &Window) {
         let holds = |wid| window.rect(wid).is_some_and(|rect| rect.contains(at));
-        if holds(results_wid())
+        if holds(RESULTS_WID)
             && let Some(idx) =
                 (0..self.search.rows.len()).find(|&idx| holds(node_palette::row_wid(idx)))
         {
@@ -277,22 +282,6 @@ const POPUP_SIZE: Size = Size::new(560.0, 490.0);
 /// Floor under the palette's size: a window too small for the theme's cap still gets a search field
 /// and a few rows.
 const POPUP_SIZE_MIN: Size = Size::new(320.0, 200.0);
-
-pub(crate) fn search_field_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.palette.search")
-}
-
-pub(crate) fn search_row_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.palette.search_row")
-}
-
-pub(crate) fn description_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.palette.description")
-}
-
-pub(crate) fn results_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.palette.results")
-}
 
 #[cfg(test)]
 mod tests;

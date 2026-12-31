@@ -35,9 +35,9 @@ use crate::gui::command::Command;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::main_window::sheet::preferences::library_folder_wid;
-use crate::gui::main_window::sheet::{close_wid, modal_wid};
-use crate::gui::main_window::start::{self, open_image_wid};
+use crate::gui::main_window::sheet::preferences::LIBRARY_FOLDER_WID;
+use crate::gui::main_window::sheet::{CLOSE_WID, MODAL_WID};
+use crate::gui::main_window::start::{self, OPEN_IMAGE_WID};
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::wid;
@@ -2670,7 +2670,7 @@ fn a_chord_acts_on_what_the_open_field_holds() {
 
     let mut t = typed(QualityField::Node);
     t.press(Command::ShowSheet(Sheet::Preferences));
-    assert!(t.ui.rect(modal_wid()).is_some());
+    assert!(t.ui.rect(MODAL_WID).is_some());
     assert_eq!(t.quality(), 7, "the preferences cover it");
 
     let mut t = typed(QualityField::Inspector);
@@ -2751,7 +2751,7 @@ fn an_empty_project_starts_from_a_picture_or_a_recent_project() {
 
     let text = dir.join("a.txt");
     app.dialogs.queue(DialogAnswer::Path(text));
-    ui.click(open_image_wid());
+    ui.click(OPEN_IMAGE_WID);
     settle(&mut ui, &mut app);
     assert!(app.session.open.document().graphs.main().is_empty());
     assert!(app.status.cur().is_some(), "no node loads it");
@@ -2760,7 +2760,7 @@ fn an_empty_project_starts_from_a_picture_or_a_recent_project() {
     let bytes = include_bytes!("../../../assets/icons/darkroom-256.png");
     fs::write(&picture, bytes).unwrap();
     app.dialogs.queue(DialogAnswer::Path(picture.clone()));
-    ui.click(open_image_wid());
+    ui.click(OPEN_IMAGE_WID);
     settle(&mut ui, &mut app);
     assert_eq!(app.status.cur(), None);
     let document = app.session.open.document();
@@ -2785,7 +2785,7 @@ fn an_empty_project_starts_from_a_picture_or_a_recent_project() {
     );
     let viewer = TabRef::Viewer(ViewTarget::Active);
     assert!(document.workspace().shown_tabs().any(|tab| tab == viewer));
-    assert_eq!(ui.rect(start::wid()), None);
+    assert_eq!(ui.rect(start::WID), None);
     let pane = ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
     let node = ui.rect(wid::body(GraphId::Main, node_id)).unwrap();
     let off = (node.center() - pane.center()).abs().max_element();
@@ -2794,7 +2794,7 @@ fn an_empty_project_starts_from_a_picture_or_a_recent_project() {
     app.run_now(AppCommand::Undo);
     settle(&mut ui, &mut app);
     assert!(app.session.open.document().graphs.main().is_empty());
-    assert!(ui.rect(start::wid()).is_some());
+    assert!(ui.rect(start::WID).is_some());
 }
 
 /// A sheet opens over the window by its command, holds the window's chords back, and closes by its
@@ -2808,12 +2808,12 @@ fn a_sheet_covers_the_window_until_it_is_closed() {
         ui.key(Command::ShowSheet(Sheet::Preferences).chord_keys());
         frame(ui, app);
         frame(ui, app);
-        assert!(ui.rect(modal_wid()).is_some(), "premise: open");
+        assert!(ui.rect(MODAL_WID).is_some(), "premise: open");
     };
     let is_open = |ui: &mut Harness, app: &mut App| {
         frame(ui, app);
         frame(ui, app);
-        ui.rect(modal_wid()).is_some()
+        ui.rect(MODAL_WID).is_some()
     };
     frame(&mut ui, &mut app);
 
@@ -2821,7 +2821,7 @@ fn a_sheet_covers_the_window_until_it_is_closed() {
     ui.key(Command::Quit.chord_keys());
     assert!(is_open(&mut ui, &mut app));
     assert!(!app.quit_flag().is_raised(), "the chord is held back");
-    ui.click(close_wid());
+    ui.click(CLOSE_WID);
     assert!(!is_open(&mut ui, &mut app), "its button");
 
     open(&mut ui, &mut app);
@@ -2829,7 +2829,7 @@ fn a_sheet_covers_the_window_until_it_is_closed() {
     assert!(!is_open(&mut ui, &mut app), "Esc");
 
     open(&mut ui, &mut app);
-    ui.click(library_folder_wid());
+    ui.click(LIBRARY_FOLDER_WID);
     frame(&mut ui, &mut app);
     ui.type_text("/shared");
     frame(&mut ui, &mut app);
@@ -2856,7 +2856,7 @@ fn a_quit_keeps_the_preference_being_typed() {
     for _ in 0..3 {
         frame(&mut ui, &mut app);
     }
-    ui.click(library_folder_wid());
+    ui.click(LIBRARY_FOLDER_WID);
     frame(&mut ui, &mut app);
     ui.type_text("/shared");
     frame(&mut ui, &mut app);

@@ -3,7 +3,7 @@
 //! the tie's wires, a press selects it and starts the group drag, and the knob's drag turns the band.
 
 use glam::Vec2;
-use palantir::{Canvas, CanvasScope, Configure, Panel, Sense};
+use palantir::{Canvas, CanvasScope, Configure, Panel};
 use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
@@ -89,9 +89,7 @@ fn record_tiles(canvas: &mut CanvasScope<'_, Ui>, graph: GraphId, tie: TieId, ax
                         Panel::zstack()
                             .id(wid::tie_tile(graph, tie, idx))
                             .size(tile.size)
-                            .sense(Sense::CLICK | Sense::DRAG)
                             .show(ui, |_| {})
-                            .response
                     });
                     handle::item(canvas.ui(), tile, graph, ItemId::Tie(tie));
                 }
@@ -104,9 +102,7 @@ fn record_knob(canvas: &mut CanvasScope<'_, Ui>, graph: GraphId, tie: TieId, cen
         Panel::zstack()
             .id(wid::tie_knob(graph, tie))
             .size(KNOB_HIT_RADIUS * 2.0)
-            .sense(Sense::CLICK | Sense::DRAG)
             .show(ui, |_| {})
-            .response
     });
     let ui = canvas.ui();
     handle::drags(ui, knob, graph, Grip::Knob(tie));

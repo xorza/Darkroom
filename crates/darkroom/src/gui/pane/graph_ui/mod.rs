@@ -31,8 +31,7 @@ use std::iter;
 
 use glam::Vec2;
 use palantir::{
-    Canvas, Chrome, ClipMode, Configure, EditableLabel, Menu, Panel, Sense, Size, SizeSpec,
-    TranslateScale,
+    Canvas, Chrome, ClipMode, Configure, EditableLabel, Menu, Panel, Size, Sizing, TranslateScale,
 };
 use scenarium::{CompoundId, GraphId};
 
@@ -245,16 +244,13 @@ impl GraphUi {
         self.palette.record(ui, graph_ctx);
         scene.lit = tie_menu::show(ui, graph_ctx, &scene.ties);
         // The bars record after the canvas, so they hit-test above it.
-        Panel::zstack()
-            .id_salt("graph_pane")
-            .size(SizeSpec::FILL)
-            .show(ui, |ui| {
-                self.record_canvas(ui, graph_ctx, scene, pane);
-                if let GraphId::Compound(compound) = graph_ctx.graph() {
-                    self.header.show(ui, graph_ctx, compound);
-                }
-                zoom_bar::show(ui, graph_ctx);
-            });
+        Panel::zstack().size(Sizing::FILL).show(ui, |ui| {
+            self.record_canvas(ui, graph_ctx, scene, pane);
+            if let GraphId::Compound(compound) = graph_ctx.graph() {
+                self.header.show(ui, graph_ctx, compound);
+            }
+            zoom_bar::show(ui, graph_ctx);
+        });
     }
 
     /// `pane` is the canvas's size as last laid out.
@@ -287,16 +283,14 @@ impl GraphUi {
         };
 
         // Outer canvas: covers the pane, paints the background and owns input routing for the bare
-        // canvas. `DRAG` is the middle-button pan (left-drag is the rubber band), `SCROLL` a wheel's
-        // zoom and a touchpad's pan, `PINCH` a zoom about the cursor.
+        // canvas, by the rows of `handle::canvas`.
         //
         // The rect clip pins the inner subtree's `paint_rect`s to the outer rect: without it, at
         // high zoom one off-screen node panel's screen rect can dwarf the surface and trip
         // `Damage::Full` every pan/zoom tick.
         let outer = Canvas::new()
             .id(canvas::outer_wid(graph_ctx.graph()))
-            .size(SizeSpec::FILL)
-            .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
+            .size(Sizing::FILL)
             .clip(ClipMode::Rect)
             .chrome(Chrome::new(theme.canvas.bg))
             .show(ui, |canvas| {
@@ -306,7 +300,7 @@ impl GraphUi {
                 }
                 Canvas::new()
                     .id(canvas::inner_wid(graph_ctx.graph()))
-                    .size(SizeSpec::FILL)
+                    .size(Sizing::FILL)
                     .transform(TranslateScale::new(camera.pan, camera.zoom))
                     .show(ui, |canvas| {
                         // Built outside the probe scope so both passes read the same refs.
@@ -384,8 +378,7 @@ impl GraphUi {
                             | None => {}
                         }
                     });
-            })
-            .response;
+            });
         handle::canvas(ui, outer, graph_ctx.graph());
     }
 }

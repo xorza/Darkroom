@@ -25,21 +25,25 @@ impl ScrollFrame {
     /// What `scroll` does on a surface of `pane`'s size.
     pub(crate) fn new(window: &Window, scroll: ScrollInput, pane: Size) -> Self {
         let ScrollInput {
-            delta, local, mods, ..
+            wheel,
+            zoom,
+            local,
+            mods,
+            ..
         } = scroll;
-        let line_px = window.theme().text.line_height();
+        let line_height = window.theme().text.line_height();
         let (scrolled, turned) = if mods.contains(Modifiers::CTRL) {
-            (Vec2::ZERO, delta.wheel_zoom(NOTCH_ZOOM, line_px))
+            (Vec2::ZERO, wheel.wheel_zoom(NOTCH_ZOOM, line_height))
         } else {
             (
-                Vec2::new(delta.pan(line_px, pane).x, delta.wheel.pixels.y),
-                ZoomFactor::from_wheel(NOTCH_ZOOM, delta.wheel.notches.y),
+                Vec2::new(wheel.pan(line_height, pane).x, wheel.pixels.y),
+                ZoomFactor::from_wheel(NOTCH_ZOOM, wheel.notches.y),
             )
         };
         Self {
             pivot: local,
             scrolled,
-            zoom: turned.combine(delta.zoom),
+            zoom: turned.compose(zoom),
         }
     }
 }

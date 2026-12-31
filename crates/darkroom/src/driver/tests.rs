@@ -13,8 +13,8 @@ use glam::{UVec2, Vec2, vec2};
 use lens::DisplayStretch;
 use palantir::PlayStep as PalantirAction;
 use palantir::{
-    ColorScheme, DockDrop, DockOperation, Image, LocateError, PlayError, PointerButton, Rect,
-    ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
+    ColorScheme, DockDrop, DockOperation, DockView, Image, LocateError, PlayError, PointerButton,
+    Rect, ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
 };
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
@@ -235,7 +235,10 @@ fn clicks_drags_and_keys_edit_the_document() {
     let before = placed(&driver, BRIGHTNESS);
     let header = header(BRIGHTNESS);
     driver
-        .play_all(&[drag(header.clone(), header.offset(Vec2::new(120.0, 300.0)))])
+        .play_all(&[drag(
+            header.clone(),
+            header.with_offset(Vec2::new(120.0, 300.0)),
+        )])
         .unwrap();
     assert_eq!(
         placed(&driver, BRIGHTNESS),
@@ -460,7 +463,7 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
             .groups()
             .filter(|group| matches!(group.active_tab(), TabRef::Graph(_)))
             .map(|group| {
-                ui.response_for(group.id().pane_id(MainWindow::dock_wid()))
+                ui.response_for(DockView::pane_id(MainWindow::DOCK_WID, group.id()))
                     .rect
                     .unwrap()
             })
@@ -553,7 +556,7 @@ fn a_node_locator_names_exactly_one_node() {
         other => panic!("{other:?}"),
     }
     let port = port(BRIGHTNESS, Side::Out, "imag");
-    match driver.play_all(&[click(port.nth(1))]) {
+    match driver.play_all(&[click(port.with_nth(1))]) {
         Err(ActFailure {
             ran: 0,
             error: DriverError::Locate(LocateError::NotFound { locator, nearest }),
@@ -561,7 +564,9 @@ fn a_node_locator_names_exactly_one_node() {
             assert_eq!(nearest, ["Image"]);
             assert_eq!(
                 locator,
-                format!("App(Port {{ node: {BRIGHTNESS:?}, side: Out, port: \"imag\" }}).nth(1)")
+                format!(
+                    "App(Port {{ node: {BRIGHTNESS:?}, side: Out, port: \"imag\" }}).with_nth(1)"
+                )
             );
         }
         other => panic!("{other:?}"),
@@ -573,7 +578,7 @@ fn a_node_locator_names_exactly_one_node() {
         }) => assert_eq!(matches.len(), 2),
         other => panic!("{other:?}"),
     }
-    let nth = |locator: Locator, n: usize| click(locator.nth(n));
+    let nth = |locator: Locator, n: usize| click(locator.with_nth(n));
     let second = driver.play_all(&[nth(node(BRIGHTNESS), 1)]).unwrap();
     assert_eq!(
         second.selection.items,
@@ -673,8 +678,8 @@ fn a_port_is_found_on_whichever_node_has_it() {
     }
     let [first, second] = ["0", "1"].map(|idx| find(twin(idx)).unwrap());
     assert!(second.y > first.y, "{first} {second}");
-    assert_eq!(find(twin("in").nth(0)).unwrap(), first);
-    assert_eq!(find(twin("in").nth(1)).unwrap(), second);
+    assert_eq!(find(twin("in").with_nth(0)).unwrap(), first);
+    assert_eq!(find(twin("in").with_nth(1)).unwrap(), second);
 }
 
 /// An event wire goes from a port of side event to one of side trigger by the names the report gives
@@ -844,7 +849,7 @@ fn a_change_of_the_app_shows_after_a_settle() {
 fn a_press_is_refused_where_its_target_is_covered() {
     let mut driver = opened(driver(), &[BRIGHTNESS, CONVERT]);
     let apart = placed(&driver, CONVERT) - placed(&driver, BRIGHTNESS);
-    let onto = |by: Vec2| drag(header(BRIGHTNESS), header(BRIGHTNESS).offset(by));
+    let onto = |by: Vec2| drag(header(BRIGHTNESS), header(BRIGHTNESS).with_offset(by));
     let report = driver.play_all(&[onto(apart)]).unwrap();
     assert_eq!(placed(&driver, BRIGHTNESS), placed(&driver, CONVERT));
     assert_eq!(report.selection.items, [BRIGHTNESS]);
@@ -903,7 +908,7 @@ fn a_focused_text_field_still_settles() {
     // field closes and the chord reaches the document again.
     let before = placed(&driver, BRIGHTNESS);
     driver
-        .play_all(&[drag(header(), header().offset(Vec2::new(120.0, 60.0)))])
+        .play_all(&[drag(header(), header().with_offset(Vec2::new(120.0, 60.0)))])
         .unwrap();
     let moved = placed(&driver, BRIGHTNESS);
     assert_eq!(moved, before + Vec2::new(120.0, 60.0));
@@ -1277,8 +1282,11 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .offscreen()
         .with_app(|app, ui| {
             let layout = app.open_document().document().workspace().layout();
-            ui.response_for(layout.primary().id().pane_id(MainWindow::dock_wid()))
-                .rect
+            ui.response_for(DockView::pane_id(
+                MainWindow::DOCK_WID,
+                layout.primary().id(),
+            ))
+            .rect
         })
         .unwrap();
     let pane = driver
@@ -2104,7 +2112,7 @@ fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
             assert_eq!(filled(&driver), Some(tab), "{back}");
             let rect = driver
                 .backend
-                .with_app(|_, window, _| window.rect(MainWindow::filled_wid()))
+                .with_app(|_, window, _| window.rect(MainWindow::FILLED_WID))
                 .unwrap();
             assert_eq!(rect, Some(Rect::new(0.0, 0.0, 1600.0, 1000.0)));
             driver.play_all(&[key(back)]).unwrap();

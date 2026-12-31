@@ -2,8 +2,8 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, Sizing,
-    Spacing, StatefulLook, TextInput, TextStyleOverrides, TextWrap, WidgetId, WidgetLook, fmt,
+    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, Spacing,
+    StatefulLook, TextInput, TextStyleOverrides, TextWrap, WidgetId, WidgetLook, fmt,
 };
 
 use crate::gui::command::Command;
@@ -120,13 +120,12 @@ impl Chip {
         let style = self.style(theme);
         let idle = self.idle_glyph.filter(|_| !self.selected && !self.disabled);
         let button = match self.word {
-            None => Button::new().size(s),
+            None => Button::unlabeled().size(s),
             // The icon's square, then the word, which starts at the square's inner edge.
-            Some(word) => Button::new()
-                .label(word)
+            Some(word) => Button::new(word)
                 .text_wrap(TextWrap::SingleLine)
                 .padding(Spacing::new(s, 0.0, theme.space.md, 0.0))
-                .size((Sizing::HUG, s)),
+                .height(s),
         }
         .id(self.wid)
         .focusable(false)
@@ -138,8 +137,8 @@ impl Chip {
             Some(shortcut) => fmt!(ui, "{} \u{b7} {shortcut}", self.tooltip).into(),
             None => self.tooltip.into(),
         };
-        support::tooltip_after(ui, &button.response, Some(tooltip));
-        button.response
+        support::tooltip_after(ui, &button, Some(tooltip));
+        button
     }
 
     /// The chip's looks: off, no fill, lifting under the pointer under the idle glyph; on, the wash of

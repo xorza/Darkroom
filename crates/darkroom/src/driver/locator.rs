@@ -51,7 +51,7 @@ pub enum Side {
 
 /// Every place a target names in `frame`, which `app` ran, in the active graph's pane: each
 /// node of that name, in the document's order and the ghosts last, that a press reaches, and of a
-/// port each of that name on it, so `Locator::nth` picks among them.
+/// port each of that name on it, so `Locator::with_nth` picks among them.
 impl Locate<App> for EditorTarget {
     fn find_all(
         &self,

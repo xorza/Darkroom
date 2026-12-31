@@ -156,8 +156,8 @@ impl<'a> PortGlyph<'a> {
             .show(ui, |ui| {
                 glyph.draw(ui, theme.stroke.line, theme.radius.mark);
             });
-        support::tooltip_after(ui, &shown.response, tooltip);
-        shown.response
+        support::tooltip_after(ui, &shown, tooltip);
+        shown
     }
 }
 

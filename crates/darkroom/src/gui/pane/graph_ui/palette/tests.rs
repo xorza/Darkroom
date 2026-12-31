@@ -52,7 +52,7 @@ fn the_palette_shares_its_one_size_among_its_parts() {
         h.prime(2);
 
         let [field, results, description] =
-            [search_row_wid(), results_wid(), description_wid()].map(|wid| h.ui.rect(wid).unwrap());
+            [SEARCH_ROW_WID, RESULTS_WID, DESCRIPTION_WID].map(|wid| h.ui.rect(wid).unwrap());
         assert!(field.max().y <= results.min.y, "{field:?} {results:?}");
         assert!(results.max().y <= description.min.y);
         // The padding plus the panel's border, which palantir folds into it on every side, and the
@@ -87,7 +87,7 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
     h.ui.right_click(anchor);
     // The third settles the hover of the palette that opened under the pointer.
     h.prime(3);
-    let opened = h.ui.rect(results_wid()).expect("the palette opened");
+    let opened = h.ui.rect(RESULTS_WID).expect("the palette opened");
 
     h.ui.advance(IDLE);
     assert!(
@@ -99,7 +99,7 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
     h.ui.hover(opened.center() + Vec2::new(1.0, 0.0));
     h.prime(1);
     assert_eq!(
-        h.ui.rect(results_wid()),
+        h.ui.rect(RESULTS_WID),
         Some(opened),
         "the palette closed across a paint-only frame",
     );
@@ -255,7 +255,7 @@ fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
     h.prime(2);
     assert_eq!(focused(&h), 30);
     // Off the rows it leaves the focus where it was.
-    h.ui.hover(h.ui.rect(search_row_wid()).unwrap().center());
+    h.ui.hover(h.ui.rect(SEARCH_ROW_WID).unwrap().center());
     h.prime(2);
     assert_eq!(focused(&h), 30);
 }
@@ -272,7 +272,7 @@ fn the_search_field_stays_where_the_palette_opened() {
     h.frame();
     h.ui.right_click(Vec2::new(500.0, 860.0));
     h.prime(3);
-    let opened = h.ui.rect(search_row_wid()).expect("the palette opened");
+    let opened = h.ui.rect(SEARCH_ROW_WID).expect("the palette opened");
     assert!(
         opened.min.y < 860.0 - 100.0,
         "premise: the window lifted the palette above the point ({opened:?})",
@@ -281,7 +281,7 @@ fn the_search_field_stays_where_the_palette_opened() {
     for query in ["func0", "zzz"] {
         h.ui.type_text(query);
         h.prime(3);
-        assert_eq!(h.ui.rect(search_row_wid()), Some(opened), "{query}");
+        assert_eq!(h.ui.rect(SEARCH_ROW_WID), Some(opened), "{query}");
     }
 }
 
@@ -301,7 +301,7 @@ fn the_list_follows_the_focus_the_keys_move() {
         h.prime(1);
     }
     h.prime(2);
-    let results = h.ui.rect(results_wid()).expect("the palette opened");
+    let results = h.ui.rect(RESULTS_WID).expect("the palette opened");
     let focused =
         h.ui.rect(node_palette::row_wid(30))
             .expect("row 30 recorded");

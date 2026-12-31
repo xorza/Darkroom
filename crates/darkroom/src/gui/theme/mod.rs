@@ -23,6 +23,7 @@ pub(crate) mod palantir_bridge;
 pub(crate) mod palette;
 pub(crate) mod port_theme;
 pub(crate) mod status_colors;
+pub(crate) mod text_tiers;
 pub(crate) mod themes;
 pub(crate) mod tie_theme;
 pub(crate) mod tint_scale;
@@ -52,6 +53,7 @@ use crate::gui::theme::inks::Inks;
 use crate::gui::theme::palette::Palette;
 use crate::gui::theme::port_theme::PortTheme;
 use crate::gui::theme::status_colors::StatusColors;
+use crate::gui::theme::text_tiers::TextTiers;
 use crate::gui::theme::themes::SchemeTheme;
 use crate::gui::theme::tie_theme::TieTheme;
 use crate::gui::theme::tint_scale::TintScale;
@@ -68,6 +70,8 @@ use crate::gui::theme::viewer_theme::ViewerTheme;
 pub(crate) struct Theme {
     /// Font sizes by hierarchy tier: [`TEXT`].
     pub(crate) font: TextSteps,
+
+    pub(crate) text: TextTiers,
 
     /// The spacing steps every padding, gap and margin reads: [`SPACE`].
     pub(crate) space: SpaceSteps,
@@ -300,6 +304,7 @@ impl Theme {
         let bar = BarTheme::over(&palantir.widgets.menu);
         let field_error = error_bordered(&palantir.widgets.text_edit, status.error);
         let const_editor = ConstEditorTheme::new(&pal, &metrics, &palantir.widgets, &tint);
+        let text = TextTiers::over(palantir.base.text, &font, &ink);
         let own = Self {
             canvas: CanvasTheme::from_palette(p, &space),
             tie: TieTheme::from_palette(p, &tint),
@@ -307,6 +312,7 @@ impl Theme {
             card,
             port: PortTheme::from_palette(p, &space),
             font,
+            text,
             space,
             radius,
             stroke,

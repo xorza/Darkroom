@@ -14,6 +14,11 @@ use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::{Chip, ChipFace};
 use crate::gui::widgets::icon::Icon;
 
+pub(crate) const RUN_CHIP_WID: WidgetId = WidgetId::named("darkroom.run_controls.run");
+pub(crate) const RUN_ON_CHANGE_CHIP_WID: WidgetId =
+    WidgetId::named("darkroom.run_controls.run_on_change");
+pub(crate) const EVENTS_CHIP_WID: WidgetId = WidgetId::named("darkroom.run_controls.events");
+
 /// Record the three chips, `face` saying whether each has its word beside its icon. Their commands
 /// act on `active`, the active graph.
 ///
@@ -35,38 +40,26 @@ pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, face: ChipFace) {
     };
     let raise = move |command, _: Click| UiAction::Command { command, at: None };
     // Run alone idles with a status-colored glyph; the others sit muted beside it.
-    Chip::command(run_chip_wid(), run)
+    Chip::command(RUN_CHIP_WID, run)
         .selected(asked)
         .idle_glyph(theme.status.success)
         .ink(theme.status.busy)
         .word(face, word)
         .show_icon(ui, theme, Icon::Run)
         .on_click(ui, move |click| raise(run, click));
-    Menu::context(&ui.response_for(run_chip_wid())).show(ui, |ui| {
+    Menu::context(&ui.response_for(RUN_CHIP_WID)).show(ui, |ui| {
         command_menu::record(ui, RUN_MENU, active, Unavailable::Greyed, raise);
     });
     // A preference, not a run in flight: a toggle's neutral on state.
-    Chip::command(run_on_change_chip_wid(), Command::ToggleRunOnChange)
+    Chip::command(RUN_ON_CHANGE_CHIP_WID, Command::ToggleRunOnChange)
         .selected(active.run_mode() == RunMode::OnChange)
         .word(face, "On Change")
         .show_icon(ui, theme, Icon::RunOnChange)
         .on_click(ui, move |click| raise(Command::ToggleRunOnChange, click));
-    Chip::command(events_chip_wid(), Command::ToggleEvents)
+    Chip::command(EVENTS_CHIP_WID, Command::ToggleEvents)
         .selected(activity.event_loop)
         .ink(theme.status.busy)
         .word(face, "Events")
         .show_icon(ui, theme, Icon::RunEvents)
         .on_click(ui, move |click| raise(Command::ToggleEvents, click));
-}
-
-pub(crate) fn run_chip_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.run_controls.run")
-}
-
-pub(crate) fn run_on_change_chip_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.run_controls.run_on_change")
-}
-
-pub(crate) fn events_chip_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.run_controls.events")
 }

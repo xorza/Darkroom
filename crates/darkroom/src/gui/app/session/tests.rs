@@ -319,7 +319,7 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
 
     test.ui.hold_modifiers(Modifiers::CTRL);
     test.ui.key(Key::Char('S'));
-    test.ui.click(run_controls::run_chip_wid());
+    test.ui.click(run_controls::RUN_CHIP_WID);
 
     let commands = test.frame();
     assert!(
@@ -378,7 +378,7 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
         }
         test.frame();
         test.frame();
-        let shown = test.ui.rect(palette::results_wid()).is_some();
+        let shown = test.ui.rect(palette::RESULTS_WID).is_some();
         assert_eq!(shown, open, "split {split}, escapes {escapes}");
     }
 }
@@ -453,7 +453,7 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
 fn the_run_chip_cancels_only_a_run_asked_for() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
-    let chip = run_controls::run_chip_wid();
+    let chip = run_controls::RUN_CHIP_WID;
     let at = test.ui.rect(chip).unwrap().center();
     for (kind, shown, expected) in [
         (RunKind::Unasked, true, Some(RunCommand::Ask(RunAsk::Sinks))),
@@ -490,7 +490,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
 #[test]
 fn the_event_loop_chip_starts_and_stops_it() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let chip = run_controls::events_chip_wid();
+    let chip = run_controls::EVENTS_CHIP_WID;
     for (event_loop, expected) in [
         (false, RunCommand::Ask(RunAsk::EventLoop)),
         (true, RunCommand::StopEvents),
@@ -515,7 +515,7 @@ fn the_event_loop_chip_starts_and_stops_it() {
 fn the_run_chip_menu_switches_run_on_change() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
     test.prime(2);
-    test.ui.right_click(run_controls::run_chip_wid());
+    test.ui.right_click(run_controls::RUN_CHIP_WID);
     assert!(test.frame().is_empty(), "the menu opens and raises nothing");
     test.ui.click(Locator::text("Run on Change"));
     assert!(
@@ -526,7 +526,7 @@ fn the_run_chip_menu_switches_run_on_change() {
         "the toggle raises the other mode"
     );
     test.prime(2);
-    test.ui.click(run_controls::run_on_change_chip_wid());
+    test.ui.click(run_controls::RUN_ON_CHANGE_CHIP_WID);
     assert!(
         matches!(
             test.frame()[..],

@@ -12,7 +12,7 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{EditableLabel, Key, Modifiers, TabGroup, TabGroupId};
+use palantir::{DockView, EditableLabel, Key, Modifiers, TabGroup, TabGroupId};
 use scenarium::{CompoundId, GraphId, Library};
 
 use crate::core::document::navigation::Navigation;
@@ -188,7 +188,9 @@ impl Session {
         let document = self.open.document();
         let layout = document.workspace().layout();
         let is_under = |id: TabGroupId| {
-            let pane = stage.window.rect(id.pane_id(MainWindow::dock_wid()));
+            let pane = stage
+                .window
+                .rect(DockView::pane_id(MainWindow::DOCK_WID, id));
             at.is_some_and(|at| pane.is_some_and(|pane| pane.contains(at)))
         };
         let tab = if document.workspace().filled().is_some() {
@@ -321,7 +323,7 @@ fn chords(ui: &mut Ui) {
         for chord in command.chords() {
             ui.on_shortcut_with(chord, edit, move |press| UiAction::Command {
                 command,
-                at: press.pointer,
+                at: press.pointer_pos,
             });
         }
     }

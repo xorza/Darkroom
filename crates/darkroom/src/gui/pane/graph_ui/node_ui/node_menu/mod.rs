@@ -1,6 +1,6 @@
 //! The menu a right-click on a node opens.
 
-use palantir::{Configure, Menu, SizeSpec};
+use palantir::Menu;
 use scenarium::NodeId;
 
 use crate::gui::command_menu::{self, NODE_MENU, Unavailable};
@@ -15,21 +15,19 @@ use crate::gui::ui_action::{Ui, UiAction};
 /// Locked.
 pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>, node_id: NodeId) {
     let graph = graph_ctx.graph();
-    Menu::for_id(wid::body(graph, node_id))
-        .size(SizeSpec::HUG)
-        .show(ui, |ui| {
-            command_menu::record(
-                ui,
-                NODE_MENU,
-                graph_ctx,
-                Unavailable::Hidden,
-                move |command, click| UiAction::PaneCommand {
-                    graph,
-                    command,
-                    at: click.at,
-                },
-            );
-        });
+    Menu::for_id(wid::body(graph, node_id)).show(ui, |ui| {
+        command_menu::record(
+            ui,
+            NODE_MENU,
+            graph_ctx,
+            Unavailable::Hidden,
+            move |command, click| UiAction::PaneCommand {
+                graph,
+                command,
+                at: click.at,
+            },
+        );
+    });
 }
 
 #[cfg(test)]

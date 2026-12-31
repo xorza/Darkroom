@@ -32,7 +32,6 @@ use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
-use crate::gui::widgets::support;
 
 /// What a compound pane keeps of the library across frames.
 #[derive(Debug, Default)]
@@ -188,7 +187,7 @@ impl LibraryActions {
         };
         // Cut where the band runs short, so the answers beside it stay in reach.
         Text::new(question)
-            .style(&support::muted_text(ui, theme, theme.font.body))
+            .style(&theme.text.body_muted)
             .text_wrap(TextWrap::Ellipsis)
             .padding((theme.space.xs, 0.0))
             .show(ui);

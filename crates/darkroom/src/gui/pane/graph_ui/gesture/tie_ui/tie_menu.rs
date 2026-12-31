@@ -1,7 +1,7 @@
 //! The menu a right-click on a tie opens. `crates/darkroom/AGENTS.md`, "Wire ties",
 //! "One wire leaves through the tie's menu", holds the decision.
 
-use palantir::{Configure, InternedStr, Menu, MenuItem, MenuSeparator, SizeSpec, fmt};
+use palantir::{Configure, InternedStr, Menu, MenuItem, MenuSeparator, fmt};
 
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
@@ -20,7 +20,6 @@ pub(crate) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ties: &TieLayout) -> Op
     let mut lit = None;
     for &tie in graph_ctx.view().ties.keys() {
         Menu::for_id(wid::tie_body(graph_ctx.graph(), tie))
-            .size(SizeSpec::HUG)
             .show(ui, |ui| lit = rows(ui, graph_ctx, ties, tie));
     }
     lit

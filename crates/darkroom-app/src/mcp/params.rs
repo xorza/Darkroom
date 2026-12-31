@@ -377,8 +377,8 @@ impl From<LocatorParam> for Locator {
             LocatorParam::World(point) => Self::app(EditorTarget::World(vec2(point))),
             LocatorParam::Text(text) => Self::text(text),
             LocatorParam::Screen(point) => Self::point(vec2(point)),
-            LocatorParam::Offset { of, by } => Self::from(*of).offset(vec2(by)),
-            LocatorParam::Nth { of, index } => Self::from(*of).nth(index),
+            LocatorParam::Offset { of, by } => Self::from(*of).with_offset(vec2(by)),
+            LocatorParam::Nth { of, index } => Self::from(*of).with_nth(index),
         }
     }
 }
@@ -506,11 +506,11 @@ mod tests {
             ),
             (
                 json!({ "offset": { "of": { "node": "Blur" }, "by": [3.0, 4.0] } }),
-                node("Blur").offset(Vec2::new(3.0, 4.0)),
+                node("Blur").with_offset(Vec2::new(3.0, 4.0)),
             ),
             (
                 json!({ "nth": { "of": { "node": "Blur" }, "index": 2 } }),
-                node("Blur").nth(2),
+                node("Blur").with_nth(2),
             ),
         ] {
             let param: ActionParam = serde_json::from_value(json!({ "hover": written })).unwrap();

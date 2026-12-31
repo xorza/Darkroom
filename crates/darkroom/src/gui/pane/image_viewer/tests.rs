@@ -260,12 +260,12 @@ impl App for ViewerFrame<'_> {
         self.passes.update(|passes| passes + 1);
         Panel::hstack()
             .id_salt("split")
-            .size(SizeSpec::FILL)
+            .size(Sizing::FILL)
             .show(ui, |ui| {
                 for (idx, viewer) in self.viewers.iter().enumerate() {
                     Panel::zstack()
                         .id_salt(idx)
-                        .size(SizeSpec::FILL)
+                        .size(Sizing::FILL)
                         .show(ui, |ui| {
                             let inputs = self.inputs;
                             let look = inputs.look(*self.preferences);

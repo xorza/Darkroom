@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use palantir::{Checkbox, Configure, Panel, SizeSpec, Text, TextWrap, VAlign, WidgetId, fmt};
+use palantir::{Checkbox, Configure, Panel, Sizing, Text, TextWrap, VAlign, WidgetId, fmt};
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
@@ -14,7 +14,6 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, ExportChoice};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::support;
 
 const NAME: &str = "export";
 
@@ -111,11 +110,11 @@ impl ExportDialog {
 fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: bool) {
     Panel::hstack()
         .id(WidgetId::from_hash(("darkroom.export.path", idx)))
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .gap(theme.space.sm)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
-            let muted = support::muted_text(ui, theme, theme.font.caption);
+            let muted = theme.text.small_muted;
             match path.kind {
                 ExportPathKind::Input { .. } => {
                     Checkbox::new(picked)
@@ -134,9 +133,9 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: b
                 }
             }
             Text::new(path.path.as_str())
-                .style(&support::body_text(ui, theme))
+                .style(&theme.text.body)
                 .text_wrap(TextWrap::EllipsisMiddle)
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .show(ui);
             if let ExportPathKind::Input { size } = path.kind {
                 let size = match size {

@@ -1,10 +1,7 @@
 //! The zoom of a graph pane on a glass bar at the canvas's lower right: Zoom to Fit, the zoom
 //! itself, which opens the camera's commands, and the chip that gives the pane the window.
 
-use palantir::{
-    Align, Button, Configure, CursorIcon, FontFamily, Menu, Panel, Sense, TextRun, TextStyle,
-    TextWrap, fmt,
-};
+use palantir::{Align, Button, Configure, CursorIcon, Menu, Panel, TextRun, TextWrap, fmt};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::gui::command::Command;
@@ -48,18 +45,13 @@ pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
 fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
     let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
     let wid = wid::zoom_control(graph);
-    let style = TextStyle {
-        family: FontFamily::MONO,
-        ..ui.theme().text
-    };
     let label_w = ui
-        .probe_text(TextRun::new(WIDEST_ZOOM, style.font()))
+        .probe_text(TextRun::new(WIDEST_ZOOM, theme.text.figure.font()))
         .size()
         .w;
     let zoom = Percent::new(graph_ctx.view().viewport.zoom);
-    let control = Button::new()
+    let control = Button::new(fmt!(ui, "{zoom}"))
         .id(wid)
-        .label(fmt!(ui, "{zoom}"))
         .style(&support::readout_button(theme))
         // Measured to fit its widest label exactly, which a truncating label can cut at the last
         // glyph over a rounding.
@@ -68,12 +60,11 @@ fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         .padding((theme.space.sm, 0.0))
         // As tall as the chip beside it.
         .size((label_w + 2.0 * theme.space.sm, theme.icon.toolbar.side()))
-        .sense(Sense::CLICK | Sense::DRAG)
         .focusable(false)
         .show(ui);
     support::tooltip_after(ui, &control, Some("Zoom — drag to zoom"));
     if control.is_hovered() || control.left.travel().is_some() {
-        ui.request_cursor(CursorIcon::Move);
+        ui.set_cursor(CursorIcon::Move);
     }
     handle::drags(ui, control, graph, Grip::Zoom);
     Menu::below(&control).show(ui, |ui| {

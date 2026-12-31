@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use glam::UVec2;
 use palantir::ShownFrame;
-use palantir::{AgentWindow, Found, Image, LocateError, PlayError, Rect, Screenshot};
+use palantir::{AgentWindow, DockView, Found, Image, LocateError, PlayError, Rect, Screenshot};
 use serde::Serialize;
 
 use crate::core::document::tab_ref::TabRef;
@@ -39,7 +39,7 @@ pub enum EditorRegion {
     /// A rect of the graph canvas, in the canvas's own coordinates, where nodes are placed.
     World(Rect),
     /// The match at `index`, from 0, of a region several places have the name of. Of one inside
-    /// another the outer index counts, as of [`Locator::nth`].
+    /// another the outer index counts, as of [`Locator::with_nth`].
     Nth {
         of: Box<Self>,
         index: usize,
@@ -103,7 +103,7 @@ impl EditorRegion {
                 let card = Locator::app(EditorTarget::NodeFrame(node.clone()));
                 let card = match nth {
                     None => card,
-                    Some(index) => card.nth(index),
+                    Some(index) => card.with_nth(index),
                 };
                 Ok(Some(card.find(app, frame)?.rect.inflated(NODE_MARGIN)))
             }
@@ -194,9 +194,9 @@ fn pane(
     let shown: Vec<Rect> = named
         .filter_map(|group| {
             let pane = if document.workspace().filled() == Some(group.active_tab()) {
-                MainWindow::filled_wid()
+                MainWindow::FILLED_WID
             } else {
-                group.id().pane_id(MainWindow::dock_wid())
+                DockView::pane_id(MainWindow::DOCK_WID, group.id())
             };
             locator::visible(frame.response_for(pane).rect)
         })
@@ -242,7 +242,7 @@ impl ShotCapture {
         let rect = window
             .read(move |app, frame| asked.rect(app, frame))
             .map_err(played)??;
-        let screenshot = window.shot(rect).map_err(played)?;
+        let screenshot = window.screenshot(rect).map_err(played)?;
         let picture = screenshot.image().fitted(max_side);
         window
             .read(move |app, frame| Self::of(&screenshot, picture, app, frame))

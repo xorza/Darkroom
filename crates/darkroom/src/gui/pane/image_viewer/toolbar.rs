@@ -7,8 +7,8 @@ use std::fmt::Formatter;
 
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    Align, Button, Configure, ImageFilter, Layers, Menu, MenuItem, Panel, RgbaF32, Sense, SizeSpec,
-    Sizing, Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Align, Button, Configure, ImageFilter, Layers, Menu, MenuItem, Panel, RgbaF32, Text, TextInput,
+    TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{Binding, InputPort, NodeAddr, ProgramId};
 
@@ -73,12 +73,12 @@ impl Toolbar<'_> {
             .id(self.wid("bar"))
             .align(Align::BOTTOM)
             .margin(margin)
-            .max_size((width_max, f32::INFINITY));
+            .max_width(width_max);
         pill::show(ui, theme, place, |ui| {
             self.name(ui);
-            pill::rule(ui, theme, "framing_rule");
+            pill::rule(ui, theme);
             self.framing(ui);
-            pill::rule(ui, theme, "drawing_rule");
+            pill::rule(ui, theme);
             self.stretch_toggle(ui);
             self.filter_toggle(ui);
             self.backdrop(ui);
@@ -111,29 +111,21 @@ impl Toolbar<'_> {
             .is_some_and(|pane| pane.x >= FACTS_PANE_W_MIN);
         let words = Panel::hstack()
             .id(self.wid("name"))
-            .size(SizeSpec::HUG)
             .padding((theme.space.sm, 0.0))
             .gap(theme.space.sm)
             .child_align(VAlign::Center)
-            .sense(Sense::HOVER)
             .show(ui, |ui| {
-                let style = support::colored_text(ui, theme.ink.text, theme.font.body);
                 Text::new(fmt!(ui, "{title}"))
-                    .style(&style)
+                    .style(&theme.text.body)
                     .text_wrap(TextWrap::Ellipsis)
                     .show(ui);
                 if is_wide {
-                    let style = TextStyle {
-                        color: theme.ink.muted,
-                        ..support::mono_text(ui, theme.font.body)
-                    };
                     Text::new(fmt!(ui, "{facts}"))
-                        .style(&style)
+                        .style(&theme.text.figure_muted)
                         .text_wrap(TextWrap::SingleLine)
                         .show(ui);
                 }
-            })
-            .response;
+            });
         let told = fmt!(ui, "{title} \u{b7} {facts}");
         support::tooltip_after(ui, &words, Some(told));
     }
@@ -150,16 +142,15 @@ impl Toolbar<'_> {
             Some(zoom) => fmt!(ui, "{}", Percent::new(zoom)),
             None => fmt!(ui, ""),
         };
-        let style = support::mono_text(ui, theme.font.body);
-        let width = support::figure_width(ui, &style, ZOOM_GLYPHS) + 2.0 * theme.space.xs;
-        let zoom = Button::new()
+        let width =
+            support::figure_width(ui, &theme.text.figure, ZOOM_GLYPHS) + 2.0 * theme.space.xs;
+        let zoom = Button::new(label)
             .id(self.wid("100"))
-            .label(label)
             .style(&support::readout_button(theme))
             .text_wrap(TextWrap::SingleLine)
             .padding((theme.space.xs, 0.0))
-            .size((Sizing::HUG, theme.icon.toolbar.side()))
-            .min_size((width, 0.0))
+            .height(theme.icon.toolbar.side())
+            .min_width(width)
             .focusable(false)
             .show(ui);
         support::tooltip_after(ui, &zoom, Some("Zoom — press for 100%"));
@@ -320,12 +311,12 @@ impl Readout<'_> {
             max_width,
         } = self;
         panel
-            .size((Sizing::HUG, pill::height(theme)))
-            .max_size((max_width, f32::INFINITY))
+            .height(pill::height(theme))
+            .max_width(max_width)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 pill::glass(ui, theme);
-                let style = support::colored_text(ui, ink, theme.font.body);
+                let style = theme.text.body.with_color(ink);
                 Text::new(text)
                     .style(&style)
                     .margin((theme.space.md, 0.0))

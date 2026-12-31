@@ -14,8 +14,8 @@
 //!   editors, which would drift from the node's.
 
 use palantir::{
-    Block, Chrome, ClipMode, Configure, Panel, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing,
-    Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Block, Chrome, ClipMode, Configure, Panel, RgbaF32, Scroll, Sizing, Spacing, Text, TextInput,
+    TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{LogLevel, NodeAddr};
 
@@ -49,20 +49,18 @@ pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
     let theme = ctx.theme();
     Scroll::vertical()
         .id(scroll_wid(target))
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .show(ui, |ui| {
             Panel::vstack()
-                .id_salt("inspector_body")
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .padding(theme.pane_padding())
                 .gap(theme.space.lg)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
                         body(ui, node, target);
                     } else {
-                        let style = support::muted_text(ui, theme, theme.font.body);
                         Text::new("Select one node to inspect it.")
-                            .style(&style)
+                            .style(&theme.text.body_muted)
                             .show(ui);
                     }
                 });
@@ -84,8 +82,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     let error = error_message(node.exec_status());
     let base = inspector_wid(target, node.addr());
     Panel::vstack()
-        .id_salt("inspector_header")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .gap(theme.space.xxs)
         .show(ui, |ui| {
             // One row as tall as a port row, its chip and pin centered on the title, the kind
@@ -98,12 +95,12 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                 .show(ui, |ui| {
                     Text::new(node.name())
                         .id(base.with("title_text"))
-                        .style(&support::title_text(ui, theme))
+                        .style(&theme.text.title)
                         .text_wrap(TextWrap::Ellipsis)
                         .show(ui);
                     kind_mark(ui, node, base.with("kind_mark"));
                     compound_mark::show(ui, node, base.with("compound_mark"));
-                    support::hspacer(ui, "inspector_title_spacer");
+                    support::hspacer(ui);
                     status_chip(ui, theme, base.with("status"), node.exec_status());
                     if target == InspectTarget::Selection && !node.ghost() {
                         let held = TabRef::Inspector(InspectTarget::Node {
@@ -123,11 +120,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
             // The kind line earns its row only when it says something the title doesn't: an
             // unrenamed node repeats its func name.
             if !node.kind_label().eq_ignore_ascii_case(node.name()) {
-                line(
-                    ui,
-                    node.kind_label(),
-                    support::muted_text(ui, theme, theme.font.caption),
-                );
+                line(ui, node.kind_label(), theme.text.small_muted);
             }
             // What a ghost node was, where a save kept it: its func's name and category, to find
             // the build or the plugin that has it.
@@ -137,7 +130,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                 } else {
                     fmt!(ui, "was {} \u{b7} {}", saved.name, saved.category)
                 };
-                line(ui, was, support::muted_text(ui, theme, theme.font.caption));
+                line(ui, was, theme.text.small_muted);
             }
         });
     // The failure's cause under the header turns a generic status into an actionable message (e.g.
@@ -149,10 +142,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
         line(
             ui,
             node.description(),
-            TextStyle {
-                color: theme.port.label,
-                ..support::body_text(ui, theme)
-            },
+            theme.text.body.with_color(theme.port.label),
         );
     }
 
@@ -220,10 +210,10 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                 line(
                     ui,
                     &entry.message,
-                    TextStyle {
-                        color: log_color(theme, entry.level),
-                        ..support::figure_text(ui, theme)
-                    },
+                    theme
+                        .text
+                        .small_figure
+                        .with_color(log_color(theme, entry.level)),
                 );
             }
         });
@@ -241,21 +231,18 @@ fn section(
 ) {
     Panel::vstack()
         .id_salt(heading)
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .gap(theme.space.xs)
         .show(ui, |ui| {
             Panel::hstack()
-                .id_salt("heading")
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .gap(theme.space.sm)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    Text::new(heading)
-                        .style(&support::heading_text(ui, theme))
-                        .show(ui);
+                    Text::new(heading).style(&theme.text.heading).show(ui);
                     if let Some((shown, all)) = cut {
                         Text::new(fmt!(ui, "last {shown} of {all}"))
-                            .style(&support::muted_text(ui, theme, theme.font.caption))
+                            .style(&theme.text.small_muted)
                             .show(ui);
                     }
                 });
@@ -291,7 +278,6 @@ fn error_message(status: &ExecStatus) -> Option<&str> {
 fn status_chip(ui: &mut Ui, theme: &Theme, wid: WidgetId, status: &ExecStatus) {
     Panel::hstack()
         .id(wid)
-        .size(SizeSpec::HUG)
         .padding((theme.space.sm, theme.space.xxs))
         .chrome(Chrome::rounded(
             color::wash(theme.exec_ink(status), theme.tint.soft, theme.canvas.bg),
@@ -308,8 +294,8 @@ fn error_callout(ui: &mut Ui, theme: &Theme, wid: WidgetId, message: &str) {
     let pad = theme.space.sm;
     Panel::hstack()
         .id(wid)
-        .size(SizeSpec::FILL_W)
-        .padding(Spacing::new(0.0, 0.0, pad, 0.0))
+        .width(Sizing::FILL)
+        .padding(Spacing::ZERO.with_right(pad))
         .gap(pad)
         .chrome(Chrome::rounded(
             color::wash(error, theme.tint.faint, theme.canvas.bg),
@@ -319,15 +305,14 @@ fn error_callout(ui: &mut Ui, theme: &Theme, wid: WidgetId, message: &str) {
         .clip(ClipMode::Rounded)
         .show(ui, |ui| {
             Block::new()
-                .id_salt("inspector_error_bar")
                 .size((theme.stroke.line, Sizing::FILL))
                 .chrome(Chrome::new(error))
                 .show(ui);
             Text::new(message)
                 .id(wid.with("message"))
-                .style(&support::body_text(ui, theme))
+                .style(&theme.text.body)
                 .text_wrap(TextWrap::Wrap)
-                .margin(Spacing::new(0.0, pad, 0.0, pad))
+                .margin(Spacing::xy(0.0, pad))
                 .show(ui);
         });
 }
@@ -379,18 +364,13 @@ impl InspectedPort<'_> {
             .show(ui, |ui| {
                 dot.show(ui, theme, wid.with("dot"));
                 let name = Text::new(name)
-                    .style(&TextStyle {
-                        color: theme.port.label,
-                        ..support::body_text(ui, theme)
-                    })
+                    .style(&theme.text.body.with_color(theme.port.label))
                     .text_wrap(TextWrap::Ellipsis)
-                    .size((Sizing::fill(NAME_SHARE), Sizing::HUG))
-                    .sense(Sense::HOVER)
+                    .width(Sizing::fill(NAME_SHARE))
                     .show(ui);
                 let shown_type = fmt!(ui, "{type_label}");
                 support::tooltip_after(ui, &name, Some(shown_type));
                 Panel::hstack()
-                    .id_salt("value_column")
                     .size((Sizing::fill(VALUE_SHARE), Sizing::FILL))
                     .child_align(VAlign::Center)
                     .show(ui, value);
@@ -403,9 +383,9 @@ fn value_text<'a>(ui: &mut Ui, theme: &Theme, wid: WidgetId, text: impl Into<Tex
     let inset = theme.const_editor.field.defaults.padding.left();
     Text::new(text)
         .id(wid)
-        .style(&support::muted_text(ui, theme, theme.font.body))
+        .style(&theme.text.body_muted)
         .text_wrap(TextWrap::EllipsisMiddle)
-        .margin(Spacing::new(inset, 0.0, 0.0, 0.0))
+        .margin(Spacing::ZERO.with_left(inset))
         .show(ui);
 }
 
@@ -442,7 +422,7 @@ fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
     };
     Panel::hstack()
         .id(wid)
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
         .show(ui, |ui| input_field::record(ui, input, value, field));

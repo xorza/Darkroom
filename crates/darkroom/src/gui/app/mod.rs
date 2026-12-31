@@ -279,7 +279,7 @@ impl App {
     fn window_settings(&self) -> WindowSettings {
         WindowSettings {
             preferences: UiPreferences {
-                scheme: self.preferences.cur().color_scheme,
+                color_scheme: self.preferences.cur().color_scheme,
                 ..self.window.preferences
             },
             user_scale: self.preferences.cur().interface_size.user_scale(),

@@ -6,8 +6,8 @@ use std::ops::Range;
 use glam::Vec2;
 use palantir::{
     Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, PointerEvent, PointerWake,
-    Response, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle,
-    TextWrap, VAlign, WidgetId, WidgetsTheme, fmt,
+    Response, RgbaF32, Scroll, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign,
+    WidgetId, WidgetsTheme, fmt,
 };
 use scenarium::{
     Boundary, CompoundDecl, CompoundId, DataType, Func, GraphId, Library, Node, NodeId, Ports,
@@ -283,20 +283,18 @@ impl NodePalette<'_> {
         });
         if search.rows.len() == 0 {
             Panel::vstack()
-                .id_salt("empty")
-                .size(SizeSpec::FILL)
+                .size(Sizing::FILL)
                 .show(ui, |ui| no_match(ui, theme, &search.text, self.dropped));
             return;
         }
         Panel::hstack()
-            .id_salt("lists")
-            .size(SizeSpec::FILL)
+            .size(Sizing::FILL)
             .gap(theme.space.sm)
             .show(ui, |ui| {
                 self.category_list(ui, search);
                 self.results(ui, search);
             });
-        MenuSeparator::new().id_salt("foot").show(ui);
+        MenuSeparator::new().show(ui);
         self.description(ui, search);
     }
 
@@ -309,21 +307,21 @@ impl NodePalette<'_> {
             action: CanvasAction::Palette(action),
         };
         Panel::hstack()
-            .id(palette::search_row_wid())
-            .size(SizeSpec::FILL_W)
+            .id(palette::SEARCH_ROW_WID)
+            .width(Sizing::FILL)
             .padding((theme.space.sm, theme.space.xs))
             .gap(theme.space.md)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 TextEdit::new(search.text.as_str())
-                    .id(palette::search_field_wid())
+                    .id(palette::SEARCH_FIELD_WID)
                     .autofocus(true)
                     // The field filters the palette rather than editing a value, so Esc closes
                     // the whole popup instead of blurring it.
                     .escape_falls_through(true)
                     .placeholder("Find a node")
                     .style(&theme.flat_text_edit)
-                    .size((Sizing::fill(1.0), Sizing::HUG))
+                    .width(Sizing::fill(1.0))
                     .show(ui)
                     .on_change(ui, move |query| palette(PaletteAction::Search(query)))
                     .on_end(ui, move |end| palette(PaletteAction::End(end)));
@@ -334,8 +332,7 @@ impl NodePalette<'_> {
                 } else {
                     "\u{21b5} add \u{b7} \u{2191}\u{2193} move"
                 };
-                let style = support::muted_text(ui, theme, theme.font.caption);
-                Text::new(hint).style(&style).show(ui);
+                Text::new(hint).style(&theme.text.small_muted).show(ui);
             });
     }
 
@@ -354,23 +351,19 @@ impl NodePalette<'_> {
             .enumerate()
             .filter_map(|(idx, row)| Some((Some(idx), row.entry(sources)?.category())));
         Scroll::vertical()
-            .id_salt("categories")
             .size((CATEGORIES_WIDTH, Sizing::fill(1.0)))
             .show(ui, |ui| {
-                Panel::vstack()
-                    .id_salt("rows")
-                    .size(SizeSpec::FILL_W)
-                    .show(ui, |ui| {
-                        for (idx, name) in iter::once((None, "All")).chain(named) {
-                            let on = picked == idx.map(|_| name);
-                            category_row(ui, theme, idx, name, on).on_click(ui, move |_| {
-                                UiAction::Canvas {
-                                    graph,
-                                    action: CanvasAction::Palette(PaletteAction::Category(idx)),
-                                }
-                            });
-                        }
-                    });
+                Panel::vstack().width(Sizing::FILL).show(ui, |ui| {
+                    for (idx, name) in iter::once((None, "All")).chain(named) {
+                        let on = picked == idx.map(|_| name);
+                        category_row(ui, theme, idx, name, on).on_click(ui, move |_| {
+                            UiAction::Canvas {
+                                graph,
+                                action: CanvasAction::Palette(PaletteAction::Category(idx)),
+                            }
+                        });
+                    }
+                });
             });
     }
 
@@ -379,46 +372,43 @@ impl NodePalette<'_> {
         let theme = self.graph_ctx.theme();
         let sources = self.sources();
         let results = Scroll::vertical()
-            .id(palette::results_wid())
-            .size(SizeSpec::FILL);
+            .id(palette::RESULTS_WID)
+            .size(Sizing::FILL);
         results.show(ui, |ui| {
-            Panel::vstack()
-                .id_salt("new_node_rows")
-                .size(SizeSpec::FILL_W)
-                .show(ui, |ui| {
-                    for (start, rows) in search.rows.runs() {
-                        if search.rows.listing() == Listing::Grouped
-                            && let Some(first) =
-                                rows.iter().find_map(|listed| listed.row.entry(sources))
-                        {
-                            caption(ui, theme, first.category());
-                        }
-                        // Indexed before the lookup, so a row's index stays the one Enter reads
-                        // back through `PaletteRows::get`.
-                        let entries = rows.iter().enumerate().filter_map(|(offset, listed)| {
-                            Some((start + offset, listed.row.entry(sources)?, listed.landing))
-                        });
-                        for (idx, entry, landing) in entries {
-                            let row = Row {
-                                graph_ctx: self.graph_ctx,
-                                entry,
-                                landing: landing.zip(self.dropped).map(|(landing, dropped)| {
-                                    dropped.landing_name(entry.ports(), landing)
-                                }),
-                                idx,
-                                focused: idx == search.focused,
-                                query_lc: &search.folded,
-                                categorized: search.rows.listing() == Listing::Ranked,
-                            };
-                            row.show(ui)
-                                .on_click(ui, move |_| UiAction::Canvas {
-                                    graph,
-                                    action: CanvasAction::Palette(PaletteAction::Pick(idx)),
-                                })
-                                .closes_overlay(ui);
-                        }
+            Panel::vstack().width(Sizing::FILL).show(ui, |ui| {
+                for (start, rows) in search.rows.runs() {
+                    if search.rows.listing() == Listing::Grouped
+                        && let Some(first) =
+                            rows.iter().find_map(|listed| listed.row.entry(sources))
+                    {
+                        caption(ui, theme, first.category());
                     }
-                });
+                    // Indexed before the lookup, so a row's index stays the one Enter reads
+                    // back through `PaletteRows::get`.
+                    let entries = rows.iter().enumerate().filter_map(|(offset, listed)| {
+                        Some((start + offset, listed.row.entry(sources)?, listed.landing))
+                    });
+                    for (idx, entry, landing) in entries {
+                        let row = Row {
+                            graph_ctx: self.graph_ctx,
+                            entry,
+                            landing: landing.zip(self.dropped).map(|(landing, dropped)| {
+                                dropped.landing_name(entry.ports(), landing)
+                            }),
+                            idx,
+                            focused: idx == search.focused,
+                            query_lc: &search.folded,
+                            categorized: search.rows.listing() == Listing::Ranked,
+                        };
+                        row.show(ui)
+                            .on_click(ui, move |_| UiAction::Canvas {
+                                graph,
+                                action: CanvasAction::Palette(PaletteAction::Pick(idx)),
+                            })
+                            .closes_overlay(ui);
+                    }
+                }
+            });
         });
     }
 
@@ -426,22 +416,21 @@ impl NodePalette<'_> {
     /// focus moves; a longer one scrolls.
     fn description(&self, ui: &mut Ui, search: &Search) {
         let theme = self.graph_ctx.theme();
-        let style = support::sized_text(ui, theme.font.caption);
-        let height = style.block_height(DESCRIPTION_LINES);
+        let height = theme.text.small.block_height(DESCRIPTION_LINES);
         let focused = search.rows.get(search.focused);
         let text = focused
             .and_then(|listed| listed.row.entry(self.sources()))
             .and_then(PaletteEntry::description);
         Scroll::vertical()
-            .id(palette::description_wid())
+            .id(palette::DESCRIPTION_WID)
             .size((Sizing::fill(1.0), height))
             .margin((theme.space.sm, theme.space.xs))
             .show(ui, |ui| {
                 if let Some(text) = text {
                     Text::new(text)
-                        .style(&style)
+                        .style(&theme.text.small)
                         .text_wrap(TextWrap::Wrap)
-                        .size(SizeSpec::FILL_W)
+                        .width(Sizing::FILL)
                         .show(ui);
                 }
             });
@@ -510,16 +499,15 @@ impl Row<'_> {
         // focused row's description `list.activeSelectionForeground`: the muted ink falls under
         // 4.5:1 on any fill above the panel's.
         let secondary = if self.focused {
-            support::sized_text(ui, theme.font.caption)
+            theme.text.small
         } else {
-            support::muted_text(ui, theme, theme.font.caption)
+            theme.text.small_muted
         };
         let category = self.categorized.then(|| self.entry.category());
         Panel::hstack()
             .id(row_wid(self.idx))
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .child_align(VAlign::Stretch)
-            .sense(Sense::CLICK)
             .chrome(chrome)
             .show(ui, |ui| {
                 let bar = if self.focused {
@@ -528,13 +516,11 @@ impl Row<'_> {
                     RgbaF32::TRANSPARENT
                 };
                 Block::new()
-                    .id_salt("focus_bar")
-                    .size((theme.stroke.line, Sizing::HUG))
+                    .width(theme.stroke.line)
                     .chrome(Chrome::new(bar))
                     .show(ui);
                 Panel::hstack()
-                    .id_salt("line")
-                    .size(SizeSpec::FILL_W)
+                    .width(Sizing::FILL)
                     .padding(Spacing::new(
                         theme.space.sm - theme.stroke.line,
                         theme.space.xs,
@@ -544,29 +530,21 @@ impl Row<'_> {
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
                     .show(ui, |ui| {
-                        Panel::hstack()
-                            .id_salt("title")
-                            .size(SizeSpec::HUG)
-                            .show(ui, |ui| {
-                                name(ui, theme, self.entry.name(), self.query_lc, self.focused);
-                                if let Some(port) = self.landing {
-                                    let style = support::body_text(ui, theme);
-                                    Text::new(fmt!(ui, " \u{25b8} {port}"))
-                                        .id_salt("landing")
-                                        .style(&style)
-                                        .show(ui);
-                                }
-                            });
-                        support::hspacer(ui, "spacer");
-                        for (salt, text) in [("note", self.entry.note()), ("category", category)] {
-                            if let Some(text) = text {
-                                Text::new(text).id_salt(salt).style(&secondary).show(ui);
+                        Panel::hstack().show(ui, |ui| {
+                            name(ui, theme, self.entry.name(), self.query_lc, self.focused);
+                            if let Some(port) = self.landing {
+                                Text::new(fmt!(ui, " \u{25b8} {port}"))
+                                    .style(&theme.text.body)
+                                    .show(ui);
                             }
+                        });
+                        support::hspacer(ui);
+                        for text in [self.entry.note(), category].into_iter().flatten() {
+                            Text::new(text).style(&secondary).show(ui);
                         }
                         types(ui, self.graph_ctx, self.entry.ports());
                     });
             })
-            .response
     }
 }
 
@@ -580,15 +558,12 @@ fn types(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ports: &Ports) {
         return;
     }
     Panel::hstack()
-        .id_salt("types")
-        .size(SizeSpec::HUG)
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
             dots(ui, graph_ctx, "taken", taken);
             // Drawn rather than written, so the row's text stays its name.
             Block::new()
-                .id_salt("dash")
                 .size((theme.icon.dot, theme.stroke.hairline))
                 .chrome(Chrome::new(theme.ink.muted))
                 .show(ui);
@@ -628,24 +603,22 @@ fn category_row(ui: &mut Ui, theme: &Theme, idx: Option<usize>, name: &str, on: 
     };
     chrome.corners = Corners::all(theme.radius.control);
     let style = if lit {
-        support::body_text(ui, theme)
+        theme.text.body
     } else {
-        support::muted_text(ui, theme, theme.font.body)
+        theme.text.body_muted
     };
     Panel::hstack()
         .id(wid)
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .padding((theme.space.sm, theme.space.xs))
-        .sense(Sense::CLICK)
         .chrome(chrome)
         .show(ui, |ui| {
             Text::new(name)
                 .style(&style)
                 .text_wrap(TextWrap::Ellipsis)
-                .size(SizeSpec::FILL_W)
+                .width(Sizing::FILL)
                 .show(ui);
         })
-        .response
 }
 
 pub(super) fn category_wid(idx: Option<usize>) -> WidgetId {
@@ -666,7 +639,7 @@ pub(super) fn row_wid(idx: usize) -> WidgetId {
 /// resting row and the body ink on a `lit` one, where the accent falls under 4.5:1. A name whose
 /// fold changes its length draws plain.
 fn name(ui: &mut Ui, theme: &Theme, text: &str, query_lc: &str, lit: bool) {
-    let plain = support::body_text(ui, theme);
+    let plain = theme.text.body;
     let matched = TextStyle {
         weight: FontWeight::SEMI_BOLD,
         color: if lit {
@@ -677,25 +650,22 @@ fn name(ui: &mut Ui, theme: &Theme, text: &str, query_lc: &str, lit: bool) {
         ..plain
     };
     let span = match_span(text, query_lc);
-    Panel::hstack()
-        .id_salt("name")
-        .size(SizeSpec::HUG)
-        .show(ui, |ui| match span {
-            Some(span) => {
-                for (part, style) in [
-                    (&text[..span.start], &plain),
-                    (&text[span.clone()], &matched),
-                    (&text[span.end..], &plain),
-                ] {
-                    if !part.is_empty() {
-                        Text::new(part).style(style).show(ui);
-                    }
+    Panel::hstack().show(ui, |ui| match span {
+        Some(span) => {
+            for (part, style) in [
+                (&text[..span.start], &plain),
+                (&text[span.clone()], &matched),
+                (&text[span.end..], &plain),
+            ] {
+                if !part.is_empty() {
+                    Text::new(part).style(style).show(ui);
                 }
             }
-            None => {
-                Text::new(text).style(&plain).show(ui);
-            }
-        });
+        }
+        None => {
+            Text::new(text).style(&plain).show(ui);
+        }
+    });
 }
 
 /// The byte range of `name` that the folded `query_lc` matches first, when folding keeps the
@@ -712,9 +682,8 @@ fn match_span(name: &str, query_lc: &str) -> Option<Range<usize>> {
 }
 
 fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
-    let style = support::caption_text(ui, theme);
     Text::new(category)
-        .style(&style)
+        .style(&theme.text.caption)
         .margin(Spacing::new(
             theme.space.sm,
             theme.space.sm,
@@ -727,11 +696,10 @@ fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
 /// Why the palette lists no row: `query` matches none, or with no query, the `dropped` wire fits
 /// none.
 fn no_match(ui: &mut Ui, theme: &Theme, query: &str, dropped: Option<DroppedEnd<'_>>) {
-    let body = support::body_text(ui, theme);
-    let hint = support::muted_text(ui, theme, theme.font.caption);
+    let body = theme.text.body;
+    let hint = theme.text.small_muted;
     Panel::vstack()
-        .id_salt("no_match")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .padding(theme.space.sm)
         .gap(theme.space.xs)
         .show(ui, |ui| {

@@ -10,8 +10,7 @@
 use std::collections::BTreeSet;
 
 use palantir::{
-    Align, Configure, DockOperation, Panel, Response, SizeSpec, Text, TextWrap, VAlign, WidgetId,
-    Window, fmt,
+    Align, Configure, DockOperation, Panel, Response, Text, TextWrap, VAlign, WidgetId, Window, fmt,
 };
 use scenarium::{GraphId, ProgramId};
 
@@ -29,6 +28,9 @@ use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::{pill, support};
+
+/// One id, as a run's message alone has a cause and the log keeps one of a family.
+const CAUSE_LINK_WID: WidgetId = WidgetId::named("darkroom.notes.cause");
 
 /// The most notes on screen.
 const NOTE_COUNT_MAX: usize = 3;
@@ -53,8 +55,6 @@ pub(crate) fn are_held(window: &Window, status: &StatusLog) -> bool {
 pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: &StatusLog) {
     let theme = ctx.theme();
     Panel::vstack()
-        .id_salt("notes")
-        .size(SizeSpec::HUG)
         .align(Align::BOTTOM_LEFT)
         .padding(theme.space.md)
         .gap(theme.space.sm)
@@ -80,18 +80,15 @@ fn note(ui: &mut Ui, ctx: DocCtx<'_>, message: StatusMessage<'_>) {
     let place = Panel::zstack().id(note_wid(family));
     pill::show(ui, theme, place, |ui| {
         Panel::hstack()
-            .id_salt("text")
-            .size(SizeSpec::HUG)
             .padding((theme.space.sm, theme.space.xs))
             .gap(theme.space.sm)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                support::dot_cell(ui, "severity", theme, hue);
-                let style = support::body_text(ui, theme);
+                support::dot_cell(ui, theme, hue);
                 Text::new(line)
-                    .style(&style)
+                    .style(&theme.text.body)
                     .text_wrap(TextWrap::Wrap)
-                    .max_size((TEXT_W_MAX, f32::INFINITY))
+                    .max_width(TEXT_W_MAX)
                     .show(ui);
                 if let Some(cause) = cause {
                     cause_link(ui, ctx, cause);
@@ -121,7 +118,7 @@ fn cause_link(ui: &mut Ui, ctx: DocCtx<'_>, cause: ProgramId) {
     };
     let text = fmt!(ui, "Show {name}");
     let (path, node_id) = (cause.path(), cause.node_id());
-    Link::new(cause_link_wid(), text)
+    Link::new(CAUSE_LINK_WID, text)
         .show(ui, ctx.theme())
         .on_click(ui, move |_| {
             UiAction::navigate(match graph {
@@ -155,11 +152,6 @@ fn note_wid(family: StatusFamily) -> WidgetId {
 
 fn close_wid(family: StatusFamily) -> WidgetId {
     WidgetId::from_hash(("darkroom.notes.close", family))
-}
-
-/// One id, as a run's message alone has a cause and the log keeps one of a family.
-fn cause_link_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.notes.cause")
 }
 
 #[cfg(test)]

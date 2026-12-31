@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use palantir::{
-    Align, Button, Configure, InternedStr, Panel, Rect, Response, SizeSpec, Sizing, Spacing, Text,
-    TextStyle, TextWrap, VAlign, WidgetId, fmt,
+    Align, Button, Configure, InternedStr, Panel, Rect, Response, Sizing, Spacing, Text, TextWrap,
+    VAlign, WidgetId, fmt,
 };
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
@@ -17,7 +17,9 @@ use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
-use crate::gui::widgets::support;
+
+pub(crate) const WID: WidgetId = WidgetId::named("darkroom.start");
+pub(crate) const OPEN_IMAGE_WID: WidgetId = WidgetId::named("darkroom.start.open_image");
 
 /// A way's width, in logical px: its icon, its words and its chord, a gutter apart.
 const WAY_WIDTH: f32 = 300.0;
@@ -32,13 +34,11 @@ const FOLDER_WIDTH_MAX: f32 = 240.0;
 /// the projects of `recent`, under them where the pane is narrower.
 pub(super) fn show(ui: &mut Ui, theme: &Theme, recent: &RecentDocuments) {
     Panel::zstack()
-        .id_salt("start")
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .child_align(Align::CENTER)
         .show(ui, |ui| {
             Panel::wrap_hstack()
-                .id(wid())
-                .size(SizeSpec::HUG)
+                .id(WID)
                 .padding(theme.space.xl)
                 .gap(2.0 * theme.space.xl)
                 .line_gap(theme.space.xl)
@@ -52,33 +52,29 @@ pub(super) fn show(ui: &mut Ui, theme: &Theme, recent: &RecentDocuments) {
 }
 
 fn ways(ui: &mut Ui, theme: &Theme) {
-    Panel::vstack()
-        .id_salt("ways")
-        .size(SizeSpec::HUG)
-        .gap(theme.space.sm)
-        .show(ui, |ui| {
+    Panel::vstack().gap(theme.space.sm).show(ui, |ui| {
+        Way {
+            wid: OPEN_IMAGE_WID,
+            icon: Icon::Picture,
+            label: "Open Image\u{2026}",
+            command: None,
+        }
+        .show(ui, theme)
+        .on_click(ui, |_| UiAction::App(AppCommand::OpenImage));
+        for (icon, label, command) in [
+            (Icon::Folder, "Open Project\u{2026}", Command::OpenDocument),
+            (Icon::Plus, "Add a Node", Command::AddNode),
+        ] {
             Way {
-                wid: open_image_wid(),
-                icon: Icon::Picture,
-                label: "Open Image\u{2026}",
-                command: None,
+                wid: way_wid(command),
+                icon,
+                label,
+                command: Some(command),
             }
             .show(ui, theme)
-            .on_click(ui, |_| UiAction::App(AppCommand::OpenImage));
-            for (icon, label, command) in [
-                (Icon::Folder, "Open Project\u{2026}", Command::OpenDocument),
-                (Icon::Plus, "Add a Node", Command::AddNode),
-            ] {
-                Way {
-                    wid: way_wid(command),
-                    icon,
-                    label,
-                    command: Some(command),
-                }
-                .show(ui, theme)
-                .on_click(ui, move |_| UiAction::Command { command, at: None });
-            }
-        });
+            .on_click(ui, move |_| UiAction::Command { command, at: None });
+        }
+    });
 }
 
 /// One way to start: a wide button of its icon and words, with the chord of the command it raises
@@ -104,27 +100,24 @@ impl Way {
             .id_salt(label)
             .size((WAY_WIDTH, height))
             .show(ui, |ui| {
-                let mut button = Button::new()
+                let mut button = Button::new(label)
                     .id(wid)
-                    .label(label)
                     .text_align(Align::LEFT)
                     .padding(Spacing::new(2.0 * inset + side, 0.0, inset, 0.0))
-                    .size(SizeSpec::FILL);
+                    .size(Sizing::FILL);
                 if command.is_none() {
                     button = button.style(&theme.primary_button);
                 }
-                let response = button
-                    .show_with(ui, |ui, text| {
-                        let at = Rect::new(inset, (height - side) * 0.5, side, side);
-                        icon.draw(ui, at, text.color);
-                    })
-                    .response;
+                let response = button.show_with(ui, |ui, text| {
+                    let at = Rect::new(inset, (height - side) * 0.5, side, side);
+                    icon.draw(ui, at, text.color);
+                });
                 if let Some(keys) = command.and_then(Command::keys) {
                     let keys = fmt!(ui, "{keys}");
                     Text::new(keys)
-                        .style(&muted_mono(ui, theme))
+                        .style(&theme.text.small_figure_muted)
                         .align(Align::RIGHT)
-                        .margin(Spacing::new(0.0, 0.0, inset, 0.0))
+                        .margin(Spacing::ZERO.with_right(inset))
                         .show(ui);
                 }
                 response
@@ -134,19 +127,15 @@ impl Way {
 }
 
 fn recent_projects(ui: &mut Ui, theme: &Theme, recent: &RecentDocuments) {
-    Panel::vstack()
-        .id_salt("recent")
-        .size(SizeSpec::HUG)
-        .gap(theme.space.xxs)
-        .show(ui, |ui| {
-            Text::new("Recent")
-                .style(&support::heading_text(ui, theme))
-                .margin(Spacing::new(0.0, 0.0, 0.0, theme.space.xs))
-                .show(ui);
-            for (idx, path) in recent.iter().take(RECENT_MAX).enumerate() {
-                recent_project(ui, theme, idx, path);
-            }
-        });
+    Panel::vstack().gap(theme.space.xxs).show(ui, |ui| {
+        Text::new("Recent")
+            .style(&theme.text.heading)
+            .margin(Spacing::ZERO.with_bottom(theme.space.xs))
+            .show(ui);
+        for (idx, path) in recent.iter().take(RECENT_MAX).enumerate() {
+            recent_project(ui, theme, idx, path);
+        }
+    });
 }
 
 /// The project at `path`, its file's name a link that opens it, then its folder.
@@ -155,7 +144,7 @@ fn recent_project(ui: &mut Ui, theme: &Theme, idx: usize, path: &Path) {
     let name: InternedStr = fmt!(ui, "{}", name.display());
     Panel::hstack()
         .id_salt(("recent", idx))
-        .size((Sizing::HUG, theme.row_height()))
+        .height(theme.row_height())
         .gap(theme.space.sm)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
@@ -169,27 +158,12 @@ fn recent_project(ui: &mut Ui, theme: &Theme, idx: usize, path: &Path) {
             if let Some(folder) = path.parent() {
                 let folder = fmt!(ui, "{}", folder.display());
                 Text::new(folder)
-                    .style(&muted_mono(ui, theme))
+                    .style(&theme.text.small_figure_muted)
                     .text_wrap(TextWrap::EllipsisMiddle)
-                    .max_size((FOLDER_WIDTH_MAX, f32::INFINITY))
+                    .max_width(FOLDER_WIDTH_MAX)
                     .show(ui);
             }
         });
-}
-
-fn muted_mono(ui: &Ui, theme: &Theme) -> TextStyle {
-    TextStyle {
-        color: theme.ink.muted,
-        ..support::mono_text(ui, theme.font.caption)
-    }
-}
-
-pub(crate) fn wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.start")
-}
-
-pub(crate) fn open_image_wid() -> WidgetId {
-    WidgetId::from_hash("darkroom.start.open_image")
 }
 
 fn way_wid(command: Command) -> WidgetId {

@@ -11,7 +11,7 @@
 mod crumbs;
 mod library_actions;
 
-use palantir::{Align, ClipMode, Configure, Panel, SizeSpec, Spacing, VAlign, WidgetId};
+use palantir::{Align, ClipMode, Configure, Panel, Sizing, Spacing, VAlign, WidgetId};
 use scenarium::{CompoundId, GraphId};
 
 use crate::gui::graph_ctx::GraphCtx;
@@ -44,19 +44,18 @@ impl PaneHeader {
         // A band with no sense of its own: between the bars a press reaches the canvas.
         Panel::zstack()
             .id(wid::pane_header(graph))
-            .size(SizeSpec::FILL_W)
+            .width(Sizing::FILL)
             .padding(Spacing::new(margin, margin, margin, 0.0))
             .show(ui, |ui| {
                 let path = Panel::zstack()
                     .id(path_wid(graph))
                     .align(Align::TOP_LEFT)
-                    .max_size((path_w_max, f32::INFINITY))
+                    .max_width(path_w_max)
                     .clip(ClipMode::Rect);
                 pill::show(ui, theme, path, |ui| {
                     // As tall as a chip, so the bar lines up with the actions'.
                     Panel::hstack()
-                        .id_salt("path")
-                        .min_size((0.0, theme.icon.toolbar.side()))
+                        .min_height(theme.icon.toolbar.side())
                         .padding((theme.space.sm, 0.0))
                         .gap(theme.space.sm)
                         .child_align(VAlign::Center)

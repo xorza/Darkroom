@@ -17,7 +17,7 @@ use std::sync::Arc;
 use common::Libm;
 use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Edit, Numeric, Panel, Response,
-    SizeSpec, Text, TextEdit, TextEvent, TextInput, TextWrap, VAlign, WidgetId, fmt,
+    Sizing, Text, TextEdit, TextEvent, TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
 use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain};
 
@@ -146,14 +146,13 @@ impl ConstEditor<'_> {
                     (Some(PathPreview::Name(_)), ConstValue::FsPath(path)) => Some(path.as_str()),
                     _ => None,
                 };
-                let button = Button::new()
+                let button = Button::new(label)
                     .id(field.wid)
-                    .label(label)
                     .style(&field.theme.button)
                     .text_wrap(TextWrap::EllipsisMiddle)
                     .text_align(Align::LEFT)
-                    .size(SizeSpec::FILL)
-                    .min_size((field.theme.width, 0.0))
+                    .size(Sizing::FILL)
+                    .min_width(field.theme.width)
                     .show(ui);
                 support::tooltip_after(ui, &button, tooltip);
                 button.on_click(ui, move |_| {
@@ -174,8 +173,8 @@ impl ConstEditor<'_> {
                 ComboBox::new(cur, options, |name| named(name).label.as_str())
                     .id(field.wid)
                     .button_style(&field.theme.button)
-                    .size(SizeSpec::FILL)
-                    .min_size((field.theme.width, 0.0))
+                    .size(Sizing::FILL)
+                    .min_width(field.theme.width)
                     .show(ui)
                     .on_change(ui, move |name| UiAction::SetConst {
                         target,
@@ -205,8 +204,8 @@ impl<'a> ConstField<'a> {
         let editor = &theme.field;
         Panel::hstack()
             .id(wid)
-            .size(SizeSpec::FILL)
-            .min_size((theme.width, 0.0))
+            .size(Sizing::FILL)
+            .min_width(theme.width)
             .padding(editor.defaults.padding)
             .child_align(VAlign::Center)
             .chrome(editor.looks.normal.chrome.clone())
@@ -224,8 +223,8 @@ impl<'a> ConstField<'a> {
         TextEdit::new(cur)
             .id(wid)
             .style(&theme.field)
-            .size(SizeSpec::FILL)
-            .min_size((theme.width, 0.0))
+            .size(Sizing::FILL)
+            .min_width(theme.width)
             .show(ui)
     }
 
@@ -257,8 +256,8 @@ impl<'a> ConstField<'a> {
             .style(&theme.number)
             .text_align(Align::LEFT)
             .range_fill(true)
-            .size(SizeSpec::FILL)
-            .min_size((theme.width, 0.0))
+            .size(Sizing::FILL)
+            .min_width(theme.width)
             .id(wid)
     }
 }

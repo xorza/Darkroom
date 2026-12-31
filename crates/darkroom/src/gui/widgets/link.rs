@@ -49,9 +49,8 @@ impl<'a> Link<'a> {
             size,
         } = self;
         let style = style(theme, size.unwrap_or(theme.font.body));
-        let response = Button::new()
+        let response = Button::new(text)
             .id(wid)
-            .label(text)
             .focusable(false)
             .style(&style)
             .show(ui);

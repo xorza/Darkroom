@@ -27,7 +27,7 @@ use glam::{USizeVec2, UVec2, Vec2};
 use imaginarium::PixelSample;
 use palantir::{
     Align, Chrome, ClipMode, Configure, DragPhase, Fit, ImageDownsample, ImageFilter, ImageHandle,
-    ImagePaint, Panel, PointerButton, Sense, Shape, SizeSpec, WidgetId, Window, fmt,
+    ImagePaint, Panel, PointerButton, Shape, Sizing, WidgetId, Window, fmt,
 };
 use scenarium::{Library, ProgramId};
 
@@ -307,8 +307,7 @@ impl ImageViewer {
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
         let surface = Panel::zstack()
             .id(pane_wid(self.target))
-            .size(SizeSpec::FILL)
-            .sense(Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::PINCH)
+            .size(Sizing::FILL)
             .clip(ClipMode::Rect)
             .chrome(Chrome::new(fill))
             .show(ui, |ui| {
@@ -357,15 +356,14 @@ impl ImageViewer {
                         (pane.x - 2.0 * theme.space.lg).max(0.0)
                     });
                     Readout {
-                        panel: Panel::zstack().id_salt("viewer_hint").align(Align::CENTER),
+                        panel: Panel::zstack().align(Align::CENTER),
                         text: fmt!(ui, "{hint}").into(),
                         ink,
                         max_width,
                     }
                     .show(ui, theme);
                 }
-            })
-            .response;
+            });
         let target = self.target;
         for button in [PointerButton::Left, PointerButton::Middle] {
             surface.on_drag(ui, button, move |drag| UiAction::Viewer {
@@ -536,14 +534,11 @@ impl Display for Probe {
 /// show one.
 pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
     Panel::zstack()
-        .id_salt("viewer_nothing")
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .chrome(Chrome::new(theme.canvas.bg))
         .show(ui, |ui| {
             Readout {
-                panel: Panel::zstack()
-                    .id_salt("viewer_nothing_hint")
-                    .align(Align::CENTER),
+                panel: Panel::zstack().align(Align::CENTER),
                 text: NOTHING_ACTIVE_HINT.into(),
                 ink: theme.ink.muted,
                 max_width: f32::INFINITY,

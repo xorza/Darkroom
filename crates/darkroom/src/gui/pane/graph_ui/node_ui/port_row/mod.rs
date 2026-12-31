@@ -8,8 +8,8 @@ use std::iter;
 
 use glam::Vec2;
 use palantir::{
-    Align, Configure, Grid, GridScope, InternedStr, Menu, MenuItem, Panel, Response, Sense,
-    SizeSpec, Spacing, Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
+    Align, Configure, Grid, GridScope, InternedStr, Menu, MenuItem, Panel, Response, Sense, Sizing,
+    Spacing, Text, TextStyle, TextWrap, Track, VAlign, Visibility, WidgetId, fmt,
 };
 use scenarium::Binding;
 use scenarium::{ConstValue, DataType, GraphId, InputPort};
@@ -78,8 +78,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>, row_tracks: &mut Vec<Tr
         row_tracks.resize(row_count, track);
     }
     Grid::new()
-        .id_salt("ports")
-        .size(SizeSpec::FILL_W)
+        .width(Sizing::FILL)
         .cols(&[
             Track::HUG,
             Track::HUG.with_max(theme.const_editor.max_width),
@@ -159,7 +158,7 @@ impl PortLabel<'_> {
     /// but the node body below owns selection and drag. Muted ink.
     fn show(self, ui: &mut Ui, theme: &Theme) {
         let label = Text::new(self.name)
-            .style(&label_style(ui, theme))
+            .style(&label_style(theme))
             .visibility(self.words)
             .sense(Sense::HOVER)
             .show(ui);
@@ -249,11 +248,8 @@ fn toggles_binding(ui: &mut Ui, response: Response, graph: GraphId, port: InputP
     });
 }
 
-fn label_style(ui: &Ui, theme: &Theme) -> TextStyle {
-    TextStyle {
-        color: theme.port.label,
-        ..ui.theme().text
-    }
+const fn label_style(theme: &Theme) -> TextStyle {
+    theme.text.body.with_color(theme.port.label)
 }
 
 /// What tells an input's circle from another's.
@@ -322,9 +318,7 @@ fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_b
     let cell = Panel::hstack()
         .id(wid::input_cell(record.node.graph_ctx.graph(), port))
         .align(Align::LEFT)
-        .size(SizeSpec::HUG)
-        .margin(Spacing::new(0.0, 0.0, title_gap, 0.0))
-        .sense(Sense::CLICK)
+        .margin(Spacing::ZERO.with_right(title_gap))
         .gap(gap)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
@@ -353,10 +347,10 @@ fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_b
             }
         });
     let glyph = cell.inner;
-    let menu_wid = cell.response.id;
+    let menu_wid = cell.id;
     let read_only = node_ctx.read_only();
     let graph = node_ctx.graph_ctx.graph();
-    for response in iter::once(cell.response).chain(glyph) {
+    for response in iter::once(cell.making()).chain(glyph) {
         opens_port_menu(ui, response, graph, menu_wid);
         if !read_only {
             toggles_binding(ui, response, graph, input.port());
@@ -365,7 +359,7 @@ fn input_cell(ui: &mut Ui, record: &NodeRecord<'_>, input: InputCtx<'_>, named_b
     if let Some(glyph) = glyph {
         handle::drags(ui, glyph, graph, Grip::Port(port));
     }
-    Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
+    Menu::for_id(menu_wid).show(ui, |ui| {
         let port = input.port();
         let set =
             move |to: Option<Binding>| UiAction::edit(graph, GraphIntent::set_input(port, to));
@@ -437,7 +431,7 @@ fn value_col<R>(
     Panel::hstack()
         .id_salt(("val", input.port().port))
         .visibility(words)
-        .size(SizeSpec::FILL)
+        .size(Sizing::FILL)
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
         .show(ui, body)
@@ -465,8 +459,6 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
     let cell = Panel::hstack()
         .id_salt(("out", port.port))
         .align(Align::RIGHT)
-        .size(SizeSpec::HUG)
-        .sense(Sense::CLICK)
         .gap(theme.space.xs)
         .child_align(VAlign::Center)
         .show(ui, |ui| {
@@ -482,7 +474,7 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
                 .show(ui, theme)
         });
     let glyph = cell.inner;
-    let menu_wid = cell.response.id;
+    let menu_wid = cell.id;
     // An output may feed many inputs, so a double-click on its circle clears each consumer.
     let read_only = node_ctx.read_only();
     let (graph, output) = (node_ctx.graph_ctx.graph(), output.port());
@@ -493,11 +485,11 @@ fn output_cell(ui: &mut Ui, record: &NodeRecord<'_>, output: OutputCtx<'_>) {
         });
     }
     handle::drags(ui, glyph, graph, Grip::Port(port));
-    opens_port_menu(ui, cell.response, graph, menu_wid);
+    opens_port_menu(ui, cell.making(), graph, menu_wid);
     opens_port_menu(ui, glyph, graph, menu_wid);
     // "Add preview" spawns an ordinary preview node already wired to this output. Hidden when
     // the library has no preview func.
-    Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
+    Menu::for_id(menu_wid).show(ui, |ui| {
         if preview_func::registered(node_ctx.graph_ctx.library()).is_some() {
             // Off the port once its center is known (after the first frame); otherwise at the
             // origin.
@@ -541,12 +533,11 @@ impl EventRow<'_> {
         Panel::hstack()
             .id_salt(("event", event.id))
             .align(Align::RIGHT)
-            .size(SizeSpec::HUG)
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
                 Text::new(event.name.as_str())
-                    .style(&label_style(ui, theme))
+                    .style(&label_style(theme))
                     .visibility(draw_ctx.words())
                     .show(ui);
                 let glyph = PortGlyph::arrow(wid, theme.port.size, fill)
@@ -580,7 +571,6 @@ impl TriggerRow<'_> {
         Panel::hstack()
             .id_salt(("trigger", trigger.trigger))
             .align(Align::LEFT)
-            .size(SizeSpec::HUG)
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
@@ -591,7 +581,7 @@ impl TriggerRow<'_> {
                 let graph = node_ctx.graph_ctx.graph();
                 handle::drags(ui, glyph, graph, Grip::Trigger(trigger));
                 Text::new(name)
-                    .style(&label_style(ui, theme))
+                    .style(&label_style(theme))
                     .visibility(draw_ctx.words())
                     .show(ui);
             });
@@ -671,10 +661,7 @@ impl GhostRow<'_> {
                 (None, false) => fmt!(ui, "no longer a port of this node, kept as a ghost"),
             });
         let label = |ui: &mut Ui| {
-            let style = TextStyle {
-                color: ink,
-                ..ui.theme().text
-            };
+            let style = theme.text.body.with_color(ink);
             Text::new(fmt!(ui, "{port_label}"))
                 .style(&style)
                 .visibility(words)
@@ -704,13 +691,6 @@ impl GhostRow<'_> {
             Panel::hstack()
                 .id_salt(salt)
                 .align(align)
-                .size(SizeSpec::HUG)
-                // A row with nothing to act on lets the press reach the body.
-                .sense(if held.is_some() {
-                    Sense::CLICK
-                } else {
-                    Sense::NONE
-                })
                 .gap(theme.space.xs)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| match side {
@@ -734,7 +714,7 @@ impl GhostRow<'_> {
                 Panel::hstack()
                     .id_salt(("ghost_value", number))
                     .visibility(words)
-                    .size(SizeSpec::FILL)
+                    .size(Sizing::FILL)
                     .child_align(VAlign::Center)
                     .show(ui, |ui| kept_value(ui, theme, value))
             });
@@ -746,15 +726,15 @@ impl GhostRow<'_> {
             return;
         };
         let read_only = node_ctx.read_only();
-        let menu_wid = cell.response.id;
+        let menu_wid = cell.id;
         let ui = grid.ui();
-        for response in [cell.response, cell.inner] {
+        for response in [cell.making(), cell.inner] {
             opens_port_menu(ui, response, graph, menu_wid);
             if !read_only {
                 toggles_binding(ui, response, graph, input);
             }
         }
-        Menu::for_id(menu_wid).size(SizeSpec::HUG).show(ui, |ui| {
+        Menu::for_id(menu_wid).show(ui, |ui| {
             // Re-home: what the ghost held moves to an input of the node that takes it, in one
             // entry. Only the inputs the gate admits it on are offered.
             for target in rehome_targets(node_ctx, held) {
@@ -803,10 +783,8 @@ fn rehome_targets<'a>(
 
 /// A ghost constant as its row shows it, dimmed: what was set, which nothing reads now.
 fn kept_value(ui: &mut Ui, theme: &Theme, value: &ConstValue) {
-    let style = TextStyle {
-        color: color::wash(theme.port.label, theme.tint.ghost, theme.card.fill),
-        ..ui.theme().text
-    };
+    let ink = color::wash(theme.port.label, theme.tint.ghost, theme.card.fill);
+    let style = theme.text.body.with_color(ink);
     Text::new(fmt!(ui, "kept {}", ShownValue(value)))
         .style(&style)
         .text_wrap(TextWrap::Ellipsis)

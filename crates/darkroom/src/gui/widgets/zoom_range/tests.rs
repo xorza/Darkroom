@@ -1,5 +1,5 @@
 use glam::UVec2;
-use palantir::{Harness, ScrollDelta, WheelDelta};
+use palantir::{Harness, WheelDelta};
 
 use super::*;
 
@@ -166,10 +166,8 @@ fn a_scroll_frame_goes_by_the_device_and_the_command_key() {
         (WheelDelta::ZERO, 1.5, ctrl, still, 1.5),
     ] {
         let scroll = ScrollInput {
-            delta: ScrollDelta {
-                wheel,
-                zoom: ZoomFactor::new(pinch).unwrap(),
-            },
+            wheel,
+            zoom: ZoomFactor::new(pinch).unwrap(),
             at: Vec2::new(30.0, 40.0),
             local: Vec2::new(3.0, 4.0),
             mods,

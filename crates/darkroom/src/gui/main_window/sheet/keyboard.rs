@@ -2,17 +2,13 @@
 //! canvas with its keys, read from the tables the menus and the canvas act by, so the page cannot
 //! name a key the editor does not read.
 
-use palantir::{
-    Align, Configure, Grid, GridScope, InternedStr, Panel, SizeSpec, Text, TextStyle, Track,
-    WidgetId, fmt,
-};
+use palantir::{Align, Configure, Grid, GridScope, InternedStr, Panel, Text, Track, WidgetId, fmt};
 
 use crate::gui::command::Command;
 use crate::gui::command_menu::{MENU_BAR, MenuRow, MenuSpec};
 use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
-use crate::gui::widgets::support;
 
 /// The title of the gestures' section, after the menus'.
 const CANVAS: &str = "Canvas";
@@ -27,8 +23,6 @@ const ROWS: [Track; 1 + Command::ALL.len() + CanvasGesture::ALL.len()] =
 /// chords' parts under each other.
 pub(crate) fn show(ui: &mut Ui, theme: &Theme) {
     Panel::wrap_hstack()
-        .id_salt("keyboard")
-        .size(SizeSpec::HUG)
         .gap(2.0 * theme.space.xl)
         .line_gap(theme.space.xl)
         .show(ui, |ui| {
@@ -73,17 +67,13 @@ fn section(
 ) {
     Grid::new()
         .id_salt(title)
-        .size(SizeSpec::HUG)
         .cols(&[Track::HUG, Track::HUG])
         .rows(&ROWS[..=count])
         .gap(theme.space.lg)
         .line_gap(theme.space.sm)
         .show(ui, |grid| {
             grid.cell((0, 0), |ui| {
-                Text::new(title)
-                    .id_salt("title")
-                    .style(&support::heading_text(ui, theme))
-                    .show(ui)
+                Text::new(title).style(&theme.text.heading).show(ui)
             });
             lines(grid);
         });
@@ -101,17 +91,13 @@ fn line(
     grid.cell((row, 0), |ui| {
         Text::new(does)
             .id(does_wid(at))
-            .style(&support::muted_text(ui, theme, theme.font.body))
+            .style(&theme.text.body_muted)
             .show(ui)
     });
-    let style = TextStyle {
-        color: theme.ink.text,
-        ..support::mono_text(grid.ui(), theme.font.body)
-    };
     grid.cell((row, 1), |ui| {
         Text::new(keys)
             .id(keys_wid(at))
-            .style(&style)
+            .style(&theme.text.figure)
             .align(Align::LEFT)
             .show(ui)
     });

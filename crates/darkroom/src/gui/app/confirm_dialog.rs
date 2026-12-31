@@ -2,8 +2,8 @@
 //! footer of buttons, and the rule that ends it.
 
 use palantir::{
-    Button, Configure, InternedStr, Modal, Panel, Scroll, SizeSpec, Spacing, Text, TextWrap,
-    VAlign, WidgetId,
+    Button, Configure, InternedStr, Modal, Panel, Scroll, Sizing, Spacing, Text, TextWrap, VAlign,
+    WidgetId,
 };
 
 use crate::gui::frame::app_command::AppCommand;
@@ -70,19 +70,19 @@ impl ConfirmDialog<'_> {
             .show(ui, |ui| {
                 Panel::vstack()
                     .id(part_wid(name, "message"))
-                    .size(SizeSpec::FILL_W)
+                    .width(Sizing::FILL)
                     .padding(inset)
                     .gap(theme.space.sm)
                     .show(ui, |ui| {
                         Text::new(title)
                             .id(part_wid(name, "title"))
-                            .style(&support::title_text(ui, theme))
+                            .style(&theme.text.title)
                             .text_wrap(TextWrap::Wrap)
                             .max_size(measure)
                             .show(ui);
                         Text::new(note)
                             .id(part_wid(name, "note"))
-                            .style(&support::muted_text(ui, theme, theme.font.body))
+                            .style(&theme.text.body_muted)
                             .text_wrap(TextWrap::Wrap)
                             .max_size(measure)
                             .show(ui);
@@ -90,21 +90,19 @@ impl ConfirmDialog<'_> {
                     });
                 Panel::hstack()
                     .id(part_wid(name, "footer"))
-                    .size(SizeSpec::FILL_W)
+                    .width(Sizing::FILL)
                     .padding((inset, theme.space.lg))
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
                     .chrome(theme.dialog_footer_chrome())
                     .show(ui, |ui| {
                         leading(ui);
-                        support::hspacer(ui, "confirm_dialog_spacer");
+                        support::hspacer(ui);
                         for button in buttons {
                             let wid = part_wid(name, button.part);
                             let answer = button.answer;
-                            let mut shown = Button::new()
-                                .id(wid)
-                                .label(button.label)
-                                .autofocus(wid == default);
+                            let mut shown =
+                                Button::new(button.label).id(wid).autofocus(wid == default);
                             if wid == default {
                                 shown = shown.style(&theme.primary_button);
                             }
@@ -112,7 +110,6 @@ impl ConfirmDialog<'_> {
                         }
                     });
             })
-            .response
             .on_close(ui, move |_| answered(dismissed));
     }
 }
@@ -121,8 +118,7 @@ impl ConfirmDialog<'_> {
 pub(super) fn scroll_list(ui: &mut Ui, name: &'static str, rows: impl FnOnce(&mut Ui)) {
     Scroll::vertical()
         .id(part_wid(name, "list"))
-        .size(SizeSpec::HUG)
-        .max_size((f32::INFINITY, LIST_MAX_HEIGHT))
+        .max_height(LIST_MAX_HEIGHT)
         .show(ui, rows);
 }
 
@@ -156,9 +152,7 @@ mod tests {
 
     const NAME: &str = "test";
 
-    fn leading_wid() -> WidgetId {
-        WidgetId::from_hash("test.confirm.leading")
-    }
+    const LEADING_WID: WidgetId = WidgetId::named("test.confirm.leading");
 
     fn show(ui: &mut Ui, theme: &Theme, title: &str) {
         let title = ui.intern(title);
@@ -184,7 +178,7 @@ mod tests {
             |_| {},
             |ui| {
                 Checkbox::new(false)
-                    .id(leading_wid())
+                    .id(LEADING_WID)
                     .label("Don't ask again")
                     .show(ui);
             },
@@ -232,7 +226,7 @@ mod tests {
             part_wid(NAME, "footer"),
             part_wid(NAME, "title"),
             part_wid(NAME, "note"),
-            leading_wid(),
+            LEADING_WID,
             part_wid(NAME, "discard"),
             part_wid(NAME, "cancel"),
             part_wid(NAME, "save"),
