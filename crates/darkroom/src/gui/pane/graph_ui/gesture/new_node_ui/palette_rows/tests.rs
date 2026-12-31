@@ -3,7 +3,7 @@ use scenarium::{FuncId, GraphSet, Library, internals};
 use crate::core::shared_library::SharedLibrary;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::node_palette::PaletteEntry;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
-    PaletteRows, PaletteSources, Rank, name_matches,
+    Listing, PaletteRows, PaletteSources, Rank, name_matches,
 };
 
 /// Four rows over three categories, out of order and mixed case, so the fold and the raw-order
@@ -23,7 +23,12 @@ fn library() -> Library {
 
 /// The kept runs as `(category of the first row, row names)`, refiltered by `query_lc` into one
 /// `PaletteRows` the whole test reuses.
-fn shape(rows: &mut PaletteRows, library: &Library, query_lc: &str) -> Vec<(String, Vec<String>)> {
+fn shape(
+    rows: &mut PaletteRows,
+    library: &Library,
+    query_lc: &str,
+    category: Option<&str>,
+) -> Vec<(String, Vec<String>)> {
     let graphs = GraphSet::default();
     let shared = SharedLibrary::default();
     let sources = PaletteSources {
@@ -35,6 +40,7 @@ fn shape(rows: &mut PaletteRows, library: &Library, query_lc: &str) -> Vec<(Stri
         sources,
         library.iter().map(PaletteEntry::Func),
         query_lc,
+        category,
         None,
     );
     rows.runs()
@@ -73,7 +79,7 @@ fn no_query_groups_by_category_and_a_query_lists_one_run() {
     // "Blur" and "blur" fold alike, so they sort adjacently, and stay two runs because the
     // fallback orders them by the raw name.
     assert_eq!(
-        shape(&mut rows, &library, ""),
+        shape(&mut rows, &library, "", None),
         owned(&[
             ("Blur", &["gaussian"]),
             ("blur", &["box", "Sharpen"]),
@@ -81,22 +87,22 @@ fn no_query_groups_by_category_and_a_query_lists_one_run() {
         ]),
         "no query lists every row, category-major then name",
     );
-    assert!(rows.grouped());
+    assert_eq!(rows.listing(), Listing::Grouped);
 
     // A query only the categories carry keeps their rows whatever they are named, as one run.
     assert_eq!(
-        shape(&mut rows, &library, "blur"),
+        shape(&mut rows, &library, "blur", None),
         owned(&[("Blur", &["gaussian", "box", "Sharpen"])]),
         "a category match keeps its rows, category then name",
     );
-    assert!(!rows.grouped());
+    assert_eq!(rows.listing(), Listing::Ranked);
     assert_eq!(
-        shape(&mut rows, &library, "box"),
+        shape(&mut rows, &library, "box", None),
         owned(&[("blur", &["box"])]),
         "a name match keeps the row alone",
     );
     assert!(
-        shape(&mut rows, &library, "nothing").is_empty(),
+        shape(&mut rows, &library, "nothing", None).is_empty(),
         "a query nothing carries lists no run at all",
     );
     assert_eq!(rows.len(), 0);
@@ -127,7 +133,7 @@ fn a_query_ranks_name_start_then_word_start_then_name_then_category_then_descrip
     }
     let mut rows = PaletteRows::default();
     assert_eq!(
-        shape(&mut rows, &library, "stre"),
+        shape(&mut rows, &library, "stre", None),
         owned(&[(
             "System",
             &[
@@ -157,6 +163,62 @@ fn a_query_ranks_name_start_then_word_start_then_name_then_category_then_descrip
         "\"re\": inside Stream and Stretch; Restretch starts with it; Restricted is the \
          category's; the levels are the description's"
     );
+}
+
+/// A picked category lists its matches alone, while the categories stay those of every match, in
+/// their order; one with no match lists every category's.
+#[test]
+fn a_category_narrows_the_matches_and_leaves_the_categories() {
+    let library = library();
+    let mut rows = PaletteRows::default();
+    let ranked = Listing::Ranked;
+    let one = Listing::OneCategory;
+    let all: &[&str] = &["Blur", "blur", "Zoom"];
+    let grouped: &[(&str, &[&str])] = &[
+        ("Blur", &["gaussian"]),
+        ("blur", &["box", "Sharpen"]),
+        ("Zoom", &["crop"]),
+    ];
+    for (query, category, runs, categories, listing) in [
+        (
+            "",
+            Some("blur"),
+            &[("blur", &["box", "Sharpen"][..])][..],
+            all,
+            one,
+        ),
+        ("", Some("gone"), grouped, all, Listing::Grouped),
+        // "Sharpen" and "crop" hold an "r", and "Blur" does in its two categories.
+        ("r", Some("Zoom"), &[("Zoom", &["crop"])], all, one),
+        ("box", None, &[("blur", &["box"])], &["blur"], ranked),
+        (
+            "box",
+            Some("Zoom"),
+            &[("blur", &["box"])],
+            &["blur"],
+            ranked,
+        ),
+    ] {
+        let case = format!("{query:?} in {category:?}");
+        assert_eq!(
+            shape(&mut rows, &library, query, category),
+            owned(runs),
+            "{case}"
+        );
+        assert_eq!(rows.listing(), listing, "{case}");
+        let (graphs, shared) = (GraphSet::default(), SharedLibrary::default());
+        let sources = PaletteSources {
+            library: &library,
+            graphs: &graphs,
+            shared: &shared,
+        };
+        let named: Vec<&str> = rows
+            .categories()
+            .iter()
+            .map(|row| row.entry(sources).unwrap().category())
+            .collect();
+        assert_eq!(named, categories, "{case}");
+    }
 }
 
 #[test]
@@ -209,7 +271,7 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
         .into_iter()
         .filter_map(|(id, used)| PaletteRow::Compound { id, used }.entry(sources));
     let mut rows = PaletteRows::default();
-    rows.refilter(sources, entries, "", None);
+    rows.refilter(sources, entries, "", None, None);
     let listed: Vec<(String, String, Option<String>)> = rows
         .runs()
         .flat_map(|(_, run)| run.iter().map(|listed| listed.row.entry(sources).unwrap()))
@@ -217,7 +279,7 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
             (
                 entry.category().to_owned(),
                 entry.name().to_owned(),
-                entry.description().map(str::to_owned),
+                entry.note().map(str::to_owned),
             )
         })
         .collect();
@@ -227,7 +289,7 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
             (
                 "Compounds".to_owned(),
                 "Calibrate".to_owned(),
-                Some("Unused: no node places it".to_owned())
+                Some("unused".to_owned())
             ),
             ("Compounds".to_owned(), "Denoise".to_owned(), None),
         ]
@@ -278,6 +340,7 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
             sources,
             library.iter().map(PaletteEntry::Func),
             "",
+            None,
             Some(dropped),
         );
         rows.runs()

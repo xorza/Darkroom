@@ -81,11 +81,21 @@ impl PaletteRow {
     }
 }
 
-/// The rows the palette's query matched, in the order they list, and the runs a caption heads.
-///
-/// With no query, every row, category-major then name, one run per category. With one, the rows
-/// ranked by how they match ([`Rank`]), then category and name, as one run under no caption: the
-/// best match leads, where the focus starts.
+/// How the kept rows list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Listing {
+    /// Every row, category-major then name, one run a category under its caption.
+    #[default]
+    Grouped,
+    /// The matches of a query over every category, one run ranked by [`Rank`], then category and
+    /// name: the best match leads, where the focus starts. Each row names its category.
+    Ranked,
+    /// The rows of one category, one run, ranked where there is a query.
+    OneCategory,
+}
+
+/// The rows the palette's query matched, in the order they list, the runs a caption heads, and the
+/// categories the matches fall in.
 ///
 /// Filtered and sorted only when the palette opens, its query changes or a definition does; the
 /// frames between record straight off the kept rows with no allocation. Both buffers keep their
@@ -94,8 +104,10 @@ impl PaletteRow {
 pub(super) struct PaletteRows {
     rows: Vec<Listed>,
     runs: Vec<Range<usize>>,
-    /// Whether each run is a category under its caption: the query was empty.
-    grouped: bool,
+    /// One matched row of each category, in the categories' order, the ones a picked category
+    /// leaves out included.
+    categories: Vec<PaletteRow>,
+    listing: Listing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -113,6 +125,7 @@ pub(super) enum Rank {
 impl Rank {
     pub(super) fn of(entry: PaletteEntry<'_>, query_lc: &str) -> Option<Self> {
         let name = entry.name();
+        let mentions = |text: Option<&str>| text.is_some_and(|text| name_matches(text, query_lc));
         if folded_starts_with(name, query_lc) {
             Some(Self::NameStart)
         } else if word_starts(name).any(|start| folded_starts_with(&name[start..], query_lc)) {
@@ -121,10 +134,7 @@ impl Rank {
             Some(Self::Name)
         } else if name_matches(entry.category(), query_lc) {
             Some(Self::Category)
-        } else if entry
-            .description()
-            .is_some_and(|text| name_matches(text, query_lc))
-        {
+        } else if mentions(entry.description()) || mentions(entry.note()) {
             Some(Self::Description)
         } else {
             None
@@ -136,17 +146,18 @@ impl PaletteRows {
     /// Keeps the `entries` that `query_lc` matches, in the order the palette lists them. For a
     /// `dropped` wire, one row for each port of an entry that takes it, in declared order, and
     /// none for an entry with no such port, as Blender's link-drag search lists sockets rather
-    /// than nodes.
+    /// than nodes. A `category` keeps its rows alone, or every row where no match falls in it.
     pub(super) fn refilter<'a>(
         &mut self,
         sources: PaletteSources<'a>,
         entries: impl Iterator<Item = PaletteEntry<'a>>,
         query_lc: &str,
+        category: Option<&str>,
         dropped: Option<DroppedEnd<'_>>,
     ) {
         self.rows.clear();
         self.runs.clear();
-        self.grouped = query_lc.is_empty();
+        self.categories.clear();
         for entry in entries {
             let Some(rank) = Rank::of(entry, query_lc) else {
                 continue;
@@ -182,7 +193,30 @@ impl PaletteRows {
                     .then_with(|| lowercase_cmp(a.name(), b.name()))
             })
         });
-        if !self.grouped {
+        let category_of = |row: PaletteRow| {
+            let entry = row.entry(sources);
+            entry.expect("a row just filtered resolves").category()
+        };
+        for listed in &self.rows {
+            let name = entry(listed).category();
+            // A dozen categories at most, so a scan beats a set.
+            if !self.categories.iter().any(|&row| category_of(row) == name) {
+                self.categories.push(listed.row);
+            }
+        }
+        self.categories
+            .sort_by(|&a, &b| lowercase_cmp(category_of(a), category_of(b)));
+        let picked =
+            category.filter(|&name| self.categories.iter().any(|&row| category_of(row) == name));
+        self.listing = match picked {
+            Some(name) => {
+                self.rows.retain(|listed| entry(listed).category() == name);
+                Listing::OneCategory
+            }
+            None if query_lc.is_empty() => Listing::Grouped,
+            None => Listing::Ranked,
+        };
+        if self.listing != Listing::Grouped {
             if !self.rows.is_empty() {
                 self.runs.push(0..self.rows.len());
             }
@@ -205,8 +239,13 @@ impl PaletteRows {
             .map(|run| (run.start, &self.rows[run.clone()]))
     }
 
-    pub(super) const fn grouped(&self) -> bool {
-        self.grouped
+    pub(super) const fn listing(&self) -> Listing {
+        self.listing
+    }
+
+    /// One row of each category the query matched, in the order the categories list.
+    pub(super) fn categories(&self) -> &[PaletteRow] {
+        &self.categories
     }
 
     pub(super) const fn len(&self) -> usize {

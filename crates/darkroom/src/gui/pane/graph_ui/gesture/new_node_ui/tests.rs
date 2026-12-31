@@ -5,7 +5,7 @@ use glam::UVec2;
 use palantir::ColorScheme;
 use palantir::{PointerButton, RgbaF32};
 use scenarium::internals::test_graph::TestGraph;
-use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, internals};
+use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, SPECIAL_NODES, internals};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::frame::canvas_action::CanvasAction;
@@ -30,103 +30,43 @@ fn bulk_library(n: usize) -> Library {
     library
 }
 
-/// The new-node palette keeps its search field and its results inside the height cap, at whatever
-/// height the field measures. The results `Scroll` needs an explicit cap of its own: a stack hands
-/// every non-`Fill` child its full main extent, so a `Hug` scroll offered the popup's cap takes
-/// all of it and shoves the search row past the bottom. The second case scales the field's text
-/// and the popup's padding well up.
+/// The palette takes its one size whatever it lists, and its parts fill it with nothing left over:
+/// the search row, the results, and the description under them, at whatever height the field
+/// measures. The second case scales the field's text and the popup's padding well up.
 #[test]
-fn the_palette_sizes_its_results_area_from_the_search_row_it_actually_has() {
-    use palantir::Rect;
-
+fn the_palette_shares_its_one_size_among_its_parts() {
     const SURFACE: UVec2 = UVec2::new(1200, 900);
 
-    #[derive(Debug, Clone, Copy)]
-    struct Palette {
-        field: Rect,
-        results: Rect,
-        cap: f32,
-    }
-
-    /// Records one palette open, in the stock dark theme with `restyle` applied.
-    fn open_palette(restyle: impl Fn(&mut palantir::Theme)) -> Palette {
-        // Enough rows in one category to overflow any sane cap.
-        let library = bulk_library(60);
+    /// The height the results get with `rows` in the library, checked against the parts around them.
+    fn results_height(rows: usize, restyle: impl Fn(&mut palantir::Theme)) -> f32 {
         let mut h = CanvasHarness::shaping_text(
-            DocumentFixture::with_library(Graph::default(), library),
+            DocumentFixture::with_library(Graph::default(), bulk_library(rows)),
             SURFACE,
         );
         let mut theme = palantir::Theme::stock(ColorScheme::Dark);
         restyle(&mut theme);
+        let menu = theme.widgets.menu.clone();
         h.window.dark = h.ui.assets().load_theme(theme).unwrap();
-
         h.frame();
         h.ui.right_click(Vec2::new(500.0, 400.0));
         h.prime(2);
 
-        let cap = popup_cap(&h.ctx.theme, SURFACE.y as f32);
-        Palette {
-            field: h.ui.rect(search_row_wid()).expect("search row recorded"),
-            results: h.ui.rect(results_wid()).expect("results recorded"),
-            cap,
-        }
-    }
-
-    /// The field sits above the results, and the two plus the popup's inset fit the cap with no
-    /// slack the inset doesn't account for, catching an allowance that over-subtracts as well as
-    /// one that under-subtracts.
-    fn assert_fits(palette: Palette, menu: &palantir::MenuTheme, label: &str) {
-        let Palette {
-            field,
-            results,
-            cap,
-        } = palette;
-        assert!(
-            field.max().y <= results.min.y + 0.5,
-            "{label}: the results overlap the search field ({field:?} vs {results:?})",
-        );
-        // The inset is the theme's padding plus the panel's border, which palantir folds into the
-        // padding on every side.
+        let [field, results, description] =
+            [search_row_wid(), results_wid(), description_wid()].map(|wid| h.ui.rect(wid).unwrap());
+        assert!(field.max().y <= results.min.y, "{field:?} {results:?}");
+        assert!(results.max().y <= description.min.y);
+        // The padding plus the panel's border, which palantir folds into it on every side, and the
+        // description's margin of `space.xs` under it.
         let inset = menu.padding.sums().h + 2.0 * menu.panel.paint.border.width;
-        let used = inset + (results.max().y - field.min.y);
-        assert!(
-            used <= cap + 0.5,
-            "{label}: field {} and results {} overflow the {cap} cap (used {used})",
-            field.size.h,
-            results.size.h,
-        );
-        // With 60 rows the results always want more room than they get, so an over-subtracting
-        // allowance would leave a dead band.
-        assert!(
-            used >= cap - 1.0,
-            "{label}: {} px of the {cap} cap went unused (used {used})",
-            cap - used,
-        );
+        let used = inset + description.max().y + h.ctx.theme.space.xs - field.min.y;
+        assert!((used - POPUP_SIZE.h).abs() <= 0.5, "used {used}");
+        results.size.h
     }
 
-    let plain = palantir::Theme::stock(ColorScheme::Dark);
-    let small = open_palette(|_| {});
-    assert_fits(small, &plain.widgets.menu, "default theme");
-
-    // Restyle both terms a fixed allowance could never track; the results area has to give up
-    // exactly what they took.
-    let mut restyled = palantir::Theme::stock(ColorScheme::Dark);
-    enlarge(&mut restyled);
-    let big = open_palette(enlarge);
-    assert_fits(big, &restyled.widgets.menu, "bigger field and popup");
-
-    assert!(
-        big.field.size.h > small.field.size.h,
-        "the field really did grow: {} → {}",
-        small.field.size.h,
-        big.field.size.h,
-    );
-    assert!(
-        big.results.size.h < small.results.size.h,
-        "and the results gave up the difference: {} → {}",
-        small.results.size.h,
-        big.results.size.h,
-    );
+    let plain = results_height(60, |_| {});
+    assert_eq!(results_height(2, |_| {}), plain, "two rows take no less");
+    let enlarged = results_height(60, enlarge);
+    assert!(enlarged < plain - 50.0, "{plain} gives up to {enlarged}");
 }
 
 /// An idle frame that only paints must not read as the canvas having been away: the open palette
@@ -225,19 +165,103 @@ fn the_search_reports_only_a_changed_fold() {
     assert_eq!(search.folded, "blurx");
 }
 
-/// The cap is [`POPUP_MAX_HEIGHT`] inside a tall window, the window less the theme's `lg` (16)
-/// inside a short one, and the floor inside one shorter still.
+/// The size is [`POPUP_SIZE`] inside a large window, the window less the theme's `lg` (16) inside a
+/// small one, each side by itself, and the floor inside one smaller still.
 #[test]
-fn the_popup_cap_holds_the_palette_inside_the_window() {
+fn the_popup_stays_inside_the_window() {
     let theme = Theme::new(ColorScheme::Dark);
-    assert_eq!(popup_cap(&theme, 900.0), 400.0);
-    assert_eq!(popup_cap(&theme, 300.0), 300.0 - 16.0);
-    assert_eq!(popup_cap(&theme, 100.0), POPUP_MIN_HEIGHT);
+    let size = |w, h| popup_size(&theme, Size::new(w, h));
+    assert_eq!(size(1600.0, 900.0), POPUP_SIZE);
+    assert_eq!(size(1600.0, 400.0), Size::new(560.0, 400.0 - 16.0));
+    assert_eq!(size(500.0, 900.0), Size::new(500.0 - 16.0, 490.0));
+    assert_eq!(size(100.0, 100.0), POPUP_SIZE_MIN);
+}
+
+/// A click on a category lists its rows alone and the typing goes on: a letter searches every
+/// category again, and Enter picks the match.
+#[test]
+fn a_category_is_picked_and_the_typing_goes_on() {
+    let mut library = Library::default();
+    for (name, category) in [("Load", "File"), ("Blur", "Image"), ("Crop", "Image")] {
+        let func = internals::stub_func(FuncId::unique(), name).category(category);
+        library.add(func.build());
+    }
+    let load = library.iter().find(|func| func.name() == "Load").unwrap();
+    let load = load.id();
+    let mut h = CanvasHarness::new(DocumentFixture::with_library(Graph::default(), library));
+    h.frame();
+    h.ui.right_click(Vec2::new(500.0, 300.0));
+    h.prime(3);
+    let listed = |h: &CanvasHarness| h.graph_ui.gestures.new_node_ui.search.rows.len();
+    let specials = SPECIAL_NODES.len();
+    assert_eq!(listed(&h), 3 + specials);
+    let image = {
+        let search = &h.graph_ui.gestures.new_node_ui.search;
+        // File leads or follows the specials' own category by name; Image is found by its text.
+        let texts = h.ui.widgets(Some("Image"));
+        assert!(!texts.is_empty());
+        (0..search.rows.categories().len())
+            .find(|&idx| {
+                let rect = h.ui.rect(node_palette::category_wid(Some(idx))).unwrap();
+                texts.iter().any(|text| rect.contains(text.rect.center()))
+            })
+            .expect("a category is named Image")
+    };
+    let row = h.ui.rect(node_palette::category_wid(Some(image))).unwrap();
+    h.ui.click(row.center());
+    h.prime(2);
+    assert_eq!(listed(&h), 2, "Blur and Crop");
+    h.ui.click(
+        h.ui.rect(node_palette::category_wid(None))
+            .unwrap()
+            .center(),
+    );
+    h.prime(2);
+    assert_eq!(listed(&h), 3 + specials, "All");
+    h.ui.click(row.center());
+    h.prime(2);
+    h.ui.type_text("load");
+    h.prime(2);
+    assert_eq!(h.graph_ui.gestures.new_node_ui.search.focused, 0);
+    h.ui.key(Key::Enter);
+    let raised = h.frame();
+    let [GraphIntent::AddNode { node, .. }] = &*raised else {
+        panic!("Enter adds the match: {raised:?}");
+    };
+    assert_eq!(node.func_id(), Some(load));
+}
+
+/// The pointer takes the focus to the row it moves onto, and a list the arrow keys scroll under it
+/// at rest does not take it back.
+#[test]
+fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
+    let mut h = CanvasHarness::new(DocumentFixture::with_library(
+        Graph::default(),
+        bulk_library(60),
+    ));
+    h.frame();
+    h.ui.right_click(Vec2::new(500.0, 100.0));
+    h.prime(3);
+    let focused = |h: &CanvasHarness| h.graph_ui.gestures.new_node_ui.search.focused;
+    assert_eq!(focused(&h), 0, "the pointer that opened it chose none");
+    let row = |h: &CanvasHarness, idx| h.ui.rect(node_palette::row_wid(idx)).unwrap().center();
+    h.ui.hover(row(&h, 4));
+    h.prime(2);
+    assert_eq!(focused(&h), 4);
+    for _ in 0..26 {
+        h.ui.key(Key::ArrowDown);
+        h.prime(1);
+    }
+    h.prime(2);
+    assert_eq!(focused(&h), 30);
+    // Off the rows it leaves the focus where it was.
+    h.ui.hover(h.ui.rect(search_row_wid()).unwrap().center());
+    h.prime(2);
+    assert_eq!(focused(&h), 30);
 }
 
 /// The palette keeps the place its first frame took: opened near the window's bottom edge, the
-/// window lifts the whole library above the point, and the first letter, which leaves a few rows,
-/// must not drop the field back to the point.
+/// window lifts it above the point, and a query that leaves a few rows, or none, moves nothing.
 #[test]
 fn the_search_field_stays_where_the_palette_opened() {
     const SURFACE: UVec2 = UVec2::new(1200, 900);
@@ -254,14 +278,11 @@ fn the_search_field_stays_where_the_palette_opened() {
         "premise: the window lifted the palette above the point ({opened:?})",
     );
 
-    h.ui.type_text("func0");
-    h.prime(3);
-    let results = h.ui.rect(results_wid()).expect("rows match");
-    assert!(
-        results.size.h < 400.0 - 100.0,
-        "premise: the query shrank the list ({results:?})",
-    );
-    assert_eq!(h.ui.rect(search_row_wid()), Some(opened), "the field moved");
+    for query in ["func0", "zzz"] {
+        h.ui.type_text(query);
+        h.prime(3);
+        assert_eq!(h.ui.rect(search_row_wid()), Some(opened), "{query}");
+    }
 }
 
 /// Down walks the focus past the scroll's bottom edge, and the list follows: the focused row is

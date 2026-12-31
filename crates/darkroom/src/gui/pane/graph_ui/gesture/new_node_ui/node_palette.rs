@@ -1,16 +1,17 @@
 //! [`NodePalette`]: everything one new-node popup lists, and the rows and columns it records.
 
+use std::iter;
 use std::ops::Range;
 
 use glam::Vec2;
 use palantir::{
-    Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, Response, RgbaF32, Scroll,
-    Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign, WidgetId,
-    WidgetsTheme, fmt,
+    Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, PointerEvent, PointerWake,
+    Response, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing, Text, TextEdit, TextStyle,
+    TextWrap, VAlign, WidgetId, WidgetsTheme, fmt,
 };
 use scenarium::{
-    Boundary, CompoundDecl, CompoundId, Func, GraphId, Library, Node, NodeId, Ports, SPECIAL_NODES,
-    SpecialNode, Wiring,
+    Boundary, CompoundDecl, CompoundId, DataType, Func, GraphId, Library, Node, NodeId, Ports,
+    SPECIAL_NODES, SpecialNode, Wiring,
 };
 
 use crate::core::document::Document;
@@ -23,7 +24,7 @@ use crate::gui::pane::graph_ui::gesture::new_node_ui;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::Search;
 use crate::gui::pane::graph_ui::gesture::new_node_ui::landing::{DroppedEnd, Landing};
 use crate::gui::pane::graph_ui::gesture::new_node_ui::palette_rows::{
-    Listed, PaletteRow, PaletteSources,
+    Listed, Listing, PaletteRow, PaletteSources,
 };
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
@@ -81,19 +82,31 @@ impl<'a> PaletteEntry<'a> {
     }
 
     pub(super) fn description(self) -> Option<&'a str> {
-        let text = match self {
+        match self {
             PaletteEntry::Func(f) => f.description(),
             PaletteEntry::Special(s) => s.func().description(),
-            PaletteEntry::Compound { used: false, .. } => Some("Unused: no node places it"),
             PaletteEntry::Compound { compound, .. } => compound.description.as_deref(),
-            // Its file names it apart from an entry of another file under the same id.
+            PaletteEntry::Library { entry, shared } => {
+                library_decl(entry, shared).description.as_deref()
+            }
+            PaletteEntry::Inputs => Some("The compound's inputs, read again where they are used."),
+        }
+    }
+
+    /// What the row says beside the name: that no node places a compound, and the file of a library
+    /// entry, which tells it from an entry of another file under the same id.
+    pub(super) fn note(self) -> Option<&'a str> {
+        match self {
+            PaletteEntry::Compound { used: false, .. } => Some("unused"),
             PaletteEntry::Library { entry, shared } => shared
                 .path(entry)
                 .file_name()
                 .and_then(|name| name.to_str()),
-            PaletteEntry::Inputs => Some("The compound's inputs, read again where they are used"),
-        }?;
-        Some(text.lines().next().unwrap_or(text))
+            PaletteEntry::Func(_)
+            | PaletteEntry::Special(_)
+            | PaletteEntry::Compound { .. }
+            | PaletteEntry::Inputs => None,
+        }
     }
 
     pub(super) fn ports(self) -> &'a Ports {
@@ -101,14 +114,9 @@ impl<'a> PaletteEntry<'a> {
             PaletteEntry::Func(f) => f.ports(),
             PaletteEntry::Special(s) => s.func().ports(),
             PaletteEntry::Compound { compound, .. } => compound.interface.ports(),
-            PaletteEntry::Library { entry, shared } => shared
-                .document(entry)
-                .graphs
-                .compound(entry.id)
-                .expect("an entry names a compound of its file")
-                .decl
-                .interface
-                .ports(),
+            PaletteEntry::Library { entry, shared } => {
+                library_decl(entry, shared).interface.ports()
+            }
             PaletteEntry::Inputs => &NO_PORTS,
         }
     }
@@ -152,6 +160,13 @@ impl<'a> PaletteEntry<'a> {
             PaletteEntry::Inputs => PaletteRow::Inputs,
         }
     }
+}
+
+fn library_decl<'a>(entry: &LibraryEntry, shared: &'a SharedLibrary) -> &'a CompoundDecl {
+    let compound = shared.document(entry).graphs.compound(entry.id);
+    compound
+        .expect("an entry names a compound of its file")
+        .decl
 }
 
 #[derive(Debug)]
@@ -229,25 +244,67 @@ impl<'a> NodePalette<'a> {
 }
 
 impl NodePalette<'_> {
-    /// Fill the rows of `search` with those its query matches.
+    /// Fill the rows of `search` with those its query matches in the category picked.
     pub(super) fn filter(&self, search: &mut Search) {
-        search
-            .rows
-            .refilter(self.sources(), self.entries(), &search.folded, self.dropped);
+        search.rows.refilter(
+            self.sources(),
+            self.entries(),
+            &search.folded,
+            search.category.as_deref(),
+            self.dropped,
+        );
         search.at = self.graph_ctx.read_at();
     }
 
-    /// Records the search field and the rows `search` matches.
+    /// The name of the category `search` lists at `idx`; `None` where it is gone.
+    pub(super) fn category(&self, search: &Search, idx: usize) -> Option<String> {
+        let row = search.rows.categories().get(idx)?;
+        Some(row.entry(self.sources())?.category().to_owned())
+    }
+
+    /// Records the search field, the categories beside the rows `search` matches, and the focused
+    /// row's description.
     pub(super) fn body(&self, ui: &mut Ui, search: &Search) {
         let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let sources = self.sources();
         let canvas = move |action| UiAction::Canvas { graph, action };
-        // The search row: the field on the rows' left edge, and what the keys do at the right.
+        self.search_row(ui, search);
+        MenuSeparator::new().show(ui);
+        // The search field holds the focus and its scope takes the arrow keys.
+        ui.on_keys(move |press| canvas(CanvasAction::PaletteKey(press.key)));
+        ui.on_pointer(PointerWake::MOVE, move |event| {
+            let PointerEvent::Moved(at) = event else {
+                unreachable!("a wake for moves alone brings {event:?}");
+            };
+            canvas(CanvasAction::PalettePointer(at))
+        });
+        if search.rows.len() == 0 {
+            Panel::vstack()
+                .id_salt("empty")
+                .size(SizeSpec::FILL)
+                .show(ui, |ui| no_match(ui, theme, &search.text, self.dropped));
+            return;
+        }
+        Panel::hstack()
+            .id_salt("lists")
+            .size(SizeSpec::FILL)
+            .gap(theme.space.sm)
+            .show(ui, |ui| {
+                self.category_list(ui, search);
+                self.results(ui, search);
+            });
+        MenuSeparator::new().id_salt("foot").show(ui);
+        self.description(ui, search);
+    }
+
+    /// The field on the lists' left edge, and what the keys do at the right.
+    fn search_row(&self, ui: &mut Ui, search: &Search) {
+        let graph = self.graph_ctx.graph();
+        let theme = self.graph_ctx.theme();
+        let canvas = move |action| UiAction::Canvas { graph, action };
         Panel::hstack()
             .id(new_node_ui::search_row_wid())
-            .size((Sizing::fill(1.0), Sizing::HUG))
-            .min_size((LIST_WIDTH, 0.0))
+            .size(SizeSpec::FILL_W)
             .padding((theme.space.sm, theme.space.xs))
             .gap(theme.space.md)
             .child_align(VAlign::Center)
@@ -258,7 +315,7 @@ impl NodePalette<'_> {
                     // The field filters the palette rather than editing a value, so Esc closes
                     // the whole popup instead of blurring it.
                     .escape_falls_through(true)
-                    .placeholder("Search…")
+                    .placeholder("Find a node")
                     .style(&theme.flat_text_edit)
                     .size((Sizing::fill(1.0), Sizing::HUG))
                     .show(ui)
@@ -274,23 +331,57 @@ impl NodePalette<'_> {
                 let style = support::muted_text(ui, theme, theme.font.caption);
                 Text::new(hint).style(&style).show(ui);
             });
-        MenuSeparator::new().show(ui);
-        // The search field holds the focus and its scope takes the arrow keys.
-        ui.on_keys(move |press| canvas(CanvasAction::PaletteKey(press.key)));
+    }
+
+    /// The categories the query matched, under All.
+    fn category_list(&self, ui: &mut Ui, search: &Search) {
+        let graph = self.graph_ctx.graph();
+        let theme = self.graph_ctx.theme();
+        let sources = self.sources();
+        let picked = (search.rows.listing() == Listing::OneCategory)
+            .then_some(search.category.as_deref())
+            .flatten();
+        let named = search
+            .rows
+            .categories()
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, row)| Some((Some(idx), row.entry(sources)?.category())));
+        Scroll::vertical()
+            .id_salt("categories")
+            .size((CATEGORIES_WIDTH, Sizing::fill(1.0)))
+            .show(ui, |ui| {
+                Panel::vstack()
+                    .id_salt("rows")
+                    .size(SizeSpec::FILL_W)
+                    .show(ui, |ui| {
+                        for (idx, name) in iter::once((None, "All")).chain(named) {
+                            let on = picked == idx.map(|_| name);
+                            category_row(ui, theme, idx, name, on).on_click(ui, move |_| {
+                                UiAction::Canvas {
+                                    graph,
+                                    action: CanvasAction::PickCategory(idx),
+                                }
+                            });
+                        }
+                    });
+            });
+    }
+
+    fn results(&self, ui: &mut Ui, search: &Search) {
+        let graph = self.graph_ctx.graph();
+        let theme = self.graph_ctx.theme();
+        let sources = self.sources();
         let results = Scroll::vertical()
             .id(new_node_ui::results_wid())
-            .size(SizeSpec::HUG);
+            .size(SizeSpec::FILL);
         results.show(ui, |ui| {
             Panel::vstack()
                 .id_salt("new_node_rows")
-                .size((LIST_WIDTH, Sizing::HUG))
+                .size(SizeSpec::FILL_W)
                 .show(ui, |ui| {
-                    if search.rows.len() == 0 {
-                        no_match(ui, theme, &search.text, self.dropped);
-                    }
-                    // No query: one run a category under a caption. A query: one ranked run.
                     for (start, rows) in search.rows.runs() {
-                        if search.rows.grouped()
+                        if search.rows.listing() == Listing::Grouped
                             && let Some(first) =
                                 rows.iter().find_map(|listed| listed.row.entry(sources))
                         {
@@ -303,6 +394,7 @@ impl NodePalette<'_> {
                         });
                         for (idx, entry, landing) in entries {
                             let row = Row {
+                                graph_ctx: self.graph_ctx,
                                 entry,
                                 landing: landing.zip(self.dropped).map(|(landing, dropped)| {
                                     dropped.landing_name(entry.ports(), landing)
@@ -310,15 +402,43 @@ impl NodePalette<'_> {
                                 idx,
                                 focused: idx == search.focused,
                                 query_lc: &search.folded,
-                                grouped: search.rows.grouped(),
+                                categorized: search.rows.listing() == Listing::Ranked,
                             };
-                            row.show(ui, theme)
-                                .on_click(ui, move |_| canvas(CanvasAction::PickNode(idx)))
+                            row.show(ui)
+                                .on_click(ui, move |_| UiAction::Canvas {
+                                    graph,
+                                    action: CanvasAction::PickNode(idx),
+                                })
                                 .closes_overlay(ui);
                         }
                     }
                 });
         });
+    }
+
+    /// The focused row's whole description, in a strip of one height, so the rows stay put as the
+    /// focus moves; a longer one scrolls.
+    fn description(&self, ui: &mut Ui, search: &Search) {
+        let theme = self.graph_ctx.theme();
+        let style = support::sized_text(ui, theme.font.caption);
+        let height = style.block_height(DESCRIPTION_LINES);
+        let focused = search.rows.get(search.focused);
+        let text = focused
+            .and_then(|listed| listed.row.entry(self.sources()))
+            .and_then(PaletteEntry::description);
+        Scroll::vertical()
+            .id(new_node_ui::description_wid())
+            .size((Sizing::fill(1.0), height))
+            .margin((theme.space.sm, theme.space.xs))
+            .show(ui, |ui| {
+                if let Some(text) = text {
+                    Text::new(text)
+                        .style(&style)
+                        .text_wrap(TextWrap::Wrap)
+                        .size(SizeSpec::FILL_W)
+                        .show(ui);
+                }
+            });
     }
 
     /// What a pick of `listed` raises; `None` where its entry is gone.
@@ -349,56 +469,48 @@ impl NodePalette<'_> {
     }
 }
 
-/// The list's width: room for a long name and its category on one line.
-const LIST_WIDTH: f32 = 380.0;
+/// Room for the longest built-in category.
+const CATEGORIES_WIDTH: f32 = 140.0;
 
-/// One row of the list: the name with the matched part in the accent ink, the category at the
-/// right while a query ranks the list, and the description on a second line. The name is its own
-/// text, which a text locator names the row by.
+/// The longest built-in description, 353 characters, takes this many lines at the palette's width.
+const DESCRIPTION_LINES: usize = 4;
+
+/// One row of the list: the name with the matched part in the accent ink, and at the right its
+/// note, its category while a query ranks them all, and the types it takes and gives. The name is
+/// its own text, which a text locator names the row by.
 #[derive(Debug)]
 struct Row<'a> {
+    graph_ctx: GraphCtx<'a>,
     entry: PaletteEntry<'a>,
     /// The name of the port of the new node a dropped wire lands on.
     landing: Option<&'a str>,
     idx: usize,
     focused: bool,
     query_lc: &'a str,
-    grouped: bool,
+    categorized: bool,
 }
 
 impl Row<'_> {
-    fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
-        let wid = row_wid(self.idx);
-        let hovered = ui.response_for(wid).is_hovered();
+    fn show(self, ui: &mut Ui) -> Response {
+        let theme = self.graph_ctx.theme();
         let mut chrome = Chrome {
             corners: Corners::all(theme.radius.control),
             ..Chrome::default()
         };
         if self.focused {
             chrome.paint.fill = focus_fill(theme).into();
-        } else if hovered {
-            chrome.paint.fill = ui
-                .theme_part::<WidgetsTheme>()
-                .menu
-                .item
-                .unselected
-                .hovered
-                .chrome
-                .paint
-                .fill
-                .clone();
         }
         // On a lit row the secondary text takes the full ink, as VS Code's quick pick gives its
         // focused row's description `list.activeSelectionForeground`: the muted ink falls under
         // 4.5:1 on any fill above the panel's.
-        let lit = self.focused || hovered;
-        let secondary = if lit {
+        let secondary = if self.focused {
             support::sized_text(ui, theme.font.caption)
         } else {
             support::muted_text(ui, theme, theme.font.caption)
         };
+        let category = self.categorized.then(|| self.entry.category());
         Panel::hstack()
-            .id(wid)
+            .id(row_wid(self.idx))
             .size(SizeSpec::FILL_W)
             .child_align(VAlign::Stretch)
             .sense(Sense::CLICK)
@@ -414,8 +526,8 @@ impl Row<'_> {
                     .size((theme.stroke.line, Sizing::HUG))
                     .chrome(Chrome::new(bar))
                     .show(ui);
-                Panel::vstack()
-                    .id_salt("body")
+                Panel::hstack()
+                    .id_salt("line")
                     .size(SizeSpec::FILL_W)
                     .padding(Spacing::new(
                         theme.space.sm - theme.stroke.line,
@@ -423,13 +535,14 @@ impl Row<'_> {
                         theme.space.sm,
                         theme.space.xs,
                     ))
+                    .gap(theme.space.sm)
+                    .child_align(VAlign::Center)
                     .show(ui, |ui| {
                         Panel::hstack()
-                            .id_salt("line")
-                            .size(SizeSpec::FILL_W)
-                            .child_align(VAlign::Center)
+                            .id_salt("title")
+                            .size(SizeSpec::HUG)
                             .show(ui, |ui| {
-                                name(ui, theme, self.entry.name(), self.query_lc, lit);
+                                name(ui, theme, self.entry.name(), self.query_lc, self.focused);
                                 if let Some(port) = self.landing {
                                     let style = support::body_text(ui, theme);
                                     Text::new(fmt!(ui, " \u{25b8} {port}"))
@@ -437,23 +550,100 @@ impl Row<'_> {
                                         .style(&style)
                                         .show(ui);
                                 }
-                                support::hspacer(ui, "category_spacer");
-                                if !self.grouped {
-                                    Text::new(self.entry.category()).style(&secondary).show(ui);
-                                }
                             });
-                        if let Some(description) = self.entry.description() {
-                            Text::new(description)
-                                .id_salt("description")
-                                .style(&secondary)
-                                .text_wrap(TextWrap::Ellipsis)
-                                .size(SizeSpec::FILL_W)
-                                .show(ui);
+                        support::hspacer(ui, "spacer");
+                        for (salt, text) in [("note", self.entry.note()), ("category", category)] {
+                            if let Some(text) = text {
+                                Text::new(text).id_salt(salt).style(&secondary).show(ui);
+                            }
                         }
+                        types(ui, self.graph_ctx, self.entry.ports());
                     });
             })
             .response
     }
+}
+
+/// The types a node of `ports` takes, a dash, and those it gives: a dot for each distinct hue of a
+/// side, in declared order, as its ports paint it.
+fn types(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ports: &Ports) {
+    let theme = graph_ctx.theme();
+    let taken = ports.inputs.iter().map(|input| input.data_type);
+    let given = ports.outputs.iter().map(|output| output.data_type);
+    if ports.inputs.is_empty() && ports.outputs.is_empty() {
+        return;
+    }
+    Panel::hstack()
+        .id_salt("types")
+        .size(SizeSpec::HUG)
+        .gap(theme.space.xs)
+        .child_align(VAlign::Center)
+        .show(ui, |ui| {
+            dots(ui, graph_ctx, "taken", taken);
+            // Drawn rather than written, so the row's text stays its name.
+            Block::new()
+                .id_salt("dash")
+                .size((theme.icon.dot, theme.stroke.hairline))
+                .chrome(Chrome::new(theme.ink.muted))
+                .show(ui);
+            dots(ui, graph_ctx, "given", given);
+        });
+}
+
+fn dots(
+    ui: &mut Ui,
+    graph_ctx: GraphCtx<'_>,
+    side: &'static str,
+    types: impl Iterator<Item = DataType> + Clone,
+) {
+    let theme = graph_ctx.theme();
+    let hues = types.map(|data_type| graph_ctx.port_color(data_type));
+    // The hues are the theme's few, so a scan of the ports before finds one shown already.
+    for (idx, hue) in hues.clone().enumerate() {
+        if !hues.clone().take(idx).any(|shown| shown == hue) {
+            Block::new()
+                .id_salt((side, idx))
+                .size(theme.icon.dot)
+                .chrome(Chrome::rounded(hue, theme.icon.dot * 0.5))
+                .show(ui);
+        }
+    }
+}
+
+/// A category at the palette's left, filled while its rows are the ones listed.
+fn category_row(ui: &mut Ui, theme: &Theme, idx: Option<usize>, name: &str, on: bool) -> Response {
+    let wid = category_wid(idx);
+    let lit = ui.response_for(wid).is_hovered() || on;
+    let mut chrome = if lit {
+        let item = &ui.theme_part::<WidgetsTheme>().menu.item;
+        item.unselected.hovered.chrome.clone()
+    } else {
+        Chrome::default()
+    };
+    chrome.corners = Corners::all(theme.radius.control);
+    let style = if lit {
+        support::body_text(ui, theme)
+    } else {
+        support::muted_text(ui, theme, theme.font.body)
+    };
+    Panel::hstack()
+        .id(wid)
+        .size(SizeSpec::FILL_W)
+        .padding((theme.space.sm, theme.space.xs))
+        .sense(Sense::CLICK)
+        .chrome(chrome)
+        .show(ui, |ui| {
+            Text::new(name)
+                .style(&style)
+                .text_wrap(TextWrap::Ellipsis)
+                .size(SizeSpec::FILL_W)
+                .show(ui);
+        })
+        .response
+}
+
+pub(super) fn category_wid(idx: Option<usize>) -> WidgetId {
+    WidgetId::from_hash(("darkroom.palette.category", idx))
 }
 
 /// The focused row's fill: a soft wash of the selection's hue over the popup, with an accent bar

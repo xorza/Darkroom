@@ -295,6 +295,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   something to say: the pixel under the pointer, a capped or a coming texture. Refused: a bar at each
   edge, which covers a picture on three sides; a swatch for each backdrop, three of them always the
   ones not picked.
+- **The node palette has one size and one mark.** Whatever it lists, its field, lists and description keep
+  their places, so typing moves nothing under the eye or the pointer. The arrow keys and the moving
+  pointer choose the same row, the one Enter picks and the description tells of. A new query searches
+  every category. Refused: a description on each row, which halved the rows and cut each text short; a
+  hover beside the mark, which leaves two rows lit and the description in doubt.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
   Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The

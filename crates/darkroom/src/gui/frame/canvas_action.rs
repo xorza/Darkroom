@@ -68,6 +68,10 @@ pub(crate) enum CanvasAction {
     Search(String),
     /// A key pressed while the palette is open: Up and Down move the row Enter picks.
     PaletteKey(Key),
+    /// The pointer moved, to here, while the palette is open.
+    PalettePointer(Vec2),
+    /// List one category of the palette by its place at the left, or all of them.
+    PickCategory(Option<usize>),
     EndSearch(EditEnd),
     /// Pick the row the new-node palette lists at this place.
     PickNode(usize),

@@ -196,6 +196,8 @@ impl GraphUi {
                 gestures.new_node_ui.search(query, stage);
             }
             CanvasAction::PaletteKey(key) => gestures.new_node_ui.walk(key, stage.commands),
+            CanvasAction::PalettePointer(at) => gestures.new_node_ui.point(at, stage.window),
+            CanvasAction::PickCategory(idx) => gestures.new_node_ui.pick_category(idx, stage),
             CanvasAction::EndSearch(end) => {
                 if end == EditEnd::Submitted {
                     gestures.new_node_ui.submit(stage);

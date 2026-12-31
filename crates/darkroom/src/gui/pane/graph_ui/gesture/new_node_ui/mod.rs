@@ -8,7 +8,7 @@ pub(crate) mod palette_rows;
 use std::iter;
 
 use glam::Vec2;
-use palantir::{Configure, Key, Menu, Scroll, SizeSpec, UiCommands, WidgetId};
+use palantir::{Configure, Key, Menu, Scroll, Size, UiCommands, WidgetId, Window};
 use scenarium::NodeId;
 
 use crate::core::edit::graph_intent::GraphIntent;
@@ -40,8 +40,9 @@ pub(crate) enum Purpose {
 
 /// Right-click or double-click on empty canvas → popup listing every `Func` the context's library
 /// holds plus the built-in specials: under their categories with no query, ranked by match with
-/// one. A click or Enter on the focused row emits the intent that adds it at the click's world
-/// position. Outside-click and Esc dismiss. It is the canvas's menu, so palantir keeps whether it
+/// one, and one category's alone where one is picked at the left. The focused row, which the arrow
+/// keys and the moving pointer choose alike, shows its whole description below. A click or Enter on
+/// it emits the intent that adds it at the click's world position. Outside-click and Esc dismiss. It is the canvas's menu, so palantir keeps whether it
 /// is open, and this what it was opened for.
 #[derive(Default, Debug)]
 pub(crate) struct NewNodeUi {
@@ -60,6 +61,8 @@ pub(crate) struct NewNodeUi {
 struct Search {
     text: String,
     folded: String,
+    /// The category picked at the left; `None` for all, as a new query searches every one.
+    category: Option<String>,
     rows: PaletteRows,
     focused: usize,
     at: ReadAt,
@@ -107,6 +110,7 @@ impl NewNodeUi {
         Menu::open_at(stage.commands, canvas, aim.window);
         self.search.text.clear();
         self.search.folded.clear();
+        self.search.category = None;
         let palette = self.palette(stage.ctx);
         self.search.list(&palette);
         // One opened again before the last was gone from a record keeps that one's scroll.
@@ -126,9 +130,36 @@ impl NewNodeUi {
     pub(crate) fn search(&mut self, query: String, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.search.text = query;
         if self.search.fold() {
+            self.search.category = None;
             let palette = self.palette(stage.ctx);
             self.search.list(&palette);
             self.search.reveal(stage.commands);
+        }
+    }
+
+    /// List one category alone, by its place among those listed, or all of them for `None`. The
+    /// typing goes on in the search field.
+    pub(crate) fn pick_category(
+        &mut self,
+        idx: Option<usize>,
+        stage: &mut Stage<'_, GraphCtx<'_>>,
+    ) {
+        let palette = self.palette(stage.ctx);
+        self.search.category = idx.and_then(|idx| palette.category(&self.search, idx));
+        self.search.list(&palette);
+        Scroll::set_offset(stage.commands, results_wid(), Vec2::ZERO);
+        stage.commands.focus(search_field_wid());
+    }
+
+    /// Focus the row the pointer moved onto, at `at`. A row that a scroll brought under a pointer at
+    /// rest takes no focus from the arrow keys.
+    pub(crate) fn point(&mut self, at: Vec2, window: &Window) {
+        let holds = |wid| window.rect(wid).is_some_and(|rect| rect.contains(at));
+        if holds(results_wid())
+            && let Some(idx) =
+                (0..self.search.rows.len()).find(|&idx| holds(node_palette::row_wid(idx)))
+        {
+            self.search.focused = idx;
         }
     }
 
@@ -155,12 +186,9 @@ impl NewNodeUi {
 
     /// Records the palette while open.
     pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-        // The results scroll in what the cap leaves under the search row.
-        let surface = ui.display().logical_rect();
-        let max_height = popup_cap(graph_ctx.theme(), surface.size.h);
+        let size = popup_size(graph_ctx.theme(), ui.display().logical_rect().size);
         Menu::for_id(canvas::outer_wid(graph_ctx.graph()))
-            .size(SizeSpec::HUG)
-            .max_size((f32::INFINITY, max_height))
+            .size((size.w, size.h))
             .show(ui, |ui| self.palette(graph_ctx).body(ui, &self.search));
     }
 
@@ -211,20 +239,23 @@ impl NewNodeUi {
     }
 }
 
-/// The palette's height cap: [`POPUP_MAX_HEIGHT`], held inside a window `surface_h` tall with the
-/// theme's `space.lg` of it left over, and never below [`POPUP_MIN_HEIGHT`].
-fn popup_cap(theme: &Theme, surface_h: f32) -> f32 {
-    POPUP_MAX_HEIGHT
-        .min(surface_h - theme.space.lg)
-        .max(POPUP_MIN_HEIGHT)
+/// The palette's size: [`POPUP_SIZE`], held inside a window of `surface` with the theme's
+/// `space.lg` of it left over, and never below [`POPUP_SIZE_MIN`]. The same whatever it lists, so
+/// nothing in it moves as a query narrows the rows.
+fn popup_size(theme: &Theme, surface: Size) -> Size {
+    let side = |full: f32, surface: f32, min: f32| full.min(surface - theme.space.lg).max(min);
+    Size::new(
+        side(POPUP_SIZE.w, surface.w, POPUP_SIZE_MIN.w),
+        side(POPUP_SIZE.h, surface.h, POPUP_SIZE_MIN.h),
+    )
 }
 
-/// The palette's height when the window has room: past it, the results scroll.
-const POPUP_MAX_HEIGHT: f32 = 400.0;
+/// The palette's size when the window has room: past it, the results scroll.
+const POPUP_SIZE: Size = Size::new(560.0, 490.0);
 
-/// Floor under the palette's height: a window too short for the theme's cap still gets a search
-/// field and a few rows.
-const POPUP_MIN_HEIGHT: f32 = 120.0;
+/// Floor under the palette's size: a window too small for the theme's cap still gets a search field
+/// and a few rows.
+const POPUP_SIZE_MIN: Size = Size::new(320.0, 200.0);
 
 pub(crate) fn search_field_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.palette.search")
@@ -232,6 +263,10 @@ pub(crate) fn search_field_wid() -> WidgetId {
 
 pub(crate) fn search_row_wid() -> WidgetId {
     WidgetId::from_hash("darkroom.palette.search_row")
+}
+
+pub(crate) fn description_wid() -> WidgetId {
+    WidgetId::from_hash("darkroom.palette.description")
 }
 
 pub(crate) fn results_wid() -> WidgetId {
