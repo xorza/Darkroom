@@ -516,7 +516,7 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
     assert_eq!(rs.status(node), ExecStatus::Executed(1.0));
     rs.apply_report(completed_status(&[(node, 1.0)], &[]), &mut log);
     assert!(log.cur().is_some(), "a good run says nothing of the cache");
-    log.succeeded(StatusFamily::Cache);
+    log.clear(StatusFamily::Cache);
     assert_eq!(log.cur(), None);
 
     rs.apply_report(

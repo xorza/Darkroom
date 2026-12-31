@@ -337,7 +337,7 @@ impl App {
     fn run_commands(&mut self, commands: &mut Commands<UiAction>) {
         loop {
             if self.requests.take_edit_landed() {
-                self.status.succeeded(StatusFamily::Edit);
+                self.status.clear(StatusFamily::Edit);
             }
             let Some(command) = self.requests.pop_app() else {
                 break;
@@ -363,7 +363,7 @@ impl App {
             // A run the person asks for is what they look at next, so a warning about an edit
             // makes room for its outcome.
             AppCommand::Run(run) => {
-                self.status.succeeded(StatusFamily::Edit);
+                self.status.clear(StatusFamily::Edit);
                 self.run(run);
             }
             AppCommand::PickMlModel(kind) => {
@@ -615,7 +615,7 @@ impl App {
         };
         match recovery.tick(&self.session.open, self.runtime.library.cur(), now) {
             None => {}
-            Some(Ok(())) => self.status.succeeded(StatusFamily::Recovery),
+            Some(Ok(())) => self.status.clear(StatusFamily::Recovery),
             Some(Err(error)) => self.status.error(
                 StatusFamily::Recovery,
                 format!(
@@ -773,7 +773,7 @@ impl App {
             &bundled,
         );
         let manifest = document.graphs.manifest(library);
-        self.status.succeeded(StatusFamily::Job);
+        self.status.clear(StatusFamily::Job);
         self.jobs.start_export(document, manifest, path, bundled);
     }
 
@@ -795,7 +795,7 @@ impl App {
     fn cancel_job(&mut self) {
         self.jobs.cancel_running();
         self.session.awaited.take_if(|awaited| !awaited.is_quit());
-        self.status.succeeded(StatusFamily::Job);
+        self.status.clear(StatusFamily::Job);
     }
 
     /// Take in the job that ended.
@@ -803,7 +803,7 @@ impl App {
         let Some(result) = self.jobs.poll() else {
             return;
         };
-        self.status.succeeded(StatusFamily::Job);
+        self.status.clear(StatusFamily::Job);
         match result {
             JobResult::Cancelled => {}
             JobResult::Packed(Ok(copies)) => {
@@ -940,7 +940,7 @@ impl App {
                 return;
             }
         };
-        self.status.succeeded(StatusFamily::Edit);
+        self.status.clear(StatusFamily::Edit);
         let library = self.runtime.library.cur();
         let graphs = &self.session.open.document().graphs;
         if let Some(edit) = pick.target.set(value, graphs, library) {
@@ -1026,7 +1026,7 @@ impl App {
         self.jobs.cancel_running();
         if self.session.awaited.as_ref().is_some_and(Awaited::is_quit) {
             // Its word that the editor will close.
-            self.status.succeeded(StatusFamily::Job);
+            self.status.clear(StatusFamily::Job);
         }
         self.run_state.clear();
         self.runtime.swap_document(open.path());
@@ -1043,7 +1043,7 @@ impl App {
     fn load_document(&mut self, path: PathBuf, remember: Remember) -> Transition {
         let loaded = match document::decode(&path) {
             Ok(decoded) if decoded.needs_unpack(&path) => {
-                self.status.succeeded(StatusFamily::Job);
+                self.status.clear(StatusFamily::Job);
                 self.await_job(AwaitedStep::Open {
                     path: path.clone(),
                     remember,
@@ -1134,7 +1134,7 @@ impl App {
         let root = resources::folder(&path);
         let library = self.runtime.library.cur();
         let sources = pack::sources(self.session.open.document(), library, &root);
-        self.status.succeeded(StatusFamily::Job);
+        self.status.clear(StatusFamily::Job);
         if !sources.is_empty() {
             self.jobs.start_pack(sources, root);
         }
@@ -1154,7 +1154,7 @@ impl App {
             Ok(report) => {
                 self.runtime.set_document_cache(self.session.open.path());
                 self.remember_document_path();
-                self.status.succeeded(StatusFamily::Document);
+                self.status.clear(StatusFamily::Document);
                 let moved = from.as_deref() != self.session.open.path();
                 let stopped = (moved && self.jobs.cancel(JobKind::Pack)).then(|| {
                     "the pack stopped, as the document moved: pack its resources again".to_owned()
@@ -1210,7 +1210,7 @@ impl App {
                 self.saved_preferences.clone_from(&self.preferences);
                 // A memory store keeps them in the session: a failed load's report stays up.
                 if saved == Saved::File {
-                    self.status.succeeded(StatusFamily::Preferences);
+                    self.status.clear(StatusFamily::Preferences);
                 }
             }
             Err(err) => self
@@ -1261,7 +1261,7 @@ impl App {
                 report,
                 repairs,
             }) => {
-                self.status.succeeded(StatusFamily::Publish);
+                self.status.clear(StatusFamily::Publish);
                 let repaired = (repairs > 0)
                     .then(|| format!("the publish made {repairs} repair(s) to the library file"));
                 let lines = [report.missing_line("published"), repaired];
@@ -1334,7 +1334,7 @@ impl App {
             }
         };
         match outcome {
-            Ok(()) => self.status.succeeded(family),
+            Ok(()) => self.status.clear(family),
             Err(error) => self
                 .status
                 .error(family, ErrorChain::new(&error).to_string()),
@@ -1399,7 +1399,7 @@ impl App {
             tracing::warn!(target: "darkroom::library", "{}", ErrorChain::new(problem));
         }
         match shared_library::problems_line(problems) {
-            None => self.status.succeeded(StatusFamily::LibraryScan),
+            None => self.status.clear(StatusFamily::LibraryScan),
             Some(line) => self.status.warn(StatusFamily::LibraryScan, line),
         }
     }
@@ -1417,7 +1417,7 @@ impl App {
             .into_iter()
             .map(|update| DocumentRequest::Compound(CompoundIntent::Update(Box::new(update))))
             .collect();
-        self.status.succeeded(StatusFamily::Follow);
+        self.status.clear(StatusFamily::Follow);
         if updates.is_empty() {
             return;
         }
@@ -1468,7 +1468,7 @@ impl App {
     /// Say how a copy or a save of the view's image ended.
     fn report_view(&mut self, ended: Result<(), ViewCaptureError>) {
         match ended {
-            Ok(()) => self.status.succeeded(StatusFamily::View),
+            Ok(()) => self.status.clear(StatusFamily::View),
             Err(error) => self
                 .status
                 .error(StatusFamily::View, ErrorChain::new(&error).to_string()),

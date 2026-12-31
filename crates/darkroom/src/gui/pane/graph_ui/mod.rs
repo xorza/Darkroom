@@ -24,6 +24,7 @@ pub(crate) mod probe;
 pub(crate) mod scene;
 pub(crate) mod selection;
 pub(crate) mod wid;
+mod zoom_bar;
 
 use std::iter;
 

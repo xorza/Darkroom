@@ -21,14 +21,14 @@ fn the_last_failure_shows_and_history_keeps_both() {
     );
 
     // What the later one hid still stands, and a family's next line takes the place of its last.
-    log.succeeded(StatusFamily::Run);
+    log.clear(StatusFamily::Run);
     assert_eq!(log.cur(), Some(error("save failed: a")));
     log.error(StatusFamily::Run, "compile failed: c".into());
     log.error(StatusFamily::Document, "save failed: d".into());
     assert_eq!(log.cur(), Some(error("save failed: d")));
-    log.succeeded(StatusFamily::Document);
+    log.clear(StatusFamily::Document);
     assert_eq!(log.cur(), Some(error("compile failed: c")));
-    log.succeeded(StatusFamily::Run);
+    log.clear(StatusFamily::Run);
     assert_eq!(log.cur(), None);
 }
 
@@ -40,18 +40,18 @@ fn a_success_clears_only_its_own_familys_failure() {
     log.error(StatusFamily::Document, "save failed: disk full".into());
 
     for other in [StatusFamily::Run, StatusFamily::Preferences] {
-        log.succeeded(other);
+        log.clear(other);
         assert_eq!(
             log.cur(),
             Some(error("save failed: disk full")),
             "{other:?} success"
         );
     }
-    log.succeeded(StatusFamily::Document);
+    log.clear(StatusFamily::Document);
     assert_eq!(log.cur(), None);
 
     // A success with nothing on the bar is a no-op.
-    log.succeeded(StatusFamily::Run);
+    log.clear(StatusFamily::Run);
     assert_eq!(log.cur(), None);
 
     // A warning parks as a failure does, painted as a warning, and its family's success clears it.
@@ -63,7 +63,7 @@ fn a_success_clears_only_its_own_familys_failure() {
             line: "the load made 2 repair(s)",
         })
     );
-    log.succeeded(StatusFamily::Document);
+    log.clear(StatusFamily::Document);
     assert_eq!(log.cur(), None);
 }
 

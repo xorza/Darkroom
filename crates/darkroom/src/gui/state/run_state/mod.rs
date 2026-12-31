@@ -400,8 +400,8 @@ impl RunState {
                 self.clear();
                 // Every report of the program that went came ahead of this one, so a failure that
                 // stands is that program's.
-                status.succeeded(StatusFamily::Cache);
-                status.succeeded(StatusFamily::Run);
+                status.clear(StatusFamily::Cache);
+                status.clear(StatusFamily::Run);
             }
             WorkerReport::Evicted {
                 program_ids,
@@ -424,7 +424,7 @@ impl RunState {
             WorkerReport::Fence(runs_over) => self.runs_over = runs_over,
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
             WorkerReport::Completed(summary) => {
-                status.succeeded(StatusFamily::Run);
+                status.clear(StatusFamily::Run);
                 self.activity = summary.activity;
                 self.replace_results(&summary);
             }

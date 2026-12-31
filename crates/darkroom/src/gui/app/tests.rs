@@ -2368,7 +2368,7 @@ fn a_saved_image_holds_the_window() {
         }
     }
 
-    app.status.succeeded(StatusFamily::View);
+    app.status.clear(StatusFamily::View);
     let mut sent = Sent {
         app: &mut app,
         command: Some(AppCommand::View(ViewCommand::CopyImage)),

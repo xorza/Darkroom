@@ -106,7 +106,7 @@ impl StatusLog {
     fn park(&mut self, family: StatusFamily, severity: Severity, line: String) {
         #[cfg(test)]
         self.lines.push(line.clone());
-        self.succeeded(family);
+        self.clear(family);
         self.standing.push(StatusEntry {
             family,
             severity,
@@ -114,8 +114,8 @@ impl StatusLog {
         });
     }
 
-    /// Record a success: it clears what stands of its family, and what stood before it shows again.
-    pub(crate) fn succeeded(&mut self, family: StatusFamily) {
+    /// Take down what stands of `family`, as a success of it does, and what stood before shows again.
+    pub(crate) fn clear(&mut self, family: StatusFamily) {
         self.standing.retain(|entry| entry.family != family);
     }
 
