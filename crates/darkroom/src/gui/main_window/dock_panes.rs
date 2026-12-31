@@ -158,6 +158,7 @@ impl DockTabs for DockPanes<'_> {
                 let viewer = self.image_viewers.get(&target);
                 let viewer = viewer.expect("the update makes each viewer on screen");
                 let pane = ViewerPane {
+                    document: ctx.document(),
                     theme: ctx.theme(),
                     title,
                     previews,

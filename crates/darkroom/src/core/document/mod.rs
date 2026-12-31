@@ -124,6 +124,9 @@ pub(crate) struct Document {
     /// state, saved and not undoable; one goes with its node.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     auto_viewed: BTreeSet<ProgramId>,
+    /// The tab [`Self::fill`] gave the window to. View state, neither saved nor undoable.
+    #[serde(skip)]
+    filled: Option<TabRef>,
 }
 
 /// One graph of the document and its view, borrowed apart.
@@ -143,6 +146,7 @@ impl Default for Document {
             active: GraphId::Main,
             active_preview: None,
             auto_viewed: BTreeSet::new(),
+            filled: None,
         }
     }
 }
@@ -230,6 +234,32 @@ impl Document {
             self.activate(graph);
         }
         self.settle_active();
+        self.filled = self.filled();
+    }
+
+    /// Give `tab` the whole window, in place of the panes, or give the window back to them. The
+    /// arrangement keeps its shape beneath. A tab no pane shows, or one that gains nothing by it
+    /// ([`TabRef::fills`]), takes no window. What brings another tab into view gives it back.
+    pub(crate) fn fill(&mut self, tab: Option<TabRef>) {
+        self.filled = tab.filter(|tab| tab.fills());
+        self.filled = self.filled();
+        if let Some(TabRef::Graph(graph)) = self.filled {
+            self.activate(graph);
+        }
+    }
+
+    /// The tab that fills the window; `None` while the panes stand.
+    pub(crate) fn filled(&self) -> Option<TabRef> {
+        self.filled
+            .filter(|&filled| self.layout.active_tabs().any(|tab| tab == filled))
+    }
+
+    /// The tabs on screen: the one that fills the window, else each pane's.
+    pub(crate) fn shown_tabs(&self) -> impl Iterator<Item = TabRef> {
+        let filled = self.filled();
+        self.layout
+            .active_tabs()
+            .filter(move |&tab| filled.is_none_or(|filled| filled == tab))
     }
 
     /// Bring `tab` into view: where it is open, make it its group's visible tab; else open it in
@@ -239,6 +269,7 @@ impl Document {
     /// A sidebar tab with no pane yet joins the group that holds a tab of the sidebar, a viewer
     /// above an inspector; else it splits off the right of the main graph's group at [`SIDEBAR`].
     pub(crate) fn show_tab(&mut self, tab: TabRef) {
+        self.filled = self.filled.filter(|&filled| filled == tab);
         let focused = self.layout.focused();
         let shown_before = self.layout.group(focused).map(TabGroup::active_tab);
         if self.layout.find_tab(tab).is_some() {
@@ -378,6 +409,8 @@ impl Document {
             self.open_in_group_of(tab, self.layout.pinned());
         }
         self.activate(graph);
+        // Entered from a graph that filled the window, it fills it in turn.
+        self.filled = self.filled.map(|_| tab);
     }
 
     /// Put `compound` into the document under `id`, with `side` beside it.
@@ -479,6 +512,7 @@ impl Document {
         if !self.layout.all_tabs().any(|open| open == tab) {
             return Some(graph);
         }
+        self.filled = self.filled.filter(|&filled| filled == tab);
         self.layout.apply(DockOperation::ActivateTab { tab });
         self.activate(graph);
         None
@@ -550,6 +584,7 @@ impl Document {
         for tab in stale {
             pruned(DocumentRepair::TabClosed { tab });
         }
+        self.filled = self.filled();
         let prev = self.active;
         self.settle_active();
         if self.active != prev {
@@ -577,9 +612,9 @@ impl Document {
         }
     }
 
-    /// Whether a viewer on screen shows `program_id`, its tab its group's visible one.
+    /// Whether a viewer on screen shows `program_id`.
     pub(crate) fn viewed(&self, program_id: ProgramId) -> bool {
-        self.layout.active_tabs().any(|tab| match tab {
+        self.shown_tabs().any(|tab| match tab {
             TabRef::Viewer(ViewTarget::Node(shown)) => shown == program_id,
             TabRef::Viewer(ViewTarget::Active) => self.active_preview == Some(program_id),
             TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
@@ -967,6 +1002,7 @@ impl From<GraphSet> for Document {
             active: GraphId::Main,
             active_preview: None,
             auto_viewed: BTreeSet::new(),
+            filled: None,
         }
     }
 }

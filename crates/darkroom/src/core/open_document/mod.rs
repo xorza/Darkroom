@@ -265,6 +265,7 @@ impl OpenDocument {
                 DocumentRequest::ViewNode(program_id) => {
                     self.document.view_node(program_id);
                 }
+                DocumentRequest::Fill(tab) => self.document.fill(tab),
                 DocumentRequest::StretchView {
                     program_id,
                     stretch,

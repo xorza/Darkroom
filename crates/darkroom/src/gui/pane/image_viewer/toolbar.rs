@@ -23,6 +23,7 @@ use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::viewer_action::ViewerAction;
+use crate::gui::pane::fill_chip;
 use crate::gui::pane::image_viewer::glyph;
 use crate::gui::pane::image_viewer::{ImageViewer, PreviewDisplay, StretchHome, ViewerPane};
 use crate::gui::state::preview_store::DrawableImage;
@@ -50,7 +51,7 @@ const FACTS_PANE_W_MIN: f32 = 640.0;
 const ZOOM_GLYPHS: u8 = 5;
 
 /// A viewer's one bar, centered at the pane's foot over the picture: what it shows, how it is
-/// framed, how it is drawn, and the pin. Dark in both schemes, as a picture has none.
+/// framed, how it is drawn, the pin and the window. Dark in both schemes, as a picture has none.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Toolbar<'a> {
     pub(super) viewer: &'a ImageViewer,
@@ -88,6 +89,8 @@ impl Toolbar<'_> {
                     .show_icon(ui, theme, Icon::Pin)
                     .on_click(ui, move |_| UiAction::Document(DocumentRequest::Show(held)));
             }
+            let tab = TabRef::Viewer(self.viewer.target);
+            fill_chip::show(ui, theme, self.wid("fill"), self.pane.document, tab);
         });
     }
 

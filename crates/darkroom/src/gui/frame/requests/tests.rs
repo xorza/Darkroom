@@ -41,6 +41,7 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
             | DocumentRequest::Enter { .. }
             | DocumentRequest::Show(_)
             | DocumentRequest::ViewNode(_)
+            | DocumentRequest::Fill(_)
             | DocumentRequest::StretchView { .. } => "view",
         })
         .collect();

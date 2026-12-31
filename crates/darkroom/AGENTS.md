@@ -295,6 +295,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   something to say: the pixel under the pointer, a capped or a coming texture. Refused: a bar at each
   edge, which covers a picture on three sides; a swatch for each backdrop, three of them always the
   ones not picked.
+- **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
+  Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
+  the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The
+  arrangement keeps its shape beneath and nothing is saved. Refused: Space alone, which presses the
+  focused button; the inspector, which gains nothing by the room.
 - **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
   device. Refused: the texture's, which a device's limit changes.
 - **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and

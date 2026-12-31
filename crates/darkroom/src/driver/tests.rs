@@ -24,6 +24,7 @@ use scenarium::{
 };
 use tracing::subscriber;
 
+use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
@@ -2073,6 +2074,69 @@ fn v_shows_any_node_that_gives_an_image() {
     driver.play_all(&[click(Locator::text("Viewer"))]).unwrap();
     wait_run(&mut driver).unwrap();
     assert_eq!(shows(&driver, "Left"), size);
+}
+
+/// Shift+Space gives the pane under the pointer the whole window, a graph or a viewer, and gives it
+/// back, as Esc does before it clears the selection, and as whatever brings another tab into view
+/// does. The arrangement keeps its shape and the document stays clean. Over a pane that gains
+/// nothing by it, the focused one takes the window.
+#[test]
+fn shift_space_fills_the_window_with_the_pane_under_the_pointer() {
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-fill");
+    let path = fixture::pictures(dir.path());
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    let main = TabRef::Graph(GraphId::Main);
+    let viewer = TabRef::Viewer(ViewTarget::Active);
+    driver.play_all(&[click(node("Photo")), key("v")]).unwrap();
+    wait_run(&mut driver).unwrap();
+    let arrangement = driver.app().open_document().document().layout.clone();
+    let filled = |driver: &Driver| driver.app().open_document().document().filled();
+    let over = |x, y| Action::Play(Play::Hover(Locator::point(Vec2::new(x, y))));
+    // The sidebar is the right 520 px of 1600: a viewer there, and the graph left of it.
+    for (x, tab) in [(1300.0, viewer), (300.0, main)] {
+        for back in ["shift+space", "escape"] {
+            driver
+                .play_all(&[over(x, 500.0), key("shift+space")])
+                .unwrap();
+            assert_eq!(filled(&driver), Some(tab), "{back}");
+            let rect = driver
+                .backend
+                .with_app(|_, window, _| window.rect(MainWindow::filled_wid()))
+                .unwrap();
+            assert_eq!(rect, Some(Rect::new(0.0, 0.0, 1600.0, 1000.0)));
+            driver.play_all(&[key(back)]).unwrap();
+            assert_eq!(filled(&driver), None, "{back}");
+        }
+    }
+    let open = driver.app().open_document();
+    let document = open.document();
+    assert_eq!(document.main_view.selected.len(), 1, "Esc left it");
+    assert_eq!(document.layout, arrangement);
+    assert!(!open.is_dirty());
+
+    // V looks at another node from a graph that fills the window, so the viewer comes into view.
+    driver
+        .play_all(&[
+            over(300.0, 500.0),
+            key("shift+space"),
+            click(node("Left")),
+            key("v"),
+        ])
+        .unwrap();
+    assert_eq!(filled(&driver), None);
+
+    driver
+        .backend
+        .with_app(|app, _, _| {
+            app.document_mut()
+                .show_tab(TabRef::Inspector(InspectTarget::Selection));
+        })
+        .unwrap();
+    driver
+        .play_all(&[over(1300.0, 900.0), key("shift+space")])
+        .unwrap();
+    assert_eq!(filled(&driver), Some(main), "the inspector takes none");
 }
 
 /// Ctrl+R runs the value typed in a field and not entered: 9 over Shown's 5, which its preview then

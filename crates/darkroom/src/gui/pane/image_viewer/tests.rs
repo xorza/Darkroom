@@ -96,6 +96,7 @@ fn the_facts_and_the_corner_say_what_holds() {
 /// What a viewer's pane shows: the image of one preview node of the main graph, its Display linear.
 #[derive(Debug)]
 struct PaneInputs {
+    document: Document,
     node: ProgramId,
     store: PreviewStore,
     checker: Checker,
@@ -108,6 +109,7 @@ struct PaneInputs {
 impl PaneInputs {
     fn pane(&self) -> ViewerPane<'_> {
         ViewerPane {
+            document: &self.document,
             theme: &self.theme,
             over_picture: &self.theme,
             title: "img",
@@ -157,6 +159,7 @@ impl ViewerFixture {
         Self {
             h,
             inputs: PaneInputs {
+                document: fixture.document,
                 node,
                 store: PreviewStore::new(wake::internals::noop()),
                 checker,

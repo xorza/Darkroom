@@ -43,6 +43,10 @@ pub(crate) enum Icon {
     Impure,
     /// Fit the image to the view: four corner brackets.
     Fit,
+    /// Give a pane the window: two arrows out to opposite corners (Lucide `maximize-2`).
+    Expand,
+    /// Give the window back: two arrows in from opposite corners (Lucide `minimize-2`).
+    Shrink,
     /// Nearest sampling: a 2 × 2 grid of squares.
     Pixels,
     /// A display stretch: a tone curve rising steeply from black and easing into white, in its
@@ -162,6 +166,18 @@ impl Icon {
                 pen.open(ui, &[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]);
                 pen.open(ui, &[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]);
                 pen.open(ui, &[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]);
+            }
+            Self::Expand => {
+                pen.open(ui, &[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
+                pen.open(ui, &[(9.0, 21.0), (3.0, 21.0), (3.0, 15.0)]);
+                pen.line(ui, (21.0, 3.0), (14.0, 10.0));
+                pen.line(ui, (3.0, 21.0), (10.0, 14.0));
+            }
+            Self::Shrink => {
+                pen.open(ui, &[(14.0, 4.0), (14.0, 10.0), (20.0, 10.0)]);
+                pen.open(ui, &[(10.0, 20.0), (10.0, 14.0), (4.0, 14.0)]);
+                pen.line(ui, (21.0, 3.0), (14.0, 10.0));
+                pen.line(ui, (3.0, 21.0), (10.0, 14.0));
             }
             Self::Check => pen.open(ui, &[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
             Self::Cross => {

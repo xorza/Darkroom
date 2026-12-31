@@ -76,6 +76,7 @@ pub(crate) enum Command {
     ZoomToSelection,
     ShowPane(PaneKind),
     CloseTab,
+    FillWindow,
     CopyViewImage,
     SaveViewImage,
     Run,
@@ -143,7 +144,7 @@ const CTRL_SHIFT: ShortcutMods = ShortcutMods::CTRL.union(ShortcutMods::SHIFT);
 impl Command {
     /// Every command, a pane's once a kind, in the enum's order: what the chord read and the
     /// reference walk.
-    pub(crate) const ALL: [Self; 47] = [
+    pub(crate) const ALL: [Self; 48] = [
         Self::NewDocument,
         Self::OpenDocument,
         Self::SaveDocument,
@@ -171,6 +172,7 @@ impl Command {
         Self::ShowPane(PaneKind::Preferences),
         Self::ShowPane(PaneKind::Reference),
         Self::CloseTab,
+        Self::FillWindow,
         Self::CopyViewImage,
         Self::SaveViewImage,
         Self::Run,
@@ -234,6 +236,11 @@ impl Command {
             }
             Self::ShowPane(kind) => (kind.label(), None, Window),
             Self::CloseTab => ("Close Tab", Some(ctrl('W')), Window),
+            Self::FillWindow => (
+                "Fill the Window",
+                Some(Shortcut::new(ShortcutMods::SHIFT, Key::Char(' '))),
+                Window,
+            ),
             Self::CopyViewImage => ("Copy View as Image", None, Window),
             Self::SaveViewImage => ("Save View as PNG\u{2026}", None, Window),
             Self::Run => ("Run", Some(ctrl('R')), Window),
@@ -308,6 +315,7 @@ impl Command {
             | Self::ZoomToSelection
             | Self::ShowPane(_)
             | Self::CloseTab
+            | Self::FillWindow
             | Self::CopyViewImage
             | Self::SaveViewImage
             | Self::Run
@@ -353,6 +361,7 @@ impl Command {
             | Self::Rename
             | Self::ShowPane(_)
             | Self::CloseTab
+            | Self::FillWindow
             | Self::CopyViewImage
             | Self::SaveViewImage
             | Self::Run
@@ -383,7 +392,7 @@ impl Command {
         let document = ctx.document();
         if self.spec().scope == CommandScope::Graph {
             let shown = TabRef::Graph(ctx.graph());
-            if !document.layout.active_tabs().any(|tab| tab == shown) {
+            if !document.shown_tabs().any(|tab| tab == shown) {
                 return Availability::Unavailable;
             }
         }
@@ -433,6 +442,7 @@ impl Command {
                 Availability::toggled(document.layout.all_tabs().any(|open| open == tab))
             }
             Self::CloseTab => Availability::when(closable_tab(ctx).is_some()),
+            Self::FillWindow => Availability::toggled(document.filled().is_some()),
             Self::Run => Availability::when(activity.run != Some(RunKind::Asked)),
             Self::CancelRun => Availability::when(activity.run.is_some()),
             Self::RunToSelection => Availability::when(runnable(ctx).is_some()),
@@ -502,6 +512,9 @@ impl Command {
             Self::Quit => out.push_app(AppCommand::Quit),
             Self::Undo => out.push_app(AppCommand::Undo),
             Self::Redo => out.push_app(AppCommand::Redo),
+            Self::FillWindow => {
+                unreachable!("the session answers it, as it holds the window's panes")
+            }
             Self::Cut => {
                 let taken = clip_commands::copy(ctx, commands);
                 out.extend_graph(graph, GraphIntent::remove(&taken));

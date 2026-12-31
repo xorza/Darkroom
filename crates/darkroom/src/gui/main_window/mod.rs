@@ -14,7 +14,7 @@ pub(crate) mod top_bar;
 
 use std::collections::{BTreeMap, HashMap};
 
-use palantir::{Configure, DockView, Panel, Recording, SizeSpec, TabOverflow, WidgetId};
+use palantir::{Configure, DockTabs, DockView, Panel, Recording, SizeSpec, TabOverflow, WidgetId};
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::Document;
@@ -62,6 +62,11 @@ impl MainWindow {
         WidgetId::from_hash("darkroom.dock")
     }
 
+    /// The stack a tab that fills the window is recorded into.
+    pub(crate) fn filled_wid() -> WidgetId {
+        WidgetId::from_hash("darkroom.filled")
+    }
+
     /// Ready the window for the frame's actions: drop what it keeps for a subject the document no
     /// longer holds, and land each framing that waited for the last record's layout.
     pub(crate) fn open_update(&mut self, stage: &mut Stage<'_, DocCtx<'_>>) {
@@ -90,7 +95,7 @@ impl MainWindow {
             let stage = &mut stage.with(graph_ctx);
             self.pane(stage).settle(stage);
         }
-        for tab in document.layout.active_tabs() {
+        for tab in document.shown_tabs() {
             let TabRef::Viewer(target) = tab else {
                 continue;
             };
@@ -118,27 +123,35 @@ impl MainWindow {
             checker,
         } = parts;
         ui.with_singleton(|_, scenes: &mut CanvasScenes| scenes.reconcile(ctx.open()));
+        let mut panes = DockPanes {
+            ctx,
+            graph_panes: &self.graph_panes,
+            image_viewers: &self.image_viewers,
+            preferences,
+            over_picture,
+            checker,
+        };
         Panel::zstack().size(SizeSpec::FILL).show(ui, |ui| {
-            Panel::vstack()
-                .id_salt("panes")
-                .size(SizeSpec::FILL)
-                .show(ui, |ui| {
-                    top_bar::show(ui, ctx, &preferences.recent, process_memory);
-                    let mut panes = DockPanes {
-                        ctx,
-                        graph_panes: &self.graph_panes,
-                        image_viewers: &self.image_viewers,
-                        preferences,
-                        over_picture,
-                        checker,
-                    };
-                    DockView::new(&ctx.document().layout)
-                        .id(Self::dock_wid())
-                        .min_pane(MIN_PANE)
-                        .overflow(TabOverflow::Menu)
-                        .show(ui, &mut panes)
-                        .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
-                });
+            if let Some(tab) = ctx.document().filled() {
+                let size = ui.tracked_size(Self::filled_wid());
+                Panel::zstack()
+                    .id(Self::filled_wid())
+                    .size(SizeSpec::FILL)
+                    .show(ui, |ui| panes.body(ui, tab, size));
+            } else {
+                Panel::vstack()
+                    .id_salt("panes")
+                    .size(SizeSpec::FILL)
+                    .show(ui, |ui| {
+                        top_bar::show(ui, ctx, &preferences.recent, process_memory);
+                        DockView::new(&ctx.document().layout)
+                            .id(Self::dock_wid())
+                            .min_pane(MIN_PANE)
+                            .overflow(TabOverflow::Menu)
+                            .show(ui, &mut panes)
+                            .on_event(ui, |op| UiAction::Document(DocumentRequest::View(op)));
+                    });
+            }
             notes::show(ui, ctx, status);
         });
     }
@@ -219,7 +232,7 @@ impl MainWindow {
     }
 }
 
-/// The graphs a pane shows now: the one of each group's active tab.
+/// The graphs a pane shows now.
 fn shown_graphs(document: &Document) -> impl Iterator<Item = GraphId> {
-    document.layout.active_tabs().filter_map(TabRef::graph)
+    document.shown_tabs().filter_map(TabRef::graph)
 }

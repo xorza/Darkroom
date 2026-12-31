@@ -52,26 +52,27 @@ const fn ordinal(command: Command) -> usize {
         Command::ShowPane(PaneKind::Preferences) => 24,
         Command::ShowPane(PaneKind::Reference) => 25,
         Command::CloseTab => 26,
-        Command::CopyViewImage => 27,
-        Command::SaveViewImage => 28,
-        Command::Run => 29,
-        Command::CancelRun => 30,
-        Command::RunToSelection => 31,
-        Command::ViewSelection => 32,
-        Command::ToggleEvents => 33,
-        Command::ToggleRunOnChange => 34,
-        Command::AddNode => 35,
-        Command::ReplaceNode => 36,
-        Command::OpenCompound => 37,
-        Command::CollapseToCompound => 38,
-        Command::ExpandCompound => 39,
-        Command::MakeUnique => 40,
-        Command::MakeLocal => 41,
-        Command::ToggleLock => 42,
-        Command::ExportCompound => 43,
-        Command::SelectGhosts => 44,
-        Command::RemoveGhosts => 45,
-        Command::RemoveUnusedCompounds => 46,
+        Command::FillWindow => 27,
+        Command::CopyViewImage => 28,
+        Command::SaveViewImage => 29,
+        Command::Run => 30,
+        Command::CancelRun => 31,
+        Command::RunToSelection => 32,
+        Command::ViewSelection => 33,
+        Command::ToggleEvents => 34,
+        Command::ToggleRunOnChange => 35,
+        Command::AddNode => 36,
+        Command::ReplaceNode => 37,
+        Command::OpenCompound => 38,
+        Command::CollapseToCompound => 39,
+        Command::ExpandCompound => 40,
+        Command::MakeUnique => 41,
+        Command::MakeLocal => 42,
+        Command::ToggleLock => 43,
+        Command::ExportCompound => 44,
+        Command::SelectGhosts => 45,
+        Command::RemoveGhosts => 46,
+        Command::RemoveUnusedCompounds => 47,
     }
 }
 
@@ -100,8 +101,9 @@ fn no_two_commands_share_a_chord() {
         seen.push(label);
     }
     // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run, Show in
-    // Viewer and Add Node 5, and Backspace.
-    assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 5 + 1);
+    // Viewer and Add Node 5, Fill the
+    // Window and Backspace.
+    assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 5 + 2);
 }
 
 fn nodes(h: &SessionHarness) -> Vec<NodeId> {

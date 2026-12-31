@@ -1,16 +1,18 @@
-//! The zoom of a graph pane on a glass bar at the canvas's lower right: Zoom to Fit, then the zoom
-//! itself, which opens the camera's commands.
+//! The zoom of a graph pane on a glass bar at the canvas's lower right: Zoom to Fit, the zoom
+//! itself, which opens the camera's commands, and the chip that gives the pane the window.
 
 use palantir::{
     Align, Button, Configure, CursorIcon, FontFamily, Menu, Panel, Sense, TextRun, TextStyle,
     TextWrap, fmt,
 };
 
+use crate::core::document::tab_ref::TabRef;
 use crate::gui::command::Command;
 use crate::gui::command_menu::{self, Unavailable, ZOOM_MENU};
 use crate::gui::format::percent::Percent;
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::pane::fill_chip;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -34,6 +36,8 @@ pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
                 at: click.at,
             });
         zoom_control(ui, graph_ctx);
+        let chip = wid::zoom_bar(graph).with("fill");
+        fill_chip::show(ui, theme, chip, graph_ctx.document(), TabRef::Graph(graph));
     });
 }
 

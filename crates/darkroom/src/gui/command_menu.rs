@@ -90,6 +90,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
             Row(C::ShowPane(PaneKind::Viewer)),
             Row(C::ShowPane(PaneKind::Inspector)),
             Separator,
+            Row(C::FillWindow),
             Row(C::CloseTab),
             Separator,
             Row(C::CopyViewImage),

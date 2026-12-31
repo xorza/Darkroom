@@ -220,6 +220,51 @@ fn a_viewers_stretch_is_kept_per_node() {
     );
 }
 
+/// A tab on screen fills the window alone, and is then the one tab shown; one behind another tab
+/// and one that gains nothing by it fill none. It gives the window back when its tab closes or
+/// another comes into view, and a compound entered from a graph that fills it takes its place. A
+/// save writes nothing of it.
+#[test]
+fn one_tab_fills_the_window_until_another_comes_into_view() {
+    let id = CompoundId::from_u128(1);
+    let mut fixture = DocumentFixture::default();
+    let compound = Compound::new("placed", Interface::default());
+    insert_compound(&mut fixture.document, id, compound);
+    let mut document = fixture.document;
+    document.open_workspace();
+    let main = TabRef::Graph(GraphId::Main);
+    let inside = TabRef::Graph(GraphId::Compound(id));
+    let viewer = TabRef::Viewer(ViewTarget::Active);
+    let inspector = TabRef::Inspector(InspectTarget::Selection);
+    let shown = |document: &Document| document.shown_tabs().collect::<Vec<_>>();
+    let all = [main, viewer, inspector];
+    let bare = ron::to_string(&document).unwrap();
+
+    document.fill(Some(viewer));
+    assert_eq!(shown(&document), [viewer]);
+    assert_eq!(ron::to_string(&document).unwrap(), bare);
+    document.show_tab(viewer);
+    assert_eq!(document.filled(), Some(viewer), "it is in view");
+    document.show_tab(inspector);
+    assert_eq!(shown(&document), all);
+    for tab in [inspector, inside] {
+        document.fill(Some(tab));
+        assert_eq!(shown(&document), all, "{tab:?}");
+    }
+    document.fill(Some(viewer));
+    document.apply_view(DockOperation::CloseTab { tab: viewer });
+    assert_eq!(shown(&document), [main, inspector]);
+    document.show_tab(viewer);
+    assert_eq!(document.filled(), None, "opened again, it fills nothing");
+
+    document.fill(Some(main));
+    document.enter(id, None);
+    assert_eq!(shown(&document), [inside]);
+    assert_eq!(document.active(), GraphId::Compound(id));
+    document.bring_forward(Touched::Graph(GraphId::Main));
+    assert_eq!(shown(&document).len(), 3);
+}
+
 /// Each rule that ties the sides, the panes and the graphs together, broken alone on a document of
 /// one placed compound, is named.
 #[test]

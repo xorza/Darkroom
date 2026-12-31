@@ -28,6 +28,8 @@ use crate::core::edit::plan::Plan;
 ///   - [`Show`](Self::Show): navigation; see
 ///     [`Document::show_tab`](crate::core::document::Document::show_tab).
 ///   - [`ViewNode`](Self::ViewNode): navigation, showing a node in the viewer that follows.
+///   - [`Fill`](Self::Fill): navigation, giving one tab the whole window, or giving it back; see
+///     [`Document::fill`](crate::core::document::Document::fill).
 ///   - [`StretchView`](Self::StretchView): view state, how the viewers show a node with no Display
 ///     of its own.
 #[derive(Debug)]
@@ -56,6 +58,7 @@ pub(crate) enum DocumentRequest {
     },
     Show(TabRef),
     ViewNode(ProgramId),
+    Fill(Option<TabRef>),
     StretchView {
         program_id: ProgramId,
         stretch: DisplayStretch,
@@ -83,6 +86,7 @@ impl DocumentRequest {
             | Self::Enter { .. }
             | Self::Show(_)
             | Self::ViewNode(_)
+            | Self::Fill(_)
             | Self::StretchView { .. } => None,
         }
     }

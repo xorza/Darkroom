@@ -103,18 +103,17 @@ the editor's own scale.
 
 ## The code
 
-**The editor's state gains two fields**, each with one owner and none saved:
+**The editor's state gains a field**, not saved:
 
 ```rust
-// The window: which sheet is open, which pane fills it.
+// The window: which sheet is open.
 sheet: Option<Sheet>,      // enum Sheet { Preferences, Keyboard }
-filled: Option<TabRef>,
 ```
 
 ```
 MainWindow
 ├─ TopBar          new: menus, name, run controls, memory
-├─ DockPanes       the graph, viewer and inspector panes, or `filled` alone
+├─ DockPanes       the graph, viewer and inspector panes, or the filled one alone
 ├─ Notes           new: reads StatusLog
 └─ Sheet           Preferences or Keyboard, over the scrim
 ```
@@ -127,13 +126,12 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-5. Shift+Space.
 6. The palette.
 7. The inspector and the interface table.
 8. The sheets, then the start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
-Steps 5 to 8 can go in any order.
+Steps 6 to 8 can go in any order.
 
 ## Decided
 
@@ -185,10 +183,16 @@ Steps 5 to 8 can go in any order.
   its tooltip under that. The zoom itself goes to 100 % on a press, and the backdrops are a list.
 - **The pixel under the pointer reads in the upper left corner**, where it covers neither the bar nor
   moves it.
+- **Only a graph and a viewer fill the window**, and a press elsewhere fills it with the focused pane.
+  What brings another tab into view gives it back, and a compound entered from a filled graph takes its
+  place.
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
 
 ## Changed
 
+- **The filled pane is the document's unsaved view state, not the window's.** Commands, the preview store
+  and the driver ask the document what is on screen, and a second answer in the window would let Delete
+  act on a graph the filled pane hides.
 - **Any node in the viewer: a hidden view tap in place of the engine's `SetShown` and `Output`.** The
   compile of a run wires a hidden preview to the output shown, so the engine is untouched, and a compound
   and a node inside one are shown by the same means.

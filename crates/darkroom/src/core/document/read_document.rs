@@ -90,6 +90,7 @@ impl From<SavedDocument> for ReadDocument {
                 active,
                 active_preview,
                 auto_viewed,
+                filled: None,
             },
             refused_layout,
         }

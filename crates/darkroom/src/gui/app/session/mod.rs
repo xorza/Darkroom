@@ -12,7 +12,7 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{EditableLabel, Key, Modifiers, OpenEdit};
+use palantir::{EditableLabel, Key, Modifiers, OpenEdit, TabGroup, TabGroupId};
 use scenarium::{CompoundId, GraphId, Library, PortId};
 
 use crate::core::document::tab_ref::TabRef;
@@ -136,11 +136,15 @@ impl Session {
     }
 
     /// Esc acts once for the window: it takes back what any canvas on screen holds, under any
-    /// modifiers, as those of a held drag are its own; a plain one with nothing held clears the
-    /// active graph's selection.
+    /// modifiers, as those of a held drag are its own; a plain one with nothing held gives the
+    /// window back from the tab that fills it, else clears the active graph's selection.
     fn escape(&mut self, mods: Modifiers, stage: &mut Stage<'_, AppCtx<'_>>) {
         let ctx = DocCtx::new(stage.ctx, &self.open);
         if self.main_window.cancel(&mut stage.with(ctx)) || mods != Modifiers::NONE {
+            return;
+        }
+        if ctx.document().filled().is_some() {
+            stage.out.document().push(DocumentRequest::Fill(None));
             return;
         }
         let graph = ctx.active();
@@ -150,6 +154,29 @@ impl Session {
         {
             stage.out.push_graph(graph, GraphIntent::clear_selection());
         }
+    }
+
+    /// Give the window to the pane under the pointer, `at`, or, where that takes none or a menu
+    /// asked, to the focused one; or give it back, where a tab fills it.
+    fn fill_window(&self, at: Option<Vec2>, stage: &mut Stage<'_, AppCtx<'_>>) {
+        let document = self.open.document();
+        let layout = &document.layout;
+        let is_under = |id: TabGroupId| {
+            let pane = stage.window.rect(id.pane_id(MainWindow::dock_wid()));
+            at.is_some_and(|at| pane.is_some_and(|pane| pane.contains(at)))
+        };
+        let tab = if document.filled().is_some() {
+            None
+        } else {
+            let under = layout.groups().find(|group| is_under(group.id()));
+            let focused = layout.group(layout.focused());
+            let mut tabs = [under, focused]
+                .into_iter()
+                .flatten()
+                .map(TabGroup::active_tab);
+            tabs.find(|tab| tab.fills())
+        };
+        stage.out.document().push(DocumentRequest::Fill(tab));
     }
 
     fn edit_interface(
@@ -258,6 +285,7 @@ impl Session {
         match command {
             Command::Undo => self.undo(stage.out),
             Command::Redo => self.redo(stage.out),
+            Command::FillWindow => self.fill_window(at, stage),
             _ => {
                 let stage = &mut stage.with(ctx);
                 if let Some(action) = command.raise(ctx, at, stage.out, stage.commands) {

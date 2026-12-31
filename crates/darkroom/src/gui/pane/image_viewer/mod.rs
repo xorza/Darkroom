@@ -149,6 +149,7 @@ impl<'a> ShownSource<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ViewerPane<'a> {
+    pub(crate) document: &'a Document,
     pub(crate) theme: &'a Theme,
     /// The tab's title, never empty — [`node_label`] supplies the fallback.
     pub(crate) title: &'a str,

@@ -37,6 +37,14 @@ impl TabRef {
         }
     }
 
+    /// Whether the tab gains by the whole window: a picture and a graph do.
+    pub(crate) const fn fills(self) -> bool {
+        match self {
+            Self::Graph(_) | Self::Viewer(_) => true,
+            Self::Preferences | Self::Inspector(_) | Self::Reference => false,
+        }
+    }
+
     pub(crate) const fn home(self) -> TabHome {
         match self {
             Self::Viewer(_) | Self::Inspector(_) => TabHome::Sidebar,
