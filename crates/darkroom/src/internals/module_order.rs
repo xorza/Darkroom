@@ -23,7 +23,9 @@ fn no_module_of_core_imports_against_the_order() {
         tiers: &[
             &["status_log", "wake", "worker_outbox"],
             &["off_frame", "preview_func", "worker_bridge"],
-            &["document", "runtime_library"],
+            &["document"],
+            &["view_tap"],
+            &["runtime_library"],
             &["edit", "io"],
             &["clip", "open_document", "runtime_host", "shared_library"],
             &["recovery"],

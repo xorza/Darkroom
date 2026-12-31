@@ -588,7 +588,7 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
         status: Some(status),
         ram_bytes: 0,
     };
-    let outcome = RunOutcome::of(&RunSummary {
+    let summary = RunSummary {
         nodes: vec![
             row(cached, NodeExecStatus::Cached),
             row(
@@ -600,7 +600,8 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
         ],
         cancelled: true,
         ..RunSummary::default()
-    });
+    };
+    let outcome = RunOutcome::of(&summary, |_| true);
     assert_eq!(
         outcome,
         RunOutcome {
@@ -614,6 +615,9 @@ fn with_no_failure_the_cause_is_the_first_node_missing_an_input() {
             kind: RunKind::Unasked,
         }
     );
+    let without = RunOutcome::of(&summary, |program_id| program_id != missing);
+    assert_eq!((without.cached_count, without.missing_count), (1, 0));
+    assert_eq!(without.cause, None);
 }
 
 /// The run reports of one cycle of a live event loop: it executes, `node` makes progress, and the

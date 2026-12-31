@@ -262,8 +262,8 @@ impl OpenDocument {
                         self.document.show_tab(tab);
                     }
                 }
-                DocumentRequest::ShowPreview(program_id) => {
-                    self.document.show_preview(program_id);
+                DocumentRequest::ViewNode(program_id) => {
+                    self.document.view_node(program_id);
                 }
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {

@@ -126,7 +126,10 @@ fn a_run_beside_a_live_loop_initializes_its_sources_once() {
     graph.subscribe("source", 0, "subscriber");
     let compiled = compile(&graph);
     let mut rig = Rig::new();
-    for (fence, ask) in [(1, RunAsk::EventLoop), (2, RunAsk::Sinks)] {
+    for (fence, ask) in [
+        (1, RunAsk::EventLoop),
+        (2, RunAsk::Sinks { also: Vec::new() }),
+    ] {
         rig.run(&compiled, ask, fence);
         rig.reports_until(|report| matches!(report, WorkerReport::Fence(over) if *over == fence));
         assert_eq!(sourced.count(), usize::try_from(fence).unwrap());
@@ -138,7 +141,7 @@ fn a_run_beside_a_live_loop_initializes_its_sources_once() {
 fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
     let mut rig = Rig::new();
     let compiled = Arc::new(CompiledGraph::default());
-    rig.run(&compiled, RunAsk::Sinks, 1);
+    rig.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
 
     // Stop the worker the way shutdown does, then keep issuing commands.
     let Rig { bridge, .. } = &mut rig;
@@ -149,7 +152,7 @@ fn commands_report_a_dead_worker_instead_of_reading_as_queued() {
         .block_on(bridge.worker.exit(PATIENCE))
         .expect("worker task joins cleanly");
 
-    let run = bridge.run(compiled, Vec::new(), RunAsk::Sinks, 2);
+    let run = bridge.run(compiled, Vec::new(), RunAsk::Sinks { also: Vec::new() }, 2);
     assert!(run.is_err(), "a run to a dead worker must not read as sent");
     assert!(bridge.stop_event_loop().is_err());
 }
@@ -162,7 +165,7 @@ fn a_cancel_stops_the_run_in_flight_and_what_follows_it() {
     for by_edit in [false, true] {
         let mut held = HeldRun::new();
         let mut rig = Rig::new();
-        rig.run(&held.compiled, RunAsk::Sinks, 1);
+        rig.run(&held.compiled, RunAsk::Sinks { also: Vec::new() }, 1);
         held.wait_entered();
         if by_edit {
             rig.bridge.cancel_refresh();
@@ -238,13 +241,13 @@ fn the_host_resumes_the_worker_panic() {
     };
 
     let mut drained = Rig::new();
-    drained.run(&compiled, RunAsk::Sinks, 1);
+    drained.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
     resumed(&mut || {
         drained.reports_until(|_| false);
     });
 
     let dropped = Rig::new();
-    dropped.run(&compiled, RunAsk::Sinks, 1);
+    dropped.run(&compiled, RunAsk::Sinks { also: Vec::new() }, 1);
     reports_until(
         &dropped.woken,
         |into| dropped.outbox.drain(into),
@@ -289,7 +292,12 @@ fn a_quit_leaves_a_node_that_does_not_return() {
     });
     let compiled = Compiler::default().compile(&graph.graphs, &graph.library);
     bridge
-        .run(Arc::new(compiled), Vec::new(), RunAsk::Sinks, 1)
+        .run(
+            Arc::new(compiled),
+            Vec::new(),
+            RunAsk::Sinks { also: Vec::new() },
+            1,
+        )
         .unwrap();
     has_entered
         .recv_timeout(Duration::from_secs(5))

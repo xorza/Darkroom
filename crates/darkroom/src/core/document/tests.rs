@@ -103,7 +103,7 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     document.validate().expect("no tab names the removed node");
 }
 
-/// A preview is viewed where a visible tab shows it: the following viewer while it is the active
+/// A node is viewed where a visible tab shows it: the following viewer while it is the active
 /// one, or a pinned one; a viewer behind another tab, or pinned on another preview, views nothing.
 #[test]
 fn a_preview_is_viewed_by_the_visible_viewers_alone() {
@@ -130,7 +130,7 @@ fn a_preview_is_viewed_by_the_visible_viewers_alone() {
 }
 
 /// Removing the active preview's node clears it, and the viewer that follows it stays, asking for
-/// one; a reconcile clears an active preview that names no preview node and reports it.
+/// one; a reconcile clears an active preview that names no node and reports it.
 #[test]
 fn the_active_preview_goes_with_its_node() {
     let mut fixture = DocumentFixture::sample();
@@ -139,7 +139,7 @@ fn the_active_preview_goes_with_its_node() {
     let mut document = fixture.document;
     let following = TabRef::Viewer(ViewTarget::Active);
 
-    document.show_preview(ProgramId::from(preview));
+    document.view_node(ProgramId::from(preview));
     assert_eq!(document.active_preview, Some(ProgramId::from(preview)));
     assert!(document.layout.find_tab(following).is_some());
     document.remove_node(GraphId::Main, preview);
@@ -152,8 +152,8 @@ fn the_active_preview_goes_with_its_node() {
         .validate()
         .expect("no active preview names the removed node");
 
-    // A node that is no preview is never made the active one.
-    document.show_preview(ProgramId::from(plain));
+    // A ghost node is never made the active one.
+    document.view_node(ProgramId::from(plain));
     assert_eq!(document.active_preview, None);
     // A file that names one is cleared at load.
     document.active_preview = Some(ProgramId::from(plain));
@@ -435,7 +435,7 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
 
 /// The load repairs the view and the layout around the graph, in order, and reports each repair:
 /// a bad viewport resets, a placement for no node goes, a non-finite position and a missing
-/// placement go to the origin, a viewer on a node that is no preview node closes, and an active
+/// placement go to the origin, a viewer on a node the graph lacks closes, and an active
 /// graph the set lacks makes the main graph active. A selected node that lacked a placement
 /// stays selected, as it is placed first.
 #[test]
@@ -458,7 +458,7 @@ fn reconcile_repairs_the_view_and_the_layout() {
         .node_placements
         .insert(ghost, NodePlacement::default());
     document.main_view.selected = [unplaced].map(ItemId::Node).into_iter().collect();
-    let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(shown)));
+    let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(ghost)));
     document
         .layout
         .apply(DockOperation::OpenTab { tab: viewer });

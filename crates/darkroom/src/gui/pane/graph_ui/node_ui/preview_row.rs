@@ -112,7 +112,7 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
             .program_id()
             .expect("an image is stored only under a program node");
         content.on_click(ui, move |_| {
-            UiAction::Document(DocumentRequest::ShowPreview(program_id))
+            UiAction::Document(DocumentRequest::ViewNode(program_id))
         });
     }
 }
@@ -345,15 +345,12 @@ mod tests {
         );
         h.ctx.run_state.previews_mut().settle(&mut h.ui.assets());
         h.prime(2);
-        assert!(
-            h.shown_previews.is_empty(),
-            "nothing asked for before the click"
-        );
+        assert!(h.viewed.is_empty(), "nothing asked for before the click");
 
         h.ui.click(wid::preview_image(GraphId::Main, node));
         let intents = h.frame();
 
-        assert_eq!(h.shown_previews, [ProgramId::from(node)]);
+        assert_eq!(h.viewed, [ProgramId::from(node)]);
         assert!(
             intents.is_empty(),
             "opening a viewer is navigation, not a graph edit: {intents:?}"

@@ -650,7 +650,7 @@ pub(crate) fn nothing_to_show(ui: &mut Ui, theme: &Theme) {
         });
 }
 
-const NOTHING_ACTIVE_HINT: &str = "Press a preview to show its image here.";
+const NOTHING_ACTIVE_HINT: &str = "Press the eye of a node, or V, to show its image here.";
 
 /// Display label for a viewer tab / pane header: what the node is called ([`Document::node_name`]).
 /// Each reader resolves its own, as one path walk per label is cheaper than a table keyed by every

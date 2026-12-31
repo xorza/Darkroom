@@ -1,12 +1,12 @@
-//! Node header: the title and the node's controls (inspect, disable and the cache menu) in one row
-//! over the line of a run's progress, drawn as the first child of each node body by
-//! [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. What each control does is this module's
+//! Node header: the title and the node's controls (inspect, disable, the viewer's eye and the cache
+//! menu) in one row over the line of a run's progress, drawn as the first child of each node body
+//! by [`crate::gui::pane::graph_ui::node_ui::NodeUi`]. What each control does is this module's
 //! business; how one looks belongs to [`IconButton`].
 //!
 //! - **A control shows while the pointer is over the node or it is selected**, and stands at rest
-//!   only as a mark, where it is on: the node is off, or keeps its result otherwise than by
-//!   default. A hidden one keeps its place, so nothing in the row moves, and the two that can
-//!   stand end the row.
+//!   only as a mark, where it is on: the node is off, keeps its result otherwise than by default,
+//!   or a viewer shows it. A hidden one keeps its place, so nothing in the row moves, and those
+//!   that can stand end the row.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,7 @@ use palantir::{
     Configure, EditableLabel, Menu, MenuItem, MenuSeparator, Modifiers, Panel, ProgressBar,
     SizeSpec, Sizing, Spacing, VAlign, Visibility, WidgetId,
 };
-use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, TriggerPort};
+use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, ProgramId, TriggerPort};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::item_id::ItemId;
@@ -51,8 +51,8 @@ const NODE_NAME_MIN_WIDTH: f32 = 40.0;
 
 /// A node's own trigger, the first item of its header row, or of a preview's footer row, whose title
 /// row holds the input: an event-colored arrow into the node, hung on its left edge at the row's
-/// middle as an input port's circle hangs on its row. It is a drop target and drag source for an event wire (see `SubscriptionUi`); `hover` tints it as drop
-/// feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
+/// middle as an input port's circle hangs on its row. It is a drop target and drag source for an
+/// event wire (see `SubscriptionUi`); `hover` tints it as drop feedback. A node that lost its trigger to a ghost subscription shows its ghost there instead,
 /// dimmed, where nothing starts or lands.
 pub(super) fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
     let node = record.node;
@@ -150,6 +150,11 @@ fn controls(ui: &mut Ui, record: &NodeRecord<'_>) {
     if node.can_disable() {
         disable_button(ui, node, shown(node.disabled()));
     }
+    if let Some(program_id) = node.viewable() {
+        let document = node.graph_ctx.document();
+        let viewed = document.viewed_nodes().any(|viewed| viewed == program_id);
+        view_button(ui, node, program_id, viewed, shown(viewed));
+    }
     if let Some(cache) = node.cache().filter(|_| node.cacheable()) {
         cache_button(ui, node, cache, shown(cache != CacheMode::AUTO));
     }
@@ -178,8 +183,8 @@ fn progress_line(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
         });
 }
 
-/// The one mark saying what kind of node this is, after its title in the inspector: the sink icon for a sink, else the impure icon; the tooltip names every kind. Nothing for a node
-/// of neither.
+/// The one mark saying what kind of node this is, after its title in the inspector: the sink icon
+/// for a sink, else the impure icon; the tooltip names every kind. Nothing for a node of neither.
 pub(crate) fn kind_mark(ui: &mut Ui, node: NodeCtx<'_>, wid: WidgetId) {
     let (icon, tooltip) = match (node.sink(), node.impure()) {
         (true, true) => (
@@ -271,6 +276,33 @@ fn inspect_button(ui: &mut Ui, node: NodeCtx<'_>, visibility: Visibility) {
     })
     .on_click(ui, |_| {
         UiAction::Document(DocumentRequest::Show(PaneKind::Inspector.tab()))
+    });
+}
+
+/// Show this node's image in the viewer that follows, and run what it takes: on while an open viewer
+/// shows it.
+fn view_button(
+    ui: &mut Ui,
+    node: NodeCtx<'_>,
+    program_id: ProgramId,
+    viewed: bool,
+    visibility: Visibility,
+) {
+    let theme = node.theme();
+    IconButton::press(
+        Icon::View,
+        wid::view_button(node.graph_ctx.graph(), node.node_id),
+        theme.ink.text,
+        "Show in the viewer",
+    )
+    .visibility(visibility)
+    .selected(viewed)
+    .show(ui, theme)
+    .on_click(ui, move |_| {
+        UiAction::Document(DocumentRequest::ViewNode(program_id))
+    })
+    .on_click(ui, move |_| {
+        UiAction::App(AppCommand::Run(RunCommand::View(program_id)))
     });
 }
 

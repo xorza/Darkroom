@@ -136,6 +136,8 @@ pub(crate) enum RunCommand {
     Previews,
     /// Evaluate one program node's upstream cone and deliver its outputs.
     Node(ProgramId),
+    /// Bring what a viewer shows of one node up to date, asked for beside the request that shows it.
+    View(ProgramId),
     /// Remove one authored node's compiled runtime-cache cone, in every instance of its graph,
     /// from RAM and disk.
     EvictCache(NodeAddr),

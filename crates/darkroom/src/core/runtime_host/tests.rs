@@ -215,7 +215,10 @@ fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
 fn a_swap_ends_the_outgoing_documents_run() {
     let mut held = HeldRun::new();
     let (mut host, woken) = host();
-    host.run_program(Arc::clone(&held.compiled), RunAsk::Sinks);
+    host.run_program(
+        Arc::clone(&held.compiled),
+        RunAsk::Sinks { also: Vec::new() },
+    );
     held.wait_entered();
 
     host.swap_document(None);

@@ -34,7 +34,8 @@ const WORKER_THREADS: BgThreads = BgThreads {
 /// What a run is asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunAsk {
-    Sinks,
+    /// Every sink, and these nodes, which are off for such a run by themselves.
+    Sinks { also: Vec<ProgramId> },
     /// These program nodes, their outputs delivered.
     Nodes(Vec<ProgramId>),
     /// These nodes, to keep the previews current: a run the next edit takes back.
@@ -100,17 +101,22 @@ impl WorkerBridge {
         let evict = (!unshown.is_empty()).then_some(WorkerMessage::EvictCache {
             program_ids: unshown,
         });
-        let ask = match ask {
-            RunAsk::Sinks => WorkerMessage::RunSinks,
-            RunAsk::Nodes(program_ids) => WorkerMessage::RunNodes { program_ids },
-            RunAsk::Refresh(program_ids) => WorkerMessage::RefreshNodes { program_ids },
-            RunAsk::EventLoop => WorkerMessage::StartEventLoop,
+        let (ask, also) = match ask {
+            RunAsk::Sinks { also } => (
+                WorkerMessage::RunSinks,
+                (!also.is_empty()).then_some(WorkerMessage::RunNodes { program_ids: also }),
+            ),
+            RunAsk::Nodes(program_ids) => (WorkerMessage::RunNodes { program_ids }, None),
+            RunAsk::Refresh(program_ids) => (WorkerMessage::RefreshNodes { program_ids }, None),
+            RunAsk::EventLoop => (WorkerMessage::StartEventLoop, None),
         };
         self.worker.send_many(
             [WorkerMessage::Update { compiled }]
                 .into_iter()
                 .chain(evict)
-                .chain([ask, WorkerMessage::Fence(fence)]),
+                .chain([ask])
+                .chain(also)
+                .chain([WorkerMessage::Fence(fence)]),
         )
     }
 

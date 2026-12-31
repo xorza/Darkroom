@@ -26,8 +26,7 @@ use crate::core::edit::plan::Plan;
 ///   - [`Enter`](Self::Enter): navigation into a compound's pane through `through`.
 ///   - [`Show`](Self::Show): navigation; see
 ///     [`Document::show_tab`](crate::core::document::Document::show_tab).
-///   - [`ShowPreview`](Self::ShowPreview): navigation, making a preview the active one and
-///     showing the viewer that follows it.
+///   - [`ViewNode`](Self::ViewNode): navigation, showing a node in the viewer that follows.
 #[derive(Debug)]
 pub(crate) enum DocumentRequest {
     Graph {
@@ -53,7 +52,7 @@ pub(crate) enum DocumentRequest {
         through: Option<InstancePath>,
     },
     Show(TabRef),
-    ShowPreview(ProgramId),
+    ViewNode(ProgramId),
 }
 
 impl DocumentRequest {
@@ -76,7 +75,7 @@ impl DocumentRequest {
             | Self::Compound(_)
             | Self::Enter { .. }
             | Self::Show(_)
-            | Self::ShowPreview(_) => None,
+            | Self::ViewNode(_) => None,
         }
     }
 }

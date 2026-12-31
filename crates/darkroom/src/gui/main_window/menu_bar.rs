@@ -227,8 +227,8 @@ mod tests {
                 }
             }
         }
-        // File 8, Edit 11, View 10, Graph 13, Help 1.
-        assert_eq!(swept, 43, "every command row of the bar");
+        // File 8, Edit 11, View 10, Graph 14, Help 1.
+        assert_eq!(swept, 44, "every command row of the bar");
     }
 
     /// File lists each recent document by its file's name, newest first, and a pick asks the

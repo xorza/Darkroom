@@ -55,6 +55,7 @@ use scenarium::{WorkerError, WorkerReport};
 use crate::core::document::Document;
 use crate::core::runtime_host::RuntimeHost;
 use crate::core::status_log::{StatusFamily, StatusLog};
+use crate::core::view_tap;
 use crate::core::wake::Wake;
 use crate::core::worker_outbox::Drained;
 use crate::gui::state::preview_store::PreviewStore;
@@ -80,6 +81,11 @@ fn reported<'a>(
         *node = NodeRunState::new(func);
     }
     node
+}
+
+/// Whether `program_id` is a view tap of `compiled`, a node no person sees and no figure counts.
+fn is_tap(compiled: &CompiledGraph, program_id: ProgramId) -> bool {
+    compiled.func_id(program_id).is_some_and(view_tap::is_func)
 }
 
 /// Per-node execution outcome of the last run, with its detail, so the two cannot disagree.
@@ -418,11 +424,15 @@ impl RunState {
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
             WorkerReport::Completed(summary) => {
                 status.clear(StatusFamily::Run);
+                let compiled = self
+                    .compiled
+                    .as_ref()
+                    .expect("worker reported results before installing a compiled graph");
                 if let Some(RunNote {
                     severity,
                     line,
                     cause,
-                }) = RunOutcome::of(&summary).note()
+                }) = RunOutcome::of(&summary, |program_id| !is_tap(compiled, program_id)).note()
                 {
                     status.park_run(severity, line, cause);
                 }
@@ -451,6 +461,22 @@ impl RunState {
         })
     }
 
+    /// How program node `id` went, an instance as [`Self::instance`] says.
+    pub(crate) fn status_of(
+        &self,
+        document: &Document,
+        library: &Library,
+        id: ProgramId,
+    ) -> &ExecStatus {
+        match document.program_func(library, id) {
+            Some(func) => self.node(id, func).map(NodeRunState::status),
+            None => self
+                .instance(document, library, id.path().child(id.node_id()))
+                .map(InstanceRunState::status),
+        }
+        .unwrap_or(&ExecStatus::None)
+    }
+
     /// Live progress: overwrite the node's status with the newest one, so `Running` is replaced by
     /// the finish that follows. A step changes a running node alone: the work of a cancelled lambda
     /// can report one after its node, its run or its program ended.
@@ -471,6 +497,9 @@ impl RunState {
             .compiled
             .as_ref()
             .expect("worker reported node progress before installing a compiled graph");
+        if is_tap(compiled, program_id) {
+            return;
+        }
         reported(&mut self.nodes, compiled, program_id).status = status;
         self.mark_instances_stale(program_id);
     }
@@ -530,7 +559,8 @@ impl RunState {
             node.ram_bytes = 0;
         }
         for node in &update.nodes {
-            if node.status.is_none() && node.ram_bytes == 0 {
+            let silent = node.status.is_none() && node.ram_bytes == 0;
+            if silent || is_tap(compiled, node.program_id) {
                 continue;
             }
             let row = reported(&mut self.nodes, compiled, node.program_id);
@@ -586,6 +616,7 @@ impl RunState {
             // With its cache evicted a preview cannot be re-derived without a run; one outside the
             // cone is still cached and stays on screen.
             self.previews.remove(*program_id);
+            self.previews.remove(view_tap::tap(*program_id));
         }
         self.drop_empty_nodes();
     }
@@ -599,16 +630,22 @@ impl RunState {
     ) {
         // Each lands under its own node, so the order they come in changes nothing.
         for (program_id, value) in published {
-            // The borrow ends with the condition, so no clone of the compile is needed. A node the
-            // document lost since the compile shows nothing, so its value converts for none.
-            if self
-                .compiled
-                .as_ref()
-                .is_some_and(|compiled| compiled.contains(program_id))
-                && document.holds_preview_node(program_id)
-            {
-                let stretch = document.preview_stretch(program_id);
-                self.previews.publish(program_id, value, stretch);
+            let Some(compiled) = &self.compiled else {
+                continue;
+            };
+            if !compiled.contains(program_id) {
+                continue;
+            }
+            let shown = if is_tap(compiled, program_id) {
+                view_tap::tap(program_id)
+            } else {
+                program_id
+            };
+            // A node the document lost since the compile, or that no viewer shows any more, shows
+            // nothing, so its value converts for none.
+            if document.shows_value(shown) {
+                let stretch = document.preview_stretch(shown);
+                self.previews.publish(shown, value, stretch);
             }
         }
     }

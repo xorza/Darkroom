@@ -57,20 +57,21 @@ const fn ordinal(command: Command) -> usize {
         Command::Run => 29,
         Command::CancelRun => 30,
         Command::RunToSelection => 31,
-        Command::ToggleEvents => 32,
-        Command::ToggleRunOnChange => 33,
-        Command::AddNode => 34,
-        Command::ReplaceNode => 35,
-        Command::OpenCompound => 36,
-        Command::CollapseToCompound => 37,
-        Command::ExpandCompound => 38,
-        Command::MakeUnique => 39,
-        Command::MakeLocal => 40,
-        Command::ToggleLock => 41,
-        Command::ExportCompound => 42,
-        Command::SelectGhosts => 43,
-        Command::RemoveGhosts => 44,
-        Command::RemoveUnusedCompounds => 45,
+        Command::ViewSelection => 32,
+        Command::ToggleEvents => 33,
+        Command::ToggleRunOnChange => 34,
+        Command::AddNode => 35,
+        Command::ReplaceNode => 36,
+        Command::OpenCompound => 37,
+        Command::CollapseToCompound => 38,
+        Command::ExpandCompound => 39,
+        Command::MakeUnique => 40,
+        Command::MakeLocal => 41,
+        Command::ToggleLock => 42,
+        Command::ExportCompound => 43,
+        Command::SelectGhosts => 44,
+        Command::RemoveGhosts => 45,
+        Command::RemoveUnusedCompounds => 46,
     }
 }
 
@@ -98,9 +99,9 @@ fn no_two_commands_share_a_chord() {
         assert!(!seen.contains(&label), "{command:?} repeats {label}");
         seen.push(label);
     }
-    // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run and Add
-    // Node 4, and Backspace.
-    assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 4 + 1);
+    // File 5, the history 2, the selection's 7, the camera 5, Preferences, Close Tab, Run, Show in
+    // Viewer and Add Node 5, and Backspace.
+    assert_eq!(seen.len(), 5 + 2 + 7 + 5 + 5 + 1);
 }
 
 fn nodes(h: &SessionHarness) -> Vec<NodeId> {

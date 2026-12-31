@@ -129,6 +129,10 @@ pub(crate) fn preview_image(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("preview_image", graph, node_id)
 }
 
+pub(super) fn view_button(graph: GraphId, node_id: NodeId) -> WidgetId {
+    of_node("view_button", graph, node_id)
+}
+
 /// The figure of the memory a node's kept output holds, in its footer.
 pub(super) fn kept_memory(graph: GraphId, node_id: NodeId) -> WidgetId {
     of_node("kept_memory", graph, node_id)

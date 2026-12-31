@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
-use common::LibmVec2;
+use common::{Libm, LibmVec2};
 use glam::Vec2;
 use palantir::widget::Recorder;
 use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke};
@@ -30,6 +30,8 @@ pub(crate) enum Icon {
     Publish,
     /// Inspect: an `i` in a circle.
     Inspect,
+    /// Show in the viewer: an eye (Lucide `eye`).
+    View,
     /// The node's output cache: three stacked disks.
     Cache,
     /// Disable a sink: a power symbol.
@@ -115,6 +117,21 @@ impl Icon {
                 pen.circle(ui, (12.0, 12.0), 9.0);
                 pen.line(ui, (12.0, 11.0), (12.0, 16.5));
                 pen.dot(ui, (12.0, 7.75), 1.25);
+            }
+            Self::View => {
+                // Two lids meeting at (3, 12) and (21, 12), each a third of a circle round a center
+                // half its radius past the middle: 9 / sin 60°.
+                let radius = 9.0 / (PI / 3.0).libm_sin();
+                let past = radius * 0.5;
+                pen.arc(
+                    ui,
+                    (12.0, 12.0 + past),
+                    radius,
+                    -5.0 * PI / 6.0,
+                    2.0 * PI / 3.0,
+                );
+                pen.arc(ui, (12.0, 12.0 - past), radius, PI / 6.0, 2.0 * PI / 3.0);
+                pen.circle(ui, (12.0, 12.0), 2.75);
             }
             Self::Cache => {
                 for y in [3.5, 10.0, 16.5] {

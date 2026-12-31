@@ -1306,6 +1306,7 @@ impl App {
             RunCommand::Once
             | RunCommand::Previews
             | RunCommand::Node(_)
+            | RunCommand::View(_)
             | RunCommand::StartEvents
             | RunCommand::Cancel
             | RunCommand::StopEvents => StatusFamily::Run,
@@ -1320,6 +1321,14 @@ impl App {
                 Ok(())
             }
             RunCommand::Node(program_id) => self.runtime.run_node(document, shown, program_id),
+            // On Change keeps what every card shows up to date, so a look is one more of them there.
+            RunCommand::View(program_id) => {
+                match self.preferences.run_mode {
+                    RunMode::OnChange => self.runtime.refresh(document, shown),
+                    RunMode::Manual => self.runtime.view_node(document, shown, program_id),
+                }
+                Ok(())
+            }
             RunCommand::EvictCache(addr) => self.runtime.evict_cache(graphs, addr),
             RunCommand::FlushCache(addr) => self.runtime.flush_cache(graphs, addr),
             RunCommand::StartEvents => {
@@ -1336,9 +1345,10 @@ impl App {
             }
         };
         match outcome {
-            // A refresh follows an edit by itself: what the last run left stands until the refresh
-            // lands, so a failure does not blink at each step of a slider.
-            Ok(()) if command == RunCommand::Previews => {}
+            // A refresh follows an edit by itself, or a press that looks at a node: what the last run
+            // left stands until the refresh lands, so a failure does not blink at each step of a
+            // slider.
+            Ok(()) if matches!(command, RunCommand::Previews | RunCommand::View(_)) => {}
             Ok(()) => self.status.clear(family),
             Err(error) => self
                 .status
@@ -1762,7 +1772,8 @@ pub(crate) mod test_internals {
 
         /// Ask for a run of the sinks of `compiled`, a program of a test's own funcs.
         pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>) {
-            self.runtime.run_program(compiled, RunAsk::Sinks);
+            self.runtime
+                .run_program(compiled, RunAsk::Sinks { also: Vec::new() });
         }
 
         /// An app launched with [`LaunchInputs::offscreen`], for a test that drives it frame by

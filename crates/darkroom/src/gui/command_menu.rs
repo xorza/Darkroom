@@ -102,6 +102,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
             Row(C::Run),
             Row(C::CancelRun),
             Row(C::RunToSelection),
+            Row(C::ViewSelection),
             Row(C::ToggleEvents),
             Row(C::ToggleRunOnChange),
             Separator,
@@ -126,6 +127,7 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
 
 /// The menu a right-click on a node opens: the selection's commands.
 pub(crate) const NODE_MENU: &[MenuRow] = &[
+    Row(C::ViewSelection),
     Row(C::RunToSelection),
     Separator,
     Row(C::Cut),

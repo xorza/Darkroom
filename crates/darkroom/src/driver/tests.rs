@@ -27,6 +27,7 @@ use tracing::subscriber;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::replace_plan::ReplacePlan;
 use crate::core::io::document as io_document;
 use crate::core::io::document::internals::save;
@@ -1160,8 +1161,8 @@ fn a_folder_a_copy_would_break_is_refused() {
 /// frame: the canvas's ground and the node's body show the theme's colours exactly, and the
 /// legend's node rect is the rect `state` reports, as the scale is 1. A `max_side` of 100 scales
 /// it to 100 × 95 and the legend by 1/4, exactly. A node's shot is its body as the canvas shows
-/// it, (40, 119) to (316, 352), with 24 px around it, clamped to the window and rounded out:
-/// (16, 95) to (340, 376), 324 × 281, the body at (24, 24) in it. A rect of the canvas at the
+/// it, (40, 119) to (317, 352), with 24 px around it, clamped to the window and rounded out:
+/// (16, 95) to (341, 376), 325 × 281, the body at (24, 24) in it. A rect of the canvas at the
 /// node's place, 100 × 50 at zoom 1, starts at the body's corner, and one past the window, of
 /// negative size or whose far edge overflows an `f32` is empty. A pane's shot is its rect, rounded out; a name no visible tab shows
 /// lists those that are. The CPU display lays the node out where the GPU one does, and has no
@@ -1178,8 +1179,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .items[0]
         .screen
         .unwrap();
-    // A port circle's overhang puts the width a hair under a whole pixel.
-    assert_eq!(screen.map(f32::round), [40.0, 119.0, 276.0, 233.0]);
+    assert_eq!(screen, [40.0, 119.0, 277.0, 233.0]);
 
     let theme = Theme::new(ColorScheme::Dark);
     let whole = driver
@@ -1235,7 +1235,7 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         )
         .unwrap();
     assert_eq!(NODE_MARGIN, 24.0);
-    assert_eq!(node.size, UVec2::new(324, 281));
+    assert_eq!(node.size, UVec2::new(325, 281));
     assert_eq!(node.legend[0].rect[..2], [24.0, 24.0]);
     assert!(
         node.path
@@ -1499,7 +1499,7 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
 
     driver
         .backend
-        .with_app(move |app, _, _| app.document_mut().show_preview(adjusted))
+        .with_app(move |app, _, _| app.document_mut().view_node(adjusted))
         .unwrap();
     driver.backend.settle("the viewer").unwrap();
     assert_eq!(shown(&driver), expected);
@@ -1903,6 +1903,28 @@ fn the_sample_project_runs_to_its_previews() {
     ));
 }
 
+/// Each node's name and how its last run went, an execution's time left out.
+fn runs(driver: &mut Driver) -> Vec<(String, NodeRun)> {
+    let state = driver.state(Detail::Detailed, None).unwrap();
+    let nodes = active(state).nodes.items.into_iter();
+    nodes
+        .map(|node| {
+            let run = match node.details.unwrap().run {
+                NodeRun::Executed { .. } => EXECUTED,
+                run => run,
+            };
+            (node.name, run)
+        })
+        .collect()
+}
+
+/// What [`runs`] gives of a graph whose nodes ran as `runs` says.
+fn expected(runs: &[(&str, NodeRun)]) -> Vec<(String, NodeRun)> {
+    runs.iter()
+        .map(|(name, run)| ((*name).to_owned(), run.clone()))
+        .collect()
+}
+
 /// In On Change, the start, an open runs the previews that are not disabled and nothing else: the
 /// Save Image fed nothing, which a run of every sink would fail on, stays unrun. An edit of what a
 /// run reads then runs them again, and Shown, whose inputs the delete of Spare leaves as they were,
@@ -1915,25 +1937,6 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
     let path = fixture::previews_beside_a_save(dir.path());
     driver.open(&path, OpenMode::InPlace).unwrap();
     assert_eq!(driver.app().run_mode(), RunMode::OnChange);
-    // Each node's name and how its last run went, an execution's time left out.
-    let runs = |driver: &mut Driver| {
-        let state = driver.state(Detail::Detailed, None).unwrap();
-        let nodes = active(state).nodes.items.into_iter();
-        nodes
-            .map(|node| {
-                let run = match node.details.unwrap().run {
-                    NodeRun::Executed { .. } => EXECUTED,
-                    run => run,
-                };
-                (node.name, run)
-            })
-            .collect::<Vec<_>>()
-    };
-    let expected = |runs: &[(&str, NodeRun)]| -> Vec<(String, NodeRun)> {
-        runs.iter()
-            .map(|(name, run)| ((*name).to_owned(), run.clone()))
-            .collect()
-    };
     wait_run(&mut driver).unwrap();
     assert_eq!(
         runs(&mut driver),
@@ -1999,6 +2002,77 @@ fn an_edit_runs_the_previews_on_change_and_nothing_in_manual() {
             ("Spare", EXECUTED),
         ])
     );
+}
+
+/// V shows the image of any node in the viewer with no edit: the node runs in Manual too, with what
+/// it takes and no more, the viewer holds its picture, and the document keeps its nodes, stays clean
+/// and shows no node a person did not add. An instance shows what its compound gives, a node inside
+/// one what that instance's run gave, and the value of a node no viewer shows any more is released.
+/// A run of the graph leaves out no viewed node.
+#[test]
+fn v_shows_any_node_that_gives_an_image() {
+    let mut driver = driver();
+    let dir = TempDir::new("darkroom-driver-view");
+    let path = fixture::pictures(dir.path());
+    driver.open(&path, OpenMode::InPlace).unwrap();
+    run_manually(&mut driver);
+    let nodes = |driver: &Driver| driver.app().open_document().document().graphs.main().len();
+    let count = nodes(&driver);
+    let shows = |driver: &Driver, name: &str| {
+        let previews = driver.app().run_state().previews();
+        let node = ProgramId::from(node_id(driver, name));
+        previews
+            .get(node)
+            .and_then(StoredContent::image)
+            .map(|image| image.preview.native_size)
+    };
+    let size = Some(UVec2::new(3, 2));
+
+    driver.play_all(&[click(node("Photo")), key("v")]).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert_eq!(shows(&driver, "Photo"), size);
+    assert_eq!(
+        runs(&mut driver),
+        expected(&[
+            ("Left", NodeRun::NotRun),
+            ("Photo", EXECUTED),
+            ("Right", NodeRun::NotRun),
+            ("Save Image", NodeRun::NotRun),
+        ])
+    );
+
+    driver.play_all(&[click(node("Left")), key("v")]).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert_eq!(shows(&driver, "Left"), size);
+    let left = ProgramId::from(node_id(&driver, "Left"));
+    let app = driver.app();
+    let document = app.open_document().document();
+    let status = app.run_state().status_of(document, app.library(), left);
+    assert!(matches!(status, ExecStatus::Executed(_)), "{status:?}");
+    assert_eq!(shows(&driver, "Right"), None);
+    assert_eq!(shows(&driver, "Photo"), None, "released");
+    let open = driver.app().open_document();
+    assert!(!open.is_dirty());
+    assert_eq!(nodes(&driver), count);
+
+    driver.play_all(&[key("ctrl+r")]).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert_eq!(shows(&driver, "Left"), size);
+
+    // A closed viewer keeps no picture, and one shown again gets it back.
+    let tab = TabRef::Viewer(ViewTarget::Active);
+    driver
+        .backend
+        .with_app(move |app, _, _| {
+            let layout = &mut app.document_mut().layout;
+            layout.apply(DockOperation::CloseTab { tab });
+        })
+        .unwrap();
+    driver.play_all(&[click(Locator::text("View"))]).unwrap();
+    assert_eq!(shows(&driver, "Left"), None);
+    driver.play_all(&[click(Locator::text("Viewer"))]).unwrap();
+    wait_run(&mut driver).unwrap();
+    assert_eq!(shows(&driver, "Left"), size);
 }
 
 /// Ctrl+R runs the value typed in a field and not entered: 9 over Shown's 5, which its preview then

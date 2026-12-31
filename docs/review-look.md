@@ -103,37 +103,12 @@ the editor's own scale.
 
 ## The code
 
-**The engine hands out the outputs of the nodes being shown.** A run can already be asked for one node, and
-then computes all its outputs, but no report carries them; a preview works only because its own function
-publishes its input. One message and one report close the gap:
-
-```rust
-// scenarium
-pub enum WorkerMessage {
-    /// Every run includes these nodes and reports their outputs. Replaces the last set.
-    SetShown { program_ids: Vec<ProgramId> },
-    // …
-}
-
-pub enum WorkerReport {
-    /// What a shown node gave in this run.
-    Output { program_id: ProgramId, outputs: Vec<DynamicValue> },
-    // …
-}
-```
-
-The bridge publishes the first image into `WorkerOutbox` under the node's `ProgramId`, as a preview does.
-The preview store is keyed by that id already, so the converter and the texture limit serve both.
-
-**The editor's state gains three fields**, each with one owner and none saved:
+**The editor's state gains two fields**, each with one owner and none saved:
 
 ```rust
 // The window: which sheet is open, which pane fills it.
 sheet: Option<Sheet>,      // enum Sheet { Preferences, Keyboard }
 filled: Option<TabRef>,
-
-// The following viewer: the node it shows. A pinned viewer names its node in its TabRef, as today.
-shown: Option<ProgramId>,
 ```
 
 ```
@@ -152,15 +127,13 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-4. The engine's `SetShown` and `Output`, then the eye and V. A trial: if it does not earn its place, the
-   step is dropped whole and the viewer keeps to Preview nodes.
 5. The viewer's one toolbar, the wider pane (520 px), and Shift+Space.
 6. The palette.
 7. The inspector and the interface table.
 8. The sheets, then the start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
-Only step 4 touches the engine, and steps 5 to 8 can go in any order.
+Steps 5 to 8 can go in any order.
 
 ## Decided
 
@@ -201,6 +174,17 @@ Only step 4 touches the engine, and steps 5 to 8 can go in any order.
 - **Display over the picture is the value's own box, not glass**, so a graph of previews adds no blur.
 - **A run that reports no steps shows an empty line** and its spinner. Refused: a moving line, which
   repaints every frame to say what the spinner says.
+- **The eye stands before the cache mark**, which more nodes show at rest, so that one keeps the corner.
+- **Looking runs the node in Manual too**, alone with what it takes, as a person asked for it. In On
+  Change it is one more thing the refresh keeps up to date.
+- **A viewed node's picture lives while a viewer shows it**, and a viewer opened again computes it anew.
+  A preview node keeps its own, as its card shows it.
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
+
+## Changed
+
+- **Any node in the viewer: a hidden view tap in place of the engine's `SetShown` and `Output`.** The
+  compile of a run wires a hidden preview to the output shown, so the engine is untouched, and a compound
+  and a node inside one are shown by the same means.
 
 Left out, each its own work: node groups, arranging a graph by itself, dropping a file on the canvas.

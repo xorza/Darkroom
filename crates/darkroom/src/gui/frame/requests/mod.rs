@@ -5,7 +5,7 @@ use std::mem;
 
 use common::ErrorChain;
 use palantir::DockOperation;
-use scenarium::{CompoundId, GraphId, InstancePath};
+use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -98,6 +98,11 @@ impl Requests {
     /// Queue bringing `tab` into view, where it is open or in its home.
     pub(crate) fn push_show(&mut self, tab: TabRef) {
         self.document.push_show(tab);
+    }
+
+    /// Queue showing `program_id` in the viewer that follows.
+    pub(crate) fn push_view_node(&mut self, program_id: ProgramId) {
+        self.document.push_view_node(program_id);
     }
 
     /// Queue the entry into `compound`'s pane, shown through `through`.

@@ -1,7 +1,7 @@
 //! The document's share of a frame's requests.
 
 use palantir::DockOperation;
-use scenarium::{CompoundId, GraphId, InstancePath};
+use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::compound_intent::CompoundIntent;
@@ -100,6 +100,10 @@ impl DocumentQueue {
 
     pub(crate) fn push_show(&mut self, tab: TabRef) {
         self.requests.push(DocumentRequest::Show(tab));
+    }
+
+    pub(crate) fn push_view_node(&mut self, program_id: ProgramId) {
+        self.requests.push(DocumentRequest::ViewNode(program_id));
     }
 
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = DocumentRequest> + '_ {

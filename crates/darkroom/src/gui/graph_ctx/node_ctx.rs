@@ -8,6 +8,7 @@ use scenarium::{
 };
 
 use crate::core::preview_func;
+use crate::core::view_tap;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
@@ -452,6 +453,19 @@ impl<'a> NodeCtx<'a> {
     /// before the first compile.
     pub(crate) fn runnable(self) -> Option<ProgramId> {
         self.program_id().filter(|_| !self.ghost())
+    }
+
+    /// The program node a viewer shows this node as, or `None` where it has no picture to show or the
+    /// pane shows no instance of it: a preview node, or one that gives an image.
+    pub(crate) fn viewable(self) -> Option<ProgramId> {
+        let gives_image = self
+            .decl
+            .is_ok_and(|decl| view_tap::image_output(decl).is_some());
+        if gives_image || self.preview() {
+            self.graph_ctx.program_id(self.node_id)
+        } else {
+            None
+        }
     }
 
     /// Outcome of the last run. An instance's is what the nodes inside it came to: see

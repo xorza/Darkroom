@@ -117,8 +117,8 @@ pub(crate) struct Document {
     /// The graph the window's commands act on, one an open tab shows. View state, not undoable.
     /// [`Self::activate`] and [`Self::settle_active`] alone write it.
     active: GraphId,
-    /// The preview the following viewer shows, the one last pressed. View state, saved and not
-    /// undoable; `None` until a press, and again once its path stops naming a preview.
+    /// The node the following viewer shows, the one last asked for. View state, saved and not
+    /// undoable; `None` until one is, and again once its path stops naming a node.
     pub(crate) active_preview: Option<ProgramId>,
 }
 
@@ -321,18 +321,18 @@ impl Document {
         }
     }
 
-    /// Make `program_id` the active preview and show the viewer that follows it. A program the
-    /// document no longer holds as a preview shows nothing.
-    pub(crate) fn show_preview(&mut self, program_id: ProgramId) {
-        if !self.holds_preview_node(program_id) {
+    /// Make `program_id` the node the following viewer shows, and show that viewer. A node the
+    /// document no longer holds shows nothing.
+    pub(crate) fn view_node(&mut self, program_id: ProgramId) {
+        if !self.holds_node(program_id) {
             return;
         }
         self.active_preview = Some(program_id);
         self.show_tab(TabRef::Viewer(ViewTarget::Active));
     }
 
-    /// The program node a viewer of `target` shows; `None` for the following one while no preview
-    /// is active.
+    /// The program node a viewer of `target` shows; `None` for the following one while it shows
+    /// none.
     pub(crate) const fn shown_in(&self, target: ViewTarget) -> Option<ProgramId> {
         match target {
             ViewTarget::Node(program_id) => Some(program_id),
@@ -513,7 +513,7 @@ impl Document {
     /// then hand on an active graph no tab shows, handing `pruned` each change.
     pub(crate) fn prune_views(&mut self, pruned: &mut impl FnMut(DocumentRepair)) {
         if let Some(program_id) = self.active_preview
-            && !self.holds_preview_node(program_id)
+            && !self.holds_node(program_id)
         {
             self.active_preview = None;
             pruned(DocumentRepair::ActivePreviewCleared { program_id });
@@ -549,7 +549,7 @@ impl Document {
 
     /// Whether a tab may be open: `Preferences`, the reference, the following viewer and the
     /// selection's inspector always, a graph's pane while the set holds the graph, a pinned viewer
-    /// while its path names a preview node, and a pinned inspector while its graph holds its node
+    /// while its path names a node, and a pinned inspector while its graph holds its node
     /// and its `through` names an instance of that graph.
     pub(crate) fn holds_tab(&self, tab: TabRef) -> bool {
         match tab {
@@ -558,7 +558,7 @@ impl Document {
             | TabRef::Viewer(ViewTarget::Active)
             | TabRef::Inspector(InspectTarget::Selection) => true,
             TabRef::Graph(graph) => holds_graph(&self.graphs, graph),
-            TabRef::Viewer(ViewTarget::Node(program_id)) => self.holds_preview_node(program_id),
+            TabRef::Viewer(ViewTarget::Node(program_id)) => self.holds_node(program_id),
             TabRef::Inspector(InspectTarget::Node { addr, through }) => {
                 holds_graph(&self.graphs, addr.graph)
                     && self.graphs.graph(addr.graph).find(addr.node_id).is_some()
@@ -578,9 +578,36 @@ impl Document {
         })
     }
 
-    /// Whether `program_id` names a preview node the document holds. Stricter than a graph's
-    /// [`Graph::holds`](scenarium::Graph::holds): the preview store holds textures as large as the
-    /// device takes, so a value whose key is not a live preview node releases at the next sweep.
+    /// The program node each open viewer shows, on screen or behind another tab.
+    pub(crate) fn viewed_nodes(&self) -> impl Iterator<Item = ProgramId> {
+        self.layout.all_tabs().filter_map(|tab| match tab {
+            TabRef::Viewer(target) => self.shown_in(target),
+            TabRef::Preferences | TabRef::Reference | TabRef::Graph(_) | TabRef::Inspector(_) => {
+                None
+            }
+        })
+    }
+
+    /// Whether the document shows `program_id`'s value: a preview node on its card, any other
+    /// while a viewer is open on it. Stricter than [`Self::holds_node`]: the preview store holds
+    /// textures as large as the device takes, so a value no one can look at releases at the next
+    /// sweep.
+    pub(crate) fn shows_value(&self, program_id: ProgramId) -> bool {
+        self.holds_preview_node(program_id)
+            || self.holds_node(program_id) && self.viewed_nodes().any(|shown| shown == program_id)
+    }
+
+    /// Whether `program_id` names a node the document holds, a ghost node not among them.
+    pub(crate) fn holds_node(&self, program_id: ProgramId) -> bool {
+        self.graphs
+            .graph_at(program_id.path())
+            .is_some_and(|graph| {
+                let graph = self.graphs.graph(graph);
+                graph.find(program_id.node_id()).is_some()
+            })
+    }
+
+    /// Whether `program_id` names a preview node the document holds.
     pub(crate) fn holds_preview_node(&self, program_id: ProgramId) -> bool {
         self.graphs
             .graph_at(program_id.path())
@@ -613,9 +640,13 @@ impl Document {
         Some(if title.is_empty() { "Unnamed" } else { title })
     }
 
-    /// The stretch preview node `program_id`'s Display names, its own or through the instances that
-    /// pass theirs to it, or the default where none binds one.
+    /// The stretch `program_id`'s picture is shown through: the one a preview node's Display names,
+    /// its own or through the instances that pass theirs to it, or the default where none binds one
+    /// and for any other node.
     pub(crate) fn preview_stretch(&self, program_id: ProgramId) -> DisplayStretch {
+        if !self.holds_preview_node(program_id) {
+            return DisplayStretch::default();
+        }
         let port = InputPort::new(program_id.node_id(), preview_func::DISPLAY_PORT);
         self.graphs
             .constant_at(program_id.path(), port)
@@ -807,7 +838,7 @@ impl Document {
             }
         }
         if let Some(program_id) = self.active_preview
-            && !self.holds_preview_node(program_id)
+            && !self.holds_node(program_id)
         {
             return Err(DocumentValidationError::StaleActivePreview { program_id });
         }

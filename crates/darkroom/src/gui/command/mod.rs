@@ -81,6 +81,7 @@ pub(crate) enum Command {
     Run,
     CancelRun,
     RunToSelection,
+    ViewSelection,
     ToggleEvents,
     ToggleRunOnChange,
     AddNode,
@@ -142,7 +143,7 @@ const CTRL_SHIFT: ShortcutMods = ShortcutMods::CTRL.union(ShortcutMods::SHIFT);
 impl Command {
     /// Every command, a pane's once a kind, in the enum's order: what the chord read and the
     /// reference walk.
-    pub(crate) const ALL: [Self; 46] = [
+    pub(crate) const ALL: [Self; 47] = [
         Self::NewDocument,
         Self::OpenDocument,
         Self::SaveDocument,
@@ -175,6 +176,7 @@ impl Command {
         Self::Run,
         Self::CancelRun,
         Self::RunToSelection,
+        Self::ViewSelection,
         Self::ToggleEvents,
         Self::ToggleRunOnChange,
         Self::AddNode,
@@ -237,6 +239,7 @@ impl Command {
             Self::Run => ("Run", Some(ctrl('R')), Window),
             Self::CancelRun => ("Cancel Run", None, Window),
             Self::RunToSelection => ("Run to Selected Node", None, Graph),
+            Self::ViewSelection => ("Show in Viewer", Some(key(Key::Char('V'))), Graph),
             Self::ToggleEvents => ("Event Loop", None, Window),
             Self::ToggleRunOnChange => ("Run on Change", None, Window),
             Self::AddNode => (
@@ -310,6 +313,7 @@ impl Command {
             | Self::Run
             | Self::CancelRun
             | Self::RunToSelection
+            | Self::ViewSelection
             | Self::ToggleEvents
             | Self::ToggleRunOnChange
             | Self::OpenCompound
@@ -354,6 +358,7 @@ impl Command {
             | Self::Run
             | Self::CancelRun
             | Self::RunToSelection
+            | Self::ViewSelection
             | Self::ToggleEvents
             | Self::ToggleRunOnChange
             | Self::AddNode
@@ -431,6 +436,7 @@ impl Command {
             Self::Run => Availability::when(activity.run != Some(RunKind::Asked)),
             Self::CancelRun => Availability::when(activity.run.is_some()),
             Self::RunToSelection => Availability::when(runnable(ctx).is_some()),
+            Self::ViewSelection => Availability::when(viewable(ctx).is_some()),
             Self::ToggleEvents => Availability::toggled(activity.event_loop),
             Self::ToggleRunOnChange => {
                 Availability::toggled(ctx.run_mode() == RunMode::OnChange)
@@ -528,7 +534,15 @@ impl Command {
             Self::ZoomToActual => return Some(CanvasAction::Frame(ViewFraming::Actual)),
             Self::ZoomToFit => return Some(CanvasAction::Frame(ViewFraming::Fit)),
             Self::ZoomToSelection => return Some(CanvasAction::Frame(ViewFraming::Selection)),
-            Self::ShowPane(kind) => out.push_show(kind.tab()),
+            Self::ShowPane(kind) => {
+                out.push_show(kind.tab());
+                // A node that is no preview keeps its picture only while a viewer shows it.
+                if let (PaneKind::Viewer, Some(program_id)) = (kind, document.active_preview)
+                    && !ctx.run_state().previews().holds(program_id)
+                {
+                    out.push_app(AppCommand::Run(RunCommand::View(program_id)));
+                }
+            }
             Self::CloseTab => {
                 if let Some(tab) = closable_tab(ctx) {
                     out.push_view(DockOperation::CloseTab { tab });
@@ -541,6 +555,12 @@ impl Command {
             Self::RunToSelection => {
                 if let Some(program_id) = runnable(ctx) {
                     out.push_app(AppCommand::Run(RunCommand::Node(program_id)));
+                }
+            }
+            Self::ViewSelection => {
+                if let Some(program_id) = viewable(ctx) {
+                    out.push_view_node(program_id);
+                    out.push_app(AppCommand::Run(RunCommand::View(program_id)));
                 }
             }
             Self::ToggleEvents => {
@@ -671,6 +691,11 @@ fn runnable(ctx: GraphCtx<'_>) -> Option<ProgramId> {
     ctx.node(ctx.view().only_selected_node()?)
         .filter(|node| !node.ghost())?
         .runnable()
+}
+
+/// The program node the viewer shows for the one selected node.
+fn viewable(ctx: GraphCtx<'_>) -> Option<ProgramId> {
+    ctx.node(ctx.view().only_selected_node()?)?.viewable()
 }
 
 /// The node a Replace with… takes the place of: the one selected node, a ghost node included,

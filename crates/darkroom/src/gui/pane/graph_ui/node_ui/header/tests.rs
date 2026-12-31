@@ -115,6 +115,48 @@ fn a_control_at_rest_shows_only_where_it_is_on() {
     }
 }
 
+/// A node that gives an image has an eye, one that gives a number has none. A press shows the node in
+/// the viewer and runs it alone, and while the viewer shows it the eye stands at rest.
+#[test]
+fn the_eye_shows_a_node_that_gives_an_image() {
+    use scenarium::{DataType, FuncId, OutputDecl, ProgramId, internals};
+
+    let source = internals::stub_func(FuncId::unique(), "source")
+        .pure()
+        .output(
+            1,
+            OutputDecl::new("image", DataType::Custom(lens::IMAGE_TYPE_ID)),
+        )
+        .build();
+    let mut fixture = DocumentFixture::probes(1);
+    let number = fixture.node(0);
+    let image = fixture.add(&source);
+    let mut h = CanvasHarness::sized(fixture, SURFACE);
+    let eye = |node_id| wid::view_button(GraphId::Main, node_id);
+    let shows = |h: &CanvasHarness, id| h.ui.widgets(None).iter().any(|widget| widget.id == id);
+    h.prime(2);
+    assert_eq!(h.ui.rect(eye(number)), None);
+    assert!(!shows(&h, eye(image)));
+
+    h.ui.hover(wid::rename(GraphId::Main, image));
+    h.prime(2);
+    mem::take(&mut h.commands);
+    let at = h.ui.rect(eye(image)).expect("recorded").center();
+    h.ui.click(at);
+    h.frame();
+    let program_id = ProgramId::from(image);
+    assert_eq!(h.viewed, [program_id]);
+    assert!(
+        matches!(h.commands[..], [AppCommand::Run(RunCommand::View(id))] if id == program_id),
+        "{:?}",
+        h.commands
+    );
+    h.document_mut().view_node(program_id);
+    h.ui.hover(Vec2::new(1100.0, 700.0));
+    h.prime(2);
+    assert!(shows(&h, eye(image)), "a mark at rest");
+}
+
 /// A running node draws its progress under its name, as wide as the row between its insets and
 /// 2 px thick, and the node is as tall as at rest. The line fills by the steps done.
 #[test]

@@ -265,8 +265,7 @@ run. Refused: a pass-through node, which changes the graph for layout.
   macOS and FigJam build light. Refused: the mirrored ladder of Material 3's light surface
   containers, whose nodes darker than their canvas read recessed.
 - **The accent is palantir's dark lime**, and on the light scheme its hue placed as an ink, which
-  ayu-graphite solves to read on every surface; the info status keeps Ayu's blue, which the Path
-  wire shares. It marks the selection, the focus, a checked box and a dialog's main action. A link,
+  ayu-graphite solves to read on every surface. It marks the selection, the focus, a checked box and a dialog's main action. A link,
   a toggle that is on and a range's fill are neutral, as the selected node was one lime thing among
   ten. Refused for the light scheme: palantir's light orange, the warning frame's
   and the Image wire's hue.
@@ -282,6 +281,15 @@ run. Refused: a pass-through node, which changes the graph for layout.
   ([`calc_float_precision`](https://raw.githubusercontent.com/blender/blender/main/source/blender/editors/interface/interface_utils.cc)).
   Refused: a fixed count, by which 0.0004 read 0.000 and a scrub stored 0; significant digits alone,
   which drop the zeros that line a column up; an exponent form past palantir's 15 decimals.
+- **The viewer shows any node that gives an image**, by the eye in its header or V, and the look is
+  no edit and moves no selection, so an early step can be tuned while the last one is watched. As
+  Substance shows a node in its 2D view on a double-click ([graph
+  view](https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/graph-view/the-graph-view))
+  and Nuke connects its viewer to the selected node
+  ([viewers](https://learn.foundry.com/nuke/15.2/content/getting_started/using_interface/viewers.html)).
+  `core::view_tap` gives the picture, which lives while a viewer shows it; a Preview node keeps its
+  own, for a picture that belongs on the canvas. Refused: a Preview node added by a press, which
+  makes a look an edit; the viewer following the selection.
 - **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
   device. Refused: the texture's, which a device's limit changes.
 - **The full textures last viewed stay, up to 512 MiB**, the least recently viewed going first and

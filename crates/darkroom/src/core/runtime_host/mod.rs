@@ -16,6 +16,8 @@ use crate::core::io::cache;
 use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::error::NoCompiledWork;
 use crate::core::runtime_library::RuntimeLibrary;
+use crate::core::view_tap;
+use crate::core::view_tap::TappedGraphs;
 use crate::core::wake::Wake;
 use crate::core::worker_bridge::{RunAsk, WorkerBridge};
 use crate::core::worker_outbox::{Drained, WorkerOutbox};
@@ -84,11 +86,13 @@ impl CacheRootChange {
     }
 }
 
-/// A compile for a run, and the preview nodes of it the editor shows nothing for.
+/// A compile for a run, and the nodes of it that publish and the editor shows nothing for.
 #[derive(Debug)]
 struct RunProgram {
     compiled: Arc<CompiledGraph>,
     unshown: Vec<ProgramId>,
+    /// The taps on what the viewers show.
+    taps: Vec<ProgramId>,
 }
 
 /// A compile and the program nodes of one authored node it holds work for, one per instance.
@@ -142,7 +146,7 @@ impl RuntimeHost {
     /// Compile `graphs` against the current library. The document keeps its graphs runnable by
     /// the library, so a compile cannot fail.
     fn compile(&mut self, graphs: &GraphSet) -> Arc<CompiledGraph> {
-        Arc::new(self.compiler.compile(graphs, self.library.cur()))
+        Arc::new(self.compiler.compile(graphs, self.library.of_runs()))
     }
 
     /// Note `compiled` as the program the worker holds next, and make the root ready for what it
@@ -152,25 +156,37 @@ impl RuntimeHost {
         self.prepare_root();
     }
 
-    /// Compile `document` for a run, with each preview node of the program that `shown` denies.
+    /// Compile `document` for a run, tapped where a viewer shows a node ([`view_tap`]), with each
+    /// preview node and tap of the program whose node `shown` denies.
     ///
     /// A preview publishes as it computes, and one the cache serves publishes nothing, so a run
     /// drops what the worker keeps of the unshown ones and they compute again, their producers
     /// served from the cache. The editor's store is thus the one record of what is shown.
     /// Refused: an impure preview, which pulls its whole cone on every edit, against
     /// [`RunMode`](crate::core::io::preferences::run_mode::RunMode); keeping a deleted preview's
-    /// value for an undo, which [`Document::holds_preview_node`] refuses.
+    /// value for an undo, which [`Document::shows_value`] refuses.
     fn compile_for_run(
         &mut self,
         document: &Document,
         shown: impl Fn(ProgramId) -> bool,
     ) -> RunProgram {
-        let compiled = self.compile(&document.graphs);
-        let unshown = compiled
+        let tapped = TappedGraphs::new(document, self.library.of_runs());
+        let compiled = self.compile(&tapped.graphs);
+        let previews = compiled
             .program_ids_within(InstancePath::MAIN)
-            .filter(|&program_id| document.holds_preview_node(program_id) && !shown(program_id))
+            .filter(|&program_id| document.holds_preview_node(program_id) && !shown(program_id));
+        let untaken = tapped
+            .shown
+            .iter()
+            .filter(|&&program_id| !shown(program_id));
+        let unshown = previews
+            .chain(untaken.map(|&program_id| view_tap::tap(program_id)))
             .collect();
-        RunProgram { compiled, unshown }
+        RunProgram {
+            compiled,
+            unshown,
+            taps: tapped.shown.into_iter().map(view_tap::tap).collect(),
+        }
     }
 
     /// The host's half of a document swap: end the outgoing document's run, drop its program and
@@ -234,22 +250,25 @@ impl RuntimeHost {
     }
 
     /// Compile `document` and send it to the worker for one evaluation, in place of a refresh, as
-    /// the sinks include every enabled preview. Results arrive via [`Self::drain`]. `shown` says
-    /// which previews the editor shows a value for, here and in each run below.
+    /// the sinks include every enabled preview, and what the viewers show runs with them. Results
+    /// arrive via [`Self::drain`]. `shown` says which nodes the editor shows a value for, here and
+    /// in each run below.
     pub(crate) fn run_once(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
         self.worker.cancel_refresh();
         let program = self.compile_for_run(document, shown);
-        self.send_run(program, RunAsk::Sinks);
+        let taps = program.taps.clone();
+        self.send_run(program, RunAsk::Sinks { also: taps });
     }
 
     /// Bring what shows by itself up to `document`, in place of the last refresh: evaluate the
-    /// upstream cone of each preview it runs on change, the previews alone being seeds, and hand a
-    /// running event loop the program. A run asked for goes on. Nothing is sent where there is
-    /// neither, and a document with no preview and no loop is not compiled, as an edit asks this in
-    /// On Change.
+    /// upstream cone of each preview it runs on change and of what the viewers show, those alone
+    /// being seeds, and hand a running event loop the program. A run asked for goes on. Nothing is
+    /// sent where there is neither, and a document with none of them is not compiled, as an edit asks
+    /// this in On Change.
     pub(crate) fn refresh(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
         self.worker.cancel_refresh();
-        if !document.has_live_preview() && !self.events_asked {
+        let viewed = document.viewed_nodes().next().is_some();
+        if !document.has_live_preview() && !viewed && !self.events_asked {
             return;
         }
         let program = self.compile_for_run(document, shown);
@@ -257,11 +276,33 @@ impl RuntimeHost {
             .compiled
             .program_ids_within(InstancePath::MAIN)
             .filter(|&program_id| document.runs_preview(program_id))
+            .chain(program.taps.iter().copied())
             .collect();
         if seeds.is_empty() && !self.events_asked {
             return;
         }
         self.send_run(program, RunAsk::Refresh(seeds));
+    }
+
+    /// Bring what a viewer shows of `program_id` alone up to `document`, as a person asked to look at
+    /// it. The rest waits for its own run, and a run asked for goes on.
+    pub(crate) fn view_node(
+        &mut self,
+        document: &Document,
+        shown: impl Fn(ProgramId) -> bool,
+        program_id: ProgramId,
+    ) {
+        let program = self.compile_for_run(document, shown);
+        let tap = view_tap::tap(program_id);
+        let publisher = if program.taps.contains(&tap) {
+            tap
+        } else {
+            program_id
+        };
+        // A node gone since the press, or one that gives no image, has nothing to show.
+        if document.holds_preview_node(program_id) || publisher == tap {
+            self.send_run(program, RunAsk::Refresh(vec![publisher]));
+        }
     }
 
     /// Compile `document` and evaluate program node `program_id` ("run to this node"). The node
@@ -278,7 +319,11 @@ impl RuntimeHost {
         if !program.compiled.contains(program_id) {
             return Err(NoCompiledWork);
         }
-        self.send_run(program, RunAsk::Nodes(vec![program_id]));
+        // A viewer on the node shows what this run gives.
+        let tap = view_tap::tap(program_id);
+        let tapped = program.taps.contains(&tap).then_some(tap);
+        let seeds = [program_id].into_iter().chain(tapped).collect();
+        self.send_run(program, RunAsk::Nodes(seeds));
         Ok(())
     }
 
@@ -384,7 +429,11 @@ impl RuntimeHost {
 
     /// Send `program` and the run `ask`, numbered by the count that answers it.
     fn send_run(&mut self, program: RunProgram, ask: RunAsk) {
-        let RunProgram { compiled, unshown } = program;
+        let RunProgram {
+            compiled,
+            unshown,
+            taps: _,
+        } = program;
         self.prepare_install(&compiled);
         self.runs_asked += 1;
         let fence = self.runs_asked;
@@ -422,6 +471,7 @@ pub(crate) mod test_internals {
             let program = RunProgram {
                 compiled,
                 unshown: Vec::new(),
+                taps: Vec::new(),
             };
             self.send_run(program, ask);
         }

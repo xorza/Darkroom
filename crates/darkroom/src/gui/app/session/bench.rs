@@ -309,7 +309,7 @@ impl Editor {
         editor.pipeline = Some(pipeline);
         // The viewer follows the published node, as a press on its card makes it.
         editor.session.apply_edits(
-            [DocumentRequest::ShowPreview(ProgramId::from(PUBLISHED))],
+            [DocumentRequest::ViewNode(ProgramId::from(PUBLISHED))],
             editor.library.cur(),
             &mut editor.requests,
         );

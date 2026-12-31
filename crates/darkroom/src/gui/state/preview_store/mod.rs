@@ -371,7 +371,7 @@ impl PreviewStore {
     ///
     /// Runs once a frame: a lookup per stored value is cheaper than a dirty flag every edit path
     /// would raise, and `land` writes outside the frame. A preview's own node is its retention; see
-    /// `Document::holds_preview_node` for why this cache is stricter than the others.
+    /// `Document::shows_value` for why this cache is stricter than the others.
     ///
     /// An image whose node's Display moved converts again under the new stretch, so a change shows
     /// with no run. One still converting waits for it, since converting its older source now would
@@ -379,12 +379,12 @@ impl PreviewStore {
     pub(crate) fn reconcile(&mut self, document: &Document) {
         let gone = self
             .entries
-            .extract_if(|program_id, _| !document.holds_preview_node(*program_id));
+            .extract_if(|program_id, _| !document.shows_value(*program_id));
         self.converter
             .jobs()
             .retire(gone.filter_map(|(_, content)| content.into_retired()));
         self.converting
-            .retain(|program_id, _| document.holds_preview_node(*program_id));
+            .retain(|program_id, _| document.shows_value(*program_id));
         self.syncs += 1;
         self.note_viewed(document);
         self.drop_unviewed_jobs();

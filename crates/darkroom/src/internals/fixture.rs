@@ -1,10 +1,15 @@
 //! Projects for a driver to open, made in code: what a test of the driver or of a client of it
 //! starts from.
 
-use scenarium::{
-    Binding, Compound, CompoundId, ConstValue, InputPort, Interface, Node, NodeId, PortId,
-};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+
+use common::{USize2, fs};
+use imaginarium::{ColorFormat, InterleavedDesc, InterleavedImage, JpegQuality, RasterFormat};
+use scenarium::{
+    Binding, Compound, CompoundId, ConstValue, Graph, InputPort, Interface, Node, NodeId, PortId,
+    Ports,
+};
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::io::document::internals::save;
@@ -108,6 +113,67 @@ pub fn previews_beside_a_save(dir: &Path) -> PathBuf {
         node.disabled = disabled;
     }
     fixture.add(&save);
+    save_to(&fixture, dir)
+}
+
+/// A project of one Load Image, `Photo`, that reads a 3 × 2 picture, the compound `Lab` that gives
+/// what a Load Image inside it reads, placed twice as `Left` and `Right`, and a Save Image fed
+/// nothing, saved as `dir/scene.darkroom`; its path. It holds no preview, and a run of every sink
+/// fails on the save.
+///
+/// # Panics
+///
+/// When a save fails.
+pub fn pictures(dir: &Path) -> PathBuf {
+    let picture = dir.join("photo.png");
+    let image =
+        InterleavedImage::new_zeroed(InterleavedDesc::new(USize2::new(3, 2), ColorFormat::RGB_U8));
+    let mut encoded = Cursor::new(Vec::new());
+    RasterFormat::Png
+        .encode(&image, JpegQuality::default(), &mut encoded)
+        .expect("a small picture encodes");
+    fs::write(&picture, encoded.into_inner()).expect("a test writes into its folder");
+    let picture = ConstValue::FsPath(picture.to_str().expect("a test path is text").to_owned());
+    let library = RuntimeLibrary::stock();
+    let func = |name| {
+        library
+            .cur()
+            .by_name(name)
+            .unwrap_or_else(|| panic!("the editor's library has no func {name}"))
+    };
+    let (load, save) = (func("Load Image"), func("Save Image"));
+    let read = |graph: &mut Graph, node_id| {
+        let path = InputPort::new(node_id, load.inputs()[0].id);
+        graph.set_input_binding(path, Binding::Const(picture.clone()));
+    };
+
+    let mut fixture = DocumentFixture::default();
+    let photo = fixture.add(load);
+    fixture.add(save);
+    let main = fixture.document.graphs.main_mut();
+    main.find_mut(photo).expect("just added").name = Some("Photo".to_string());
+    read(main, photo);
+
+    let output = &load.outputs()[0];
+    let mut lab = Compound::new(
+        "Lab",
+        Interface::new(Ports {
+            inputs: vec![],
+            outputs: vec![output.clone()],
+        }),
+    );
+    let inside = lab.graph.add_func_node(load);
+    read(&mut lab.graph, inside);
+    let given = InputPort::new(lab.graph.outputs_node(), output.id);
+    lab.graph
+        .set_input_binding(given, Binding::wire(inside, output.id));
+    let id = CompoundId::unique();
+    insert_compound(&mut fixture.document, id, lab);
+    for name in ["Left", "Right"] {
+        let instance = fixture.add_instance(id);
+        let main = fixture.document.graphs.main_mut();
+        main.find_mut(instance).expect("just added").name = Some(name.to_string());
+    }
     save_to(&fixture, dir)
 }
 

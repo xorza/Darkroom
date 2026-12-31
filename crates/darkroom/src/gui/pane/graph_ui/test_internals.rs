@@ -77,7 +77,7 @@ pub(crate) struct CanvasHarness {
     pub(crate) entries: Vec<(CompoundId, Option<InstancePath>)>,
     pub(crate) compound_edits: Vec<CompoundIntent>,
     pub(crate) shows: Vec<TabRef>,
-    pub(crate) shown_previews: Vec<ProgramId>,
+    pub(crate) viewed: Vec<ProgramId>,
 }
 
 impl CanvasHarness {
@@ -121,7 +121,7 @@ impl CanvasHarness {
             entries: Vec::new(),
             compound_edits: Vec::new(),
             shows: Vec::new(),
-            shown_previews: Vec::new(),
+            viewed: Vec::new(),
         }
     }
 
@@ -140,7 +140,7 @@ impl CanvasHarness {
             entries,
             compound_edits,
             shows,
-            shown_previews,
+            viewed,
         } = self;
         let mut frame = CanvasFrame::new(window, graph_ui, ctx, asks, AppliesIntents::No);
         ui.frame_app(&mut frame);
@@ -150,7 +150,7 @@ impl CanvasHarness {
         entries.clear();
         compound_edits.clear();
         shows.clear();
-        shown_previews.clear();
+        viewed.clear();
         let mut intents: Vec<GraphIntent> = Vec::new();
         for request in out.document().drain() {
             match request {
@@ -170,7 +170,7 @@ impl CanvasHarness {
                 DocumentRequest::Enter { compound, through } => entries.push((compound, through)),
                 DocumentRequest::Compound(intent) => compound_edits.push(intent),
                 DocumentRequest::Show(tab) => shows.push(tab),
-                DocumentRequest::ShowPreview(program_id) => shown_previews.push(program_id),
+                DocumentRequest::ViewNode(program_id) => viewed.push(program_id),
             }
         }
         commands.clear();

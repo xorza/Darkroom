@@ -34,7 +34,6 @@ use crate::gui::pane::image_viewer::{self, ImageViewer, PreviewDisplay, ViewerPa
 use crate::gui::pane::inspector;
 use crate::gui::pane::preferences::PreferencesForm;
 use crate::gui::pane::reference;
-use crate::gui::state::run_state::{ExecStatus, NodeRunState};
 use crate::gui::ui_action::{Ui, UiAction};
 
 /// Everything a pane's body needs, borrowed for one record pass.
@@ -152,11 +151,7 @@ impl DockTabs for DockPanes<'_> {
                 let title = image_viewer::node_label(ctx.document(), ctx.library(), program_id);
                 let run_state = ctx.run_state();
                 let previews = run_state.previews();
-                let status = ctx
-                    .document()
-                    .program_func(ctx.library(), program_id)
-                    .and_then(|func| run_state.node(program_id, func))
-                    .map_or(&ExecStatus::None, NodeRunState::status);
+                let status = run_state.status_of(ctx.document(), ctx.library(), program_id);
                 let viewer = self.image_viewers.get(&target);
                 let viewer = viewer.expect("the update makes each viewer on screen");
                 let pane = ViewerPane {
