@@ -175,22 +175,40 @@ pub(crate) struct ViewerPane<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PreviewDisplay {
-    pub(crate) node: NodeAddr,
     pub(crate) stretch: DisplayStretch,
-    /// Whether the node's graph takes no edit, so the stretch is not to be set.
-    pub(crate) read_only: bool,
+    pub(crate) home: StretchHome,
+}
+
+/// Where the stretch a viewer shows is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StretchHome {
+    /// A preview node's Display input.
+    Display {
+        node: NodeAddr,
+        /// Whether the node's graph takes no edit, so the stretch is not to be set.
+        read_only: bool,
+    },
+    /// The document's view state, for a node with no Display.
+    View(ProgramId),
 }
 
 impl PreviewDisplay {
     pub(crate) fn of(document: &Document, program_id: ProgramId) -> Self {
-        let graph = document
-            .graphs
-            .graph_at(program_id.path())
-            .expect("a viewer tab's path is in the set");
+        let home = if document.holds_preview_node(program_id) {
+            let graph = document
+                .graphs
+                .graph_at(program_id.path())
+                .expect("a viewer tab's path is in the set");
+            StretchHome::Display {
+                node: NodeAddr::new(graph, program_id.node_id()),
+                read_only: document.read_only(graph).is_some(),
+            }
+        } else {
+            StretchHome::View(program_id)
+        };
         Self {
-            node: NodeAddr::new(graph, program_id.node_id()),
             stretch: document.preview_stretch(program_id),
-            read_only: document.read_only(graph).is_some(),
+            home,
         }
     }
 }

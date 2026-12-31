@@ -71,8 +71,10 @@ pub(crate) enum DocumentValidationError {
     MissingTab { tab: TabRef },
     #[error("no open tab shows the active graph {graph:?}")]
     ActiveMissing { graph: GraphId },
-    #[error("the active preview {program_id:?} names no preview node")]
+    #[error("the active preview {program_id:?} names no node")]
     StaleActivePreview { program_id: ProgramId },
+    #[error("the viewers keep a stretch for {program_id:?}, which names no node")]
+    StaleViewStretch { program_id: ProgramId },
     #[error("{holder} holds the relative path {path:?}, which memory holds resolved")]
     RelativePath { holder: PathHolder, path: String },
 }

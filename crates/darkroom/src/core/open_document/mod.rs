@@ -265,6 +265,10 @@ impl OpenDocument {
                 DocumentRequest::ViewNode(program_id) => {
                     self.document.view_node(program_id);
                 }
+                DocumentRequest::StretchView {
+                    program_id,
+                    stretch,
+                } => self.document.set_view_stretch(program_id, stretch),
                 // An edit of the set of graphs joins the batch's entry, outside any gesture.
                 DocumentRequest::Compound(intent) => {
                     self.record(&mut run, None, |document, steps| {

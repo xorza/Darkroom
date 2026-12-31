@@ -8,6 +8,7 @@ use scenarium::{
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::read_document::ReadDocument;
 use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
@@ -172,6 +173,50 @@ fn the_active_preview_goes_with_its_node() {
             }),
         "{:?}",
         report.repairs
+    );
+}
+
+/// A stretch set for the viewers holds for that node alone, is saved, and goes with its node; a
+/// preview's own Display is untouched by it. One a file keeps for no node is cleared and reported.
+#[test]
+fn a_viewers_stretch_is_kept_per_node() {
+    let mut fixture = DocumentFixture::probes(2);
+    let [a, b] = [0, 1].map(|i| ProgramId::from(fixture.node(i)));
+    let preview = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    let stretches = |document: &Document| [a, b, preview].map(|id| document.preview_stretch(id));
+    let (linear, auto) = (DisplayStretch::Linear, DisplayStretch::Auto);
+    for id in [a, preview] {
+        document.set_view_stretch(id, auto);
+    }
+    assert_eq!(stretches(&document), [auto, linear, linear]);
+    let text = ron::to_string(&document).unwrap();
+    let read: ReadDocument = ron::from_str(&text).unwrap();
+    assert_eq!(stretches(&read.document), [auto, linear, linear]);
+
+    document.set_view_stretch(a, linear);
+    document.set_view_stretch(preview, linear);
+    assert_eq!(stretches(&document), [linear; 3]);
+    assert!(!ron::to_string(&document).unwrap().contains("auto_viewed"));
+
+    document.set_view_stretch(b, auto);
+    document.remove_node(GraphId::Main, b.node_id());
+    document.validate().expect("the stretch went with its node");
+    document.set_view_stretch(b, auto);
+    assert!(document.auto_viewed.is_empty(), "no node to keep it for");
+    document.auto_viewed.insert(b);
+    let stale = DocumentValidationError::StaleViewStretch { program_id: b };
+    assert_eq!(
+        document.validate().unwrap_err().to_string(),
+        stale.to_string()
+    );
+    let report = document.reconcile(&library, &Manifest::default());
+    assert_eq!(
+        report.repairs,
+        [DocumentRepair::ViewStretchCleared { program_id: b }]
     );
 }
 

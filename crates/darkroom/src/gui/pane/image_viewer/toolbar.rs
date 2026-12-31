@@ -12,12 +12,13 @@ use palantir::{
 use scenarium::{Binding, InputPort};
 
 use crate::core::document::view_target::ViewTarget;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::io::preferences::ViewerBg;
 use crate::core::io::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::pane::image_viewer::PreviewDisplay;
+use crate::gui::pane::image_viewer::{PreviewDisplay, StretchHome};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
@@ -69,9 +70,9 @@ impl Controls<'_> {
             });
     }
 
-    /// The Display toggle: on while the preview shows through the auto stretch. A click sets the
-    /// preview node's Display, one undo step, so the card and every viewer of the node agree;
-    /// disabled where the node takes no edit.
+    /// The Display toggle: on while the node shows through the auto stretch. On a preview node a
+    /// click sets its Display, one undo step, so the card and every viewer of the node agree, and
+    /// it is disabled where the node takes no edit; on any other it sets how the viewers show it.
     pub(super) fn stretch_toggle(self, ui: &mut Ui, display: PreviewDisplay) {
         let auto = display.stretch == DisplayStretch::Auto;
         let (tooltip, to) = if auto {
@@ -85,16 +86,27 @@ impl Controls<'_> {
                 DisplayStretch::Auto,
             )
         };
-        let port = InputPort::new(display.node.node_id, preview_func::DISPLAY_PORT);
+        let read_only = matches!(
+            display.home,
+            StretchHome::Display {
+                read_only: true,
+                ..
+            }
+        );
         Chip::new(self.wid("stretch"), tooltip)
             .selected(auto)
-            .disabled(display.read_only)
+            .disabled(read_only)
             .show_icon(ui, self.theme, Icon::Stretch)
-            .on_click(ui, move |_| {
-                UiAction::edit(
-                    display.node.graph,
-                    GraphIntent::set_input(port, Binding::Const(to.to_const())),
-                )
+            .on_click(ui, move |_| match display.home {
+                StretchHome::Display { node, .. } => {
+                    let port = InputPort::new(node.node_id, preview_func::DISPLAY_PORT);
+                    let to = Binding::Const(to.to_const());
+                    UiAction::edit(node.graph, GraphIntent::set_input(port, to))
+                }
+                StretchHome::View(program_id) => UiAction::Document(DocumentRequest::StretchView {
+                    program_id,
+                    stretch: to,
+                }),
             });
     }
 }

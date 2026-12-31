@@ -170,9 +170,11 @@ impl ViewerFixture {
                 size: surface.as_vec2(),
                 pinnable: false,
                 display: PreviewDisplay {
-                    node: NodeAddr::new(GraphId::Main, node.node_id()),
                     stretch: DisplayStretch::Linear,
-                    read_only: false,
+                    home: StretchHome::Display {
+                        node: NodeAddr::new(GraphId::Main, node.node_id()),
+                        read_only: false,
+                    },
                 },
             },
             preferences: ViewerPreferences::default(),
@@ -662,7 +664,8 @@ fn a_capped_texture_draws_at_its_sources_size() {
 }
 
 /// The stretch toggle sets the shown preview's Display, one graph edit on the node's graph: Auto
-/// from Linear, and Linear from Auto; in a graph that takes no edit it asks for none.
+/// from Linear, and Linear from Auto; in a graph that takes no edit it asks for none. For a node
+/// with no Display it asks for the viewers' own stretch, and edits no graph.
 #[test]
 fn the_stretch_toggle_sets_the_previews_display() {
     use crate::core::edit::document_request::DocumentRequest;
@@ -671,9 +674,12 @@ fn the_stretch_toggle_sets_the_previews_display() {
     let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(64, 32));
     let node = f.inputs.node;
     let mut viewer = f.viewer();
-    let mut toggle = |stretch: DisplayStretch, read_only: bool| {
-        f.inputs.display.stretch = stretch;
-        f.inputs.display.read_only = read_only;
+    let display = |read_only| StretchHome::Display {
+        node: NodeAddr::new(GraphId::Main, node.node_id()),
+        read_only,
+    };
+    let mut toggle = |stretch: DisplayStretch, home: StretchHome| {
+        f.inputs.display = PreviewDisplay { stretch, home };
         f.frame(&mut viewer);
         f.frame(&mut viewer);
         f.click(&mut viewer, "stretch");
@@ -683,7 +689,7 @@ fn the_stretch_toggle_sets_the_previews_display() {
         (DisplayStretch::Linear, DisplayStretch::Auto),
         (DisplayStretch::Auto, DisplayStretch::Linear),
     ] {
-        let requests = toggle(from, false);
+        let requests = toggle(from, display(false));
         let [DocumentRequest::Graph { graph, intent, .. }] = requests.as_slice() else {
             panic!("{from:?}: one graph edit, not {requests:?}");
         };
@@ -696,7 +702,16 @@ fn the_stretch_toggle_sets_the_previews_display() {
             InputPort::new(node.node_id(), preview_func::DISPLAY_PORT)
         );
         assert_eq!(*binding, Some(Binding::Const(to.to_const())));
-        let refused = toggle(from, true);
+        let refused = toggle(from, display(true));
         assert!(refused.is_empty(), "read-only: {refused:?}");
+        let requests = toggle(from, StretchHome::View(node));
+        assert!(
+            matches!(
+                requests[..],
+                [DocumentRequest::StretchView { program_id, stretch }]
+                    if program_id == node && stretch == to
+            ),
+            "{from:?}: {requests:?}"
+        );
     }
 }

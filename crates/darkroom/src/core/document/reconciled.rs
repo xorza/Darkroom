@@ -67,6 +67,9 @@ pub(crate) enum DocumentRepair {
     ActivePreviewCleared {
         program_id: ProgramId,
     },
+    ViewStretchCleared {
+        program_id: ProgramId,
+    },
     /// A tab on a graph, preview node or pinned inspector's node the document does not hold.
     TabClosed {
         tab: TabRef,
@@ -150,7 +153,13 @@ impl Display for DocumentRepair {
             Self::ActivePreviewCleared { program_id } => {
                 write!(
                     f,
-                    "cleared the viewer's preview: {program_id:?} names no preview node"
+                    "cleared what the viewer shows: {program_id:?} names no node"
+                )
+            }
+            Self::ViewStretchCleared { program_id } => {
+                write!(
+                    f,
+                    "cleared a viewer's stretch: {program_id:?} names no node"
                 )
             }
             Self::TabClosed { tab } => {

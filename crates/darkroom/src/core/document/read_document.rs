@@ -8,7 +8,7 @@
 //!   ([persistence](https://microsoft.github.io/microsoft-ui-reactor/main/reference/docking/persistence)).
 //!   Cost: the next save writes the default over it. Refused: failing the decode.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use palantir::{DockError, DockLayout, DockState};
 use scenarium::{CompoundId, GraphId, GraphSet, Library, Manifest, ProgramId};
@@ -39,6 +39,9 @@ struct SavedDocument {
     layout: DockLayout<TabRef>,
     active: GraphId,
     active_preview: Option<ProgramId>,
+    /// Written only where a node has one.
+    #[serde(default)]
+    auto_viewed: BTreeSet<ProgramId>,
 }
 
 impl ReadDocument {
@@ -72,6 +75,7 @@ impl From<SavedDocument> for ReadDocument {
             layout,
             active,
             active_preview,
+            auto_viewed,
         } = saved;
         let (layout, refused_layout) = match DockState::load(layout, TabRef::Graph(GraphId::Main)) {
             Ok(layout) => (layout, None),
@@ -85,6 +89,7 @@ impl From<SavedDocument> for ReadDocument {
                 layout,
                 active,
                 active_preview,
+                auto_viewed,
             },
             refused_layout,
         }

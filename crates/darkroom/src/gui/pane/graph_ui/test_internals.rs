@@ -171,6 +171,7 @@ impl CanvasHarness {
                 DocumentRequest::Compound(intent) => compound_edits.push(intent),
                 DocumentRequest::Show(tab) => shows.push(tab),
                 DocumentRequest::ViewNode(program_id) => viewed.push(program_id),
+                DocumentRequest::StretchView { .. } => unreachable!("no canvas sets a stretch"),
             }
         }
         commands.clear();

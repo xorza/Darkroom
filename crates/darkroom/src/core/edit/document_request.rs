@@ -1,5 +1,6 @@
 //! One request a frontend raises against the open document.
 
+use lens::DisplayStretch;
 use palantir::DockOperation;
 use scenarium::{CompoundId, GraphId, InstancePath, ProgramId};
 
@@ -27,6 +28,8 @@ use crate::core::edit::plan::Plan;
 ///   - [`Show`](Self::Show): navigation; see
 ///     [`Document::show_tab`](crate::core::document::Document::show_tab).
 ///   - [`ViewNode`](Self::ViewNode): navigation, showing a node in the viewer that follows.
+///   - [`StretchView`](Self::StretchView): view state, how the viewers show a node with no Display
+///     of its own.
 #[derive(Debug)]
 pub(crate) enum DocumentRequest {
     Graph {
@@ -53,6 +56,10 @@ pub(crate) enum DocumentRequest {
     },
     Show(TabRef),
     ViewNode(ProgramId),
+    StretchView {
+        program_id: ProgramId,
+        stretch: DisplayStretch,
+    },
 }
 
 impl DocumentRequest {
@@ -75,7 +82,8 @@ impl DocumentRequest {
             | Self::Compound(_)
             | Self::Enter { .. }
             | Self::Show(_)
-            | Self::ViewNode(_) => None,
+            | Self::ViewNode(_)
+            | Self::StretchView { .. } => None,
         }
     }
 }

@@ -67,8 +67,8 @@ pub(crate) mod view_target;
 pub(crate) mod viewport;
 pub(crate) mod wire_key;
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use common::IntrospectEnum;
@@ -120,6 +120,10 @@ pub(crate) struct Document {
     /// The node the following viewer shows, the one last asked for. View state, saved and not
     /// undoable; `None` until one is, and again once its path stops naming a node.
     pub(crate) active_preview: Option<ProgramId>,
+    /// The nodes with no Display of their own that viewers show through the auto stretch. View
+    /// state, saved and not undoable; one goes with its node.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    auto_viewed: BTreeSet<ProgramId>,
 }
 
 /// One graph of the document and its view, borrowed apart.
@@ -138,6 +142,7 @@ impl Default for Document {
             layout: new_layout(),
             active: GraphId::Main,
             active_preview: None,
+            auto_viewed: BTreeSet::new(),
         }
     }
 }
@@ -518,6 +523,11 @@ impl Document {
             self.active_preview = None;
             pruned(DocumentRepair::ActivePreviewCleared { program_id });
         }
+        let gone: Vec<ProgramId> = self.unheld_auto_viewed().collect();
+        for program_id in gone {
+            self.auto_viewed.remove(&program_id);
+            pruned(DocumentRepair::ViewStretchCleared { program_id });
+        }
         let Self { graphs, sides, .. } = self;
         for (&compound, side) in sides.iter_mut() {
             if let Some(path) = side.through
@@ -641,11 +651,15 @@ impl Document {
     }
 
     /// The stretch `program_id`'s picture is shown through: the one a preview node's Display names,
-    /// its own or through the instances that pass theirs to it, or the default where none binds one
-    /// and for any other node.
+    /// its own or through the instances that pass theirs to it, or the default where none binds
+    /// one; and for any other node what [`Self::set_view_stretch`] kept.
     pub(crate) fn preview_stretch(&self, program_id: ProgramId) -> DisplayStretch {
         if !self.holds_preview_node(program_id) {
-            return DisplayStretch::default();
+            return if self.auto_viewed.contains(&program_id) {
+                DisplayStretch::Auto
+            } else {
+                DisplayStretch::default()
+            };
         }
         let port = InputPort::new(program_id.node_id(), preview_func::DISPLAY_PORT);
         self.graphs
@@ -656,6 +670,26 @@ impl Document {
                     .and_then(DisplayStretch::from_variant)
                     .expect("the const gate holds Display to a stretch's name")
             })
+    }
+
+    /// Have the viewers show `program_id`, a node with no Display of its own, through `stretch`. A
+    /// node the document no longer holds keeps none.
+    pub(crate) fn set_view_stretch(&mut self, program_id: ProgramId, stretch: DisplayStretch) {
+        match stretch {
+            DisplayStretch::Auto if self.holds_node(program_id) => {
+                self.auto_viewed.insert(program_id);
+            }
+            DisplayStretch::Auto | DisplayStretch::Linear => {
+                self.auto_viewed.remove(&program_id);
+            }
+        }
+    }
+
+    fn unheld_auto_viewed(&self) -> impl Iterator<Item = ProgramId> {
+        self.auto_viewed
+            .iter()
+            .copied()
+            .filter(|&program_id| !self.holds_node(program_id))
     }
 
     /// Whether Run on Change runs `program_id`: a live preview node the document holds.
@@ -842,6 +876,9 @@ impl Document {
         {
             return Err(DocumentValidationError::StaleActivePreview { program_id });
         }
+        if let Some(program_id) = self.unheld_auto_viewed().next() {
+            return Err(DocumentValidationError::StaleViewStretch { program_id });
+        }
         // A file holds relative paths; memory resolves each where it enters, so a relative one
         // here would be read against the working directory.
         let mut relative = None;
@@ -929,6 +966,7 @@ impl From<GraphSet> for Document {
             layout: new_layout(),
             active: GraphId::Main,
             active_preview: None,
+            auto_viewed: BTreeSet::new(),
         }
     }
 }

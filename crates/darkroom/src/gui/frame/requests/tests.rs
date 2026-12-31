@@ -40,7 +40,8 @@ fn each_level_drains_its_own_tier_and_leaves_the_rest_queued() {
             DocumentRequest::View(_)
             | DocumentRequest::Enter { .. }
             | DocumentRequest::Show(_)
-            | DocumentRequest::ViewNode(_) => "view",
+            | DocumentRequest::ViewNode(_)
+            | DocumentRequest::StretchView { .. } => "view",
         })
         .collect();
     assert_eq!(

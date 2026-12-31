@@ -177,6 +177,8 @@ Steps 5 to 8 can go in any order.
 - **The eye stands before the cache mark**, which more nodes show at rest, so that one keeps the corner.
 - **Looking runs the node in Manual too**, alone with what it takes, as a person asked for it. In On
   Change it is one more thing the refresh keeps up to date.
+- **A viewed node keeps its own stretch, in the document's view state.** A preview node's is its Display
+  input. Refused: one switch for every viewer, refused before, as it stretches a JPEG with the FITS beside it.
 - **A viewed node's picture lives while a viewer shows it**, and a viewer opened again computes it anew.
   A preview node keeps its own, as its card shows it.
 - **The info status goes**, as "Cached" reads in muted ink like a good run's time.
