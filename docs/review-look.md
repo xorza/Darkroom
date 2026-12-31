@@ -1,0 +1,183 @@
+# Darkroom's look and use, redrawn
+
+The picture is why anyone opens the editor, and today it is the smallest thing in the window. This
+proposal gives it the room, lets the viewer show any node, and quiets the rest: a node's
+controls appear under the pointer, its numbers step back, and glass is kept for what floats.
+
+The screens, with today's below them: [Darkroom redesign](https://claude.ai/artifact/RzbXb6fiyc9pZtg5aCCyJy).
+
+## What is wrong
+
+- **The picture is small, and covered.** A preview card shows about 150 px of it. The viewer is 450 px
+  wide, and three toolbars lie over its edges.
+- **Only a Preview node can be viewed.** To look at a step you add a node, wire it and press it. Seven
+  of the sample's 17 nodes are there only for that.
+- **Every node shouts.** Each carries three to five icon buttons, a rule, and a dark footer whose green
+  `166ns` weighs as much as the node's name.
+- **Three bands stand above the canvas**, 125 px together: menus, tabs, then a row of pills. The run
+  controls repeat in each graph pane, though they act on the whole window.
+- **Lime means everything**: the tab, the selection, links, toggles, arrows, slider fills. The
+  selected node is one lime thing among ten. A slider's olive fill also reads as the Float type.
+- **Glass shows nothing.** The popups are frosted, but gray lies behind them, so they read as gray.
+- **The node palette hides the graph and shows eight rows**, each with a description cut short.
+- **Preferences and the keyboard page replace the graph.** Most of the pane stays empty, a hint
+  wraps under itself, and two gestures are listed twice.
+- **The interface editor is crowded**: two rows a port, with loose `default` and `clear` between them.
+- **An empty document offers one line of gray text**, and no way to open a picture.
+- **A preview says "No value yet" beside a green check** while its thumbnail is being made.
+
+## Decisions
+
+**The ground stays neutral.** First Light puts its picture behind everything, and an editor must not:
+color beside a picture changes how the picture is judged, which is why the surround is gray today.
+Beauty comes from the picture itself, larger and uncovered. Refused: a tinted or blurred picture as
+the canvas; colored nodes.
+
+**Glass is for what floats over content.** That is the viewer's toolbar, the zoom, the breadcrumbs, the
+node palette, menus and messages. Nodes stay solid: a graph draws dozens, each would cost a blur, and
+text on them must hold over any wire. Over a picture the glass is dark in both schemes, as a picture
+has no scheme.
+
+**The viewer shows any node.** An eye in a node's header, or V, shows its first image output; the node
+keeps the eye while it is shown. The view is not the selection, so you can tune an early step while
+watching the last one. Substance shows a node's output in its 2D view on a double-click ([graph
+view](https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/graph-view/the-graph-view)),
+and Nuke connects its viewer to the selected node on a number key ([viewers](https://learn.foundry.com/nuke/15.2/content/getting_started/using_interface/viewers.html)).
+A double-click here stays with rename and with entering a compound. Preview nodes stay, for a picture
+that belongs on the canvas.
+
+**A pane can fill the window.** Shift+Space gives the pane under the pointer the whole window, and
+Shift+Space or Esc returns it. The dock keeps its shape and the document records nothing. Refused: Space
+alone, which presses the focused button; the viewer above the graph, refused before, as it halves the
+graph's height.
+
+**A node at rest is its name, its ports, its values and a quiet footer.** Eye, keep and inspect appear
+while the pointer is over it or it is selected; running up to it stays in its menu. A mark stays only where
+it says something: the result is kept, the node is shown, it is off. A running node draws a thin line under
+its name.
+
+**The footer keeps every figure and loses its weight.** Time, memory, a preview's facts and a failure's
+reason stay where they are, so no card changes height. The dark band goes, and a good run's time is muted
+ink. Color is left for a failure and a ghost.
+
+**A preview's picture runs edge to edge.** Its input sits on the title row, and Display comes over the
+picture under the pointer. While the thumbnail is made it says so.
+
+**One bar on top.** Menus at the left, the document's name in the middle, and at the right the run
+controls and memory. A graph pane keeps its zoom and, in a compound, its breadcrumbs.
+
+**The status bar goes.** A message becomes a glass note at the window's lower left. An error stays until
+closed, and others leave by themselves. A running job shows beside Run, so neither hides the other. The
+gesture hints live in the keyboard sheet.
+
+**Lime marks the selection, the focus, a checked box and the one main action.** Links, arrows and a pressed
+toggle take the text ink, and a slider's fill is neutral.
+
+**The palette is a browser.** Categories stand at the left, one-line rows at the right with the types each
+node takes and gives, and the marked row's whole description below. Typing searches every category.
+
+**The inspector edits at full width.** Values fill their column instead of 100 px at its edge, and headings
+replace the cards inside the pane. A compound's interface is a table, one row a port, whose move and
+remove buttons appear under the pointer.
+
+**Preferences and the keyboard page are sheets** over the blurred window, closed by Esc or a press
+outside. A sheet is solid, as the modal is today: it is read, not looked through.
+
+**An empty document starts something**: Open Image, which adds the loader for that file and shows it, Open
+Project, Add a Node, and the recent projects.
+
+## What it reopens
+
+Three recorded decisions change, and their entries in `crates/darkroom/AGENTS.md` and the doc comments
+change with them:
+
+| Today | Proposed | Why |
+|---|---|---|
+| A pill has no blur, as five cost 0.72 ms of a 1.76 ms frame | Glass, at most three in the default window | By the same figures about 0.14 ms each, so near 0.43 ms. An estimate: step 1 measures it, and over 0.5 ms the pills stay solid |
+| A viewer shows Preview nodes | Any node | Looking should not edit the graph |
+| Preferences and Keyboard are dock tabs | Sheets | Neither is worked in beside a graph |
+
+The drawings also use a node fill one step darker, `#2b2b2b` for `#383838`, and rounder corners: 10 px
+for a card, 14 for a popup. The fill is a role of ayu-graphite, so it changes there first. The corners are
+the editor's own scale.
+
+## The code
+
+**The engine hands out the outputs of the nodes being shown.** A run can already be asked for one node, and
+then computes all its outputs, but no report carries them; a preview works only because its own function
+publishes its input. One message and one report close the gap:
+
+```rust
+// scenarium
+pub enum WorkerMessage {
+    /// Every run includes these nodes and reports their outputs. Replaces the last set.
+    SetShown { program_ids: Vec<ProgramId> },
+    // …
+}
+
+pub enum WorkerReport {
+    /// What a shown node gave in this run.
+    Output { program_id: ProgramId, outputs: Vec<DynamicValue> },
+    // …
+}
+```
+
+The bridge publishes the first image into `WorkerOutbox` under the node's `ProgramId`, as a preview does.
+The preview store is keyed by that id already, so the converter and the texture limit serve both.
+
+**The editor's state gains three fields**, each with one owner and none saved:
+
+```rust
+// The window: which sheet is open, which pane fills it.
+sheet: Option<Sheet>,      // enum Sheet { Preferences, Keyboard }
+filled: Option<TabRef>,
+
+// The following viewer: the node it shows. A pinned viewer names its node in its TabRef, as today.
+shown: Option<ProgramId>,
+```
+
+```
+MainWindow
+├─ TopBar          new: menus, name, run controls, memory
+├─ DockPanes       the graph, viewer and inspector panes, or `filled` alone
+├─ Notes           new: reads StatusLog
+└─ Sheet           Preferences or Keyboard, over the scrim
+```
+
+- **New files:** `main_window/{top_bar,notes,sheet}.rs`, and `graph_ui/start.rs` in place of `empty_hint.rs`.
+- **Deleted:** `status_bar/`, two variants of `PaneKind`, and the run controls in `pane_header/`.
+- **Each part stays a plain function or a struct with a `show`.** No new trait, macro or type parameter.
+
+## Order of work
+
+Each step leaves the gate green and the editor whole.
+
+1. Measure the three glass bars on the large bench graph while panning. Then the theme: corners, neutral
+   slider fill, lime only where decided, and glass if it holds.
+2. The top bar, the notes, and the status bar out.
+3. The node card: marks, controls under the pointer, the quiet footer, edge-to-edge previews.
+4. The engine's `SetShown` and `Output`, then the eye and V. A trial: if it does not earn its place, the
+   step is dropped whole and the viewer keeps to Preview nodes.
+5. The viewer's one toolbar, the wider pane (520 px), and Shift+Space.
+6. The palette.
+7. The inspector and the interface table.
+8. The sheets, then the start screen.
+9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
+
+Steps 1 to 3 change the look most. Only step 4 touches the engine, and steps 5 to 8 can go in any order.
+
+## Decided
+
+- **The viewer shows any node, as a trial.** Refused: adding a Preview node on a press, which makes
+  looking an edit with an undo step.
+- **The footer stays on every node.** Refused: its figures in the inspector alone.
+- **The status bar goes**, and with it the node and selection counts.
+- **The floating bars turn to glass if step 1 measures them under 0.5 ms**, else they stay solid and only
+  merge.
+
+## Not measured
+
+No cost here was measured for this proposal: the blur figures come from the theme's own note. The screens
+are drawings, not the editor.
+
+Left out, each its own work: node groups, arranging a graph by itself, dropping a file on the canvas.
