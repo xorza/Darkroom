@@ -1,5 +1,5 @@
-//! The inspector's interface card: a compound's ports, each renamed, retyped, moved, removed
-//! and, for an input, given a default, from an instance or a boundary node of it.
+//! The inspector's interface table: a compound's ports, one row a port, each renamed, retyped, moved,
+//! removed and, for an input, given a default, from an instance or a boundary node of it.
 //!
 //! - **The interface is edited where its ports show**, beside the node that shows them, as
 //!   Blender edits a node group's sockets in the sidebar of the node that holds the group. Each
@@ -7,18 +7,23 @@
 //!   not hold, in every graph, as one history entry. Refused: a dialog of its own, a mode to
 //!   enter and leave.
 
-use palantir::WidgetId;
-use palantir::{Checkbox, ComboBox, Configure, Panel, SizeSpec, Sizing, Text, TextEdit, VAlign};
-use scenarium::{CompoundId, DataType, EventDecl, GraphSet, InputDecl, Library, Numbered, PortId};
+use palantir::{
+    Block, Checkbox, ComboBox, Configure, Panel, Response, Scroll, Sense, SizeSpec, Sizing, Text,
+    TextEdit, TextEvent, VAlign, Visibility, WidgetId,
+};
+use scenarium::{CompoundId, DataType, EventDecl, GraphId, InputDecl, Interface, PortId};
 
-use crate::core::document::compound_side::ReadOnly;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
+use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::node_ui::const_editor::{ConstEditor, ConstField};
+use crate::gui::pane::port_dot::PortDot;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
+use crate::gui::widgets::icon::Icon;
+use crate::gui::widgets::icon_button::IconButton;
 use crate::gui::widgets::link::Link;
 use crate::gui::widgets::support;
 
@@ -32,405 +37,447 @@ const SCALARS: [DataType; 6] = [
     DataType::Dir,
 ];
 
-/// What the interface card shows: one compound's interface, and whether the library shares it.
+/// The type column's width: room for the longest built-in type and the picker's arrow.
+const TYPE_WIDTH: f32 = 116.0;
+
+/// The width under which the table scrolls: its fixed columns, and a name of about ten letters.
+const TABLE_WIDTH_MIN: f32 = 420.0;
+
+/// One compound's interface, and whether the library shares it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct InterfaceTable<'a> {
-    /// The card's own id, which every id in it derives from.
+    /// The table's own id, which every id in it derives from.
     pub(crate) wid: WidgetId,
-    pub(crate) theme: &'a Theme,
-    pub(crate) library: &'a Library,
-    /// The set the compound is in, which names a type the library lacks as its file did.
-    pub(crate) graphs: &'a GraphSet,
+    pub(crate) graph_ctx: GraphCtx<'a>,
+    /// One the document holds.
     pub(crate) compound: CompoundId,
-    pub(crate) shared: bool,
-    /// Whether the preferences name a library folder.
-    pub(crate) has_library_folder: bool,
-    pub(crate) read_only: Option<ReadOnly>,
 }
 
-pub(crate) fn show(ui: &mut Ui, card: InterfaceTable<'_>) {
-    let InterfaceTable {
-        wid,
-        theme,
-        library,
-        graphs,
-        compound,
-        shared,
-        has_library_folder,
-        read_only,
-    } = card;
-    let interface = &graphs
-        .compound(compound)
-        .expect("a card shows a compound the set holds")
-        .decl
-        .interface;
-    Panel::vstack()
-        .id(wid)
-        .size(SizeSpec::FILL_W)
-        .padding((theme.space.md, theme.space.sm))
-        .gap(theme.space.xs)
-        .chrome(theme.card_chrome())
-        .show(ui, |ui| {
-            Text::new("Interface")
-                .style(&support::caption_text(ui, theme))
-                .show(ui);
-            let checkbox = Checkbox::new(shared)
-                .id(shared_wid(wid))
-                .label("Share through the library folder")
-                .show(ui);
-            let tooltip = if has_library_folder {
-                "Listed once this document is saved in the library folder"
-            } else {
-                "No library folder is set in Preferences"
-            };
-            support::tooltip_after(ui, &checkbox, Some(tooltip));
-            checkbox.on_change(ui, move |shared| {
-                let id = compound;
-                UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetShared {
-                    id,
-                    shared,
-                }))
-            });
-            // A locked or library-following compound takes no interface edit: its ports show
-            // disabled, as the gate would refuse each edit. Its library mark above is not its
-            // interface and stays.
-            Panel::vstack()
-                .id_salt("ports")
-                .size(SizeSpec::FILL_W)
-                .gap(theme.space.xs)
-                .disabled(read_only.is_some())
-                .show(ui, |ui| {
-                    let section = |side, caption| Section {
-                        theme,
-                        library,
-                        wid,
-                        compound,
-                        side,
-                        caption,
-                    };
-                    let row = |port, name, data_type, default| PortRow {
-                        port,
-                        name,
-                        data: Some(RowData {
-                            data_type,
-                            type_name: graphs.type_name(library, data_type),
-                            default,
-                        }),
-                    };
-                    let inputs = interface.inputs().iter().map(|input| {
-                        row(
-                            input.id,
-                            input.name.as_str(),
-                            input.data_type,
-                            RowDefault::Input(input),
-                        )
-                    });
-                    let outputs = interface.outputs().iter().map(|output| {
-                        row(
-                            output.id,
-                            output.name.as_str(),
-                            output.data_type,
-                            RowDefault::Output,
-                        )
-                    });
-                    section(InterfaceSide::Inputs, "Inputs").show(ui, inputs);
-                    section(InterfaceSide::Outputs, "Outputs").show(ui, outputs);
-                    section(InterfaceSide::Events, "Events")
-                        .show(ui, interface.events().iter().map(event_row));
-                    trigger_section(ui, card, interface.trigger());
-                });
-        });
-}
-
-/// One side's caption and rows.
+/// One port's row.
 #[derive(Clone, Copy, Debug)]
-struct Section<'a> {
-    theme: &'a Theme,
-    library: &'a Library,
-    /// The card's id.
-    wid: WidgetId,
-    compound: CompoundId,
+struct PortRow<'a> {
+    port: PortId,
+    name: &'a str,
     side: InterfaceSide,
-    caption: &'static str,
-}
-
-impl Section<'_> {
-    fn port_wid(self, port: PortId, part: &'static str) -> WidgetId {
-        port_wid(self.wid, self.side, port, part)
-    }
-
-    fn show<'a>(self, ui: &mut Ui, rows: impl ExactSizeIterator<Item = PortRow<'a>>) {
-        let Self {
-            theme,
-            compound,
-            side,
-            caption,
-            ..
-        } = self;
-        let muted = support::muted_text(ui, theme, theme.font.caption);
-        Panel::hstack()
-            .id_salt(("caption", caption))
-            .size(SizeSpec::FILL_W)
-            .gap(theme.space.xs)
-            .child_align(VAlign::Center)
-            .show(ui, |ui| {
-                Text::new(caption).style(&muted).show(ui);
-                // A data port is made by a wire dropped on a boundary node; an event carries no
-                // type for a wire to give, so it is added here.
-                if side == InterfaceSide::Events {
-                    Link::new(self.port_wid(PortId::MIN, "add"), "+")
-                        .tooltip("Add one")
-                        .show(ui, theme)
-                        .on_click(ui, move |_| UiAction::AddEvent(compound));
-                }
-            });
-        let last = rows.len().saturating_sub(1);
-        for (idx, row) in rows.enumerate() {
-            let edge = Edge {
-                first: idx == 0,
-                last: idx == last,
-            };
-            row.show(ui, self, edge);
-        }
-    }
-}
-
-/// Whether a row is first or last in its list, where a move that way does nothing.
-#[derive(Clone, Copy, Debug)]
-struct Edge {
+    /// What a data port carries; `None` for an event.
+    data_type: Option<DataType>,
+    /// The declaration of an input, which takes a default.
+    input: Option<&'a InputDecl>,
+    /// Whether it is first or last in its list, where a move that way does nothing.
     first: bool,
     last: bool,
 }
 
-/// Whether a row's port takes a default: an input, which may hold one, or an output.
-#[derive(Clone, Copy, Debug)]
-enum RowDefault<'a> {
-    Input(&'a InputDecl),
-    Output,
-}
-
-/// One port's row: its name, a data port's type, its moves and its removal, and an input's
-/// default.
-#[derive(Debug)]
-struct PortRow<'a> {
-    port: PortId,
-    name: &'a str,
-    /// What a data port carries; `None` for an event, which carries no type.
-    data: Option<RowData<'a>>,
-}
-
-/// A data port's type, and its default where it is an input.
-#[derive(Debug)]
-struct RowData<'a> {
-    data_type: DataType,
-    /// What the type reads where the picker lists no such choice: a type the library lacks.
-    type_name: &'a str,
-    default: RowDefault<'a>,
-}
-
-/// The trigger's caption, with its add while the interface has none, and its row: name and removal,
-/// no moves, as an interface has one trigger at most.
-fn trigger_section(ui: &mut Ui, card: InterfaceTable<'_>, trigger: Option<&EventDecl>) {
-    let InterfaceTable {
-        theme,
-        wid,
-        compound,
-        ..
-    } = card;
-    let edit = move |edit| UiAction::Interface { compound, edit };
-    let muted = support::muted_text(ui, theme, theme.font.caption);
-    Panel::hstack()
-        .id_salt(("caption", "Trigger"))
-        .size(SizeSpec::FILL_W)
-        .gap(theme.space.xs)
-        .child_align(VAlign::Center)
-        .show(ui, |ui| {
-            Text::new("Trigger").style(&muted).show(ui);
-            if trigger.is_none() {
-                Link::new(trigger_wid(wid, "add"), "+")
-                    .tooltip("Add the instance's trigger")
-                    .show(ui, theme)
-                    .on_click(ui, move |_| {
-                        edit(PortEdit::SetTrigger(Some(EventDecl::new("trigger"))))
-                    });
-            }
-        });
-    let Some(trigger) = trigger else {
-        return;
-    };
-    let field = &theme.const_editor;
-    Panel::hstack()
-        .id(trigger_wid(wid, "row"))
-        .size(SizeSpec::FILL_W)
-        .gap(theme.space.xs)
-        .child_align(VAlign::Center)
-        .show(ui, |ui| {
-            TextEdit::new(&trigger.name)
-                .id(trigger_wid(wid, "name"))
-                .style(&field.field)
-                .size((Sizing::fill(1.0), Sizing::HUG))
-                .show(ui)
-                .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
-            Link::new(trigger_wid(wid, "remove"), "\u{d7}")
-                .tooltip("Remove the trigger, and every wire on it")
-                .show(ui, theme)
-                .on_click(ui, move |_| edit(PortEdit::SetTrigger(None)));
-        });
-}
-
-fn event_row(event: &Numbered<EventDecl>) -> PortRow<'_> {
-    PortRow {
-        port: event.id,
-        name: &event.name,
-        data: None,
-    }
-}
-
-impl PortRow<'_> {
-    fn show(self, ui: &mut Ui, section: Section<'_>, edge: Edge) {
-        let Self { port, name, data } = self;
-        let Section {
-            theme,
-            library,
-            compound,
-            side,
-            ..
-        } = section;
-        let wid = |part: &'static str| section.port_wid(port, part);
-        let field = &theme.const_editor;
-        Panel::hstack()
-            .id(wid("row"))
+impl<'a> InterfaceTable<'a> {
+    pub(crate) fn show(self, ui: &mut Ui) {
+        let Self { wid, compound, .. } = self;
+        let held = self.graph_ctx.document().graphs.compound(compound);
+        let interface = &held.expect("a table shows a held compound").decl.interface;
+        // A pane narrower than the columns scrolls the table alone, and keeps its other rows whole.
+        let scroll = Scroll::horizontal().id(wid.with("scroll"));
+        scroll
             .size(SizeSpec::FILL_W)
-            .gap(theme.space.xs)
+            .show(ui, |ui| self.body(ui, interface));
+    }
+
+    fn body(self, ui: &mut Ui, interface: &Interface) {
+        let Self {
+            wid,
+            graph_ctx,
+            compound,
+        } = self;
+        let (theme, document) = (graph_ctx.theme(), graph_ctx.document());
+        Panel::vstack()
+            .id(wid)
+            .size(SizeSpec::FILL_W)
+            .min_size((TABLE_WIDTH_MIN, 0.0))
+            .gap(theme.space.sm)
+            .show(ui, |ui| {
+                self.heading(ui);
+                // A locked or library-following compound takes no interface edit: its ports show
+                // disabled, as the gate would refuse each edit. Its library mark above is not its
+                // interface and stays.
+                let read_only = document.read_only(GraphId::Compound(compound));
+                Panel::vstack()
+                    .id_salt("ports")
+                    .size(SizeSpec::FILL_W)
+                    .gap(theme.space.sm)
+                    .disabled(read_only.is_some())
+                    .show(ui, |ui| {
+                        let inputs = interface.inputs().iter().map(|input| PortRow {
+                            data_type: Some(input.data_type),
+                            input: Some(input),
+                            ..PortRow::new(InterfaceSide::Inputs, input.id, &input.name)
+                        });
+                        let outputs = interface.outputs().iter().map(|output| PortRow {
+                            data_type: Some(output.data_type),
+                            ..PortRow::new(InterfaceSide::Outputs, output.id, &output.name)
+                        });
+                        let events = interface.events().iter().map(|event| {
+                            PortRow::new(InterfaceSide::Events, event.id, &event.name)
+                        });
+                        self.side(ui, InterfaceSide::Inputs, inputs);
+                        self.side(ui, InterfaceSide::Outputs, outputs);
+                        self.side(ui, InterfaceSide::Events, events);
+                        self.trigger(ui, interface.trigger());
+                    });
+            });
+    }
+
+    fn heading(self, ui: &mut Ui) {
+        let (theme, id) = (self.graph_ctx.theme(), self.compound);
+        Panel::hstack()
+            .id_salt("heading")
+            .size(SizeSpec::FILL_W)
             .child_align(VAlign::Center)
             .show(ui, |ui| {
-                TextEdit::new(name)
-                    .id(wid("name"))
-                    .style(&field.field)
-                    .size((Sizing::fill(1.0), Sizing::HUG))
-                    .show(ui)
-                    .on_commit(ui, move |name| UiAction::Interface {
-                        compound,
-                        edit: PortEdit::Rename { side, port, name },
-                    });
-                if let Some(data) = &data {
-                    // The choices a port's type picks among: the scalars, then the library's types
-                    // by name, walked where read rather than collected each frame.
-                    let types = SCALARS
-                        .into_iter()
-                        .chain(library.data_types().iter().copied());
-                    let label = |&data_type: &DataType| {
-                        if data_type == data.data_type {
-                            data.type_name
-                        } else {
-                            library.type_name(data_type)
-                        }
+                Text::new("Interface")
+                    .style(&support::heading_text(ui, theme))
+                    .show(ui);
+                support::hspacer(ui, "heading_spacer");
+                let shared = self.graph_ctx.document().sides[&id].shared;
+                let checkbox = Checkbox::new(shared)
+                    .id(shared_wid(self.wid))
+                    .label("Share through the library folder")
+                    .show(ui);
+                let tooltip = if self.graph_ctx.shared().has_folder() {
+                    "Listed once this document is saved in the library folder"
+                } else {
+                    "No library folder is set in Preferences"
+                };
+                support::tooltip_after(ui, &checkbox, Some(tooltip));
+                checkbox.on_change(ui, move |shared| {
+                    let intent = CompoundIntent::SetShared { id, shared };
+                    UiAction::Document(DocumentRequest::Compound(intent))
+                });
+            });
+    }
+
+    /// The rows of `side` under the names of their columns, then what adds one. A side with none is
+    /// that alone.
+    fn side(
+        self,
+        ui: &mut Ui,
+        side: InterfaceSide,
+        rows: impl ExactSizeIterator<Item = PortRow<'a>>,
+    ) {
+        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let (caption, add) = match side {
+            InterfaceSide::Inputs => ("Inputs", "+ Input"),
+            InterfaceSide::Outputs => ("Outputs", "+ Output"),
+            InterfaceSide::Events => ("Events", "+ Event"),
+        };
+        Panel::vstack()
+            .id_salt(caption)
+            .size(SizeSpec::FILL_W)
+            .gap(theme.space.xs)
+            .show(ui, |ui| {
+                let count = rows.len();
+                if count > 0 {
+                    captions(ui, theme, side, caption);
+                }
+                for (idx, row) in rows.enumerate() {
+                    let row = PortRow {
+                        first: idx == 0,
+                        last: idx + 1 == count,
+                        ..row
                     };
-                    ComboBox::new(&data.data_type, types, label)
-                        .id(wid("type"))
-                        .button_style(&field.button)
-                        .show(ui)
-                        .on_change(ui, move |data_type| UiAction::Interface {
-                            compound,
-                            edit: PortEdit::Retype {
-                                side,
-                                port,
-                                data_type,
-                            },
-                        });
+                    self.port(ui, row);
                 }
-                for (part, label, shift, at_edge) in [
-                    ("earlier", "\u{2191}", Shift::Earlier, edge.first),
-                    ("later", "\u{2193}", Shift::Later, edge.last),
-                ] {
-                    if !at_edge {
-                        Link::new(wid(part), label)
-                            .show(ui, theme)
-                            .on_click(ui, move |_| UiAction::Interface {
-                                compound,
-                                edit: PortEdit::Move { side, port, shift },
-                            });
-                    }
+                Link::new(add_wid(self.wid, side), add)
+                    .show(ui, theme)
+                    .on_click(ui, move |_| UiAction::AddPort { compound, side });
+            });
+    }
+
+    fn port(self, ui: &mut Ui, row: PortRow<'_>) {
+        let PortRow {
+            port, name, side, ..
+        } = row;
+        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let wid = |part| port_wid(self.wid, side, port, part);
+        let tools = row_visibility(ui, wid("row"));
+        row_panel(theme, wid("row")).show(ui, |ui| {
+            let dot = row.data_type.map_or(PortDot::BLANK, |data_type| {
+                PortDot::of(self.graph_ctx, data_type)
+            });
+            dot.show(ui, theme, wid("dot"));
+            name_field(ui, theme, wid("name"), name).on_commit(ui, move |name| {
+                UiAction::Interface {
+                    compound,
+                    edit: PortEdit::Rename { side, port, name },
                 }
-                Link::new(wid("remove"), "\u{d7}")
-                    .tooltip("Remove this port, and every wire on it")
+            });
+            if let Some(data_type) = row.data_type {
+                self.type_picker(ui, row, data_type);
+            } else {
+                blank(ui, "type", TYPE_WIDTH);
+            }
+            if let Some(input) = row.input {
+                Panel::hstack()
+                    .id_salt("default_cell")
+                    .size((default_width(theme), Sizing::FILL))
+                    .gap(theme.space.xs)
+                    .child_align(VAlign::Center)
+                    .show(ui, |ui| self.default(ui, row, input, tools));
+            } else {
+                blank(ui, "default", default_width(theme));
+            }
+            for (icon, part, tooltip, shift, at_end) in [
+                (Icon::Up, "earlier", "Move up", Shift::Earlier, row.first),
+                (Icon::Down, "later", "Move down", Shift::Later, row.last),
+            ] {
+                let shown = if at_end { Visibility::Hidden } else { tools };
+                IconButton::press(icon, wid(part), theme.ink.text, tooltip)
+                    .visibility(shown)
                     .show(ui, theme)
                     .on_click(ui, move |_| UiAction::Interface {
                         compound,
-                        edit: PortEdit::Remove { side, port },
+                        edit: PortEdit::Move { side, port, shift },
                     });
+            }
+            let tooltip = "Remove this port, and every wire on it";
+            IconButton::press(Icon::Bin, wid("remove"), theme.ink.text, tooltip)
+                .visibility(tools)
+                .show(ui, theme)
+                .on_click(ui, move |_| UiAction::Interface {
+                    compound,
+                    edit: PortEdit::Remove { side, port },
+                });
+        });
+    }
+
+    fn type_picker(self, ui: &mut Ui, row: PortRow<'_>, cur: DataType) {
+        let (library, compound) = (self.graph_ctx.library(), self.compound);
+        let graphs = &self.graph_ctx.document().graphs;
+        let PortRow { side, port, .. } = row;
+        // The choices a port's type picks among: the scalars, then the library's types by name,
+        // walked where read rather than collected each frame.
+        let types = SCALARS
+            .into_iter()
+            .chain(library.data_types().iter().copied());
+        // The current type may be one the library lacks, which its file names.
+        let label = |&data_type: &DataType| {
+            if data_type == cur {
+                graphs.type_name(library, data_type)
+            } else {
+                library.type_name(data_type)
+            }
+        };
+        ComboBox::new(&cur, types, label)
+            .id(port_wid(self.wid, side, port, "type"))
+            .button_style(&self.graph_ctx.theme().const_editor.button)
+            .size((TYPE_WIDTH, Sizing::FILL))
+            .show(ui)
+            .on_change(ui, move |data_type| UiAction::Interface {
+                compound,
+                edit: PortEdit::Retype {
+                    side,
+                    port,
+                    data_type,
+                },
             });
-        if let Some(RowData {
-            data_type,
-            default: RowDefault::Input(input),
-            ..
-        }) = data
-        {
+    }
+
+    /// An input's default in its editor with what clears it, or what sets one where its type has a
+    /// constant.
+    fn default(self, ui: &mut Ui, row: PortRow<'_>, input: &InputDecl, tools: Visibility) {
+        let (theme, library) = (self.graph_ctx.theme(), self.graph_ctx.library());
+        let (compound, port) = (self.compound, row.port);
+        let wid = |part| port_wid(self.wid, row.side, port, part);
+        let target = ConstTarget::InterfaceDefault { compound, port };
+        if let Some(value) = &input.default_value {
             Panel::hstack()
-                .id(wid("default_row"))
-                .size(SizeSpec::FILL_W)
-                .gap(theme.space.xs)
+                .id_salt("editor_cell")
+                .size(SizeSpec::FILL)
                 .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    let muted = support::muted_text(ui, theme, theme.font.caption);
-                    Text::new("default").style(&muted).show(ui);
-                    let target = ConstTarget::InterfaceDefault { compound, port };
-                    match &input.default_value {
-                        Some(value) => {
-                            let editor = ConstEditor {
-                                field: ConstField {
-                                    theme: field,
-                                    wid: wid("default"),
-                                },
-                                library,
-                                value,
-                                data_type,
-                                domain: &input.domain,
-                                target,
-                            };
-                            editor.show(ui);
-                            Link::new(wid("clear_default"), "clear")
-                                .show(ui, theme)
-                                .on_click(ui, move |_| UiAction::Interface {
-                                    compound,
-                                    edit: PortEdit::Default { port, value: None },
-                                });
-                        }
-                        None => {
-                            if let Some(seed) = library.default_const(input) {
-                                Link::new(wid("set_default"), "set")
-                                    .show(ui, theme)
-                                    .on_click(ui, move |_| UiAction::SetConst {
-                                        target,
-                                        value: seed.clone(),
-                                    });
-                            }
-                        }
-                    }
+                    let editor = ConstEditor {
+                        field: ConstField {
+                            theme: &theme.const_editor,
+                            wid: wid("default"),
+                        },
+                        library,
+                        value,
+                        data_type: input.data_type,
+                        domain: &input.domain,
+                        target,
+                    };
+                    editor.show(ui);
                 });
+            let clear = wid("clear_default");
+            IconButton::press(Icon::Cross, clear, theme.ink.text, "Clear the default")
+                .visibility(tools)
+                .show(ui, theme)
+                .on_click(ui, move |_| UiAction::Interface {
+                    compound,
+                    edit: PortEdit::Default { port, value: None },
+                });
+        } else if let Some(seed) = library.default_const(input) {
+            let set = wid("set_default");
+            IconButton::press(Icon::Plus, set, theme.ink.text, "Set a default")
+                .visibility(tools)
+                .show(ui, theme)
+                .on_click(ui, move |_| UiAction::SetConst {
+                    target,
+                    value: seed.clone(),
+                });
+        }
+    }
+
+    /// The trigger's row under its caption, or what adds it.
+    fn trigger(self, ui: &mut Ui, trigger: Option<&EventDecl>) {
+        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let edit = move |edit| UiAction::Interface { compound, edit };
+        let wid = |part| trigger_wid(self.wid, part);
+        let Some(trigger) = trigger else {
+            Link::new(wid("add"), "+ Trigger")
+                .show(ui, theme)
+                .on_click(ui, move |_| {
+                    edit(PortEdit::SetTrigger(Some(EventDecl::new("trigger"))))
+                });
+            return;
+        };
+        Panel::vstack()
+            .id_salt("Trigger")
+            .size(SizeSpec::FILL_W)
+            .gap(theme.space.xs)
+            .show(ui, |ui| {
+                Text::new("Trigger")
+                    .style(&support::caption_text(ui, theme))
+                    .show(ui);
+                let tools = row_visibility(ui, wid("row"));
+                row_panel(theme, wid("row")).show(ui, |ui| {
+                    PortDot::BLANK.show(ui, theme, wid("dot"));
+                    name_field(ui, theme, wid("name"), &trigger.name)
+                        .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
+                    blank(ui, "type", TYPE_WIDTH);
+                    blank(ui, "default", default_width(theme));
+                    // No moves, as an interface has one trigger at most.
+                    for salt in ["earlier", "later"] {
+                        blank(ui, salt, theme.icon.control.side());
+                    }
+                    let tooltip = "Remove the trigger, and every wire on it";
+                    IconButton::press(Icon::Bin, wid("remove"), theme.ink.text, tooltip)
+                        .visibility(tools)
+                        .show(ui, theme)
+                        .on_click(ui, move |_| edit(PortEdit::SetTrigger(None)));
+                });
+            });
+    }
+}
+
+impl<'a> PortRow<'a> {
+    /// A row of `side` that carries nothing.
+    const fn new(side: InterfaceSide, port: PortId, name: &'a str) -> Self {
+        Self {
+            port,
+            name,
+            side,
+            data_type: None,
+            input: None,
+            first: false,
+            last: false,
         }
     }
 }
 
-fn shared_wid(card: WidgetId) -> WidgetId {
-    card.with("shared")
+/// Whether the buttons of the row `wid` show: while the pointer is over it. They keep their places
+/// meanwhile, so the columns stay put.
+fn row_visibility(ui: &Ui, wid: WidgetId) -> Visibility {
+    if ui.is_hover_within(wid) {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    }
 }
 
-fn port_wid(card: WidgetId, side: InterfaceSide, port: PortId, part: &'static str) -> WidgetId {
-    let side = match side {
+fn row_panel(theme: &Theme, wid: WidgetId) -> Panel {
+    Panel::hstack()
+        .id(wid)
+        .size((Sizing::FILL, theme.row_height()))
+        .gap(theme.space.xs)
+        .child_align(VAlign::Center)
+        .sense(Sense::HOVER)
+}
+
+fn name_field(ui: &mut Ui, theme: &Theme, wid: WidgetId, name: &str) -> Response<TextEvent> {
+    TextEdit::new(name)
+        .id(wid)
+        .style(&theme.const_editor.field)
+        .size(SizeSpec::FILL)
+        .show(ui)
+}
+
+/// A column's room in a row that has nothing there, so each column has one edge down the table.
+fn blank(ui: &mut Ui, salt: &'static str, width: f32) {
+    Block::new()
+        .id_salt(salt)
+        .size((width, Sizing::HUG))
+        .show(ui);
+}
+
+/// The names of the columns `side` has, over them.
+fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static str) {
+    let style = support::caption_text(ui, theme);
+    let (type_caption, default_caption) = match side {
+        InterfaceSide::Inputs => ("Type", "Default"),
+        InterfaceSide::Outputs => ("Type", ""),
+        InterfaceSide::Events => ("", ""),
+    };
+    let tools = 3.0 * theme.icon.control.side() + 2.0 * theme.space.xs;
+    Panel::hstack()
+        .id_salt("captions")
+        .size(SizeSpec::FILL_W)
+        .gap(theme.space.xs)
+        .show(ui, |ui| {
+            for (salt, text, width) in [
+                ("name", caption, Sizing::FILL),
+                ("type", type_caption, TYPE_WIDTH.into()),
+                ("default", default_caption, default_width(theme).into()),
+                ("tools", "", tools.into()),
+            ] {
+                Text::new(text)
+                    .id_salt(salt)
+                    .style(&style)
+                    .size((width, Sizing::HUG))
+                    .show(ui);
+            }
+        });
+}
+
+/// The default column's width: a value field and the button beside it.
+fn default_width(theme: &Theme) -> f32 {
+    theme.const_editor.width + theme.space.xs + theme.icon.control.side()
+}
+
+fn shared_wid(table: WidgetId) -> WidgetId {
+    table.with("shared")
+}
+
+fn add_wid(table: WidgetId, side: InterfaceSide) -> WidgetId {
+    table.with(("add", side_name(side)))
+}
+
+fn port_wid(table: WidgetId, side: InterfaceSide, port: PortId, part: &'static str) -> WidgetId {
+    table.with(("port", side_name(side), port, part))
+}
+
+const fn side_name(side: InterfaceSide) -> &'static str {
+    match side {
         InterfaceSide::Inputs => "inputs",
         InterfaceSide::Outputs => "outputs",
         InterfaceSide::Events => "events",
-    };
-    card.with(("port", side, port, part))
+    }
 }
 
-fn trigger_wid(card: WidgetId, part: &'static str) -> WidgetId {
-    card.with(("trigger", part))
+fn trigger_wid(table: WidgetId, part: &'static str) -> WidgetId {
+    table.with(("trigger", part))
 }
 
 #[cfg(test)]
 mod tests {
+    use glam::UVec2;
     use palantir::{Key, Shortcut, ShortcutMods};
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, EventDecl, GraphId, InputDecl,
@@ -447,7 +494,9 @@ mod tests {
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::{AppCommand, PathPick};
     use crate::gui::pane::inspector;
-    use crate::gui::pane::interface_table::{port_wid, shared_wid, trigger_wid};
+    use crate::gui::pane::interface_table::{
+        TABLE_WIDTH_MIN, add_wid, port_wid, shared_wid, trigger_wid,
+    };
     use crate::gui::path_type::PathType;
 
     /// The pick button of a path default asks for a dialog for that default, as the button of a
@@ -548,6 +597,7 @@ mod tests {
             h.drain();
             h.prime(2);
         };
+        let shows = |h: &SessionHarness, wid| h.ui.widgets(None).iter().any(|it| it.id == wid);
         let retyped = |h: &mut SessionHarness, field, text: &str| {
             h.ui.click(field);
             settle(h);
@@ -557,6 +607,15 @@ mod tests {
             settle(h);
         };
 
+        // A row's buttons show under the pointer alone, in the places they keep.
+        assert!(!shows(&h, part("later")));
+        let place = h.ui.rect(part("later"));
+        h.ui.hover(h.ui.rect(part("row")).unwrap().center());
+        h.prime(2);
+        assert!(shows(&h, part("later")));
+        assert_eq!(h.ui.rect(part("later")), place);
+        assert!(!shows(&h, part("earlier")), "first, it has nowhere to go");
+
         retyped(&mut h, part("name"), "gain");
         expected[0].name = "gain".to_owned();
         assert_eq!(inputs(&h), expected);
@@ -565,12 +624,16 @@ mod tests {
         settle(&mut h);
         expected.swap(0, 1);
         assert_eq!(inputs(&h), expected);
-        assert_eq!(h.ui.rect(part("later")), None, "last, it has nowhere to go");
+        h.ui.hover(h.ui.rect(part("row")).unwrap().center());
+        h.prime(2);
+        assert!(!shows(&h, part("later")), "last, it has nowhere to go");
         h.ui.click(part("earlier"));
         settle(&mut h);
         expected.swap(0, 1);
         assert_eq!(inputs(&h), expected);
 
+        h.ui.hover(h.ui.rect(part("row")).unwrap().center());
+        h.prime(2);
         h.ui.click(part("set_default"));
         settle(&mut h);
         expected[0].default_value = Some(ConstValue::Int(0));
@@ -591,6 +654,108 @@ mod tests {
         settle(&mut h);
         expected[0].data_type = DataType::Bool;
         assert_eq!(inputs(&h), expected);
+    }
+
+    /// A pane too narrow for the columns scrolls the table alone: the node's own rows still end at the
+    /// pane's padding, and the table keeps its floor.
+    #[test]
+    fn a_narrow_pane_scrolls_the_table_alone() {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let input = InputDecl::optional("a", DataType::Int);
+        let interface = Interface::new(Ports {
+            inputs: vec![Numbered::new(PortId::new(1), input)],
+            outputs: vec![],
+        });
+        insert_compound(&mut fixture.document, id, Compound::new("inner", interface));
+        let node = NodeAddr::new(GraphId::Main, fixture.add_instance(id));
+        let target = InspectTarget::Node {
+            addr: node,
+            through: None,
+        };
+        let base = inspector::inspector_wid(target, node);
+        let fixture = fixture.with_tab_beside(TabRef::Inspector(target));
+        let mut h = SessionHarness::new(fixture);
+        // The rects are of what shows, so the table's width is read off the one column that takes
+        // what the others leave, in view at either width.
+        let mut show = |width: u16| {
+            h.ui.resize(UVec2::new(width.into(), 800));
+            h.prime(4);
+            let name = port_wid(base.with(id), InterfaceSide::Inputs, PortId::new(1), "name");
+            let [title, name] = [base.with("title"), name].map(|wid| h.ui.rect(wid).unwrap());
+            assert!(title.max().x < f32::from(width));
+            (title.size.w, name.size.w)
+        };
+        let (table, name) = show(1600);
+        let columns = table - name;
+        let (pane, name) = show(600);
+        assert!(pane < TABLE_WIDTH_MIN, "premise: {pane} is narrow");
+        assert_eq!(name + columns, TABLE_WIDTH_MIN);
+    }
+
+    /// Each side's add gives a new port at the end of its list, named for the side with the next
+    /// free number, of any type and with no default. The rows' columns line up over every side.
+    #[test]
+    fn each_side_adds_a_port_of_its_own() {
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let compound = Compound::new("inner", Interface::default());
+        insert_compound(&mut fixture.document, id, compound);
+        let node = NodeAddr::new(GraphId::Main, fixture.add_instance(id));
+        let target = InspectTarget::Node {
+            addr: node,
+            through: None,
+        };
+        let table = inspector::inspector_wid(target, node).with(id);
+        let mut h = SessionHarness::new(fixture.with_tab(TabRef::Inspector(target)));
+        h.prime(3);
+        let sides = [
+            InterfaceSide::Inputs,
+            InterfaceSide::Outputs,
+            InterfaceSide::Events,
+        ];
+        for side in sides.into_iter().chain(sides) {
+            h.ui.click(add_wid(table, side));
+            h.frame();
+            h.drain();
+            h.prime(2);
+        }
+        let graphs = &h.session.open.document().graphs;
+        let interface = &graphs.compound(id).unwrap().decl.interface;
+        let inputs: Vec<&InputDecl> = interface.inputs().iter().map(|input| &**input).collect();
+        let any = |name| InputDecl::optional(name, DataType::Any);
+        assert_eq!(inputs, [&any("input"), &any("input 2")]);
+        let outputs: Vec<_> = interface
+            .outputs()
+            .iter()
+            .map(|output| (&*output.name, output.data_type))
+            .collect();
+        assert_eq!(
+            outputs,
+            [("output", DataType::Any), ("output 2", DataType::Any)]
+        );
+        let events: Vec<_> = interface
+            .events()
+            .iter()
+            .map(|event| &*event.name)
+            .collect();
+        assert_eq!(events, ["event", "event 2"]);
+
+        let ports = [
+            interface.inputs()[1].id,
+            interface.outputs()[0].id,
+            interface.events()[0].id,
+        ];
+        let edges = |part| {
+            let of = |(side, port)| h.ui.rect(port_wid(table, side, port, part)).unwrap();
+            sides.into_iter().zip(ports).map(of).collect::<Vec<_>>()
+        };
+        for part in ["name", "remove"] {
+            let edges = edges(part);
+            for rect in &edges {
+                assert_eq!((rect.min.x, rect.size.w), (edges[0].min.x, edges[0].size.w));
+            }
+        }
     }
 
     /// An instance's inspector shows its compound's ports, and a click on a port's removal takes it
@@ -623,6 +788,9 @@ mod tests {
             "premise: the card shows the port"
         );
 
+        let row = h.ui.rect(port_wid(card, InterfaceSide::Inputs, a, "row"));
+        h.ui.hover(row.unwrap().center());
+        h.prime(2);
         h.ui.click(remove);
         h.frame();
         h.drain();
@@ -677,6 +845,8 @@ mod tests {
             h.ui.rect(trigger_wid(card, "add")).is_none(),
             "one trigger at most"
         );
+        h.ui.hover(h.ui.rect(trigger_wid(card, "row")).unwrap().center());
+        h.prime(2);
         h.ui.click(trigger_wid(card, "remove"));
         h.frame();
         h.drain();
@@ -698,7 +868,8 @@ mod tests {
                 .find(|widget| widget.id == wid)
                 .map(|widget| widget.disabled)
         };
-        assert_eq!(disabled(&h, remove), Some(true));
+        let name = port_wid(card, InterfaceSide::Inputs, a, "name");
+        assert_eq!(disabled(&h, name), Some(true));
         assert_eq!(disabled(&h, trigger_wid(card, "add")), Some(true));
         assert_eq!(disabled(&h, shared_wid(card)), Some(false));
     }

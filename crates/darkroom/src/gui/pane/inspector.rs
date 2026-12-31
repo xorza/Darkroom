@@ -17,7 +17,7 @@ use palantir::{
     Block, Chrome, ClipMode, Configure, Panel, RgbaF32, Scroll, Sense, SizeSpec, Sizing, Spacing,
     Text, TextInput, TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{GraphId, LogLevel, NodeAddr};
+use scenarium::{LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::tab_ref::TabRef;
@@ -31,7 +31,7 @@ use crate::gui::pane::graph_ui::node_ui::const_editor::ConstField;
 use crate::gui::pane::graph_ui::node_ui::header;
 use crate::gui::pane::graph_ui::node_ui::input_field::{self, InputField};
 use crate::gui::pane::graph_ui::node_ui::run_status::RunStatus;
-use crate::gui::pane::interface_table::{self, InterfaceTable};
+use crate::gui::pane::interface_table::InterfaceTable;
 use crate::gui::pane::port_dot::PortDot;
 use crate::gui::port_ref::PortRef;
 use crate::gui::state::run_state::ExecStatus;
@@ -56,7 +56,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
                 .id_salt("inspector_body")
                 .size(SizeSpec::FILL_W)
                 .padding(theme.pane_padding())
-                .gap(theme.space.md)
+                .gap(theme.space.lg)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
                         body(ui, node, target);
@@ -165,80 +165,58 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     };
     let inputs = node.inputs();
     if inputs.len() > 0 {
-        card(
-            ui,
-            theme,
-            card_wid(base, "Inputs"),
-            "Inputs",
-            inputs.len(),
-            |ui| {
-                for input in inputs {
-                    let wid = port_wid(base, PortRef::from(input.port()));
-                    InspectedPort {
-                        wid,
-                        name: input.name(),
-                        dot: if input.const_only() {
-                            PortDot::BLANK
-                        } else {
-                            PortDot::of(node.graph_ctx, input.data_type())
-                        },
-                        type_label: type_label(input.data_type()),
-                    }
-                    .show(ui, theme, |ui| {
-                        input_value(ui, input, wid.with("value"));
-                    });
+        section(ui, theme, "Inputs", None, |ui| {
+            for input in inputs {
+                let wid = port_wid(base, PortRef::from(input.port()));
+                InspectedPort {
+                    wid,
+                    name: input.name(),
+                    dot: if input.const_only() {
+                        PortDot::BLANK
+                    } else {
+                        PortDot::of(node.graph_ctx, input.data_type())
+                    },
+                    type_label: type_label(input.data_type()),
                 }
-            },
-        );
+                .show(ui, theme, |ui| {
+                    input_value(ui, input, wid.with("value"));
+                });
+            }
+        });
     }
     let outputs = node.outputs();
     if outputs.len() > 0 {
-        card(
-            ui,
-            theme,
-            card_wid(base, "Outputs"),
-            "Outputs",
-            outputs.len(),
-            |ui| {
-                for output in outputs {
-                    let wid = port_wid(base, PortRef::from(output.port()));
-                    let type_label = type_label(output.data_type());
-                    InspectedPort {
-                        wid,
-                        name: output.name(),
-                        dot: PortDot::of(node.graph_ctx, output.data_type()),
-                        type_label,
-                    }
-                    .show(ui, theme, |ui| {
-                        Text::new(fmt!(ui, "{type_label}"))
-                            .id(wid.with("value"))
-                            .style(&support::muted_text(ui, theme, theme.font.caption))
-                            .text_wrap(TextWrap::EllipsisMiddle)
-                            .show(ui);
-                    });
+        section(ui, theme, "Outputs", None, |ui| {
+            for output in outputs {
+                let wid = port_wid(base, PortRef::from(output.port()));
+                let type_label = type_label(output.data_type());
+                InspectedPort {
+                    wid,
+                    name: output.name(),
+                    dot: PortDot::of(node.graph_ctx, output.data_type()),
+                    type_label,
                 }
-            },
-        );
+                .show(ui, theme, |ui| {
+                    let text = fmt!(ui, "{type_label}");
+                    value_text(ui, theme, wid.with("value"), text);
+                });
+            }
+        });
     }
     if let Some(compound) = node.shows_interface() {
-        let document = node.graph_ctx.document();
         let table = InterfaceTable {
             wid: base.with(compound),
-            theme,
-            library,
-            graphs: &document.graphs,
+            graph_ctx: node.graph_ctx,
             compound,
-            shared: document.sides[&compound].shared,
-            has_library_folder: node.graph_ctx.shared().has_folder(),
-            read_only: document.read_only(GraphId::Compound(compound)),
         };
-        interface_table::show(ui, table);
+        table.show(ui);
     }
-    // This node's lines from the last run, level-colored, capped to the most recent few, in a
-    // card of their own so they read as the run's record, not as the node's fields.
+    // This node's lines from the last run, level-colored, capped to the most recent few, under a
+    // heading of their own so they read as the run's record, not as the node's fields.
     if !logs.is_empty() {
         let shown = &logs[logs.len().saturating_sub(LOG_LINE_CAP)..];
-        card(ui, theme, card_wid(base, "Log"), "Log", logs.len(), |ui| {
+        let cut = (shown.len() < logs.len()).then_some((shown.len(), logs.len()));
+        section(ui, theme, "Log", cut, |ui| {
             for entry in shown {
                 line(
                     ui,
@@ -253,40 +231,34 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
     }
 }
 
-/// One group of the pane on the node's own fill, radius and shadow, so its rows read as the
-/// node's: a caption with the count of what it holds at the right, then the rows. The log's count
-/// is every line, so a card that shows the last [`LOG_LINE_CAP`] says how many it left out.
-fn card(
+/// One group of the pane: its heading, how many of its rows show where that is not all, then the
+/// rows.
+fn section(
     ui: &mut Ui,
     theme: &Theme,
-    wid: WidgetId,
-    caption: &'static str,
-    count: usize,
+    heading: &'static str,
+    cut: Option<(usize, usize)>,
     rows: impl FnOnce(&mut Ui),
 ) {
     Panel::vstack()
-        .id(wid)
+        .id_salt(heading)
         .size(SizeSpec::FILL_W)
-        .padding((theme.space.md, theme.space.sm))
-        .chrome(theme.card_chrome())
+        .gap(theme.space.xs)
         .show(ui, |ui| {
             Panel::hstack()
-                .id(wid.with("caption"))
+                .id_salt("heading")
                 .size(SizeSpec::FILL_W)
-                .padding(Spacing::new(0.0, 0.0, 0.0, theme.space.xs))
+                .gap(theme.space.sm)
+                .child_align(VAlign::Center)
                 .show(ui, |ui| {
-                    Text::new(caption)
-                        .style(&support::caption_text(ui, theme))
+                    Text::new(heading)
+                        .style(&support::heading_text(ui, theme))
                         .show(ui);
-                    support::hspacer(ui, "inspector_caption_spacer");
-                    let style = TextStyle {
-                        color: theme.port.label,
-                        ..support::figure_text(ui, theme)
-                    };
-                    Text::new(fmt!(ui, "{count}"))
-                        .id(wid.with("count"))
-                        .style(&style)
-                        .show(ui);
+                    if let Some((shown, all)) = cut {
+                        Text::new(fmt!(ui, "last {shown} of {all}"))
+                            .style(&support::muted_text(ui, theme, theme.font.caption))
+                            .show(ui);
+                    }
                 });
             rows(ui);
         });
@@ -301,10 +273,6 @@ pub(super) fn inspector_wid(target: InspectTarget, node: NodeAddr) -> WidgetId {
 
 fn port_wid(base: WidgetId, port: PortRef) -> WidgetId {
     base.with(("port", port.kind, port.port))
-}
-
-fn card_wid(base: WidgetId, caption: &'static str) -> WidgetId {
-    base.with(("card", caption))
 }
 
 fn error_message(status: &ExecStatus) -> Option<&str> {
@@ -376,8 +344,13 @@ fn line<'a>(ui: &mut Ui, text: impl Into<TextInput<'a>>, style: TextStyle) {
         .show(ui);
 }
 
+/// The name's and the value's shares of a port row, so every row of the pane reads in two columns.
+const NAME_SHARE: f32 = 2.0;
+const VALUE_SHARE: f32 = 3.0;
+
 /// One port row on one line: the port's dot, the name in the muted ink, its type the name's
-/// tooltip, and at the right what the caller records there: an input's value, an output's type.
+/// tooltip, and in the wider column at the right what the caller records there: an input's value,
+/// an output's type.
 #[derive(Debug)]
 struct InspectedPort<'a> {
     wid: WidgetId,
@@ -407,22 +380,36 @@ impl InspectedPort<'_> {
                         ..support::body_text(ui, theme)
                     })
                     .text_wrap(TextWrap::Ellipsis)
-                    .size(SizeSpec::FILL_W)
+                    .size((Sizing::fill(NAME_SHARE), Sizing::HUG))
                     .sense(Sense::HOVER)
                     .show(ui);
                 let shown_type = fmt!(ui, "{type_label}");
                 support::tooltip_after(ui, &name, Some(shown_type));
-                value(ui);
+                Panel::hstack()
+                    .id_salt("value_column")
+                    .size((Sizing::fill(VALUE_SHARE), Sizing::FILL))
+                    .child_align(VAlign::Center)
+                    .show(ui, value);
             });
     }
 }
 
-/// An input's value at the right of its row: a constant in the node's own field, which edits it,
+/// What a value column says where it takes no edit, its text on the fields' own left edge.
+fn value_text<'a>(ui: &mut Ui, theme: &Theme, wid: WidgetId, text: impl Into<TextInput<'a>>) {
+    let inset = theme.const_editor.field.defaults.padding.left();
+    Text::new(text)
+        .id(wid)
+        .style(&support::muted_text(ui, theme, theme.font.body))
+        .text_wrap(TextWrap::EllipsisMiddle)
+        .margin(Spacing::new(inset, 0.0, 0.0, 0.0))
+        .show(ui);
+}
+
+/// An input's value in its row: a constant in the node's own field, which edits it,
 /// the empty field where one could sit, the producer a wire reads from, and a kept ghost's value
 /// dimmed. An input that takes no edit records its field disabled, its face kept.
 fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
     let theme = input.node().theme();
-    let muted = support::muted_text(ui, theme, theme.font.body);
     let field = ConstField {
         theme: &theme.const_editor,
         wid: wid.with("editor"),
@@ -435,29 +422,23 @@ fn input_value(ui: &mut Ui, input: InputCtx<'_>, wid: WidgetId) {
             let producer = document
                 .node_name(input.library(), input.graph(), source.node_id)
                 .expect("a wire's source is a node its graph holds");
-            Text::new(fmt!(ui, "\u{2190} {producer}"))
-                .id(wid)
-                .style(&muted)
-                .text_wrap(TextWrap::Ellipsis)
-                .show(ui);
+            let text = fmt!(ui, "\u{2190} {producer}");
+            value_text(ui, theme, wid, text);
             return;
         }
         InputField::KeptConst(value) => {
-            Text::new(fmt!(ui, "kept {}", ShownValue(value)))
-                .id(wid)
-                .style(&muted)
-                .text_wrap(TextWrap::Ellipsis)
-                .show(ui);
+            let text = fmt!(ui, "kept {}", ShownValue(value));
+            value_text(ui, theme, wid, text);
             return;
         }
         InputField::Unwired | InputField::KeptWire => {
-            Text::new(UNSET).id(wid).style(&muted).show(ui);
+            value_text(ui, theme, wid, UNSET);
             return;
         }
     };
     Panel::hstack()
         .id(wid)
-        .size((Sizing::HUG, Sizing::FILL))
+        .size(SizeSpec::FILL)
         .disabled(input.node().read_only())
         .child_align(VAlign::Center)
         .show(ui, |ui| input_field::record(ui, input, value, field));
@@ -491,7 +472,7 @@ pub(crate) mod test_internals {
 mod tests {
     use super::*;
     use palantir::ColorScheme;
-    use scenarium::{DataType, InputPort, NodeId, PortId};
+    use scenarium::{DataType, GraphId, InputPort, NodeId, PortId};
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
@@ -593,56 +574,40 @@ mod tests {
         assert_eq!(states, [live(7), live(3)]);
     }
 
-    /// A port row is 28 px high, its value boxed at the row's right edge, which is the card's
-    /// right padding: a probe node's input, read in the inspector tab over the selected node.
+    /// A port row is 28 px high and as wide as the pane's padding leaves, its name and its value in
+    /// columns of 2 : 3 past the dot and two gaps: a probe node's input.
     #[test]
-    fn a_port_row_is_one_line_with_its_value_at_the_right() {
+    fn a_port_row_is_one_line_in_two_columns() {
         let fixture =
             DocumentFixture::probes(1).with_tab(TabRef::Inspector(InspectTarget::Selection));
+        let node_id = fixture.node(0);
         let mut h = SessionHarness::new(fixture);
-        let node_id = h
-            .session
-            .open
-            .document()
-            .graphs
-            .main()
-            .iter()
-            .next()
-            .unwrap()
-            .node_id;
         h.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(node_id)].into(),
         });
         h.prime(3);
-        let row =
-            h.ui.rect(input_wid(node_id))
-                .expect("the input row recorded");
-        let value =
-            h.ui.rect(input_wid(node_id).with("value"))
-                .expect("the value recorded");
-        let card =
-            h.ui.rect(card_wid(selection_wid(node_id), "Inputs"))
-                .expect("the inputs card recorded");
+        let rect = |wid| h.ui.rect(wid).expect("recorded");
+        let row = rect(input_wid(node_id));
+        let value = rect(input_wid(node_id).with("value"));
+        let dot = rect(input_wid(node_id).with("dot"));
+        let title = rect(selection_wid(node_id).with("title"));
         let theme = Theme::new(ColorScheme::Dark);
         assert_eq!(row.size.h, theme.row_height());
+        assert_eq!((row.min.x, row.size.w), (title.min.x, title.size.w));
         assert_eq!(
-            value.size.h,
-            theme.row_height(),
-            "the field fills the row, as on the node"
+            (value.size.h, value.max().x),
+            (row.size.h, row.max().x),
+            "the field fills the row's height and ends it"
         );
-        assert_eq!(value.max().x, row.max().x, "the value ends the row");
-        assert_eq!(
-            card.max().x - row.max().x,
-            theme.space.md,
-            "the row ends at the card's right padding"
-        );
-        let dot =
-            h.ui.rect(input_wid(node_id).with("dot"))
-                .expect("the dot recorded");
         assert_eq!(
             (dot.size.w, dot.size.h, dot.min.x - row.min.x),
             (theme.port.row_dot, theme.port.row_dot, 0.0),
             "the dot opens the row"
+        );
+        let columns = row.size.w - theme.port.row_dot - 2.0 * theme.space.sm;
+        assert!(
+            (value.size.w - columns * 3.0 / 5.0).abs() < 1.0,
+            "{value:?}"
         );
     }
 

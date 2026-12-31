@@ -502,7 +502,7 @@ impl App for CanvasFrame<'_> {
                 UiAction::Command { .. }
                 | UiAction::RenameTab(_)
                 | UiAction::Interface { .. }
-                | UiAction::AddEvent(_)
+                | UiAction::AddPort { .. }
                 | UiAction::Viewer { .. } => panic!("no canvas raises {action:?}"),
             }
             self.apply();

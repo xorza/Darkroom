@@ -13,7 +13,7 @@
 
 use glam::Vec2;
 use palantir::{EditableLabel, Key, Modifiers, OpenEdit, TabGroup, TabGroupId};
-use scenarium::{CompoundId, GraphId, Library, PortId};
+use scenarium::{CompoundId, GraphId, Library};
 
 use crate::core::document::tab_ref::TabRef;
 use crate::core::edit::document_request::DocumentRequest;
@@ -115,11 +115,10 @@ impl Session {
             UiAction::RenameTab(compound) => {
                 EditableLabel::start_editing(stage.commands, dock_panes::rename_wid(compound));
             }
-            UiAction::AddEvent(compound) => {
+            UiAction::AddPort { compound, side } => {
                 if let Some(held) = self.open.document().graphs.compound(compound) {
-                    let events = held.decl.interface.events();
-                    let port = PortId::mint(|id| events.iter().any(|event| event.id == id));
-                    self.edit_interface(compound, PortEdit::AddEvent { port }, stage);
+                    let edit = PortEdit::add(side, &held.decl.interface);
+                    self.edit_interface(compound, edit, stage);
                 }
             }
             UiAction::AddPreview { graph, output, pos } => {

@@ -8,7 +8,7 @@ use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::port_edit::PortEdit;
+use crate::core::edit::port_edit::{InterfaceSide, PortEdit};
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::CanvasAction;
@@ -39,8 +39,11 @@ pub(crate) enum UiAction {
     App(AppCommand),
     /// An edit or a navigation the widget spells whole.
     Document(DocumentRequest),
-    /// Add an event to a compound's interface, under a fresh id.
-    AddEvent(CompoundId),
+    /// Add a port to a side of a compound's interface, under a fresh id.
+    AddPort {
+        compound: CompoundId,
+        side: InterfaceSide,
+    },
     /// Put a preview wired to `output`, its corner at `pos`.
     AddPreview {
         graph: GraphId,

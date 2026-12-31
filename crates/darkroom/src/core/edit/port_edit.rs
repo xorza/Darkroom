@@ -86,10 +86,10 @@ pub(crate) enum PortEdit {
         port: PortId,
         decl: OutputDecl,
     },
-    /// Add an event at the end of the list, under `port`, a fresh id, named "event" with the next
-    /// free number.
+    /// Add an event at the end of its list, under `port`, a fresh id.
     AddEvent {
         port: PortId,
+        decl: EventDecl,
     },
     /// Give the interface the trigger an instance hears on its pin, or take it away.
     SetTrigger(Option<EventDecl>),
@@ -98,6 +98,39 @@ pub(crate) enum PortEdit {
 }
 
 impl PortEdit {
+    /// The edit that adds a port to `side` of `interface` with nothing to take after: under a fresh
+    /// id, named for its side with the next free number, and a data port of any type, till one is
+    /// picked.
+    pub(crate) fn add(side: InterfaceSide, interface: &Interface) -> Self {
+        fn fresh<'a>(
+            noun: &str,
+            held: impl Iterator<Item = (PortId, &'a str)> + Clone,
+        ) -> (PortId, String) {
+            let port = PortId::mint(|id| held.clone().any(|(taken, _)| taken == id));
+            (port, free_name(noun, held.map(|(_, name)| name)))
+        }
+        match side {
+            InterfaceSide::Inputs => {
+                let held = interface.inputs().iter();
+                let (port, name) = fresh("input", held.map(|input| (input.id, &*input.name)));
+                let decl = InputDecl::optional(name, DataType::Any);
+                Self::AddInput { port, decl }
+            }
+            InterfaceSide::Outputs => {
+                let held = interface.outputs().iter();
+                let (port, name) = fresh("output", held.map(|output| (output.id, &*output.name)));
+                let decl = OutputDecl::new(name, DataType::Any);
+                Self::AddOutput { port, decl }
+            }
+            InterfaceSide::Events => {
+                let held = interface.events().iter();
+                let (port, name) = fresh("event", held.map(|event| (event.id, &*event.name)));
+                let decl = EventDecl::new(name);
+                Self::AddEvent { port, decl }
+            }
+        }
+    }
+
     /// The request to change the interface of `compound` so; `None` where `graphs` lacks it.
     pub(crate) fn of(
         self,
@@ -187,13 +220,7 @@ impl PortEdit {
             }
             Self::AddInput { port, decl } => ports.inputs.push(Numbered::new(port, decl)),
             Self::AddOutput { port, decl } => ports.outputs.push(Numbered::new(port, decl)),
-            Self::AddEvent { port } => {
-                let held = events.events.iter();
-                let name = free_name("event", held.map(|event| event.name.as_str()));
-                events
-                    .events
-                    .push(Numbered::new(port, EventDecl::new(name)));
-            }
+            Self::AddEvent { port, decl } => events.events.push(Numbered::new(port, decl)),
             Self::SetTrigger(trigger) => events.trigger = trigger,
             Self::RenameTrigger(name) => {
                 let name = name.trim();
@@ -488,8 +515,8 @@ mod tests {
                 .map(|event| event.name.clone())
                 .collect::<Vec<_>>()
         };
-        let add = |interface: &Interface, port| {
-            PortEdit::AddEvent { port: id(port) }.apply(interface, &Library::default())
+        let add = |interface: &Interface| {
+            PortEdit::add(InterfaceSide::Events, interface).apply(interface, &Library::default())
         };
         let name = |interface: &Interface, port, name: &str| {
             PortEdit::Rename {
@@ -500,41 +527,42 @@ mod tests {
             .apply(interface, &Library::default())
         };
         let strings = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let two = add(&add(&interface(), 20), 21);
+        let two = add(&add(&interface()));
+        let [one, other] = [0, 1].map(|idx: usize| two.events()[idx].id.get());
         assert_eq!(events(&two), strings(&["event", "event 2"]));
         let second = PortEdit::Remove {
             side: InterfaceSide::Events,
-            port: id(20),
+            port: id(one),
         }
         .apply(&two, &Library::default());
         assert_eq!(
-            events(&add(&second, 22)),
+            events(&add(&second)),
             strings(&["event 2", "event"]),
             "the free name, and not one more than the count"
         );
-        let with = name(&add(&add(&interface(), 20), 21), 20, "done");
-        let with = name(&with, 21, " failed ");
+        let with = name(&two, one, "done");
+        let with = name(&with, other, " failed ");
         let with =
             PortEdit::SetTrigger(Some(EventDecl::new("go"))).apply(&with, &Library::default());
         assert_eq!(events(&with), strings(&["done", "failed"]));
         assert_eq!(with.trigger(), Some(&EventDecl::new("go")));
         let moved = PortEdit::Move {
             side: InterfaceSide::Events,
-            port: id(21),
+            port: id(other),
             shift: Shift::Earlier,
         }
         .apply(&with, &Library::default());
         assert_eq!(events(&moved), strings(&["failed", "done"]));
         let renamed = PortEdit::Rename {
             side: InterfaceSide::Events,
-            port: id(20),
+            port: id(one),
             name: "finished".to_string(),
         }
         .apply(&with, &Library::default());
         assert_eq!(events(&renamed), strings(&["finished", "failed"]));
         let removed = PortEdit::Remove {
             side: InterfaceSide::Events,
-            port: id(20),
+            port: id(one),
         }
         .apply(&with, &Library::default());
         assert_eq!(events(&removed), strings(&["failed"]));
@@ -544,7 +572,11 @@ mod tests {
         assert_eq!(events(&retriggered), events(&with), "the events stay");
         for blank in ["", "  "] {
             for side in [InterfaceSide::Inputs, InterfaceSide::Events] {
-                let port = if side == InterfaceSide::Events { 20 } else { 1 };
+                let port = if side == InterfaceSide::Events {
+                    one
+                } else {
+                    1
+                };
                 let name = blank.to_owned();
                 let port = id(port);
                 let cleared =

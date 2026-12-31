@@ -47,8 +47,16 @@ pub(crate) fn title_text(ui: &Window, theme: &Theme) -> TextStyle {
     }
 }
 
-/// A caption over a group: the caption tier, semibold, in the muted ink — an inspector card's, a
-/// preferences section's, a palette category's.
+/// A heading over a section of a pane: the body tier, semibold.
+pub(crate) fn heading_text(ui: &Window, theme: &Theme) -> TextStyle {
+    TextStyle {
+        weight: FontWeight::SEMI_BOLD,
+        ..body_text(ui, theme)
+    }
+}
+
+/// A caption over a group: the caption tier, semibold, in the muted ink — a column's of the
+/// interface table, a preferences section's, a palette category's.
 pub(crate) fn caption_text(ui: &Window, theme: &Theme) -> TextStyle {
     TextStyle {
         weight: FontWeight::SEMI_BOLD,

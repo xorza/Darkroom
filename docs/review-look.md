@@ -73,10 +73,6 @@ gesture hints live in the keyboard sheet.
 **Lime marks the selection, the focus, a checked box and the one main action.** Links, arrows and a pressed
 toggle take the text ink, and a slider's fill is neutral.
 
-**The inspector edits at full width.** Values fill their column instead of 100 px at its edge, and headings
-replace the cards inside the pane. A compound's interface is a table, one row a port, whose move and
-remove buttons appear under the pointer.
-
 **Preferences and the keyboard page are sheets** over the blurred window, closed by Esc or a press
 outside. A sheet is solid, as the modal is today: it is read, not looked through.
 
@@ -123,11 +119,9 @@ MainWindow
 
 Each step leaves the gate green and the editor whole.
 
-7. The inspector and the interface table.
 8. The sheets, then the start screen.
 9. The lasting decisions move into `crates/darkroom/AGENTS.md`, and this file goes.
 
-Steps 7 and 8 can go in any order.
 
 ## Decided
 
@@ -140,6 +134,8 @@ Steps 7 and 8 can go in any order.
 
 ## Decisions
 
+- **A port added from the table takes any type**, named "input", "output" or "event" with the next free
+  number, till one is picked. A wire dropped on a boundary node stays the way that takes the type along.
 - **The pointer and the arrow keys move one mark in the palette**, so the description below always belongs
   to the row Enter picks. The pointer takes it only by moving, not when a scroll brings a row under it.
 - **A category has no key of its own**: typing its name lists its rows, as the search reads categories.
@@ -189,6 +185,10 @@ Steps 7 and 8 can go in any order.
 
 ## Changed
 
+- **The inspector keeps its status chip and a caption over its ports.** The drawing had a bare time, but a
+  chip also says why a node did not run.
+- **Removing a port is a bin and clearing its default a cross**, as one cross for both in one row would
+  be pressed for the other.
 - **The palette's marked row keeps its faint wash and its type dots**, where the drawing put a solid lime
   row that said Enter in their place: the types matter most on the row about to be picked.
 - **The filled pane is the document's unsaved view state, not the window's.** Commands, the preview store

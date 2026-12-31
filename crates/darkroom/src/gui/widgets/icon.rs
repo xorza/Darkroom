@@ -56,6 +56,14 @@ pub(crate) enum Icon {
     Check,
     /// Failed: a cross.
     Cross,
+    /// Add one: a plus.
+    Plus,
+    /// A place earlier: a chevron up (Lucide `chevron-up`).
+    Up,
+    /// A place later: a chevron down (Lucide `chevron-down`).
+    Down,
+    /// Delete: a bin with its lid (Lucide `trash`).
+    Bin,
     /// Keep in place: a push pin.
     Pin,
     /// A compound, a graph held as one node: two small nodes joined by a wire.
@@ -180,6 +188,17 @@ impl Icon {
                 pen.line(ui, (3.0, 21.0), (10.0, 14.0));
             }
             Self::Check => pen.open(ui, &[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
+            Self::Plus => {
+                pen.line(ui, (5.0, 12.0), (19.0, 12.0));
+                pen.line(ui, (12.0, 5.0), (12.0, 19.0));
+            }
+            Self::Up => pen.open(ui, &[(6.0, 15.0), (12.0, 9.0), (18.0, 15.0)]),
+            Self::Down => pen.open(ui, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]),
+            Self::Bin => {
+                pen.line(ui, (3.0, 6.0), (21.0, 6.0));
+                pen.open(ui, &[(5.0, 6.0), (6.0, 21.0), (18.0, 21.0), (19.0, 6.0)]);
+                pen.open(ui, &[(8.0, 6.0), (8.0, 3.0), (16.0, 3.0), (16.0, 6.0)]);
+            }
             Self::Cross => {
                 let (center, half) = (GRID * 0.5, CROSS_SPAN * 0.5);
                 let (near, far) = (center - half, center + half);

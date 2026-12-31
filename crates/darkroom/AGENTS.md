@@ -300,6 +300,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
   pointer choose the same row, the one Enter picks and the description tells of. A new query searches
   every category. Refused: a description on each row, which halved the rows and cut each text short; a
   hover beside the mark, which leaves two rows lit and the description in doubt.
+- **The inspector is a form, not a stack of cards**: headings, and a name and a value column that share
+  the pane's width, so a slider has room to be set by. A compound's interface is a table with one row a
+  port, whose buttons show under the pointer in places they keep, and a pane too narrow for its
+  columns scrolls the table alone. Refused: a card a group, a box in a box in a pane; a default on a
+  line under its port, which read as another port.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
   Shift+Space, Esc or whatever brings another tab into view gives it back. `Document::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The
