@@ -16,7 +16,9 @@ pub(crate) mod top_bar;
 
 use std::collections::{BTreeMap, HashMap};
 
-use palantir::{Configure, DockTabs, DockView, Panel, Recording, SizeSpec, TabOverflow, WidgetId};
+use palantir::{
+    Configure, DockTabs, DockView, Panel, Recording, Scroll, SizeSpec, TabOverflow, WidgetId,
+};
 use scenarium::{CompoundId, GraphId};
 
 use crate::core::document::Document;
@@ -36,6 +38,7 @@ use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
 use crate::gui::pane::graph_ui::gesture::gestures::PointerClaim;
 use crate::gui::pane::image_viewer::{ImageViewer, ViewerLook};
+use crate::gui::pane::inspector;
 use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
 
@@ -223,6 +226,28 @@ impl MainWindow {
     ) {
         if let Some(viewer) = self.image_viewers.get_mut(&target) {
             viewer.answer(stage.window, action, stage.ctx.previews());
+        }
+    }
+
+    /// Hand what the pane of the tab `from` keeps to `to`, which the tab turns into: a viewer's
+    /// framing, an inspector's scroll.
+    pub(crate) fn turn_pane(
+        &mut self,
+        from: TabRef,
+        to: TabRef,
+        stage: &mut Stage<'_, AppCtx<'_>>,
+    ) {
+        match (from, to) {
+            (TabRef::Viewer(from), TabRef::Viewer(to)) => {
+                if let Some(viewer) = self.image_viewers.remove(&from) {
+                    self.image_viewers.insert(to, viewer.turned(to));
+                }
+            }
+            (TabRef::Inspector(from), TabRef::Inspector(to)) => {
+                let offset = Scroll::offset(stage.window, inspector::scroll_wid(from));
+                Scroll::set_offset(stage.commands, inspector::scroll_wid(to), offset);
+            }
+            _ => unreachable!("a pin keeps the kind of its tab: {from:?} into {to:?}"),
         }
     }
 

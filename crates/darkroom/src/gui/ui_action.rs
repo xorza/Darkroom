@@ -5,6 +5,7 @@ use palantir::Modifiers;
 use scenarium::{CompoundId, ConstValue, GraphId, OutputPort};
 
 use crate::core::document::navigation::Navigation;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
@@ -75,6 +76,10 @@ pub(crate) enum UiAction {
     Escape(Modifiers),
     /// Edit a compound's name in the chip of its tab.
     RenameTab(CompoundId),
+    /// Hold the viewer or the inspector that follows on its node, as this pinned tab.
+    Pin(TabRef),
+    /// Have this pinned tab follow again.
+    Unpin(TabRef),
     /// Ask the viewer in `target`'s tab.
     Viewer {
         target: ViewTarget,

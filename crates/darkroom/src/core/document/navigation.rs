@@ -23,6 +23,10 @@ pub(crate) enum Navigation {
     },
     /// Bring a tab into view, in its home where it is not open.
     Show(TabRef),
+    /// Turn the open viewer or inspector that follows into this pinned tab, where it stands.
+    Pin(TabRef),
+    /// Turn this pinned tab back into the one that follows, where it stands.
+    Unpin(TabRef),
     /// Show a node in the viewer that follows.
     ViewNode(ProgramId),
     /// Give one tab the whole window, or give the window back to the panes.

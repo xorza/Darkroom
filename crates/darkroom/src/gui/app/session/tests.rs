@@ -32,11 +32,12 @@ use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
 use crate::gui::frame::app_command::ViewCommand;
-use crate::gui::main_window::run_controls;
+use crate::gui::main_window::{dock_panes, run_controls};
 use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::palette;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
+use crate::gui::pane::image_viewer::test_internals::control_wid;
 use crate::gui::state::preview_store;
 use crate::gui::state::preview_store::StoredContent;
 use crate::gui::ui_action::test_internals::{self, Harness};
@@ -533,6 +534,63 @@ fn the_run_chip_menu_switches_run_on_change() {
         ),
         "the chip raises it too"
     );
+}
+
+/// The pin in a viewer's bar holds the tab it is in on the node, and the pin in the tab lets it follow
+/// again: one viewer tab throughout, at the framing a person set. The tab that follows has no pin, and
+/// one that has is no taller.
+#[test]
+fn a_viewer_is_pinned_and_unpinned_in_its_tab_at_its_framing() {
+    let mut fixture = DocumentFixture::default();
+    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+    let mut test = SessionHarness::new(fixture);
+    test.previews.publish(
+        node,
+        preview_store::test_internals::opaque_image_value(),
+        DisplayStretch::Linear,
+    );
+    test.previews.settle(&mut test.ui.assets());
+    test.requests.document.navigate(Navigation::ViewNode(node));
+    test.drain();
+    test.prime(3);
+    let tabs = |test: &SessionHarness| -> Vec<TabRef> {
+        let layout = test.session.open.document().workspace().layout();
+        let viewers = layout.all_tabs();
+        viewers
+            .filter(|tab| matches!(tab, TabRef::Viewer(_)))
+            .collect()
+    };
+    let view = |test: &SessionHarness, target| {
+        let viewers = &test.session.main_window.image_viewers;
+        viewers.get(&target).map(ImageViewer::view)
+    };
+    let pane_top = |test: &SessionHarness, target| {
+        let bar = control_wid(target, "100");
+        test.ui.rect(bar).expect("the bar shows").min.y
+    };
+    let [following, held] = [ViewTarget::Active, ViewTarget::Node(node)];
+    let pin = dock_panes::unpin_wid(TabRef::Viewer(held));
+
+    test.ui.click(control_wid(following, "100"));
+    test.prime(2);
+    let framed = view(&test, following).unwrap();
+    assert!(framed.is_some(), "premise");
+    let top = pane_top(&test, following);
+    assert_eq!(test.ui.rect(pin), None);
+
+    test.ui.click(control_wid(following, "pin"));
+    test.prime(3);
+    assert_eq!(tabs(&test), [TabRef::Viewer(held)]);
+    assert_eq!(view(&test, held), Some(framed));
+    assert_eq!(view(&test, following), None);
+    assert_eq!(pane_top(&test, held), top);
+
+    test.ui.click(pin);
+    test.prime(3);
+    assert_eq!(tabs(&test), [TabRef::Viewer(following)]);
+    assert_eq!(view(&test, following), Some(framed));
+    assert_eq!(view(&test, held), None);
+    assert_eq!(test.ui.rect(pin), None);
 }
 
 /// A pinned viewer's tab dedupes per node, and its navigation state is dropped once the tab

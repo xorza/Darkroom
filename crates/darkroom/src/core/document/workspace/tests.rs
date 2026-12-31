@@ -116,3 +116,85 @@ fn a_tab_shows_in_its_home_and_the_focus_stays() {
     assert!(visible(&workspace, main), "the graph stays in front");
     assert_eq!(workspace.layout().focused(), group(&workspace, main));
 }
+
+/// A pin turns the tab that follows into the one held on its node, in its slot, and an unpin turns it
+/// back: the strip, the tab in front and the focus stay, a tab that fills the window goes on filling
+/// it, and a twin elsewhere closes. The unpinned viewer goes on with its node. A pin with no
+/// following tab open, an unpin of a closed tab and either of a graph do nothing.
+#[test]
+fn a_pin_turns_its_tab_in_place_and_back() {
+    let main = TabRef::Graph(GraphId::Main);
+    let compound = TabRef::Graph(GraphId::Compound(CompoundId::from_u128(1)));
+    let [a, b] = [7, 8].map(|id| ProgramId::from(NodeId::from_u128(id)));
+    let following = TabRef::Viewer(ViewTarget::Active);
+    let held = |id| TabRef::Viewer(ViewTarget::Node(id));
+    let inspector = TabRef::Inspector(InspectTarget::Selection);
+    let held_inspector = TabRef::Inspector(InspectTarget::Node {
+        addr: NodeAddr::new(GraphId::Main, NodeId::from_u128(7)),
+        through: None,
+    });
+    let groups = |workspace: &Workspace| -> Vec<(Vec<TabRef>, TabRef)> {
+        let groups = workspace.layout().groups();
+        groups
+            .map(|group| (group.tabs().to_vec(), group.active_tab()))
+            .collect()
+    };
+
+    let mut workspace = Workspace::default();
+    workspace.view_node(a);
+    workspace.show(inspector);
+    let focused = workspace.layout().focused();
+    workspace.pin(held(a));
+    workspace.pin(held_inspector);
+    let main_group = (vec![main], main);
+    let inspectors = (vec![held_inspector], held_inspector);
+    assert_eq!(
+        groups(&workspace),
+        [main_group.clone(), (vec![held(a)], held(a)), inspectors]
+    );
+    assert_eq!(workspace.layout().focused(), focused);
+    workspace.unpin(held_inspector);
+    let inspectors = (vec![inspector], inspector);
+
+    // The next node asked for opens a new following viewer beside the held one.
+    workspace.view_node(b);
+    let strip = vec![held(a), following];
+    assert_eq!(
+        groups(&workspace),
+        [main_group.clone(), (strip, following), inspectors.clone()]
+    );
+
+    // Behind the following one, the held one takes its place over, and is not brought forward.
+    let mut third = workspace.clone();
+    third.pin(held(b));
+    assert_eq!(groups(&third)[1], (vec![held(a), held(b)], held(b)));
+    third.unpin(held(a));
+    assert_eq!(groups(&third)[1], (vec![following, held(b)], held(b)));
+    assert_eq!(third.shown_in(ViewTarget::Active), Some(a));
+
+    // The one in front that follows closes, as there is one.
+    workspace.fill(Some(following));
+    workspace.unpin(held(a));
+    assert_eq!(
+        groups(&workspace),
+        [main_group, (vec![following], following), inspectors]
+    );
+    assert_eq!(workspace.shown_in(ViewTarget::Active), Some(a));
+
+    workspace.fill(Some(following));
+    workspace.pin(held(a));
+    assert_eq!(workspace.filled(), Some(held(a)));
+    workspace.unpin(held(a));
+    assert_eq!(workspace.filled(), Some(following));
+
+    let before = groups(&workspace);
+    workspace.unpin(held(b));
+    workspace.unpin(main);
+    workspace.pin(compound);
+    assert_eq!(groups(&workspace), before);
+    assert_eq!(workspace.shown_in(ViewTarget::Active), Some(a));
+    workspace.arrange(DockOperation::CloseTab { tab: following }, None);
+    let before = groups(&workspace);
+    workspace.pin(held(a));
+    assert_eq!(groups(&workspace), before);
+}

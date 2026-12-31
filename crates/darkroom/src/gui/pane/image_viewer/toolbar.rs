@@ -85,9 +85,9 @@ impl Toolbar<'_> {
             // The following viewer moves on with the next node asked for; a pinned one is held.
             if self.viewer.target == ViewTarget::Active {
                 let held = TabRef::Viewer(ViewTarget::Node(self.viewer.program_id));
-                Chip::new(self.wid("pin"), "Pin — keep this node in its own tab")
+                Chip::new(self.wid("pin"), "Pin — keep this tab on this node")
                     .show_icon(ui, theme, Icon::Pin)
-                    .on_click(ui, move |_| UiAction::navigate(Navigation::Show(held)));
+                    .on_click(ui, move |_| UiAction::Pin(held));
             }
             let tab = TabRef::Viewer(self.viewer.target);
             let document = self.shown.ctx.document();

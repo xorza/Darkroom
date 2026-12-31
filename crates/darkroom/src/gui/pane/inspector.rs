@@ -2,7 +2,7 @@
 //! scale, in a dock tab ([`crate::core::document::tab_ref::TabRef::Inspector`]).
 //!
 //! The `Selection` tab follows the selection and the node header's inspect button opens it; its
-//! pin opens a tab held on that one node, which closes with the node. Outputs show only their
+//! pin holds that tab on the one node, with which it closes. Outputs show only their
 //! label. Nothing here reads a runtime value — a preview node is how you look at one.
 //!
 //! - **The inspector edits.** An input's row records the node's own field, through
@@ -20,7 +20,6 @@ use palantir::{
 use scenarium::{LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
-use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::worker_record::ExecStatus;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
@@ -45,11 +44,11 @@ use crate::gui::widgets::support;
 /// Most recent log lines shown per node, so the pane stays bounded.
 const LOG_LINE_CAP: usize = 20;
 
-/// Record the inspector tab showing `target`. Its pin raises the tab held on the node.
+/// Record the inspector tab showing `target`. Its pin holds the tab on the node.
 pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
     let theme = ctx.theme();
     Scroll::vertical()
-        .id_salt(("inspector", target))
+        .id(scroll_wid(target))
         .size(SizeSpec::FILL)
         .show(ui, |ui| {
             Panel::vstack()
@@ -115,10 +114,10 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                             Icon::Pin,
                             base.with("pin"),
                             theme.ink.text,
-                            "Pin — keep this node in its own tab",
+                            "Pin — keep this tab on this node",
                         )
                         .show(ui, theme)
-                        .on_click(ui, move |_| UiAction::navigate(Navigation::Show(held)));
+                        .on_click(ui, move |_| UiAction::Pin(held));
                     }
                 });
             // The kind line earns its row only when it says something the title doesn't: an
@@ -262,6 +261,11 @@ fn section(
                 });
             rows(ui);
         });
+}
+
+/// The scroll of the inspector tab showing `target`.
+pub(crate) fn scroll_wid(target: InspectTarget) -> WidgetId {
+    WidgetId::from_hash(("darkroom.inspector.scroll", target))
 }
 
 /// The base every widget id of one inspector tab derives from, while it shows `node`: ids are
@@ -495,6 +499,7 @@ mod tests {
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
+    use crate::core::document::navigation::Navigation;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::worker_record::SkipCause;
     use crate::gui::app::session::test_internals::SessionHarness;
@@ -591,6 +596,81 @@ mod tests {
         });
         let live = |int| InputState::Live(Binding::Const(ConstValue::Int(int)));
         assert_eq!(states, [live(7), live(3)]);
+    }
+
+    /// A pin and an unpin leave the pane as it was: scrolled where it was, and a value typed and not
+    /// entered is taken, as wherever a press leaves a field.
+    #[test]
+    fn a_turned_inspector_keeps_its_scroll_and_its_draft() {
+        use glam::Vec2;
+        use palantir::WheelDelta;
+        use scenarium::{
+            Binding, Compound, CompoundId, ConstValue, InputDecl, InputState, InstancePath,
+            Interface, Numbered, Ports,
+        };
+
+        use crate::core::document::internals::insert_compound;
+        use crate::gui::main_window::dock_panes;
+
+        let mut fixture = DocumentFixture::default();
+        let id = CompoundId::from_u128(1);
+        let inputs = (1..=60).map(|port| {
+            let input = InputDecl::optional("a", DataType::Int);
+            Numbered::new(PortId::new(port), input)
+        });
+        let interface = Interface::new(Ports {
+            inputs: inputs.collect(),
+            outputs: vec![],
+        });
+        insert_compound(&mut fixture.document, id, Compound::new("inner", interface));
+        let node = fixture.add_instance(id);
+        let addr = NodeAddr::new(GraphId::Main, node);
+        let pinned = InspectTarget::Node {
+            addr,
+            through: Some(InstancePath::MAIN),
+        };
+        let mut h =
+            SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Selection)));
+        let port = InputPort::new(node, PortId::new(1));
+        h.apply(GraphIntent::set_input(
+            port,
+            Binding::Const(ConstValue::Int(3)),
+        ));
+        h.apply(GraphIntent::SetSelection {
+            to: [ItemId::Node(node)].into(),
+        });
+        h.prime(3);
+        let base = |target| inspector_wid(target, addr);
+        let top = |h: &SessionHarness, target| {
+            let title = h.ui.rect(base(target).with("title"));
+            title.expect("the inspector shows").min.y
+        };
+        let scroll = |h: &mut SessionHarness, target, by| {
+            let at = h.ui.rect(base(target).with("title")).unwrap().center();
+            h.ui.scroll(at, WheelDelta::pixels(Vec2::new(0.0, by)));
+            h.prime(3);
+        };
+        let start = top(&h, InspectTarget::Selection);
+        scroll(&mut h, InspectTarget::Selection, 12.0);
+        let scrolled = top(&h, InspectTarget::Selection);
+        assert!(scrolled < start, "premise: {scrolled} {start}");
+
+        h.ui.click(test_internals::input_editor(port));
+        h.frame();
+        h.ui.type_text("7");
+        h.frame();
+        h.ui.click(base(InspectTarget::Selection).with("pin"));
+        h.prime(3);
+        let main = h.session.open.document().graphs.main();
+        let typed = InputState::Live(Binding::Const(ConstValue::Int(7)));
+        assert_eq!(main.input_state(port), typed);
+        assert_eq!(top(&h, pinned), scrolled);
+
+        scroll(&mut h, pinned, 20.0);
+        let scrolled = top(&h, pinned);
+        h.ui.click(dock_panes::unpin_wid(TabRef::Inspector(pinned)));
+        h.prime(3);
+        assert_eq!(top(&h, InspectTarget::Selection), scrolled);
     }
 
     /// A port row is 28 px high and as wide as the pane's padding leaves, its name and its value in

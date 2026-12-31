@@ -169,6 +169,12 @@ impl Document {
                     self.workspace.show(tab);
                 }
             }
+            Navigation::Pin(tab) => {
+                if self.holds_tab(tab) {
+                    self.workspace.pin(tab);
+                }
+            }
+            Navigation::Unpin(tab) => self.workspace.unpin(tab),
             Navigation::ViewNode(program_id) => {
                 if self.holds_node(program_id) {
                     self.workspace.view_node(program_id);

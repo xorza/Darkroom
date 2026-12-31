@@ -4,6 +4,12 @@
 //!   sidebar at their right, so the graph they serve stays in view, as Substance Designer docks its 2D View and its Properties beside its graph
 //!   ([interface](https://helpx.adobe.com/substance-3d-designer/using/interface-overview.html)).
 //!   Refused: every tab in the focused group, which covered the graph with its own viewer.
+//! - **A pin turns the tab it is pressed in, and moves nothing.** The following viewer becomes the one
+//!   held on its node, in its place and at its framing, as an inspector keeps its scroll, and the next
+//!   node asked for opens a new following one, as VS Code keeps a preview tab
+//!   ([preview mode](https://code.visualstudio.com/docs/editing/getting-started/userinterface#_preview-mode)).
+//!   The pin in its tab turns it back. There is one tab of each, so a twin elsewhere closes. Refused: a
+//!   second tab in front of the first, which left the view a person had framed.
 
 use scenarium::GraphId;
 use serde::{Deserialize, Serialize};
@@ -38,6 +44,20 @@ impl TabRef {
         match self {
             Self::Graph(_) | Self::Viewer(_) => true,
             Self::Inspector(_) => false,
+        }
+    }
+
+    /// The tab a pinned one was, and is again once unpinned: the viewer or the inspector that
+    /// follows. `None` for a tab that is not pinned.
+    pub(crate) const fn follower(self) -> Option<Self> {
+        match self {
+            Self::Viewer(ViewTarget::Node(_)) => Some(Self::Viewer(ViewTarget::Active)),
+            Self::Inspector(InspectTarget::Node { .. }) => {
+                Some(Self::Inspector(InspectTarget::Selection))
+            }
+            Self::Graph(_)
+            | Self::Viewer(ViewTarget::Active)
+            | Self::Inspector(InspectTarget::Selection) => None,
         }
     }
 

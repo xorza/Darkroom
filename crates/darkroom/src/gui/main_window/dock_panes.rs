@@ -36,6 +36,8 @@ use crate::gui::pane::graph_ui::pane_header;
 use crate::gui::pane::image_viewer::{self, ImageViewer, ViewerLook};
 use crate::gui::pane::inspector;
 use crate::gui::ui_action::{Ui, UiAction};
+use crate::gui::widgets::icon::Icon;
+use crate::gui::widgets::icon_button::IconButton;
 
 /// Everything a pane's body needs, borrowed for one record pass.
 #[derive(Debug)]
@@ -158,6 +160,8 @@ impl DockTabs for DockPanes<'_> {
         }
     }
 
+    /// A pinned tab carries its pin, which a press takes out, as VS Code's does.
+    ///
     /// A compound's tab renames it in place: a double click on the chip, or Rename in its menu,
     /// opens an editor of the name, as Excel's sheet tab does
     /// ([rename a worksheet](https://support.microsoft.com/en-us/office/rename-a-worksheet-3f1f7148-ee83-404d-8ef0-9ff99fbad1f9)).
@@ -165,6 +169,17 @@ impl DockTabs for DockPanes<'_> {
     /// the one that is open as it turns read-only.
     fn chip(&mut self, ui: &mut Ui, tab: TabRef, chip: &TabChip) {
         let TabRef::Graph(GraphId::Compound(compound)) = tab else {
+            if tab.follower().is_some() {
+                IconButton::press(
+                    Icon::Pin,
+                    unpin_wid(tab),
+                    chip.text.color,
+                    "Pinned to this node — unpin",
+                )
+                .inline()
+                .show(ui, self.ctx.theme())
+                .on_click(ui, move |_| UiAction::Unpin(tab));
+            }
             chip.show_label(ui);
             return;
         };
@@ -226,6 +241,11 @@ impl DockTabs for DockPanes<'_> {
             });
         }
     }
+}
+
+/// The pin in the chip of a pinned `tab`.
+pub(crate) fn unpin_wid(tab: TabRef) -> WidgetId {
+    WidgetId::from_hash(("darkroom.dock.unpin", tab))
 }
 
 /// The editor of `compound`'s name in its tab's chip: keyed by the compound, as it has one tab.

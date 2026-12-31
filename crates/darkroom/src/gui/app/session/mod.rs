@@ -128,11 +128,37 @@ impl Session {
                     stage.out.document.push_plan(graph, plan);
                 }
             }
+            UiAction::Pin(held) => {
+                if let Some(follower) = held.follower() {
+                    self.turn_tab(follower, held, Navigation::Pin(held), stage);
+                }
+            }
+            UiAction::Unpin(held) => {
+                if let Some(follower) = held.follower() {
+                    self.turn_tab(held, follower, Navigation::Unpin(held), stage);
+                }
+            }
             UiAction::Viewer { target, action } => {
                 self.main_window.answer_viewer(target, action, stage);
             }
         }
         self.drain(stage.ctx.library(), stage.out);
+    }
+
+    /// Turn the tab `from` into `to` as `turn` says, with what its pane keeps: both or, where the
+    /// document took either tab since the click, neither.
+    fn turn_tab(
+        &mut self,
+        from: TabRef,
+        to: TabRef,
+        turn: Navigation,
+        stage: &mut Stage<'_, AppCtx<'_>>,
+    ) {
+        let document = self.open.document();
+        if document.workspace().layout().find_tab(from).is_some() && document.holds_tab(to) {
+            self.main_window.turn_pane(from, to, stage);
+            stage.out.document.navigate(turn);
+        }
     }
 
     /// Esc acts once for the window: it takes back what any canvas on screen holds, under any

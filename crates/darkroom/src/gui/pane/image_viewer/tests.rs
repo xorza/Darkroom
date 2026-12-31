@@ -136,6 +136,8 @@ struct ViewerFixture {
     out: Requests,
     /// The record passes of the last frame.
     passes: Cell<u32>,
+    /// The tab the pin asked for last.
+    pinned: Cell<Option<TabRef>>,
 }
 
 impl ViewerFixture {
@@ -165,6 +167,7 @@ impl ViewerFixture {
             preferences: ViewerPreferences::default(),
             out: Requests::default(),
             passes: Cell::new(0),
+            pinned: Cell::new(None),
         }
     }
 
@@ -183,6 +186,7 @@ impl ViewerFixture {
             preferences,
             out,
             passes,
+            pinned,
         } = self;
         passes.set(0);
         let report = h.frame_app(&mut ViewerFrame {
@@ -191,6 +195,7 @@ impl ViewerFixture {
             preferences,
             out,
             passes,
+            pinned,
         });
         assert_eq!(h.shown().explicit_id_collision_count(), 0);
         report
@@ -211,6 +216,7 @@ struct ViewerFrame<'a> {
     preferences: &'a mut ViewerPreferences,
     out: &'a mut Requests,
     passes: &'a Cell<u32>,
+    pinned: &'a Cell<Option<TabRef>>,
 }
 
 impl App for ViewerFrame<'_> {
@@ -240,6 +246,7 @@ impl App for ViewerFrame<'_> {
                     self.preferences.mag_filter = to;
                 }
                 UiAction::Document(request) => self.out.document.push(request),
+                UiAction::Pin(tab) => self.pinned.set(Some(tab)),
                 action => panic!("no viewer raises {action:?}"),
             }
         }
@@ -615,11 +622,9 @@ fn an_empty_viewer_draws_in_a_pane_narrower_than_its_margins() {
 /// The bar's controls over a 512 × 256 image in an 800 × 600 pane: 100 % shows one source pixel
 /// a display pixel about the pane's center, where the fit had it, so (400 − 256, 300 − 128); Fit
 /// goes back to following the pane. A backdrop and the sampling toggle write the preferences. The
-/// pin, which the following viewer alone shows, asks for the preview's own tab.
+/// pin, which the following viewer alone shows, asks to hold the tab on the preview.
 #[test]
 fn each_control_sets_what_it_says() {
-    use crate::core::edit::document_request::DocumentRequest;
-
     let mut f = ViewerFixture::new(UVec2::new(800, 600), USize2::new(512, 256));
     let mut viewer = f.viewer();
     f.frame(&mut viewer);
@@ -662,11 +667,8 @@ fn each_control_sets_what_it_says() {
     }
 
     f.click(&mut viewer, "pin");
-    let asked: Vec<_> = f.out.document.drain().collect();
-    assert!(
-        matches!(asked[..], [DocumentRequest::Navigate(Navigation::Show(TabRef::Viewer(ViewTarget::Node(shown))))] if shown == f.inputs.node),
-        "{asked:?}"
-    );
+    let held = TabRef::Viewer(ViewTarget::Node(f.inputs.node));
+    assert_eq!(f.pinned.take(), Some(held));
 }
 
 /// A texture capped below its source draws where the source would: 100 % is one source pixel a

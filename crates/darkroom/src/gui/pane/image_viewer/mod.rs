@@ -180,6 +180,15 @@ impl ImageViewer {
         }
     }
 
+    /// This viewer as its tab turns into `target`'s, on the same node and at the same framing.
+    pub(crate) const fn turned(self, target: ViewTarget) -> Self {
+        Self {
+            target,
+            pan: None,
+            ..self
+        }
+    }
+
     pub(crate) const fn program_id(&self) -> ProgramId {
         self.program_id
     }
@@ -586,6 +595,23 @@ pub(crate) mod internals {
         pub(crate) const fn set_downsample(&mut self, downsample: ImageDownsample) {
             self.downsample = downsample;
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_internals {
+    use super::*;
+
+    impl ImageViewer {
+        /// The framing a person set, `None` being the fit.
+        pub(crate) const fn view(&self) -> Option<Viewport> {
+            self.view
+        }
+    }
+
+    /// The control `key` of the bar of `target`'s viewer.
+    pub(crate) fn control_wid(target: ViewTarget, key: &'static str) -> WidgetId {
+        toolbar::toolbar_wid(target, key)
     }
 }
 

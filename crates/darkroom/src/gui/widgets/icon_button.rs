@@ -18,7 +18,8 @@ enum Kind {
     Mark,
 }
 
-/// One icon in the control icon box with a tooltip. A control is a bare button: no fill at rest,
+/// One icon in the control icon box, or [in a line of text](Self::inline), with a tooltip.
+/// A control is a bare button: no fill at rest,
 /// the hover fill under the pointer, and a tint of its color while [selected](Self::selected). Its
 /// ink is the muted ink at rest, `color` while on or under the pointer, and the disabled ink while
 /// it [answers nothing](Self::disabled); the hover fill is the one a toolbar chip lifts to. Builder
@@ -34,6 +35,7 @@ pub(crate) struct IconButton {
     selected: bool,
     disabled: bool,
     visibility: Visibility,
+    is_inline: bool,
 }
 
 impl IconButton {
@@ -52,6 +54,7 @@ impl IconButton {
             selected: false,
             disabled: false,
             visibility: Visibility::Visible,
+            is_inline: false,
         }
     }
 
@@ -70,7 +73,14 @@ impl IconButton {
             selected: false,
             disabled: false,
             visibility: Visibility::Visible,
+            is_inline: false,
         }
+    }
+
+    /// The button in a line of text, as in a tab, whose height it keeps.
+    pub(crate) const fn inline(mut self) -> Self {
+        self.is_inline = true;
+        self
     }
 
     /// A hidden button keeps its place and answers nothing.
@@ -100,9 +110,14 @@ impl IconButton {
             selected,
             disabled,
             visibility,
+            is_inline,
         } = self;
-        let control = theme.icon.control;
-        let (inset, side) = (control.inset, control.icon);
+        let fit = if is_inline {
+            theme.icon.inline
+        } else {
+            theme.icon.control
+        };
+        let (inset, side) = (fit.inset, fit.icon);
         let (style, sense) = match kind {
             Kind::Press => (press_style(theme, color), Sense::CLICK),
             Kind::Mark => (mark_style(theme, color), Sense::HOVER),
@@ -110,7 +125,7 @@ impl IconButton {
         let button = Button::new()
             .id(wid)
             .visibility(visibility)
-            .size(control.side())
+            .size(fit.side())
             .sense(sense)
             .focusable(false)
             .style(&style)

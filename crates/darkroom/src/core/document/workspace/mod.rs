@@ -242,6 +242,61 @@ impl Workspace {
         });
     }
 
+    /// Turn the open tab that follows into the pinned `tab`, where it stands.
+    pub(super) fn pin(&mut self, tab: TabRef) {
+        if let Some(follower) = tab.follower() {
+            self.turn(follower, tab);
+        }
+    }
+
+    /// Turn the pinned `tab` back into the one that follows, where it stands. A viewer goes on
+    /// showing its node, until another is asked for.
+    pub(super) fn unpin(&mut self, tab: TabRef) {
+        let Some(follower) = tab.follower() else {
+            return;
+        };
+        if let TabRef::Viewer(ViewTarget::Node(program_id)) = tab
+            && self.layout.find_tab(tab).is_some()
+        {
+            self.active_preview = Some(program_id);
+        }
+        self.turn(tab, follower);
+    }
+
+    /// Put `to` in the place of the open tab `from`: its slot, in front or behind, filling the window
+    /// or not, with the focus where it was. A `to` open elsewhere closes, as there is one of each.
+    fn turn(&mut self, from: TabRef, to: TabRef) {
+        if self.layout.find_tab(from).is_none() {
+            return;
+        }
+        if self.filled == Some(from) {
+            self.filled = Some(to);
+        }
+        self.rearrange(None, |layout| {
+            let focused = layout.focused();
+            layout.apply(DockOperation::CloseTab { tab: to });
+            let at = layout.find_tab(from).expect("another tab closed");
+            let front = layout
+                .group(at.group)
+                .expect("an open tab is in a group")
+                .active_tab();
+            layout.apply(DockOperation::FocusGroup { group: at.group });
+            layout.apply(DockOperation::OpenTab { tab: to });
+            layout.apply(DockOperation::MoveTab {
+                tab: to,
+                to: DockDrop::Join {
+                    group: at.group,
+                    idx: at.idx,
+                },
+            });
+            layout.apply(DockOperation::CloseTab { tab: from });
+            if front != from {
+                layout.apply(DockOperation::ActivateTab { tab: front });
+            }
+            layout.apply(DockOperation::FocusGroup { group: focused });
+        });
+    }
+
     /// Make `program_id` the node the following viewer shows, and show that viewer.
     pub(super) fn view_node(&mut self, program_id: ProgramId) {
         self.active_preview = Some(program_id);
