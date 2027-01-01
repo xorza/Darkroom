@@ -10,7 +10,7 @@ use std::{iter, mem, vec};
 use glam::{UVec2, Vec2};
 use palantir::Recording;
 use palantir::{App, Commands, Frame, Key, Modifiers, Sizing, Window, WindowSettings};
-use palantir::{Configure, Menu, Panel, Rect, SystemScale, WidgetId};
+use palantir::{Configure, Menu, Panel, Rect, SystemScale, TextShaper, WidgetId};
 use scenarium::{CompoundId, GraphId, Interface, NodeId};
 
 use crate::core::document::Document;
@@ -93,7 +93,7 @@ impl CanvasHarness {
         Self::over(
             palantir::Harness::builder(SURFACE)
                 .actions()
-                .mono()
+                .shaper(TextShaper::mono())
                 .system_scale(scale)
                 .build(),
             fixture,

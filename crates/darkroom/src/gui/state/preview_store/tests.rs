@@ -8,7 +8,7 @@ use imaginarium::InterleavedImage;
 
 use super::*;
 use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-use palantir::{App, Commands, Frame, Harness, OffscreenHost, Window, WindowSettings};
+use palantir::{App, Commands, Frame, Harness, OffscreenHost, TextShaper, Window, WindowSettings};
 
 use lens::Choice;
 use scenarium::{
@@ -145,7 +145,9 @@ fn native_size_refuses_an_edge_no_texture_holds() {
 /// ask of an image asked for already, or of a node with no value, changes nothing.
 #[test]
 fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
-    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let arena = Harness::builder(UVec2::ONE)
+        .shaper(TextShaper::mono())
+        .build();
     let mut store = PreviewStore::new(wake::internals::noop());
     let node = ProgramId::from(NodeId::unique());
 
@@ -246,7 +248,9 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
 /// newer one still converts, and removing the node's value voids its conversions in flight.
 #[test]
 fn a_previews_value_lives_exactly_as_long_as_its_node() {
-    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let arena = Harness::builder(UVec2::ONE)
+        .shaper(TextShaper::mono())
+        .build();
     let mut store = PreviewStore::new(wake::internals::noop());
     let node = ProgramId::from(NodeId::unique());
     let mut document = document_with_preview(node);
@@ -324,7 +328,9 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
 /// converts under its node's Display where the document shows it.
 #[test]
 fn news_clears_evicts_then_publishes_what_the_document_shows() {
-    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let arena = Harness::builder(UVec2::ONE)
+        .shaper(TextShaper::mono())
+        .build();
     let [node, held, gone] = [(); 3].map(|()| ProgramId::from(NodeId::unique()));
     let document = document_with_display(node, DisplayStretch::Auto);
     let news = |cleared, evicted, published: &[ProgramId]| ValueNews {
@@ -359,7 +365,9 @@ fn news_clears_evicts_then_publishes_what_the_document_shows() {
 /// to Linear converts it again.
 #[test]
 fn a_moved_display_converts_the_image_again_once() {
-    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let arena = Harness::builder(UVec2::ONE)
+        .shaper(TextShaper::mono())
+        .build();
     let mut store = PreviewStore::new(wake::internals::noop());
     let node = ProgramId::from(NodeId::unique());
     // A dim 4 × 4 ramp, 0.01 to 0.025 in steps of 0.001, which the stretch can place.
@@ -431,7 +439,9 @@ impl ShownPreviews {
         let mut nodes = [(); 4].map(|()| ProgramId::from(fixture.add(&func)));
         // The order the store takes previews viewed at one sync in.
         nodes.sort();
-        let arena = Harness::builder(UVec2::ONE).mono().build();
+        let arena = Harness::builder(UVec2::ONE)
+            .shaper(TextShaper::mono())
+            .build();
         let mut store = PreviewStore::new(wake::internals::noop());
         for node in nodes {
             let value = test_internals::image_value(USize2::new(64, 32), ColorFormat::RGB_U8);
@@ -602,7 +612,9 @@ impl CustomValue for Gate {
 fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     type LetGo = fn(&mut PreviewStore, &mut Assets, ProgramId);
 
-    let arena = Harness::builder(UVec2::ONE).mono().build();
+    let arena = Harness::builder(UVec2::ONE)
+        .shaper(TextShaper::mono())
+        .build();
     let node = ProgramId::from(NodeId::unique());
     let (dropped, names) = mpsc::channel();
     let kept = || Card::Unstretched {

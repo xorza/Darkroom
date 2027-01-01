@@ -101,6 +101,7 @@ impl UiAction {
 #[cfg(test)]
 pub(crate) mod test_internals {
     use glam::UVec2;
+    use palantir::TextShaper;
 
     use crate::gui::ui_action::UiAction;
 
@@ -114,6 +115,9 @@ pub(crate) mod test_internals {
 
     /// [`harness`] with mono metrics.
     pub(crate) fn mono_harness(size: UVec2) -> Harness {
-        palantir::Harness::builder(size).actions().mono().build()
+        palantir::Harness::builder(size)
+            .actions()
+            .shaper(TextShaper::mono())
+            .build()
     }
 }

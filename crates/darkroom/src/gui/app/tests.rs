@@ -1,13 +1,16 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path;
+use std::rc::Rc;
 use std::vec;
 
 use super::*;
 use common::{TempDir, fs};
 use glam::UVec2;
 use lens::MlModelPaths;
-use palantir::{AgentWindow, DragValue, Key, PointerButton, WidgetId, WindowCommand};
+use palantir::{
+    AgentWindow, DragValue, Image, Key, Modifiers, PointerButton, WidgetId, WindowCommand,
+};
 use scenarium::{
     Compound, ConstValue, DataType, FileMode, Func, InputPort, Interface, Manifest, Node,
     OutputPort, PortId,
@@ -80,6 +83,39 @@ impl palantir::App for Sent<'_> {
         self.app.update(window, actions, commands);
         if let Some(command) = self.command.take() {
             self.app.run_command(command, commands);
+        }
+    }
+
+    fn record(&self, frame: Frame<'_, UiAction>) {
+        self.app.record(frame);
+    }
+}
+
+/// The app, which asks for the clipboard's image in each update until one is there.
+#[derive(Debug)]
+struct Pasting<'a> {
+    app: &'a mut App,
+    pasted: &'a Rc<RefCell<Option<Image>>>,
+}
+
+impl palantir::App for Pasting<'_> {
+    type Action = UiAction;
+
+    fn update(
+        &mut self,
+        window: &Window,
+        actions: vec::Drain<'_, UiAction>,
+        commands: &mut Commands<UiAction>,
+    ) {
+        self.app.update(window, actions, commands);
+        if self.pasted.borrow().is_none() {
+            let pasted = Rc::clone(self.pasted);
+            commands.paste_image(move |image| {
+                pasted.replace(Some(image));
+                // A paste has to give an action; with nothing held or selected this one does
+                // nothing.
+                UiAction::Escape(Modifiers::NONE)
+            });
         }
     }
 
@@ -2398,8 +2434,8 @@ fn each_dialog_starts_at_what_it_asks_about() {
 fn a_saved_image_holds_the_window() {
     use std::time::Instant;
 
+    use palantir::OffscreenHost;
     use palantir::internals::headless_test_gpu;
-    use palantir::{Image, OffscreenHost};
 
     use crate::gui::frame::app_command::ViewCommand;
 
@@ -2441,14 +2477,16 @@ fn a_saved_image_holds_the_window() {
     };
     host.frame(target.as_target(), &mut sent);
     let started = Instant::now();
-    let copied = loop {
+    let pasted = Rc::new(RefCell::new(None));
+    while pasted.borrow().is_none() {
         assert!(started.elapsed() < Duration::from_secs(10));
-        if let Some(image) = host.clipboard_image() {
-            break image;
-        }
-        host.frame(target.as_target(), &mut app);
-    };
-    assert_eq!(copied.size(), size);
+        let mut pasting = Pasting {
+            app: &mut app,
+            pasted: &pasted,
+        };
+        host.frame(target.as_target(), &mut pasting);
+    }
+    assert_eq!(pasted.take().map(|image| image.size()), Some(size));
 }
 
 /// A paste of a node whose func this build lacks lands nothing and names the func.
