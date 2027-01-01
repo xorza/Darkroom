@@ -26,7 +26,7 @@ pub(crate) enum AppCommand {
     /// viewer.
     OpenImage,
     Run(RunCommand),
-    /// Show the image of one node in the viewer that follows, and run what it takes: in that order, as
+    /// Show the image of one node in its viewer, and run what it takes: in that order, as
     /// the program holds what the viewers show.
     Look(ProgramId),
     /// Pick a file for one of the ML nodes' models, in a blocking dialog.

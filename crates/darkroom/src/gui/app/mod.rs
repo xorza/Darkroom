@@ -1237,7 +1237,7 @@ impl App {
         }
     }
 
-    /// Show `program_id` in the viewer that follows, then run what it takes.
+    /// Show `program_id` in its viewer, then run what it takes.
     fn look(&mut self, program_id: ProgramId) {
         self.session.apply_edits(
             [DocumentRequest::Navigate(Navigation::ViewNode(program_id))],

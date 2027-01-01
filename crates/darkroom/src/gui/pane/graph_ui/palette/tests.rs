@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::*;
 use glam::UVec2;
 use palantir::ColorScheme;
-use palantir::{PointerButton, RgbaF32};
+use palantir::{InputEvent, PointerButton, RgbaF32};
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, SPECIAL_NODES, internals};
 
@@ -232,7 +232,7 @@ fn a_category_is_picked_and_the_typing_goes_on() {
 }
 
 /// The pointer takes the focus to the row it moves onto, and a list the arrow keys scroll under it
-/// at rest does not take it back.
+/// at rest does not take it back. Gone from the window, it leaves the palette as it was.
 #[test]
 fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
     let mut h = CanvasHarness::new(DocumentFixture::with_library(
@@ -257,6 +257,10 @@ fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
     // Off the rows it leaves the focus where it was.
     h.ui.hover(h.ui.rect(SEARCH_ROW_WID).unwrap().center());
     h.prime(2);
+    assert_eq!(focused(&h), 30);
+    h.ui.on_input(InputEvent::PointerLeft);
+    h.prime(2);
+    assert!(h.palette_open());
     assert_eq!(focused(&h), 30);
 }
 

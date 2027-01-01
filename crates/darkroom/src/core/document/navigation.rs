@@ -27,7 +27,7 @@ pub(crate) enum Navigation {
     Pin(TabRef),
     /// Turn this pinned tab back into the one that follows, where it stands.
     Unpin(TabRef),
-    /// Show a node in the viewer that follows.
+    /// Show a node in the viewer held on it, else in the one that follows.
     ViewNode(ProgramId),
     /// Give one tab the whole window, or give the window back to the panes.
     Fill(Option<TabRef>),

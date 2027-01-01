@@ -40,8 +40,8 @@ pub(crate) struct Workspace {
     layout: DockState<TabRef>,
     /// The graph the window's commands act on, one an open tab shows.
     active: GraphId,
-    /// The node the following viewer shows, the one last asked for; `None` until one is, and again
-    /// once its path stops naming a node.
+    /// The node the following viewer shows, the last one asked for that no viewer was held on;
+    /// `None` until one is, and again once its path stops naming a node.
     active_preview: Option<ProgramId>,
     /// The nodes with no Display of their own that viewers show through the auto stretch; one goes
     /// with its node.
@@ -297,10 +297,16 @@ impl Workspace {
         });
     }
 
-    /// Make `program_id` the node the following viewer shows, and show that viewer.
+    /// Bring the viewer held on `program_id` into view, or, with none open, have the following one
+    /// show the node and bring that.
     pub(super) fn view_node(&mut self, program_id: ProgramId) {
-        self.active_preview = Some(program_id);
-        self.show(TabRef::Viewer(ViewTarget::Active));
+        let held = TabRef::Viewer(ViewTarget::Node(program_id));
+        if self.layout.find_tab(held).is_some() {
+            self.show(held);
+        } else {
+            self.active_preview = Some(program_id);
+            self.show(TabRef::Viewer(ViewTarget::Active));
+        }
     }
 
     /// Open or focus `graph`'s tab and make it the active graph. A new tab joins the focused group

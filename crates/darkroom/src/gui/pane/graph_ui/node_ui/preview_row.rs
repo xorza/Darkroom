@@ -95,9 +95,9 @@ pub(super) fn show(ui: &mut Ui, record: &NodeRecord<'_>) {
     if content.is_hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    // The card's one action: show this node's value at full resolution in the viewer that follows
-    // the active preview. Navigation, not a graph edit, as the pane arrangement is the dock's.
-    // Without an image a press reaches the node's body.
+    // The card's one action: show this node's value at full resolution in its viewer. Navigation, not
+    // a graph edit, as the pane arrangement is the dock's. Without an image a press reaches the
+    // node's body.
     if has_image {
         let program_id = node
             .program_id()

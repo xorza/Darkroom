@@ -217,8 +217,7 @@ fn inspect_button(ui: &mut Ui, node: NodeCtx<'_>, visibility: Visibility) {
     });
 }
 
-/// Show this node's image in the viewer that follows, and run what it takes: on while an open viewer
-/// shows it.
+/// Show this node's image in its viewer, and run what it takes: on while an open viewer shows it.
 fn view_button(
     ui: &mut Ui,
     node: NodeCtx<'_>,

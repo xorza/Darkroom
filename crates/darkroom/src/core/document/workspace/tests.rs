@@ -153,6 +153,9 @@ fn a_pin_turns_its_tab_in_place_and_back() {
         [main_group.clone(), (vec![held(a)], held(a)), inspectors]
     );
     assert_eq!(workspace.layout().focused(), focused);
+    let pinned = groups(&workspace);
+    workspace.view_node(a);
+    assert_eq!(groups(&workspace), pinned, "the held viewer shows its node");
     workspace.unpin(held_inspector);
     let inspectors = (vec![inspector], inspector);
 
@@ -163,6 +166,15 @@ fn a_pin_turns_its_tab_in_place_and_back() {
         groups(&workspace),
         [main_group.clone(), (strip, following), inspectors.clone()]
     );
+
+    // The held node asked for again comes forward, over a following viewer that fills the window too,
+    // which stays on its own node.
+    let mut again = workspace.clone();
+    again.fill(Some(following));
+    again.view_node(a);
+    assert_eq!(groups(&again)[1], (vec![held(a), following], held(a)));
+    assert_eq!(again.shown_in(ViewTarget::Active), Some(b));
+    assert_eq!(again.filled(), None);
 
     // Behind the following one, the held one takes its place over, and is not brought forward.
     let mut third = workspace.clone();

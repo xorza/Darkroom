@@ -10,6 +10,10 @@
 //!   ([preview mode](https://code.visualstudio.com/docs/editing/getting-started/userinterface#_preview-mode)).
 //!   The pin in its tab turns it back. There is one tab of each, so a twin elsewhere closes. Refused: a
 //!   second tab in front of the first, which left the view a person had framed.
+//! - **A node asked for shows in the viewer held on it, where one is open**, at the framing it was
+//!   held for, and the following viewer stays on its node. As VS Code goes to the tab a file is open
+//!   in, within a group. Refused: the following viewer for every node, which put a copy of the
+//!   picture in front of the held one.
 
 use scenarium::GraphId;
 use serde::{Deserialize, Serialize};
