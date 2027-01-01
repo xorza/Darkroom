@@ -8,7 +8,6 @@ use scenarium::internals::test_graph::TestGraph;
 use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, SPECIAL_NODES, internals};
 
 use crate::core::document::internals::DocumentFixture;
-use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
 

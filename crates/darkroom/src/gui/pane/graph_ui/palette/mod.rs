@@ -14,7 +14,7 @@ use scenarium::NodeId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::canvas_action::PaletteAction;
+use crate::gui::frame::canvas_action::{CanvasAction, PaletteAction};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
 use crate::gui::pane::graph_ui::aim::Aim;
@@ -25,7 +25,7 @@ use crate::gui::pane::graph_ui::palette::palette_rows::PaletteRows;
 use crate::gui::port_ref::PortRef;
 use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
-use crate::gui::ui_action::Ui;
+use crate::gui::ui_action::{Ui, UiAction};
 
 pub(crate) const SEARCH_FIELD_WID: WidgetId = WidgetId::named("darkroom.palette.search");
 pub(crate) const SEARCH_ROW_WID: WidgetId = WidgetId::named("darkroom.palette.search_row");
@@ -213,9 +213,18 @@ impl NewNodeUi {
     /// Records the palette while open.
     pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
         let size = popup_size(graph_ctx.theme(), ui.display().logical_rect().size);
-        Menu::for_id(canvas::outer_wid(graph_ctx.graph()))
+        let graph = graph_ctx.graph();
+        let in_palette = move |action| UiAction::Canvas {
+            graph,
+            action: CanvasAction::Palette(action),
+        };
+        Menu::for_id(canvas::outer_wid(graph))
             .size((size.w, size.h))
-            .show(ui, |ui| self.palette(graph_ctx).body(ui, &self.search));
+            .show(ui, |ui| {
+                ui.map(in_palette, |ui| {
+                    self.palette(graph_ctx).body(ui, &self.search);
+                });
+            });
     }
 
     fn palette<'a>(&self, graph_ctx: GraphCtx<'a>) -> NodePalette<'a> {

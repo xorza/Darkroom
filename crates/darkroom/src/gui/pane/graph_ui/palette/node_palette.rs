@@ -4,6 +4,7 @@ use std::iter;
 use std::ops::Range;
 
 use glam::Vec2;
+use palantir::widget::Recorder;
 use palantir::{
     Block, Chrome, Configure, Corners, FontWeight, MenuSeparator, Panel, PointerEvent, PointerWake,
     Response, RgbaF32, Scroll, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign,
@@ -18,7 +19,7 @@ use crate::core::document::Document;
 use crate::core::edit::bring_in::{BroughtIn, CarriedFrom, Entered};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::shared_library::{LibraryEntry, SharedLibrary};
-use crate::gui::frame::canvas_action::{CanvasAction, PaletteAction};
+use crate::gui::frame::canvas_action::PaletteAction;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::palette;
 use crate::gui::pane::graph_ui::palette::Search;
@@ -28,8 +29,9 @@ use crate::gui::pane::graph_ui::palette::palette_rows::{
 };
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
-use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::support;
+
+type Ui = palantir::Ui<PaletteAction>;
 
 /// One row of a category's palette list: a library `Func`, a built-in special node, or one of the
 /// document's compounds. One type lets every source sort into one list.
@@ -265,21 +267,16 @@ impl NodePalette<'_> {
     /// Records the search field, the categories beside the rows `search` matches, and the focused
     /// row's description.
     pub(super) fn body(&self, ui: &mut Ui, search: &Search) {
-        let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let palette = move |action| UiAction::Canvas {
-            graph,
-            action: CanvasAction::Palette(action),
-        };
         self.search_row(ui, search);
         MenuSeparator::new().show(ui);
         // The search field holds the focus and its scope takes the arrow keys.
-        ui.on_keys(move |press| palette(PaletteAction::Key(press.key)));
-        ui.on_pointer(PointerWake::MOVE, move |event| {
+        ui.on_keys(|press| PaletteAction::Key(press.key));
+        ui.on_pointer(PointerWake::MOVE, |event| {
             let PointerEvent::Moved(at) = event else {
                 unreachable!("a wake for moves alone brings {event:?}");
             };
-            palette(PaletteAction::Pointer(at))
+            PaletteAction::Pointer(at)
         });
         if search.rows.len() == 0 {
             Panel::vstack()
@@ -300,12 +297,7 @@ impl NodePalette<'_> {
 
     /// The field on the lists' left edge, and what the keys do at the right.
     fn search_row(&self, ui: &mut Ui, search: &Search) {
-        let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
-        let palette = move |action| UiAction::Canvas {
-            graph,
-            action: CanvasAction::Palette(action),
-        };
         Panel::hstack()
             .id(palette::SEARCH_ROW_WID)
             .width(Sizing::FILL)
@@ -323,8 +315,8 @@ impl NodePalette<'_> {
                     .style(&theme.flat_text_edit)
                     .width(Sizing::fill(1.0))
                     .show(ui)
-                    .on_change(ui, move |query| palette(PaletteAction::Search(query)))
-                    .on_end(ui, move |end| palette(PaletteAction::End(end)));
+                    .on_change(ui, PaletteAction::Search)
+                    .on_end(ui, PaletteAction::End);
                 let hint = if search.rows.len() == 0 {
                     "esc close"
                 } else if self.replacing {
@@ -338,7 +330,6 @@ impl NodePalette<'_> {
 
     /// The categories the query matched, under All.
     fn category_list(&self, ui: &mut Ui, search: &Search) {
-        let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
         let sources = self.sources();
         let picked = (search.rows.listing() == Listing::OneCategory)
@@ -356,19 +347,14 @@ impl NodePalette<'_> {
                 Panel::vstack().width(Sizing::FILL).show(ui, |ui| {
                     for (idx, name) in iter::once((None, "All")).chain(named) {
                         let on = picked == idx.map(|_| name);
-                        category_row(ui, theme, idx, name, on).on_click(ui, move |_| {
-                            UiAction::Canvas {
-                                graph,
-                                action: CanvasAction::Palette(PaletteAction::Category(idx)),
-                            }
-                        });
+                        category_row(ui, theme, idx, name, on)
+                            .on_click(ui, move |_| PaletteAction::Category(idx));
                     }
                 });
             });
     }
 
     fn results(&self, ui: &mut Ui, search: &Search) {
-        let graph = self.graph_ctx.graph();
         let theme = self.graph_ctx.theme();
         let sources = self.sources();
         let results = Scroll::vertical()
@@ -401,10 +387,7 @@ impl NodePalette<'_> {
                             categorized: search.rows.listing() == Listing::Ranked,
                         };
                         row.show(ui)
-                            .on_click(ui, move |_| UiAction::Canvas {
-                                graph,
-                                action: CanvasAction::Palette(PaletteAction::Pick(idx)),
-                            })
+                            .on_click(ui, move |_| PaletteAction::Pick(idx))
                             .closes_overlay(ui);
                     }
                 }
@@ -414,7 +397,7 @@ impl NodePalette<'_> {
 
     /// The focused row's whole description, in a strip of one height, so the rows stay put as the
     /// focus moves; a longer one scrolls.
-    fn description(&self, ui: &mut Ui, search: &Search) {
+    fn description(&self, ui: &mut Recorder, search: &Search) {
         let theme = self.graph_ctx.theme();
         let height = theme.text.small.block_height(DESCRIPTION_LINES);
         let focused = search.rows.get(search.focused);
@@ -486,7 +469,7 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    fn show(self, ui: &mut Ui) -> Response {
+    fn show(self, ui: &mut Recorder) -> Response {
         let theme = self.graph_ctx.theme();
         let mut chrome = Chrome {
             corners: Corners::all(theme.radius.control),
@@ -550,7 +533,7 @@ impl Row<'_> {
 
 /// The types a node of `ports` takes, a dash, and those it gives: a dot for each distinct hue of a
 /// side, in declared order, as its ports paint it.
-fn types(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ports: &Ports) {
+fn types(ui: &mut Recorder, graph_ctx: GraphCtx<'_>, ports: &Ports) {
     let theme = graph_ctx.theme();
     let taken = ports.inputs.iter().map(|input| input.data_type);
     let given = ports.outputs.iter().map(|output| output.data_type);
@@ -572,7 +555,7 @@ fn types(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ports: &Ports) {
 }
 
 fn dots(
-    ui: &mut Ui,
+    ui: &mut Recorder,
     graph_ctx: GraphCtx<'_>,
     side: &'static str,
     types: impl Iterator<Item = DataType> + Clone,
@@ -592,7 +575,13 @@ fn dots(
 }
 
 /// A category at the palette's left, filled while its rows are the ones listed.
-fn category_row(ui: &mut Ui, theme: &Theme, idx: Option<usize>, name: &str, on: bool) -> Response {
+fn category_row(
+    ui: &mut Recorder,
+    theme: &Theme,
+    idx: Option<usize>,
+    name: &str,
+    on: bool,
+) -> Response {
     let wid = category_wid(idx);
     let lit = ui.response_for(wid).is_hovered() || on;
     let mut chrome = if lit {
@@ -638,7 +627,7 @@ pub(super) fn row_wid(idx: usize) -> WidgetId {
 /// `text` with the first stretch that matches `query_lc` in semibold, in the accent ink on a
 /// resting row and the body ink on a `lit` one, where the accent falls under 4.5:1. A name whose
 /// fold changes its length draws plain.
-fn name(ui: &mut Ui, theme: &Theme, text: &str, query_lc: &str, lit: bool) {
+fn name(ui: &mut Recorder, theme: &Theme, text: &str, query_lc: &str, lit: bool) {
     let plain = theme.text.body;
     let matched = TextStyle {
         weight: FontWeight::SEMI_BOLD,
@@ -681,7 +670,7 @@ fn match_span(name: &str, query_lc: &str) -> Option<Range<usize>> {
     Some(start..start + query_lc.len())
 }
 
-fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
+fn caption(ui: &mut Recorder, theme: &Theme, category: &str) {
     Text::new(category)
         .style(&theme.text.caption)
         .margin(Spacing::new(
@@ -695,7 +684,7 @@ fn caption(ui: &mut Ui, theme: &Theme, category: &str) {
 
 /// Why the palette lists no row: `query` matches none, or with no query, the `dropped` wire fits
 /// none.
-fn no_match(ui: &mut Ui, theme: &Theme, query: &str, dropped: Option<DroppedEnd<'_>>) {
+fn no_match(ui: &mut Recorder, theme: &Theme, query: &str, dropped: Option<DroppedEnd<'_>>) {
     let body = theme.text.body;
     let hint = theme.text.small_muted;
     Panel::vstack()
