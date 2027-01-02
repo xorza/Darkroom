@@ -63,7 +63,7 @@ fn default_wiring_and_menu_tweak() {
     assert_eq!(open, &title.unselected.hovered);
     assert_ne!(open, &title.unselected.normal);
     assert_eq!(title.unselected.normal.text.color, Some(p.text_muted));
-    assert_eq!(open.to_animated(palantir.base.text).text.color, p.text);
+    assert_eq!(open.text.apply(&palantir.base.text).color, p.text);
     let menu = &palantir.widgets.menu;
     assert_eq!(
         menu.item.defaults.padding,
@@ -303,7 +303,7 @@ fn a_constants_text_reads_over_its_washes() {
                 ("active", &looks.active),
             ] {
                 let ground = look.chrome.paint.fill.as_solid().expect("a solid chip");
-                let text = look.to_animated(palantir.base.text).text.color;
+                let text = look.text.apply(&palantir.base.text).color;
                 let ratio = text.contrast_ratio(layered(fill, ground));
                 assert!(ratio >= 4.5, "{scheme:?} {chip} {wash}: {ratio:.2}:1");
             }
