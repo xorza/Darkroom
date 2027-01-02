@@ -98,7 +98,7 @@ fn a_settled_frame_records_without_allocating() {
     // Each frame asked, as a wake asks one: a frame nothing asked for paints only and records
     // nothing, which would audit nothing.
     let full_frame = |ui: &mut Harness, app: &mut App| {
-        ui.command(|_| {});
+        ui.request_repaint();
         ui.frame_app(app)
     };
     let deadline = Instant::now() + RUN_WAIT;
@@ -431,7 +431,7 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
         for tab in [viewer, TabRef::Graph(GraphId::Main)] {
             let document = test.session.open.document_mut();
             document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
-            test.ui.command(|_| {});
+            test.ui.request_repaint();
             test.prime(3);
             assert_eq!(open(&test), [false; 2], "{tab:?} in front");
         }
@@ -440,7 +440,7 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
         assert_eq!(open(&test), opened);
         let document = test.session.open.document().clone();
         test.session = Session::new(OpenDocument::over(document));
-        test.ui.command(|_| {});
+        test.ui.request_repaint();
         test.prime(3);
         assert_eq!(open(&test), [false; 2], "the menu was the old document's");
     }
@@ -461,7 +461,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
         (RunKind::Asked, false, None),
     ] {
         test.worker_record.set_activity(WorkerActivity::default());
-        test.ui.command(|_| {});
+        test.ui.request_repaint();
         test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
@@ -470,7 +470,7 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
             event_loop: false,
         });
         if shown {
-            test.ui.command(|_| {});
+            test.ui.request_repaint();
             test.frame();
         }
         test.ui.release(PointerButton::Left);

@@ -308,11 +308,11 @@ mod tests {
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ui.command(|_| {});
+        h.ui.request_repaint();
         h.prime(2);
         assert!(says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
         h.ctx.previews.settle(&mut h.ui.assets());
-        h.ui.command(|_| {});
+        h.ui.request_repaint();
         h.prime(2);
         assert!(!says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
     }

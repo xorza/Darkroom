@@ -192,7 +192,7 @@ mod tests {
         // The spinner's own wakes only paint, so each frame that is read is asked for.
         let record = |h: &mut CanvasHarness| {
             for _ in 0..2 {
-                h.ui.command(|_| {});
+                h.ui.request_repaint();
                 h.prime(1);
             }
         };

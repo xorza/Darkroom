@@ -178,7 +178,7 @@ fn a_running_nodes_progress_is_a_line_under_its_name() {
         .progress(ProgramId::from(node_id), RunPhase::Started { at });
     // The spinner's own wakes only paint, so each frame is asked for.
     for _ in 0..2 {
-        h.ui.command(|_| {});
+        h.ui.request_repaint();
         h.prime(1);
     }
     let (track, body) = (h.ui.rect(line).expect("a line"), h.node_rect(node_id));

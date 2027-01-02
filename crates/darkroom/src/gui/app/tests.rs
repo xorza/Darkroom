@@ -1,16 +1,13 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path;
-use std::rc::Rc;
 use std::vec;
 
 use super::*;
 use common::{TempDir, fs};
 use glam::UVec2;
 use lens::MlModelPaths;
-use palantir::{
-    AgentWindow, DragValue, Image, Key, Modifiers, PointerButton, WidgetId, WindowCommand,
-};
+use palantir::{AgentWindow, DragValue, Image, Key, PointerButton, WidgetId, WindowCommand};
 use scenarium::{
     Compound, ConstValue, DataType, FileMode, Func, InputPort, Interface, Manifest, Node,
     OutputPort, PortId,
@@ -91,42 +88,9 @@ impl palantir::App for Sent<'_> {
     }
 }
 
-/// The app, which asks for the clipboard's image in each update until one is there.
-#[derive(Debug)]
-struct Pasting<'a> {
-    app: &'a mut App,
-    pasted: &'a Rc<RefCell<Option<Image>>>,
-}
-
-impl palantir::App for Pasting<'_> {
-    type Action = UiAction;
-
-    fn update(
-        &mut self,
-        window: &Window,
-        actions: vec::Drain<'_, UiAction>,
-        commands: &mut Commands<UiAction>,
-    ) {
-        self.app.update(window, actions, commands);
-        if self.pasted.borrow().is_none() {
-            let pasted = Rc::clone(self.pasted);
-            commands.paste_image(move |image| {
-                pasted.replace(Some(image));
-                // A paste has to give an action; with nothing held or selected this one does
-                // nothing.
-                UiAction::Escape(Modifiers::NONE)
-            });
-        }
-    }
-
-    fn record(&self, frame: Frame<'_, UiAction>) {
-        self.app.record(frame);
-    }
-}
-
 /// A frame whether or not the window owes one.
 fn frame(ui: &mut Harness, app: &mut App) {
-    ui.command(|_| {});
+    ui.request_repaint();
     ui.frame_app(app);
 }
 
@@ -141,7 +105,7 @@ fn press(ui: &mut Harness, app: &mut App, name: &'static str, part: &'static str
 
 /// Frames until the app settles, its jobs and its scans landed.
 fn settle(ui: &mut Harness, app: &mut App) {
-    ui.command(|_| {});
+    ui.request_repaint();
     ui.session(app).settle().unwrap();
     while app.is_busy() {
         // The bound is for a hang alone.
@@ -1069,7 +1033,7 @@ fn a_scripted_open_loads_the_answer_and_the_store_decides_what_persists() {
             Some(document.as_path()),
             "{file:?}"
         );
-        ui.command(|_| {});
+        ui.request_repaint();
         ui.frame_app(&mut app);
         match (&store, file) {
             (PreferencesStore::File(_), File::Valid) => assert_eq!(
@@ -1222,7 +1186,7 @@ fn the_canvas_answers_the_pointer_in_one_record() {
     let Chained { mut counted, node } = chained(ui.assets(), ui.window().waker());
     let document = counted.app.session.open.document();
     let moved_from = document.main_view.node_placements[&node].pos;
-    ui.command(|_| {});
+    ui.request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
@@ -1413,7 +1377,7 @@ fn a_framing_row_lands_in_its_clicks_frame() {
 
     let mut ui = test_internals::harness(UVec2::new(1600, 1000));
     let Chained { mut counted, .. } = chained(ui.assets(), ui.window().waker());
-    ui.command(|_| {});
+    ui.request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
@@ -1425,7 +1389,7 @@ fn a_framing_row_lands_in_its_clicks_frame() {
         .main_view
         .viewport
         .zoom = 2.0;
-    ui.command(|_| {});
+    ui.request_repaint();
     ui.frame_app(&mut counted);
 
     ui.click(wid::zoom_control(GraphId::Main));
@@ -1489,7 +1453,7 @@ fn a_prompt_over_an_open_menu_takes_one_pass_and_the_focus() {
         );
 
         counted.app.hand_over(PathBuf::from("/tmp/handed.darkroom"));
-        ui.command(|_| {});
+        ui.request_repaint();
         counted.passes.set(0);
         ui.frame_app(&mut counted);
         assert_eq!(counted.passes.get(), 1, "by keyboard {by_keyboard}");
@@ -1521,7 +1485,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
 
     let mut ui = test_internals::harness(UVec2::new(1600, 1000));
     let Chained { mut counted, node } = chained(ui.assets(), ui.window().waker());
-    ui.command(|_| {});
+    ui.request_repaint();
     for _ in 0..4 {
         ui.frame_app(&mut counted);
     }
@@ -1561,7 +1525,7 @@ fn a_node_and_its_wires_appear_together_after_an_undo() {
             ui.key(Command::Undo.chord_keys());
         } else {
             counted.app.run_now(AppCommand::Undo);
-            ui.command(|_| {});
+            ui.request_repaint();
         }
         counted.passes.set(0);
         let report = ui.frame_app(&mut counted);
@@ -1765,7 +1729,7 @@ fn a_dialog_goes_with_its_document() {
         app.adopt_document(open);
         raise(&mut app, dialog, compound);
         let frame = |ui: &mut Harness, app: &mut App| {
-            ui.command(|_| {});
+            ui.request_repaint();
             ui.frame_app(app);
             ui.rect(part_wid(dialog, "title")).is_some()
         };
@@ -1811,12 +1775,12 @@ fn a_confirmed_replace_lands_or_says_why_in_its_own_frame() {
         counted.app.adopt_document(open);
         raise(&mut counted.app, "replace", compound);
         for _ in 0..3 {
-            ui.command(|_| {});
+            ui.request_repaint();
             ui.frame_app(&mut counted);
         }
         let document = counted.app.session.open.document_mut();
         document.sides.get_mut(&compound).unwrap().marks.locked = locked;
-        ui.command(|_| {});
+        ui.request_repaint();
         ui.frame_app(&mut counted);
         ui.key(Key::Enter);
         counted.passes.set(0);
@@ -1892,7 +1856,7 @@ fn a_warning_about_an_edit_stands_until_the_next_act() {
     assert_eq!(edit(&mut app, inside, add()), None);
     app.requests.push_app(AppCommand::Undo);
     app.run_commands(&mut Commands::default());
-    ui.command(|_| {});
+    ui.request_repaint();
     ui.frame_app(&mut app);
     assert_eq!(
         app.status.cur().map(|message| message.line),
@@ -2477,16 +2441,14 @@ fn a_saved_image_holds_the_window() {
     };
     host.frame(target.as_target(), &mut sent);
     let started = Instant::now();
-    let pasted = Rc::new(RefCell::new(None));
-    while pasted.borrow().is_none() {
+    let copied = loop {
+        if let Some(image) = host.clipboard_image().unwrap() {
+            break image;
+        }
         assert!(started.elapsed() < Duration::from_secs(10));
-        let mut pasting = Pasting {
-            app: &mut app,
-            pasted: &pasted,
-        };
-        host.frame(target.as_target(), &mut pasting);
-    }
-    assert_eq!(pasted.take().map(|image| image.size()), Some(size));
+        host.frame(target.as_target(), &mut app);
+    };
+    assert_eq!(copied.size(), size);
 }
 
 /// A paste of a node whose func this build lacks lands nothing and names the func.

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::iter;
 
 use glam::Vec2;
-use palantir::{Rect, Size};
+use palantir::{Rect, Size, WidgetId, Window};
 use scenarium::NodeId;
 
 use crate::core::document::graph_view::GraphView;
@@ -60,6 +61,36 @@ struct Measured {
 struct MeasuredOf {
     definitions: u64,
     shape: NodeShape,
+}
+
+/// How far, in logical px, a glyph may stand from where a pass took it to be with nothing to record
+/// again: its offset is a difference of two places on the canvas, which an `f32` holds to 1/128 px
+/// at 100,000 px, so a glyph that moves with its node rounds apart by that much. A 32nd of a pixel
+/// does not show.
+const PLACE_SLACK: f32 = 1.0 / 32.0;
+
+/// Where a pass took the center of `widget` to stand, from the corner of `within`; `None` where it
+/// did not know.
+#[derive(Clone, Copy, Debug)]
+struct TakenPlace {
+    widget: WidgetId,
+    within: WidgetId,
+    center: Option<Vec2>,
+}
+
+impl TakenPlace {
+    /// A widget the layout does not hold stands nowhere else. [`CanvasGeometry::rebuild`] takes each
+    /// place the last layout holds, so a pass starts from `true` and a layout that moves one turns it.
+    fn holds(&self, window: &Window) -> bool {
+        let rects = window
+            .layout_rect(self.widget)
+            .zip(window.layout_rect(self.within));
+        rects.is_none_or(|(widget, within)| {
+            let now = widget.center() - within.min;
+            self.center
+                .is_some_and(|taken| (now - taken).abs().max_element() <= PLACE_SLACK)
+        })
+    }
 }
 
 impl CanvasGeometry {
@@ -134,9 +165,16 @@ impl CanvasGeometry {
         let graph = node.graph_ctx.graph();
         let body = wid::body(graph, node.node_id);
         let size = self.measured.get(&node.node_id).map(|held| held.size);
-        ui.expect_center(body, body, size.map(|size| Vec2::from(size) * 0.5));
-        for glyph in glyphs(node) {
-            ui.expect_center(glyph.wid(graph), body, self.offsets.get(&glyph).copied());
+        let size = size.map(|size| Vec2::from(size) * 0.5);
+        let offsets =
+            glyphs(node).map(|glyph| (glyph.wid(graph), self.offsets.get(&glyph).copied()));
+        for (widget, center) in iter::once((body, size)).chain(offsets) {
+            let taken = TakenPlace {
+                widget,
+                within: body,
+                center,
+            };
+            ui.tracked(taken, TakenPlace::holds);
         }
     }
 
