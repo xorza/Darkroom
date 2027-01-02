@@ -340,8 +340,8 @@ run. Refused: a pass-through node, which changes the graph for layout.
   hover beside the mark, which leaves two rows lit and the description in doubt.
 - **The inspector is a form, not a stack of cards**: headings, and a name and a value column that share
   the pane's width, so a slider has room to be set by. A compound's interface is a table with one row a
-  port, whose buttons show under the pointer in places they keep, and a pane too narrow for its
-  columns scrolls the table alone. Refused: a card a group, a box in a box in a pane; a default on a
+  port, whose handle and buttons show under the pointer in places they keep, and a pane too narrow for
+  its columns scrolls the table alone. Refused: a card a group, a box in a box in a pane; a default on a
   line under its port, which read as another port.
 - **The preferences and the keyboard page are sheets**, one at a time over the whole window, as neither is
   worked in beside a graph. A sheet is solid, as it is read, and it holds the window's chords back, as a

@@ -62,10 +62,6 @@ pub(crate) enum Icon {
     Cross,
     /// Add one: a plus.
     Plus,
-    /// A place earlier: a chevron up (Lucide `chevron-up`).
-    Up,
-    /// A place later: a chevron down (Lucide `chevron-down`).
-    Down,
     /// Delete: a bin with its lid (Lucide `trash`).
     Bin,
     /// Keep in place: a push pin.
@@ -218,8 +214,6 @@ impl Icon {
                     (3.0, 20.0),
                 ],
             ),
-            Self::Up => pen.open(ui, &[(6.0, 15.0), (12.0, 9.0), (18.0, 15.0)]),
-            Self::Down => pen.open(ui, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]),
             Self::Bin => {
                 pen.line(ui, (3.0, 6.0), (21.0, 6.0));
                 pen.open(ui, &[(5.0, 6.0), (6.0, 21.0), (18.0, 21.0), (19.0, 6.0)]);

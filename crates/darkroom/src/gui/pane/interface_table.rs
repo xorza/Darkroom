@@ -8,15 +8,15 @@
 //!   enter and leave.
 
 use palantir::{
-    Block, Checkbox, ComboBox, Configure, Panel, Response, Scroll, Sense, Sizing, Text, TextEdit,
-    TextEvent, VAlign, Visibility, WidgetId,
+    Block, Checkbox, ComboBox, Configure, Panel, ReorderableList, ReorderableRows, Response,
+    Scroll, Sense, Sizing, Text, TextEdit, TextEvent, VAlign, Visibility, WidgetId, WidgetsTheme,
 };
 use scenarium::{CompoundId, DataType, EventDecl, GraphId, InputDecl, Interface, PortId};
 
 use crate::core::edit::compound_intent::{CompoundIntent, Mark};
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
+use crate::core::edit::port_edit::{InterfaceSide, PortEdit};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::node_parts::const_editor::{ConstEditor, ConstField};
 use crate::gui::pane::port_dot::PortDot;
@@ -41,7 +41,7 @@ const SCALARS: [DataType; 6] = [
 const TYPE_WIDTH: f32 = 116.0;
 
 /// The width under which the table scrolls: its fixed columns, and a name of about ten letters.
-const TABLE_WIDTH_MIN: f32 = 420.0;
+const TABLE_WIDTH_MIN: f32 = 384.0;
 
 /// One compound's interface, and whether the library shares it.
 #[derive(Clone, Copy, Debug)]
@@ -63,9 +63,6 @@ struct PortRow<'a> {
     data_type: Option<DataType>,
     /// The declaration of an input, which takes a default.
     input: Option<&'a InputDecl>,
-    /// Whether it is first or last in its list, where a move that way does nothing.
-    first: bool,
-    last: bool,
 }
 
 impl<'a> InterfaceTable<'a> {
@@ -169,17 +166,20 @@ impl<'a> InterfaceTable<'a> {
             .width(Sizing::FILL)
             .gap(theme.space.xs)
             .show(ui, |ui| {
-                let count = rows.len();
-                if count > 0 {
+                if rows.len() > 0 {
                     captions(ui, theme, side, caption);
-                }
-                for (idx, row) in rows.enumerate() {
-                    let row = PortRow {
-                        first: idx == 0,
-                        last: idx + 1 == count,
-                        ..row
-                    };
-                    self.port(ui, row);
+                    ReorderableList::new()
+                        .id(list_wid(self.wid, side))
+                        .gap(theme.space.xs)
+                        .show(ui, |ui, list| {
+                            for row in rows {
+                                self.port(ui, list, row);
+                            }
+                        })
+                        .on_event(ui, move |moved| UiAction::Interface {
+                            compound,
+                            edit: PortEdit::Move { side, moved },
+                        });
                 }
                 Link::new(add_wid(self.wid, side), add)
                     .show(ui, theme)
@@ -187,14 +187,15 @@ impl<'a> InterfaceTable<'a> {
             });
     }
 
-    fn port(self, ui: &mut Ui, row: PortRow<'_>) {
+    fn port(self, ui: &mut Ui, list: &mut ReorderableRows<'_>, row: PortRow<'_>) {
         let PortRow {
             port, name, side, ..
         } = row;
         let (theme, compound) = (self.graph_ctx.app.theme, self.compound);
         let wid = |part| port_wid(self.wid, side, port, part);
         let tools = row_visibility(ui, wid("row"));
-        row_panel(theme, wid("row")).show(ui, |ui| {
+        let shown = list.row(port).id(wid("row")).sense(Sense::HOVER);
+        shown.height(theme.row_height()).show(ui, |ui| {
             let dot = row.data_type.map_or(PortDot::BLANK, |data_type| {
                 PortDot::of(self.graph_ctx, side, data_type)
             });
@@ -218,19 +219,6 @@ impl<'a> InterfaceTable<'a> {
                     .show(ui, |ui| self.default(ui, row, input, tools));
             } else {
                 blank(ui, default_width(theme));
-            }
-            for (icon, part, tooltip, shift, at_end) in [
-                (Icon::Up, "earlier", "Move up", Shift::Earlier, row.first),
-                (Icon::Down, "later", "Move down", Shift::Later, row.last),
-            ] {
-                let shown = if at_end { Visibility::Hidden } else { tools };
-                IconButton::press(icon, wid(part), theme.ink.text, tooltip)
-                    .visibility(shown)
-                    .show(ui, theme)
-                    .on_click(ui, move |_| UiAction::Interface {
-                        compound,
-                        edit: PortEdit::Move { side, port, shift },
-                    });
             }
             let tooltip = "Remove this port, and every wire on it";
             IconButton::press(Icon::Bin, wid("remove"), theme.ink.text, tooltip)
@@ -339,16 +327,21 @@ impl<'a> InterfaceTable<'a> {
             .show(ui, |ui| {
                 Text::new("Trigger").style(&theme.text.caption).show(ui);
                 let tools = row_visibility(ui, wid("row"));
-                row_panel(theme, wid("row")).show(ui, |ui| {
+                let row = Panel::hstack()
+                    .id(wid("row"))
+                    .size((Sizing::FILL, theme.row_height()))
+                    .gap(theme.space.xs)
+                    .child_align(VAlign::Center)
+                    .sense(Sense::HOVER);
+                row.show(ui, |ui| {
+                    // No handle, as an interface has one trigger at most.
+                    let handle = handle_width(ui);
+                    blank(ui, handle);
                     PortDot::BLANK.show(ui, theme, wid("dot"));
                     name_field(ui, theme, wid("name"), &trigger.name)
                         .on_commit(ui, move |name| edit(PortEdit::RenameTrigger(name)));
                     blank(ui, TYPE_WIDTH);
                     blank(ui, default_width(theme));
-                    // No moves, as an interface has one trigger at most.
-                    for _ in 0..2 {
-                        blank(ui, theme.icon.control.side());
-                    }
                     let tooltip = "Remove the trigger, and every wire on it";
                     IconButton::press(Icon::Bin, wid("remove"), theme.ink.text, tooltip)
                         .visibility(tools)
@@ -368,8 +361,6 @@ impl<'a> PortRow<'a> {
             side,
             data_type: None,
             input: None,
-            first: false,
-            last: false,
         }
     }
 }
@@ -382,15 +373,6 @@ fn row_visibility(ui: &Ui, wid: WidgetId) -> Visibility {
     } else {
         Visibility::Hidden
     }
-}
-
-fn row_panel(theme: &Theme, wid: WidgetId) -> Panel {
-    Panel::hstack()
-        .id(wid)
-        .size((Sizing::FILL, theme.row_height()))
-        .gap(theme.space.xs)
-        .child_align(VAlign::Center)
-        .sense(Sense::HOVER)
 }
 
 fn name_field(ui: &mut Ui, theme: &Theme, wid: WidgetId, name: &str) -> Response<TextEvent> {
@@ -406,14 +388,14 @@ fn blank(ui: &mut Ui, width: f32) {
     Block::new().width(width).show(ui);
 }
 
-/// The names of the columns `side` has, over them.
+/// The names of the columns `side` has, over them, and the side's own at the edge the headings keep,
+/// ahead of the handles.
 fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static str) {
     let (type_caption, default_caption) = match side {
         InterfaceSide::Inputs => ("Type", "Default"),
         InterfaceSide::Outputs => ("Type", ""),
         InterfaceSide::Events => ("", ""),
     };
-    let tools = 3.0 * theme.icon.control.side() + 2.0 * theme.space.xs;
     Panel::hstack()
         .width(Sizing::FILL)
         .gap(theme.space.xs)
@@ -422,7 +404,7 @@ fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static s
                 (caption, Sizing::FILL),
                 (type_caption, TYPE_WIDTH.into()),
                 (default_caption, default_width(theme).into()),
-                ("", tools.into()),
+                ("", theme.icon.control.side().into()),
             ] {
                 Text::new(text)
                     .style(&theme.text.caption)
@@ -432,6 +414,13 @@ fn captions(ui: &mut Ui, theme: &Theme, side: InterfaceSide, caption: &'static s
         });
 }
 
+/// The room of a row's handle, ahead of its first column.
+fn handle_width(ui: &mut Ui) -> f32 {
+    ui.theme_part::<WidgetsTheme>()
+        .reorderable_list
+        .handle_width
+}
+
 /// The default column's width: a value field and the button beside it.
 fn default_width(theme: &Theme) -> f32 {
     theme.const_editor.width + theme.space.xs + theme.icon.control.side()
@@ -439,6 +428,10 @@ fn default_width(theme: &Theme) -> f32 {
 
 fn shared_wid(table: WidgetId) -> WidgetId {
     table.with("shared")
+}
+
+fn list_wid(table: WidgetId, side: InterfaceSide) -> WidgetId {
+    table.with(("list", side_name(side)))
 }
 
 fn add_wid(table: WidgetId, side: InterfaceSide) -> WidgetId {
@@ -463,8 +456,8 @@ fn trigger_wid(table: WidgetId, part: &'static str) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
-    use glam::UVec2;
-    use palantir::{Key, Shortcut, ShortcutMods};
+    use glam::{UVec2, Vec2};
+    use palantir::{Key, PointerButton, ReorderableList, Shortcut, ShortcutMods};
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, EventDecl, GraphId, InputDecl,
         InputPort, Interface, NodeAddr, Numbered, PortId, Ports,
@@ -548,8 +541,8 @@ mod tests {
     }
 
     /// Each control of an input's row makes its one edit of the interface: the name typed and
-    /// entered, a type picked from the list, a move past the neighbor below and back, a default set
-    /// from the type's own, typed and cleared.
+    /// entered, a type picked from the list, a move past its neighbor by menu, key and drag, a default
+    /// set from the type's own, typed and cleared.
     #[test]
     fn each_control_of_a_port_makes_its_edit() {
         let mut fixture = DocumentFixture::default();
@@ -594,27 +587,41 @@ mod tests {
         };
 
         // A row's buttons show under the pointer alone, in the places they keep.
-        assert!(!shows(&h, part("later")));
-        let place = h.ui.rect(part("later"));
+        assert!(!shows(&h, part("remove")));
+        let place = h.ui.rect(part("remove"));
         h.ui.hover(h.ui.rect(part("row")).unwrap().center());
         h.prime(2);
-        assert!(shows(&h, part("later")));
-        assert_eq!(h.ui.rect(part("later")), place);
-        assert!(!shows(&h, part("earlier")), "first, it has nowhere to go");
+        assert!(shows(&h, part("remove")));
+        assert_eq!(h.ui.rect(part("remove")), place);
 
         retyped(&mut h, part("name"), "gain");
         expected[0].name = "gain".to_owned();
         assert_eq!(inputs(&h), expected);
 
-        h.ui.click(part("later"));
+        let handle = ReorderableList::handle_id(part("row"));
+        h.ui.click(handle);
+        settle(&mut h);
+        h.ui.click(h.ui.widgets(Some("Move down"))[0].id);
         settle(&mut h);
         expected.swap(0, 1);
         assert_eq!(inputs(&h), expected);
-        h.ui.hover(h.ui.rect(part("row")).unwrap().center());
-        h.prime(2);
-        assert!(!shows(&h, part("later")), "last, it has nowhere to go");
-        h.ui.click(part("earlier"));
+        h.ui.click(part("name"));
         settle(&mut h);
+        h.ui.key(Shortcut::new(ShortcutMods::ALT, Key::ArrowUp));
+        settle(&mut h);
+        expected.swap(0, 1);
+        assert_eq!(inputs(&h), expected, "by key, from a field of the row");
+        let press = h.ui.rect(handle).unwrap().center();
+        h.ui.press(press, PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(press + Vec2::new(0.0, 200.0));
+        h.frame();
+        h.ui.release(PointerButton::Left);
+        settle(&mut h);
+        expected.swap(0, 1);
+        assert_eq!(inputs(&h), expected, "by a drag past the last");
+        assert!(h.shell.undo(), "one entry each");
+        h.prime(3);
         expected.swap(0, 1);
         assert_eq!(inputs(&h), expected);
 

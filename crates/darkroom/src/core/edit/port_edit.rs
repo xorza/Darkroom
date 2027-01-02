@@ -17,6 +17,7 @@
 
 use std::mem;
 
+use palantir::ItemMove;
 use scenarium::{
     CompoundId, ConstValue, DataType, EventDecl, GraphSet, InputDecl, Interface, Library, Numbered,
     OutputDecl, PortId, ValueDomain,
@@ -33,13 +34,6 @@ pub(crate) enum InterfaceSide {
     Outputs,
     /// What an instance fires.
     Events,
-}
-
-/// Which way a [`PortEdit::Move`] moves a port in its list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Shift {
-    Earlier,
-    Later,
 }
 
 /// One change of an interface's ports. [`Self::apply`] gives the interface it leaves, which a
@@ -61,11 +55,10 @@ pub(crate) enum PortEdit {
         port: PortId,
         data_type: DataType,
     },
-    /// Move a port one place in its list; at the end of the list, nothing.
+    /// Move a port in its list, by its places there as the edits before this one leave it.
     Move {
         side: InterfaceSide,
-        port: PortId,
-        shift: Shift,
+        moved: ItemMove,
     },
     Remove {
         side: InterfaceSide,
@@ -194,16 +187,10 @@ impl PortEdit {
                 }
                 InterfaceSide::Events => {}
             },
-            Self::Move { side, port, shift } => match side {
-                InterfaceSide::Inputs => {
-                    shift_port(&mut ports.inputs, |input| input.id == port, shift);
-                }
-                InterfaceSide::Outputs => {
-                    shift_port(&mut ports.outputs, |output| output.id == port, shift);
-                }
-                InterfaceSide::Events => {
-                    shift_port(&mut events.events, |event| event.id == port, shift);
-                }
+            Self::Move { side, moved } => match side {
+                InterfaceSide::Inputs => move_port(&mut ports.inputs, moved),
+                InterfaceSide::Outputs => move_port(&mut ports.outputs, moved),
+                InterfaceSide::Events => move_port(&mut events.events, moved),
             },
             Self::Remove { side, port } => match side {
                 InterfaceSide::Inputs => ports.inputs.retain(|input| input.id != port),
@@ -259,29 +246,22 @@ pub(crate) fn exposed_input(data_type: DataType, consumers: &[&InputDecl]) -> In
     decl
 }
 
-/// Move the item `is` names one place in `items` by `shift`; nothing at the end of the list or
-/// for an item `items` lacks.
-fn shift_port<T>(items: &mut [T], is: impl Fn(&T) -> bool, shift: Shift) {
-    let Some(idx) = items.iter().position(is) else {
-        return;
-    };
-    let to = match shift {
-        Shift::Earlier => idx.checked_sub(1),
-        Shift::Later => (idx + 1 < items.len()).then_some(idx + 1),
-    };
-    if let Some(to) = to {
-        items.swap(idx, to);
+/// Carry `moved` out on `items`; nothing where they no longer have both places.
+fn move_port<T>(items: &mut [T], moved: ItemMove) {
+    if moved.from.max(moved.to) < items.len() {
+        moved.apply(items);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use palantir::ItemMove;
     use scenarium::{
         ConstValue, DataType, EnumId, EnumType, FloatSpan, InputDecl, Interface, Library, Numbered,
         OutputDecl, PortId, Ports,
     };
 
-    use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift, exposed_input};
+    use crate::core::edit::port_edit::{InterfaceSide, PortEdit, exposed_input};
 
     fn interface() -> Interface {
         Interface::new(Ports {
@@ -311,34 +291,22 @@ mod tests {
             .collect()
     }
 
-    /// Each edit by exact result: a move swaps one place and stops at the ends, a retype drops a
-    /// default its type refuses and keeps one it takes, an edit of a port the interface lacks
-    /// changes nothing.
+    /// Each edit by exact result: a move takes the place it names, a retype drops a default its
+    /// type refuses and keeps one it takes, an edit of a port the interface lacks changes nothing.
     #[test]
     fn each_edit_leaves_the_interface_it_names() {
         let base = interface();
         let id = PortId::new;
         let inputs = InterfaceSide::Inputs;
-        let moved = |port, shift| {
-            PortEdit::Move {
-                side: inputs,
-                port: id(port),
-                shift,
-            }
-            .apply(&base, &Library::default())
+        let moved = |from, to| {
+            let (side, moved) = (inputs, ItemMove { from, to });
+            PortEdit::Move { side, moved }.apply(&base, &Library::default())
         };
-        assert_eq!(names(&moved(2, Shift::Earlier)), ["b", "a", "c"]);
-        assert_eq!(names(&moved(2, Shift::Later)), ["a", "c", "b"]);
-        assert_eq!(
-            names(&moved(1, Shift::Earlier)),
-            ["a", "b", "c"],
-            "the first stays first"
-        );
-        assert_eq!(
-            names(&moved(3, Shift::Later)),
-            ["a", "b", "c"],
-            "the last stays last"
-        );
+        assert_eq!(names(&moved(1, 0)), ["b", "a", "c"]);
+        assert_eq!(names(&moved(0, 2)), ["b", "c", "a"]);
+        for (from, to) in [(3, 0), (0, 3)] {
+            assert_eq!(names(&moved(from, to)), ["a", "b", "c"], "no such place");
+        }
 
         let renamed = PortEdit::Rename {
             side: inputs,
@@ -548,8 +516,7 @@ mod tests {
         assert_eq!(with.trigger(), Some(&EventDecl::new("go")));
         let moved = PortEdit::Move {
             side: InterfaceSide::Events,
-            port: id(other),
-            shift: Shift::Earlier,
+            moved: ItemMove { from: 1, to: 0 },
         }
         .apply(&with, &Library::default());
         assert_eq!(events(&moved), strings(&["failed", "done"]));

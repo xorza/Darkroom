@@ -1,7 +1,7 @@
 //! The palantir-side half of the theme: darkroom's palette projected onto
 //! [`palantir::Palette`], and the [`palantir::Theme`] that builds.
 
-use palantir::{Border, FontFamily, Material, TabsTheme, TextStyleOverrides};
+use palantir::{Border, FontFamily, HandleShown, Material, TabsTheme, TextStyleOverrides};
 
 use crate::gui::theme;
 use crate::gui::theme::icon_scale::{self, IconScale};
@@ -65,6 +65,11 @@ pub(super) fn theme(
     // selection's.
     theme.widgets.progress_bar.fill = p.text;
     theme.widgets.progress_bar.thickness = PROGRESS_LINE_THICKNESS;
+
+    // The one list is the interface table, where moving a port is secondary to setting it, and whose
+    // columns stand as far apart as in its rows that do not move.
+    theme.widgets.reorderable_list.handle_shown = HandleShown::HoveredOrFocused;
+    theme.widgets.reorderable_list.handle_gap = m.space.xs;
 
     theme.widgets.tooltip.text = TextStyleOverrides::NONE;
     let menu = &mut theme.widgets.menu;
