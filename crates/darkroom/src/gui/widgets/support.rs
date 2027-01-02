@@ -59,6 +59,7 @@ pub(crate) const fn flush_button(unselected: StatefulLook, selected: StatefulLoo
     ButtonTheme {
         unselected,
         selected,
+        gap: 0.0,
         defaults: SlotDefaults {
             padding: Spacing::ZERO,
             margin: Spacing::ZERO,

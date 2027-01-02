@@ -10,8 +10,8 @@ use common::fs;
 use lens::MlModelPaths;
 use palantir::Recording;
 use palantir::{
-    Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Grid, GridScope,
-    Panel, Preference, RadioGroup, RadioLook, Rect, Sizing, Spacing, Text, TextEdit, TextWrap,
+    Align, Axis, Button, Checkbox, ColorScheme, ComboBox, Configure, DragValue, Glyph, Grid,
+    GridScope, Panel, Preference, RadioGroup, RadioLook, Sizing, Spacing, Text, TextEdit, TextWrap,
     Track, UiCommands, VAlign, WidgetId,
 };
 
@@ -191,14 +191,10 @@ impl PreferencesForm<'_> {
                         options
                             .option(pick)
                             .label(scheme_label(pick))
-                            .show_with(ui, |ui, text| {
-                                let side = text.line_height();
-                                scheme_icon(pick).draw(
-                                    ui,
-                                    Rect::new(0.0, 0.0, side, side),
-                                    text.color,
-                                );
-                            });
+                            .icon(Glyph::Painted(&|ui, text| {
+                                scheme_icon(pick).draw_glyph(ui, text);
+                            }))
+                            .show(ui);
                     }
                 })
                 .on_change(ui, |scheme| prefer(PreferenceEdit::ColorScheme(scheme)))
@@ -464,6 +460,7 @@ mod tests {
     use std::vec;
 
     use glam::{UVec2, Vec2};
+    use palantir::Rect;
     use palantir::{Key, Modifiers, PointerButton};
 
     use crate::gui::frame::sheet::Sheet;

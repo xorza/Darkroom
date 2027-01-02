@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 use common::{Libm, LibmVec2};
 use glam::Vec2;
 use palantir::widget::Recorder;
-use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke};
+use palantir::{Border, LineCap, LineJoin, Rect, RgbaF32, Shape, Size, Stroke, TextStyle};
 
 use crate::gui::theme::icon_scale::{CROSS_SPAN, GRID, STROKE};
 use crate::gui::widgets::support;
@@ -85,6 +85,12 @@ pub(crate) enum Icon {
 }
 
 impl Icon {
+    /// Paint the icon as the [`Glyph`](palantir::Glyph) before a label in `text`, in its ink.
+    pub(crate) fn draw_glyph(self, ui: &mut Recorder, text: &TextStyle) {
+        let side = text.line_height();
+        self.draw(ui, Rect::new(0.0, 0.0, side, side), text.color);
+    }
+
     /// Paint the icon into the square `box_` of the current panel's space, in `color`.
     pub(crate) fn draw(self, ui: &mut Recorder, box_: Rect, color: RgbaF32) {
         let k = box_.size.w.min(box_.size.h) / GRID;

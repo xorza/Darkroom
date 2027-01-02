@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use palantir::{
-    Align, Button, Configure, InternedStr, Panel, Rect, Response, Sizing, Spacing, Text, TextWrap,
-    VAlign, WidgetId, fmt,
+    Align, Button, Configure, Glyph, InternedStr, Panel, Response, Sizing, Spacing, Text,
+    TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 
 use crate::core::io::preferences::recent_documents::RecentDocuments;
@@ -17,6 +17,7 @@ use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::link::Link;
+use palantir::widget::Recorder;
 
 pub(crate) const WID: WidgetId = WidgetId::named("darkroom.start");
 pub(crate) const OPEN_IMAGE_WID: WidgetId = WidgetId::named("darkroom.start.open_image");
@@ -94,24 +95,22 @@ impl Way {
             label,
             command,
         } = self;
-        let side = theme.icon.toolbar.icon;
-        let (inset, height) = (theme.space.lg, 1.5 * theme.row_height());
+        let inset = theme.space.lg;
         Panel::zstack()
             .id_salt(label)
-            .size((WAY_WIDTH, height))
+            .size((WAY_WIDTH, 1.5 * theme.row_height()))
             .show(ui, |ui| {
+                let paint = |ui: &mut Recorder, text: &TextStyle| icon.draw_glyph(ui, text);
                 let mut button = Button::new(label)
                     .id(wid)
+                    .icon(Glyph::Painted(&paint))
                     .text_align(Align::LEFT)
-                    .padding(Spacing::new(2.0 * inset + side, 0.0, inset, 0.0))
+                    .padding((inset, 0.0))
                     .size(Sizing::FILL);
                 if command.is_none() {
                     button = button.style(&theme.primary_button);
                 }
-                let response = button.show_with(ui, |ui, text| {
-                    let at = Rect::new(inset, (height - side) * 0.5, side, side);
-                    icon.draw(ui, at, text.color);
-                });
+                let response = button.show(ui);
                 if let Some(keys) = command.and_then(Command::keys) {
                     let keys = fmt!(ui, "{keys}");
                     Text::new(keys)
