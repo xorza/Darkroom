@@ -3,18 +3,14 @@
 //!
 //! Declared here, not in `gui/`, because every frontend shares
 //! [`RuntimeLibrary`](crate::core::runtime_library::RuntimeLibrary): a document holding a preview
-//! node must still compile. The value crosses threads through the [`WorkerOutbox`], which the
-//! closure captures at library-composition time.
+//! node must still compile. The value goes out among the worker's reports.
 
 use std::mem;
-use std::sync::Arc;
 
 use lens::{Choice, DisplayStretch};
 use scenarium::{
     DataType, Func, FuncId, InputDecl, Invocation, Library, LibraryBuilder, PortId, async_lambda,
 };
-
-use crate::core::worker_outbox::WorkerOutbox;
 
 /// Stable `FuncId` for the preview node. Persisted in documents, so it must never change.
 const PREVIEW_FUNC_ID: FuncId = FuncId::literal("7d08e8c7-fd22-46d4-bb86-c0bd3c9e76fe");
@@ -24,28 +20,25 @@ pub(crate) const VALUE_PORT: PortId = PortId::new(1);
 /// The port of how a preview's picture maps an image to the screen.
 pub(crate) const DISPLAY_PORT: PortId = PortId::new(2);
 
-/// Register the preview func, publishing into `outbox`, and the enum type its Display port takes.
-pub(crate) fn register(library: &mut LibraryBuilder, outbox: Arc<WorkerOutbox>) {
-    library.add(func(outbox));
+/// Register the preview func and the enum type its Display port takes.
+pub(crate) fn register(library: &mut LibraryBuilder) {
+    library.add(func());
     DisplayStretch::register(library);
 }
 
-/// The preview func, whose lambda publishes into `outbox`.
+/// The preview func.
 ///
 /// `sink()` so an ambient run reaches it and refreshes a preview without a seed. `pure()`, so a
 /// run whose inputs fold to the digest it last published under skips it and pulls nothing
 /// upstream: an edit runs the previews it reaches alone.
-pub(crate) fn func(outbox: Arc<WorkerOutbox>) -> Func {
+pub(crate) fn func() -> Func {
     Func::builder(
         PREVIEW_FUNC_ID,
         "Preview",
-        async_lambda!(
-            move |Invocation { ctx, inputs, .. }| { outbox = Arc::clone(&outbox) } => {
-                // The only thing in the invocation that says *which* preview this is.
-                outbox.publish(ctx.cur_program_id(), mem::take(&mut inputs[0]));
-                Ok(())
-            }
-        ),
+        async_lambda!(|Invocation { ctx, inputs, .. }| {
+            ctx.publish(mem::take(&mut inputs[0]));
+            Ok(())
+        }),
     )
     .category("System")
     .sink()

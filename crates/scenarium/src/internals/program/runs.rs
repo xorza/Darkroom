@@ -149,6 +149,7 @@ impl<'a> Runs<'a> {
                     // engine's, tested through it.
                     run: 0,
                     ram_headroom: 0,
+                    held: &[],
                     memory: MemoryProbe::default(),
                 },
                 outcome,

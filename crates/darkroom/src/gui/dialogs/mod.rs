@@ -1,7 +1,7 @@
 //! [`Dialogs`]: the file pickers `App` asks for paths through: the answers a driver queued, then
 //! native ones (rfd) in the window. A cancelled or failed pick returns `None` rather than crashing.
 //! Each starts where what it asks about lies: beside the document, or at the file it stands for.
-//! Project byte⇄type plumbing lives in `crate::core::io::document`.
+//! Project byte⇄type plumbing lives in `crate::core::document_file`.
 
 pub(crate) mod dialog_start;
 
@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::fs;
 
-use crate::core::io::document;
-use crate::core::io::document::document_format::DocumentFormat;
+use crate::core::document_file;
+use crate::core::document_file::document_format::DocumentFormat;
 use crate::gui::dialogs::dialog_start::DialogStart;
 
 /// Where `App`'s path picks are answered: the answers a driver queued, one per ask in order, then
@@ -335,7 +335,7 @@ fn queued_path(ask: &str, answer: DialogAnswer) -> Option<PathBuf> {
 
 /// `path` as a native dialog answers it: as a document keeps one in memory.
 fn absolute(path: PathBuf) -> PathBuf {
-    document::absolute_path(&path).unwrap_or(path)
+    document_file::absolute_path(&path).unwrap_or(path)
 }
 
 /// An ask with no answer of its shape: a cancel, and an error for the driver to report.

@@ -12,7 +12,8 @@ const DARK: &str = include_str!("../../../assets/ayu-graphite-dark.ron");
 const LIGHT: &str = include_str!("../../../assets/ayu-graphite-light.ron");
 
 /// Every color darkroom paints with in one scheme, one field per role, as loaded from that scheme's
-/// file. [`Theme::build`](crate::gui::theme::Theme::build) fills each roster from it.
+/// file. [`SchemeTheme::new`](crate::gui::theme::themes::SchemeTheme::new) fills each roster from
+/// it.
 ///
 /// Every entry is a *resting* color. A port lifts under the pointer by blending toward
 /// [`Self::lift`] (see [`PortTheme::paint`](crate::gui::theme::port_theme::PortTheme::paint)),

@@ -3,16 +3,13 @@
 
 use crate::containers::col::{Col, Idx};
 use crate::exec::program_event::ProgramEvent;
-use crate::identity::program_id::ProgramId;
 
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::compile::compiled_graph::ExecBinding;
-use crate::exec::error::ExecError;
 use crate::exec::idx::{InputIdx, NodeIdx, OutputAddr, OutputIdx};
 use crate::exec::schedule::planner::Planner;
 use crate::exec::schedule::{Delivery, NodeState, RootFlags, RunSchedule};
 use crate::exec::seeds::RunSeeds;
-use crate::identity::NodeId;
 use crate::internals::program::ProgramBuilder;
 
 /// Root inspection for tests asserting on one property at a time.
@@ -70,9 +67,7 @@ fn planning_resets_the_output_half_to_the_programs_pool() {
     schedule.outputs.reset(1);
     schedule.outputs.add_reader(OutputIdx::from_idx(0));
 
-    planner
-        .plan(prog.program(), &RunSeeds::sinks(), &mut schedule)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &RunSeeds::sinks(), &mut schedule);
 
     assert_eq!(
         schedule.outputs.demand.len(),
@@ -317,23 +312,19 @@ fn explicit_seed_overrides_disabled_dependency_for_this_run() {
 
     let mut planner = Planner::default();
     let mut plan = RunSchedule::default();
-    planner
-        .plan(prog.program(), &RunSeeds::sinks(), &mut plan)
-        .unwrap();
+    planner.plan(prog.program(), &RunSeeds::sinks(), &mut plan);
     assert_eq!(plan.states[producer.node_idx], NodeState::Disabled);
     assert_eq!(plan.states[required.node_idx], NodeState::MissingInputs);
     assert_eq!(plan.states[optional.node_idx], NodeState::Cut);
 
-    planner
-        .plan(
-            prog.program(),
-            &RunSeeds {
-                program_ids: vec![producer.program_id],
-                ..RunSeeds::sinks()
-            },
-            &mut plan,
-        )
-        .unwrap();
+    planner.plan(
+        prog.program(),
+        &RunSeeds {
+            program_ids: vec![producer.program_id],
+            ..RunSeeds::sinks()
+        },
+        &mut plan,
+    );
     for program_id in [producer, required, optional] {
         assert_eq!(
             plan.states[program_id.node_idx],
@@ -358,7 +349,7 @@ fn a_dependency_cycle_is_a_broken_contract() {
     prog.node().sink().input(at(1)).outputs(1).add();
     prog.node().input(at(0)).outputs(1).add();
 
-    prog.try_plan(&RunSeeds::sinks()).ok();
+    prog.plan_sinks();
 }
 
 #[test]
@@ -373,9 +364,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
     // One planner and schedule across the calls below: each plan must start from nothing.
     let mut planner = Planner::default();
     let mut p = RunSchedule::default();
-    planner
-        .plan(prog.program(), &RunSeeds::nodes(vec![b.program_id]), &mut p)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &RunSeeds::nodes(vec![b.program_id]), &mut p);
 
     assert_eq!(
         p.process_order,
@@ -394,9 +383,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
 
     // The same seed named twice is still one root.
     let seeds = RunSeeds::nodes(vec![b.program_id, b.program_id]);
-    planner
-        .plan(prog.program(), &seeds, &mut p)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &seeds, &mut p);
     assert_eq!(
         p.roots().collect::<Vec<_>>(),
         [b.node_idx],
@@ -411,9 +398,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
 
     // Seeds named against the program's order still list their roots ascending.
     let seeds = RunSeeds::nodes(vec![b.program_id, a.program_id]);
-    planner
-        .plan(prog.program(), &seeds, &mut p)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &seeds, &mut p);
     assert_eq!(p.roots().collect::<Vec<_>>(), [a.node_idx, b.node_idx]);
     assert_eq!(p.seeded_roots(), vec![a.node_idx, b.node_idx]);
 
@@ -422,9 +407,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         program_ids: vec![b.program_id],
         ..RunSeeds::sinks()
     };
-    planner
-        .plan(prog.program(), &seeds, &mut p)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &seeds, &mut p);
     assert_eq!(p.process_order, [a, b, c].map(|node| node.node_idx));
     assert_eq!(p.seeded_roots(), vec![b.node_idx]);
 
@@ -434,9 +417,7 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         program_ids: vec![c.program_id],
         ..RunSeeds::sinks()
     };
-    planner
-        .plan(prog.program(), &seeds, &mut p)
-        .expect("every seed names an installed node");
+    planner.plan(prog.program(), &seeds, &mut p);
     assert_eq!(
         p.roots().collect::<Vec<_>>(),
         [c.node_idx],
@@ -447,12 +428,6 @@ fn node_seed_schedules_only_its_cone_and_pins_it() {
         vec![c.node_idx],
         "the sinks sweep must not drop the seed the node already carried"
     );
-
-    // A seed id absent from the program is inconsistent caller state: a hard failure.
-    let bogus = ProgramId::from(NodeId::from_u128(0xdead_beef));
-    let seeds = RunSeeds::nodes(vec![bogus]);
-    let err = planner.plan(prog.program(), &seeds, &mut p).unwrap_err();
-    assert!(matches!(err, ExecError::NodeSeedNotFound { program_id } if program_id == bogus));
 }
 
 /// A fired event's subscribers are the run's roots, and an event-source seed's its emitter; a
@@ -469,39 +444,33 @@ fn an_event_seed_roots_its_subscribers_and_an_event_source_roots_its_emitter() {
     };
     let mut planner = Planner::default();
     let mut plan = RunSchedule::default();
-    planner
-        .plan(prog.program(), &RunSeeds::events(vec![event]), &mut plan)
-        .unwrap();
+    planner.plan(prog.program(), &RunSeeds::events(vec![event]), &mut plan);
     assert_eq!(plan.roots().collect::<Vec<_>>(), [subscriber.node_idx]);
     assert_eq!(plan.process_order, [subscriber].map(|node| node.node_idx));
     assert!(plan.event_source_roots().is_empty());
 
-    planner
-        .plan(
-            prog.program(),
-            &RunSeeds {
-                event_sources: true,
-                ..Default::default()
-            },
-            &mut plan,
-        )
-        .unwrap();
+    planner.plan(
+        prog.program(),
+        &RunSeeds {
+            event_sources: true,
+            ..Default::default()
+        },
+        &mut plan,
+    );
     assert_eq!(plan.roots().collect::<Vec<_>>(), [emitter.node_idx]);
     assert_eq!(plan.event_source_roots(), vec![emitter.node_idx]);
     assert_eq!(plan.process_order, [emitter].map(|node| node.node_idx));
 
     // Seeded and an event source: the properties are independent, so one root carries both.
-    planner
-        .plan(
-            prog.program(),
-            &RunSeeds {
-                event_sources: true,
-                program_ids: vec![emitter.program_id],
-                ..Default::default()
-            },
-            &mut plan,
-        )
-        .unwrap();
+    planner.plan(
+        prog.program(),
+        &RunSeeds {
+            event_sources: true,
+            program_ids: vec![emitter.program_id],
+            ..Default::default()
+        },
+        &mut plan,
+    );
     assert_eq!(plan.roots().collect::<Vec<_>>(), [emitter.node_idx]);
     assert_eq!(plan.seeded_roots(), vec![emitter.node_idx]);
     assert_eq!(plan.event_source_roots(), vec![emitter.node_idx]);

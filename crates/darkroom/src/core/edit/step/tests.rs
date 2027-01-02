@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 
 use glam::Vec2;
 use scenarium::{
-    Binding, CacheMode, Compound, CompoundId, ConstValue, DataType, EventPort, GhostBinding,
-    GhostSubscription, GraphId, InputDecl, InputPort, InputState, Interface, NodeId, Numbered,
-    OutputPort, PortId, Ports, RefusedFate, Subscription, SubscriptionState,
+    Binding, CacheMode, Compound, CompoundId, ConstValue, DataType, EventPort, GraphId, InputDecl,
+    InputPort, Interface, NodeId, Numbered, OutputPort, PortId, Ports, RefusedFate, Subscription,
 };
 
 use crate::core::document::compound_side::CompoundSide;
@@ -15,53 +14,19 @@ use crate::core::document::compound_side::SideMarks;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::tie::TieId;
 use crate::core::document::touched::Touched;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::graph_intent::drag_start::DragStart;
+use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::edit::step::change::Change;
-use crate::core::edit::step::graph_step::GraphStep;
 use crate::core::edit::step::set_compound::SetCompound;
 use crate::core::edit::step::set_compound_name::SetCompoundName;
 use crate::core::edit::step::set_definition::SetDefinition;
-use crate::core::edit::step::set_depth::SetDepth;
-use crate::core::edit::step::set_input::SetInput;
 use crate::core::edit::step::set_interface::SetInterface;
-use crate::core::edit::step::set_node::{NodeEntry, SetNode};
-use crate::core::edit::step::set_node_name::SetNodeName;
-use crate::core::edit::step::set_node_property::{PropertyChange, SetNodeProperty};
-use crate::core::edit::step::set_poss::{Move, SetPoss};
-use crate::core::edit::step::set_selection::SetSelection;
 use crate::core::edit::step::set_side::SetSide;
-use crate::core::edit::step::set_subscription::SetSubscription;
-use crate::core::edit::step::set_ties::SetTies;
 use crate::core::edit::step::undo_step::UndoStep;
-use crate::core::edit::step_facts::StepFacts;
-
-const fn main(step: GraphStep) -> UndoStep {
-    UndoStep::Graph {
-        graph: GraphId::Main,
-        step,
-    }
-}
-
-fn set_poss(node_id: NodeId, from: Vec2, to: Vec2) -> UndoStep {
-    main(GraphStep::Poss(SetPoss {
-        moves: vec![Move {
-            item: ItemId::Node(node_id),
-            pos: Change { from, to },
-        }],
-    }))
-}
-
-fn set_input(input: InputPort, from: Option<Binding>, to: Option<Binding>) -> UndoStep {
-    main(GraphStep::Input(Box::new(SetInput {
-        input,
-        state: Change {
-            from: from.into(),
-            to: to.into(),
-        },
-        ties: SetTies::default(),
-    })))
-}
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 /// An interface edit that removes the compound's one input, on which an instance in the main
 /// graph holds a constant: the edit drops it.
@@ -88,237 +53,76 @@ fn interface_port_removal() -> UndoStep {
     )))
 }
 
-fn constant(v: f64) -> Binding {
-    Binding::Const(ConstValue::Float(v))
+/// A document with one of each thing a graph edit writes: two nodes, `a` into `b` through a wire
+/// that runs through `tie`, and a ghost node.
+#[derive(Debug)]
+struct Edited {
+    fixture: DocumentFixture,
+    a: NodeId,
+    b: NodeId,
+    ghost: NodeId,
+    tie: TieId,
 }
 
-fn renamed(node_id: NodeId, from: &str, to: &str) -> UndoStep {
-    main(GraphStep::NodeName(SetNodeName {
-        node_id,
-        name: Change {
-            from: Some(from.into()),
-            to: Some(to.into()),
-        },
-    }))
+impl Edited {
+    fn new() -> Self {
+        let mut fixture = DocumentFixture::default();
+        let [a, b] = [0.0, 200.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+        let wire = fixture.wire(
+            OutputPort::new(a, PortId::new(1)),
+            InputPort::new(b, PortId::new(1)),
+        );
+        let tie = fixture.tie(Vec2::new(100.0, 0.0), [wire]);
+        let ghost = fixture.ghost_node_at(Vec2::ZERO);
+        Self {
+            fixture,
+            a,
+            b,
+            ghost,
+            tie,
+        }
+    }
+
+    /// The step `intent` lands as.
+    fn step(&mut self, intent: GraphIntent) -> UndoStep {
+        intent
+            .commit_one(&mut self.fixture.document, &self.fixture.library)
+            .unwrap()
+            .expect("the edit changes the document")
+    }
 }
 
-/// A removal of a ghost node, which can only be built by reading a document, since it carries
-/// everything the document held about the node.
-fn node_removal() -> UndoStep {
-    let mut fixture = DocumentFixture::default();
-    let node_id = fixture.ghost_node_at(Vec2::ZERO);
-    let entry = NodeEntry::capture(&fixture.document, GraphId::Main, node_id)
-        .expect("the fixture placed it");
-    main(GraphStep::Node(Box::new(SetNode::removal(
-        entry,
-        SetTies::default(),
-    ))))
-}
-
-/// A removal of a tie, read off a document that holds one over a wire.
-fn tie_removal() -> UndoStep {
-    let mut fixture = DocumentFixture::default();
-    let [a, b] = [0.0, 200.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
-    let wire = fixture.wire(
-        OutputPort::new(a, PortId::new(1)),
-        InputPort::new(b, PortId::new(1)),
-    );
-    let tie = fixture.tie(Vec2::new(100.0, 0.0), [wire]);
-    GraphIntent::RemoveTie { tie }
-        .commit_one(&mut fixture.document, &fixture.library)
-        .unwrap()
-        .expect("a held tie's removal is a step")
+fn drag(item: impl Into<ItemId>, to: Vec2) -> GraphIntent {
+    let item = item.into();
+    GraphIntent::MoveSelection {
+        members: [DragStart { item, pos: to }].into(),
+        offset: Vec2::ZERO,
+    }
 }
 
 /// The frame-cost questions, over one representative of every kind, so a wrong answer shows up
-/// here rather than as a save prompt that never fires, a drag that pays for two record passes, or
-/// a removed node's cache entries left behind:
+/// here rather than as a save prompt that never fires, or a drag that compiles each frame:
 ///
-/// - **saved**: navigation (selection, stacking) changes no saved content; graph data and layout do.
-/// - **the rest**: only a node coming or going changes the node set, and a name or a side is all that
-///   a digest reads and a run does not. A move, a tie, a stacking and a selection leave what a
-///   digest reads.
+/// - **Navigation**: a selection and a stacking change no saved content.
+/// - **Layout**: a move and a tie change what no digest reads.
+/// - **Definition**: a name and a side are all that a digest reads and a run does not.
 ///
 /// The cases are matched against every variant, so a new kind does not compile until it has one
-/// here.
+/// here. An edit of a graph answers by what its patch holds, in the test after this.
 #[test]
 fn every_kind_answers_the_frame_questions() {
-    let node_id = NodeId::unique();
-    let port = InputPort::new(node_id, PortId::new(1));
     // (what, step, facts)
     let cases = [
         (
-            "node removal",
-            node_removal(),
-            StepFacts {
-                saved: true,
-                node_set: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
+            "graph edit",
+            {
+                let mut edited = Edited::new();
+                let raised = GraphIntent::Raise { node_id: edited.a };
+                edited.step(raised)
             },
-        ),
-        (
-            "move",
-            set_poss(node_id, Vec2::ZERO, Vec2::new(5.0, 5.0)),
             StepFacts {
-                saved: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "rename",
-            renamed(node_id, "a", "a-much-longer-title"),
-            StepFacts {
-                saved: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "value edit",
-            set_input(port, Some(constant(1.0)), Some(constant(2.0))),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "const editor appears",
-            set_input(port, None, Some(constant(1.0))),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "const editor leaves, as a wire commit does",
-            set_input(port, Some(constant(1.0)), None),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "a kept constant cleared leaves the value column",
-            main(GraphStep::Input(Box::new(SetInput {
-                input: port,
-                state: Change {
-                    from: InputState::Ghost(GhostBinding::from(constant(1.0))),
-                    to: InputState::Unbound,
-                },
-                ties: SetTies::default(),
-            }))),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "a ghost wire cleared, as an unbound input, shows no constant either",
-            main(GraphStep::Input(Box::new(SetInput {
-                input: port,
-                state: Change {
-                    from: InputState::Ghost(GhostBinding::from(Binding::wire(
-                        node_id,
-                        PortId::new(1),
-                    ))),
-                    to: InputState::Unbound,
-                },
-                ties: SetTies::default(),
-            }))),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "selection",
-            main(GraphStep::Selection(SetSelection {
-                toggled: BTreeSet::from([ItemId::Node(node_id)]),
-            })),
-            StepFacts::NONE,
-        ),
-        (
-            "depth",
-            main(GraphStep::Depth(SetDepth {
-                node_id,
-                z: Change { from: 0, to: 7 },
-            })),
-            StepFacts::NONE,
-        ),
-        (
-            "cache mode",
-            main(GraphStep::NodeProperty(SetNodeProperty {
-                node_id,
-                property: PropertyChange::RuntimeCache(Change {
-                    from: CacheMode::NEVER,
-                    to: CacheMode::ALWAYS,
-                }),
-            })),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "subscription",
-            main(GraphStep::Subscription(SetSubscription {
-                subscription: Subscription::new(
-                    EventPort::new(node_id, PortId::new(1)),
-                    NodeId::unique(),
-                ),
-                state: Change {
-                    from: SubscriptionState::Absent,
-                    to: SubscriptionState::Live,
-                },
-                ties: SetTies::default(),
-            })),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "a ghost subscription cleared takes the port it showed",
-            main(GraphStep::Subscription(SetSubscription {
-                subscription: Subscription::new(
-                    EventPort::new(node_id, PortId::new(1)),
-                    NodeId::unique(),
-                ),
-                state: Change {
-                    from: SubscriptionState::Ghost(GhostSubscription::default()),
-                    to: SubscriptionState::Absent,
-                },
-                ties: SetTies::default(),
-            })),
-            StepFacts {
-                saved: true,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
-        ),
-        (
-            "tie removal",
-            tie_removal(),
-            StepFacts {
-                saved: true,
-                ..StepFacts::NONE
+                reach: Reach::Navigation,
+                touched: Touched::Graph(GraphId::Main),
             },
         ),
         (
@@ -327,16 +131,10 @@ fn every_kind_answers_the_frame_questions() {
                 CompoundId::from_u128(9),
                 Compound::new("inner", Interface::default()),
                 CompoundSide::new(&Compound::new("inner", Interface::default()).graph),
-                3,
             ))),
             StepFacts {
-                saved: true,
-                node_set: true,
-                entered_ghosts: 3,
+                reach: Reach::Program,
                 touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
             },
         ),
         (
@@ -351,16 +149,10 @@ fn every_kind_answers_the_frame_questions() {
                     from: GraphView::default(),
                     to: GraphView::default(),
                 },
-                ghosted: 3,
             })),
             StepFacts {
-                saved: true,
-                node_set: true,
-                entered_ghosts: 3,
+                reach: Reach::Program,
                 touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
             },
         ),
         (
@@ -376,9 +168,8 @@ fn every_kind_answers_the_frame_questions() {
                 },
             }),
             StepFacts {
-                saved: true,
-                definition: true,
-                ..StepFacts::NONE
+                reach: Reach::Definition,
+                touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
             },
         ),
         (
@@ -391,122 +182,224 @@ fn every_kind_answers_the_frame_questions() {
                 },
             }),
             StepFacts {
-                saved: true,
-                definition: true,
+                reach: Reach::Definition,
                 touched: Touched::Graph(GraphId::Compound(CompoundId::from_u128(9))),
-                ..StepFacts::NONE
             },
         ),
         (
             "interface edit dropping a constant",
             interface_port_removal(),
             StepFacts {
-                saved: true,
-                dropped: 1,
+                reach: Reach::Program,
                 touched: Touched::Several,
-                program: true,
-                definition: true,
-                ..StepFacts::NONE
             },
         ),
     ];
-    let kind = |step: &UndoStep| {
-        let step = match step {
-            UndoStep::Graph { step, .. } => step,
-            UndoStep::Compound(_) => return 9,
-            UndoStep::Interface(_) => return 10,
-            UndoStep::Side(_) => return 11,
-            UndoStep::Definition(_) => return 12,
-            UndoStep::CompoundName(_) => return 13,
-        };
-        match step {
-            GraphStep::Node(_) => 0,
-            GraphStep::Poss(_) => 1,
-            GraphStep::NodeName(_) => 2,
-            GraphStep::Input(_) => 3,
-            GraphStep::Selection(_) => 4,
-            GraphStep::Depth(_) => 5,
-            GraphStep::NodeProperty(_) => 6,
-            GraphStep::Subscription(_) => 7,
-            GraphStep::Ties(_) => 8,
-        }
+    let kind = |step: &UndoStep| match step {
+        UndoStep::Graph { .. } => 0,
+        UndoStep::Compound(_) => 1,
+        UndoStep::Interface(_) => 2,
+        UndoStep::Side(_) => 3,
+        UndoStep::Definition(_) => 4,
+        UndoStep::CompoundName(_) => 5,
     };
     let covered: BTreeSet<u8> = cases.iter().map(|(_, step, _)| kind(step)).collect();
-    assert_eq!(covered.len(), 14, "a case for every kind");
+    assert_eq!(covered.len(), 6, "a case for every kind");
     for (what, step, expected) in &cases {
         assert!(
             !step.is_noop(),
             "{what}: a degenerate step would pin nothing"
         );
-        // Each graph's step also touches the graph it lands in, the main graph here.
-        let mut facts = *expected;
-        if let UndoStep::Graph { .. } = step {
-            facts.touched = Touched::Graph(GraphId::Main);
-        }
-        assert_eq!(step.facts(), facts, "{what}");
+        assert_eq!(step.facts(), *expected, "{what}");
     }
 }
 
-/// A later frame of a held gesture folds into the open step in place: each member keeps its
-/// first `from` and takes the latest `to`, and one the later frame lacks keeps its last position.
+/// An edit of a graph reaches as far as the furthest thing it changes, and its revert puts the
+/// document back exactly, whatever it changed.
 #[test]
-fn a_held_gesture_absorbs_its_next_frame_in_place() {
-    let (a, b) = (NodeId::unique(), NodeId::unique());
-    let mv = |node_id, from, to| Move {
-        item: ItemId::Node(node_id),
-        pos: Change { from, to },
-    };
-    let mut open = main(GraphStep::Poss(SetPoss {
-        moves: vec![
-            mv(a, Vec2::ZERO, Vec2::new(10.0, 0.0)),
-            mv(b, Vec2::ONE, Vec2::new(11.0, 1.0)),
-        ],
-    }));
-    let elsewhere = UndoStep::Graph {
-        graph: GraphId::Compound(CompoundId::from_u128(1)),
-        step: GraphStep::Poss(SetPoss {
-            moves: vec![mv(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0))],
-        }),
-    };
-    assert!(
-        open.absorbs(&set_poss(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0))),
-        "a frame of the same kind on the same graph"
-    );
-    assert!(
-        !open.absorbs(&elsewhere),
-        "a frame on another graph is no frame of this gesture"
-    );
-    // `a` dragged on to 25; `b` vanished, so the frame no longer carries it.
-    open.absorb(&set_poss(a, Vec2::new(10.0, 0.0), Vec2::new(25.0, 0.0)));
-    let UndoStep::Graph {
-        step: GraphStep::Poss(folded),
-        ..
-    } = &open
-    else {
-        panic!("a folded drag stays a drag: {open:?}");
-    };
-    let halves: Vec<_> = folded
-        .moves
-        .iter()
-        .map(|moved| (moved.item, moved.pos.from, moved.pos.to))
-        .collect();
-    assert_eq!(
-        halves,
-        [
-            (ItemId::Node(a), Vec2::ZERO, Vec2::new(25.0, 0.0)),
-            (ItemId::Node(b), Vec2::ONE, Vec2::new(11.0, 1.0)),
-        ]
-    );
+fn a_graph_edit_reaches_what_it_changes_and_reverts_exactly() {
+    let edited = Edited::new();
+    let Edited {
+        ref fixture,
+        a,
+        b,
+        ghost,
+        tie,
+    } = edited;
+    let free = InputPort::new(a, PortId::new(1));
+    let fed = InputPort::new(b, PortId::new(1));
+    let constant = || Some(Binding::Const(ConstValue::Int(1)));
+    for (what, intent, reach) in [
+        (
+            "a node's removal",
+            GraphIntent::RemoveNode { node_id: a },
+            Reach::Program,
+        ),
+        (
+            "a ghost node's removal",
+            GraphIntent::RemoveNode { node_id: ghost },
+            Reach::Program,
+        ),
+        ("a move", drag(a, Vec2::splat(5.0)), Reach::Layout),
+        (
+            "a move of a tie",
+            drag(tie, Vec2::splat(5.0)),
+            Reach::Layout,
+        ),
+        (
+            "a rename",
+            GraphIntent::RenameNode {
+                node_id: a,
+                to: "longer".to_owned(),
+            },
+            Reach::Definition,
+        ),
+        (
+            "a constant on a free input",
+            GraphIntent::set_input(free, constant()),
+            Reach::Program,
+        ),
+        (
+            "a constant in place of a tied wire",
+            GraphIntent::set_input(fed, constant()),
+            Reach::Program,
+        ),
+        (
+            "a selection",
+            GraphIntent::SetSelection {
+                to: [ItemId::Node(a)].into(),
+            },
+            Reach::Navigation,
+        ),
+        (
+            "a raise",
+            GraphIntent::Raise { node_id: a },
+            Reach::Navigation,
+        ),
+        (
+            "a cache mode",
+            GraphIntent::SetNodeProperty {
+                node_id: a,
+                to: NodeProperty::RuntimeCache(CacheMode::ALWAYS),
+            },
+            Reach::Program,
+        ),
+        (
+            "a disabled flag",
+            GraphIntent::SetNodeProperty {
+                node_id: a,
+                to: NodeProperty::Disabled(true),
+            },
+            Reach::Program,
+        ),
+        (
+            "a subscription",
+            GraphIntent::SetSubscription {
+                subscription: Subscription::new(EventPort::new(a, PortId::new(1)), b),
+                to: true,
+            },
+            Reach::Program,
+        ),
+        (
+            "a tie's removal",
+            GraphIntent::RemoveTie { tie },
+            Reach::Layout,
+        ),
+    ] {
+        let mut document = fixture.document.clone();
+        let step = intent
+            .commit_one(&mut document, &fixture.library)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{what}: no step"));
+        let facts = StepFacts {
+            reach,
+            touched: Touched::Graph(GraphId::Main),
+        };
+        assert_eq!(step.facts(), facts, "{what}");
+        document
+            .validate()
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        let after = document.clone();
+        assert_ne!(after, fixture.document, "{what}");
+        step.revert(&mut document);
+        assert_eq!(document, fixture.document, "{what}: reverted");
+        step.apply(&mut document);
+        assert_eq!(document, after, "{what}: applied again");
+    }
 }
 
-/// A gesture emits one kind of intent, so a frame of another kind is a caller bug, not a fold.
+/// Later edits of a held gesture fold into its open step, whatever they change: a revert of the one
+/// step gives back what was there before the first, and an apply what the last left. An edit of
+/// another graph does not fold.
 #[test]
-#[should_panic(expected = "a gesture cannot fold")]
-fn a_gesture_refuses_a_frame_of_another_kind() {
-    let a = NodeId::unique();
-    let mut open = set_poss(a, Vec2::ZERO, Vec2::ONE);
-    open.absorb(&main(GraphStep::Depth(SetDepth {
-        node_id: a,
-        z: Change { from: 0, to: 1 },
-    })));
+fn a_held_gesture_folds_its_edits_into_one_step() {
+    let mut edited = Edited::new();
+    let Edited { a, b, tie, .. } = edited;
+    let before = edited.fixture.document.clone();
+    let mut open = edited.step(GraphIntent::MoveSelection {
+        members: [a, b]
+            .map(|node_id| DragStart {
+                item: ItemId::Node(node_id),
+                pos: Vec2::ZERO,
+            })
+            .into(),
+        offset: Vec2::new(10.0, 0.0),
+    });
+    // `b` stays at (10, 0) from here on, and each later edit brings in a thing of its own.
+    for intent in [
+        drag(a, Vec2::new(25.0, 0.0)),
+        GraphIntent::Raise { node_id: a },
+        drag(tie, Vec2::new(7.0, 7.0)),
+        GraphIntent::RemoveNode { node_id: b },
+    ] {
+        let step = edited.step(intent);
+        open.absorb(step).expect("one graph's edits fold");
+    }
+    let after = edited.fixture.document.clone();
+    assert_eq!(
+        after.main_view.node_placements[&a].pos,
+        Vec2::new(25.0, 0.0)
+    );
+    let mut document = after.clone();
+    open.revert(&mut document);
+    assert_eq!(document, before);
+    open.apply(&mut document);
+    assert_eq!(document, after);
+
+    let UndoStep::Graph { patch, .. } = open else {
+        panic!("a fold keeps the kind");
+    };
+    let mut elsewhere = UndoStep::Graph {
+        graph: GraphId::Compound(CompoundId::from_u128(1)),
+        patch,
+    };
+    let here = edited.step(drag(a, Vec2::ZERO));
+    elsewhere
+        .absorb(here)
+        .expect_err("an edit of another graph is no frame of this one");
+}
+
+/// A gesture that ends where it started changes nothing, though each of its frames did.
+#[test]
+fn a_gesture_back_at_its_start_is_a_noop() {
+    let mut edited = Edited::new();
+    let a = edited.a;
+    let mut open = edited.step(drag(a, Vec2::splat(5.0)));
+    assert!(!open.is_noop());
+    let back = edited.step(drag(a, Vec2::ZERO));
+    open.absorb(back).expect("one graph's edits fold");
+    assert!(open.is_noop());
+    assert_eq!(open.facts().reach, Reach::Navigation);
+}
+
+/// A replay over a document that something else wrote would lose what it holds, so it is refused.
+#[test]
+#[should_panic(expected = "does not hold what the history left there")]
+fn a_replay_refuses_a_slot_written_past_the_history() {
+    let mut edited = Edited::new();
+    let a = edited.a;
+    let moved = edited.step(drag(a, Vec2::splat(5.0)));
+    let view = &mut edited.fixture.document.main_view;
+    view.node_placements.get_mut(&a).unwrap().pos = Vec2::splat(6.0);
+    moved.revert(&mut edited.fixture.document);
 }

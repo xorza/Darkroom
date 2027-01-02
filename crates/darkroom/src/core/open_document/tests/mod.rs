@@ -16,7 +16,6 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
@@ -28,15 +27,15 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
+use crate::core::document_file;
+use crate::core::document_file::error::{DocumentLoadError, LoadCause, SaveCause};
+use crate::core::document_file::internals::save;
+use crate::core::document_file::saved_paths::SavedPaths;
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
-use crate::core::edit::step_facts::StepFacts;
-use crate::core::io::document;
-use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
-use crate::core::io::document::internals::save;
-use crate::core::io::document::saved_paths::SavedPaths;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 use crate::core::open_document::edit_report::EditReport;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument, Overwrite};
 use crate::core::runtime_library::RuntimeLibrary;
@@ -49,7 +48,7 @@ fn load_returns_the_document_error() {
 
     assert!(matches!(
         error,
-        DocumentLoadError::InvalidExtension { path: error_path } if error_path == path
+        DocumentLoadError { path: error_path, cause: LoadCause::InvalidExtension } if error_path == path
     ));
 }
 
@@ -373,12 +372,10 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     // move, which records no step, touches none.
     let main = EditReport {
         facts: StepFacts {
-            saved: true,
+            reach: Reach::Layout,
             touched: Touched::Graph(GraphId::Main),
-            ..StepFacts::NONE
         },
-        committed: true,
-        refused: None,
+        ..EditReport::default()
     };
 
     let mut drain = |open: &mut OpenDocument, edits: Vec<DocumentRequest>, report: EditReport| {
@@ -420,14 +417,14 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     let pos = |open: &OpenDocument| open.document.main_view.node_placements[&node].pos - start;
     assert_eq!(pos(&open), Vec2::new(20.0, 0.0));
     assert!(open.can_undo());
-    assert_eq!(open.undo(), main);
+    assert_eq!(open.undo().report, main);
     assert_eq!(
         pos(&open),
         Vec2::new(12.0, 0.0),
         "the frame after the batch"
     );
     assert!(open.can_undo());
-    assert_eq!(open.undo(), main);
+    assert_eq!(open.undo().report, main);
     assert_eq!(
         pos(&open),
         Vec2::new(9.0, 0.0),
@@ -435,7 +432,7 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     );
     assert!(open.document.main_view.selected.is_empty());
     assert!(open.can_undo());
-    assert_eq!(open.undo(), main);
+    assert_eq!(open.undo().report, main);
     assert_eq!(
         pos(&open),
         Vec2::ZERO,
@@ -448,30 +445,19 @@ fn only_a_batch_wholly_in_a_gesture_folds_into_it() {
     );
 }
 
-/// A graph's revision moves on a change of its node set alone, not on a move, a selection, or an
-/// edit of another graph; the definition revision on what a digest reads, a name among it, and not
-/// on a move; an edit, its undo and its redo each leave the document dirty.
+/// The definition revision moves on what a digest reads, a name and a node among it, and not on a
+/// move or a selection; an edit, its undo and its redo each leave the document dirty.
 #[test]
 fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
     let fixture = DocumentFixture::sample();
     let node = fixture.node(0);
-    let DocumentFixture {
-        mut document,
-        library,
-    } = fixture;
-    let other = GraphId::Compound(CompoundId::from_u128(5));
-    insert_compound(
-        &mut document,
-        CompoundId::from_u128(5),
-        Compound::new("other", Interface::default()),
-    );
+    let DocumentFixture { document, library } = fixture;
     let mut open = OpenDocument::over(document);
     let mut queue = DocumentQueue::default();
     let mut drain = |open: &mut OpenDocument, intent: GraphIntent| {
         queue.push_graph(GraphId::Main, intent);
         let _ = open.drain_requests(&mut queue, &library);
     };
-    let start = open.graph_revision(GraphId::Main);
 
     let placed = open.document.main_view.node_placements[&node].pos;
     drain(
@@ -491,11 +477,10 @@ fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
         },
     );
     assert_eq!(
-        open.graph_revision(GraphId::Main),
-        start,
-        "a move and a selection keep it"
+        open.definition_revision(),
+        0,
+        "a move and a selection leave each definition"
     );
-    assert_eq!(open.definition_revision(), 0, "and leave each definition");
     assert!(open.is_dirty(), "a move is an edit");
     drain(
         &mut open,
@@ -504,34 +489,22 @@ fn the_revisions_follow_what_they_name_and_every_edit_dirties() {
             to: "Renamed".to_owned(),
         },
     );
-    assert_eq!(open.graph_revision(GraphId::Main), start);
     assert_eq!(open.definition_revision(), 1);
     let _ = open.undo();
     let _ = open.undo();
     assert_eq!(open.definition_revision(), 2, "the rename's undo alone");
 
     drain(&mut open, GraphIntent::RemoveNode { node_id: node });
-    let removed = open.graph_revision(GraphId::Main);
-    assert_ne!(removed, start, "a removal changes the node set");
-    assert_eq!(
-        open.graph_revision(other),
-        GraphRevision::default(),
-        "an edit of the main graph leaves another graph's revision"
-    );
+    assert_eq!(open.definition_revision(), 3);
     open.set_dirty(false);
     let _ = open.undo();
     assert!(open.is_dirty(), "undo dirties");
-    let restored = open.graph_revision(GraphId::Main);
-    assert_ne!(restored, removed, "undo brings the node back");
+    assert_eq!(open.definition_revision(), 4);
 
     open.set_dirty(false);
     let _ = open.redo();
     assert!(open.is_dirty(), "redo dirties");
-    assert_ne!(
-        open.graph_revision(GraphId::Main),
-        restored,
-        "redo takes it out again"
-    );
+    assert_eq!(open.definition_revision(), 5);
 }
 
 /// Esc on a held gesture takes its whole entry back, including an edit that joined it: a node
@@ -771,7 +744,7 @@ fn a_constant_outside_its_span_loads_as_a_ghost() {
 fn the_sample_project_opens_clean() {
     use crate::core::document::sync_state::{DefinitionDigest, Synced};
     use crate::core::runtime_library::RuntimeLibrary;
-    use crate::core::shared_library;
+    use crate::core::shared_library::test_internals::scan;
 
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("sample/sample.darkroom");
     let library = RuntimeLibrary::stock();
@@ -780,7 +753,7 @@ fn the_sample_project_opens_clean() {
     assert!(report.is_empty(), "{report:?}");
     // Each compound it last shared with the library beside it both hold as they shared it: a change
     // to what a digest reads is saved into the sample with it.
-    let shared = shared_library::scan(&sample.parent().unwrap().join("library"));
+    let shared = scan(&sample.parent().unwrap().join("library"));
     let mut shares = 0;
     for (&id, side) in &open.document.sides {
         if let Some(synced) = &side.marks.synced {
@@ -794,9 +767,8 @@ fn the_sample_project_opens_clean() {
         }
     }
     assert_eq!(shares, 1);
-    let mut paths = Vec::new();
-    open.document
-        .for_each_path(|_, path| paths.push(PathBuf::from(path)));
+    let held = open.document.paths();
+    let mut paths: Vec<PathBuf> = held.map(|(_, path)| PathBuf::from(path)).collect();
     paths.sort();
     let inputs = sample.parent().unwrap().join("inputs");
     assert_eq!(
@@ -908,8 +880,8 @@ fn a_layout_that_does_not_load_is_reset_and_reported() {
     assert!(open.is_dirty(), "a save keeps the reset");
 
     assert!(matches!(
-        with_ratio("wide").unwrap_err(),
-        DocumentLoadError::Deserialize { .. }
+        with_ratio("wide").unwrap_err().cause,
+        LoadCause::Deserialize(_)
     ));
 }
 
@@ -1074,7 +1046,7 @@ fn a_save_asks_before_it_writes_over_another_version() {
     fs::write(&path, b"theirs").unwrap();
     let error = save(&mut open, Overwrite::IfUnchanged).unwrap_err();
     assert!(
-        matches!(&error, DocumentSaveError::ChangedOnDisk { path: named } if *named == path),
+        matches!(&error.cause, SaveCause::ChangedOnDisk) && error.path == path,
         "{error:?}"
     );
     assert_eq!(fs::read(&path).unwrap(), b"theirs");
@@ -1101,7 +1073,7 @@ fn a_path_through_a_parent_folder_names_the_folder_itself() {
         .unwrap();
     let argument = dir.join("sub").join("..").join("a.darkroom");
     let open = || {
-        let path = document::absolute_path(&argument).ok()?;
+        let path = document_file::absolute_path(&argument).ok()?;
         let loaded = OpenDocument::load(path, &library).ok()?;
         loaded.open.path().map(Path::to_path_buf)
     };

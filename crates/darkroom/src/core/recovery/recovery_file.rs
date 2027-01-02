@@ -3,7 +3,7 @@
 use scenarium::Manifest;
 use serde::{Deserialize, Serialize};
 
-use crate::core::open_document::OnDisk;
+use crate::core::document_file::on_disk::OnDisk;
 
 /// What a recovery copy holds of an open document, which is a `Document` to write and a
 /// `ReadDocument` read back.

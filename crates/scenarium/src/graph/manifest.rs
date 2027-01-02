@@ -49,6 +49,11 @@ impl Manifest {
         self.funcs.get(&id)
     }
 
+    /// Keeps the declaration of each func `named` holds of.
+    pub fn retain_funcs(&mut self, named: impl Fn(FuncId) -> bool) {
+        self.funcs.retain(|&id, _| named(id));
+    }
+
     /// Iterates in func-id order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (FuncId, &SavedDecl)> {
         self.funcs.iter().map(|(id, saved)| (*id, saved))

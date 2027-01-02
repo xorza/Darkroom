@@ -261,6 +261,9 @@ fn batch_intent_void_runs_keeps_what_is_no_run() {
         },
         WorkerMessage::StartEventLoop,
         WorkerMessage::SetRamHeadroom(7),
+        WorkerMessage::HoldValues {
+            program_ids: vec![],
+        },
         WorkerMessage::EvictCache {
             program_ids: vec![program_id],
         },
@@ -274,6 +277,7 @@ fn batch_intent_void_runs_keeps_what_is_no_run() {
     assert_eq!(intent.cleared, Some(1));
     assert!(matches!(intent.loop_request, Some(LoopCommand::Start)));
     assert_eq!(intent.ram_headroom, Some(7));
+    assert_eq!(intent.hold, Some(vec![]));
     assert_eq!(intent.evict_cache, [program_id]);
 }
 

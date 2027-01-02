@@ -19,16 +19,16 @@
 
 use std::collections::BTreeMap;
 
-use scenarium::{
-    Compound, CompoundId, Graph, GraphId, InputPort, Interface, Library, Manifest, RefusedFate,
-};
+use scenarium::{Compound, CompoundId, Graph, GraphId, InputPort, Interface, Library, RefusedFate};
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::{CompoundSide, SideMarks};
+use crate::core::document::carried::CarriedSet;
+use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::sync_state::{DefinitionDigest, Synced};
 use crate::core::document::tab_ref::TabRef;
-use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered, Taken};
+use crate::core::edit::bring_in::{Entered, Taken};
 use crate::core::edit::error::{EditRefusal, IntentError};
+use crate::core::edit::landing::Landing;
 use crate::core::edit::step::change::Change;
 use crate::core::edit::step::set_compound::SetCompound;
 use crate::core::edit::step::set_compound_name::SetCompoundName;
@@ -61,39 +61,36 @@ pub(crate) enum CompoundIntent {
         id: CompoundId,
         to: String,
     },
-    /// Mark a compound shared, so the library lists it while the document is a library file, or
-    /// take the mark off.
-    SetShared {
-        id: CompoundId,
-        shared: bool,
-    },
     /// Put the library's definition in place of the copy under its id, keeping each instance's
     /// bindings that the library's interface holds, and take out the untouched copies of what the
     /// last one placed that nothing uses now. Boxed: whole definitions.
     Update(Box<Update>),
-    /// Record that compound `id` as it stands is a copy of the library's definition of digest
-    /// `library`, as a publish and a follow do.
-    Synced {
+    /// Change one mark of compound `id`'s place in the library.
+    SetMark {
         id: CompoundId,
-        library: DefinitionDigest,
-    },
-    SetFollows {
-        id: CompoundId,
-        follows: bool,
-    },
-    SetLocked {
-        id: CompoundId,
-        locked: bool,
+        to: Mark,
     },
 }
 
+/// One of a compound's [`SideMarks`](crate::core::document::compound_side::SideMarks), as a
+/// [`CompoundIntent::SetMark`] sets it.
+#[derive(Clone, Debug)]
+pub(crate) enum Mark {
+    /// Whether the library lists it while the document is a library file.
+    Shared(bool),
+    Follows(bool),
+    Locked(bool),
+    /// As it stands it is a copy of the library's definition of this digest, as a publish and a
+    /// follow make it.
+    Synced(DefinitionDigest),
+}
+
 /// What [`CompoundIntent::Update`] puts in: the library's definition under the copy's id with each
-/// definition it places, in any order, and the manifest of their file.
+/// definition it places, in any order.
 #[derive(Clone, Debug)]
 pub(crate) struct Update {
     pub(crate) id: CompoundId,
-    pub(crate) carried: Vec<Carried>,
-    pub(crate) manifest: Manifest,
+    pub(crate) carried: CarriedSet,
 }
 
 #[derive(Clone, Debug)]
@@ -109,8 +106,8 @@ pub(crate) struct NewCompound {
 }
 
 impl CompoundIntent {
-    /// Build and apply this edit against `document`, pushing its step onto `steps`: none for a
-    /// stale one or a no-op. A removal of a compound nodes still place is refused.
+    /// Build and apply this edit against `document`, into `landing`: no step for a stale one or a
+    /// no-op. A removal of a compound nodes still place is refused.
     ///
     /// # Panics
     /// On an `Add` under an id the document holds: ids are minted fresh.
@@ -118,7 +115,7 @@ impl CompoundIntent {
         self,
         document: &mut Document,
         library: &Library,
-        steps: &mut Vec<UndoStep>,
+        landing: &mut Landing,
     ) -> Result<(), IntentError> {
         if let Self::SetInterface { id, .. } | Self::Rename { id, .. } = &self
             && let Some(why) = document.read_only(GraphId::Compound(*id))
@@ -138,14 +135,13 @@ impl CompoundIntent {
                     document.graphs.compound(id).is_none(),
                     "a new compound takes a fresh id"
                 );
-                UndoStep::Compound(Box::new(SetCompound::insertion(
-                    id, compound, side, ghosted,
-                )))
-                .land(document, steps);
+                let insertion = SetCompound::insertion(id, compound, side);
+                landing.land(document, UndoStep::Compound(Box::new(insertion)));
+                landing.losses.entered_ghosts += ghosted;
                 let Some(copied) = copied else {
                     return Ok(());
                 };
-                synced(document, id, copied)
+                mark(document, id, Mark::Synced(copied))
             }
             Self::Remove { id } => {
                 if document.graphs.compound(id).is_none() {
@@ -163,8 +159,8 @@ impl CompoundIntent {
                 }
                 let interface = SetInterface::plan(document, id, *to, library, RefusedFate::Drop);
                 let unwired: Vec<(GraphId, InputPort)> = interface.refused_inputs().collect();
-                UndoStep::Interface(Box::new(interface)).land(document, steps);
-                unwired::take_defaults(document, library, unwired, steps);
+                land_interface(document, interface, landing);
+                unwired::take_defaults(document, library, &unwired, landing);
                 return Ok(());
             }
             Self::Rename { id, to } => {
@@ -183,42 +179,20 @@ impl CompoundIntent {
                     },
                 })
             }
-            Self::SetShared { id, shared } => {
-                let Some(step) = mark(document, id, |marks| marks.shared = shared) else {
-                    return Ok(());
-                };
-                step
-            }
-            Self::Synced { id, library } => {
+            Self::SetMark { id, to } => {
                 if document.graphs.compound(id).is_none() {
                     return Ok(());
                 }
-                synced(document, id, library)
-            }
-            Self::SetFollows { id, follows } => {
-                let Some(step) = mark(document, id, |marks| marks.follows = follows) else {
-                    return Ok(());
-                };
-                step
-            }
-            Self::SetLocked { id, locked } => {
-                let Some(step) = mark(document, id, |marks| marks.locked = locked) else {
-                    return Ok(());
-                };
-                step
+                mark(document, id, to)
             }
             Self::Update(update) => {
-                let Update {
-                    id,
-                    carried,
-                    manifest,
-                } = *update;
+                let Update { id, carried } = *update;
                 if document.graphs.compound(id).is_none() {
                     return Ok(());
                 }
                 // Parsed against this library with the definitions it places: a node of a func
                 // this build lacks becomes a ghost node.
-                let mut entered = Entered::parse(carried, CarriedFrom::Library, library, &manifest);
+                let mut entered = Entered::from_library(carried, library);
                 let copied = entered.library_digest(id);
                 let Taken {
                     definition,
@@ -236,7 +210,7 @@ impl CompoundIntent {
                     .collect();
                 definitions.insert(id, &compound.graph);
                 let last = document.sides[&id].marks.synced.clone();
-                let mut last_placed = document.graphs.placed_first(id);
+                let mut last_placed = document.graphs.placed_first([id]);
                 last_placed.pop();
                 document
                     .graphs
@@ -247,12 +221,12 @@ impl CompoundIntent {
                     .graphs
                     .learn_type_names(&brought.type_names, library);
                 for new in brought.compounds {
-                    Self::Add(Box::new(new)).commit(document, library, steps)?;
+                    Self::Add(Box::new(new)).commit(document, library, landing)?;
                 }
                 let interface = compound.decl.interface.clone();
                 let interface =
                     SetInterface::plan(document, id, interface, library, RefusedFate::Ghost);
-                UndoStep::Interface(Box::new(interface)).land(document, steps);
+                land_interface(document, interface, landing);
                 let side = &document.sides[&id];
                 // Where the person looks and what they picked is theirs, not the library's.
                 let mut view = definition.view;
@@ -274,20 +248,30 @@ impl CompoundIntent {
                         from: side.view.clone(),
                         to: view,
                     },
-                    ghosted,
                 };
-                UndoStep::Definition(Box::new(definition_step)).land(document, steps);
+                if landing.land(document, UndoStep::Definition(Box::new(definition_step))) {
+                    landing.losses.entered_ghosts += ghosted;
+                }
                 if let Some(copied) = copied {
-                    synced(document, id, copied).land(document, steps);
+                    let synced = mark(document, id, Mark::Synced(copied));
+                    landing.land(document, synced);
                 }
                 if let Some(last) = last {
-                    remove_left(document, &last_placed, &last.local, steps);
+                    remove_left(document, &last_placed, &last.local, landing);
                 }
                 return Ok(());
             }
         };
-        step.land(document, steps);
+        landing.land(document, step);
         Ok(())
+    }
+}
+
+/// Land an interface edit with the bindings it refuses.
+fn land_interface(document: &mut Document, interface: SetInterface, landing: &mut Landing) {
+    let losses = interface.losses();
+    if landing.land(document, UndoStep::Interface(Box::new(interface))) {
+        landing.losses += losses;
     }
 }
 
@@ -298,7 +282,7 @@ fn remove_left(
     document: &mut Document,
     placed: &[CompoundId],
     last: &DefinitionDigest,
-    steps: &mut Vec<UndoStep>,
+    landing: &mut Landing,
 ) {
     for &id in placed.iter().rev() {
         let side = &document.sides[&id];
@@ -312,35 +296,31 @@ fn remove_left(
                 .find_tab(TabRef::Graph(GraphId::Compound(id)))
                 .is_none();
         if left {
-            UndoStep::Compound(Box::new(SetCompound::removal(document, id))).land(document, steps);
+            let removal = SetCompound::removal(document, id);
+            landing.land(document, UndoStep::Compound(Box::new(removal)));
         }
     }
 }
 
-/// The step that records compound `id` as it stands in `document`, which holds it, as a copy of the
-/// library's definition of digest `library`. The local half is read off the document, as an instance
-/// inside may place a compound the document holds in a form of its own.
-fn synced(document: &Document, id: CompoundId, library: DefinitionDigest) -> UndoStep {
-    let local = DefinitionDigest::of(&document.graphs, id);
-    mark(document, id, |marks| {
-        marks.synced = Some(Synced { library, local });
-    })
-    .expect("a held compound has a side")
-}
-
-/// The step that changes compound `id`'s marks as `edit` does, or `None` if the document lacks it.
-fn mark(
-    document: &Document,
-    id: CompoundId,
-    edit: impl FnOnce(&mut SideMarks),
-) -> Option<UndoStep> {
-    let from = document.sides.get(&id)?.marks.clone();
-    let mut to = from.clone();
-    edit(&mut to);
-    Some(UndoStep::Side(SetSide {
+/// The step that sets one mark of compound `id`, which `document` holds.
+fn mark(document: &Document, id: CompoundId, to: Mark) -> UndoStep {
+    let from = document.sides[&id].marks.clone();
+    let mut marks = from.clone();
+    match to {
+        Mark::Shared(shared) => marks.shared = shared,
+        Mark::Follows(follows) => marks.follows = follows,
+        Mark::Locked(locked) => marks.locked = locked,
+        // The local half is read off the document, as an instance inside may place a compound the
+        // document holds in a form of its own.
+        Mark::Synced(library) => {
+            let local = DefinitionDigest::of(&document.graphs, id);
+            marks.synced = Some(Synced { library, local });
+        }
+    }
+    UndoStep::Side(SetSide {
         id,
-        marks: Change { from, to },
-    }))
+        marks: Change { from, to: marks },
+    })
 }
 
 #[cfg(test)]

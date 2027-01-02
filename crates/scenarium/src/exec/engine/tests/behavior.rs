@@ -310,7 +310,8 @@ async fn a_node_kept_while_memory_allows_is_served_and_stamped_by_its_run() {
 /// reads it, and keeps what is read and what is kept always: with no memory left, `src` (a
 /// 64-byte blob) survives until `mid` reads it and `mid` (its 64 bytes and 64 more) until `Print`
 /// does, so `Print` sees 128 bytes; after the run both are gone, while `pinned`, kept always, is
-/// served.
+/// served. Once the host holds what `Print` reads, `mid` stays and a run is served from it, and
+/// `src`, which feeds none the host holds, still goes; a held id of another program holds nothing.
 #[tokio::test]
 async fn memory_pressure_drops_what_no_later_node_reads() {
     let mut g = TestGraph::new();
@@ -342,6 +343,17 @@ async fn memory_pressure_drops_what_no_later_node_reads() {
     assert!(e.engine.slot(e.id("src")).output_values().is_none());
     assert!(e.engine.slot(e.id("mid")).output_values().is_none());
     assert!(e.engine.slot(e.id("pinned")).output_values().is_some());
+
+    let absent = ProgramId::from(NodeId::from_u128(0xdead));
+    e.engine.hold_values(vec![absent, e.id("Print")]);
+    assert_eq!(e.run_sinks().await.ran().len(), 4);
+    assert!(e.engine.slot(e.id("src")).output_values().is_none());
+    assert!(e.engine.slot(e.id("mid")).output_values().is_some());
+    let run = e.run_sinks().await;
+    assert!(run.cached().contains(&"mid"), "{:?}", run.cached());
+    e.engine.hold_values(vec![absent]);
+    e.run_sinks().await;
+    assert!(e.engine.slot(e.id("mid")).output_values().is_none());
 
     let run = e.run_sinks().await;
     let mut ran = run.ran();
@@ -404,7 +416,7 @@ fn a_warm_run_allocates_nothing_and_yields_only_before_what_it_serves() {
             },
             &mut outcome,
         ));
-        finished.output.expect("the run completes");
+        let () = finished.output;
         polls = finished.polls;
     };
     run();

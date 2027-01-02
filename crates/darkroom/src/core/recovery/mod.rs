@@ -36,8 +36,8 @@ use thiserror::Error;
 
 use crate::core::document::Document;
 use crate::core::document::read_document::ReadDocument;
-use crate::core::io::document;
-use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
+use crate::core::document_file;
+use crate::core::document_file::error::{DocumentSaveError, LoadCause, SaveCause};
 use crate::core::off_frame::OffFrame;
 use crate::core::open_document::OpenDocument;
 use crate::core::recovery::recovery_copy::RecoveryCopy;
@@ -110,7 +110,7 @@ pub(crate) enum UnreadCopyError {
     #[error("it could not be claimed")]
     Claim(#[source] io::Error),
     #[error(transparent)]
-    Load(#[from] DocumentLoadError),
+    Load(#[from] LoadCause),
 }
 
 impl fmt::Debug for Recovery {
@@ -245,7 +245,7 @@ impl Recovery {
         let path = self.copy.file.clone();
         let wake = Arc::clone(&self.wake);
         self.writing = Some(OffFrame::spawn("recovery-write", wake, move || {
-            write(&contents, path)
+            write(&contents, &path)
         }));
     }
 
@@ -335,10 +335,10 @@ impl LeftBehind {
     }
 }
 
-fn write(contents: &RecoveryFile<Document>, path: PathBuf) -> Result<(), DocumentSaveError> {
-    let text = document::encode_text(contents, &path)?;
-    fs::publish_bytes(&path, &text, PublicationMode::Durable)
-        .map_err(|source| DocumentSaveError::Publish { path, source })
+fn write(contents: &RecoveryFile<Document>, path: &Path) -> Result<(), DocumentSaveError> {
+    document_file::encode_text(contents)
+        .and_then(|text| Ok(fs::publish_bytes(path, &text, PublicationMode::Durable)?))
+        .map_err(|cause: SaveCause| cause.at(path))
 }
 
 /// The copies in `folder` no session holds, the newest first and at most [`LEFT_COUNT_MAX`]; the

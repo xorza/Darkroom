@@ -16,7 +16,7 @@
 //!   to share must remember to do, and which passes an edit of the outer copy for shared.
 //! - **A change of form that is no edit settles the copy**: a load, a save and a reconcile rewrite
 //!   paths, defaults and ghosts, and each takes what was untouched before it for untouched after
-//!   it ([`Document::settle`](crate::core::document::Document::settle)). So a file holds the digest
+//!   it ([`UntouchedDigests`]). So a file holds the digest
 //!   of the form it writes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -43,7 +43,7 @@ impl DefinitionDigest {
         Self {
             whole: graphs.digest(id),
             own: graphs
-                .placed_first(id)
+                .placed_first([id])
                 .into_iter()
                 .map(|placed| (placed, graphs.own_digest(placed)))
                 .collect(),
@@ -60,21 +60,70 @@ pub(crate) struct Synced {
     pub(crate) local: DefinitionDigest,
 }
 
-/// The digests that are as at the last share that holds them: what a change of form that is no edit
-/// settles ([`Document::settle`]).
+/// The digests of a document that are as at the last share that holds them: read before a change of
+/// form that is no edit, and settled after it.
 #[derive(Debug, Default)]
 pub(crate) struct UntouchedDigests {
     /// The compounds whose whole digest is.
-    pub(crate) whole: Vec<CompoundId>,
-    pub(crate) own: Vec<OwnUntouched>,
+    whole: Vec<CompoundId>,
+    own: Vec<OwnUntouched>,
+}
+
+impl UntouchedDigests {
+    pub(crate) fn of(document: &Document) -> Self {
+        let graphs = &document.graphs;
+        let mut untouched = Self::default();
+        for (&id, side) in &document.sides {
+            let Some(synced) = &side.marks.synced else {
+                continue;
+            };
+            if graphs.compound(id).is_none() {
+                continue;
+            }
+            if graphs.digest(id) == synced.local.whole {
+                untouched.whole.push(id);
+            }
+            let shared = synced.local.own.iter();
+            let own = shared.filter(|&(&definition, &digest)| {
+                graphs.compound(definition).is_some() && graphs.own_digest(definition) == digest
+            });
+            untouched
+                .own
+                .extend(own.map(|(&definition, _)| OwnUntouched {
+                    holder: id,
+                    definition,
+                }));
+        }
+        untouched
+    }
+
+    /// Take each of these digests as it now stands in `document` for what its compound last synced.
+    pub(crate) fn settle(self, document: &mut Document) {
+        for id in self.whole {
+            let whole = document.graphs.digest(id);
+            last_local(document, id).whole = whole;
+        }
+        for OwnUntouched { holder, definition } in self.own {
+            let own = document.graphs.own_digest(definition);
+            last_local(document, holder).own.insert(definition, own);
+        }
+    }
+}
+
+/// The document's own half of what compound `id`, which has synced, last shared.
+fn last_local(document: &mut Document, id: CompoundId) -> &mut DefinitionDigest {
+    let side = document.sides.get_mut(&id);
+    let marks = &mut side.expect("an untouched compound has a side").marks;
+    let synced = marks.synced.as_mut();
+    &mut synced.expect("an untouched compound has synced").local
 }
 
 /// The own digest of `definition` as the last share of `holder`, itself or a compound around it,
 /// holds it.
 #[derive(Debug)]
-pub(crate) struct OwnUntouched {
-    pub(crate) holder: CompoundId,
-    pub(crate) definition: CompoundId,
+struct OwnUntouched {
+    holder: CompoundId,
+    definition: CompoundId,
 }
 
 /// Where a copy of a library compound stands against the library. A two-way comparison cannot tell
@@ -132,6 +181,11 @@ impl SyncState {
 
     pub(crate) const fn changed_there(self) -> bool {
         matches!(self, Self::UpdateAvailable | Self::ChangedInBoth)
+    }
+
+    /// Whether a copy may start to follow the library: it has no change of its own to lose.
+    pub(crate) const fn followable(self) -> bool {
+        matches!(self, Self::InSync | Self::UpdateAvailable)
     }
 
     /// The words the pane header shows it as.
@@ -193,7 +247,9 @@ mod tests {
 
     use crate::core::document::Document;
     use crate::core::document::internals::insert_compound;
-    use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
+    use crate::core::document::sync_state::{
+        DefinitionDigest, SyncState, Synced, UntouchedDigests,
+    };
 
     const OUTER: CompoundId = CompoundId::from_u128(1);
     const INNER: CompoundId = CompoundId::from_u128(2);
@@ -461,11 +517,11 @@ mod tests {
             if edited {
                 document.graphs.put_compound(OUTER, placing("mine", INNER));
             }
-            let untouched = document.untouched();
+            let untouched = UntouchedDigests::of(&document);
             document
                 .graphs
                 .put_compound(OUTER, placing("another form", INNER));
-            document.settle(&untouched);
+            untouched.settle(&mut document);
             assert_eq!(SyncState::of(&document, OUTER, &library), state, "{edited}");
         }
 
@@ -478,11 +534,11 @@ mod tests {
             library: DefinitionDigest::of(&library, OUTER),
             local: DefinitionDigest::of(&document.graphs, OUTER),
         });
-        let untouched = document.untouched();
+        let untouched = UntouchedDigests::of(&document);
         document
             .graphs
             .put_compound(OUTER, placing("another form", INNER));
-        document.settle(&untouched);
+        untouched.settle(&mut document);
         let moved = set(&[(INNER, &leaf("c")), (OUTER, &placing("theirs", INNER))]);
         assert_eq!(
             SyncState::of(&document, OUTER, &moved),

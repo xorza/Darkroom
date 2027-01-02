@@ -4,8 +4,8 @@ use palantir::PointerButton;
 use scenarium::{EventPort, TriggerPort};
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tie::TieId;
-use crate::gui::port_ref::PortRef;
 
 /// What a drag on a graph pane went down on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl Grip {
     pub(crate) const fn item(self) -> Option<ItemId> {
         match self {
             Self::Item(item) => Some(item),
-            Self::Port(port) => Some(ItemId::Node(port.node_id)),
+            Self::Port(port) => Some(ItemId::Node(port.node_id())),
             Self::Event(event) => Some(ItemId::Node(event.node_id)),
             Self::Trigger(trigger) => Some(ItemId::Node(trigger.node_id)),
             Self::Knob(tie) => Some(ItemId::Tie(tie)),

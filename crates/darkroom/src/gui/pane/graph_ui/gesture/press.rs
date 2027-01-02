@@ -13,7 +13,7 @@ use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::gui::frame::canvas_action::{ClickTarget, PressAction};
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
+use crate::gui::pane::graph_ui::canvas_input::CanvasClick;
 use crate::gui::pane::graph_ui::palette::{PaletteAsk, Purpose};
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::stage::Stage;
@@ -69,14 +69,14 @@ fn click(
     let graph = graph_ctx.graph();
     let item = match on {
         ClickTarget::Canvas => {
-            match CanvasGesture::of_click(button, click.count) {
-                Some(CanvasGesture::NewNode) => {
+            match CanvasClick::of(button, click.count) {
+                Some(CanvasClick::NewNode) => {
                     return Some(PaletteAsk {
                         purpose: Purpose::Add,
                         at: Some(click.at),
                     });
                 }
-                Some(CanvasGesture::Deselect) if !graph_ctx.selected().is_empty() => {
+                Some(CanvasClick::Deselect) if !graph_ctx.selected().is_empty() => {
                     out.push_graph(graph, GraphIntent::clear_selection());
                 }
                 _ => {}

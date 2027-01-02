@@ -87,10 +87,6 @@ pub(crate) struct StatusMessage<'a> {
 pub(crate) struct StatusLog {
     /// The last of each family that no success cleared, one a family at most, the latest last.
     standing: Vec<StatusEntry>,
-    /// Every failure reported, oldest first, which only tests read; gated, as a field cannot move
-    /// to the end of the file.
-    #[cfg(test)]
-    lines: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -139,6 +135,18 @@ impl StatusLog {
         self.park(family, Severity::Warning, line, None);
     }
 
+    /// Warn of each of `lines` in one note, as a family has one; of none, nothing.
+    pub(crate) fn warn_lines<const N: usize>(
+        &mut self,
+        family: StatusFamily,
+        lines: [Option<String>; N],
+    ) {
+        let lines: Vec<String> = lines.into_iter().flatten().collect();
+        if !lines.is_empty() {
+            self.warn(family, lines.join("; "));
+        }
+    }
+
     fn park(
         &mut self,
         family: StatusFamily,
@@ -146,8 +154,6 @@ impl StatusLog {
         line: String,
         cause: Option<ProgramId>,
     ) {
-        #[cfg(test)]
-        self.lines.push(line.clone());
         self.clear(family);
         self.standing.push(StatusEntry {
             family,

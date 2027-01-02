@@ -18,13 +18,13 @@
 //!   which the next gesture forgets; a stale type taken for stale too, as a drag asks the gate each
 //!   frame.
 //!
-//! Some checks guard panics (`Graph::insert` on a duplicate id, `Graph::attach_node` on a node
-//! already present); the rest guard corruption: state that applies cleanly and leaves a
-//! document the load contract does not hold.
+//! Some checks guard panics (`Graph::insert` on an id already present); the rest guard corruption:
+//! state that applies cleanly and leaves a document the load contract does not hold.
 
 use glam::Vec2;
 use scenarium::{Binding, Graph, Node, NodeDecl, NodeId, Scope, Unresolved, Wiring};
 
+use crate::core::document::reach;
 use crate::core::document::tie::TieId;
 use crate::core::edit::error::{MalformedIntent, Role};
 
@@ -140,10 +140,10 @@ fn present_node(graph: &Graph, node_id: NodeId, role: Role) -> Result<(), Malfor
     }
 }
 
-/// Positions reach the view verbatim, and nothing after the load repairs a non-finite one.
-pub(super) fn finite_pos(pos: Vec2, role: Role) -> Result<(), MalformedIntent> {
+/// Where an edit that asks for `pos` puts it: [`reach::reachable`], so the next load keeps it.
+pub(super) fn reachable_pos(pos: Vec2, role: Role) -> Result<Vec2, MalformedIntent> {
     if !pos.is_finite() {
         return Err(MalformedIntent::NonFinitePos { role, pos });
     }
-    Ok(())
+    Ok(reach::reachable(pos))
 }

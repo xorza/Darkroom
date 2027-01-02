@@ -30,10 +30,11 @@
 //! nodes with 10 of them on screen, which times what a frame pays for the nodes out of view.
 //!
 //! `integration/edit/cpu` times one edit of every node of the large graph, with no frame around it:
-//! the intents a command raises and their commit, or an undo.
+//! the intents a command raises and their commit, or an undo. A drag is its second frame, which
+//! folds into the gesture the first one opened.
 //!
 //! A scenario changes the editor as production does: the camera and the drag are one held
-//! gesture of edit intents through `Session::apply_edit`, ahead of the frame.
+//! gesture of edit intents through `Session::apply_edits`, ahead of the frame.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -48,10 +49,7 @@ use palantir::internals::bench::backends::{Backend, Backends};
 use palantir::internals::bench::case_group::CaseGroup;
 use palantir::internals::bench::kind::{Kind, Scale};
 use palantir::internals::{BENCH_DPR, BENCH_SURFACE, Timing};
-use palantir::{
-    App, Assets, ColorScheme, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window,
-    WindowSettings,
-};
+use palantir::{App, Assets, Commands, Frame, Harness, HarnessDepth, Key, PointerButton, Window};
 use palantir::{FramePaint, ImageDownsample, OffscreenHost};
 use scenarium::{
     Binding, DynamicValue, Graph, GraphId, GraphSet, InputPort, Library, NodeId, OutputPort,
@@ -69,26 +67,12 @@ use crate::core::edit::gesture_id::GestureId;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
-use crate::core::io::preferences::Preferences;
 use crate::core::open_document::edit_report::EditReport;
 use crate::core::open_document::{EditSource, LoadedDocument, OpenDocument};
 use crate::core::runtime_library::RuntimeLibrary;
-use crate::core::shared_library::SharedLibrary;
-use crate::core::status_log::StatusLog;
-use crate::core::wake;
-use crate::core::worker_record::WorkerRecord;
-use crate::gui::app::session::Session;
-use crate::gui::frame::app_command::{AppCommand, ViewCommand};
-use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::frame::requests::Requests;
-use crate::gui::frame::window_parts::WindowParts;
-use crate::gui::pane::graph_ui::canvas;
-use crate::gui::stage::Stage;
-use crate::gui::state::preview_store::PreviewStore;
-use crate::gui::state::preview_store::preview_converter::internals::ConvertedImage;
-use crate::gui::theme::Theme;
-use crate::gui::theme::checker::Checker;
-use crate::gui::theme::themes::SchemeTheme;
+use crate::gui::app::session::internals::Shell;
+use crate::gui::pane::graph_ui::wid;
+use crate::gui::state::preview_store::job::internals::ConvertedImage;
 use crate::gui::ui_action::UiAction;
 
 const DOCUMENT: &str = "src/gui/app/session/bench.darkroom";
@@ -113,7 +97,8 @@ const TYPED: NodeId = NodeId::from_u128(0x2038_0988_300d_4857_af58_7497_acd6_848
 const TYPED_AT: Vec2 = Vec2::new(200.0, 100.0);
 const TYPING_ZOOM: f32 = 0.5;
 const SETTLE_FRAMES: u32 = 4;
-/// The large graph's grid and the distance between two of its nodes: past a node's own size, so five columns and two rows of it fill the canvas.
+/// The large graph's grid and the distance between two of its nodes: past a node's own size, so
+/// five columns and two rows of it fill the canvas.
 const LARGE_COLS: usize = 40;
 const LARGE_ROWS: usize = 25;
 const LARGE_PITCH: Vec2 = Vec2::new(300.0, 340.0);
@@ -195,21 +180,39 @@ enum WholeEdit {
     Delete,
     Duplicate,
     UndoDelete,
+    DragFrame,
+    UndoDrag,
+}
+
+/// The large graph as a [`WholeEdit`] finds it.
+#[derive(Debug)]
+struct EditedGraph {
+    open: OpenDocument,
+    /// Every node where it stands, as a drag latched them.
+    members: Rc<[DragStart]>,
 }
 
 impl WholeEdit {
-    const ALL: [Self; 3] = [Self::Delete, Self::Duplicate, Self::UndoDelete];
+    const ALL: [Self; 5] = [
+        Self::Delete,
+        Self::Duplicate,
+        Self::UndoDelete,
+        Self::DragFrame,
+        Self::UndoDrag,
+    ];
 
     const fn label(self) -> &'static str {
         match self {
             Self::Delete => "delete_all",
             Self::Duplicate => "duplicate_all",
             Self::UndoDelete => "undo_delete_all",
+            Self::DragFrame => "drag_frame_all",
+            Self::UndoDrag => "undo_drag_all",
         }
     }
 
     /// The large graph with every node selected, as the edit finds it.
-    fn before(self, library: &Library) -> OpenDocument {
+    fn before(self, library: &Library) -> EditedGraph {
         let mut document = large_graph(library);
         let view = &mut document.main_view;
         view.selected = view
@@ -218,14 +221,31 @@ impl WholeEdit {
             .copied()
             .map(ItemId::Node)
             .collect();
-        let mut open = OpenDocument::over(document);
-        if self == Self::UndoDelete {
-            let _ = Self::Delete.apply(&mut open, library);
+        let places = view.node_placements.iter();
+        let members = places
+            .map(|(&node_id, placement)| DragStart {
+                item: ItemId::Node(node_id),
+                pos: placement.pos,
+            })
+            .collect();
+        let mut edited = EditedGraph {
+            open: OpenDocument::over(document),
+            members,
+        };
+        match self {
+            Self::Delete | Self::Duplicate => {}
+            Self::UndoDelete => {
+                let _ = Self::Delete.apply(&mut edited, library);
+            }
+            Self::DragFrame | Self::UndoDrag => {
+                let _ = edited.drag_by(Vec2::ONE, library);
+            }
         }
-        open
+        edited
     }
 
-    fn apply(self, open: &mut OpenDocument, library: &Library) -> EditReport {
+    fn apply(self, edited: &mut EditedGraph, library: &Library) -> EditReport {
+        let open = &mut edited.open;
         let document = open.document();
         let intents: Vec<GraphIntent> = match self {
             Self::Delete => GraphIntent::remove(&document.main_view.selected).collect(),
@@ -238,7 +258,8 @@ impl WholeEdit {
                 let drop = IncomingWires::Drop;
                 GraphIntent::duplicate(document, GraphId::Main, library, drop, fresh)
             }
-            Self::UndoDelete => return open.undo(),
+            Self::UndoDelete | Self::UndoDrag => return open.undo().report,
+            Self::DragFrame => return edited.drag_by(Vec2::splat(2.0), library),
         };
         let edits = intents
             .into_iter()
@@ -247,22 +268,24 @@ impl WholeEdit {
     }
 }
 
-/// The editor's state as `App` holds it, over the document.
+impl EditedGraph {
+    /// One frame of a drag of every node, `offset` from where it started.
+    fn drag_by(&mut self, offset: Vec2, library: &Library) -> EditReport {
+        let members = Rc::clone(&self.members);
+        let frame = DocumentRequest::Graph {
+            graph: GraphId::Main,
+            intent: GraphIntent::MoveSelection { members, offset },
+            gesture: Some(GestureId::default().next()),
+        };
+        self.open.commit([frame], library, EditSource::Pane)
+    }
+}
+
+/// The editor's frame over the document, and what the scenarios change in it.
 #[derive(Debug)]
 struct Editor {
     assets: Assets,
-    window: WindowSettings,
-    session: Session,
-    library: RuntimeLibrary,
-    theme: Theme,
-    checker: Checker,
-    worker_record: WorkerRecord,
-    previews: PreviewStore,
-    shared: SharedLibrary,
-    preferences: Preferences,
-    /// Empty: no scenario leaves a note.
-    status: StatusLog,
-    requests: Requests,
+    shell: Shell,
     /// The camera the document was saved with, which the `pan` and `zoom` scenarios move from.
     camera: Viewport,
     /// What [`Scene::Pipeline`] alone has.
@@ -311,12 +334,13 @@ impl Editor {
         let mut editor = Self::over(open, library, assets);
         editor.pipeline = Some(pipeline);
         // The viewer follows the published node, as a press on its card makes it.
-        editor.session.apply_edits(
+        editor.shell.session.apply_edits(
             [DocumentRequest::Navigate(Navigation::ViewNode(
                 ProgramId::from(PUBLISHED),
             ))],
-            editor.library.cur(),
-            &mut editor.requests,
+            &editor.shell.library,
+            &mut editor.shell.requests,
+            &mut editor.shell.status,
         );
         editor.publish_previews();
         editor
@@ -324,23 +348,9 @@ impl Editor {
 
     fn over(open: OpenDocument, library: RuntimeLibrary, mut assets: Assets) -> Self {
         let camera = open.document().main_view.viewport;
-        let theme = SchemeTheme::new(ColorScheme::Dark);
         Self {
-            window: WindowSettings {
-                dark: theme.load(&mut assets),
-                ..WindowSettings::default()
-            },
-            checker: Checker::load(&mut assets, &theme.own),
+            shell: Shell::new(open, library.into_cur(), &mut assets),
             assets,
-            session: Session::new(open),
-            library,
-            theme: theme.own,
-            worker_record: WorkerRecord::default(),
-            previews: PreviewStore::new(wake::internals::noop()),
-            shared: SharedLibrary::default(),
-            preferences: Preferences::default(),
-            status: StatusLog::default(),
-            requests: Requests::default(),
             camera,
             pipeline: None,
         }
@@ -351,7 +361,9 @@ impl Editor {
         let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
         for (idx, node) in pipeline.previews.iter().enumerate() {
             let card = pipeline.converted[idx % 2].card();
-            self.previews.land_converted(&mut self.assets, *node, card);
+            self.shell
+                .previews
+                .land_converted(&mut self.assets, *node, card);
         }
     }
 
@@ -364,7 +376,7 @@ impl Editor {
     /// Run `step` until the viewer holds its full image, then stop converting.
     fn land_viewer(&mut self, mut step: impl FnMut(&mut Self)) {
         let asked = Instant::now();
-        while !self.previews.full_landed(ProgramId::from(PUBLISHED)) {
+        while !self.shell.previews.full_landed(ProgramId::from(PUBLISHED)) {
             assert!(
                 asked.elapsed() < FULL_IMAGE_WAIT,
                 "the viewer's image lands"
@@ -375,7 +387,8 @@ impl Editor {
             .as_mut()
             .expect("the pipeline alone has a viewer")
             .converts_full = false;
-        self.session
+        self.shell
+            .session
             .main_window
             .image_viewers
             .get_mut(&ViewTarget::Active)
@@ -386,7 +399,7 @@ impl Editor {
     fn advance(&mut self, scenario: Scenario, n: u32) {
         // One held drag for the whole run, so its frames fold into one undo entry.
         let gesture = GestureId::default().next();
-        self.previews.land(&mut self.assets);
+        self.shell.previews.land(&mut self.assets);
         let camera = |to| {
             DocumentRequest::Navigate(Navigation::SetViewport {
                 graph: GraphId::Main,
@@ -396,7 +409,7 @@ impl Editor {
         let request = match scenario {
             Scenario::Cached | Scenario::Click => return,
             Scenario::Typing => {
-                let view = &self.session.open.document().main_view;
+                let view = &self.shell.session.open.document().main_view;
                 let to = Viewport {
                     pan: TYPED_AT - view.node_placements[&TYPED].pos * TYPING_ZOOM,
                     zoom: TYPING_ZOOM,
@@ -411,8 +424,11 @@ impl Editor {
             Scenario::Preview => {
                 let pipeline = self.pipeline.as_ref().expect("the pipeline's scenario");
                 let card = pipeline.converted[(n % 2) as usize].card();
-                self.previews
-                    .land_converted(&mut self.assets, ProgramId::from(PUBLISHED), card);
+                self.shell.previews.land_converted(
+                    &mut self.assets,
+                    ProgramId::from(PUBLISHED),
+                    card,
+                );
                 return;
             }
             Scenario::Pan => {
@@ -439,23 +455,24 @@ impl Editor {
                 }
             }
         };
-        self.session
-            .apply_edits([request], self.library.cur(), &mut self.requests);
+        self.shell.session.apply_edits(
+            [request],
+            &self.shell.library,
+            &mut self.shell.requests,
+            &mut self.shell.status,
+        );
     }
 
-    fn run_commands(&mut self) {
-        while let Some(command) = self.requests.pop_app() {
-            let AppCommand::View(ViewCommand::ConvertFull { program_id }) = command else {
-                panic!("a frame of a scenario raises only a viewer's ask: {command:?}");
-            };
-            if self.converts_full() {
-                self.previews.convert_full(program_id);
-            }
+    fn convert_viewed(&mut self) {
+        let raised = self.shell.requests.pop_app();
+        assert!(raised.is_none(), "no scenario raises a command: {raised:?}");
+        if self.converts_full() {
+            let document = self.shell.session.open.document();
+            self.shell.previews.convert_viewed(document);
         }
     }
 }
 
-/// The update and the record as `App` runs them.
 impl App for Editor {
     type Action = UiAction;
 
@@ -465,53 +482,12 @@ impl App for Editor {
         actions: vec::Drain<'_, UiAction>,
         commands: &mut Commands<UiAction>,
     ) {
-        self.run_commands();
-        self.previews.reconcile(self.session.open.document());
-        let mut stage = Stage {
-            ctx: AppCtx::new(
-                &self.theme,
-                self.library.cur(),
-                &self.worker_record,
-                &self.previews,
-                &self.shared,
-                self.preferences.run_mode,
-                None,
-            ),
-            window,
-            out: &mut self.requests,
-            commands,
-        };
-        self.session.open_update(&mut stage);
-        for action in actions {
-            self.session.answer(action, &mut stage);
-        }
-        self.session.settle(&mut stage);
-        self.run_commands();
+        self.shell.answer(window, actions, commands);
+        self.convert_viewed();
     }
 
     fn record(&self, frame: Frame<'_, UiAction>) {
-        let ui = frame.begin(self.window.clone());
-        let theme = ui.theme_part::<Theme>();
-        let ctx = AppCtx::new(
-            &theme,
-            self.library.cur(),
-            &self.worker_record,
-            &self.previews,
-            &self.shared,
-            self.preferences.run_mode,
-            None,
-        );
-        self.session.record(
-            ui,
-            ctx,
-            WindowParts {
-                preferences: &self.preferences,
-                status: &self.status,
-                process_memory: 0,
-                over_picture: &theme,
-                checker: self.checker.tile(),
-            },
-        );
+        self.shell.record(frame);
     }
 }
 
@@ -583,7 +559,7 @@ fn play_input(scenario: Scenario, frontend: &mut Harness<UiAction>, n: u32) {
         Scenario::Click => {
             if n.is_multiple_of(2) {
                 frontend.advance_past_double_click();
-                let bare = frontend.point_in(canvas::outer_wid(GraphId::Main), BARE_CANVAS);
+                let bare = frontend.point_in(wid::outer_canvas(GraphId::Main), BARE_CANVAS);
                 frontend.press(bare, PointerButton::Left);
             } else {
                 frontend.release(PointerButton::Left);
@@ -675,7 +651,7 @@ fn whole_edits(c: &mut Criterion) {
         group.bench_function(Backend::Cpu.case(edit.label()), |b| {
             b.iter_batched_ref(
                 || edit.before(library),
-                |open| edit.apply(open, library),
+                |edited| edit.apply(edited, library),
                 BatchSize::PerIteration,
             );
         });
@@ -744,6 +720,7 @@ mod tests {
     use palantir::internals::{BENCH_DPR, BENCH_SURFACE};
     use scenarium::{Binding, GraphId, ProgramId};
 
+    use crate::core::edit::step_facts::Reach;
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::gui::app::session::bench::{
         DOCUMENT, DRAGGED, Editor, PUBLISHED, SETTLE_FRAMES, Scene, WholeEdit, open_document,
@@ -764,8 +741,8 @@ mod tests {
         assert!(previews.contains(&ProgramId::from(PUBLISHED)));
         assert!(document.main_view.node_placements.contains_key(&DRAGGED));
 
-        let mut paths = Vec::new();
-        document.for_each_path(|_, path| paths.push(PathBuf::from(path)));
+        let held = document.paths();
+        let paths: Vec<PathBuf> = held.map(|(_, path)| PathBuf::from(path)).collect();
         assert_eq!(paths.len(), 65);
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(DOCUMENT);
         let folder = file.parent().unwrap();
@@ -775,21 +752,28 @@ mod tests {
     }
 
     /// Deleting every node leaves none, duplicating them twice as many, the copies selected, and
-    /// undoing the delete all 1,000 again, selected as they were.
+    /// undoing the delete all 1,000 again, selected as they were. The second frame of a drag puts
+    /// each node two past its start, and its undo at the start, each a layout edit.
     #[test]
     fn a_whole_edit_reaches_every_node() {
         let runtime = RuntimeLibrary::stock();
-        for (edit, nodes, selected) in [
-            (WholeEdit::Delete, 0, 0),
-            (WholeEdit::Duplicate, 2000, 1000),
-            (WholeEdit::UndoDelete, 1000, 1000),
+        for (edit, nodes, selected, reach, moved) in [
+            (WholeEdit::Delete, 0, 0, Reach::Program, 0.0),
+            (WholeEdit::Duplicate, 2000, 1000, Reach::Program, 0.0),
+            (WholeEdit::UndoDelete, 1000, 1000, Reach::Program, 0.0),
+            (WholeEdit::DragFrame, 1000, 1000, Reach::Layout, 2.0),
+            (WholeEdit::UndoDrag, 1000, 1000, Reach::Layout, 0.0),
         ] {
-            let mut open = edit.before(runtime.cur());
-            assert!(
-                edit.apply(&mut open, runtime.cur()).facts.node_set,
-                "{edit:?}"
-            );
-            let document = open.document();
+            let mut edited = edit.before(runtime.cur());
+            let report = edit.apply(&mut edited, runtime.cur());
+            assert_eq!(report.facts.reach, reach, "{edit:?}");
+            let document = edited.open.document();
+            for start in edited.members.iter() {
+                let node_id = start.item.node().expect("the graph has no tie");
+                if let Some(placement) = document.main_view.node_placements.get(&node_id) {
+                    assert_eq!(placement.pos, start.pos + moved, "{edit:?}");
+                }
+            }
             assert_eq!(document.graphs.main().iter().count(), nodes, "{edit:?}");
             assert_eq!(document.main_view.selected.len(), selected, "{edit:?}");
         }
@@ -809,7 +793,7 @@ mod tests {
             frontend.frame_app(&mut editor);
         }
 
-        let graph = editor.session.open.document().graphs.main();
+        let graph = editor.shell.session.open.document().graphs.main();
         assert_eq!(graph.iter().count(), 1000);
         let wires = graph
             .wiring()

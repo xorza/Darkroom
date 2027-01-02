@@ -39,20 +39,22 @@ pub(crate) mod scanner;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use common::{FolderWatchError, fs};
+use common::{CancelToken, FolderWatchError, fs};
 use scenarium::{CompoundDigest, CompoundId, GraphSet, Manifest};
 use thiserror::Error;
 
 use crate::core::document::Document;
+use crate::core::document::carried::CarriedSet;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::read_document::ReadDocument;
-use crate::core::document::sync_state::SyncState;
-use crate::core::edit::bring_in::Carried;
-use crate::core::edit::compound_intent::Update;
-use crate::core::io::document;
-use crate::core::io::document::document_format::DocumentFormat;
-use crate::core::io::document::error::DocumentLoadError;
-use crate::core::io::document::resources::RefusedEntry;
+use crate::core::document::sync_state::{DefinitionDigest, SyncState};
+use crate::core::document_file;
+use crate::core::document_file::document_format::DocumentFormat;
+use crate::core::document_file::error::{DocumentLoadError, LoadCause};
+use crate::core::document_file::job_progress::JobProgress;
+use crate::core::document_file::resources::RefusedEntry;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark, Update};
+use crate::core::edit::plan::Plan;
 
 #[derive(Debug, Default)]
 pub(crate) struct SharedLibrary {
@@ -108,13 +110,8 @@ pub(crate) enum Listing<'a> {
 /// What a scan could not take in.
 #[derive(Debug, Error)]
 pub(crate) enum ScanProblem {
-    /// The library file at `path` did not load.
-    #[error("the library file {path} did not load", path = .path.display())]
-    File {
-        path: PathBuf,
-        #[source]
-        error: DocumentLoadError,
-    },
+    #[error("a library file did not load")]
+    File(#[source] DocumentLoadError),
     /// The library file at `path` loaded, without a file it bundles.
     #[error("the library file {path} bundles a file that was not unpacked", path = .path.display())]
     Resource {
@@ -135,7 +132,7 @@ pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
     let mut unwatched = None;
     for problem in problems {
         match problem {
-            ScanProblem::File { path, .. } => files.push(path),
+            ScanProblem::File(error) => files.push(&error.path),
             ScanProblem::Resource { .. } => resources += 1,
             ScanProblem::Unwatched(_) => unwatched = Some(problem.to_string()),
         }
@@ -155,58 +152,61 @@ pub(crate) fn problems_line(problems: &[ScanProblem]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the compounds
-/// each marks shared. A folder that cannot be read lists nothing and names itself as the failure,
-/// as does an entry of it that does not list. A hidden file is no one's library: macOS writes one,
-/// `._a`, beside each file `a` of a share that holds no attributes.
-pub(crate) fn scan(folder: &Path) -> SharedLibrary {
-    let mut library = SharedLibrary {
-        has_folder: true,
-        ..SharedLibrary::default()
-    };
-    let unlisted = |source| ScanProblem::File {
-        path: folder.to_path_buf(),
-        error: DocumentLoadError::Open {
-            path: folder.to_path_buf(),
-            source,
-        },
-    };
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) => {
-            library.problems.push(unlisted(error));
-            return library;
-        }
-    };
-    let mut paths: Vec<PathBuf> = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) if entry.file_name().as_encoded_bytes().starts_with(b".") => {}
-            Ok(entry) => paths.push(entry.path()),
-            Err(error) => library.problems.push(unlisted(error)),
-        }
-    }
-    paths.retain(|path| DocumentFormat::of_path(path).is_some());
-    paths.sort_unstable();
-    for path in paths {
-        match document::load(&path) {
-            Ok(loaded) => {
-                let refused = loaded.refused.into_iter();
-                library
-                    .problems
-                    .extend(refused.map(|refused| ScanProblem::Resource {
-                        path: path.clone(),
-                        refused,
-                    }));
-                library.add_file(path, loaded.document, loaded.manifest);
-            }
-            Err(error) => library.problems.push(ScanProblem::File { path, error }),
-        }
-    }
-    library
-}
-
 impl SharedLibrary {
+    /// Read every `.darkroom` and `.darkroomz` file of `folder` in name order, and list the
+    /// compounds each marks shared; `None` once `cancel` is set, which stops between two files and
+    /// inside an unpack. A folder that cannot be read lists nothing and names itself as the
+    /// failure, as does an entry of it that does not list. A hidden file is no one's library: macOS
+    /// writes one, `._a`, beside each file `a` of a share that holds no attributes.
+    fn scan(folder: &Path, cancel: &CancelToken) -> Option<Self> {
+        let mut library = Self {
+            has_folder: true,
+            ..Self::default()
+        };
+        let unlisted = |error| ScanProblem::File(LoadCause::Open(error).at(folder));
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) => {
+                library.problems.push(unlisted(error));
+                return Some(library);
+            }
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) if entry.file_name().as_encoded_bytes().starts_with(b".") => {}
+                Ok(entry) => paths.push(entry.path()),
+                Err(error) => library.problems.push(unlisted(error)),
+            }
+        }
+        paths.retain(|path| DocumentFormat::of_path(path).is_some());
+        paths.sort_unstable();
+        let progress = JobProgress::stopped_by(cancel.clone());
+        for path in paths {
+            if cancel.is_cancelled() {
+                return None;
+            }
+            match document_file::decode(&path).and_then(|decoded| decoded.into_loaded(&progress)) {
+                Ok(loaded) => {
+                    let refused = loaded.refused.into_iter();
+                    library
+                        .problems
+                        .extend(refused.map(|refused| ScanProblem::Resource {
+                            path: path.clone(),
+                            refused,
+                        }));
+                    library.add_file(path, loaded.document, loaded.manifest);
+                }
+                Err(DocumentLoadError {
+                    cause: LoadCause::Cancelled,
+                    ..
+                }) => return None,
+                Err(error) => library.problems.push(ScanProblem::File(error)),
+            }
+        }
+        Some(library)
+    }
+
     /// Take in what the file at `path` holds, listing each compound it shares that no entry lists
     /// with the same id and digest.
     fn add_file(&mut self, path: PathBuf, held: ReadDocument, manifest: Manifest) {
@@ -323,28 +323,18 @@ impl SharedLibrary {
         &self.file(entry).graphs
     }
 
-    /// The manifest of the file that holds `entry`, which a place and an update read its
-    /// definitions against.
-    pub(crate) fn manifest(&self, entry: &LibraryEntry) -> &Manifest {
-        &self.file(entry).manifest
-    }
-
     /// The update of each compound of `document` that follows the library and whose library copy
     /// moved while it stayed as it last synced: what a scan brings a follower. Each comes after those
     /// it places, so it finds them updated and brings in no second copy.
     /// `open` is where the document's file resolves to.
     pub(crate) fn follower_updates(&self, document: &Document, open: Option<&Path>) -> Vec<Update> {
         let follows = |id: &CompoundId| document.sides[id].marks.follows;
-        let mut followers = Vec::new();
-        for &id in document.sides.keys().filter(|&id| follows(id)) {
-            for placed in document.graphs.placed_first(id) {
-                if follows(&placed) && !followers.contains(&placed) {
-                    followers.push(placed);
-                }
-            }
-        }
-        followers
+        let followers = document.sides.keys().copied().filter(follows);
+        document
+            .graphs
+            .placed_first(followers)
             .into_iter()
+            .filter(follows)
             .filter_map(|id| {
                 let Listing::One(entry) = self.listing(id, open) else {
                     return None;
@@ -355,31 +345,65 @@ impl SharedLibrary {
             .collect()
     }
 
+    /// The edit by which compound `id` of `document` follows the library: it comes to the library's
+    /// definition with it, as the next scan alone would bring it there, and none may come. `None`
+    /// where the library lists no one definition, or the copy has changes of its own to lose.
+    pub(crate) fn follow(
+        &self,
+        document: &Document,
+        id: CompoundId,
+        open: Option<&Path>,
+    ) -> Option<Plan> {
+        let Listing::One(entry) = self.listing(id, open) else {
+            return None;
+        };
+        let theirs = self.graphs(entry);
+        let mut plan = Plan::default();
+        plan.compound(match SyncState::of(document, id, theirs) {
+            SyncState::UpdateAvailable => CompoundIntent::Update(Box::new(self.update(entry))),
+            // Level by equality alone, as a copy pasted from another document, it would read
+            // changed in both at the library's next change.
+            SyncState::InSync => CompoundIntent::SetMark {
+                id,
+                to: Mark::Synced(DefinitionDigest::of(theirs, id)),
+            },
+            SyncState::ChangedHere | SyncState::ChangedInBoth => return None,
+        });
+        plan.compound(CompoundIntent::SetMark {
+            id,
+            to: Mark::Follows(true),
+        });
+        Some(plan)
+    }
+
     /// The update that brings a copy to `entry`'s definition.
     pub(crate) fn update(&self, entry: &LibraryEntry) -> Update {
         Update {
             id: entry.id,
             carried: self.carried(entry),
-            manifest: self.manifest(entry).clone(),
         }
     }
 
     /// `entry`'s definition with each it places, those first.
-    pub(crate) fn carried(&self, entry: &LibraryEntry) -> Vec<Carried> {
-        let LibraryFile { graphs, sides, .. } = self.file(entry);
-        graphs
-            .placed_first(entry.id)
-            .into_iter()
-            .map(|id| Carried::of(graphs, sides, id))
-            .collect()
+    pub(crate) fn carried(&self, entry: &LibraryEntry) -> CarriedSet {
+        let file = self.file(entry);
+        CarriedSet::read(&file.graphs, &file.sides, file.manifest.clone(), [entry.id])
     }
 }
 
 #[cfg(test)]
 pub(crate) mod test_internals {
+    use std::path::Path;
+
+    use common::CancelToken;
     use scenarium::CompoundId;
 
     use crate::core::shared_library::{LibraryEntry, Listing, SharedLibrary};
+
+    /// The library of `folder`, read on this thread.
+    pub(crate) fn scan(folder: &Path) -> SharedLibrary {
+        SharedLibrary::scan(folder, &CancelToken::never()).expect("nothing cancels it")
+    }
 
     impl SharedLibrary {
         /// The one entry a copy in a document with no file syncs with.

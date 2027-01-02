@@ -89,7 +89,7 @@ impl SubscriptionUi {
     /// (`p3`), so it keeps a committed wire's shape in either direction. The started-from end is
     /// fixed to its glyph; the free end follows the snapped glyph, else the pointer.
     pub(crate) fn record(self, ui: &mut Ui, ctx: DrawCtx<'_>) {
-        let (graph_ctx, geometry) = (ctx.graph_ctx(), ctx.geometry());
+        let (graph_ctx, geometry) = (ctx.graph_ctx, ctx.geometry);
         let view = graph_ctx.view();
         let ends = match self {
             Self::Event(drag) => geometry
@@ -102,7 +102,7 @@ impl SubscriptionUi {
         let Some((p0, p3)) = ends else {
             return;
         };
-        let theme = graph_ctx.theme();
+        let theme = graph_ctx.app.theme;
         let width = theme.canvas.wire_at(ctx.zoom());
         WirePaint::from(theme.port.event).stroke(ui, &Wire::new(p0, p3), width, None);
     }
@@ -180,7 +180,7 @@ mod tests {
         h.ui.drag_to(trigger_at);
         h.frame();
         let lands_on = Glyph::Trigger(TriggerPort::from(instance));
-        assert_eq!(h.graph_ui.gestures.snapped(), Some(lands_on));
+        assert_eq!(h.held().and_then(HeldGesture::snapped), Some(lands_on));
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(committed(&released), "{released:?}");
@@ -218,16 +218,10 @@ mod tests {
         h.frame();
         h.ui.drag_to(event_at);
         h.frame();
-        assert!(matches!(
-            h.graph_ui.gestures.held(),
-            Some(HeldGesture::Event(_))
-        ));
+        assert!(matches!(h.held(), Some(HeldGesture::Event(_))));
         h.redefine(id, Interface::default());
         let dropped = h.frame();
         assert!(dropped.is_empty(), "{dropped:?}");
-        assert!(!matches!(
-            h.graph_ui.gestures.held(),
-            Some(HeldGesture::Event(_))
-        ));
+        assert!(!matches!(h.held(), Some(HeldGesture::Event(_))));
     }
 }

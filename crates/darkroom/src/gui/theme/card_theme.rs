@@ -6,8 +6,7 @@ use palantir::widget::{Lerp, ThemeSlots};
 use crate::gui::theme::palette::Palette;
 
 /// An elevated rounded surface: a node's body. Its radius is the theme's
-/// `radius.card` and its shadow `elevation.resting`;
-/// [`Theme::card_chrome`](crate::gui::theme::Theme::card_chrome) puts them together.
+/// `radius.card` and its shadow `elevation.resting`.
 #[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct CardTheme {
     pub(crate) fill: RgbaF32,

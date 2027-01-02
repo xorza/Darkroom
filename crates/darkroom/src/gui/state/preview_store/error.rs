@@ -9,10 +9,6 @@ use palantir::ImageSizeError;
 /// Terminal and stored: an entry keeps its failure rather than retrying every frame that draws it.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DrawablePreviewError {
-    /// The node published something that isn't an image, such as a number. Not a fault: the card
-    /// formats it, and only a viewer tab reports it.
-    #[error("value is not an image")]
-    NotAnImage,
     #[error("image is {size}, past the longest texture edge")]
     EdgeTooLong { size: USize2 },
     /// The renderer refused the texture: larger than the device's maximum 2D dimension.

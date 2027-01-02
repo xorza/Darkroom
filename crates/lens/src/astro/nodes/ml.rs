@@ -10,7 +10,8 @@ use scenarium::{
     InputDecl, Invocation, InvokeError, InvokeResult, LibraryBuilder, OutputDecl, async_lambda,
 };
 
-use crate::astro::nodes::{MlModelPaths, runtime};
+use crate::astro::nodes::ml_model::MlModelPaths;
+use crate::astro::nodes::runtime;
 use crate::blocking;
 use crate::image::{IMAGE_DATA_TYPE, Image};
 

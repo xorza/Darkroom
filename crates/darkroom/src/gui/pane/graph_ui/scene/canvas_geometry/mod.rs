@@ -8,11 +8,10 @@ use scenarium::NodeId;
 use crate::core::document::graph_view::GraphView;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::graph_ctx::node_shape::NodeShape;
 use crate::gui::pane::graph_ui::scene::glyph::Glyph;
+use crate::gui::pane::graph_ui::scene::node_shape::NodeShape;
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortKind;
 use crate::gui::ui_action::Ui;
 
 /// Where the nodes' glyphs stand and how large the nodes are, read off the layout of the last pass
@@ -107,25 +106,20 @@ impl CanvasGeometry {
         Some(Rect { min: pos, size })
     }
 
-    /// Drops every cross-frame entry whose node `keep` rejects.
-    ///
-    /// `offsets` and `measured` deliberately outlive the scene, as a graph whose tab is merely
-    /// closed must still resolve its port centers the frame it comes back; deletion is the reason
-    /// to evict, since a `NodeId` is never reused. Run beside the preview store's reconcile when
-    /// the node set changed.
-    pub(crate) fn retain_nodes(&mut self, keep: impl Fn(NodeId) -> bool) {
-        self.offsets.retain(|glyph, _| keep(glyph.node()));
-        self.measured.retain(|id, _| keep(*id));
-    }
-
     /// One walk over every node, and over the glyphs of each that recorded; the body's rect is the
     /// node's cached size. `laid_out` is the definition revision the rects in `ui` were recorded
-    /// from.
+    /// from: where it moved, a node may have left, whose entries go. Nothing else evicts one, as
+    /// a culled node keeps its size and its ports; the whole goes with the last tab of its graph.
     pub(crate) fn rebuild(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>, laid_out: Option<u64>) {
         self.hovered = None;
         self.has_unmeasured = false;
         let graph = graph_ctx.graph();
-        let cur = graph_ctx.open().definition_revision();
+        let cur = graph_ctx.open.definition_revision();
+        if laid_out != Some(cur) {
+            let body = graph_ctx.body();
+            self.offsets.retain(|glyph, _| body.holds(glyph.node()));
+            self.measured.retain(|&node_id, _| body.holds(node_id));
+        }
         for (&node_id, placement) in &graph_ctx.view().node_placements {
             let resolve = || NodeCtx::resolve(graph_ctx, node_id, placement.pos);
             // A node that didn't record has no glyph that did either: nothing to measure, and
@@ -239,11 +233,11 @@ impl CanvasGeometry {
 
 /// Every glyph `node` shows.
 fn glyphs(node: NodeCtx<'_>) -> impl Iterator<Item = Glyph> {
-    let ports = [PortKind::Input, PortKind::Output];
-    let ports = ports.into_iter().flat_map(move |kind| node.ports(kind));
+    let inputs = node.inputs().map(|input| Glyph::from(input.port()));
+    let outputs = node.outputs().map(|output| Glyph::from(output.port()));
     let ghosts = node.ghost_inputs().chain(node.ghost_outputs());
-    ports
-        .map(Glyph::Port)
+    inputs
+        .chain(outputs)
         .chain(node.event_ports().map(Glyph::Event))
         .chain(node.trigger_ports().map(Glyph::Trigger))
         .chain(ghosts.map(|ghost| Glyph::GhostPort(ghost.port)))

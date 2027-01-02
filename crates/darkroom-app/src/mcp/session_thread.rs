@@ -29,12 +29,6 @@ thread_local! {
 
 const NO_MESSAGE: &str = "a panic with no message";
 
-pub(crate) struct Job(Box<RunJob>);
-
-/// A call's work, on the session and on what tells whether its client still waits.
-type RunJob =
-    dyn FnOnce(&mut McpSession, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError> + Send;
-
 /// The thread that owns the editor; the server hands it tasks in turn. The editor's types hold
 /// `Rc`s and a GPU device, so they never leave the thread they are made on.
 #[derive(Debug)]
@@ -65,8 +59,6 @@ pub(crate) enum McpSession {
     /// Boxed: the driver is over 200 bytes, beside an end reason of 24.
     Live(Box<Live>),
     Ended(Ended),
-    /// Why there never was a driver.
-    NotStarted(String),
 }
 
 #[derive(Debug)]
@@ -76,8 +68,11 @@ pub(crate) struct Live {
     ends: SyncSender<ServerEnd>,
 }
 
+/// Why a session has no driver.
 #[derive(Clone, Debug)]
 pub(crate) enum Ended {
+    /// There never was one, for this reason.
+    NotStarted(String),
     Panic(String),
     Quit,
     Closed,
@@ -86,22 +81,6 @@ pub(crate) enum Ended {
 /// A failed call, in words that tell the agent how to correct it.
 #[derive(Debug)]
 pub(crate) struct ToolError(pub(crate) String);
-
-impl Job {
-    pub(crate) fn new(
-        run: impl FnOnce(&mut McpSession, &dyn Fn() -> bool) -> Result<Vec<Content>, ToolError>
-        + Send
-        + 'static,
-    ) -> Self {
-        Self(Box::new(run))
-    }
-}
-
-impl fmt::Debug for Job {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Job")
-    }
-}
 
 impl Tasks {
     pub(crate) fn post(
@@ -199,75 +178,58 @@ impl McpSession {
         make: impl FnOnce() -> Result<Driver, DriverError>,
         ends: SyncSender<ServerEnd>,
     ) -> Self {
-        let (session, end) = match catch(make) {
+        let why = match catch(make) {
             Ok(Ok(driver)) => return Self::Live(Box::new(Live { driver, ends })),
             Ok(Err(error)) => {
-                let why = ErrorChain::new(&error).to_string();
-                tracing::error!("darkroom: the MCP session did not start: {why}");
-                (Self::NotStarted(why), ServerEnd::NotStarted)
+                let why = Ended::NotStarted(ErrorChain::new(&error).to_string());
+                tracing::error!("darkroom: {why}");
+                why
             }
-            Err(panic) => {
-                let ended = Ended::Panic(panic);
-                (Self::Ended(ended.clone()), ServerEnd::Session(ended))
-            }
+            Err(panic) => Ended::Panic(panic),
         };
         // The server already gone: no one waits for the end.
-        ends.send(end).ok();
-        session
+        ends.send(ServerEnd::Session(why.clone())).ok();
+        Self::Ended(why)
     }
 
-    /// Run `job` inside the panic edge: a panic is the call's answer and the session's end. A long
-    /// job stops once `given_up` answers that no one waits for it.
-    pub(crate) fn run(&mut self, job: Job, given_up: &dyn Fn() -> bool) -> ToolAnswer {
-        match catch(|| job.0(self, given_up)) {
-            Ok(Ok(content)) => ToolAnswer {
+    /// Run `call` on the session's driver, inside the panic edge; an ended session answers why it
+    /// ended. What ends the session is read here, whichever call met it: a panic, which is the
+    /// call's answer too, and a quit, which the call answers in its own words.
+    pub(crate) fn run(
+        &mut self,
+        call: impl FnOnce(&mut Driver) -> Result<Vec<Content>, ToolError>,
+    ) -> ToolAnswer {
+        let live = match self {
+            Self::Live(live) => live,
+            Self::Ended(ended) => return ToolAnswer::error(ended.to_string()),
+        };
+        let answered = match catch(|| call(&mut live.driver)) {
+            Ok(answered) => answered,
+            Err(panic) => {
+                let ended = self.end(Ended::Panic(panic));
+                return ToolAnswer::error(format!("{ended}. Report the panic."));
+            }
+        };
+        if live.driver.has_quit() {
+            self.end(Ended::Quit);
+        }
+        match answered {
+            Ok(content) => ToolAnswer {
                 content,
                 is_error: false,
             },
-            Ok(Err(ToolError(message))) => ToolAnswer::error(message),
-            Err(panic) => {
-                let ended = self.end(Ended::Panic(panic));
-                ToolAnswer::error(format!("{ended}. The session is closed; report the panic."))
-            }
+            Err(ToolError(message)) => ToolAnswer::error(message),
         }
     }
 
-    /// The session's driver, or the error that says how the session ended.
-    pub(crate) fn driver(&mut self) -> Result<&mut Driver, ToolError> {
-        match self {
-            Self::Live(live) => Ok(&mut live.driver),
-            Self::Ended(ended) => Err(ToolError(format!("the session ended when {ended}"))),
-            Self::NotStarted(why) => Err(ToolError(format!("the session did not start: {why}"))),
-        }
-    }
-
-    /// Open `project` where `mode` says, or a new document for none, in place of the open one.
-    /// A project that does not open leaves the open one as it was.
-    pub(crate) fn open(
-        &mut self,
-        project: Option<&Path>,
-        mode: OpenMode,
-    ) -> Result<&mut Driver, ToolError> {
-        let driver = self.driver()?;
-        match project {
-            Some(project) => driver.open(project, mode)?,
-            None => driver.new_document()?,
-        }
-        Ok(driver)
-    }
-
-    pub(crate) fn quit(&mut self) {
-        self.end(Ended::Quit);
-    }
-
-    /// End a live session for `why`, and tell the server once its driver is dropped; `why`, with
-    /// what the drop panicked with. One that ended already keeps its first reason.
+    /// End a live session for `why`, and tell the server once its driver is dropped; why it ended,
+    /// with what the drop panicked with. One that ended already keeps its first reason.
     fn end(&mut self, why: Ended) -> Ended {
         let Live { driver, ends } = match mem::replace(self, Self::Ended(why.clone())) {
             Self::Live(live) => *live,
-            over @ (Self::Ended(_) | Self::NotStarted(_)) => {
-                *self = over;
-                return why;
+            Self::Ended(first) => {
+                *self = Self::Ended(first.clone());
+                return first;
             }
         };
         let why = match catch(move || drop(driver)) {
@@ -331,18 +293,18 @@ impl Ended {
     fn after_drop_panicked(self, panic: String) -> Self {
         match self {
             Self::Panic(first) if first != panic => Self::Panic(format!("{first}, after {panic}")),
-            Self::Panic(_) | Self::Quit | Self::Closed => Self::Panic(panic),
+            Self::NotStarted(_) | Self::Panic(_) | Self::Quit | Self::Closed => Self::Panic(panic),
         }
     }
 }
 
-/// What ended it, as a clause after "the session ended when".
 impl fmt::Display for Ended {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Panic(panic) => write!(f, "the editor panicked: {panic}"),
-            Self::Quit => f.write_str("the editor quit"),
-            Self::Closed => f.write_str("its window closed"),
+            Self::NotStarted(why) => write!(f, "the session did not start: {why}"),
+            Self::Panic(panic) => write!(f, "the session ended when the editor panicked: {panic}"),
+            Self::Quit => f.write_str("the session ended when the editor quit"),
+            Self::Closed => f.write_str("the session ended when its window closed"),
         }
     }
 }
@@ -398,15 +360,18 @@ mod tests {
     #[test]
     fn a_drop_that_panics_names_the_cause() {
         for (why, text) in [
-            (Ended::Quit, "the editor panicked: node"),
-            (Ended::Closed, "the editor panicked: node"),
+            (Ended::Quit, "node"),
+            (Ended::Closed, "node"),
             (
                 Ended::Panic("worker exited".to_owned()),
-                "the editor panicked: worker exited, after node",
+                "worker exited, after node",
             ),
-            (Ended::Panic("node".to_owned()), "the editor panicked: node"),
+            (Ended::Panic("node".to_owned()), "node"),
         ] {
-            assert_eq!(why.after_drop_panicked("node".to_owned()).to_string(), text);
+            assert_eq!(
+                why.after_drop_panicked("node".to_owned()).to_string(),
+                format!("the session ended when the editor panicked: {text}")
+            );
         }
     }
 }

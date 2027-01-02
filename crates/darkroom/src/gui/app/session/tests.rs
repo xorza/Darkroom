@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
-use std::iter;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::USize2;
 use common::internals::alloc_audit;
 use glam::{UVec2, Vec2};
+use imaginarium::ColorFormat;
 use lens::DisplayStretch;
 use palantir::{DockOperation, Key, Locator, Menu, Modifiers, PointerButton, WheelDelta};
 use scenarium::{
@@ -18,26 +18,25 @@ use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::TieAngle;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::core::io::preferences::run_mode::RunMode;
 use crate::core::open_document::OpenDocument;
+use crate::core::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::core::runtime_host::run_ask::RunAsk;
+use crate::core::runtime_host::run_mode::RunMode;
 use crate::gui::app::App;
 use crate::gui::app::session::Session;
+use crate::gui::app::session::internals::Shell;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
-use crate::gui::frame::app_command::FileCommand;
 use crate::gui::frame::app_command::RunCommand;
-use crate::gui::frame::app_command::ViewCommand;
 use crate::gui::main_window::{dock_panes, run_controls};
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::palette;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::image_viewer::ImageViewer;
-use crate::gui::pane::image_viewer::test_internals::control_wid;
+use crate::gui::pane::image_viewer::test_internals::{control_wid, pane_wid};
 use crate::gui::state::preview_store;
 use crate::gui::state::preview_store::StoredContent;
 use crate::gui::ui_action::test_internals::{self, Harness};
@@ -71,7 +70,7 @@ const AUDITED_FRAMES: usize = 64;
 fn a_settled_frame_records_without_allocating() {
     let mut ui = test_internals::harness(UVec2::new(1200, 800));
     let mut app = App::offscreen(ui.assets(), ui.window().waker());
-    let library = app.runtime.library.cur();
+    let library = app.library.cur();
     let func = library.by_name("Brightness / Contrast").unwrap();
     let mut fixture = DocumentFixture::default();
     let nodes: [NodeId; 6] = std::array::from_fn(|_| fixture.add(func));
@@ -86,7 +85,7 @@ fn a_settled_frame_records_without_allocating() {
     let view = &mut fixture.document.main_view;
     view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(30.0);
     view.selected.insert(ItemId::Tie(tie));
-    let preview = fixture.add(&preview_func::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func());
     fixture.document.validate().unwrap();
     app.adopt_document(OpenDocument::over(fixture.document));
     app.previews.publish(
@@ -135,10 +134,7 @@ fn a_menu_chord_leaves_the_others_watched() {
     let mut test = SessionHarness::new(DocumentFixture::default());
     test.prime(2);
     test.ui.key(Command::NewDocument.chord_keys());
-    assert!(matches!(
-        test.frame()[..],
-        [AppCommand::File(FileCommand::New)]
-    ));
+    assert!(matches!(test.frame()[..], [AppCommand::New]));
     assert!(
         test.ui
             .key_down(Command::Quit.chord_keys())
@@ -148,24 +144,23 @@ fn a_menu_chord_leaves_the_others_watched() {
 
 /// A click on a preview card makes it the active preview and shows the viewer that follows it
 /// inside the record that read the click, in a sidebar at the graph's right, the graph keeping
-/// the focus. The tab is drawn by the pass after that one, and a viewer asks for its
-/// full-resolution conversion as it draws, so the frame the click opened it asks for it and
-/// nothing else, with the thumbnail standing in until the texture lands.
+/// the focus. Its full-resolution image converts from that frame on, the thumbnail standing in
+/// until the texture lands.
 #[test]
-fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
+fn a_viewer_opened_by_click_converts_its_full_image_from_that_same_frame() {
     let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+    let node = ProgramId::from(fixture.add(&preview_func::func()));
     let mut test = SessionHarness::new(fixture);
-    test.previews.publish(
+    test.shell.previews.publish(
         node,
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    test.previews.settle(&mut test.ui.assets());
+    test.shell.previews.settle(&mut test.ui.assets());
     test.prime(2);
 
     let ready = |test: &SessionHarness| {
-        let Some(StoredContent::Image(image)) = test.previews.get(node) else {
+        let Some(StoredContent::Image(image)) = test.shell.previews.get(node) else {
             panic!("the landed image is the node's stored content");
         };
         image.is_full_ready()
@@ -178,7 +173,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     test.ui
         .click(wid::preview_image(GraphId::Main, node.node_id()));
     let commands = test.frame();
-    let document = test.session.open.document();
+    let document = test.shell.session.open.document();
     assert_eq!(
         document.workspace().shown_in(ViewTarget::Active),
         Some(node)
@@ -195,21 +190,14 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
         "the conversion runs off the frame, so the click frame draws the \
          thumbnail in its place"
     );
-    assert!(!commands.is_empty());
-    // One a record pass: an image asked for twice converts once.
-    for command in &commands {
-        assert!(
-            matches!(command, AppCommand::View(ViewCommand::ConvertFull { program_id }) if *program_id == node),
-            "{command:?}"
-        );
-    }
-    // As `App::run_command` applies it; nothing else asks before the settle,
-    // so a conversion that lands is the one that frame asked for.
-    test.previews.convert_full(node);
-    test.previews.settle(&mut test.ui.assets());
+    assert!(commands.is_empty(), "{commands:?}");
+    // As `App::update` does after the settle.
+    let document = test.shell.session.open.document();
+    test.shell.previews.convert_viewed(document);
+    test.shell.previews.settle(&mut test.ui.assets());
     assert!(
         ready(&test),
-        "the pass that drew the new tab queued its conversion"
+        "the frame that opened the viewer started its conversion"
     );
     assert!(
         test.frame().is_empty(),
@@ -223,7 +211,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
 #[should_panic(expected = "a widget built a malformed intent")]
 fn a_widget_built_malformed_intent_is_a_bug_not_a_refusal() {
     let mut test = SessionHarness::new(DocumentFixture::default());
-    test.apply(GraphIntent::add_node(
+    test.shell.apply(GraphIntent::add_node(
         Vec2::ZERO,
         NodeId::nil(),
         DocumentFixture::missing_node(),
@@ -238,17 +226,21 @@ fn dirty_flag_tracks_content_edits_not_navigation() {
     let mut test = SessionHarness::new(fixture);
     let node_id = NodeId::unique();
 
-    test.apply(GraphIntent::add_node(Vec2::ZERO, node_id, node));
+    test.shell
+        .apply(GraphIntent::add_node(Vec2::ZERO, node_id, node));
     assert!(
-        test.session.open.is_dirty(),
+        test.shell.session.open.is_dirty(),
         "adding a node is savable work"
     );
 
-    test.session.open.set_dirty(false);
-    test.apply(GraphIntent::SetSelection {
+    test.shell.session.open.set_dirty(false);
+    test.shell.apply(GraphIntent::SetSelection {
         to: [ItemId::Node(node_id)].into_iter().collect(),
     });
-    assert!(!test.session.open.is_dirty(), "selecting is navigation");
+    assert!(
+        !test.shell.session.open.is_dirty(),
+        "selecting is navigation"
+    );
 }
 
 /// Pane arrangement is navigation: it records no undo step and doesn't flip the unsaved flag, so
@@ -256,24 +248,26 @@ fn dirty_flag_tracks_content_edits_not_navigation() {
 #[test]
 fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
     let mut fixture = DocumentFixture::default();
-    let preview = preview_func::func(Arc::default());
+    let preview = preview_func::func();
     fixture.library.add(preview.clone());
     let mut test = SessionHarness::new(fixture);
     let node_id = NodeId::unique();
-    test.apply(GraphIntent::add_node(
+    test.shell.apply(GraphIntent::add_node(
         Vec2::ZERO,
         node_id,
         scenarium::Node::from(&preview),
     ));
 
     let tab = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id)));
-    test.session.open.set_dirty(false);
-    test.requests
+    test.shell.session.open.set_dirty(false);
+    test.shell
+        .requests
         .document
         .navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
-    test.drain();
+    test.shell.drain();
     assert!(
-        test.session
+        test.shell
+            .session
             .open
             .document()
             .workspace()
@@ -283,19 +277,20 @@ fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
         "the viewer tab opened"
     );
     assert!(
-        !test.session.open.is_dirty(),
+        !test.shell.session.open.is_dirty(),
         "arranging panes is navigation, not savable work"
     );
 
     // One undo takes back the node, and its viewer tab goes with it.
-    assert!(test.undo(), "the node add is the only entry");
+    assert!(test.shell.undo(), "the node add is the only entry");
     assert_eq!(
-        test.session.open.document().graphs.main().len(),
+        test.shell.session.open.document().graphs.main().len(),
         0,
         "the node came back out"
     );
     assert!(
         !test
+            .shell
             .session
             .open
             .document()
@@ -305,7 +300,10 @@ fn dock_ops_apply_without_entering_the_undo_history_or_dirtying() {
             .any(|t| t == tab),
         "a removed node's viewer closes"
     );
-    assert!(!test.undo(), "the dock op recorded nothing of its own");
+    assert!(
+        !test.shell.undo(),
+        "the dock op recorded nothing of its own"
+    );
 }
 
 /// Two surfaces answering the same frame both reach `App`, in the order they answered: a queue
@@ -326,7 +324,7 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
         matches!(
             commands[..],
             [
-                AppCommand::File(FileCommand::Save),
+                AppCommand::Save,
                 AppCommand::Run(RunCommand::Ask(RunAsk::Sinks))
             ]
         ),
@@ -338,7 +336,7 @@ fn a_chord_and_a_click_on_one_frame_both_reach_the_app() {
 /// under the zoom, and Esc closes the palette Add Node opened, in one frame as in two.
 #[test]
 fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
-    let outer = canvas::outer_wid(GraphId::Main);
+    let outer = wid::outer_canvas(GraphId::Main);
     let viewport = |zooms: bool, split: bool, scrolls: bool| {
         let mut test = SessionHarness::new(DocumentFixture::probes(1));
         test.prime(3);
@@ -353,7 +351,12 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
                 .scroll(outer, WheelDelta::pixels(Vec2::new(0.0, -40.0)));
         }
         test.frame();
-        test.session.open.document().view(GraphId::Main).viewport
+        test.shell
+            .session
+            .open
+            .document()
+            .view(GraphId::Main)
+            .viewport
     };
     let in_two = viewport(true, true, true);
     assert_eq!(viewport(true, false, true), in_two);
@@ -388,10 +391,18 @@ fn a_canvas_command_acts_before_the_later_input_of_its_frame() {
 #[test]
 fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let node = test.session.open.document().graphs.main().iter().next();
+    let node = test
+        .shell
+        .session
+        .open
+        .document()
+        .graphs
+        .main()
+        .iter()
+        .next();
     let node = node.expect("the fixture's node").node_id;
     let body = wid::body(GraphId::Main, node);
-    let outer = canvas::outer_wid(GraphId::Main);
+    let outer = wid::outer_canvas(GraphId::Main);
     test.prime(3);
     let open = |test: &SessionHarness| {
         [body, outer].map(|trigger| Menu::is_open(test.ui.window(), trigger))
@@ -412,6 +423,7 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
         ask(&mut test, trigger);
         assert_eq!(open(&test), opened);
         let selected = test
+            .shell
             .session
             .open
             .document()
@@ -422,14 +434,20 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
         test.ui.key(Key::Escape);
         test.prime(3);
         assert_eq!(open(&test), [false; 2], "Esc closes it");
-        let after = &test.session.open.document().view(GraphId::Main).selected;
+        let after = &test
+            .shell
+            .session
+            .open
+            .document()
+            .view(GraphId::Main)
+            .selected;
         assert_eq!(*after, selected, "and leaves the selection");
 
         ask(&mut test, trigger);
         assert_eq!(open(&test), opened);
         let viewer = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node)));
         for tab in [viewer, TabRef::Graph(GraphId::Main)] {
-            let document = test.session.open.document_mut();
+            let document = test.shell.session.open.document_mut();
             document.navigate(Navigation::Arrange(DockOperation::OpenTab { tab }));
             test.ui.request_repaint();
             test.prime(3);
@@ -438,8 +456,8 @@ fn a_canvas_menu_closes_on_esc_and_with_its_canvas_and_document() {
 
         ask(&mut test, trigger);
         assert_eq!(open(&test), opened);
-        let document = test.session.open.document().clone();
-        test.session = Session::new(OpenDocument::over(document));
+        let document = test.shell.session.open.document().clone();
+        test.shell.session = Session::new(OpenDocument::over(document));
         test.ui.request_repaint();
         test.prime(3);
         assert_eq!(open(&test), [false; 2], "the menu was the old document's");
@@ -460,12 +478,14 @@ fn the_run_chip_cancels_only_a_run_asked_for() {
         (RunKind::Asked, true, Some(RunCommand::Cancel)),
         (RunKind::Asked, false, None),
     ] {
-        test.worker_record.set_activity(WorkerActivity::default());
+        test.shell
+            .worker_record
+            .set_activity(WorkerActivity::default());
         test.ui.request_repaint();
         test.frame();
         test.ui.press(at, PointerButton::Left);
         test.frame();
-        test.worker_record.set_activity(WorkerActivity {
+        test.shell.worker_record.set_activity(WorkerActivity {
             run: Some(kind),
             event_loop: false,
         });
@@ -495,7 +515,7 @@ fn the_event_loop_chip_starts_and_stops_it() {
         (false, RunCommand::Ask(RunAsk::EventLoop)),
         (true, RunCommand::StopEvents),
     ] {
-        test.worker_record.set_activity(WorkerActivity {
+        test.shell.worker_record.set_activity(WorkerActivity {
             run: None,
             event_loop,
         });
@@ -542,26 +562,29 @@ fn the_run_chip_menu_switches_run_on_change() {
 #[test]
 fn a_viewer_is_pinned_and_unpinned_in_its_tab_at_its_framing() {
     let mut fixture = DocumentFixture::default();
-    let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+    let node = ProgramId::from(fixture.add(&preview_func::func()));
     let mut test = SessionHarness::new(fixture);
-    test.previews.publish(
+    test.shell.previews.publish(
         node,
         preview_store::test_internals::opaque_image_value(),
         DisplayStretch::Linear,
     );
-    test.previews.settle(&mut test.ui.assets());
-    test.requests.document.navigate(Navigation::ViewNode(node));
-    test.drain();
+    test.shell.previews.settle(&mut test.ui.assets());
+    test.shell
+        .requests
+        .document
+        .navigate(Navigation::ViewNode(node));
+    test.shell.drain();
     test.prime(3);
     let tabs = |test: &SessionHarness| -> Vec<TabRef> {
-        let layout = test.session.open.document().workspace().layout();
+        let layout = test.shell.session.open.document().workspace().layout();
         let viewers = layout.all_tabs();
         viewers
             .filter(|tab| matches!(tab, TabRef::Viewer(_)))
             .collect()
     };
     let view = |test: &SessionHarness, target| {
-        let viewers = &test.session.main_window.image_viewers;
+        let viewers = &test.shell.session.main_window.image_viewers;
         viewers.get(&target).map(ImageViewer::view)
     };
     let pane_top = |test: &SessionHarness, target| {
@@ -599,15 +622,16 @@ fn a_viewer_is_pinned_and_unpinned_in_its_tab_at_its_framing() {
 fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
     // A viewer tab names the preview node whose value it shows.
     let mut fixture = DocumentFixture::default();
-    let node_id = fixture.add(&preview_func::func(Arc::default()));
+    let node_id = fixture.add(&preview_func::func());
     let mut test = SessionHarness::new(fixture);
     let tab = TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id)));
 
-    test.requests.document.navigate(Navigation::Show(tab));
-    test.requests.document.navigate(Navigation::Show(tab));
-    test.drain();
+    test.shell.requests.document.navigate(Navigation::Show(tab));
+    test.shell.requests.document.navigate(Navigation::Show(tab));
+    test.shell.drain();
     assert_eq!(
-        test.session
+        test.shell
+            .session
             .open
             .document()
             .workspace()
@@ -619,20 +643,21 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
         "one tab per node"
     );
 
-    test.session.main_window.image_viewers.insert(
+    test.shell.session.main_window.image_viewers.insert(
         ViewTarget::Node(ProgramId::from(node_id)),
         ImageViewer::new(
             ViewTarget::Node(ProgramId::from(node_id)),
             ProgramId::from(node_id),
         ),
     );
-    test.session
+    test.shell
+        .session
         .open
         .document_mut()
         .navigate(Navigation::Arrange(DockOperation::CloseTab { tab }));
     test.frame();
     assert!(
-        test.session.main_window.image_viewers.is_empty(),
+        test.shell.session.main_window.image_viewers.is_empty(),
         "closing the tab drops its navigation state"
     );
 }
@@ -644,8 +669,8 @@ fn a_pinned_viewer_dedupes_per_node_and_prunes_state_on_close() {
 fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
     use scenarium::{DataType, FuncId, InputDecl, OutputDecl, internals};
 
-    use crate::gui::pane::graph_ui::canvas;
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
+    use crate::gui::pane::graph_ui::wid;
 
     let port = PortId::new(1);
     let func = internals::stub_func(FuncId::unique(), "node")
@@ -664,10 +689,10 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         let mut h = SessionHarness::new(fixture);
         // Where the output's anchor is, less where its circle shows, at zoom 1.
         let off = |h: &SessionHarness| {
-            let view = &h.session.open.document().main_view;
+            let view = &h.shell.session.open.document().main_view;
             assert_eq!(view.viewport.zoom, 1.0);
             let center = h.geometry().center(view, output).unwrap();
-            let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap().min;
+            let canvas = h.ui.rect(wid::outer_canvas(GraphId::Main)).unwrap().min;
             let circle = h.ui.rect(wid::port_circle(GraphId::Main, output)).unwrap();
             (circle.center() - canvas - view.viewport.pan - center).length()
         };
@@ -678,10 +703,10 @@ fn an_edit_that_resizes_a_node_leaves_its_wires_on_their_ports() {
         if clicked {
             h.ui.double_click(wid::port_circle(GraphId::Main, PortRef::from(input)));
         } else {
-            h.apply(GraphIntent::set_input(input, None));
+            h.shell.apply(GraphIntent::set_input(input, None));
         }
         h.frame();
-        let wiring = h.session.open.document().graphs.main().wiring();
+        let wiring = h.shell.session.open.document().graphs.main().wiring();
         assert_eq!(wiring.binding(input), None);
         assert!(off(&h) < 1e-3, "clicked {clicked}: {}", off(&h));
         assert!(!h.repaint_requested, "clicked {clicked}");
@@ -697,14 +722,23 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
     use palantir::{DockOperation, PointerButton};
 
     let mut test = SessionHarness::new(DocumentFixture::probes(1));
-    let node = test.session.open.document().graphs.main().iter().next();
+    let node = test
+        .shell
+        .session
+        .open
+        .document()
+        .graphs
+        .main()
+        .iter()
+        .next();
     let node = node.unwrap().node_id;
     let place = |test: &SessionHarness| {
-        let view = &test.session.open.document().main_view;
+        let view = &test.shell.session.open.document().main_view;
         view.node_placements[&node].pos
     };
     let apply = |test: &mut SessionHarness, op| {
-        test.session
+        test.shell
+            .session
             .open
             .document_mut()
             .navigate(Navigation::Arrange(op));
@@ -719,8 +753,8 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
     test.frame();
     let dragged = place(&test);
     let held = |test: &SessionHarness| {
-        let pane = &test.session.main_window.graph_panes[&GraphId::Main];
-        pane.gestures.holds_pointer()
+        let gestures = test.shell.gestures();
+        gestures.held(GraphId::Main).is_some()
     };
     assert!(held(&test), "premise");
 
@@ -733,6 +767,118 @@ fn a_covered_canvas_drops_what_was_held_on_it() {
     test.ui.drag_to(from + Vec2::new(90.0, 0.0));
     test.frame();
     assert_eq!(place(&test), dragged);
+}
+
+/// The editor with a viewer on an image beside the main graph, framed at 100 %.
+fn viewer_beside_the_graph() -> SessionHarness {
+    let mut fixture = DocumentFixture::default();
+    let node = ProgramId::from(fixture.add(&preview_func::func()));
+    let mut test = SessionHarness::new(fixture);
+    let image = preview_store::test_internals::image_value(USize2::new(3, 2), ColorFormat::RGB_U8);
+    test.shell
+        .previews
+        .publish(node, image, DisplayStretch::Linear);
+    test.shell.previews.settle(&mut test.ui.assets());
+    let show = Navigation::ViewNode(node);
+    test.shell.commit(DocumentRequest::Navigate(show));
+    test.prime(3);
+    test.ui.click(control_wid(ViewTarget::Active, "100"));
+    test.prime(2);
+    test
+}
+
+fn viewed_at(test: &SessionHarness) -> Vec2 {
+    let viewers = &test.shell.session.main_window.image_viewers;
+    viewers[&ViewTarget::Active].view().expect("framed").pan
+}
+
+/// A viewer that leaves the screen lets go of the pan held on it: shown again, the button still
+/// down moves nothing, and the next pan goes on from where the picture stands.
+#[test]
+fn a_covered_viewer_drops_the_pan_held_on_it() {
+    use palantir::PointerButton;
+
+    let mut test = viewer_beside_the_graph();
+    let fill = |test: &mut SessionHarness, tab| {
+        test.shell
+            .commit(DocumentRequest::Navigate(Navigation::Fill(tab)));
+        test.prime(2);
+    };
+    let pane = pane_wid(ViewTarget::Active);
+    let from = test.ui.rect(pane).unwrap().center();
+    let start = viewed_at(&test);
+    test.ui.press(from, PointerButton::Left);
+    test.frame();
+    test.ui.drag_to(from + Vec2::new(40.0, 0.0));
+    test.frame();
+    let panned = start + Vec2::new(40.0, 0.0);
+    assert_eq!(viewed_at(&test), panned);
+
+    fill(&mut test, Some(TabRef::Graph(GraphId::Main)));
+    assert_eq!(test.ui.rect(pane), None, "premise: the graph covers it");
+    fill(&mut test, None);
+    test.ui.drag_to(from + Vec2::new(90.0, 0.0));
+    test.frame();
+    assert_eq!(viewed_at(&test), panned);
+    test.ui.release(PointerButton::Left);
+    test.frame();
+    test.ui.press(from, PointerButton::Left);
+    test.frame();
+    test.ui.drag_to(from + Vec2::new(0.0, 30.0));
+    test.frame();
+    assert_eq!(viewed_at(&test), panned + Vec2::new(0.0, 30.0));
+}
+
+/// Esc takes a viewer's pan back to where it began and does nothing else: the viewer that fills the
+/// window goes on filling it, and the selection stands. The next Esc gives the window back.
+#[test]
+fn an_esc_takes_back_a_viewers_pan() {
+    use palantir::{Key, PointerButton};
+
+    let mut test = viewer_beside_the_graph();
+    let tab = TabRef::Viewer(ViewTarget::Active);
+    test.shell
+        .commit(DocumentRequest::Navigate(Navigation::Fill(Some(tab))));
+    test.prime(2);
+    let filled = |test: &SessionHarness| test.shell.session.open.document().workspace().filled();
+    let pane = test.ui.rect(pane_wid(ViewTarget::Active)).unwrap();
+    let start = viewed_at(&test);
+    test.ui.press(pane.center(), PointerButton::Middle);
+    test.frame();
+    test.ui.drag_to(pane.center() + Vec2::new(40.0, 0.0));
+    test.frame();
+    assert_ne!(viewed_at(&test), start, "premise: it pans");
+    test.ui.key(Key::Escape);
+    test.frame();
+    assert_eq!(viewed_at(&test), start);
+    assert_eq!(filled(&test), Some(tab));
+    test.ui.drag_to(pane.center() + Vec2::new(90.0, 0.0));
+    test.frame();
+    assert_eq!(
+        viewed_at(&test),
+        start,
+        "the button still down moves nothing"
+    );
+    test.ui.release(PointerButton::Middle);
+    test.frame();
+
+    // What was scrolled during a pan stays: 40 px of the drag go back and the 30 px do not.
+    test.ui.press(pane.center(), PointerButton::Middle);
+    test.frame();
+    let on = pane.center() + Vec2::new(40.0, 0.0);
+    test.ui.drag_to(on);
+    test.frame();
+    test.ui
+        .scroll(on, WheelDelta::pixels(Vec2::new(0.0, -30.0)));
+    test.frame();
+    assert_eq!(viewed_at(&test), start + Vec2::new(40.0, 30.0));
+    test.ui.key(Key::Escape);
+    test.frame();
+    assert_eq!(viewed_at(&test), start + Vec2::new(0.0, 30.0));
+    assert_eq!(filled(&test), Some(tab));
+    test.ui.key(Key::Escape);
+    test.frame();
+    assert_eq!(filled(&test), None);
 }
 
 /// A window resized in one step draws its panes for the new size in that frame: a node only the
@@ -812,8 +958,8 @@ fn a_click_in_one_pane_selects_nothing_in_a_copy_beside_it() {
     } = two_panes();
     test.ui.click(wid::body(left, shared));
     test.frame();
-    test.drain();
-    let document = test.session.open.document();
+    test.shell.drain();
+    let document = test.shell.session.open.document();
     assert_eq!(
         document.view(left).selected,
         [ItemId::Node(shared)].into_iter().collect()
@@ -838,11 +984,17 @@ fn an_esc_acts_in_one_pane() {
         for graph in [right, left] {
             test.ui.click(wid::body(graph, shared));
             test.frame();
-            test.drain();
+            test.shell.drain();
             test.ui.advance_past_double_click();
         }
         let place = |test: &SessionHarness| {
-            test.session.open.document().view(left).node_placements[&shared].pos
+            test.shell
+                .session
+                .open
+                .document()
+                .view(left)
+                .node_placements[&shared]
+                .pos
         };
         let start = place(&test);
         if drags {
@@ -851,14 +1003,14 @@ fn an_esc_acts_in_one_pane() {
             test.frame();
             test.ui.drag_to(footer + Vec2::new(40.0, 0.0));
             test.frame();
-            test.drain();
+            test.shell.drain();
             assert_eq!(place(&test), start + Vec2::new(40.0, 0.0));
         }
         test.ui.key(Key::Escape);
         test.frame();
-        test.drain();
+        test.shell.drain();
         assert_eq!(place(&test), start);
-        let document = test.session.open.document();
+        let document = test.shell.session.open.document();
         assert_eq!(document.workspace().active(), left);
         [left, right].map(|graph| document.view(graph).selected.len())
     };
@@ -873,7 +1025,7 @@ fn an_esc_acts_in_one_pane() {
 fn a_held_gesture_holds_the_pointer_in_every_pane() {
     use palantir::PointerButton;
 
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
 
     let TwoPanes {
         mut test,
@@ -882,13 +1034,19 @@ fn a_held_gesture_holds_the_pointer_in_every_pane() {
         shared,
     } = two_panes();
     let place = |test: &SessionHarness| {
-        test.session.open.document().view(left).node_placements[&shared].pos
+        test.shell
+            .session
+            .open
+            .document()
+            .view(left)
+            .node_placements[&shared]
+            .pos
     };
     let start = place(&test);
     let footer = test.ui.rect(wid::footer(left, shared)).unwrap().center();
     let port = wid::port_circle(right, PortRef::input(shared, PortId::new(1)));
     let port = test.ui.rect(port).unwrap().center();
-    let pane = test.ui.rect(canvas::outer_wid(right)).unwrap();
+    let pane = test.ui.rect(wid::outer_canvas(right)).unwrap();
     let bare = pane.max() - Vec2::splat(100.0);
 
     test.ui.press(footer, PointerButton::Left);
@@ -900,8 +1058,8 @@ fn a_held_gesture_holds_the_pointer_in_every_pane() {
     test.frame();
     test.ui.drag_to(bare + Vec2::new(40.0, 0.0));
     test.frame();
-    let gestures = &test.session.main_window.graph_panes[&right].gestures;
-    assert!(!gestures.holds_pointer());
+    let gestures = test.shell.gestures();
+    assert!(gestures.held(left).is_some() && gestures.held(right).is_none());
     test.ui.release(PointerButton::Right);
     test.frame();
     test.ui.right_click(port);
@@ -910,8 +1068,45 @@ fn a_held_gesture_holds_the_pointer_in_every_pane() {
     test.ui.release(PointerButton::Left);
     test.prime(2);
     assert_ne!(place(&test), start);
-    assert!(test.undo());
+    assert!(test.shell.undo());
     assert_eq!(place(&test), start);
+}
+
+/// A pan held in one pane is of that pane's camera alone: a scroll over the other moves the
+/// other's, and Esc takes back the pan and leaves the scroll.
+#[test]
+fn a_held_pan_is_of_its_own_pane() {
+    let TwoPanes {
+        mut test,
+        left,
+        right,
+        ..
+    } = two_panes();
+    let pans = |test: &SessionHarness| {
+        let document = test.shell.session.open.document();
+        [left, right].map(|graph| document.view(graph).viewport.pan)
+    };
+    let corner = |test: &SessionHarness, graph| {
+        let pane = test.ui.rect(wid::outer_canvas(graph)).unwrap();
+        pane.max() - Vec2::splat(100.0)
+    };
+    let [from, over] = [left, right].map(|graph| corner(&test, graph));
+    let [was_left, was_right] = pans(&test);
+    test.ui.press(from, PointerButton::Middle);
+    test.frame();
+    test.ui.drag_to(from + Vec2::new(20.0, 0.0));
+    test.frame();
+    let scrolled = was_right + Vec2::new(0.0, 30.0);
+    test.ui
+        .scroll(over, WheelDelta::pixels(Vec2::new(0.0, -30.0)));
+    test.frame();
+    assert_eq!(pans(&test)[1], scrolled);
+    test.ui.drag_to(from + Vec2::new(35.0, 0.0));
+    test.frame();
+    assert_eq!(pans(&test), [was_left + Vec2::new(35.0, 0.0), scrolled]);
+    test.ui.key(Key::Escape);
+    test.frame();
+    assert_eq!(pans(&test), [was_left, scrolled]);
 }
 
 /// A wire from a node's output dropped on the `Outputs` node of its compound's pane gives the
@@ -922,7 +1117,7 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
     use scenarium::{Compound, CompoundId, InputPort, Interface};
 
     use crate::core::document::internals::insert_compound;
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
@@ -954,8 +1149,8 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
     test.frame();
     test.ui.release(PointerButton::Left);
     test.frame();
-    test.drain();
-    let document = test.session.open.document();
+    test.shell.drain();
+    let document = test.shell.session.open.document();
     let interface = &document.graphs.compound(id).unwrap().decl.interface;
     assert_eq!(interface.outputs().len(), 1);
     let port = interface.outputs()[0].id;
@@ -967,9 +1162,10 @@ fn a_wire_dropped_on_the_outputs_node_adds_an_interface_output() {
             .binding(InputPort::new(outputs, port)),
         Some(&Binding::Wire(OutputPort::new(inside, PortId::new(1))))
     );
-    assert!(test.undo());
+    assert!(test.shell.undo());
     assert!(
-        test.session
+        test.shell
+            .session
             .open
             .document()
             .graphs
@@ -995,7 +1191,7 @@ fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
     };
 
     use crate::core::document::internals::insert_compound;
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
 
     let first = PortId::new(1);
     let gain = InputDecl::optional("gain", DataType::Float)
@@ -1043,9 +1239,9 @@ fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
         test.frame();
         test.ui.release(PointerButton::Left);
         test.frame();
-        test.drain();
+        test.shell.drain();
 
-        let graphs = &test.session.open.document().graphs;
+        let graphs = &test.shell.session.open.document().graphs;
         let interface = &graphs.compound(id).unwrap().decl.interface;
         let [port] = interface.inputs() else {
             panic!("one input: {interface:?}");
@@ -1062,8 +1258,8 @@ fn a_wire_dropped_on_the_inputs_node_exposes_what_the_input_held() {
                 .binding(InputPort::new(instance, port.id)),
             exposed.default_value.map(Binding::Const).as_ref()
         );
-        assert!(test.undo());
-        assert_eq!(test.session.open.document().graphs, before);
+        assert!(test.shell.undo());
+        assert_eq!(test.shell.session.open.document().graphs, before);
     }
 }
 
@@ -1167,7 +1363,7 @@ fn a_locked_compounds_constants_show_disabled() {
 /// An edit the document's rules refuse reaches the shell as the status line naming why: here a
 /// boundary node's removal, which writes nothing.
 #[test]
-fn a_refused_edit_raises_its_status_line() {
+fn a_refused_edit_writes_its_status_line() {
     use scenarium::{Compound, CompoundId, Interface};
 
     use crate::core::document::internals::insert_compound;
@@ -1178,20 +1374,16 @@ fn a_refused_edit_raises_its_status_line() {
     let inputs = compound.graph.inputs_node();
     insert_compound(&mut fixture.document, id, compound);
     let mut test = SessionHarness::new(fixture);
-    test.requests.document.push_graph(
+    test.shell.requests.document.push_graph(
         GraphId::Compound(id),
         GraphIntent::RemoveNode { node_id: inputs },
     );
-    test.drain();
-    let commands: Vec<AppCommand> = iter::from_fn(|| test.requests.pop_app()).collect();
-    assert!(
-        matches!(
-            commands.as_slice(),
-            [AppCommand::Warn(line)] if line == "a compound keeps one Outputs node and at least one Inputs node"
-        ),
-        "{commands:?}"
+    test.shell.drain();
+    assert_eq!(
+        test.shell.status.cur().map(|message| message.line),
+        Some("a compound keeps one Outputs node and at least one Inputs node")
     );
-    assert!(!test.session.open.can_undo(), "nothing was written");
+    assert!(!test.shell.session.open.can_undo(), "nothing was written");
 }
 
 /// Ctrl+C over a selected instance puts a clip on the clipboard, and Ctrl+V pastes another
@@ -1213,7 +1405,7 @@ fn copy_and_paste_go_through_the_clipboard() {
     );
     let instance = fixture.add_instance(id);
     let mut test = SessionHarness::new(fixture);
-    test.apply(GraphIntent::SetSelection {
+    test.shell.apply(GraphIntent::SetSelection {
         to: [ItemId::Node(instance)].into(),
     });
     test.prime(2);
@@ -1227,8 +1419,8 @@ fn copy_and_paste_go_through_the_clipboard() {
     );
     test.ui.key(Command::Paste.chord_keys());
     test.frame();
-    test.drain();
-    let document = test.session.open.document();
+    test.shell.drain();
+    let document = test.shell.session.open.document();
     let instances = document
         .graphs
         .main()
@@ -1236,8 +1428,8 @@ fn copy_and_paste_go_through_the_clipboard() {
         .filter(|node| node.compound() == Some(id))
         .count();
     assert_eq!((instances, document.graphs.compounds().len()), (2, 1));
-    assert!(test.undo());
-    assert_eq!(test.session.open.document().graphs.main().len(), 1);
+    assert!(test.shell.undo());
+    assert_eq!(test.shell.session.open.document().graphs.main().len(), 1);
 }
 
 /// A double click on a compound's tab opens an editor of its name in the chip, and Enter renames
@@ -1263,7 +1455,8 @@ fn a_compounds_tab_renames_it_in_place() {
         }));
     let mut test = SessionHarness::new(fixture);
     let name = |test: &SessionHarness| {
-        test.session
+        test.shell
+            .session
             .open
             .document()
             .graphs
@@ -1285,7 +1478,7 @@ fn a_compounds_tab_renames_it_in_place() {
     test.ui.key(Key::Enter);
     test.prime(2);
     assert_eq!(name(&test), "Stars");
-    assert!(test.undo());
+    assert!(test.shell.undo());
     assert_eq!(name(&test), "Denoise");
 
     test.prime(2);
@@ -1305,7 +1498,7 @@ fn a_compounds_tab_renames_it_in_place() {
 
     // Locked, the open editor closes and neither route opens one.
     let lock = |test: &mut SessionHarness, locked| {
-        let document = test.session.open.document_mut();
+        let document = test.shell.session.open.document_mut();
         document.sides.get_mut(&id).unwrap().marks.locked = locked;
         test.prime(2);
     };
@@ -1332,7 +1525,7 @@ fn a_tabs_menu_splits_the_dock() {
     use scenarium::{Compound, CompoundId, Interface};
 
     use crate::core::document::internals::insert_compound;
-    use crate::gui::pane::graph_ui::canvas;
+    use crate::gui::pane::graph_ui::wid;
 
     let id = CompoundId::from_u128(1);
     for (row, below) in [("Split right", false), ("Split down", true)] {
@@ -1350,7 +1543,7 @@ fn a_tabs_menu_splits_the_dock() {
         test.prime(2);
         test.ui.click(row);
         test.prime(2);
-        let pane = |graph| test.ui.rect(canvas::outer_wid(graph)).expect("both show");
+        let pane = |graph| test.ui.rect(wid::outer_canvas(graph)).expect("both show");
         let (main, moved) = (pane(GraphId::Main), pane(GraphId::Compound(id)));
         assert_eq!(moved.min.y > main.max().y, below, "{row}");
         assert_eq!(moved.min.x > main.max().x, !below, "{row}");
@@ -1373,24 +1566,35 @@ fn a_redone_removal_names_no_compound() {
         Compound::new("inner", Interface::default()),
     );
     let mut test = SessionHarness::new(fixture);
-    let held = |test: &SessionHarness| test.session.open.document().graphs.compound(id).is_some();
-    test.requests
+    let held = |test: &SessionHarness| {
+        test.shell
+            .session
+            .open
+            .document()
+            .graphs
+            .compound(id)
+            .is_some()
+    };
+    test.shell
+        .requests
         .document
         .push_compound(CompoundIntent::Remove { id });
-    test.drain();
+    test.shell.drain();
     assert!(!held(&test));
-    let open = &mut test.session;
-    open.undo(&mut test.requests);
-    let warned = |test: &mut SessionHarness| -> Vec<AppCommand> {
-        iter::from_fn(|| test.requests.pop_app()).collect()
-    };
+    assert!(test.shell.undo());
     assert!(held(&test));
-    let named = warned(&mut test);
-    assert!(
-        matches!(named.as_slice(), [AppCommand::Warn(line)] if line.contains("\"inner\"")),
-        "the undo names the compound no tab shows: {named:?}"
+    let noted = |test: &SessionHarness| test.shell.status.cur().map(|noted| noted.line.to_owned());
+    assert_eq!(
+        noted(&test).as_deref(),
+        Some("undid an edit in compound \"inner\", which no tab shows")
     );
-    test.session.redo(&mut test.requests);
+    let Shell {
+        session,
+        requests,
+        status,
+        ..
+    } = &mut test.shell;
+    session.redo(requests, status);
     assert!(!held(&test));
-    assert!(warned(&mut test).is_empty());
+    assert_eq!(noted(&test), None);
 }

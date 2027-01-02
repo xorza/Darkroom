@@ -3,7 +3,6 @@
 use scenarium::{DataType, Numbered, OutputDecl, OutputPort};
 
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::port_ref::PortRef;
 
 /// One output port: what the func declares for it.
 #[derive(Clone, Copy, Debug)]
@@ -28,10 +27,6 @@ impl<'a> OutputCtx<'a> {
 
     pub(crate) const fn port(self) -> OutputPort {
         OutputPort::new(self.node.node_id, self.declared.id)
-    }
-
-    pub(crate) const fn port_ref(self) -> PortRef {
-        PortRef::output(self.node.node_id, self.declared.id)
     }
 
     /// Where this port stands among the node's outputs: the row it draws on.

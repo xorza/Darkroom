@@ -3,9 +3,11 @@ use palantir::PointerButton;
 use scenarium::{Binding, GraphId, InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
+use crate::core::document::port_ref::PortRef;
 use crate::core::edit::graph_intent::GraphIntent;
+use crate::core::edit::replace_plan;
+use crate::gui::app::session::internals::Shell;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
-use crate::gui::port_ref::PortRef;
 
 fn center(h: &CanvasHarness, port: PortRef) -> Option<Vec2> {
     h.geometry().center(&h.document().main_view, port)
@@ -132,7 +134,16 @@ fn a_node_replaced_off_screen_is_measured_again() {
     assert!(!h.geometry().has_unmeasured());
     assert_eq!(size(&h), before);
 
-    h.ctx.replace(GraphId::Main, to, Node::from(&new));
+    let Shell {
+        session, library, ..
+    } = &mut h.shell;
+    replace_plan::test_internals::replace(
+        &mut session.open,
+        library,
+        GraphId::Main,
+        to,
+        Node::from(&new),
+    );
     let port = InputPort::new(to, PortId::new(5));
     let bound = h.document().graphs.main().wiring().binding(port).cloned();
     assert_eq!(bound, Some(Binding::wire(from, PortId::new(1))));
@@ -207,14 +218,14 @@ fn a_ghost_wire_ends_on_the_dot_and_not_where_its_port_was() {
     assert_eq!(key, WireKey::Data(wire));
     let mut h = CanvasHarness::new(fixture);
     h.prime(2);
-    let form = |h: &CanvasHarness| WireForm::of(h.ctx.graph_ctx(), key);
-    let span = |h: &CanvasHarness| WireSpan::of(h.geometry(), h.ctx.graph_ctx(), key, form(h));
+    let form = |h: &CanvasHarness| WireForm::of(h.graph_ctx(), key);
+    let span = |h: &CanvasHarness| WireSpan::of(h.geometry(), h.graph_ctx(), key, form(h));
     let port = PortRef::from(wire.input);
     assert_eq!(form(&h), WireForm::Live);
     assert_eq!(span(&h).map(|span| span.end), center(&h, port));
 
-    h.ctx.library.remove(id);
-    h.ctx.library.add(declares(2));
+    h.shell.library.remove(id);
+    h.shell.library.add(declares(2));
     let ghost = GhostBinding::from(Binding::Wire(wire.output));
     h.document_mut()
         .graphs

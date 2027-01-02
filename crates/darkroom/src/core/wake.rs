@@ -1,10 +1,10 @@
-//! The host-wake callback the evaluation worker fires.
+//! [`Wake`]: how work off the frame has the window take in what it finished.
 
 use std::sync::Arc;
 
-/// The "wake the host loop" callback the worker fires after it posts a result, so the main loop
-/// re-drains. Wired to [`palantir::Waker::wake`], which keeps `core` free of a frontend type.
-/// Refused: `palantir::Waker` itself, which puts a GUI type in `core`.
+/// Wakes the host loop, so the next update takes in what the worker, a file job, the library scan
+/// or a conversion of a picture posted. Wired to [`palantir::Waker::wake`], which keeps `core` free
+/// of a frontend type. Refused: `palantir::Waker` itself, which puts a GUI type in `core`.
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(feature = "internals")]

@@ -1,4 +1,4 @@
-//! [`Tool`]: the editor's tools, each a job on the editor's thread.
+//! [`Tool`]: the editor's tools, and the [`Call`] of one, run on the editor's thread.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,7 +21,7 @@ use crate::mcp::params::{
     ActParams, DRAG_STEPS_MAX, MAX_SIDE, OpenParams, RUN_TIMEOUT_S, RUN_TIMEOUT_S_MAX, ShotParams,
     StateParams, UI_LIMIT, UiParams, WaitRunParams,
 };
-use crate::mcp::session_thread::{Job, McpSession, ToolError};
+use crate::mcp::session_thread::ToolError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -31,6 +31,17 @@ pub(crate) enum Tool {
     State,
     Ui,
     WaitRun,
+}
+
+/// A call of a [`Tool`] with its arguments read.
+#[derive(Debug)]
+pub(crate) enum Call {
+    Act(ActParams),
+    Open(OpenParams),
+    Shot(ShotParams),
+    State(StateParams),
+    Ui(UiParams),
+    WaitRun(WaitRunParams),
 }
 
 #[derive(Debug, Serialize)]
@@ -158,48 +169,51 @@ impl Tool {
         }
     }
 
-    pub(crate) fn job(self, arguments: Map<String, Value>) -> Result<Job, serde_json::Error> {
+    /// The call `arguments` ask of this tool.
+    pub(crate) fn call(self, arguments: Map<String, Value>) -> Result<Call, serde_json::Error> {
         let arguments = Value::Object(arguments);
         Ok(match self {
-            Self::Act => {
-                let params = ActParams::deserialize(arguments)?;
-                Job::new(|session, given_up| act(session, params, given_up))
-            }
-            Self::Open => {
-                let params = OpenParams::deserialize(arguments)?;
-                Job::new(move |session, _| open(session, &params))
-            }
-            Self::Shot => {
-                let params = ShotParams::deserialize(arguments)?;
-                Job::new(|session, _| shot(session.driver()?, params))
-            }
-            Self::State => {
-                let params = StateParams::deserialize(arguments)?;
-                Job::new(move |session, _| {
-                    let state = session
-                        .driver()?
-                        .state(params.detail.into(), params.nodes.as_deref())?;
-                    Ok(vec![json(&state)?])
-                })
-            }
-            Self::Ui => {
-                let params = UiParams::deserialize(arguments)?;
-                Job::new(move |session, _| {
-                    let limit = params.limit.unwrap_or(UI_LIMIT);
-                    let ui = session.driver()?.ui(params.filter.as_deref(), limit)?;
-                    Ok(vec![json(&ui)?])
-                })
-            }
-            Self::WaitRun => {
-                let params = WaitRunParams::deserialize(arguments)?;
-                Job::new(move |session, given_up| wait_run(session, &params, given_up))
-            }
+            Self::Act => Call::Act(ActParams::deserialize(arguments)?),
+            Self::Open => Call::Open(OpenParams::deserialize(arguments)?),
+            Self::Shot => Call::Shot(ShotParams::deserialize(arguments)?),
+            Self::State => Call::State(StateParams::deserialize(arguments)?),
+            Self::Ui => Call::Ui(UiParams::deserialize(arguments)?),
+            Self::WaitRun => Call::WaitRun(WaitRunParams::deserialize(arguments)?),
         })
     }
 }
 
-fn open(session: &mut McpSession, params: &OpenParams) -> Result<Vec<Content>, ToolError> {
-    let driver = session.open(params.project.as_deref(), params.mode())?;
+impl Call {
+    /// Run this on `driver`; a long one stops once `given_up` answers that no one waits for it.
+    pub(crate) fn run(
+        self,
+        driver: &mut Driver,
+        given_up: &dyn Fn() -> bool,
+    ) -> Result<Vec<Content>, ToolError> {
+        match self {
+            Self::Act(params) => act(driver, params, given_up),
+            Self::Open(params) => open(driver, &params),
+            Self::Shot(params) => shot(driver, params),
+            Self::State(params) => {
+                let state = driver.state(params.detail.into(), params.nodes.as_deref())?;
+                Ok(vec![json(&state)?])
+            }
+            Self::Ui(params) => {
+                let limit = params.limit.unwrap_or(UI_LIMIT);
+                let ui = driver.ui(params.filter.as_deref(), limit)?;
+                Ok(vec![json(&ui)?])
+            }
+            Self::WaitRun(params) => wait_run(driver, &params, given_up),
+        }
+    }
+}
+
+/// Open the project, or a new document for none, in place of the open one.
+fn open(driver: &mut Driver, params: &OpenParams) -> Result<Vec<Content>, ToolError> {
+    match &params.project {
+        Some(project) => driver.open(project, params.mode())?,
+        None => driver.new_document()?,
+    }
     let opened = Opened {
         build: env!("DARKROOM_BUILD"),
         session_dir: driver.session_dir().to_path_buf(),
@@ -209,7 +223,7 @@ fn open(session: &mut McpSession, params: &OpenParams) -> Result<Vec<Content>, T
 }
 
 fn act(
-    session: &mut McpSession,
+    driver: &mut Driver,
     params: ActParams,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Vec<Content>, ToolError> {
@@ -219,13 +233,12 @@ fn act(
         .map(Action::try_from)
         .collect::<Result<Vec<_>, _>>()?;
     let count = actions.len();
-    let report = match session.driver()?.act(&actions, given_up) {
+    let report = match driver.act(&actions, given_up) {
         Ok(report) => report,
         Err(ActFailure {
             ran,
             error: DriverError::Quit,
         }) => {
-            session.quit();
             return Ok(vec![Content::Text(format!(
                 "The editor quit at action {} of {count}, and the session is closed; the actions \
                  after it did not run.",
@@ -250,7 +263,7 @@ fn act(
     if let Some(params) = params.shot {
         // The actions ran whatever the shot does: their report stays, so the agent does not play
         // them again.
-        match shot(session.driver()?, params) {
+        match shot(driver, params) {
             Ok(shot) => content.extend(shot),
             Err(ToolError(message)) => content.push(Content::Text(format!(
                 "The actions ran; the shot after them failed: {message}"
@@ -261,7 +274,7 @@ fn act(
 }
 
 fn wait_run(
-    session: &mut McpSession,
+    driver: &mut Driver,
     params: &WaitRunParams,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Vec<Content>, ToolError> {
@@ -271,7 +284,6 @@ fn wait_run(
             "timeout_s is {seconds}; give a number of seconds from 0 to {RUN_TIMEOUT_S_MAX}"
         )));
     }
-    let driver = session.driver()?;
     driver.wait_run(Duration::from_secs_f32(seconds), given_up)?;
     Ok(vec![json(&driver.state(Detail::Concise, None)?)?])
 }

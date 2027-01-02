@@ -1,13 +1,7 @@
 use super::*;
 
-impl StatusLog {
-    fn lines(&self) -> impl Iterator<Item = &str> {
-        self.lines.iter().map(String::as_str)
-    }
-}
-
 #[test]
-fn the_last_failure_shows_and_history_keeps_both() {
+fn the_last_failure_shows_over_those_that_stand() {
     let mut log = StatusLog::default();
 
     assert_eq!(log.cur(), None);
@@ -17,10 +11,6 @@ fn the_last_failure_shows_and_history_keeps_both() {
     assert_eq!(
         log.cur(),
         Some(error(StatusFamily::Run, "compile failed: b"))
-    );
-    assert_eq!(
-        log.lines().collect::<Vec<_>>(),
-        ["save failed: a", "compile failed: b"]
     );
 
     // What the later one hid still stands, and a family's next line takes the place of its last.

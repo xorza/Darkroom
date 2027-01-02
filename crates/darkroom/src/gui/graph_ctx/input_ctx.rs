@@ -6,7 +6,6 @@ use scenarium::{
 };
 
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
-use crate::gui::port_ref::PortRef;
 
 /// One input port: what the func declares for it, and what the graph has bound to it.
 #[derive(Clone, Copy, Debug)]
@@ -43,11 +42,7 @@ impl<'a> InputCtx<'a> {
     }
 
     pub(crate) const fn library(self) -> &'a Library {
-        self.node.graph_ctx.library()
-    }
-
-    pub(crate) const fn port_ref(self) -> PortRef {
-        PortRef::input(self.node.node_id, self.declared.id)
+        self.node.graph_ctx.app.library
     }
 
     pub(crate) const fn idx(self) -> usize {
@@ -104,11 +99,11 @@ impl<'a> InputCtx<'a> {
     /// the zero value for its type. `None` for a `Custom` type that declares none.
     /// Owned: an enum's and an `Any`'s fallbacks are built here, not stored.
     pub(crate) fn default(self) -> Option<ConstValue> {
-        self.node.graph_ctx.library().default_const(self.declared)
+        self.node.graph_ctx.app.library.default_const(self.declared)
     }
 
     /// Whether [`Self::default`] is some, answered without building it.
     pub(crate) fn takes_const(self) -> bool {
-        self.node.graph_ctx.library().takes_const(self.declared)
+        self.node.graph_ctx.app.library.takes_const(self.declared)
     }
 }

@@ -7,6 +7,7 @@ use scenarium::{
     PortId, ProgramId, SavedDecl, TriggerPort, Unresolved,
 };
 
+use crate::core::document::port_ref::PortRef;
 use crate::core::preview_func;
 use crate::core::view_tap;
 use crate::core::worker_record::run_view::RunView;
@@ -15,7 +16,6 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::ghost_port::{GhostEvent, GhostPort, GhostTrigger, PortLabel};
 use crate::gui::graph_ctx::input_ctx::InputCtx;
 use crate::gui::graph_ctx::output_ctx::OutputCtx;
-use crate::gui::port_ref::{PortKind, PortRef};
 use crate::gui::theme::Theme;
 
 /// One placed item of the graph pane, a graph node or a ghost node: its authoring record, its
@@ -70,9 +70,9 @@ impl<'a> NodeCtx<'a> {
             decl.ok()
                 .zip(graph_ctx.program_id(node_id))
                 .map_or(RunView::None, |(decl, id)| {
-                    graph_ctx.worker_record().view(
+                    graph_ctx.app.worker_record.view(
                         graph_ctx.document(),
-                        graph_ctx.library(),
+                        graph_ctx.app.library,
                         id,
                         decl,
                     )
@@ -89,7 +89,7 @@ impl<'a> NodeCtx<'a> {
     }
 
     pub(crate) const fn theme(self) -> &'a Theme {
-        self.graph_ctx.theme()
+        self.graph_ctx.app.theme
     }
 
     /// What the node is called
@@ -98,7 +98,7 @@ impl<'a> NodeCtx<'a> {
         let NodeAddr { graph, node_id } = self.addr();
         self.graph_ctx
             .document()
-            .node_name(self.graph_ctx.library(), graph, node_id)
+            .node_name(self.graph_ctx.app.library, graph, node_id)
             .expect("a context stands on a node its graph holds")
     }
 
@@ -165,7 +165,7 @@ impl<'a> NodeCtx<'a> {
             .filter(move |(port, _)| !known(port.port))
             .map(|(port, ghost)| GhostPort {
                 port: PortRef::from(port),
-                label: PortLabel::saved(ghost.input.as_ref().map(|saved| &saved.name), port.port),
+                label: PortLabel::of(ghost.input.as_ref().map(|saved| &*saved.name), port.port),
                 data_type: ghost.input.as_ref().map(|saved| saved.data_type),
                 held: Some(ghost),
             });
@@ -210,8 +210,8 @@ impl<'a> NodeCtx<'a> {
                     .any(|(_, earlier)| earlier.output() == Some(*output));
                 (!shown).then(|| GhostPort {
                     port: PortRef::from(*output),
-                    label: PortLabel::saved(
-                        saved_port.as_ref().map(|saved| &saved.name),
+                    label: PortLabel::of(
+                        saved_port.as_ref().map(|saved| &*saved.name),
                         output.port,
                     ),
                     data_type: saved_port.as_ref().map(|saved| saved.data_type),
@@ -249,8 +249,8 @@ impl<'a> NodeCtx<'a> {
             })
             .map(|(subscription, ghost)| GhostEvent {
                 event: subscription.event,
-                label: PortLabel::saved(
-                    ghost.event.as_ref().map(|saved| &saved.name),
+                label: PortLabel::of(
+                    ghost.event.as_ref().map(|saved| &*saved.name),
                     subscription.event.event,
                 ),
             });
@@ -280,8 +280,8 @@ impl<'a> NodeCtx<'a> {
             })
             .map(|(_, (subscription, ghost))| GhostTrigger {
                 trigger: subscription.trigger,
-                label: PortLabel::saved(
-                    ghost.trigger.as_ref().map(|saved| &saved.name),
+                label: PortLabel::of(
+                    ghost.trigger.as_ref().map(|saved| &*saved.name),
                     subscription.trigger.trigger,
                 ),
             })
@@ -452,7 +452,7 @@ impl<'a> NodeCtx<'a> {
         let failed = instance.failed()?;
         let document = self.graph_ctx.document();
         let graph = document.graphs.graph_at(failed.path())?;
-        document.node_name(self.graph_ctx.library(), graph, failed.node_id())
+        document.node_name(self.graph_ctx.app.library, graph, failed.node_id())
     }
 
     /// RAM this node's cached output holds, system and GPU; zero for a node that retains none.
@@ -475,7 +475,7 @@ impl<'a> NodeCtx<'a> {
     }
 
     /// `None` for a ghost node and a node with no body.
-    pub(super) fn func(self) -> Option<&'a Func> {
+    pub(crate) fn func(self) -> Option<&'a Func> {
         self.decl.ok().and_then(NodeDecl::func)
     }
 
@@ -509,33 +509,6 @@ impl<'a> NodeCtx<'a> {
         self.decl.ok()?.event(event)
     }
 
-    /// What input `port` reads by, declared or a ghost port, as its row shows it.
-    pub(crate) fn shown_input(self, port: PortId) -> PortLabel<'a> {
-        let ghost = || self.ghost_inputs().find(|ghost| ghost.port.port == port);
-        self.input(port)
-            .map(|input| PortLabel::Named(input.name()))
-            .or_else(|| ghost().map(|ghost| ghost.label))
-            .unwrap_or(PortLabel::Numbered(port))
-    }
-
-    /// [`Self::shown_input`] for an output.
-    pub(crate) fn shown_output(self, port: PortId) -> PortLabel<'a> {
-        let ghost = || self.ghost_outputs().find(|ghost| ghost.port.port == port);
-        self.output(port)
-            .map(|output| PortLabel::Named(output.name()))
-            .or_else(|| ghost().map(|ghost| ghost.label))
-            .unwrap_or(PortLabel::Numbered(port))
-    }
-
-    /// [`Self::shown_input`] for an event.
-    pub(crate) fn shown_event(self, event: PortId) -> PortLabel<'a> {
-        let ghost = || self.ghost_events().find(|ghost| ghost.event.event == event);
-        self.event(event)
-            .map(|event| PortLabel::Named(&event.name))
-            .or_else(|| ghost().map(|ghost| ghost.label))
-            .unwrap_or(PortLabel::Numbered(event))
-    }
-
     /// The triggers the node lists as rows: the `Outputs` node's, one per interface event.
     pub(crate) fn trigger_rows(self) -> &'a [Numbered<EventDecl>] {
         match self.triggers() {
@@ -561,34 +534,7 @@ impl<'a> NodeCtx<'a> {
         )
     }
 
-    pub(crate) fn port_count(self, kind: PortKind) -> usize {
-        match kind {
-            PortKind::Input => self.decl.map_or(0, |decl| decl.inputs().len()),
-            PortKind::Output => self.decl.map_or(0, |decl| decl.outputs().len()),
-        }
-    }
-
-    /// Every `PortRef` on the given side, in declaration order. Shared by `CanvasGeometry::rebuild`
-    /// and the wire scans, so scan order and paint order can't drift apart.
-    pub(crate) fn ports(self, kind: PortKind) -> impl Iterator<Item = PortRef> {
-        let node_id = self.node_id;
-        let (inputs, outputs) = match (self.decl, kind) {
-            (Err(_), _) => (&[][..], &[][..]),
-            (Ok(decl), PortKind::Input) => (decl.inputs(), &[][..]),
-            (Ok(decl), PortKind::Output) => (&[][..], decl.outputs()),
-        };
-        inputs
-            .iter()
-            .map(|input| input.id)
-            .chain(outputs.iter().map(|output| output.id))
-            .map(move |port| PortRef {
-                node_id,
-                kind,
-                port,
-            })
-    }
-
-    /// Every `EventPort`, in declaration order: [`Self::ports`] for emitter glyphs.
+    /// Every `EventPort`, in declaration order.
     pub(crate) fn event_ports(self) -> impl Iterator<Item = EventPort> {
         let node_id = self.node_id;
         self.events()

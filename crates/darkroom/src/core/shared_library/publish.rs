@@ -31,18 +31,19 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use scenarium::{
-    ChangeSide, Compound, CompoundDigest, CompoundId, CompoundRef, Graph, GraphSet, Library,
-    PlacementRejection, RefusedFate,
+    ChangeSide, CompoundDigest, CompoundId, Graph, GraphSet, Library, PlacementRejection,
+    RefusedFate,
 };
 use thiserror::Error;
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::{CompoundSide, SideMarks};
+use crate::core::document::carried::CarriedSet;
 use crate::core::document::reconciled::Reconciled;
 use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
-use crate::core::io::document::error::{DocumentLoadError, DocumentSaveError};
-use crate::core::io::document::saved_paths::SavedPaths;
-use crate::core::io::document::{self, LoadedFile, Replace, SaveReport, SaveTarget};
+use crate::core::document_file::error::{DocumentLoadError, DocumentSaveError, SaveCause};
+use crate::core::document_file::{self, LoadedFile, SaveReport, SaveTarget};
+use crate::core::edit::compound_intent::{CompoundIntent, Mark};
+use crate::core::edit::plan::Plan;
 use crate::core::shared_library::{Listing, SharedLibrary};
 
 /// A publish of `document`'s compound `compound` into the library file `shared` lists for it, over the
@@ -58,10 +59,10 @@ pub(crate) struct Publish<'a> {
 
 #[derive(Debug)]
 pub(crate) struct Published {
-    /// The digest the next scan reads for each compound written, the published one and what it
-    /// places, that the document's copy now shares with the file: one another file lists is synced
-    /// with that one, so writing it here is no share of it.
-    pub(crate) digests: BTreeMap<CompoundId, DefinitionDigest>,
+    /// The edit that records the share: of each compound written, the published one and what it
+    /// places, but for one another file lists, which is synced with that one, so writing it here is
+    /// no share of it.
+    pub(crate) plan: Plan,
     pub(crate) report: SaveReport,
     /// How many repairs made the file one this library holds, which the write keeps.
     pub(crate) repairs: usize,
@@ -119,9 +120,9 @@ impl fmt::Display for Listed<'_> {
 
 impl From<DocumentSaveError> for PublishError {
     fn from(error: DocumentSaveError) -> Self {
-        match error {
-            DocumentSaveError::ChangedOnDisk { path } => Self::Moved { path },
-            error => Self::Save(error),
+        match error.cause {
+            SaveCause::ChangedOnDisk => Self::Moved { path: error.path },
+            _ => Self::Save(error),
         }
     }
 }
@@ -131,7 +132,7 @@ impl From<DocumentSaveError> for PublishError {
 /// that is there as the last share of `id` saw it, or moved only by a compound it places, is not
 /// named.
 pub(crate) fn overwritten(document: &Document, id: CompoundId, scanned: &GraphSet) -> Vec<String> {
-    let mut placed = document.graphs.placed_first(id);
+    let mut placed = document.graphs.placed_first([id]);
     placed.reverse();
     let shared = document.sides[&id].marks.synced.as_ref();
     placed
@@ -163,10 +164,10 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
         Listing::Outdated => return Err(Unlisted::Outdated.into()),
     };
     let (path, scanned) = (shared.path(entry), shared.graphs(entry));
-    let loaded = document::load(path)?;
+    let loaded = document_file::load(path)?;
     let moved = document
         .graphs
-        .placed_first(id)
+        .placed_first([id])
         .into_iter()
         .any(|placed| held(&loaded.document.document.graphs, placed) != held(scanned, placed));
     if moved {
@@ -174,19 +175,15 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
             path: path.to_path_buf(),
         });
     }
-    let target = SaveTarget {
-        path,
-        format: loaded.format,
-        paths: SavedPaths::Relative,
-        replace: loaded.stamp.map_or(Replace::Any, Replace::Unchanged),
-    };
+    let on_disk = loaded.on_disk.clone();
+    let target = SaveTarget::in_place(&on_disk);
     let Merged { mut file, repairs } = merged(loaded, document, id, library)?;
 
     let mut next = file.clone();
-    document::read_back(&mut next, path, target.format)?;
+    document_file::read_back(&mut next, path, target.format)?;
     let mut digests: BTreeMap<CompoundId, DefinitionDigest> = document
         .graphs
-        .placed_first(id)
+        .placed_first([id])
         .into_iter()
         .map(|placed| (placed, DefinitionDigest::of(&next.graphs, placed)))
         .collect();
@@ -205,9 +202,14 @@ pub(crate) fn publish(publish: Publish<'_>, library: &Library) -> Result<Publish
         let side = file.sides.get_mut(&placed).expect("the merge gave it one");
         side.marks.synced = Some(Synced { library, local });
     }
-    let report = document::save(&file, library, target)?;
+    let mut plan = Plan::default();
+    for (id, library) in digests {
+        let to = Mark::Synced(library);
+        plan.compound(CompoundIntent::SetMark { id, to });
+    }
+    let report = document_file::save(&file, library, target)?;
     Ok(Published {
-        digests,
+        plan,
         report,
         repairs,
     })
@@ -237,17 +239,20 @@ fn merged(
     let (mut file, reconciled) = file.reconciled(library, &manifest);
     let mut repairs = log_repairs(&reconciled);
 
-    let placed = document.graphs.placed_first(id);
-    let definitions: BTreeMap<CompoundId, &Graph> = placed
+    let CarriedSet {
+        definitions,
+        manifest,
+    } = CarriedSet::of(document, [id], library);
+    let admitted: BTreeMap<CompoundId, &Graph> = definitions
         .iter()
-        .map(|&placed| (placed, definition(document, placed).graph))
+        .map(|carried| (carried.id, &carried.compound.graph))
         .collect();
-    file.graphs.admit_definitions(definitions)?;
+    file.graphs.admit_definitions(admitted)?;
     // The names of the types its ghosts hold, which this library may lack.
-    let names = document.graphs.manifest(library);
-    file.graphs.learn_type_names(names.types(), library);
-    for placed in placed {
-        let compound: Compound = definition(document, placed).into();
+    file.graphs.learn_type_names(manifest.types(), library);
+    for carried in definitions {
+        let placed = carried.id;
+        let (compound, mut side) = carried.into_parts();
         if file.graphs.compound(placed).is_some() {
             let interface = compound.decl.interface.clone();
             let change = file
@@ -257,18 +262,9 @@ fn merged(
         }
         file.graphs.put_compound(placed, compound);
         let held = file.sides.get(&placed).map(|held| &held.marks);
-        let mine = &document.sides[&placed];
-        let side = CompoundSide {
-            view: mine.view.clone(),
-            through: None,
-            marks: SideMarks {
-                shared: placed == id || held.is_some_and(|held| held.shared),
-                synced: None,
-                // The file is what a copy follows, whatever the author's copy does.
-                follows: held.is_some_and(|held| held.follows),
-                locked: mine.marks.locked,
-            },
-        };
+        side.marks.shared = placed == id || held.is_some_and(|held| held.shared);
+        // The file is what a copy follows, whatever the author's copy does.
+        side.marks.follows = held.is_some_and(|held| held.follows);
         file.sides.insert(placed, side);
     }
     // Every port is as this library has it, so none counts as gained and each ghost keeps its name.
@@ -280,13 +276,6 @@ fn merged(
 /// The digest of compound `id` in `graphs`, or `None` when they hold none.
 fn held(graphs: &GraphSet, id: CompoundId) -> Option<CompoundDigest> {
     graphs.compound(id).is_some().then(|| graphs.digest(id))
-}
-
-fn definition(document: &Document, id: CompoundId) -> CompoundRef<'_> {
-    document
-        .graphs
-        .compound(id)
-        .expect("a placed compound is held")
 }
 
 /// Log each repair of `reconciled`, and count them.

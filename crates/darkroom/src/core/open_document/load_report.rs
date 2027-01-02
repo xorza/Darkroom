@@ -8,7 +8,7 @@ use common::ErrorChain;
 use scenarium::UnknownType;
 
 use crate::core::document::reconciled::{ForeignPath, Reconciled};
-use crate::core::io::document::resources::RefusedEntry;
+use crate::core::document_file::resources::RefusedEntry;
 use crate::core::status_log::{StatusFamily, StatusLog};
 
 /// What a load repaired and kept, and what of its archive it could not unpack.
@@ -115,7 +115,7 @@ mod tests {
 
     use crate::core::document::path_holder::PathHolder;
     use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
-    use crate::core::io::document::resources::RefusedEntry;
+    use crate::core::document_file::resources::RefusedEntry;
     use crate::core::open_document::load_report::LoadReport;
 
     #[test]

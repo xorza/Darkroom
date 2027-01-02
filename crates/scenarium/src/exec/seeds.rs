@@ -15,8 +15,7 @@ pub(crate) struct RunSeeds {
     /// Run the subscribers of these fired events, each declared by the installed program.
     pub(crate) events: Vec<ProgramEvent>,
     /// Run these compiled nodes and deliver every output, the "run to this node" trigger. A seeded
-    /// disabled node is enabled for this run; an identity absent from the program fails with
-    /// [`ExecError::NodeSeedNotFound`](crate::exec::error::ExecError::NodeSeedNotFound).
+    /// disabled node is enabled for this run. Each is in the installed program.
     pub(crate) program_ids: Vec<ProgramId>,
 }
 

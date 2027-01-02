@@ -61,12 +61,46 @@ async fn node_patches_stream_before_completion() {
             WorkerReport::Evicted { .. } => panic!("unexpected eviction"),
             WorkerReport::Ended => panic!("unexpected end"),
             WorkerReport::Fence(fence) => panic!("unexpected fence: {fence}"),
+            WorkerReport::Published { .. } => panic!("unexpected value"),
             WorkerReport::Error(error) => panic!("unexpected worker error: {error}"),
         }
     }
 
     w.send(WorkerMessage::Clear(1));
     assert!(matches!(w.report().await, WorkerReport::Cleared(_)));
+}
+
+/// A value a node publishes reaches the host under the node's id, after its start and ahead of its
+/// success, and each one it publishes, in order.
+#[tokio::test]
+async fn a_published_value_arrives_between_its_nodes_start_and_success() {
+    let mut graph = TestGraph::new();
+    graph.add("shows", |node| {
+        node.sink().lambda(async_lambda!(|Invocation { ctx, .. }| {
+            ctx.publish(ConstValue::Int(1).into());
+            ctx.publish(ConstValue::Int(2).into());
+            Ok(())
+        }))
+    });
+    let mut w = TestWorker::over(graph);
+    let shows = w.id("shows");
+    w.settle([w.update(), TestWorker::sinks()]).await;
+    let of_the_node: Vec<String> = w
+        .drain()
+        .into_iter()
+        .filter_map(|report| match report {
+            WorkerReport::Progress { program_id, phase } if program_id == shows => match phase {
+                RunPhase::Started { .. } => Some("started".to_owned()),
+                RunPhase::Succeeded { .. } => Some("succeeded".to_owned()),
+                other => panic!("{other:?}"),
+            },
+            WorkerReport::Published { program_id, value } if program_id == shows => {
+                Some(format!("{:?}", value.as_i64()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(of_the_node, ["started", "Some(1)", "Some(2)", "succeeded"]);
 }
 
 /// A → B with trivial sync lambdas, which give the run future no suspension point: nothing but

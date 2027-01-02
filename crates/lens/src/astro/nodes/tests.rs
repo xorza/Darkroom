@@ -21,8 +21,9 @@ use scenarium::{
 use crate::astro::config::preset::Preset;
 use crate::astro::light_set::{LIGHT_SET_DATA_TYPE, LightSet};
 use crate::astro::masters::{MASTERS_DATA_TYPE, Masters};
+use crate::astro::nodes::astro_library;
 use crate::astro::nodes::io::{astro_frame_paths_type, astro_image_path_type};
-use crate::astro::nodes::{MlModelPaths, astro_library};
+use crate::astro::nodes::ml_model::MlModelPaths;
 use crate::config_node::config_data_type;
 use crate::image::nodes::image_library;
 use crate::image::{IMAGE_DATA_TYPE, Image};

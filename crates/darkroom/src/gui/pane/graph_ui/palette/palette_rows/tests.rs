@@ -1,10 +1,8 @@
 use scenarium::{FuncId, GraphSet, Library, internals};
 
 use crate::core::shared_library::SharedLibrary;
-use crate::gui::pane::graph_ui::palette::node_palette::PaletteEntry;
-use crate::gui::pane::graph_ui::palette::palette_rows::{
-    Listing, PaletteRows, PaletteSources, Rank, name_matches,
-};
+use crate::gui::pane::graph_ui::palette::palette_row::{PaletteRow, PaletteSources};
+use crate::gui::pane::graph_ui::palette::palette_rows::{Listing, PaletteRows, Rank, name_matches};
 
 /// Four rows over three categories, out of order and mixed case, so the fold and the raw-order
 /// fallback both fire.
@@ -38,7 +36,7 @@ fn shape(
     };
     rows.refilter(
         sources,
-        library.iter().map(PaletteEntry::Func),
+        library.iter().map(|func| PaletteRow::Func(func.id())),
         query_lc,
         category,
         None,
@@ -50,8 +48,8 @@ fn shape(
                 .map(|listed| listed.row.entry(sources).unwrap())
                 .collect();
             (
-                entries[0].category().to_owned(),
-                entries.iter().map(|e| e.name().to_owned()).collect(),
+                entries[0].category.to_owned(),
+                entries.iter().map(|e| e.name.to_owned()).collect(),
             )
         })
         .collect()
@@ -148,7 +146,13 @@ fn a_query_ranks_name_start_then_word_start_then_name_then_category_then_descrip
     let ranks: Vec<Rank> = ["Stream", "Auto Stretch", "Restretch", "Blur", "Contrast"]
         .map(|name| {
             let func = library.iter().find(|func| func.name() == name).unwrap();
-            Rank::of(PaletteEntry::Func(func), "re").expect("each matches")
+            let sources = PaletteSources {
+                library: &library,
+                graphs: &GraphSet::default(),
+                shared: &SharedLibrary::default(),
+            };
+            let entry = PaletteRow::Func(func.id()).entry(sources).unwrap();
+            Rank::of(entry, "re").expect("each matches")
         })
         .into();
     assert_eq!(
@@ -215,7 +219,7 @@ fn a_category_narrows_the_matches_and_leaves_the_categories() {
         let named: Vec<&str> = rows
             .categories()
             .iter()
-            .map(|row| row.entry(sources).unwrap().category())
+            .map(|row| row.entry(sources).unwrap().category)
             .collect();
         assert_eq!(named, categories, "{case}");
     }
@@ -252,8 +256,6 @@ fn name_matches_is_case_insensitive_substring_with_empty_query_wildcard() {
 fn the_documents_compounds_list_and_an_unused_one_is_marked() {
     use scenarium::{Compound, CompoundId, GraphId, Interface, Node};
 
-    use crate::gui::pane::graph_ui::palette::palette_rows::PaletteRow;
-
     let library = library();
     let mut graphs = GraphSet::default();
     let [used, unused] = [1, 2].map(CompoundId::from_u128);
@@ -267,19 +269,19 @@ fn the_documents_compounds_list_and_an_unused_one_is_marked() {
         graphs: &graphs,
         shared: &shared,
     };
-    let entries = [(used, true), (unused, false)]
+    let offered = [(used, true), (unused, false)]
         .into_iter()
-        .filter_map(|(id, used)| PaletteRow::Compound { id, used }.entry(sources));
+        .map(|(id, used)| PaletteRow::Compound { id, used });
     let mut rows = PaletteRows::default();
-    rows.refilter(sources, entries, "", None, None);
+    rows.refilter(sources, offered, "", None, None);
     let listed: Vec<(String, String, Option<String>)> = rows
         .runs()
         .flat_map(|(_, run)| run.iter().map(|listed| listed.row.entry(sources).unwrap()))
         .map(|entry| {
             (
-                entry.category().to_owned(),
-                entry.name().to_owned(),
-                entry.note().map(str::to_owned),
+                entry.category.to_owned(),
+                entry.name.to_owned(),
+                entry.note.map(str::to_owned),
             )
         })
         .collect();
@@ -307,7 +309,7 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
     };
 
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
+    use crate::gui::pane::graph_ui::palette::dropped_end::DroppedEnd;
 
     let mut library = Library::default();
     library.add(
@@ -338,7 +340,7 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
         let mut rows = PaletteRows::default();
         rows.refilter(
             sources,
-            library.iter().map(PaletteEntry::Func),
+            library.iter().map(|func| PaletteRow::Func(func.id())),
             "",
             None,
             Some(dropped),
@@ -350,8 +352,8 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
                 let landing = listed.landing.expect("a dropped wire's row lands");
                 format!(
                     "{} > {}",
-                    entry.name(),
-                    dropped.landing_name(entry.ports(), landing)
+                    entry.name,
+                    dropped.landing_name(entry.ports, landing)
                 )
             })
             .collect::<Vec<_>>()
@@ -381,9 +383,7 @@ fn a_dropped_wire_lists_the_ports_that_take_it() {
     assert_eq!(listed(from_const_only), Vec::<String>::new());
 
     let node_id = NodeId::from_u128(2);
-    let landing = Landing {
-        port: PortId::new(3),
-    };
+    let landing = PortId::new(3);
     assert!(matches!(
         from_output.wire(node_id, landing),
         GraphIntent::SetInput { input, to: Some(Binding::Wire(wired)) }

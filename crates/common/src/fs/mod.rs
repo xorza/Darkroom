@@ -21,7 +21,7 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::platform;
+use crate::{ErrorChain, platform};
 
 /// The longest file name every system takes: 255 bytes on Linux and macOS, 255 UTF-16 units on
 /// Windows, which 255 UTF-8 bytes never pass.
@@ -323,6 +323,36 @@ pub fn is_stale_temporary(entry: &DirEntry, now: SystemTime) -> bool {
                 now.duration_since(modified)
                     .is_ok_and(|age| age > STALE_TEMPORARY)
             })
+}
+
+/// Remove each temporary in `dir` that a killed process left ([`is_stale_temporary`]): one listing,
+/// and a folder that is not there holds none. Best effort, as no write needs the room: one that
+/// cannot be listed or removed is logged and left.
+pub fn sweep_stale_temporaries(dir: &Path, now: SystemTime) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if error.kind() != io::ErrorKind::NotFound {
+                tracing::warn!(
+                    path = %dir.display(),
+                    error = %ErrorChain::new(&error),
+                    "cannot list a folder for the temporaries of a killed run"
+                );
+            }
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        if is_stale_temporary(&entry, now)
+            && let Err(error) = fs::remove_file(entry.path())
+        {
+            tracing::warn!(
+                path = %entry.path().display(),
+                error = %ErrorChain::new(&error),
+                "cannot remove a temporary of a killed run"
+            );
+        }
+    }
 }
 
 /// The file `path` names: itself, or what a chain of links ends at, which need not exist.

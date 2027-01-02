@@ -8,7 +8,7 @@ use glam::{USizeVec2, UVec2, Vec2};
 use palantir::{Rect, Size};
 
 use crate::core::document::viewport::Viewport;
-use crate::gui::widgets::zoom_range::ZoomRange;
+use crate::gui::pane::zoom_range::ZoomRange;
 
 /// Viewer zoom range, far wider than the canvas's: out to overview a full-sensor frame in a
 /// small pane, in for pixel peeping.

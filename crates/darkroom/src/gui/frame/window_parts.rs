@@ -2,15 +2,13 @@
 
 use palantir::ImageHandle;
 
-use crate::core::io::preferences::Preferences;
 use crate::core::status_log::StatusLog;
 use crate::gui::theme::Theme;
 
-/// What a window's record takes past its stage: the preferences its forms show, the
-/// notes that stand and the process's memory.
+/// What a window's record takes past its stage: the notes that stand, the process's memory and what
+/// its viewers wear.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WindowParts<'a> {
-    pub(crate) preferences: &'a Preferences,
     pub(crate) status: &'a StatusLog,
     /// The bytes this process holds, from
     /// [`MemorySampler`](crate::gui::state::memory_sampler::MemorySampler); `0` before a reading.

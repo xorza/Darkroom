@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::worker::error::WorkerError;
 
+use crate::data::dynamic_value::DynamicValue;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::report::run_reporter::RunPhase;
@@ -24,7 +25,7 @@ pub enum WorkerReport {
     /// The answer to [`WorkerMessage::EvictCache`].
     Evicted {
         /// The nodes that hold nothing any more: those named and what reads them, less each whose
-        /// blob would not go, which a [`WorkerError::CacheEviction`] names.
+        /// blob would not go, which a [`WorkerError::Eviction`] names.
         program_ids: Vec<ProgramId>,
         /// What the runtime cache holds after it.
         cache_ram_bytes: usize,
@@ -34,6 +35,12 @@ pub enum WorkerReport {
     Progress {
         program_id: ProgramId,
         phase: RunPhase,
+    },
+    /// What a node shows, as it hands it over
+    /// ([`CtxManager::publish`](crate::CtxManager::publish)).
+    Published {
+        program_id: ProgramId,
+        value: DynamicValue,
     },
     /// A run completed.
     Completed(Box<RunSummary>),
@@ -79,10 +86,17 @@ pub enum WorkerMessage {
     /// values kept while memory allows are dropped, the least recently used first, while the memory
     /// the process can still allocate is under it. Zero keeps them all.
     SetRamHeadroom(u64),
+    /// The host keeps what these nodes read too, so dropping it frees nothing: short of memory, the
+    /// worker passes over the values wired into them. It stands until the next one, and an id the
+    /// installed program lacks holds nothing.
+    HoldValues {
+        program_ids: Vec<ProgramId>,
+    },
     RunSinks,
     /// Run these nodes of the installed program and deliver every output, as "run to this node". A
-    /// disabled node named here runs for this run; one the program does not hold fails the run,
-    /// unless a later `Update` or `Clear` in the batch replaced the program.
+    /// disabled node named here runs for this run. Each is in the program the messages before it
+    /// install: a later `Update` in the batch drops those its program lacks, and a later `Clear`
+    /// all.
     RunNodes {
         program_ids: Vec<ProgramId>,
     },

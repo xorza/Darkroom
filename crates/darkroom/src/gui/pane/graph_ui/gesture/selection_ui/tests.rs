@@ -74,17 +74,14 @@ fn a_band_cut_off_selects_nothing() {
     h.frame();
     h.ui.drag_to(Vec2::new(700.0, 60.0));
     h.frame();
-    let Some(HeldGesture::Band(band)) = h.graph_ui.gestures.held() else {
+    let Some(HeldGesture::Band(band)) = h.held() else {
         panic!("the band is held");
     };
     assert_eq!(band.preview().len(), 1);
     h.ui.on_input(InputEvent::SurfaceFocusLost);
     let cut = h.frame();
     assert!(cut.is_empty(), "{cut:?}");
-    assert!(!matches!(
-        h.graph_ui.gestures.held(),
-        Some(HeldGesture::Band(_))
-    ));
+    assert!(!matches!(h.held(), Some(HeldGesture::Band(_))));
 }
 
 /// A Shift-band commits the union of what it swept and what was already selected, counting a node
@@ -124,7 +121,7 @@ fn a_shift_band_unions_with_the_committed_selection_counting_overlap_once() {
         "the shift band commits both nodes exactly once: {intents:?} (a = {a:?}, b = {b:?})"
     );
     assert!(
-        h.graph_ui.gestures.held().is_none(),
+        h.held().is_none(),
         "the release frame paints the committed set, which its drain just wrote"
     );
 }

@@ -8,7 +8,7 @@ use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::touched::Touched;
 use crate::core::edit::step::change::Direction;
-use crate::core::edit::step_facts::StepFacts;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 /// A compound's whole entry, its definition and the side the editor keeps beside it, coming
 /// into the document or leaving it. A removal holds only while no node places the compound:
@@ -19,8 +19,6 @@ pub(crate) struct SetCompound {
     compound: Compound,
     side: CompoundSide,
     edit: EntryEdit,
-    /// How many ghosts entering the document made of it; 0 for a removal.
-    ghosted: usize,
 }
 
 /// Which way a [`SetCompound`] moves its compound when it applies.
@@ -40,20 +38,13 @@ impl EntryEdit {
 }
 
 impl SetCompound {
-    /// Put `compound` into the document under `id`, with `side`, `ghosted` of what it held kept as
-    /// ghosts.
-    pub(crate) const fn insertion(
-        id: CompoundId,
-        compound: Compound,
-        side: CompoundSide,
-        ghosted: usize,
-    ) -> Self {
+    /// Put `compound` into the document under `id`, with `side`.
+    pub(crate) const fn insertion(id: CompoundId, compound: Compound, side: CompoundSide) -> Self {
         Self {
             id,
             compound,
             side,
             edit: EntryEdit::Insertion,
-            ghosted,
         }
     }
 
@@ -71,7 +62,6 @@ impl SetCompound {
                 .into(),
             side: document.sides[&id].clone(),
             edit: EntryEdit::Removal,
-            ghosted: 0,
         }
     }
 
@@ -97,13 +87,8 @@ impl SetCompound {
     /// What either half changes: a graph comes or goes, with every node of it.
     pub(super) const fn facts(&self) -> StepFacts {
         StepFacts {
-            saved: true,
-            node_set: true,
-            entered_ghosts: self.ghosted,
+            reach: Reach::Program,
             touched: Touched::Graph(GraphId::Compound(self.id)),
-            program: true,
-            definition: true,
-            ..StepFacts::NONE
         }
     }
 }

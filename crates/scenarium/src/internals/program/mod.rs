@@ -15,7 +15,6 @@ pub(crate) mod sweep;
 use crate::data::const_value::ConstValue;
 use crate::data::dynamic_value::DynamicValue;
 use crate::exec::compile::compiled_graph::{CompiledGraph, ExecBinding};
-use crate::exec::error::ExecResult;
 use crate::exec::idx::{NodeIdx, OutputAddr};
 use crate::exec::schedule::planner::Planner;
 use crate::exec::schedule::{NodeState, RootFlags, RunSchedule};
@@ -80,17 +79,11 @@ impl ProgramBuilder {
         &mut self.program
     }
 
-    /// Plan `seeds` over the program, surfacing the planner's refusal: a seed the program does not
-    /// hold.
-    pub(crate) fn try_plan(&self, seeds: &RunSeeds) -> ExecResult<RunSchedule> {
-        let mut schedule = RunSchedule::default();
-        Planner::default().plan(&self.program, seeds, &mut schedule)?;
-        Ok(schedule)
-    }
-
-    /// [`try_plan`](Self::try_plan), panicking on refusal.
+    /// Plan `seeds`, which the program holds.
     pub(crate) fn plan(&self, seeds: &RunSeeds) -> RunSchedule {
-        self.try_plan(seeds).expect("the fixture program plans")
+        let mut schedule = RunSchedule::default();
+        Planner::default().plan(&self.program, seeds, &mut schedule);
+        schedule
     }
 
     pub(crate) fn plan_sinks(&self) -> RunSchedule {

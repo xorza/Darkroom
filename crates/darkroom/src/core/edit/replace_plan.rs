@@ -105,6 +105,28 @@ impl ReplacePlan {
 }
 
 #[cfg(test)]
+pub(crate) mod test_internals {
+    use super::*;
+
+    use crate::core::edit::document_request::DocumentRequest;
+    use crate::core::open_document::{EditSource, OpenDocument};
+
+    /// Put `with` in place of `node_id` of `graph`, as the Replace dialog does.
+    pub(crate) fn replace(
+        open: &mut OpenDocument,
+        library: &Library,
+        graph: GraphId,
+        node_id: NodeId,
+        with: Node,
+    ) {
+        let plan = ReplacePlan::propose(open.document(), graph, library, node_id, with)
+            .expect("the graph holds the node and resolves the new one");
+        let edit = DocumentRequest::edit(graph, plan.intent());
+        let _ = open.commit([edit], library, EditSource::App);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use scenarium::{
         Binding, ConstValue, DataType, DetachReason, FuncId, GhostBinding, GhostNode, GraphId,
@@ -113,6 +135,7 @@ mod tests {
     };
 
     use crate::core::document::internals::DocumentFixture;
+    use crate::core::edit::landing::Landing;
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
     use crate::core::edit::step::undo_step::UndoStep;
 
@@ -188,11 +211,11 @@ mod tests {
                 port(PortSide::Output, "out", Some("out")),
             ]
         );
-        let mut steps = Vec::new();
+        let mut landing = Landing::default();
         plan.intent()
-            .commit(&mut document, GraphId::Main, &library, &mut steps)
+            .commit(&mut document, GraphId::Main, &library, &mut landing)
             .unwrap();
-        assert_eq!(steps.len(), 1);
+        assert_eq!(landing.steps.len(), 1);
         let graph = document.graphs.main();
         let p = PortId::new;
         assert_eq!(graph.find(b).unwrap().func_id(), Some(sharpen.id()));
@@ -217,7 +240,7 @@ mod tests {
                 .contains_key(&b)
         );
         document.validate().unwrap();
-        UndoStep::revert_all(&steps, &mut document);
+        UndoStep::revert_all(&landing.steps, &mut document);
         assert_eq!(document, before);
     }
 
@@ -267,7 +290,12 @@ mod tests {
             ReplacePlan::propose(&document, GraphId::Main, &library, b, Node::from(&sharpen))
                 .unwrap();
         plan.intent()
-            .commit(&mut document, GraphId::Main, &library, &mut Vec::new())
+            .commit(
+                &mut document,
+                GraphId::Main,
+                &library,
+                &mut Landing::default(),
+            )
             .unwrap();
         let graph = document.graphs.main();
         assert!(graph.ghost_node(b).is_none());

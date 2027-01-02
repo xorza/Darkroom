@@ -5,21 +5,17 @@ use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
 
-use lens::{Choice, DisplayStretch};
+use lens::DisplayStretch;
 use palantir::{
     Align, Button, Configure, ImageFilter, Layers, Menu, MenuItem, Panel, RgbaF32, Text, TextInput,
     TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{Binding, InputPort, NodeAddr, ProgramId};
 
-use crate::core::document::Document;
-use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
-use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::io::preferences::ViewerBg;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::core::preview_func;
+use crate::core::edit::stretch_home::StretchHome;
+use crate::core::preferences::ViewerBg;
+use crate::core::preferences::preference_edit::PreferenceEdit;
 use crate::gui::format::percent::Percent;
 use crate::gui::format::pixel_size::PixelSize;
 use crate::gui::frame::app_command::AppCommand;
@@ -27,7 +23,7 @@ use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::fill_chip;
 use crate::gui::pane::image_viewer::glyph;
 use crate::gui::pane::image_viewer::{self, ImageViewer, Shown};
-use crate::gui::state::preview_store::DrawableImage;
+use crate::gui::state::preview_store::FullView;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::Chip;
@@ -102,9 +98,10 @@ impl Toolbar<'_> {
     /// The node's name, cut where the bar would outgrow the pane, and the image's size and format.
     fn name(self, ui: &mut Ui) {
         let theme = self.shown.look.over_picture;
-        let facts = ImageFacts(self.shown.view.image());
+        let facts = ImageFacts(self.shown.view);
         let ctx = self.shown.ctx;
-        let title = image_viewer::node_label(ctx.document(), ctx.library(), self.viewer.program_id);
+        let title =
+            image_viewer::node_label(ctx.document(), ctx.app.library, self.viewer.program_id);
         let is_wide = self
             .shown
             .size
@@ -158,8 +155,9 @@ impl Toolbar<'_> {
     }
 
     /// The Display toggle: on while the node shows through the auto stretch. On a preview node a
-    /// click sets its Display, one undo step, so the card and every viewer of the node agree, and
-    /// it is disabled where the node takes no edit; on any other it sets how the viewers show it.
+    /// click sets its Display, one undo step, so the card and every viewer of the node agree; on
+    /// any other it sets how the viewers show it. Disabled where a person may not set it
+    /// ([`StretchHome::of`]).
     fn stretch_toggle(self, ui: &mut Ui) {
         let (document, program_id) = (self.shown.ctx.document(), self.viewer.program_id);
         let home = StretchHome::of(document, program_id);
@@ -175,33 +173,18 @@ impl Toolbar<'_> {
                 DisplayStretch::Auto,
             )
         };
-        let read_only = matches!(
-            home,
-            StretchHome::Display {
-                read_only: true,
-                ..
-            }
-        );
-        Chip::new(self.wid("stretch"), tooltip)
+        let chip = Chip::new(self.wid("stretch"), tooltip)
             .selected(auto)
-            .disabled(read_only)
-            .show_icon(ui, self.shown.look.over_picture, Icon::Stretch)
-            .on_click(ui, move |_| match home {
-                StretchHome::Display { node, .. } => {
-                    let port = InputPort::new(node.node_id, preview_func::DISPLAY_PORT);
-                    let to = Binding::Const(to.to_const());
-                    UiAction::edit(node.graph, GraphIntent::set_input(port, to))
-                }
-                StretchHome::View(program_id) => UiAction::navigate(Navigation::StretchView {
-                    program_id,
-                    stretch: to,
-                }),
-            });
+            .disabled(home.is_none())
+            .show_icon(ui, self.shown.look.over_picture, Icon::Stretch);
+        if let Some(home) = home {
+            chip.on_click(ui, move |_| UiAction::Document(home.set(to)));
+        }
     }
 
     /// The nearest/bilinear magnification toggle: on while nearest is active.
     fn filter_toggle(self, ui: &mut Ui) {
-        let nearest = self.shown.look.preferences.mag_filter == ImageFilter::Nearest;
+        let nearest = self.shown.ctx.app.preferences.viewer.mag_filter == ImageFilter::Nearest;
         let (tooltip, to) = if nearest {
             (
                 "Zoom-in sampling: nearest — click for bilinear",
@@ -223,10 +206,10 @@ impl Toolbar<'_> {
 
     /// The backdrop's swatch, which opens the list of them.
     fn backdrop(self, ui: &mut Ui) {
-        let cur = self.shown.look.preferences.bg;
+        let cur = self.shown.ctx.app.preferences.viewer.bg;
         let theme = self.shown.look.over_picture;
         // The canvas is the window's own, in the scheme it shows.
-        let fill = glyph::flat_fill(self.shown.ctx.theme(), cur);
+        let fill = glyph::flat_fill(self.shown.ctx.app.theme, cur);
         let chip = Chip::new(self.wid("backdrop"), "Backdrop").show(ui, theme, |ui, s, _| {
             glyph::swatch(ui, theme, s, fill);
         });
@@ -243,47 +226,18 @@ impl Toolbar<'_> {
     }
 }
 
-/// Where the stretch a viewer shows is kept.
-#[derive(Debug, Clone, Copy)]
-enum StretchHome {
-    /// A preview node's Display input.
-    Display {
-        node: NodeAddr,
-        /// Whether the node's graph takes no edit, so the stretch is not to be set.
-        read_only: bool,
-    },
-    /// The document's view state, for a node with no Display.
-    View(ProgramId),
-}
-
-impl StretchHome {
-    fn of(document: &Document, program_id: ProgramId) -> Self {
-        if !document.holds_preview_node(program_id) {
-            return Self::View(program_id);
-        }
-        let graph = document
-            .graphs
-            .graph_at(program_id.path())
-            .expect("a viewer tab's path is in the set");
-        Self::Display {
-            node: NodeAddr::new(graph, program_id.node_id()),
-            read_only: document.read_only(graph).is_some(),
-        }
-    }
-}
-
 /// A shown image's size and pixel format, of the source.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ImageFacts<'a>(pub(super) &'a DrawableImage);
+pub(super) struct ImageFacts<'a>(pub(super) FullView<'a>);
 
 impl Display for ImageFacts<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let DrawableImage {
+        let FullView {
             native_size,
             native_format,
             ..
         } = self.0;
-        write!(f, "{} \u{b7} {native_format}", PixelSize(*native_size))
+        write!(f, "{} \u{b7} {native_format}", PixelSize(native_size))
     }
 }
 

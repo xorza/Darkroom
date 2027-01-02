@@ -87,7 +87,7 @@ async fn an_eviction_failure_uses_the_general_worker_error_report() {
     let WorkerReport::Error(error) = w.report().await else {
         panic!("a cache deletion failure must use the general worker error report");
     };
-    let WorkerError::CacheEviction { failures } = &error else {
+    let WorkerError::Eviction { failures } = &error else {
         panic!("a deletion failure is an eviction error, got {error:?}");
     };
     let [failure] = failures.as_slice() else {
@@ -148,7 +148,7 @@ async fn an_attached_store_is_pruned_once_against_the_installed_program() {
 
     w.settle([w.update()]).await;
     assert!(matches!(w.report().await, WorkerReport::Installed { .. }));
-    let WorkerReport::Error(WorkerError::CachePrune { failures }) = w.report().await else {
+    let WorkerReport::Error(WorkerError::Prune { failures }) = w.report().await else {
         panic!("a file the prune could not remove is reported");
     };
     let [failure] = failures.as_slice() else {
@@ -280,7 +280,7 @@ async fn a_flush_failure_uses_the_general_worker_error_report() {
         WorkerMessage::FlushAllCaches,
     ])
     .await;
-    let WorkerReport::Error(WorkerError::CacheFlush {
+    let WorkerReport::Error(WorkerError::Flush {
         failures,
         unsupported,
     }) = w.report().await
@@ -312,7 +312,7 @@ async fn a_flush_failure_uses_the_general_worker_error_report() {
         program_ids: vec![blocked],
     }])
     .await;
-    let WorkerReport::Error(WorkerError::CacheFlush { failures, .. }) = w.report().await else {
+    let WorkerReport::Error(WorkerError::Flush { failures, .. }) = w.report().await else {
         panic!("a requested flush that could not write must report it");
     };
     assert_eq!(failures.len(), 1);
@@ -364,7 +364,7 @@ async fn an_unpersistable_type_is_reported_only_when_the_flush_was_requested() {
         program_ids: vec![w.id("make_blob")],
     }])
     .await;
-    let WorkerReport::Error(WorkerError::CacheFlush {
+    let WorkerReport::Error(WorkerError::Flush {
         failures,
         unsupported,
     }) = w.report().await

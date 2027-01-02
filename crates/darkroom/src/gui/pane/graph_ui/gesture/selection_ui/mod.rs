@@ -52,15 +52,13 @@ impl SelectionUi {
         let swept = &mut self.swept;
         swept.clear();
         swept.extend(self.base.iter().copied());
-        for n in graph_ctx.nodes() {
+        let geometry = &ctx.scene().geometry;
+        for (&node_id, placed) in &graph_ctx.view().node_placements {
             // The cached-size world rect, so nodes the viewport cull skipped still sweep.
             // Never-measured nodes can't be hit yet.
-            let geometry = ctx.scene().geometry();
-            let Some(body) = geometry.node_world_rect(n.node_id, n.pos) else {
-                continue;
-            };
-            if rect.intersects(body) {
-                swept.push(ItemId::Node(n.node_id));
+            let body = geometry.node_world_rect(node_id, placed.pos);
+            if body.is_some_and(|body| rect.intersects(body)) {
+                swept.push(ItemId::Node(node_id));
             }
         }
         swept.extend(

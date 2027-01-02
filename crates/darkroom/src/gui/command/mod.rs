@@ -21,32 +21,31 @@
 //!   classes as focus travel.
 
 pub(crate) mod clip_commands;
-pub(crate) mod pane_kind;
 
 use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use glam::Vec2;
-use palantir::{DockOperation, Key, OpenEdit, Shortcut, ShortcutMods, TabGroup, UiCommands};
+use palantir::{DockOperation, Key, OpenEdit, Shortcut, ShortcutMods, UiCommands};
 use scenarium::{CompoundId, GraphId, Node, NodeId, ProgramId, RunKind};
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
-use crate::core::document::tab_ref::TabRef;
+use crate::core::document::tab_ref::{PaneKind, TabRef};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::collapse;
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark};
 use crate::core::edit::fragment;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::keeps_boundary::keeps_boundary;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::preferences::preference_edit::PreferenceEdit;
 use crate::core::runtime_host::run_ask::RunAsk;
-use crate::gui::command::pane_kind::PaneKind;
-use crate::gui::frame::app_command::{AppCommand, FileCommand, RunCommand, ViewCommand};
+use crate::core::runtime_host::run_mode::RunMode;
+use crate::core::status_log::{StatusFamily, StatusLog};
+use crate::gui::frame::app_command::{AppCommand, RunCommand, ViewCommand};
 use crate::gui::frame::canvas_action::CanvasAction;
 use crate::gui::frame::requests::Requests;
 use crate::gui::frame::sheet::Sheet;
@@ -134,14 +133,18 @@ pub(crate) enum Availability {
     On,
 }
 
-/// What a raised command asks of the window's panes.
+/// What a raised command asks of the session itself.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PaneAsk {
+pub(crate) enum SessionAsk {
     /// Of the pane of the graph it was raised against.
     Canvas(CanvasAction),
-    /// Give the window to one pane, that at the pointer's place `at` before the focused one, or
-    /// give it back.
-    FillWindow { at: Option<Vec2> },
+    /// Give the window to one pane, that at the pointer's place `at` before any other, or give it
+    /// back.
+    FillWindow {
+        at: Option<Vec2>,
+    },
+    Undo,
+    Redo,
 }
 
 impl Availability {
@@ -331,7 +334,7 @@ impl Command {
         {
             return Availability::Unavailable;
         }
-        let activity = ctx.worker_record().activity();
+        let activity = ctx.app.worker_record.activity();
         match self {
             Self::NewDocument
             | Self::OpenDocument
@@ -349,12 +352,12 @@ impl Command {
             | Self::SaveViewImage
             | Self::ShowSheet(_)
             | Self::AddNode => Availability::Available,
-            Self::PackResources => Availability::when(ctx.job().is_none()),
+            Self::PackResources => Availability::when(ctx.app.job.is_none()),
             Self::CancelJob => {
-                Availability::when(ctx.job().is_some_and(|job| job.kind.takes_cancel()))
+                Availability::when(ctx.app.job.is_some_and(|job| job.kind.takes_cancel()))
             }
-            Self::Undo => Availability::when(ctx.open().can_undo()),
-            Self::Redo => Availability::when(ctx.open().can_redo()),
+            Self::Undo => Availability::when(ctx.open.can_undo()),
+            Self::Redo => Availability::when(ctx.open.can_redo()),
             Self::Cut | Self::Copy | Self::Duplicate | Self::DuplicateWithWires => {
                 Availability::when(selects_copyable(ctx))
             }
@@ -371,14 +374,21 @@ impl Command {
                 Availability::toggled(document.workspace().layout().all_tabs().any(|open| open == tab))
             }
             Self::CloseTab => Availability::when(closable_tab(ctx).is_some()),
-            Self::FillWindow => Availability::toggled(document.workspace().filled().is_some()),
+            Self::FillWindow => {
+                let workspace = document.workspace();
+                if workspace.filled().is_some() {
+                    Availability::On
+                } else {
+                    Availability::when(workspace.fillable().is_some())
+                }
+            }
             Self::Run => Availability::when(activity.run != Some(RunKind::Asked)),
             Self::CancelRun => Availability::when(activity.run.is_some()),
             Self::RunToSelection => Availability::when(runnable(ctx).is_some()),
             Self::ViewSelection => Availability::when(viewable(ctx).is_some()),
             Self::ToggleEvents => Availability::toggled(activity.event_loop),
             Self::ToggleRunOnChange => {
-                Availability::toggled(ctx.run_mode() == RunMode::OnChange)
+                Availability::toggled(ctx.app.preferences.run_mode == RunMode::OnChange)
             }
             Self::ReplaceNode => Availability::when(replaceable(ctx).is_some()),
             Self::OpenCompound | Self::ExpandCompound => {
@@ -403,7 +413,7 @@ impl Command {
                 None => Availability::Unavailable,
             },
             Self::ExportCompound => {
-                Availability::when(exported(ctx).is_some() && ctx.job().is_none())
+                Availability::when(exported(ctx).is_some() && ctx.app.job.is_none())
             }
             Self::SelectGhosts | Self::RemoveGhosts => {
                 let held = ctx.body();
@@ -417,32 +427,32 @@ impl Command {
         }
     }
 
-    /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file,
-    /// history, run and view as [`AppCommand`]s for `App` to run next, a pane as the dock
-    /// operation that shows it. What only the window's panes can do comes back, for the caller to
-    /// have them answer. `at` is the pointer's place. The caller found the command available;
-    /// one whose target went since raises nothing.
-    #[must_use = "the window answers it"]
+    /// Raise the command against `ctx`, the active graph's: graph edits as intents, the file, run
+    /// and view as [`AppCommand`]s for `App` to run next, a pane as the dock operation that shows
+    /// it. What only the session can do comes back, for it to answer. `at` is the pointer's place.
+    /// The caller found the command available; one whose target went since raises nothing.
+    #[must_use = "the session answers it"]
     pub(crate) fn raise(
         self,
         ctx: GraphCtx<'_>,
         at: Option<Vec2>,
         out: &mut Requests,
+        status: &mut StatusLog,
         commands: &mut UiCommands,
-    ) -> Option<PaneAsk> {
-        let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.library());
+    ) -> Option<SessionAsk> {
+        let (graph, document, library) = (ctx.graph(), ctx.document(), ctx.app.library);
         match self {
-            Self::NewDocument => out.push_app(AppCommand::File(FileCommand::New)),
-            Self::OpenDocument => out.push_app(AppCommand::File(FileCommand::Open)),
-            Self::SaveDocument => out.push_app(AppCommand::File(FileCommand::Save)),
-            Self::SaveDocumentAs => out.push_app(AppCommand::File(FileCommand::SaveAs)),
-            Self::PackResources => out.push_app(AppCommand::File(FileCommand::PackResources)),
-            Self::CancelJob => out.push_app(AppCommand::File(FileCommand::CancelJob)),
+            Self::NewDocument => out.push_app(AppCommand::New),
+            Self::OpenDocument => out.push_app(AppCommand::Open),
+            Self::SaveDocument => out.push_app(AppCommand::Save),
+            Self::SaveDocumentAs => out.push_app(AppCommand::SaveAs),
+            Self::PackResources => out.push_app(AppCommand::PackResources),
+            Self::CancelJob => out.push_app(AppCommand::CancelJob),
             Self::Quit => out.push_app(AppCommand::Quit),
-            Self::Undo => out.push_app(AppCommand::Undo),
-            Self::Redo => out.push_app(AppCommand::Redo),
+            Self::Undo => return Some(SessionAsk::Undo),
+            Self::Redo => return Some(SessionAsk::Redo),
             Self::ShowSheet(sheet) => out.push_app(AppCommand::Sheet(Some(sheet))),
-            Self::FillWindow => return Some(PaneAsk::FillWindow { at }),
+            Self::FillWindow => return Some(SessionAsk::FillWindow { at }),
             Self::Cut => {
                 let taken = clip_commands::copy(ctx, commands);
                 out.document
@@ -451,7 +461,7 @@ impl Command {
             Self::Copy => {
                 clip_commands::copy(ctx, commands);
             }
-            Self::Paste => return Some(PaneAsk::Canvas(CanvasAction::Paste { at })),
+            Self::Paste => return Some(SessionAsk::Canvas(CanvasAction::Paste { at })),
             // Duplicate drops the wires from producers outside the selection.
             Self::Duplicate => duplicate(ctx, IncomingWires::Drop, out),
             Self::DuplicateWithWires => duplicate(ctx, IncomingWires::Keep, out),
@@ -472,31 +482,35 @@ impl Command {
             }
             Self::Rename => {
                 return only_live_node(ctx)
-                    .map(|node_id| PaneAsk::Canvas(CanvasAction::Rename(node_id)));
+                    .map(|node_id| SessionAsk::Canvas(CanvasAction::Rename(node_id)));
             }
             Self::ZoomIn => {
-                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
+                return Some(SessionAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
                     ZoomStep::In,
                 ))));
             }
             Self::ZoomOut => {
-                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
+                return Some(SessionAsk::Canvas(CanvasAction::Frame(ViewFraming::Step(
                     ZoomStep::Out,
                 ))));
             }
             Self::ZoomToActual => {
-                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Actual)));
+                return Some(SessionAsk::Canvas(CanvasAction::Frame(ViewFraming::Actual)));
             }
-            Self::ZoomToFit => return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Fit))),
+            Self::ZoomToFit => {
+                return Some(SessionAsk::Canvas(CanvasAction::Frame(ViewFraming::Fit)));
+            }
             Self::ZoomToSelection => {
-                return Some(PaneAsk::Canvas(CanvasAction::Frame(ViewFraming::Selection)));
+                return Some(SessionAsk::Canvas(CanvasAction::Frame(
+                    ViewFraming::Selection,
+                )));
             }
             Self::ShowPane(kind) => {
                 out.document.navigate(Navigation::Show(kind.tab()));
                 // A node that is no preview keeps its picture only while a viewer shows it.
                 if let (PaneKind::Viewer, Some(program_id)) =
                     (kind, document.workspace().shown_in(ViewTarget::Active))
-                    && !ctx.previews().holds(program_id)
+                    && !ctx.app.previews.holds(program_id)
                 {
                     out.push_app(AppCommand::Run(RunCommand::Ask(RunAsk::View(program_id))));
                 }
@@ -522,7 +536,7 @@ impl Command {
                 }
             }
             Self::ToggleEvents => {
-                let command = if ctx.worker_record().activity().event_loop {
+                let command = if ctx.app.worker_record.activity().event_loop {
                     RunCommand::StopEvents
                 } else {
                     RunCommand::Ask(RunAsk::EventLoop)
@@ -531,12 +545,12 @@ impl Command {
             }
             Self::ToggleRunOnChange => {
                 out.push_app(AppCommand::Prefer(PreferenceEdit::RunMode(
-                    ctx.run_mode().toggled(),
+                    ctx.app.preferences.run_mode.toggled(),
                 )));
             }
-            Self::AddNode => return Some(PaneAsk::Canvas(CanvasAction::AddNode { at })),
+            Self::AddNode => return Some(SessionAsk::Canvas(CanvasAction::AddNode { at })),
             Self::ReplaceNode => {
-                let replace = |node_id| PaneAsk::Canvas(CanvasAction::Replace { node_id, at });
+                let replace = |node_id| SessionAsk::Canvas(CanvasAction::Replace { node_id, at });
                 return replaceable(ctx).map(replace);
             }
             Self::OpenCompound => {
@@ -552,7 +566,8 @@ impl Command {
                 match collapse::collapse(document, graph, library, ctx.selected()) {
                     Some(Ok(plan)) => out.document.push_plan(graph, plan),
                     Some(Err(refusal)) => {
-                        out.push_app(AppCommand::Warn(ErrorChain::new(&refusal).to_string()));
+                        let line = ErrorChain::new(&refusal).to_string();
+                        status.warn(StatusFamily::Edit, line);
                     }
                     None => {}
                 }
@@ -571,17 +586,17 @@ impl Command {
             }
             Self::MakeLocal => {
                 if let Some(instance) = only_instance(ctx) {
-                    out.document.push_compound(CompoundIntent::SetFollows {
+                    out.document.push_compound(CompoundIntent::SetMark {
                         id: instance.compound,
-                        follows: false,
+                        to: Mark::Follows(false),
                     });
                 }
             }
             Self::ToggleLock => {
                 if let Some(instance) = only_instance(ctx) {
-                    out.document.push_compound(CompoundIntent::SetLocked {
+                    out.document.push_compound(CompoundIntent::SetMark {
                         id: instance.compound,
-                        locked: !document.sides[&instance.compound].marks.locked,
+                        to: Mark::Locked(!document.sides[&instance.compound].marks.locked),
                     });
                 }
             }
@@ -682,17 +697,16 @@ fn exported(ctx: GraphCtx<'_>) -> Option<CompoundId> {
         })
 }
 
-/// The tab a Close Tab closes: the focused group's visible one, unless it is the pinned main
-/// graph's.
+/// The tab a Close Tab closes: the one in front, unless it is the pinned main graph's.
 fn closable_tab(ctx: GraphCtx<'_>) -> Option<TabRef> {
-    let layout = ctx.document().workspace().layout();
-    let tab = layout.group(layout.focused()).map(TabGroup::active_tab)?;
-    (tab != layout.pinned()).then_some(tab)
+    let workspace = ctx.document().workspace();
+    let tab = workspace.front_tab()?;
+    (tab != workspace.layout().pinned()).then_some(tab)
 }
 
 fn duplicate(ctx: GraphCtx<'_>, incoming: IncomingWires, out: &mut Requests) {
     let graph = ctx.graph();
-    let copies = GraphIntent::duplicate(ctx.document(), graph, ctx.library(), incoming, || {
+    let copies = GraphIntent::duplicate(ctx.document(), graph, ctx.app.library, incoming, || {
         NodeId::unique().as_u128()
     });
     let mut plan = Plan::default();

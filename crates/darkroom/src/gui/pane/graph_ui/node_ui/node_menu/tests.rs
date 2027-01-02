@@ -7,10 +7,11 @@ use scenarium::{Binding, GraphId, InputPort, NodeId, PortId, ProgramId};
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
+use crate::core::document::tab_ref::PaneKind;
+use crate::core::edit::compound_intent::Mark;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::runtime_host::run_ask::RunAsk;
 use crate::gui::command::Command;
-use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command_menu::{MenuRow, NODE_MENU};
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
@@ -262,7 +263,8 @@ fn a_menu_closes_when_its_node_leaves_the_document() {
         "the menu opened"
     );
 
-    let detached = h.document_mut().graphs.main_mut().detach_node(gone);
+    let held = h.document_mut().graphs.main().clone();
+    h.document_mut().graphs.main_mut().detach_node(gone);
     let placement = h.document_mut().main_view.node_placements.remove(&gone);
     h.document_mut().main_view.selected = [stays].map(ItemId::Node).into_iter().collect();
     assert!(h.frame().is_empty(), "the closing frame edits nothing");
@@ -271,7 +273,7 @@ fn a_menu_closes_when_its_node_leaves_the_document() {
         "the menu closed"
     );
 
-    h.document_mut().graphs.main_mut().attach_node(detached);
+    *h.document_mut().graphs.main_mut() = held;
     let placements = &mut h.document_mut().main_view.node_placements;
     placements.insert(gone, placement.unwrap());
     h.prime(3);
@@ -365,7 +367,7 @@ fn an_instances_menu_offers_its_compounds_commands() {
     );
     pick(&mut h, instance, Command::ToggleLock);
     assert!(
-        matches!(h.compound_edits[..], [CompoundIntent::SetLocked { id: locked, locked: true }] if locked == id),
+        matches!(h.compound_edits[..], [CompoundIntent::SetMark { id: locked, to: Mark::Locked(true) }] if locked == id),
         "{:?}",
         h.compound_edits
     );
@@ -373,7 +375,7 @@ fn an_instances_menu_offers_its_compounds_commands() {
     h.document_mut().sides.get_mut(&id).unwrap().marks.locked = true;
     pick(&mut h, instance, Command::ToggleLock);
     assert!(
-        matches!(h.compound_edits[..], [CompoundIntent::SetLocked { id: locked, locked: false }] if locked == id),
+        matches!(h.compound_edits[..], [CompoundIntent::SetMark { id: locked, to: Mark::Locked(false) }] if locked == id),
         "{:?}",
         h.compound_edits
     );
@@ -394,7 +396,7 @@ fn an_instances_menu_offers_its_compounds_commands() {
     );
     pick(&mut h, instance, Command::MakeLocal);
     assert!(
-        matches!(h.compound_edits[..], [CompoundIntent::SetFollows { id: local, follows: false }] if local == id),
+        matches!(h.compound_edits[..], [CompoundIntent::SetMark { id: local, to: Mark::Follows(false) }] if local == id),
         "{:?}",
         h.compound_edits
     );

@@ -279,7 +279,7 @@ One word, one meaning, in the workspace crates; the submodules keep their own.
 - **A type name keeps one meaning in the workspace.** Where two crates would
   declare one name past its module, the narrower use takes a qualified one, as
   `imaginarium::AffineWarp` beside `lumos::Transform`; an error and its alias
-  carry their domain, as `ExecError` and `ExecResult`.
+  carry their domain, as `StoreError` and `StoreResult`.
 - **A data type a person reads is named in Title Case**, the built-ins `Integer`
   and `Boolean`, as Blender gives its labels MLA title case
   ([commit](https://developer.blender.org/rB2917f550caa9e7a3724c7597bdeaec989a339138)).

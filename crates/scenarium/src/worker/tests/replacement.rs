@@ -56,7 +56,7 @@ async fn a_replacement_queued_mid_run_is_installed_after_the_running_program() {
     }
     w.sync().await;
 
-    w.finished().await.expect("the running program completed");
+    w.run().await;
     assert!(Arc::ptr_eq(w.installed(), &running));
     assert!(w.installed().contains(source));
     assert!(w.installed().contains(sink));

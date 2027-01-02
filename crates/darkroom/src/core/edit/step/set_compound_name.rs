@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::document::Document;
 use crate::core::document::touched::Touched;
 use crate::core::edit::step::change::{Change, Direction};
-use crate::core::edit::step_facts::StepFacts;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 /// A compound's name, before and after.
 #[derive(Debug, Serialize, Deserialize)]
@@ -33,10 +33,8 @@ impl SetCompoundName {
 
     pub(super) const fn facts(&self) -> StepFacts {
         StepFacts {
-            saved: true,
+            reach: Reach::Definition,
             touched: Touched::Graph(GraphId::Compound(self.id)),
-            definition: true,
-            ..StepFacts::NONE
         }
     }
 }

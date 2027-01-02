@@ -3,6 +3,7 @@
 use palantir::{Block, Border, Chrome, Configure, Corners, RgbaF32, WidgetId};
 use scenarium::DataType;
 
+use crate::core::edit::port_edit::InterfaceSide;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
@@ -29,10 +30,10 @@ impl PortDot {
         fill: DotFill::Blank,
     };
 
-    pub(crate) fn of(graph_ctx: GraphCtx<'_>, data_type: DataType) -> Self {
+    pub(crate) fn of(graph_ctx: GraphCtx<'_>, side: InterfaceSide, data_type: DataType) -> Self {
         Self {
             color: graph_ctx.port_color(data_type),
-            fill: if data_type == DataType::Any {
+            fill: if side == InterfaceSide::Inputs && data_type == DataType::Any {
                 DotFill::Ring
             } else {
                 DotFill::Disc
@@ -58,7 +59,8 @@ mod tests {
     use super::*;
 
     /// A port's dot wears its type's hue, an input that takes any type is a ring in the untyped
-    /// port's ink, and a type the library does not register is a disc in that neutral ink.
+    /// port's ink, an output of any type a disc in it, and so is a type the library does not
+    /// register.
     #[test]
     fn a_port_dot_wears_its_type_hue() {
         use scenarium::CustomTypeId;
@@ -67,13 +69,19 @@ mod tests {
 
         let fixture = GraphCtxFixture::default();
         let (ctx, theme) = (fixture.graph_ctx(), &fixture.theme);
-        let float = PortDot::of(ctx, DataType::Float);
+        let of = |data_type| PortDot::of(ctx, InterfaceSide::Inputs, data_type);
+        let float = of(DataType::Float);
         assert_eq!(
             (float.color, float.fill),
             (theme.type_colors.float, DotFill::Disc)
         );
-        let any = PortDot::of(ctx, DataType::Any);
+        let any = of(DataType::Any);
         assert_eq!((any.color, any.fill), (theme.port.input, DotFill::Ring));
+        let output = PortDot::of(ctx, InterfaceSide::Outputs, DataType::Any);
+        assert_eq!(
+            (output.color, output.fill),
+            (theme.port.input, DotFill::Disc)
+        );
         assert_ne!(float.color, any.color);
         let unknown = DataType::Custom(CustomTypeId::from_u128(77));
         assert_ne!(
@@ -81,7 +89,7 @@ mod tests {
             theme.port.input,
             "premise: it has a hue"
         );
-        let unknown = PortDot::of(ctx, unknown);
+        let unknown = of(unknown);
         assert_eq!(
             (unknown.color, unknown.fill),
             (theme.port.input, DotFill::Disc)

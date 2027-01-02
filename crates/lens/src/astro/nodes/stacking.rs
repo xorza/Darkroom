@@ -636,13 +636,14 @@ mod tests {
     };
     use scenarium::{ConstValue, DynamicValue, OutputDemand};
 
+    use crate::astro::nodes::astro_library;
+    use crate::astro::nodes::ml_model::MlModelPaths;
     use crate::astro::nodes::stacking::{
         COMBINE, COSMIC_RAYS, DETECTION, DRIZZLE_SCALE, DROP_SIZE, FRAMING, FULL_SCALE, Note,
         QUALITY_LIMIT, REFERENCE, REGISTRATION, SENSOR, StackRequest, align_to,
         calibration_warnings, combine_notes, drizzle, drizzle_warning, filter, inferred_mono,
         quality, reference, share,
     };
-    use crate::astro::nodes::{MlModelPaths, astro_library};
     use crate::image::Image;
     use crate::image::nodes::image_library;
     use crate::test_internals::default_inputs;

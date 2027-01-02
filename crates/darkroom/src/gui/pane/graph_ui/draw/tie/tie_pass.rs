@@ -13,18 +13,18 @@ use crate::gui::frame::grip::Grip;
 use crate::gui::pane::graph_ui::draw::tie::band::{BandAxes, BandInk, BandLook, KNOB_HIT_RADIUS};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::handle;
-use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::probe::stroke_probe::StrokeProbe;
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};
 
-/// The canvas pass the ties record in: the draw context, the layout of their bands, and the tie
-/// line they light under.
+/// The canvas pass the ties record in: the draw context, the layout of their bands, and the stroke
+/// they light under.
 #[derive(Debug)]
 pub(crate) struct TiePass<'a, 't> {
     pub(crate) draw_ctx: DrawCtx<'a>,
     pub(crate) ties: &'a TieLayout,
-    pub(crate) line: &'a mut TieProbe<'t>,
+    pub(crate) probe: &'a mut StrokeProbe<'t>,
 }
 
 impl TiePass<'_, '_> {
@@ -33,7 +33,7 @@ impl TiePass<'_, '_> {
     /// a body covers a band as it covers wires, and wins a press over it.
     pub(crate) fn record(&mut self, canvas: &mut CanvasScope<'_, Ui>) {
         let draw_ctx = self.draw_ctx;
-        let (theme, graph) = (draw_ctx.theme(), draw_ctx.graph_ctx().graph());
+        let (theme, graph) = (draw_ctx.theme(), draw_ctx.graph_ctx.graph());
         for band in self
             .ties
             .bands()
@@ -45,8 +45,8 @@ impl TiePass<'_, '_> {
             let held = draw_ctx.is_held(item);
             // Probed ahead of the cull, as a wire is: a line that pans the canvas under it still
             // joins the tie it crossed out of view.
-            let crossed = self.line.cross_band(band.tie, axes.reach());
-            if !held && !draw_ctx.cull().keeps_rect(axes.bounds(theme.stroke.fine)) {
+            let crossed = self.probe.crosses_band(band.tie, axes.reach());
+            if !held && !draw_ctx.cull.keeps_rect(axes.bounds(theme.stroke.fine)) {
                 continue;
             }
             let selected = draw_ctx.is_selected(item);

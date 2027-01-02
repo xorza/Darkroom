@@ -7,7 +7,7 @@ use crate::core::document::Document;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::touched::Touched;
 use crate::core::edit::step::change::{Change, Direction};
-use crate::core::edit::step_facts::StepFacts;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 /// A compound's definition and view, before and after, under the interface an interface edit
 /// before it made the same: what an update from the library writes. Each instance keeps its
@@ -17,8 +17,6 @@ pub(crate) struct SetDefinition {
     pub(crate) id: CompoundId,
     pub(crate) definition: Change<Compound>,
     pub(crate) view: Change<GraphView>,
-    /// How many ghosts entering the document made of the definition after.
-    pub(crate) ghosted: usize,
 }
 
 impl SetDefinition {
@@ -41,13 +39,8 @@ impl SetDefinition {
     /// The nodes inside come and go.
     pub(super) const fn facts(&self) -> StepFacts {
         StepFacts {
-            saved: true,
-            node_set: true,
-            entered_ghosts: self.ghosted,
+            reach: Reach::Program,
             touched: Touched::Graph(GraphId::Compound(self.id)),
-            program: true,
-            definition: true,
-            ..StepFacts::NONE
         }
     }
 }

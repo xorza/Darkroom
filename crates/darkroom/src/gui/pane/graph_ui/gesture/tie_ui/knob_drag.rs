@@ -40,7 +40,7 @@ impl KnobDrag {
         out: &mut DocumentQueue,
     ) -> Option<Self> {
         let placed = ctx.graph_ctx().view().ties.get(&tie)?;
-        let band = ctx.scene().ties().band(tie)?;
+        let band = ctx.scene().ties.band(tie)?;
         Some(Self {
             tie,
             from: placed.angle,

@@ -18,7 +18,8 @@ mod random;
 mod test_internals;
 
 // Published surface: only what darkroom consumes.
-pub use astro::nodes::{MlModelPaths, astro_library};
+pub use astro::nodes::astro_library;
+pub use astro::nodes::ml_model::{MlModel, MlModelPaths};
 pub use choice::Choice;
 pub use fs_watch::fs_watch_library;
 pub use image::display_stretch::{DisplayStretch, DisplayStretchError};

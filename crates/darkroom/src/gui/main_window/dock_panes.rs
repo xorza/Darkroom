@@ -1,9 +1,9 @@
 //! What darkroom answers about each dock tab: its label and the view it draws.
 //!
 //! The dock itself is palantir's ([`palantir::DockView`]). Adding a pane kind is a new arm in
-//! [`tab_label`] and one in [`DockPanes::body`].
+//! [`tab_label`] and one in `DockPanes::body`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Formatter;
@@ -20,19 +20,17 @@ use scenarium::{CompoundId, GraphId, Library};
 use crate::core::document::Document;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::navigation::Navigation;
-use crate::core::document::tab_ref::TabRef;
+use crate::core::document::tab_ref::{PaneKind, TabRef};
 use crate::core::document::view_target::ViewTarget;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::document_request::DocumentRequest;
-use crate::core::io::preferences::recent_documents::RecentDocuments;
-use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::start;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
-use crate::gui::pane::graph_ui::pane_header;
+use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::image_viewer::{self, ImageViewer, ViewerLook};
 use crate::gui::pane::inspector;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -43,9 +41,9 @@ use crate::gui::widgets::icon_button::IconButton;
 #[derive(Debug)]
 pub(crate) struct DockPanes<'a> {
     pub(crate) ctx: DocCtx<'a>,
+    pub(crate) gestures: &'a Gestures,
     pub(crate) graph_panes: &'a BTreeMap<GraphId, GraphUi>,
-    pub(crate) image_viewers: &'a HashMap<ViewTarget, ImageViewer>,
-    pub(crate) recent: &'a RecentDocuments,
+    pub(crate) image_viewers: &'a BTreeMap<ViewTarget, ImageViewer>,
     pub(crate) viewer_look: ViewerLook<'a>,
 }
 
@@ -57,15 +55,7 @@ pub(crate) fn tab_label<'a>(
     tab: TabRef,
 ) -> TabLabel<'a> {
     match tab {
-        TabRef::Graph(GraphId::Main) => TabLabel::Plain(pane_header::MAIN),
-        TabRef::Graph(GraphId::Compound(id)) => TabLabel::Plain(
-            &document
-                .graphs
-                .compound(id)
-                .expect("a compound's pane closes with it")
-                .decl
-                .name,
-        ),
+        TabRef::Graph(graph) => TabLabel::Plain(document.graph_name(graph)),
         TabRef::Viewer(ViewTarget::Active) => TabLabel::Plain(PaneKind::Viewer.label()),
         TabRef::Viewer(ViewTarget::Node(program_id)) => TabLabel::Held {
             pane: PaneKind::Viewer,
@@ -113,7 +103,7 @@ impl DockTabs for DockPanes<'_> {
 
     fn label(&mut self, ui: &mut Recorder, tab: TabRef) -> InternedStr {
         let ctx = self.ctx;
-        fmt!(ui, "{}", tab_label(ctx.document(), ctx.library(), tab))
+        fmt!(ui, "{}", tab_label(ctx.document(), ctx.app.library, tab))
     }
 
     fn body(&mut self, ui: &mut Ui, tab: TabRef, size: Option<Size>) {
@@ -125,12 +115,13 @@ impl DockTabs for DockPanes<'_> {
                 let pane = pane.expect("the update makes the pane of each graph on screen");
                 Panel::zstack().size(Sizing::FILL).show(ui, |ui| {
                     ui.with_singleton(|ui, scenes: &mut CanvasScenes| {
-                        pane.record(ui, graph_ctx, scenes.enter(graph_ctx));
+                        let held = self.gestures.held(graph);
+                        pane.record(ui, graph_ctx, scenes.enter(graph_ctx), held);
                     });
                     let body = graph_ctx.body();
                     // The main graph alone: a compound's holds its boundary nodes.
                     if body.is_empty() && body.ghost_nodes().next().is_none() {
-                        start::show(ui, ctx.theme(), self.recent);
+                        start::show(ui, ctx.app);
                     }
                 });
             }
@@ -147,7 +138,7 @@ impl DockTabs for DockPanes<'_> {
             }
             TabRef::Viewer(target) => {
                 if ctx.document().workspace().shown_in(target).is_none() {
-                    image_viewer::nothing_to_show(ui, ctx.theme());
+                    image_viewer::nothing_to_show(ui, ctx.app.theme);
                     return;
                 }
                 let viewer = self.image_viewers.get(&target);
@@ -174,7 +165,7 @@ impl DockTabs for DockPanes<'_> {
                     "Pinned to this node — unpin",
                 )
                 .inline()
-                .show(ui, self.ctx.theme())
+                .show(ui, self.ctx.app.theme)
                 .on_click(ui, move |_| UiAction::Unpin(tab));
             }
             chip.show_label(ui);
@@ -200,7 +191,7 @@ impl DockTabs for DockPanes<'_> {
             .name;
         EditableLabel::new(name.as_str())
             .id(editor)
-            .style(&self.ctx.theme().flat_text_edit)
+            .style(&self.ctx.app.theme.flat_text_edit)
             .max_chars(format::NAME_MAX_CHARS)
             .show(ui)
             .on_commit(ui, move |name| {
@@ -251,8 +242,6 @@ pub(crate) fn rename_wid(compound: CompoundId) -> WidgetId {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use scenarium::{
         Compound, CompoundId, GraphId, InstancePath, Interface, Node, NodeAddr, ProgramId,
     };
@@ -271,7 +260,7 @@ mod tests {
         let mut fixture = DocumentFixture::default();
         let id = CompoundId::from_u128(1);
         let mut compound = Compound::new("Denoise", Interface::default());
-        let mut preview = Node::from(&preview_func::func(Arc::default()));
+        let mut preview = Node::from(&preview_func::func());
         preview.name = Some("Shown".to_owned());
         let shown = compound.graph.add(preview);
         insert_compound(&mut fixture.document, id, compound);

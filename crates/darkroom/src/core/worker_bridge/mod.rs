@@ -4,6 +4,7 @@
 //! ([`App::update`](crate::gui::app::App)) drains it each frame and is woken from off-thread via
 //! the [`Wake`] callback.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Formatter;
@@ -17,7 +18,7 @@ use scenarium::{ExitError, Worker, WorkerMessage, WorkerReport};
 
 use crate::core::status_log;
 use crate::core::wake::Wake;
-use crate::core::worker_outbox::{Drained, WorkerOutbox};
+use crate::core::worker_outbox::WorkerOutbox;
 
 /// A node's lambda may hold the worker it runs on while it computes, so a second thread keeps the
 /// event sources, the timers and the quit's patience going. A run waits for each blocking body
@@ -45,10 +46,11 @@ impl Debug for WorkerBridge {
 
 impl WorkerBridge {
     /// Spin up the worker on a fresh multi-thread runtime, memory-only until the host installs the
-    /// disk-backed output cache. The callback runs on a worker
-    /// thread: it posts the result into `outbox` and wakes the host.
-    pub(crate) fn new(wake: Wake, outbox: Arc<WorkerOutbox>, quit_patience: Duration) -> Self {
+    /// disk-backed output cache. The callback runs on a worker thread: it posts the result into the
+    /// outbox and wakes the host.
+    pub(crate) fn new(wake: Wake, quit_patience: Duration) -> Self {
         let runtime = BgRuntime::new("darkroom-worker", WORKER_THREADS);
+        let outbox = Arc::new(WorkerOutbox::default());
         let posted = Arc::clone(&outbox);
         // `Worker`'s `tokio::spawn` needs an ambient runtime.
         let worker = runtime.enter(|| {
@@ -96,10 +98,10 @@ impl WorkerBridge {
     /// # Panics
     ///
     /// With the worker's own panic, once it ended by one: no run in flight ends any more.
-    pub(crate) fn drain(&mut self, into: &mut Drained) {
+    pub(crate) fn drain(&mut self, into: &mut VecDeque<WorkerReport>) {
         self.outbox.drain(into);
         let ended = |report: &WorkerReport| matches!(report, WorkerReport::Ended);
-        if into.reports.iter().any(ended) {
+        if into.iter().any(ended) {
             self.resume_end();
         }
     }
@@ -164,6 +166,7 @@ impl Arrival {
             | WorkerReport::Evicted { .. }
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
+            | WorkerReport::Published { .. }
             | WorkerReport::Completed(_)
             | WorkerReport::Fence(_)
             | WorkerReport::Ended => None,

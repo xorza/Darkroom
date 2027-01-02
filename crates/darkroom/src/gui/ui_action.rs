@@ -14,6 +14,7 @@ use crate::core::edit::port_edit::{InterfaceSide, PortEdit};
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::CanvasAction;
+use crate::gui::frame::dialog_choice::DialogTick;
 use crate::gui::frame::library_action::LibraryAction;
 use crate::gui::frame::viewer_action::ViewerAction;
 
@@ -39,6 +40,8 @@ pub(crate) enum UiAction {
         at: Vec2,
     },
     App(AppCommand),
+    /// Set a checkbox of the dialog that is up.
+    Tick(DialogTick),
     /// An edit or a navigation the widget spells whole.
     Document(DocumentRequest),
     /// Add a port to a side of a compound's interface, under a fresh id.

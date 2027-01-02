@@ -1,24 +1,18 @@
-//! [`ExposedEnd`]: the end of a wire a compound's interface gains a port for.
+//! [`PortRef::expose`]: the port a compound's interface gains for a port inside it.
 
 use scenarium::{
     Binding, Boundary, CompoundId, GraphId, InputPort, Library, NodeId, OutputPort, PortId,
 };
 
 use crate::core::document::Document;
+use crate::core::document::port_ref::PortRef;
 use crate::core::edit::compound_intent::CompoundIntent;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::plan::Plan;
 use crate::core::edit::port_edit::{self, PortEdit};
 
-/// A port of a node inside a compound, which a new port of the interface is wired to.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ExposedEnd {
-    Input(InputPort),
-    Output(OutputPort),
-}
-
-impl ExposedEnd {
-    /// The interface of `compound` with a port for this end, wired through its node `boundary`, as
+impl PortRef {
+    /// The interface of `compound` with a port for this one, wired through its node `boundary`, as
     /// one plan: an output becomes an interface output of its type and name on the `Outputs` node, an
     /// input an interface input of its declaration on the `Inputs` node. `None` where `boundary` is
     /// not the boundary node that takes it.

@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use arrayvec::ArrayVec;
 use bytemuck::Pod;
-use common::{Buffer2, ErrorChain, MutexExt, USize2, fs};
+use common::{Buffer2, MutexExt, USize2, fs};
 
 use crate::frame::admitted::Admitted;
 use crate::frame::frame_quality::FrameQuality;
@@ -55,10 +55,10 @@ pub(crate) struct DecodeCache {
 
 impl DecodeCache {
     /// The cache under `root`, created if missing, removing each temporary a killed run left
-    /// ([`fs::is_stale_temporary`]).
+    /// ([`fs::sweep_stale_temporaries`]).
     pub(crate) fn open(root: &Path) -> Result<Self, FrameStoreError> {
         let root = DiskRoot::create(&root.join(DIR))?;
-        sweep_stale_temporaries(root.path(), SystemTime::now());
+        fs::sweep_stale_temporaries(root.path(), SystemTime::now());
         Ok(Self {
             root,
             gains: Mutex::new(Vec::new()),
@@ -322,29 +322,6 @@ fn copied<T: Pod>(path: &Path, digest: &PlaneDigest, len: usize) -> Option<Copie
         .then_some(Copied { plane, samples })
 }
 
-/// Remove each temporary in `dir` that a killed run left: one listing. Best effort, as the cache
-/// works without it: a file that cannot be listed or removed is logged and left.
-fn sweep_stale_temporaries(dir: &Path, now: SystemTime) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            tracing::warn!(error = %ErrorChain::new(&error), "cannot list the decode cache");
-            return;
-        }
-    };
-    for entry in entries.flatten() {
-        if fs::is_stale_temporary(&entry, now)
-            && let Err(error) = fs::remove_file(entry.path())
-        {
-            tracing::warn!(
-                path = %entry.path().display(),
-                error = %ErrorChain::new(&error),
-                "cannot remove a stale decode-cache temporary"
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod test_internals {
     use std::path::Path;
@@ -390,32 +367,5 @@ pub(crate) mod test_internals {
             fs::write(&plane_path, bytemuck::cast_slice(&plane)).unwrap();
             spill.reseal();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, SystemTime};
-
-    use common::{TempDir, fs, internals};
-
-    use crate::frame_store::decode_cache::sweep_stale_temporaries;
-
-    /// Of two files two days old, the temporary goes and the committed one stays.
-    #[test]
-    fn an_open_removes_the_temporaries_a_killed_run_left() {
-        let dir = TempDir::new("decode_cache_sweep");
-        let now = SystemTime::now();
-        for name in ["frame.ch0.bin.4242.0.tmp", "frame.ch0.bin"] {
-            let path = dir.path().join(name);
-            fs::write(&path, [0u8]).unwrap();
-            internals::open_write(&path)
-                .unwrap()
-                .set_modified(now - Duration::from_hours(48))
-                .unwrap();
-        }
-        sweep_stale_temporaries(dir.path(), now);
-        assert!(!fs::exists(dir.path().join("frame.ch0.bin.4242.0.tmp")));
-        assert!(fs::exists(dir.path().join("frame.ch0.bin")));
     }
 }

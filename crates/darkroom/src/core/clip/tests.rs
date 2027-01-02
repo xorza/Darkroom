@@ -16,7 +16,7 @@ use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::tie::TieId;
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::open_document::OpenDocument;
@@ -34,14 +34,12 @@ fn holder(fixture: &mut DocumentFixture, id: CompoundId) -> NodeId {
 fn paste(open: &mut OpenDocument, library: &Library, text: &str) -> EditReport {
     let clip = Clip::parse(text).expect("the text is a clip");
     let mut queue = DocumentQueue::default();
-    let plan = clip
-        .paste(
-            open.document(),
-            GraphId::Main,
-            library,
-            Vec2::new(40.0, 40.0),
-        )
-        .expect("the clip fits the document");
+    let plan = clip.paste(
+        open.document(),
+        GraphId::Main,
+        library,
+        Vec2::new(40.0, 40.0),
+    );
     queue.push_plan(GraphId::Main, plan);
     open.drain_requests(&mut queue, library)
 }
@@ -150,7 +148,10 @@ fn a_paste_brings_its_compounds_by_digest() {
         .unwrap()
         .node_id;
     let mut queue = DocumentQueue::default();
-    queue.push_compound(CompoundIntent::SetLocked { id, locked: false });
+    queue.push_compound(CompoundIntent::SetMark {
+        id,
+        to: Mark::Locked(false),
+    });
     queue.push_graph(
         GraphId::Compound(id),
         GraphIntent::RenameNode {
@@ -183,8 +184,7 @@ fn a_paste_brings_its_compounds_by_digest() {
 fn a_clip_naming_a_func_this_library_lacks() {
     use scenarium::{DetachReason, Unresolved};
 
-    use crate::core::clip::error::PasteError;
-    use crate::core::edit::error::MalformedIntent;
+    use crate::core::edit::error::{EditRefusal, MalformedIntent};
 
     let mut source = DocumentFixture::default();
     let node = source.node_at(Vec2::ZERO);
@@ -211,20 +211,20 @@ fn a_clip_naming_a_func_this_library_lacks() {
     };
     let lacking = Library::default();
 
-    let refused = copy(node)
-        .paste(&Document::default(), GraphId::Main, &lacking, Vec2::ZERO)
-        .unwrap_err();
+    let mut open = OpenDocument::over(Document::default());
+    let report = paste(&mut open, &lacking, &copy(node).to_text());
     assert!(
         matches!(
-            refused,
-            PasteError::Malformed(MalformedIntent::UnresolvedNode { .. })
+            report.refused,
+            Some(EditRefusal::Clip(MalformedIntent::UnresolvedNode { .. }))
         ),
-        "{refused:?}"
+        "{report:?}"
     );
+    assert_eq!(open.document(), &Document::default());
+    assert!(!open.can_undo());
 
-    let mut open = OpenDocument::over(Document::default());
     let report = paste(&mut open, &lacking, &copy(instance).to_text());
-    assert_eq!(report.facts.entered_ghosts, 1);
+    assert_eq!(report.losses.entered_ghosts, 1);
     let document = open.document();
     assert_eq!(placed(document), [id]);
     let held = &document.graphs.compound(id).unwrap().graph;
@@ -257,8 +257,8 @@ fn a_clip_naming_a_func_this_library_lacks() {
 }
 
 /// Text no copy makes is no clip: compounds that repeat an id, one that has none, a route through a
-/// tie the clip lacks, and a path that is relative, on a node, kept as a ghost, inside a compound or
-/// as an interface input's default.
+/// tie the clip lacks, wiring of a node it lacks, and a path that is relative, on a node, kept as a
+/// ghost, inside a compound or as an interface input's default.
 #[test]
 fn a_clip_that_names_what_it_lacks_is_none() {
     let mut fixture = DocumentFixture::default();
@@ -286,6 +286,13 @@ fn a_clip_that_names_what_it_lacks_is_none() {
     assert_eq!(whole.matches(&held).count(), 2, "{whole}");
     let lost = ron::to_string(&TieId::from_u128(7)).unwrap();
     assert!(Clip::parse(&whole.replacen(&held, &lost, 1)).is_none());
+    // The first place of a node's id is its own; each later one is an end of the wire or its route.
+    for node in nodes {
+        let held = ron::to_string(&node).unwrap();
+        let lost = ron::to_string(&NodeId::from_u128(7)).unwrap();
+        assert!(whole.matches(&held).count() > 1, "{whole}");
+        assert!(Clip::parse(&whole.replacen(&held, &lost, 1)).is_none());
+    }
 
     for (path, parses) in [("/data/a.fits", true), ("", true), ("a.fits", false)] {
         let value = || ConstValue::FsPath(path.to_owned());
@@ -334,10 +341,10 @@ fn a_clip_that_names_what_it_lacks_is_none() {
         }
     }
     let mut twice = clip();
-    twice.compounds.extend(clip().compounds);
+    twice.carried.definitions.extend(clip().carried.definitions);
     assert!(Clip::parse(&twice.to_text()).is_none());
     let mut nil = clip();
-    nil.compounds[0].id = CompoundId::from_u128(0);
+    nil.carried.definitions[0].id = CompoundId::from_u128(0);
     assert!(Clip::parse(&nil.to_text()).is_none());
 }
 
@@ -396,13 +403,14 @@ fn a_nested_clip_pastes_in_any_order() {
     source.document.sides.get_mut(&inner).unwrap().marks.locked = true;
     let mut reversed = clip_of(&source, instance);
     let order = |clip: &Clip| {
-        clip.compounds
+        clip.carried
+            .definitions
             .iter()
             .map(|held| held.id)
             .collect::<Vec<_>>()
     };
     assert_eq!(order(&reversed), [inner, outer]);
-    reversed.compounds.reverse();
+    reversed.carried.definitions.reverse();
     let mut open = OpenDocument::over(Document::default());
     let _ = paste(&mut open, &source.library, &reversed.to_text());
     let graphs = &open.document().graphs;
@@ -455,7 +463,7 @@ fn a_second_paste_finds_the_definition_the_first_brought() {
             (&mut other, pastes, [None, Some(&model)]),
         ] {
             let report = paste(open, &library, &text);
-            assert_eq!(report.facts.entered_ghosts, 0);
+            assert_eq!(report.losses.entered_ghosts, 0);
             let document = open.document();
             assert_eq!(placed(document), vec![id; instances]);
             assert_eq!(document.graphs.compounds().len(), 1);
@@ -540,14 +548,12 @@ fn a_paste_centers_its_nodes_and_steps_off_the_one_before() {
     for (x, y) in [(450.0, 300.0), (482.0, 332.0), (514.0, 364.0)] {
         let held: BTreeSet<NodeId> = placements(&open).into_keys().collect();
         let mut queue = DocumentQueue::default();
-        let plan = copy()
-            .paste(
-                open.document(),
-                GraphId::Main,
-                &library,
-                Vec2::new(500.0, 300.0),
-            )
-            .unwrap();
+        let plan = copy().paste(
+            open.document(),
+            GraphId::Main,
+            &library,
+            Vec2::new(500.0, 300.0),
+        );
         queue.push_plan(GraphId::Main, plan);
         let _facts = open.drain_requests(&mut queue, &library);
         let mut landed: Vec<Vec2> = placements(&open)
@@ -562,4 +568,135 @@ fn a_paste_centers_its_nodes_and_steps_off_the_one_before() {
 
 fn placements(open: &OpenDocument) -> BTreeMap<NodeId, NodePlacement> {
     open.document().main_view.node_placements.clone()
+}
+
+/// A clip of a build whose funcs declared more lands with every wire, constant and subscription it
+/// came with: what this library's ports hold is live, and the rest are ghosts under the names the
+/// clip gives their ports, counted. A tie on a wire that became a ghost stays on it, and a ghost
+/// the clip brought is not counted.
+#[test]
+fn a_paste_keeps_what_its_ports_no_longer_hold_as_ghosts() {
+    use scenarium::{EventDecl, FuncId, GhostSource, OutputDecl, SavedEvent, SavedPort, internals};
+
+    let func = FuncId::unique();
+    let unused = internals::stub_func(FuncId::unique(), "unused").build();
+    let declared = |ports: u32| {
+        let input = |name| InputDecl::optional(name, DataType::Int);
+        let output = |name| OutputDecl::new(name, DataType::Int);
+        let mut builder = internals::stub_func(func, "level")
+            .input(1, input("in"))
+            .output(1, output("out"));
+        if ports > 1 {
+            builder = builder
+                .input(2, input("old in"))
+                .input(3, input("gain"))
+                .output(2, output("old out"))
+                .event(1, EventDecl::new("tick"), internals::stub_event());
+        }
+        builder.build()
+    };
+    let mut source = DocumentFixture::default();
+    source.library.add(declared(3));
+    source.library.add(unused.clone());
+    source.add(&unused);
+    let [a, b] = [(); 2].map(|()| source.add(&declared(3)));
+    let output = |node, port| OutputPort::new(node, PortId::new(port));
+    let input = |node, port| InputPort::new(node, PortId::new(port));
+    let held = source.wire(output(a, 1), input(b, 1));
+    let lost = source.wire(output(a, 2), input(b, 2));
+    let tie = source.tie(Vec2::ZERO, [held, lost]);
+    let main = source.document.graphs.main_mut();
+    main.set_input_binding(input(a, 3), Binding::Const(ConstValue::Int(7)));
+    main.set_subscription_state(
+        Subscription::new(EventPort::new(a, PortId::new(1)), b),
+        SubscriptionState::Live,
+    );
+    main.set_input_state(
+        input(b, 9),
+        InputState::Ghost(GhostBinding::from(Binding::Const(ConstValue::Int(1)))),
+    );
+    let selection = BTreeSet::from([a, b].map(ItemId::Node));
+    let clip = Clip::copy(&source.document, GraphId::Main, &source.library, &selection).unwrap();
+    let named: Vec<FuncId> = clip.carried.manifest.iter().map(|(id, _)| id).collect();
+    assert_eq!(named, [func], "what the clip names, and no more");
+    assert!(clip.items().contains(&ItemId::Tie(tie)));
+
+    let mut library = Library::default();
+    library.add(declared(1));
+    let mut open = OpenDocument::default();
+    let report = paste(&mut open, &library, &clip.to_text());
+    assert_eq!(report.losses.entered_ghosts, 3);
+    let document = open.document();
+    document.validate().unwrap();
+    let main = document.graphs.main();
+    let (read, source) = main.wiring().wires().next().expect("the wire both hold");
+    let (new_a, new_b) = (source.node_id, read.node_id);
+    assert_eq!((source, read), (output(new_a, 1), input(new_b, 1)));
+    assert_eq!(main.wiring().bindings().len(), 1);
+    assert_eq!(main.wiring().subscriptions().len(), 0);
+    let saved = |name: &str| {
+        Some(SavedPort {
+            name: name.to_owned(),
+            data_type: DataType::Int,
+        })
+    };
+    assert_eq!(
+        main.input_state(input(new_b, 2)),
+        InputState::Ghost(GhostBinding {
+            input: saved("old in"),
+            source: GhostSource::Wire {
+                output: output(new_a, 2),
+                saved: saved("old out"),
+            },
+        })
+    );
+    assert_eq!(
+        main.input_state(input(new_a, 3)),
+        InputState::Ghost(GhostBinding {
+            input: saved("gain"),
+            source: GhostSource::Const(ConstValue::Int(7)),
+        })
+    );
+    assert!(matches!(
+        main.input_state(input(new_b, 9)),
+        InputState::Ghost(_)
+    ));
+    let subscription = Subscription::new(EventPort::new(new_a, PortId::new(1)), new_b);
+    assert_eq!(
+        main.subscription_state(subscription),
+        SubscriptionState::Ghost(GhostSubscription {
+            event: Some(SavedEvent {
+                name: "tick".to_owned(),
+            }),
+            trigger: None,
+        })
+    );
+    let view = &document.main_view;
+    assert_eq!(view.ties.len(), 1);
+    assert_eq!(view.routes.len(), 2, "a tie holds its ghost wire");
+}
+
+/// A clip whose wires close a loop, as only a text from outside can hold, lands the one that closes
+/// it as a ghost.
+#[test]
+fn a_pasted_loop_is_held_open_by_a_ghost() {
+    let mut fixture = DocumentFixture::default();
+    let [a, b] = [0.0, 200.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+    let port = PortId::new(1);
+    fixture.wire(OutputPort::new(a, port), InputPort::new(b, port));
+    fixture
+        .document
+        .graphs
+        .main_mut()
+        .set_input_binding(InputPort::new(a, port), Binding::wire(b, port));
+    let selection = BTreeSet::from([a, b].map(ItemId::Node));
+    let DocumentFixture { document, library } = fixture;
+    let clip = Clip::copy(&document, GraphId::Main, &library, &selection).unwrap();
+    let mut open = OpenDocument::default();
+    let report = paste(&mut open, &library, &clip.to_text());
+    assert_eq!(report.losses.entered_ghosts, 1);
+    let main = open.document().graphs.main();
+    assert_eq!(main.wiring().wires().count(), 1);
+    assert_eq!(main.ghost_wiring().wires().count(), 1);
+    open.document().graphs.validate_with(&library).unwrap();
 }

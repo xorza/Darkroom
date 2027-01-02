@@ -13,12 +13,14 @@ use std::path::PathBuf;
 use common::{LogOutput, LogRing, Logger};
 use palantir::{DebugOverlayConfig, Image, WindowConfig, WinitHost, WinitHostError};
 
-use crate::core::io::preferences::preferences_store::PreferencesStore;
+use crate::core::preferences::preferences_store::{OpenedPreferences, PreferencesStore};
 use crate::driver::window_link::WindowLink;
 use crate::gui::MAIN_WINDOW;
-use crate::gui::app::{App, LaunchInputs, LeftCopies, RecoveryInputs};
+use crate::gui::app::crash_recovery::{LeftCopies, RecoveryInputs};
+use crate::gui::app::{App, LaunchInputs};
 use crate::gui::dialogs::{DialogFallback, Dialogs, NativeDialogFlag};
 
+pub use crate::gui::app::error::DrivenOpenError;
 pub use crate::gui::dialogs::DialogAnswer;
 
 /// Beside the preferences, the folder of the recovery copies.
@@ -34,7 +36,8 @@ pub struct RunConfig {
 /// Launch the Palantir desktop editor. The winit event loop owns the main thread, so this doesn't
 /// return until the window closes.
 pub fn run(config: RunConfig) -> Result<(), WinitHostError> {
-    run_with(config, PreferencesStore::user(), LeftCopies::Offer, |_| {})
+    let preferences = PreferencesStore::open_user(platform::config_dir().as_deref());
+    run_with(config, preferences, LeftCopies::Offer, |_| {})
 }
 
 /// [`run`], handing `serve` the link a driver on another thread reaches the window through, on
@@ -46,12 +49,19 @@ pub fn run_driven(
     config: RunConfig,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
-    run_with(config, PreferencesStore::Memory, LeftCopies::Leave, serve)
+    run_with(
+        config,
+        PreferencesStore::Memory.open(),
+        LeftCopies::Leave,
+        serve,
+    )
 }
 
+/// `preferences` are open before the window exists, so a saved size and position seed it at
+/// creation; `App::new` runs after the window is up, too late to size it.
 fn run_with(
     config: RunConfig,
-    store: PreferencesStore,
+    preferences: OpenedPreferences,
     left: LeftCopies,
     serve: impl FnOnce(WindowLink) + 'static,
 ) -> Result<(), WinitHostError> {
@@ -60,9 +70,6 @@ fn run_with(
         folder: folder.join(RECOVERY_FOLDER),
         left,
     });
-    // Before the window exists, so a saved size and position seed it at creation; `App::new` runs
-    // after the window is up, too late to size it.
-    let preferences = store.open();
     // Reverse-DNS, and exactly the basename of the launcher entry in
     // `crates/darkroom-app/packaging/linux`: that equality ties the window to the entry, so the
     // shell groups the two and takes the taskbar icon from the entry. A Wayland window has no

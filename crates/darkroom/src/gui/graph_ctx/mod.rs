@@ -12,7 +12,6 @@
 pub(crate) mod ghost_port;
 pub(crate) mod input_ctx;
 pub(crate) mod node_ctx;
-pub(crate) mod node_shape;
 pub(crate) mod output_ctx;
 pub(crate) mod read_at;
 
@@ -20,24 +19,19 @@ use std::collections::BTreeSet;
 
 use palantir::RgbaF32;
 use scenarium::{
-    DataType, Graph, GraphId, InputPort, InstancePath, Library, NodeId, OutputPort, ProgramId,
-    SavedPort, Scope, Subscription,
+    DataType, Graph, GraphId, InputPort, InstancePath, NodeId, OutputPort, ProgramId, SavedPort,
+    Scope, Subscription,
 };
 
 use crate::core::document::Document;
 use crate::core::document::graph_view::{GraphView, StackedNode};
 use crate::core::document::item_id::ItemId;
-use crate::core::io::document::file_jobs::JobStatus;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::document::port_ref::PortRef;
 use crate::core::open_document::OpenDocument;
-use crate::core::shared_library::SharedLibrary;
-use crate::core::worker_record::WorkerRecord;
+use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
-use crate::gui::port_ref::{PortKind, PortRef};
-use crate::gui::state::preview_store::PreviewStore;
-use crate::gui::theme::Theme;
 
 /// One graph pane's world: the frame's [`DocCtx`] and one graph of its document, with that
 /// graph's view and the instance its run results are read through. `Copy`, so it threads through the draw chain like `DrawCtx`.
@@ -45,7 +39,8 @@ use crate::gui::theme::Theme;
 /// Composed per phase, never per frame, as its [`DocCtx`] is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GraphCtx<'a> {
-    doc: DocCtx<'a>,
+    pub(crate) app: AppCtx<'a>,
+    pub(crate) open: &'a OpenDocument,
     graph: GraphId,
     body: &'a Graph,
     view: &'a GraphView,
@@ -61,20 +56,13 @@ impl<'a> GraphCtx<'a> {
     pub(crate) fn of(doc: DocCtx<'a>, graph: GraphId) -> Self {
         let document = doc.document();
         Self {
-            doc,
+            app: doc.app,
+            open: doc.open,
             graph,
             body: document.graphs.graph(graph),
             view: document.view(graph),
             through: document.through(graph),
         }
-    }
-
-    pub(crate) const fn run_mode(self) -> RunMode {
-        self.doc.run_mode()
-    }
-
-    pub(crate) const fn job(self) -> Option<JobStatus> {
-        self.doc.job()
     }
 
     pub(crate) const fn graph(self) -> GraphId {
@@ -84,11 +72,7 @@ impl<'a> GraphCtx<'a> {
     /// The whole document, for readers that build an intent against more than the shown graph.
     /// Prefer [`Self::body`] / [`Self::view`].
     pub(crate) const fn document(self) -> &'a Document {
-        self.doc.document()
-    }
-
-    pub(crate) const fn open(self) -> &'a OpenDocument {
-        self.doc.open()
+        self.open.document()
     }
 
     pub(crate) const fn body(self) -> &'a Graph {
@@ -127,48 +111,24 @@ impl<'a> GraphCtx<'a> {
         self.through.map(|path| ProgramId::of(*path, node_id))
     }
 
-    pub(crate) const fn theme(self) -> &'a Theme {
-        self.doc.theme()
-    }
-
-    /// For readers that need type metadata a port doesn't carry, such as an enum's registered
-    /// variants or a type's display name.
-    pub(crate) const fn library(self) -> &'a Library {
-        self.doc.library()
-    }
-
     pub(crate) fn scope(self) -> Scope<'a> {
-        self.document().graphs.scope(self.library(), self.graph)
-    }
-
-    /// The last run's results, for readers that want more of a node than its [`NodeCtx`]
-    /// surfaces: its logs, its failure message, the value a preview published.
-    pub(crate) const fn worker_record(self) -> &'a WorkerRecord {
-        self.doc.worker_record()
-    }
-
-    pub(crate) const fn previews(self) -> &'a PreviewStore {
-        self.doc.previews()
-    }
-
-    pub(crate) const fn shared(self) -> &'a SharedLibrary {
-        self.doc.shared()
+        self.document().graphs.scope(self.app.library, self.graph)
     }
 
     /// What a value read off the definitions now keys on.
     pub(crate) const fn read_at(self) -> ReadAt {
         ReadAt {
-            definitions: self.open().definition_revision(),
-            scan: self.shared().generation(),
+            definitions: self.open.definition_revision(),
+            scan: self.app.shared.generation(),
         }
     }
 
     /// The color a port of `data_type` and its wires paint: its type's hue
-    /// ([`Theme::port_color`]), or the neutral untyped color for a type the library does not
-    /// register, which a compound's interface keeps as written.
+    /// ([`Theme::port_color`](crate::gui::theme::Theme::port_color)), or the neutral untyped color
+    /// for a type the library does not register, which a compound's interface keeps as written.
     pub(crate) fn port_color(self, data_type: DataType) -> RgbaF32 {
-        let theme = self.theme();
-        if self.library().knows(data_type) {
+        let theme = self.app.theme;
+        if self.app.library.knows(data_type) {
             theme.port_color(data_type)
         } else {
             theme.port.input
@@ -184,13 +144,9 @@ impl<'a> GraphCtx<'a> {
         saved: Option<&SavedPort>,
     ) -> Option<DataType> {
         let (body, scope) = (self.body(), self.scope());
-        let shown = match port.kind {
-            PortKind::Input => {
-                body.shown_input(scope, InputPort::new(port.node_id, port.port), saved)
-            }
-            PortKind::Output => {
-                body.shown_output(scope, OutputPort::new(port.node_id, port.port), saved)
-            }
+        let shown = match port {
+            PortRef::Input(port) => body.shown_input(scope, port, saved),
+            PortRef::Output(port) => body.shown_output(scope, port, saved),
         };
         shown.map(|shown| shown.data_type)
     }
@@ -200,7 +156,7 @@ impl<'a> GraphCtx<'a> {
     pub(crate) fn ghost_color(self, data_type: Option<DataType>) -> RgbaF32 {
         match data_type {
             Some(data_type) => self.port_color(data_type),
-            None => self.theme().port.input,
+            None => self.app.theme.port.input,
         }
     }
 
@@ -213,32 +169,23 @@ impl<'a> GraphCtx<'a> {
     pub(crate) fn data_type(self, port: PortRef) -> DataType {
         let decl = self.scope().decl(
             self.body()
-                .find(port.node_id)
+                .find(port.node_id())
                 .expect("a painted port's node is in the graph"),
         );
-        match port.kind {
-            PortKind::Input => {
+        match port {
+            PortRef::Input(port) => {
                 decl.ports()
                     .input(port.port)
                     .expect("a painted port is declared")
                     .data_type
             }
-            PortKind::Output => {
+            PortRef::Output(port) => {
                 decl.ports()
                     .output(port.port)
                     .expect("a painted port is declared")
                     .data_type
             }
         }
-    }
-
-    /// This pane's placed nodes, graph nodes and ghost nodes, in no particular order: only the
-    /// pass that draws needs the stack, and asks for [`Self::paint_order`].
-    pub(crate) fn nodes(self) -> impl Iterator<Item = NodeCtx<'a>> {
-        self.view()
-            .node_placements
-            .iter()
-            .map(move |(id, placement)| NodeCtx::resolve(self, *id, placement.pos))
     }
 
     /// This graph's node ids back-to-front into `out`: later entries draw in front. Resolve each

@@ -4,14 +4,16 @@
 //!   clip crosses documents and windows. Text with no header, or past [`MAX_BYTES`], is no clip
 //!   and pastes nothing. Refused: a clipboard of the app's own, which no other window reads.
 //! - **A clip that does not fit the document pastes nothing**, and a note says why. A
-//!   clip is text from outside, so the paste lands on a copy of the document first, through the
-//!   edit gate a widget's edit takes; a compound it carries comes in reconciled, a node it cannot
-//!   hold kept as a ghost node. Refused: queueing it unchecked, which turns another build's clip
-//!   into a crash; dropping the parts that do not fit, which pastes a graph its author never
-//!   wired.
-//! - **A pasted compound comes in by [`Entered`]'s rules**: one equal to the definition the
-//!   document holds under its id is that definition, and one that differs comes in under a fresh
-//!   id. Cost: a clip holds a constant's path as the document does.
+//!   clip is text from outside, so an edit of its plan no widget could raise is the clip's fault
+//!   ([`Plan::from_clip`]), and refuses the paste. Refused: taking it for a bug, which turns
+//!   another build's clip into a crash; a trial on a copy of the document first, which lands it
+//!   twice.
+//! - **Its nodes and compounds come in by [`Entered`]'s rules.** Wiring this library's ports do not
+//!   hold is kept as ghosts and counted in the note, and so is a node a compound cannot hold; a
+//!   node of the clip's own must resolve, as there is nothing else to paste. Refused: dropping the
+//!   parts that do not fit, which pastes a graph its author never wired. A compound equal to the
+//!   definition the document holds under its id is that definition, and one that differs comes in
+//!   under a fresh id. Cost: a clip holds a constant's path as the document does.
 //! - **A paste is centered on the place it is asked at**, and steps by [`DUPLICATE_OFFSET`] while a
 //!   node already stands at exactly a place it takes, so a second paste does not hide the first. As
 //!   Blender puts the center of the copied nodes' bounds at the cursor
@@ -21,43 +23,40 @@
 //!   [Figma](https://help.figma.com/hc/en-us/articles/4409078832791) has it, two rules with an "in
 //!   view" to define. Cost: a paste does not land beside its original; Duplicate does.
 //! - **A clip is checked where it is parsed**, and [`Clip::parse`] is the one way in: the order of
-//!   its compounds is derived, its references are held. Refused: relying on the trial commit, which
+//!   its compounds is derived, its references are held. Refused: relying on the edit gate, which
 //!   runs after the code that trusts them.
 
-pub(crate) mod error;
-
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::str;
 
 use common::SerdeFormat;
 use glam::Vec2;
-use scenarium::{CompoundId, ConstValue, GraphId, GraphSet, Library, Manifest, NodeId, PathForm};
+use scenarium::{ConstValue, FuncId, GraphId, Library, NodeId, PathForm};
 use serde::{Deserialize, Serialize};
 
-use crate::core::clip::error::PasteError;
 use crate::core::document::Document;
+use crate::core::document::carried::CarriedSet;
 use crate::core::document::graph_view::GraphView;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
+use crate::core::edit::bring_in::{Entered, EnteredClip};
 use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::DUPLICATE_OFFSET;
 use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::plan::Plan;
 
-pub(crate) const HEADER: &str = "darkroom clip 4";
+pub(crate) const HEADER: &str = "darkroom clip 6";
 
 /// The most text a clip is read from.
 pub(crate) const MAX_BYTES: usize = 16 << 20;
 
-/// A fragment and each compound it places, however deep, with the manifest of what each func they
-/// name declared in the build that copied and what its document called each type, so a paste into a
-/// build that lacks one keeps a ghost node that says what it was and shows the type by its name.
+/// A fragment and each compound it places, however deep, with what each func they name declared in
+/// the build that copied and what its document called each type, so a paste into a build that lacks
+/// one keeps a ghost node that says what it was and shows the type by its name.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Clip {
     fragment: Fragment,
-    compounds: Vec<Carried>,
-    manifest: Manifest,
+    carried: CarriedSet,
 }
 
 impl Clip {
@@ -72,29 +71,16 @@ impl Clip {
     ) -> Option<Self> {
         let fragment = Fragment::capture(document, graph, library, selection, IncomingWires::Drop);
         fragment.node_ids().next()?;
-        let mut order: Vec<CompoundId> = Vec::new();
-        for id in fragment.placed() {
-            for placed in document.graphs.placed_first(id) {
-                if !order.contains(&placed) {
-                    order.push(placed);
-                }
-            }
-        }
-        let compounds: Vec<Carried> = order
-            .into_iter()
-            .map(|id| Carried::of(&document.graphs, &document.sides, id))
+        let mut carried = CarriedSet::of(document, fragment.placed(), library);
+        let named: HashSet<FuncId> = carried
+            .definitions
+            .iter()
+            .flat_map(|definition| definition.compound.graph.iter())
+            .filter_map(|node| node.declared_func())
+            .chain(fragment.funcs())
             .collect();
-        let mut carried = GraphSet::default();
-        for definition in &compounds {
-            carried.insert_compound(definition.id, definition.compound.clone());
-        }
-        // The document's names, as the fragment's own ghosts name types too.
-        let types = document.graphs.manifest(library).types().clone();
-        Some(Self {
-            fragment,
-            manifest: carried.manifest(library).with_types(types),
-            compounds,
-        })
+        carried.manifest.retain_funcs(|id| named.contains(&id));
+        Some(Self { fragment, carried })
     }
 
     /// The nodes and ties of the document it was copied from that it holds.
@@ -125,16 +111,15 @@ impl Clip {
     }
 
     /// Whether the clip holds what the code after a parse trusts: each compound under an id of its
-    /// own, each route through ties of the fragment, and no path that needs a folder to read it
-    /// against, as a document in memory holds none.
+    /// own, a fragment that names nothing it lacks, each compound it places, and no path that needs
+    /// a folder to read it against, as a document in memory holds none.
     fn is_whole(&self) -> bool {
+        let definitions = &self.carried.definitions;
         let mut ids = BTreeSet::new();
-        let inside = self
-            .compounds
+        let inside = definitions
             .iter()
             .flat_map(|clip| clip.compound.graph.constants().map(|(_, value)| value));
-        let defaults = self
-            .compounds
+        let defaults = definitions
             .iter()
             .flat_map(|clip| clip.compound.decl.interface.inputs())
             .filter_map(|input| input.default_value.as_ref());
@@ -146,46 +131,40 @@ impl Clip {
             .filter_map(ConstValue::as_fs_paths)
             .flatten();
         self.fragment.is_whole()
-            && self
-                .compounds
+            && definitions
                 .iter()
                 .all(|clip| !clip.id.is_nil() && ids.insert(clip.id))
+            && self.fragment.placed().all(|id| ids.contains(&id))
             && paths.all(|path| PathForm::of(path) != PathForm::Relative)
     }
 
     /// Plan pasting this clip into `graph`, its nodes centered on `at` ([`Self::landing`]), under
-    /// fresh ids. Each compound it carries comes in by [`Entered`]'s rules. A clip that does not
-    /// fit the document is refused here, on a copy of the document: an edit the gate takes as
-    /// malformed is the clip's fault, not a widget's bug, which panics. A copy per paste, a
-    /// click's cost.
+    /// fresh ids. Each compound it carries comes in by [`Entered`]'s rules. The document refuses
+    /// the plan of a clip that does not fit it.
     pub(crate) fn paste(
         self,
         document: &Document,
         graph: GraphId,
         library: &Library,
         at: Vec2,
-    ) -> Result<Plan, PasteError> {
+    ) -> Plan {
         let offset = self.landing(document.view(graph), at);
         let Self {
             mut fragment,
-            compounds,
-            manifest,
+            carried,
         } = self;
-        let brought = Entered::parse(compounds, CarriedFrom::Clip, library, &manifest)
-            .bring_into(document, fragment.placed());
+        let EnteredClip {
+            definitions,
+            placing,
+        } = Entered::from_clip(carried, fragment.graph(), library);
+        fragment.enter(placing);
+        let brought = definitions.bring_into(document, fragment.placed());
         fragment.repoint(|id| brought.id(id));
         let fragment = fragment.remap(|| NodeId::unique().as_u128()).fragment;
-        let mut plan = Plan::default();
+        let mut plan = Plan::from_clip();
         plan.bring(brought);
         plan.graph(graph, fragment.into_intents(offset));
-        let mut trial = document.clone();
-        plan.clone().commit(&mut trial, library, &mut Vec::new())?;
-        debug_assert!(
-            trial.graphs.validate_with(library).is_ok(),
-            "a paste of gate-checked edits and reconciled definitions holds the load contract: {:?}",
-            trial.graphs.validate_with(library)
-        );
-        Ok(plan)
+        plan
     }
 
     /// How far from where they were copied its nodes land in the graph `view` shows: the center of

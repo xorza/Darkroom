@@ -1,9 +1,9 @@
 //! [`ImageSave`]: an image of the window on its way to its file, off the frame.
 //!
-//! - **It has a thread of its own**, as the encode and the sync hold a frame for long. Refused: a job of
-//!   [`FileJobs`](crate::core::io::document::file_jobs::FileJobs), whose one at a time would refuse an
-//!   image during an export; a faster PNG level, which leaves the sync in the frame. Cost: a copy of
-//!   the pixels, 32 MiB at 4K.
+//! - **It has a thread of its own**, as the encode and the sync hold a frame for long. Refused: a
+//!   job of [`FileJobs`](crate::core::document_file::file_jobs::FileJobs), whose one at a time
+//!   would refuse an image during an export; a faster PNG level, which leaves the sync in the
+//!   frame. Cost: a copy of the pixels, 32 MiB at 4K.
 
 use std::io::BufWriter;
 use std::panic;

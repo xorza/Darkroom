@@ -43,9 +43,9 @@ use scenarium::NodeExecStatus;
 use scenarium::NodeStep;
 use scenarium::RunError;
 use scenarium::WorkerActivity;
+use scenarium::WorkerReport;
 use scenarium::{FuncId, InstancePath, Library, PortId, ProgramId};
 use scenarium::{RunPhase, RunSummary};
-use scenarium::{WorkerError, WorkerReport};
 
 use crate::core::document::Document;
 use crate::core::status_log::{StatusFamily, StatusLog};
@@ -312,9 +312,9 @@ impl WorkerRecord {
         }
     }
 
-    /// Take `report` in. A completed run replaces each node's status and logs; a run that failed
-    /// drops them and says so in a note. While a clear is awaited, what the worker says of itself
-    /// counts alone.
+    /// Take `report` in, but for a value, which the host hands to the pictures. A completed run
+    /// replaces each node's status and logs. While a clear is awaited, what the worker says of
+    /// itself counts alone.
     pub(crate) fn apply(&mut self, report: WorkerReport, status: &mut StatusLog) {
         let awaits_clear = self.awaited_clear.is_some();
         match report {
@@ -340,17 +340,10 @@ impl WorkerRecord {
             } => self.apply_eviction(&program_ids, cache_ram_bytes),
             WorkerReport::Ended => unreachable!("the drain panics with what ended the worker"),
             WorkerReport::Error(error) => {
-                let family = match &error {
-                    WorkerError::Exec { .. } => {
-                        self.clear();
-                        StatusFamily::Run
-                    }
-                    WorkerError::CacheEviction { .. }
-                    | WorkerError::CachePrune { .. }
-                    | WorkerError::CacheFlush { .. } => StatusFamily::Cache,
-                };
-                status.park_error(family, ErrorChain::new(&error).to_string());
+                let line = ErrorChain::new(&error).to_string();
+                status.park_error(StatusFamily::Cache, line);
             }
+            WorkerReport::Published { .. } => {}
             WorkerReport::Activity(activity) => self.activity = activity,
             WorkerReport::Fence(runs_over) => self.runs_over = runs_over,
             WorkerReport::Progress { program_id, phase } => self.apply_progress(program_id, phase),
@@ -555,19 +548,15 @@ impl WorkerRecord {
     pub(crate) fn await_clear(&mut self, clear: u64) {
         self.awaited_clear = Some(clear);
         self.compiled = None;
-        self.clear();
+        self.nodes.clear();
+        self.instances.clear();
+        self.stale_instances.clear();
     }
 
     /// The program the rows are of, and each report until the next install: `None` before the first,
     /// and while a clear is awaited.
     pub(crate) fn compiled(&self) -> Option<&CompiledGraph> {
         self.compiled.as_deref()
-    }
-
-    fn clear(&mut self) {
-        self.nodes.clear();
-        self.instances.clear();
-        self.stale_instances.clear();
     }
 }
 

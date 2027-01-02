@@ -13,7 +13,6 @@ pub mod session_dir;
 pub mod shot;
 pub mod shot_files;
 pub mod state;
-mod window_backend;
 pub mod window_link;
 
 use std::num::NonZeroU32;
@@ -26,7 +25,7 @@ use glam::UVec2;
 use palantir::SystemScale;
 use serde::Serialize;
 
-use crate::core::io::document as io_document;
+use crate::core::document_file as io_document;
 use crate::driver::action::Action;
 use crate::driver::backend::Backend;
 use crate::driver::error::{ActFailure, DriverError};
@@ -36,7 +35,6 @@ use crate::driver::session_dir::SessionDir;
 use crate::driver::shot::{EditorRegion, Shot};
 use crate::driver::shot_files::ShotFiles;
 use crate::driver::state::{Detail, State, UiWidget};
-use crate::driver::window_backend::WindowBackend;
 use crate::driver::window_link::WindowLink;
 
 /// Frames an action may run before it counts as unsettled: ten seconds of UI time.
@@ -149,7 +147,7 @@ impl Driver {
     /// A driver of the editor in the desktop window `link` reaches, whose logs `log` keeps. A
     /// window that starts hidden runs no frame yet, which each call says until it shows.
     pub fn window(link: WindowLink, log: LogRing) -> Result<Self, DriverError> {
-        Self::over(Backend::Window(WindowBackend::new(link)), log)
+        Self::over(Backend::Window(link), log)
     }
 
     /// A launch that does not settle still has a driver: each later call meets what holds it, and
@@ -177,6 +175,11 @@ impl Driver {
             ),
         }
         Ok(driver)
+    }
+
+    /// Whether the editor quit: each later call fails on it, and the session is over.
+    pub fn has_quit(&self) -> bool {
+        self.backend.has_quit()
     }
 
     /// The directory this session's copies and files live in, removed when the driver drops.
@@ -231,10 +234,7 @@ impl Driver {
             }
             Err(error) => {
                 if let Some(folder) = copied {
-                    if matches!(
-                        error,
-                        DriverError::NotOpened { .. } | DriverError::Unsaved { .. }
-                    ) {
+                    if matches!(error, DriverError::Open(_)) {
                         remove_copy(&folder);
                     } else {
                         self.copied.push(folder);

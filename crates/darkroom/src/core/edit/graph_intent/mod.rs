@@ -1,12 +1,12 @@
 //! What a widget wants the graph to look like, and how that lands.
 //!
 //! A [`GraphIntent`] is forward-only ("set X to Y", no history) and is the vocabulary every
-//! surface of the editor speaks. [`GraphIntent::into_step`] reads the state an intent overwrites
-//! and folds the two into a reversible [`UndoStep`].
+//! surface of the editor speaks. [`GraphIntent::into_patch`] reads the state an intent overwrites
+//! and folds the two into a reversible [`GraphPatch`].
 //!
 //! Intents are named for what a user did, steps for what the document can take back, so one
-//! intent may lower to several steps (duplicating a selection) and two opposite intents to one
-//! step (adding and removing a node). A `GraphIntent` edits the graph, a
+//! command may take several intents (duplicating a selection), and two opposite intents make one
+//! kind of patch (adding and removing a node). A `GraphIntent` edits the graph, a
 //! [`DockOperation`](palantir::DockOperation) the layout around it.
 
 pub(crate) mod click_mode;
@@ -22,18 +22,17 @@ use std::rc::Rc;
 
 use glam::Vec2;
 use scenarium::{
-    BindRejection, Binding, BindingRejection, Boundary, DetachedNode, DetachedNodeParts, Func,
-    GhostBinding, GhostSubscription, GhostWiring, Graph as CoreGraph, GraphId, InputPort,
-    InputState, Library, Node, NodeId, NodeRemap, Subscription, SubscriptionRejection,
-    SubscriptionState, Wiring,
+    BindRejection, Binding, BindingRejection, Boundary, Func, GhostBinding, GhostSubscription,
+    Graph as CoreGraph, GraphId, InputPort, InputState, Library, Node, NodeId, NodeRemap,
+    Subscription, SubscriptionRejection, SubscriptionState, Wiring,
 };
 
 use crate::core::document::Document;
-use crate::core::document::graph_view::{GraphView, NodePlacement};
+use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::item_id::ItemId;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
-use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::document::wire_key::WireKey;
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
 use crate::core::edit::fragment::Fragment;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
@@ -42,17 +41,9 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::keeps_boundary::keeps_boundary;
-use crate::core::edit::step::change::Change;
-use crate::core::edit::step::graph_step::GraphStep;
-use crate::core::edit::step::set_depth::SetDepth;
-use crate::core::edit::step::set_input::SetInput;
-use crate::core::edit::step::set_node::{NodeEntry, SetNode};
-use crate::core::edit::step::set_node_name::SetNodeName;
-use crate::core::edit::step::set_node_property::{PropertyChange, SetNodeProperty};
-use crate::core::edit::step::set_poss::{Move, SetPoss};
-use crate::core::edit::step::set_selection::SetSelection;
-use crate::core::edit::step::set_subscription::SetSubscription;
-use crate::core::edit::step::set_ties::{SetTies, TiesDraft};
+use crate::core::edit::landing::Landing;
+use crate::core::edit::step::graph_draft::GraphDraft;
+use crate::core::edit::step::graph_patch::GraphPatch;
 use crate::core::edit::step::undo_step::UndoStep;
 use crate::core::edit::unwired;
 use crate::core::edit::validate;
@@ -63,7 +54,7 @@ use crate::core::edit::validate::Insertion;
 pub(crate) const DUPLICATE_OFFSET: Vec2 = Vec2::new(32.0, 32.0);
 
 /// What the caller wants to change in the document's graph. Forward-only, with no `from` fields:
-/// the previous value is captured at commit time by [`Self::into_step`].
+/// the previous value is captured at commit time by [`Self::into_patch`].
 ///
 /// Every variant edits the graph and travels the frame's queue as its `Graph` tier; a layout
 /// mutation is a [`DockOperation`](palantir::DockOperation) in the `View` tier.
@@ -302,26 +293,27 @@ impl GraphIntent {
     }
 
     /// Read the state this intent overwrites out of `graph` of `document` and fold the two into a
-    /// complete [`GraphStep`]. Pure: does not write to the document.
+    /// [`GraphPatch`]. Pure: does not write to the document.
     ///
-    /// The only gate between a caller and the document: an `Ok` result proves replaying the step
+    /// The only gate between a caller and the document: an `Ok` result proves replaying the patch
     /// trips no assert and leaves the document passing [`Document::validate`], with a graph every
     /// compile accepts. Widgets only violate the staleness half; anything else is a bug.
     ///
-    /// `Ok(None)` is what a gesture spanning frames does normally: the anchor node vanished, or a
-    /// port, a wire or a compound it named did, or the edit is refused by design (a cycle-forming
-    /// bind). A [`MalformedIntent`] means the payload could never have applied.
+    /// An empty patch is what a gesture spanning frames gives normally: the anchor node vanished,
+    /// or a port, a wire or a compound it named did, or the edit is refused by design (a
+    /// cycle-forming bind). A [`MalformedIntent`] means the payload could never have applied.
     /// ([`Self::MoveSelection`] and [`Self::SetSelection`] instead drop vanished members
     /// individually.)
-    fn into_step(
+    fn into_patch(
         self,
         document: &Document,
         graph_id: GraphId,
         library: &Library,
-    ) -> Result<Option<GraphStep>, IntentError> {
+    ) -> Result<GraphPatch, IntentError> {
         let (graph, view) = (document.graphs.graph(graph_id), document.view(graph_id));
         let scope = document.graphs.scope(library, graph_id);
-        let step = match self {
+        let mut draft = GraphDraft::new(document, graph_id);
+        match self {
             Self::AddNode {
                 pos,
                 node_id,
@@ -329,9 +321,9 @@ impl GraphIntent {
                 bindings,
             } => {
                 validate::fresh_node_id(graph, node_id)?;
-                validate::finite_pos(pos, Role::AddNode)?;
+                let pos = validate::reachable_pos(pos, Role::AddNode)?;
                 let Some(decl) = validate::resolving_node(scope, &node)? else {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 };
                 // A second `Outputs` node, which would give an interface output two producers.
                 if node.boundary() == Some(Boundary::Outputs)
@@ -365,26 +357,23 @@ impl GraphIntent {
                 node.name = node
                     .name
                     .map(|wanted| node_name::free(graph, scope, &wanted));
-                let detached = DetachedNode::new(DetachedNodeParts {
-                    node_id,
-                    node,
-                    wiring: bindings,
-                    ghost_wiring: GhostWiring::default(),
-                })
-                .map_err(MalformedIntent::from)?;
-                GraphStep::Node(Box::new(SetNode::insertion(detached, placement)))
+                draft.add_node(node_id, node, placement);
+                for (port, binding) in bindings.bindings() {
+                    draft.set_input(port, InputState::Live(binding.clone()));
+                }
             }
             Self::RemoveNode { node_id } => {
                 validate::non_nil_node(node_id, Role::RemoveNode)?;
                 if keeps_boundary(graph, node_id) {
                     return Err(EditRefusal::BoundaryNode.into());
                 }
-                let Some(entry) = NodeEntry::capture(document, graph_id, node_id) else {
-                    return Ok(None);
-                };
-                let mut ties = TiesDraft::new(view);
-                ties.release(entry.wires());
-                GraphStep::Node(Box::new(SetNode::removal(entry, ties.finish())))
+                if !graph.holds(node_id) {
+                    return Ok(GraphPatch::default());
+                }
+                for input in draft.remove_node(node_id) {
+                    let default = unwired::binding(graph, scope, input);
+                    draft.set_input(input, InputState::from(default));
+                }
             }
             Self::ReplaceNode {
                 node_id,
@@ -392,11 +381,11 @@ impl GraphIntent {
                 remap,
             } => {
                 validate::non_nil_node(node_id, Role::RemoveNode)?;
-                let Some(from) = NodeEntry::capture(document, graph_id, node_id) else {
-                    return Ok(None);
-                };
+                if !graph.holds(node_id) {
+                    return Ok(GraphPatch::default());
+                }
                 let Some(decl) = validate::resolving_node(scope, &with)? else {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 };
                 let held = graph.find(node_id).and_then(Node::boundary);
                 if with.boundary().is_some() || held.is_some() {
@@ -412,41 +401,28 @@ impl GraphIntent {
                     let replaced = graph.find(node_id).or_else(ghost);
                     with.disabled = replaced.is_some_and(|node| node.disabled);
                 }
-                let to = from.replaced_by(graph.replaced(scope, node_id, with, &remap));
-                let ties = replaced_ties(view, &from, &to, |wire| wire.remapped(node_id, &remap));
-                GraphStep::Node(Box::new(SetNode::replacement(Change { from, to }, ties)))
+                let record = graph.replaced(scope, node_id, with, &remap);
+                draft.replace_node(&record, |wire| wire.remapped(node_id, &remap));
             }
             Self::MoveSelection { members, offset } => {
-                let mut moves = Vec::with_capacity(members.len());
+                draft.reserve_places(members.len());
                 for member in members.iter() {
-                    let to = member.pos + offset;
-                    validate::finite_pos(to, Role::MoveSelection)?;
-                    let Some(from) = view.pos(member.item) else {
-                        continue;
-                    };
-                    moves.push(Move {
-                        item: member.item,
-                        pos: Change { from, to },
-                    });
+                    let to = validate::reachable_pos(member.pos + offset, Role::MoveSelection)?;
+                    draft.set_pos(member.item, to);
                 }
-                GraphStep::Poss(SetPoss { moves })
             }
             Self::RenameNode { node_id, to } => {
                 let Some(node) = validate::live_node(graph, node_id, Role::RenameNode)? else {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 };
                 // A blank name, or the title an unnamed node already reads, leaves it reading its
                 // declaration's.
                 let to = to.trim();
                 let to = (!to.is_empty() && (node.name.is_some() || to != scope.title(node)))
                     .then(|| to.to_owned());
-                GraphStep::NodeName(SetNodeName {
-                    node_id,
-                    name: Change {
-                        from: node.name.clone(),
-                        to,
-                    },
-                })
+                if let Some(node) = draft.node_mut(node_id) {
+                    node.name = to;
+                }
             }
             Self::SetInput { input, to } => {
                 let destination =
@@ -454,25 +430,25 @@ impl GraphIntent {
                 let from = graph.input_state(input);
                 let to = if let Some(binding) = to {
                     if destination.is_none() {
-                        return Ok(None);
+                        return Ok(GraphPatch::default());
                     }
                     // A wire held across frames can outlive its producer.
                     if let Binding::Wire(source) = &binding
                         && validate::live_node(graph, source.node_id, Role::SetInputProducer)?
                             .is_none()
                     {
-                        return Ok(None);
+                        return Ok(GraphPatch::default());
                     }
                     match graph.admit_bind(scope, input, &binding) {
                         Ok(()) => {}
                         // A compile refuses a cyclic graph. The canvas snap filter normally stops
                         // it earlier; this guards every binding path.
-                        Err(BindRejection::Cycle) => return Ok(None),
+                        Err(BindRejection::Cycle) => return Ok(GraphPatch::default()),
                         // A port held across frames can outlive its declaration, as an undo or a
                         // library update takes it.
                         Err(BindRejection::Binding(
                             BindingRejection::UndeclaredInput | BindingRejection::UndeclaredOutput,
-                        )) => return Ok(None),
+                        )) => return Ok(GraphPatch::default()),
                         Err(BindRejection::Binding(rejection)) => {
                             return Err(MalformedIntent::Rejected {
                                 port: input,
@@ -494,10 +470,7 @@ impl GraphIntent {
                         .and_then(|_| unwired::binding(graph, scope, input));
                     InputState::from(default)
                 };
-                if destination.is_none() && from == to {
-                    return Ok(None);
-                }
-                input_step(view, input, Change { from, to })
+                draft.set_input(input, to);
             }
             Self::KeepInput { input, to } => {
                 validate::non_nil_node(input.node_id, Role::KeepInputDestination)?;
@@ -506,7 +479,7 @@ impl GraphIntent {
                     validate::non_nil_node(producer, Role::KeepInputProducer)?;
                 }
                 if !graph.holds(input.node_id) || producer.is_some_and(|id| !graph.holds(id)) {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 }
                 let to = match to {
                     InputState::Live(binding)
@@ -516,48 +489,35 @@ impl GraphIntent {
                     }
                     to => to,
                 };
-                let from = graph.input_state(input);
-                input_step(view, input, Change { from, to })
+                draft.set_input(input, to);
             }
             Self::SetSelection { to } => {
                 // The rubber band snapshots identities at drag start, so an undo can remove one
                 // before release.
                 let to: BTreeSet<ItemId> =
                     to.into_iter().filter(|&item| view.holds(item)).collect();
-                GraphStep::Selection(SetSelection {
-                    toggled: view.selected.symmetric_difference(&to).copied().collect(),
-                })
+                draft.select_only(&to);
             }
             Self::Raise { node_id } => {
                 validate::non_nil_node(node_id, Role::Raise)?;
-                let (Some(placement), Some(to)) =
-                    (view.node_placements.get(&node_id), view.raised_z(node_id))
-                else {
-                    return Ok(None);
-                };
-                GraphStep::Depth(SetDepth {
-                    node_id,
-                    z: Change {
-                        from: placement.z,
-                        to,
-                    },
-                })
+                if let (Some(placement), Some(to)) =
+                    (draft.placement_mut(node_id), view.raised_z(node_id))
+                {
+                    placement.z = to;
+                }
             }
             Self::SetNodeProperty { node_id, to } => {
-                let Some(node) = validate::live_node(graph, node_id, Role::SetNodeProperty)? else {
-                    return Ok(None);
+                validate::non_nil_node(node_id, Role::SetNodeProperty)?;
+                let Some(node) = draft.node_mut(node_id) else {
+                    return Ok(GraphPatch::default());
                 };
-                let property = match to {
-                    NodeProperty::Disabled(to) => PropertyChange::Disabled(Change {
-                        from: node.disabled,
-                        to,
-                    }),
-                    NodeProperty::RuntimeCache(to) => PropertyChange::RuntimeCache(Change {
-                        from: node
-                            .cache()
-                            .ok_or(MalformedIntent::NoCacheMode { node_id })?,
-                        to,
-                    }),
+                match to {
+                    NodeProperty::Disabled(to) => node.disabled = to,
+                    NodeProperty::RuntimeCache(to) => {
+                        *node
+                            .cache_mut()
+                            .ok_or(MalformedIntent::NoCacheMode { node_id })? = to;
+                    }
                     NodeProperty::Compound(to) => {
                         let refused = MalformedIntent::NotRepointable { node_id };
                         let from = node.compound().ok_or(refused)?;
@@ -565,20 +525,17 @@ impl GraphIntent {
                         let (Some(held), Some(target)) =
                             (graphs.compound(from), graphs.compound(to))
                         else {
-                            return Ok(None);
+                            return Ok(GraphPatch::default());
                         };
                         if held.decl.interface != target.decl.interface {
                             return Err(refused.into());
                         }
-                        let mut placed = node.clone();
-                        placed.set_compound(to);
+                        node.set_compound(to);
                         graphs
-                            .admit_replacement(graph_id, node_id, &placed)
+                            .admit_replacement(graph_id, node_id, node)
                             .map_err(EditRefusal::Placement)?;
-                        PropertyChange::Compound(Change { from, to })
                     }
-                };
-                GraphStep::NodeProperty(SetNodeProperty { node_id, property })
+                }
             }
             Self::SetSubscription {
                 subscription,
@@ -588,10 +545,10 @@ impl GraphIntent {
                 let subscriber = trigger.node_id;
                 validate::non_nil_node(event.node_id, Role::SetSubscriptionEmitter)?;
                 validate::non_nil_node(subscriber, Role::SetSubscriptionSubscriber)?;
-                // An unsubscribe of a vanished node no-ops (from == to == false).
+                // An unsubscribe of a vanished node leaves it absent, as it is.
                 if subscribe {
                     if graph.find(event.node_id).is_none() || graph.find(subscriber).is_none() {
-                        return Ok(None);
+                        return Ok(GraphPatch::default());
                     }
                     match graph.admit_subscription(scope, subscription) {
                         Ok(()) => {}
@@ -599,7 +556,7 @@ impl GraphIntent {
                         Err(
                             SubscriptionRejection::UndeclaredEvent
                             | SubscriptionRejection::UndeclaredTrigger,
-                        ) => return Ok(None),
+                        ) => return Ok(GraphPatch::default()),
                         Err(
                             rejection @ (SubscriptionRejection::SelfSubscription
                             | SubscriptionRejection::ImpossibleTrigger),
@@ -612,13 +569,12 @@ impl GraphIntent {
                         }
                     }
                 }
-                let from = graph.subscription_state(subscription);
                 let to = if subscribe {
                     SubscriptionState::Live
                 } else {
                     SubscriptionState::Absent
                 };
-                subscription_step(view, subscription, Change { from, to })
+                draft.set_subscription(subscription, to);
             }
             Self::KeepSubscription { subscription, to } => {
                 let Subscription { event, trigger } = subscription;
@@ -628,7 +584,7 @@ impl GraphIntent {
                 if !ends.into_iter().all(|node_id| graph.holds(node_id))
                     || graph.impossible(subscription).is_some()
                 {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 }
                 let admitted = || {
                     ends.into_iter()
@@ -641,49 +597,37 @@ impl GraphIntent {
                     }
                     to => to,
                 };
-                let from = graph.subscription_state(subscription);
-                subscription_step(view, subscription, Change { from, to })
+                draft.set_subscription(subscription, to);
             }
             Self::TieWires { tie, pos, wires } => {
                 validate::non_nil_tie(tie, Role::TieWires)?;
-                validate::finite_pos(pos, Role::TieWires)?;
+                let pos = validate::reachable_pos(pos, Role::TieWires)?;
                 if view.ties.contains_key(&tie) {
                     return Err(MalformedIntent::TieAlreadyExists { tie }.into());
                 }
                 if wires.is_empty() {
                     return Err(MalformedIntent::EmptyTie { tie }.into());
                 }
-                let mut ties = TiesDraft::new(view);
-                ties.set_tie(
-                    tie,
-                    Some(Tie {
-                        pos,
-                        angle: TieAngle::Auto,
-                    }),
-                );
-                if !insert_routes(graph, &mut ties, tie, &wires) {
-                    return Ok(None);
+                let angle = TieAngle::Auto;
+                draft.add_tie(tie, Tie { pos, angle });
+                if !insert_routes(graph, &mut draft, tie, &wires) {
+                    return Ok(GraphPatch::default());
                 }
-                GraphStep::Ties(ties.finish())
             }
             // A tie gone since the gesture started is stale.
             Self::JoinTie { tie, wires } => {
                 validate::non_nil_tie(tie, Role::JoinTie)?;
                 if !view.ties.contains_key(&tie) {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 }
-                let mut ties = TiesDraft::new(view);
-                insert_routes(graph, &mut ties, tie, &wires);
-                GraphStep::Ties(ties.finish())
+                insert_routes(graph, &mut draft, tie, &wires);
             }
             Self::RemoveTie { tie } => {
                 validate::non_nil_tie(tie, Role::RemoveTie)?;
                 if !view.ties.contains_key(&tie) {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 }
-                let mut ties = TiesDraft::new(view);
-                ties.remove_tie(tie);
-                GraphStep::Ties(ties.finish())
+                draft.remove_tie(tie);
             }
             Self::SetTieAngle { tie, angle } => {
                 validate::non_nil_tie(tie, Role::SetTieAngle)?;
@@ -692,12 +636,9 @@ impl GraphIntent {
                 {
                     return Err(MalformedIntent::InvalidTieAngle { tie, degrees }.into());
                 }
-                let Some(&placed) = view.ties.get(&tie) else {
-                    return Ok(None);
-                };
-                let mut ties = TiesDraft::new(view);
-                ties.set_tie(tie, Some(Tie { angle, ..placed }));
-                GraphStep::Ties(ties.finish())
+                if let Some(tie) = draft.tie_mut(tie) {
+                    tie.angle = angle;
+                }
             }
             // A menu stays open across frames, so the wire may have left the tie since.
             Self::ReleaseWire { tie, wire } => {
@@ -707,14 +648,12 @@ impl GraphIntent {
                     .get(&wire)
                     .is_some_and(|route| route.contains(tie))
                 {
-                    return Ok(None);
+                    return Ok(GraphPatch::default());
                 }
-                let mut ties = TiesDraft::new(view);
-                ties.leave(wire, tie);
-                GraphStep::Ties(ties.finish())
+                draft.leave(wire, tie);
             }
-        };
-        Ok(Some(step))
+        }
+        Ok(draft.finish())
     }
 
     /// Whether the intent writes the graph itself, not the view of it; a read-only compound
@@ -744,92 +683,25 @@ impl GraphIntent {
     /// Build, no-op-filter, and apply one intent against `graph` of `document`: the entry every
     /// frontend drives its per-intent loop through.
     ///
-    /// Pushes each committed [`UndoStep`] onto `steps` in order: none when nothing came of the
-    /// intent. A node's removal is followed by a step for each input it fed that takes its default
-    /// back ([`unwired::take_defaults`]). Only a payload that could never have
-    /// applied is an `Err` (see [`Self::into_step`]). [`UndoStep::apply`] stays separate for
-    /// redo, which replays already-valid history.
+    /// The one [`UndoStep`] it makes goes into `landing`, or none when nothing came of the intent.
+    /// Only a payload that could never have applied is an `Err` (see [`Self::into_patch`]).
+    /// [`UndoStep::apply`] stays separate for redo, which replays already-valid history.
     pub(crate) fn commit(
         self,
         document: &mut Document,
         graph: GraphId,
         library: &Library,
-        steps: &mut Vec<UndoStep>,
+        landing: &mut Landing,
     ) -> Result<(), IntentError> {
         if self.writes_graph()
             && let Some(why) = document.read_only(graph)
         {
             return Err(EditRefusal::ReadOnly { why }.into());
         }
-        let Some(step) = self.into_step(document, graph, library)? else {
-            return Ok(());
-        };
-        // Read off the removal's own record, which captured every wire it ends.
-        let fed: Vec<InputPort> = match &step {
-            GraphStep::Node(node) => node.fed_inputs().collect(),
-            _ => Vec::new(),
-        };
-        UndoStep::Graph { graph, step }.land(document, steps);
-        let fed = fed.into_iter().map(|input| (graph, input));
-        unwired::take_defaults(document, library, fed, steps);
+        let patch = self.into_patch(document, graph, library)?;
+        landing.land(document, UndoStep::Graph { graph, patch });
         Ok(())
     }
-}
-
-/// The routes as a replace leaves them, of the node `from` by `to`: each wire that moves to one
-/// `to` holds, live or a ghost, takes its route along, and each other one's goes.
-fn replaced_ties(
-    view: &GraphView,
-    from: &NodeEntry,
-    to: &NodeEntry,
-    moved: impl Fn(WireKey) -> Option<WireKey>,
-) -> SetTies {
-    let mut ties = TiesDraft::new(view);
-    ties.release(from.wires());
-    let held: BTreeSet<WireKey> = to.wires().collect();
-    for wire in from.wires() {
-        if let Some(route) = view.routes.get(&wire)
-            && let Some(wire) = moved(wire)
-            && held.contains(&wire)
-        {
-            ties.set_route(wire, Some(route.clone()));
-        }
-    }
-    ties.finish()
-}
-
-/// The step that makes `input` hold what `state` says. A wire that leaves its output leaves its
-/// ties, a ghost wire as a live one; one to the same output keeps them, as a restored ghost is
-/// the wire it was.
-fn input_step(view: &GraphView, input: InputPort, state: Change<InputState>) -> GraphStep {
-    let mut ties = TiesDraft::new(view);
-    if let Some(output) = state.from.output()
-        && state.to.output() != Some(output)
-    {
-        ties.release([WireKey::Data(DataWire { output, input })]);
-    }
-    GraphStep::Input(Box::new(SetInput {
-        input,
-        state,
-        ties: ties.finish(),
-    }))
-}
-
-/// [`input_step`] for a subscription.
-fn subscription_step(
-    view: &GraphView,
-    subscription: Subscription,
-    state: Change<SubscriptionState>,
-) -> GraphStep {
-    let mut ties = TiesDraft::new(view);
-    if state.from != SubscriptionState::Absent && state.to == SubscriptionState::Absent {
-        ties.release([WireKey::Event(subscription)]);
-    }
-    GraphStep::Subscription(SetSubscription {
-        subscription,
-        state,
-        ties: ties.finish(),
-    })
 }
 
 /// Put `tie` on each of `wires`' routes, at its crossed piece or past the route's last tie, and
@@ -837,7 +709,7 @@ fn subscription_step(
 /// and so is one already through `tie`.
 fn insert_routes(
     graph: &CoreGraph,
-    ties: &mut TiesDraft<'_>,
+    draft: &mut GraphDraft<'_>,
     tie: TieId,
     wires: &[RouteInsert],
 ) -> bool {
@@ -846,14 +718,14 @@ fn insert_routes(
         if !wire.is_held_by(graph) {
             continue;
         }
-        let mut steps: Vec<TieId> = ties
-            .route(wire)
+        let mut steps: Vec<TieId> = draft
+            .held_route(wire)
             .map_or_default(|route| route.iter().copied().collect());
         if steps.contains(&tie) {
             continue;
         }
         steps.insert(at.min(steps.len()), tie);
-        ties.set_route(wire, Some(Route::new(steps)));
+        draft.set_route(wire, Route::new(steps));
         inserted = true;
     }
     inserted
@@ -865,8 +737,9 @@ pub(crate) mod test_internals {
     use scenarium::{GraphId, Library, Node, NodeId, Wiring};
 
     use crate::core::document::Document;
-    use crate::core::edit::error::{IntentError, MalformedIntent};
+    use crate::core::edit::error::IntentError;
     use crate::core::edit::graph_intent::GraphIntent;
+    use crate::core::edit::landing::Landing;
     use crate::core::edit::step::undo_step::UndoStep;
 
     impl GraphIntent {
@@ -875,12 +748,10 @@ pub(crate) mod test_internals {
             self,
             document: &mut Document,
             library: &Library,
-        ) -> Result<Option<UndoStep>, MalformedIntent> {
-            let mut steps = Vec::new();
-            match self.commit(document, GraphId::Main, library, &mut steps) {
-                Ok(()) | Err(IntentError::Refused(_)) => {}
-                Err(IntentError::Malformed(malformed)) => return Err(malformed),
-            }
+        ) -> Result<Option<UndoStep>, IntentError> {
+            let mut landing = Landing::default();
+            self.commit(document, GraphId::Main, library, &mut landing)?;
+            let mut steps = landing.steps;
             assert!(steps.len() <= 1, "the intent committed {steps:?}");
             Ok(steps.pop())
         }

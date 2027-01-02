@@ -68,7 +68,16 @@ impl GhostBinding {
         }
     }
 
-    pub(super) fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
+    /// The port a ghost wire saved of its output's end.
+    pub const fn saved_output(&self) -> Option<&SavedPort> {
+        match &self.source {
+            GhostSource::Const(_) => None,
+            GhostSource::Wire { saved, .. } => saved.as_ref(),
+        }
+    }
+
+    /// Whether `touches` holds of the node of `port`, the input it is kept on, or of its producer.
+    pub fn touches(&self, port: InputPort, touches: impl Fn(NodeId) -> bool) -> bool {
         touches(port.node_id) || self.output().is_some_and(|output| touches(output.node_id))
     }
 }
@@ -134,8 +143,8 @@ pub enum SubscriptionState {
 /// The bindings and subscriptions a graph keeps and cannot hold, shaped like its live tables.
 /// Also what a removal takes out with a node: each ghost that touches it.
 ///
-/// Read through the methods here and written through [`Graph`](crate::Graph)'s, which keep it
-/// apart from the live tables.
+/// A graph's is read through [`Graph::ghost_wiring`](crate::Graph::ghost_wiring) and written
+/// through the graph's own methods, which keep it apart from the live tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GhostWiring {
@@ -234,6 +243,16 @@ impl GhostWiring {
             .filter(move |(subscription, _)| subscription.trigger.node_id == subscriber)
     }
 
+    /// Keep `ghost` on `port`, in place of the one it held.
+    pub fn bind(&mut self, port: InputPort, ghost: GhostBinding) {
+        self.bindings.insert(port, ghost);
+    }
+
+    /// Keep `subscription` as `ghost` says, in place of what it was kept as.
+    pub fn subscribe(&mut self, subscription: Subscription, ghost: GhostSubscription) {
+        self.subscriptions.insert(subscription, ghost);
+    }
+
     /// Each ghost that touches any of `nodes`, from either end. `nodes` is ascending, each once.
     #[must_use]
     pub(crate) fn touching(&self, nodes: &[NodeId]) -> Self {
@@ -272,16 +291,5 @@ impl GhostWiring {
     pub(super) fn extend(&mut self, other: Self) {
         self.bindings.extend(other.bindings);
         self.subscriptions.extend(other.subscriptions);
-    }
-
-    pub(super) fn all_touch(&self, node_id: NodeId) -> bool {
-        let touches = |id: NodeId| id == node_id;
-        self.bindings
-            .iter()
-            .all(|(port, ghost)| ghost.touches(*port, touches))
-            && self
-                .subscriptions
-                .keys()
-                .all(|subscription| subscription.touches(touches))
     }
 }

@@ -30,10 +30,11 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::view_target::ViewTarget;
+use crate::core::document_file as io_document;
+use crate::core::document_file::internals::save;
+use crate::core::edit::landing::Landing;
 use crate::core::edit::replace_plan::ReplacePlan;
-use crate::core::io::document as io_document;
-use crate::core::io::document::internals::save;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::runtime_host::run_mode::RunMode;
 use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::worker_record::ExecStatus;
@@ -51,6 +52,7 @@ use crate::driver::{
     COPY_LIMIT, CopyLimit, DisplayKind, Driver, OpenMode, ProjectFiles, SessionConfig,
 };
 use crate::gui::app::App;
+use crate::gui::app::error::DrivenOpenError;
 use crate::gui::command::Command;
 use crate::gui::dialogs::DialogAnswer;
 use crate::gui::frame::sheet::Sheet;
@@ -416,7 +418,7 @@ fn a_report_cuts_the_graphs_no_command_acts_on_first() {
     let [main, big] = state.graphs.as_slice() else {
         panic!("{:?}", state.graphs);
     };
-    assert_eq!((main.name.as_str(), main.active), ("main", false));
+    assert_eq!((main.name.as_str(), main.active), ("Main", false));
     assert_eq!((big.name.as_str(), big.active), ("Big", true));
     assert_eq!((big.nodes.items.len(), big.nodes.omitted), (60, None));
     assert_eq!(
@@ -473,40 +475,22 @@ fn an_index_picks_one_of_the_regions_of_a_name() {
     assert!(panes[0].min.x < panes[1].min.x, "{panes:?}");
     let mut rect =
         |region: &EditorRegion| driver.offscreen().with_app(|app, ui| region.rect(app, ui));
-    let nth = |of: EditorRegion, index| EditorRegion::Nth {
-        of: Box::new(of),
-        index,
+    let main = |nth| EditorRegion::Pane {
+        name: "Main".to_owned(),
+        nth,
     };
-    let main = || EditorRegion::Pane("Main".to_owned());
-    match rect(&main()) {
+    match rect(&main(None)) {
         Err(DriverError::Locate(LocateError::Ambiguous { matches, .. })) => {
             assert_eq!(matches.len(), 2);
         }
         other => panic!("{other:?}"),
     }
     for (index, pane) in panes.iter().enumerate() {
-        assert_eq!(rect(&nth(main(), index)).unwrap(), Some(*pane));
+        assert_eq!(rect(&main(Some(index))).unwrap(), Some(*pane));
     }
-    assert_eq!(
-        rect(&nth(nth(main(), 0), 1)).unwrap(),
-        Some(panes[1]),
-        "the outer index counts"
-    );
-    assert_eq!(rect(&nth(EditorRegion::Window, 0)).unwrap(), None);
-    for (region, matches) in [
-        (nth(main(), 2), 2),
-        (nth(EditorRegion::Window, 1), 1),
-        (
-            nth(EditorRegion::World(Rect::new(0.0, 0.0, 1.0, 1.0)), 1),
-            1,
-        ),
-    ] {
-        match rect(&region) {
-            Err(DriverError::Locate(LocateError::NoNth { count, .. })) => {
-                assert_eq!(count, matches, "{region:?}");
-            }
-            other => panic!("{region:?}: {other:?}"),
-        }
+    match rect(&main(Some(2))) {
+        Err(DriverError::Locate(LocateError::NoNth { count, .. })) => assert_eq!(count, 2),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -785,11 +769,11 @@ fn a_legend_lists_each_graph_on_screen() {
     assert_eq!(
         listed,
         [
+            ("Main", "Outer"),
+            ("Main", "Outer"),
             ("Outer", "Inner"),
             ("Outer", "Inputs"),
             ("Outer", "Outputs"),
-            ("main", "Outer"),
-            ("main", "Outer"),
         ]
     );
 }
@@ -1006,7 +990,7 @@ fn a_copied_session_leaves_the_source_alone() {
     fs::write(&bad, "(").unwrap();
     assert!(matches!(
         driver.open(&bad, OpenMode::Copy),
-        Err(DriverError::NotOpened { .. })
+        Err(DriverError::Open(DrivenOpenError::NotOpened { .. }))
     ));
     assert_eq!(document(&mut driver), copy);
     assert_eq!(fs::read(&copy).unwrap(), saved);
@@ -1147,7 +1131,7 @@ fn a_folder_a_copy_would_break_is_refused() {
 
     let missing = dir.join("missing.darkroom");
     let said = match driver.open(&missing, OpenMode::InPlace) {
-        Err(DriverError::NotOpened { path, line }) => {
+        Err(DriverError::Open(DrivenOpenError::NotOpened { path, line })) => {
             assert_eq!(path, missing);
             assert!(line.starts_with("load failed: "), "{line}");
             line
@@ -1243,7 +1227,10 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
 
     let node = driver
         .shot(
-            &EditorRegion::Node(BRIGHTNESS.to_string()),
+            &EditorRegion::Node {
+                node: BRIGHTNESS.to_string(),
+                nth: None,
+            },
             NonZeroU32::new(1000).unwrap(),
         )
         .unwrap();
@@ -1291,14 +1278,20 @@ fn a_shot_is_the_frame_with_a_legend_of_what_it_shows() {
         .unwrap();
     let pane = driver
         .shot(
-            &EditorRegion::Pane("Main".to_string()),
+            &EditorRegion::Pane {
+                name: "Main".to_string(),
+                nth: None,
+            },
             NonZeroU32::new(1000).unwrap(),
         )
         .unwrap();
     let rounded = rect.max().ceil() - rect.min.floor();
     assert_eq!(pane.size.as_vec2(), rounded, "{rect:?}");
     match driver.shot(
-        &EditorRegion::Pane("missing".to_string()),
+        &EditorRegion::Pane {
+            name: "missing".to_string(),
+            nth: None,
+        },
         NonZeroU32::new(1000).unwrap(),
     ) {
         Err(DriverError::Locate(LocateError::NotFound { nearest, .. })) => {
@@ -1429,7 +1422,12 @@ fn a_replaced_node_reports_no_run() {
                 ReplacePlan::propose(document, GraphId::Main, library.cur(), replaced, convert);
             plan.unwrap()
                 .intent()
-                .commit(document, GraphId::Main, library.cur(), &mut Vec::new())
+                .commit(
+                    document,
+                    GraphId::Main,
+                    library.cur(),
+                    &mut Landing::default(),
+                )
                 .unwrap();
         })
         .unwrap();
@@ -1731,7 +1729,7 @@ fn a_preview_inside_nested_compounds_publishes_under_its_path() {
         .iter()
         .map(|graph| (graph.name.as_str(), graph.active))
         .collect();
-    assert_eq!(names[0], ("main", true), "the main graph first, and active");
+    assert_eq!(names[0], ("Main", true), "the main graph first, and active");
     let mut compounds = names[1..].to_vec();
     compounds.sort_unstable();
     assert_eq!(compounds, [("Inner", false), ("Outer", false)]);
@@ -2470,6 +2468,25 @@ fn a_quit_ends_the_session() {
     );
 }
 
+/// The list of widgets is cut at its limit and says how many it left out, and a filter keeps those
+/// whose text holds it: the View menu and the viewer's tab.
+#[test]
+fn the_widgets_list_up_to_a_limit_by_their_text() {
+    let mut driver = small(DisplayKind::Cpu);
+    let all = driver.ui(None, usize::MAX).unwrap();
+    assert_eq!(all.omitted, None);
+    let cut = driver.ui(None, 2).unwrap();
+    assert_eq!(cut.items[..], all.items[..2]);
+    assert_eq!(cut.omitted, NonZeroUsize::new(all.items.len() - 2));
+    let view = driver.ui(Some("View"), usize::MAX).unwrap();
+    assert_eq!(
+        view.items.iter().map(|it| &*it.text).collect::<Vec<_>>(),
+        ["View", "Viewer"]
+    );
+    assert!(view.items[0].clicks);
+    assert!(!view.items[0].disabled);
+}
+
 /// A wire dropped on bare canvas opens the palette on the ports that take it, and a pick adds the
 /// node and lands the wire on the port its row names, one undo step for both.
 #[test]
@@ -2584,7 +2601,7 @@ fn a_window_that_does_not_settle_or_runs_no_frame_says_why() {
         played(PlayError::NoFrame {
             waited: Duration::from_millis(1500),
         }),
-        "the window ran no frame within 1.5 s; its thread is busy, or hangs",
+        "the window ran no frame in 1.5 s; its thread is busy, or hangs",
     );
 
     let from = Location::caller();

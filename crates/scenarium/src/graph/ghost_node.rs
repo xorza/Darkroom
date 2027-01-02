@@ -38,6 +38,15 @@ pub struct GhostNode {
     pub saved: Option<SavedDecl>,
 }
 
+/// What a graph holds under a node's id, so no edit leaves a node and a ghost node under one;
+/// [`InputState`](crate::InputState) for nodes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NodeState {
+    Absent,
+    Live(Node),
+    Ghost(GhostNode),
+}
+
 impl GhostNode {
     /// Its own name, else its saved declaration's name, else empty.
     pub fn title(&self) -> &str {

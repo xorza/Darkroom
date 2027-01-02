@@ -6,8 +6,8 @@ use std::fmt::{Display, Formatter};
 
 use glam::Vec2;
 use scenarium::{
-    BindingRejection, DetachedNodeError, InputPort, NodeId, PlacementRejection, Subscription,
-    SubscriptionRejection, Unresolved,
+    BindingRejection, InputPort, NodeId, PlacementRejection, Subscription, SubscriptionRejection,
+    Unresolved,
 };
 use thiserror::Error;
 
@@ -24,7 +24,7 @@ pub(crate) enum IntentError {
 
 /// An edit a person can ask for that the document's rules refuse: it writes nothing, and the
 /// note says why.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, Copy, PartialEq)]
 pub(crate) enum EditRefusal {
     /// A node [`scenarium::GraphSet::admit_nodes`] refuses: an instance of a compound inside
     /// itself, or one past a bound.
@@ -44,13 +44,18 @@ pub(crate) enum EditRefusal {
         ReadOnly::Locked => "the compound is locked; Unlock it to edit it",
     })]
     ReadOnly { why: ReadOnly },
+    /// A paste of a clip another build or a hand wrote, whose edits hold one no widget could raise,
+    /// such as a node whose func this library lacks.
+    #[error("the clip does not fit this graph")]
+    Clip(#[source] MalformedIntent),
 }
 
 /// A payload no widget could legitimately have raised: a nil or colliding identity, a non-finite
 /// position, a link to state the document doesn't hold.
 ///
-/// **This is our own bug, not a refusal.** Widgets read every identity they emit out of the live
-/// document, so the worst they manage is a stale intent, which yields no step and
+/// **This is our own bug, not a refusal**, but for a clip's ([`EditRefusal::Clip`]). Widgets read
+/// every identity they emit out of the live document, so the worst they manage is a stale intent,
+/// which yields no step and
 /// [`GraphIntent::commit`](crate::core::edit::graph_intent::GraphIntent::commit) drops silently.
 #[derive(Debug, Error, Clone, Copy, PartialEq)]
 pub(crate) enum MalformedIntent {
@@ -103,9 +108,6 @@ pub(crate) enum MalformedIntent {
     /// inputs, as the step carries no other node.
     #[error("seed binding on {port:?} does not belong to the inserted node")]
     ForeignSeedBinding { port: InputPort },
-    /// The insertion's record is not one a graph could hold, as with a port seeded twice.
-    #[error("the inserted node's record is malformed")]
-    InsertionRecord(#[from] DetachedNodeError),
     /// Positions reach the view verbatim, and nothing after the load repairs a non-finite one.
     #[error("{role} position {pos:?} is not finite")]
     NonFinitePos { role: Role, pos: Vec2 },

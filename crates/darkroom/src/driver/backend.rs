@@ -12,7 +12,7 @@ use crate::driver::action::Play;
 use crate::driver::error::DriverError;
 use crate::driver::offscreen::Offscreen;
 use crate::driver::shot::{EditorRegion, ShotCapture};
-use crate::driver::window_backend::WindowBackend;
+use crate::driver::window_link::WindowLink;
 use crate::gui::app::{App, UnsavedEdits};
 
 /// How long a wait on the window's background work sleeps between two looks at the app.
@@ -40,24 +40,28 @@ impl WorkBound {
 pub(crate) enum Backend {
     /// Boxed: it holds a whole app and its window, kilobytes the enum need not carry inline.
     Offscreen(Box<Offscreen>),
-    Window(WindowBackend),
+    Window(WindowLink),
 }
 
 impl Backend {
     /// Refuse to go on once the editor quit, or its window is gone otherwise: the session ends with
     /// it.
     pub(crate) fn running(&self) -> Result<(), DriverError> {
-        let (quit, open) = match self {
-            Self::Offscreen(offscreen) => (offscreen.app().quit_flag(), true),
-            Self::Window(window) => (window.quit_flag(), window.is_open()),
-        };
-        if quit.is_raised() {
-            Err(DriverError::Quit)
-        } else if open {
-            Ok(())
-        } else {
-            Err(DriverError::WindowClosed)
+        if self.has_quit() {
+            return Err(DriverError::Quit);
         }
+        match self {
+            Self::Window(window) if !window.is_open() => Err(DriverError::WindowClosed),
+            Self::Window(_) | Self::Offscreen(_) => Ok(()),
+        }
+    }
+
+    pub(crate) fn has_quit(&self) -> bool {
+        let quit = match self {
+            Self::Offscreen(offscreen) => offscreen.app().quit_flag(),
+            Self::Window(window) => window.quit_flag(),
+        };
+        quit.is_raised()
     }
 
     /// What the window `answered` to `step`, unless the editor ended meanwhile.

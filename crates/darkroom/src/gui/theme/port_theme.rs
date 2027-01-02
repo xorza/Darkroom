@@ -39,9 +39,8 @@ pub(crate) struct PortTheme {
     /// a row is no place for a wire to land or a press to grab.
     pub(crate) row_dot: f32,
     /// Horizontal inset on each side of the ports row, where every port label starts: the header's
-    /// and footer's inset, so a label lines up with the title. Circles hang out by
-    /// `Theme::port_margin`, which folds in this inset and the card border, so their center sits on
-    /// the body edge.
+    /// and footer's inset, so a label lines up with the title. Circles hang out past
+    /// this inset and the card border, so their center sits on the body edge.
     pub(crate) col_pad_x: f32,
     /// The inset below the header rule before the first port and the gap between adjacent ports:
     /// one field, as a distinct top inset would read as a misaligned first row.

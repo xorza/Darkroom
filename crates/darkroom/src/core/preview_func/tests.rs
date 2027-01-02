@@ -1,14 +1,15 @@
+use std::sync::{Arc, Mutex};
+
 use super::*;
+use common::MutexExt;
 use scenarium::internals::func_invoker::FuncInvoker;
 use scenarium::{
     AnyState, ConstValue, CtxManager, DynamicValue, NodeId, ProgramId, SharedAnyState,
 };
 
-use crate::core::worker_outbox::Drained;
-
 #[test]
 fn the_declaration_is_a_sink_that_produces_nothing() {
-    let func = func(Arc::default());
+    let func = func();
     assert!(func.sink(), "an ambient sinks run must reach it");
     assert!(func.outputs().is_empty());
     assert!(func.events().is_empty());
@@ -35,49 +36,35 @@ fn the_declaration_is_a_sink_that_produces_nothing() {
     assert!(is_func(func.id()));
 }
 
-/// The lambda publishes under the node it was invoked as, and a second run of the same node
-/// replaces rather than accumulates, bounding full-resolution images.
+/// The lambda publishes what it reads, under the node it was invoked as, and takes it, so the slot
+/// is left empty.
 #[tokio::test]
-async fn invoking_publishes_the_latest_value_per_node() {
-    let outbox = Arc::new(WorkerOutbox::default());
-    let func = func(Arc::clone(&outbox));
-    let first = NodeId::from_u128(1);
-
+async fn invoking_publishes_what_the_node_reads() {
+    let node = ProgramId::from(NodeId::from_u128(1));
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let mut ctx = CtxManager::default();
+    let sink = Arc::clone(&published);
+    ctx.set_value_sink(move |program_id, value| {
+        sink.lock_unpoisoned().push((program_id, value.as_i64()));
+    });
+    ctx.set_cur_program(node);
     // Built by hand, not through `FuncInvoker`, which does not hand out the input slot read back
     // after the call.
-    let invoke = async |value: i64| {
-        let mut ctx = CtxManager::default();
-        ctx.set_cur_program(ProgramId::from(first));
-        let mut inputs = [DynamicValue::Static(ConstValue::Int(value))];
-        func.lambda()
-            .invoke(Invocation {
-                ctx: &mut ctx,
-                state: &mut AnyState::default(),
-                event_state: &SharedAnyState::default(),
-                inputs: &mut inputs,
-                demand: &[],
-                outputs: &mut [],
-            })
-            .await
-            .unwrap();
-        // The lambda takes the value, so the slot is left empty.
-        assert!(matches!(inputs[0], DynamicValue::Unbound));
-    };
-
-    invoke(7).await;
-    invoke(8).await;
-    let mut drained = Drained::default();
-    outbox.drain(&mut drained);
-    assert_eq!(
-        drained.published.len(),
-        1,
-        "one entry per node, not per invoke"
-    );
-    assert_eq!(
-        drained.published[&ProgramId::from(first)].as_i64(),
-        Some(8),
-        "the later value wins"
-    );
+    let mut inputs = [DynamicValue::Static(ConstValue::Int(7))];
+    func()
+        .lambda()
+        .invoke(Invocation {
+            ctx: &mut ctx,
+            state: &mut AnyState::default(),
+            event_state: &SharedAnyState::default(),
+            inputs: &mut inputs,
+            demand: &[],
+            outputs: &mut [],
+        })
+        .await
+        .unwrap();
+    assert!(matches!(inputs[0], DynamicValue::Unbound));
+    assert_eq!(*published.lock_unpoisoned(), [(node, Some(7))]);
 }
 
 /// An invoke with no attribution is an executor bug, so it trips scenarium's own invariant
@@ -85,7 +72,7 @@ async fn invoking_publishes_the_latest_value_per_node() {
 #[tokio::test]
 #[should_panic(expected = "only readable inside a lambda invoke")]
 async fn an_unattributed_invoke_is_a_bug_not_a_silent_no_op() {
-    let func = func(Arc::default());
+    let func = func();
     FuncInvoker::default()
         .call(&func, [DynamicValue::Static(ConstValue::Int(1))])
         .await

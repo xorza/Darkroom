@@ -13,26 +13,39 @@ use scenarium::{GraphId, Library, TypeNames};
 use crate::core::document::Document;
 use crate::core::edit::bring_in::BroughtIn;
 use crate::core::edit::compound_intent::CompoundIntent;
-use crate::core::edit::error::IntentError;
+use crate::core::edit::error::{EditRefusal, IntentError};
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::step::undo_step::UndoStep;
+use crate::core::edit::landing::Landing;
 
 /// Edits that hold only together: a refusal of one leaves the document as it was before the first.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Plan {
     edits: Vec<PlannedEdit>,
     /// What the files of the definitions it brings call their types, which the set learns
     /// ([`GraphSet::learn_type_names`](scenarium::GraphSet::learn_type_names)).
     type_names: TypeNames,
+    /// How many ghosts its nodes came in with that they did not have where they were copied.
+    ghosted: usize,
+    /// Its edits come of a clip's text, so a malformed one is no bug of the editor's.
+    from_clip: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum PlannedEdit {
     Compound(CompoundIntent),
     Graph { graph: GraphId, intent: GraphIntent },
 }
 
 impl Plan {
+    /// A plan whose edits come of a clip's text, for [`Self::commit`] to refuse one no widget could
+    /// raise.
+    pub(crate) fn from_clip() -> Self {
+        Self {
+            from_clip: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn compound(&mut self, intent: CompoundIntent) {
         self.edits.push(PlannedEdit::Compound(intent));
     }
@@ -44,6 +57,7 @@ impl Plan {
         }
         debug_assert!(self.type_names.is_empty(), "a plan brings from one file");
         self.type_names = brought.type_names;
+        self.ghosted = brought.ghosted;
     }
 
     pub(crate) fn graph(&mut self, graph: GraphId, intents: impl IntoIterator<Item = GraphIntent>) {
@@ -54,30 +68,42 @@ impl Plan {
         );
     }
 
-    /// Commit each edit in order, pushing its steps onto `steps`. On the first error `document`
-    /// and `steps` are as they were and the error is returned.
+    /// Whether it changes nothing.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.edits.is_empty() && self.type_names.is_empty()
+    }
+
+    /// Commit each edit in order into `landing`. On the first error `document` and `landing` are as
+    /// they were and the error is returned.
     pub(crate) fn commit(
         self,
         document: &mut Document,
         library: &Library,
-        steps: &mut Vec<UndoStep>,
+        landing: &mut Landing,
     ) -> Result<(), IntentError> {
-        if self.edits.is_empty() && self.type_names.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
         let before = document.clone();
         // A cache of what files said, outside the undo (`TypeNames`).
         document.graphs.learn_type_names(&self.type_names, library);
-        let committed = steps.len();
-        let landed = self.edits.into_iter().try_for_each(|edit| match edit {
-            PlannedEdit::Compound(intent) => intent.commit(document, library, steps),
-            PlannedEdit::Graph { graph, intent } => intent.commit(document, graph, library, steps),
+        let mark = landing.mark();
+        let committed = self.edits.into_iter().try_for_each(|edit| match edit {
+            PlannedEdit::Compound(intent) => intent.commit(document, library, landing),
+            PlannedEdit::Graph { graph, intent } => {
+                intent.commit(document, graph, library, landing)
+            }
         });
-        if landed.is_err() {
-            *document = before;
-            steps.truncate(committed);
-        }
-        landed
+        let Err(error) = committed else {
+            landing.losses.entered_ghosts += self.ghosted;
+            return Ok(());
+        };
+        *document = before;
+        landing.take_back(mark);
+        Err(match error {
+            IntentError::Malformed(error) if self.from_clip => EditRefusal::Clip(error).into(),
+            error => error,
+        })
     }
 }
 

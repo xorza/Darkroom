@@ -7,26 +7,18 @@ use glam::Vec2;
 use scenarium::{Graph as CoreGraph, NodeId};
 use serde::{Deserialize, Serialize};
 
-use crate::core::document::error::GraphViewValidationError;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::reach;
 use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::WireKey;
 
-/// The farthest a loaded position lies from the origin on an axis: 2²⁴, past which an `f32` no
-/// longer holds each whole pixel. Far under it the canvas's arithmetic overflows nothing.
-const POS_MAX: f32 = 16_777_216.0;
-
-fn is_reachable(pos: Vec2) -> bool {
-    pos.x.abs() <= POS_MAX && pos.y.abs() <= POS_MAX
-}
-
 /// Where one node body sits and how far forward it paints.
 ///
 /// Stacking is a value, not an entry's position in an ordered map, so [`GraphView`] derives its
-/// equality and serde, and [`SetDepth`](crate::core::edit::step::set_depth::SetDepth) is a field
+/// equality and serde, and raising a node is a field
 /// write instead of a reorder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +47,7 @@ pub(crate) struct StackedNode {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct GraphView {
-    /// Exactly one entry per graph node and per ghost node, enforced by [`Self::validate`].
+    /// Exactly one entry per graph node and per ghost node, which [`Self::repair`] establishes.
     /// Order-insensitive: paint order rides in [`NodePlacement::z`]; see [`Self::paint_order`].
     pub(crate) node_placements: BTreeMap<NodeId, NodePlacement>,
     /// Each tie is named by at least one route.
@@ -128,9 +120,10 @@ impl GraphView {
 
     /// Make this view one of `held`, handing `push` each change: reset a bad viewport, drop stale
     /// placements, reset positions no canvas reaches, place unplaced nodes at the origin, repair
-    /// the ties, and drop stale selection entries. Afterwards [`Self::validate`] holds.
+    /// the ties, and drop stale selection entries. A view that is one already stays as it is, which
+    /// is what makes a view valid.
     pub(crate) fn repair(&mut self, held: &CoreGraph, push: &mut impl FnMut(ViewRepair)) {
-        if !self.viewport.is_valid() || !is_reachable(self.viewport.pan) {
+        if !self.viewport.is_valid() {
             self.viewport = Viewport::default();
             push(ViewRepair::ViewportReset);
         }
@@ -143,7 +136,7 @@ impl GraphView {
             kept
         });
         for (&node_id, placement) in placements.iter_mut() {
-            if !is_reachable(placement.pos) {
+            if !reach::is_reachable(placement.pos) {
                 placement.pos = Vec2::ZERO;
                 push(ViewRepair::PosReset { node_id });
             }
@@ -206,7 +199,7 @@ impl GraphView {
                 push(ViewRepair::TieDropped { tie });
                 return false;
             }
-            if !is_reachable(placed.pos) {
+            if !reach::is_reachable(placed.pos) {
                 placed.pos = Vec2::ZERO;
                 push(ViewRepair::TiePosReset { tie });
             }
@@ -216,65 +209,6 @@ impl GraphView {
             }
             true
         });
-    }
-
-    pub(super) fn validate(&self, graph: &CoreGraph) -> Result<(), GraphViewValidationError> {
-        if !self.viewport.is_valid() {
-            return Err(GraphViewValidationError::InvalidViewport);
-        }
-
-        for (node_id, placement) in &self.node_placements {
-            if !placement.pos.is_finite() {
-                return Err(GraphViewValidationError::NonFinitePos { node_id: *node_id });
-            }
-        }
-        // Keys are unique and a graph's nodes and ghost nodes are disjoint, so the count plus
-        // membership prove the view places exactly their node set.
-        if self.node_placements.len() != graph.len() + graph.ghost_nodes().len() {
-            return Err(GraphViewValidationError::NodeCount);
-        }
-        let ids = graph
-            .iter()
-            .map(|node| node.node_id)
-            .chain(graph.ghost_nodes().map(|(node_id, _)| node_id));
-        for node_id in ids {
-            if !self.node_placements.contains_key(&node_id) {
-                return Err(GraphViewValidationError::MissingNode { node_id });
-            }
-        }
-        self.validate_ties(graph)?;
-        if let Some(&item) = self.selected.iter().find(|&&item| !self.holds(item)) {
-            return Err(GraphViewValidationError::MissingSelectedItem { item });
-        }
-        Ok(())
-    }
-
-    /// Check that each route names a wire `graph` holds and keeps the route's rules, each step
-    /// names a tie, and each tie holds a wire and sits where a canvas can draw it.
-    fn validate_ties(&self, graph: &CoreGraph) -> Result<(), GraphViewValidationError> {
-        for (&wire, route) in &self.routes {
-            if !wire.is_held_by(graph) {
-                return Err(GraphViewValidationError::RouteToNoWire { wire });
-            }
-            route
-                .check()
-                .map_err(|source| GraphViewValidationError::Route { wire, source })?;
-            if let Some(&tie) = route.iter().find(|tie| !self.ties.contains_key(tie)) {
-                return Err(GraphViewValidationError::RouteToNoTie { wire, tie });
-            }
-        }
-        for (&tie, placed) in &self.ties {
-            if !self.routes.values().flatten().any(|&routed| routed == tie) {
-                return Err(GraphViewValidationError::UnroutedTie { tie });
-            }
-            if !placed.pos.is_finite() {
-                return Err(GraphViewValidationError::NonFiniteTiePos { tie });
-            }
-            if !placed.angle.is_valid() {
-                return Err(GraphViewValidationError::InvalidTieAngle { tie });
-            }
-        }
-        Ok(())
     }
 
     /// Each tie whose every wire has both end nodes among those `holds` answers for, in id order:
@@ -295,14 +229,6 @@ impl GraphView {
             .collect()
     }
 
-    /// Where `item` sits: a node body's top-left corner or a tie's center.
-    pub(crate) fn pos(&self, item: ItemId) -> Option<Vec2> {
-        match item {
-            ItemId::Node(node_id) => self.node_placements.get(&node_id).map(|placed| placed.pos),
-            ItemId::Tie(tie) => self.ties.get(&tie).map(|placed| placed.pos),
-        }
-    }
-
     pub(crate) fn holds(&self, item: ItemId) -> bool {
         match item {
             ItemId::Node(node_id) => self.node_placements.contains_key(&node_id),
@@ -316,19 +242,15 @@ mod tests {
     use glam::Vec2;
     use scenarium::{EventPort, InputPort, NodeId, OutputPort, PortId};
 
-    use crate::core::document::error::{GraphViewValidationError, RouteError};
     use crate::core::document::graph_view::{GraphView, NodePlacement};
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
+    use crate::core::document::reconciled::ViewRepair;
     use crate::core::document::route::Route;
     use crate::core::document::tie::{TieAngle, TieId};
     use crate::core::document::wire_key::{DataWire, WireKey};
 
-    type Fault<'a> = (
-        &'a str,
-        &'a dyn Fn(&mut GraphView),
-        GraphViewValidationError,
-    );
+    type Fault<'a> = (&'a str, &'a dyn Fn(&mut GraphView), ViewRepair);
 
     /// One node selected, with ties or without, is the only one; none and two give none.
     #[test]
@@ -350,10 +272,11 @@ mod tests {
         }
     }
 
-    /// A tie on a data wire and an event wire, selected, passes; each rule broken alone fails
-    /// with its own case. A pinned angle passes at 0 and just under 360, and fails at 360 and NaN.
+    /// A view of a tie on a data wire and an event wire, selected, is valid, so a repair leaves it;
+    /// each rule broken alone is one repair.
+    /// A pinned angle stays at 0 and just under 360, and is freed at 360 and at NaN.
     #[test]
-    fn validation_holds_routes_and_ties_to_the_graph() {
+    fn a_repair_changes_only_what_breaks_a_rule() {
         let mut fixture = DocumentFixture::default();
         let [a, b] = [0.0, 220.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
         let data = fixture.wire(
@@ -366,8 +289,6 @@ mod tests {
         document.main_view.selected.insert(ItemId::Tie(tie));
         let graph = document.graphs.main();
         let valid = document.main_view.clone();
-        valid.validate(graph).unwrap();
-
         let ghost = TieId::unique();
         let other_output = WireKey::Data(DataWire {
             output: OutputPort::new(b, PortId::new(1)),
@@ -376,12 +297,16 @@ mod tests {
         let with = |change: &dyn Fn(&mut GraphView)| {
             let mut view = valid.clone();
             change(&mut view);
-            view.validate(graph)
+            let mut repairs = Vec::new();
+            view.repair(graph, &mut |repair| repairs.push(repair));
+            repairs
         };
+        assert_eq!(with(&|_| {}), []);
         let route = |ties: &[TieId]| Route::unchecked(ties.iter().copied());
         for degrees in [0.0, 359.9] {
-            with(&|view| view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(degrees))
-                .unwrap();
+            let angle = TieAngle::Pinned(degrees);
+            let kept = with(&|view| view.ties.get_mut(&tie).unwrap().angle = angle);
+            assert_eq!(kept, [], "{degrees}");
         }
         let cases: [Fault<'_>; 9] = [
             (
@@ -389,34 +314,28 @@ mod tests {
                 &|view| {
                     view.routes.insert(other_output, route(&[tie]));
                 },
-                GraphViewValidationError::RouteToNoWire { wire: other_output },
+                ViewRepair::RouteDropped { wire: other_output },
             ),
             (
                 "an empty route",
                 &|view| {
                     view.routes.insert(data, route(&[]));
                 },
-                GraphViewValidationError::Route {
-                    wire: data,
-                    source: RouteError::Empty,
-                },
+                ViewRepair::EmptyRouteDropped { wire: data },
             ),
             (
                 "a route through one tie twice",
                 &|view| {
                     view.routes.insert(data, route(&[tie, tie]));
                 },
-                GraphViewValidationError::Route {
-                    wire: data,
-                    source: RouteError::RepeatedTie { tie },
-                },
+                ViewRepair::RouteStepRepeated { wire: data, tie },
             ),
             (
                 "a step to no tie",
                 &|view| {
                     view.routes.insert(data, route(&[tie, ghost]));
                 },
-                GraphViewValidationError::RouteToNoTie {
+                ViewRepair::RouteStepDropped {
                     wire: data,
                     tie: ghost,
                 },
@@ -427,35 +346,35 @@ mod tests {
                     let copy = view.ties[&tie];
                     view.ties.insert(ghost, copy);
                 },
-                GraphViewValidationError::UnroutedTie { tie: ghost },
+                ViewRepair::TieDropped { tie: ghost },
             ),
             (
                 "a tie at no finite position",
                 &|view| view.ties.get_mut(&tie).unwrap().pos.x = f32::INFINITY,
-                GraphViewValidationError::NonFiniteTiePos { tie },
+                ViewRepair::TiePosReset { tie },
             ),
             (
                 "a tie pinned to 360",
                 &|view| view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(360.0),
-                GraphViewValidationError::InvalidTieAngle { tie },
+                ViewRepair::TieAngleFreed { tie },
             ),
             (
                 "a tie pinned to NaN",
                 &|view| view.ties.get_mut(&tie).unwrap().angle = TieAngle::Pinned(f32::NAN),
-                GraphViewValidationError::InvalidTieAngle { tie },
+                ViewRepair::TieAngleFreed { tie },
             ),
             (
                 "a selected tie the view does not hold",
                 &|view| {
                     view.selected.insert(ItemId::Tie(ghost));
                 },
-                GraphViewValidationError::MissingSelectedItem {
+                ViewRepair::SelectionDropped {
                     item: ItemId::Tie(ghost),
                 },
             ),
         ];
         for (what, change, expected) in cases {
-            assert_eq!(with(change), Err(expected), "{what}");
+            assert_eq!(with(change), [expected], "{what}");
         }
     }
 

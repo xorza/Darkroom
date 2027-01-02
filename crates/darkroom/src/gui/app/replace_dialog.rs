@@ -11,64 +11,48 @@ use crate::gui::ui_action::Ui;
 
 const NAME: &str = "replace";
 
-#[derive(Debug)]
-pub(super) struct ReplaceDialog {
-    plan: ReplacePlan,
-}
-
-impl ReplaceDialog {
-    pub(super) const fn new(plan: ReplacePlan) -> Self {
-        Self { plan }
-    }
-
-    pub(super) fn into_plan(self) -> ReplacePlan {
-        self.plan
-    }
-
-    /// Record the dialog over this frame.
-    pub(super) fn record(&self, ui: &mut Ui, theme: &Theme) {
-        let plan = &self.plan;
-        let title = ui.intern_fmt(format_args!(
-            "Replace \u{201c}{}\u{201d} with {}",
-            plan.from_name, plan.to_name
-        ));
-        let note = if plan.ports.is_empty() {
-            "The node saved no ports to move."
-        } else {
-            "Each port's wiring and value move to the port beside it; a port with none is kept as \
-             a ghost, to move by hand."
-        };
-        ConfirmDialog {
-            name: NAME,
-            title,
-            note,
-            dismissed: DialogChoice::Replace(ReplaceChoice::Cancel),
-            buttons: &[
-                DialogButton {
-                    part: "cancel",
-                    label: "Cancel",
-                    answer: DialogChoice::Replace(ReplaceChoice::Cancel),
-                },
-                DialogButton {
-                    part: "replace",
-                    label: "Replace",
-                    answer: DialogChoice::Replace(ReplaceChoice::Replace),
-                },
-            ],
-        }
-        .show(
-            ui,
-            theme,
-            |ui| {
-                scroll_list(ui, NAME, |ui| {
-                    for (idx, port) in plan.ports.iter().enumerate() {
-                        port_row(ui, theme, idx, port);
-                    }
-                });
+/// Record the dialog over this frame.
+pub(super) fn record(plan: &ReplacePlan, ui: &mut Ui, theme: &Theme) {
+    let title = ui.intern_fmt(format_args!(
+        "Replace \u{201c}{}\u{201d} with {}",
+        plan.from_name, plan.to_name
+    ));
+    let note = if plan.ports.is_empty() {
+        "The node saved no ports to move."
+    } else {
+        "Each port's wiring and value move to the port beside it; a port with none is kept as \
+         a ghost, to move by hand."
+    };
+    ConfirmDialog {
+        name: NAME,
+        title,
+        note,
+        dismissed: DialogChoice::Replace(ReplaceChoice::Cancel),
+        buttons: &[
+            DialogButton {
+                part: "cancel",
+                label: "Cancel",
+                answer: DialogChoice::Replace(ReplaceChoice::Cancel),
             },
-            |_| {},
-        );
+            DialogButton {
+                part: "replace",
+                label: "Replace",
+                answer: DialogChoice::Replace(ReplaceChoice::Replace),
+            },
+        ],
     }
+    .show(
+        ui,
+        theme,
+        |ui| {
+            scroll_list(ui, NAME, |ui| {
+                for (idx, port) in plan.ports.iter().enumerate() {
+                    port_row(ui, theme, idx, port);
+                }
+            });
+        },
+        |_| {},
+    );
 }
 
 /// One old port's row: its side, its name, and the new port it goes to or "kept as a ghost".
@@ -108,11 +92,11 @@ mod tests {
     use scenarium::{CompoundId, GraphId, Node, NodeId, NodeRemap};
 
     use crate::core::edit::replace_plan::{PlannedPort, PortSide, ReplacePlan};
-    use crate::gui::app::replace_dialog::ReplaceDialog;
+    use crate::gui::app::replace_dialog;
     use crate::gui::theme::Theme;
 
-    fn replacing(from_name: &str) -> ReplaceDialog {
-        ReplaceDialog::new(ReplacePlan {
+    fn replacing(from_name: &str) -> ReplacePlan {
+        ReplacePlan {
             graph: GraphId::Main,
             node_id: NodeId::from_u128(1),
             with: Node::instance(CompoundId::from_u128(2)),
@@ -124,17 +108,17 @@ mod tests {
                 name: "Image".to_owned(),
                 to: Some("Image".to_owned()),
             }],
-        })
+        }
     }
 
     /// The title names the replaced node, then the new one.
     #[test]
     fn the_title_names_the_node_it_replaces() {
         let theme = Theme::new(ColorScheme::Dark);
-        let dialog = replacing("Denoise");
+        let plan = replacing("Denoise");
         let mut h = test_internals::harness(UVec2::new(900, 700));
         h.prime(2, |ui| {
-            dialog.record(ui, &theme);
+            replace_dialog::record(&plan, ui, &theme);
         });
         let title = "Replace \u{201c}Denoise\u{201d} with Median";
         assert!(!h.widgets(Some(title)).is_empty(), "{title}");

@@ -21,7 +21,7 @@ use crate::decl::ports::Numbered;
 use crate::decl::saved_decl::{SavedDecl, SavedInput};
 use crate::graph::Graph;
 use crate::graph::binding::Binding;
-use crate::graph::detached::{DetachedGhost, DetachedNode, DetachedNodeParts};
+use crate::graph::detached::{DetachedGhost, DetachedNode};
 use crate::graph::ghost_node::GhostNode;
 use crate::graph::ghost_wiring::{GhostBinding, GhostSource, GhostSubscription, GhostWiring};
 use crate::graph::load::{Before, GraphLoad, Restore};
@@ -341,13 +341,12 @@ impl DetachedNode {
         let sides = Sides::of(node_id, remap, after, &wiring, &ghost_wiring);
         let out = Remapped::of(node_id, &sides, before, wiring, ghost_wiring);
         Moved {
-            record: Self::new(DetachedNodeParts {
+            record: Self {
                 node_id,
                 node,
                 wiring: out.wiring,
                 ghost_wiring: out.ghosts,
-            })
-            .expect("a remap moves a well-formed record's wiring to distinct ports of its node"),
+            },
             before: sides.carried(remap, before),
         }
     }
@@ -443,14 +442,13 @@ impl Graph {
                 .remapped(with, remap, &before, &after)
         } else {
             let ghost = trial.detach_ghost_node(node_id);
-            let before = ghost.ghost().saved.clone().unwrap_or_default();
-            DetachedNode::new(DetachedNodeParts {
+            let before = ghost.ghost.saved.clone().unwrap_or_default();
+            DetachedNode {
                 node_id,
                 node: with.clone(),
                 wiring: Wiring::default(),
-                ghost_wiring: ghost.wiring().clone(),
-            })
-            .expect("a ghost node's ghosts all touch it")
+                ghost_wiring: ghost.wiring,
+            }
             .remapped(with, remap, &before, &after)
         };
         trial.attach_node(moved.record);

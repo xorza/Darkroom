@@ -5,19 +5,21 @@ use scenarium::{GraphId, InputPort, NodeId, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::{DataWire, WireKey};
+use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::gui::pane::graph_ui::draw::tie::band::BandAxes;
 use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::{AngleSnap, knob_angle};
-use crate::gui::pane::graph_ui::gesture::tie_ui::preview;
+use crate::gui::pane::graph_ui::gesture::tie_ui::{preview, release};
+use crate::gui::pane::graph_ui::probe::stroke_probe::TieMarks;
 use crate::gui::pane::graph_ui::probe::tie_line::{TieCrossing, WireCrossing};
-use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 
 fn held(ctrl: bool, shift: bool) -> Modifiers {
     let mut mods = Modifiers::NONE;
@@ -52,18 +54,17 @@ fn the_tie_line_is_the_breakers_chord_plus_shift() {
         h.frame();
         h.ui.drag_to(Vec2::new(340.0, 380.0));
         h.frame();
-        let graph_ui = &h.graph_ui;
         let latched = [
             (
-                matches!(graph_ui.gestures.held(), Some(HeldGesture::Cut(_))),
+                matches!(h.held(), Some(HeldGesture::Cut(_))),
                 Latched::Breaker,
             ),
             (
-                matches!(graph_ui.gestures.held(), Some(HeldGesture::Tie(_))),
+                matches!(h.held(), Some(HeldGesture::Tie(_))),
                 Latched::TieLine,
             ),
             (
-                matches!(graph_ui.gestures.held(), Some(HeldGesture::Band(_))),
+                matches!(h.held(), Some(HeldGesture::Band(_))),
                 Latched::Band,
             ),
         ]
@@ -369,10 +370,7 @@ fn a_press_beside_a_slanted_tie_misses_it() {
                     if members.iter().map(|m| m.item).eq([ItemId::Tie(tie)])
             )
         });
-        (
-            moved,
-            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Band(_))),
-        )
+        (moved, matches!(h.held(), Some(HeldGesture::Band(_))))
     };
     assert_eq!(drag(Vec2::ZERO), (true, false));
     assert_eq!(drag(Vec2::new(39.0, -33.0)), (false, true));
@@ -549,11 +547,7 @@ fn the_tie_menu_releases_pins_and_removes() {
 
     let (mut h, tie, _) = two_wire_tie();
     let (_, rows) = open(&mut h);
-    let standing = knob_angle(
-        h.scene().ties().band(tie).unwrap().axis,
-        0.0,
-        AngleSnap::Free,
-    );
+    let standing = knob_angle(h.scene().ties.band(tie).unwrap().axis, 0.0, AngleSnap::Free);
     h.ui.click(rows[2]);
     let pinned = h.frame();
     assert!(
@@ -584,12 +578,13 @@ fn the_tie_menu_releases_pins_and_removes() {
 }
 
 /// A tie's menu names a ghost wire by what its ends show: a ghost node has no declaration to read a
-/// port's name off, nor has a node whose port is gone, so a port no save names reads by its number.
+/// port's name off, nor has a node whose port is gone, so a port reads by the name the wire's ghost
+/// saved, else by its number.
 #[test]
 fn the_tie_menu_names_ghost_wires() {
     use scenarium::{
-        Binding, EventPort, GhostBinding, GhostSubscription, InputState, Subscription,
-        SubscriptionState,
+        Binding, DataType, EventPort, GhostBinding, GhostSubscription, InputState, SavedPort,
+        Subscription, SubscriptionState,
     };
 
     let mut fixture = DocumentFixture::default();
@@ -599,9 +594,13 @@ fn the_tie_menu_names_ghost_wires() {
     let output = OutputPort::new(from, PortId::new(1));
     let mut wires = vec![fixture.wire(output, InputPort::new(to, PortId::new(1)))];
     let graph = fixture.document.graphs.main_mut();
-    for (node, port) in [(ghost, 1), (to, 9)] {
+    for (node, port, saved) in [(ghost, 1, None), (to, 9, None), (to, 8, Some("Gain"))] {
         let input = InputPort::new(node, PortId::new(port));
-        let kept = GhostBinding::from(Binding::Wire(output));
+        let mut kept = GhostBinding::from(Binding::Wire(output));
+        kept.input = saved.map(|name| SavedPort {
+            name: name.to_owned(),
+            data_type: DataType::Float,
+        });
         graph.set_input_state(input, InputState::Ghost(kept));
         wires.push(WireKey::Data(DataWire { output, input }));
     }
@@ -621,6 +620,7 @@ fn the_tie_menu_names_ghost_wires() {
         "Release plain.out \u{2192} plain.a",
         "Release plain.out \u{2192} Unnamed.#1",
         "Release plain.out \u{2192} plain.#9",
+        "Release plain.out \u{2192} plain.Gain",
         "Release plain.#4 \u{2192} plain",
     ] {
         assert_eq!(h.ui.widgets(Some(label)).len(), 1, "{label}");
@@ -682,14 +682,65 @@ fn esc_takes_a_knobs_turn_back() {
     }
     let turned = h.document().main_view.ties[&tie].angle;
     assert_eq!(turned, TieAngle::Pinned(90.0), "premise: it turned");
-    assert!(h.ctx.open.can_undo());
+    assert!(h.shell.session.open.can_undo());
     h.ui.key(Key::Escape);
     h.frame_applied();
     assert_eq!(h.document().main_view.ties[&tie].angle, before);
-    assert!(!h.ctx.open.can_undo());
+    assert!(!h.shell.session.open.can_undo());
     h.ui.release(PointerButton::Left);
     h.frame_applied();
     assert_eq!(h.document().main_view.ties[&tie].angle, before);
+}
+
+/// A release ties the crossed wires the graph still holds, as an undo ahead of it may have taken
+/// one: a line left with none ties nothing and leaves the selection, and a crossed tie that went is
+/// no target.
+#[test]
+fn a_release_ties_only_what_the_graph_still_holds() {
+    use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
+
+    let mut fixture = DocumentFixture::default();
+    let [from, to] = [40.0, 700.0].map(|x| fixture.node_at(Vec2::new(x, 200.0)));
+    let input = |port| InputPort::new(to, PortId::new(port));
+    let output = OutputPort::new(from, PortId::new(1));
+    let held = fixture.wire(output, input(1));
+    let gone = WireKey::Data(DataWire {
+        output,
+        input: input(2),
+    });
+    let ctx = GraphCtxFixture::over(fixture);
+    let crossing = |wire, x: f32| WireCrossing {
+        wire,
+        piece: 0,
+        along: x / 10.0,
+        point: Vec2::new(x, 0.0),
+        dir: Vec2::Y,
+    };
+    let released = |wires: Vec<WireCrossing>, ties: Vec<TieCrossing>| {
+        let mut out = DocumentQueue::default();
+        release(&TieMarks { wires, ties }, ctx.graph_ctx(), &mut out);
+        out.drain().collect::<Vec<_>>()
+    };
+    let missing = TieCrossing {
+        tie: TieId::unique(),
+        along: 0.1,
+    };
+    assert!(released(vec![crossing(gone, 2.0)], vec![]).is_empty());
+    assert!(released(vec![crossing(gone, 2.0)], vec![missing]).is_empty());
+    let tied = released(
+        vec![crossing(gone, 2.0), crossing(held, 6.0)],
+        vec![missing],
+    );
+    assert!(
+        matches!(
+            &*tied,
+            [
+                DocumentRequest::Graph { intent: GraphIntent::TieWires { pos, wires, .. }, .. },
+                DocumentRequest::Graph { intent: GraphIntent::SetSelection { .. }, .. },
+            ] if *pos == Vec2::new(6.0, 0.0) && wires.len() == 1 && wires[0].wire == held
+        ),
+        "{tied:?}"
+    );
 }
 
 /// A line across wires and no tie previews the band a release would put: at the mean of the

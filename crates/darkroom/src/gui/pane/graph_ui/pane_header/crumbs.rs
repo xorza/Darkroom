@@ -20,7 +20,6 @@ use crate::core::document::sync_state::SyncState;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::shared_library::Listing;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::pane_header::MAIN;
 use crate::gui::pane::graph_ui::pane_header::library_actions::{LibraryActions, listing};
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::link::Link;
@@ -46,20 +45,12 @@ pub(super) enum CrumbTarget {
 /// its side's `through`.
 pub(super) fn crumbs(document: &Document, compound: CompoundId) -> impl Iterator<Item = Crumb<'_>> {
     let graphs = &document.graphs;
-    let name = |id: CompoundId| {
-        graphs
-            .compound(id)
-            .expect("a path names the compounds it passes")
-            .decl
-            .name
-            .as_str()
-    };
     let main = Crumb {
-        name: MAIN,
+        name: document.graph_name(GraphId::Main),
         target: CrumbTarget::Main,
     };
     let here = Crumb {
-        name: name(compound),
+        name: document.graph_name(GraphId::Compound(compound)),
         target: CrumbTarget::Here,
     };
     let through = document.through(GraphId::Compound(compound));
@@ -73,7 +64,7 @@ pub(super) fn crumbs(document: &Document, compound: CompoundId) -> impl Iterator
             unreachable!("a path past the main graph ends in a compound");
         };
         Crumb {
-            name: name(enclosing),
+            name: document.graph_name(GraphId::Compound(enclosing)),
             target: CrumbTarget::Enter {
                 compound: enclosing,
                 through: prefix,
@@ -90,7 +81,7 @@ pub(super) fn show(
     compound: CompoundId,
     library: &LibraryActions,
 ) {
-    let theme = graph_ctx.theme();
+    let theme = graph_ctx.app.theme;
     let document = graph_ctx.document();
     let muted = theme.text.body_muted;
     for (idx, crumb) in crumbs(document, compound).enumerate() {

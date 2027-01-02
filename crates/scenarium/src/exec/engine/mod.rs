@@ -14,7 +14,6 @@ use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::cache::runtime_cache::cache_flush_report::CacheFlushReport;
 use crate::exec::compile::compiled_graph::CompiledGraph;
 use crate::exec::engine::error::InstallValidationError;
-use crate::exec::error::ExecResult;
 use crate::exec::executor::{CollectRequest, Executor, MemoryProbe, RunRequest};
 use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::run_reporter::RunReporter;
@@ -23,7 +22,7 @@ use crate::exec::schedule::RunSchedule;
 use crate::exec::schedule::planner::Planner;
 use crate::exec::seeds::RunSeeds;
 use crate::identity::program_id::ProgramId;
-use crate::runtime::node_step::StepSink;
+use crate::runtime::node_sink::NodeSink;
 
 /// The run-side pipeline container. Compilation happens on the host
 /// ([`Compiler`](crate::exec::compile::Compiler)); the engine only receives ready
@@ -51,6 +50,9 @@ pub(crate) struct ExecEngine {
     /// kept while memory allows are dropped while allocatable memory is under it. Zero keeps them
     /// all.
     ram_headroom: u64,
+    /// The nodes whose inputs the host keeps too; see
+    /// [`WorkerMessage::HoldValues`](crate::WorkerMessage::HoldValues).
+    held: Vec<ProgramId>,
     /// Where the allocatable memory is read.
     memory: MemoryProbe,
     /// The attached store has not been pruned against a program yet.
@@ -84,6 +86,7 @@ impl ExecEngine {
         self.compiled = Arc::default();
         self.cache.clear();
         self.executor.clear();
+        self.held.clear();
     }
 
     /// Install a host-compiled [`CompiledGraph`] as the current program, reconciling the cache
@@ -104,9 +107,9 @@ impl ExecEngine {
         self.cache.measure_resident_ram()
     }
 
-    /// Send the steps each node reports to `sink`.
-    pub(crate) fn set_step_sink(&mut self, sink: StepSink) {
-        self.executor.set_step_sink(sink);
+    /// Send what each node says as it runs to `sink`.
+    pub(crate) fn set_node_sink(&mut self, sink: NodeSink) {
+        self.executor.set_node_sink(sink);
     }
 
     /// Attach `disk_store`, which owes a [`prune_store`](Self::prune_store).
@@ -131,6 +134,11 @@ impl ExecEngine {
         self.ram_headroom = bytes;
     }
 
+    /// Take `program_ids` as the nodes whose inputs the host keeps too; see [`Self::held`].
+    pub(crate) fn hold_values(&mut self, program_ids: Vec<ProgramId>) {
+        self.held = program_ids;
+    }
+
     pub(crate) async fn evict_cache(
         &mut self,
         program_ids: impl IntoIterator<Item = ProgramId>,
@@ -144,7 +152,7 @@ impl ExecEngine {
         &mut self,
         request: ExecuteRequest<'_, '_>,
         outcome: &mut ExecOutcome,
-    ) -> ExecResult<()> {
+    ) {
         let ExecuteRequest {
             seeds,
             reporter,
@@ -156,7 +164,7 @@ impl ExecEngine {
         // The three passes below run only here, in this order over the one buffer; each asserts
         // `RunSchedule::validate` in debug, which catches a schedule spanning another program.
         let compiled: &CompiledGraph = &self.compiled;
-        self.planner.plan(compiled, seeds, &mut self.schedule)?;
+        self.planner.plan(compiled, seeds, &mut self.schedule);
 
         // Phase 2a: prepare filesystem identities away from the async worker; the stamps are
         // reused for repeated paths and any late bound-path restamp.
@@ -185,6 +193,7 @@ impl ExecEngine {
                     cancel,
                     run: self.runs,
                     ram_headroom: self.ram_headroom,
+                    held: &self.held,
                     memory: self.memory,
                 },
                 outcome,
@@ -207,8 +216,6 @@ impl ExecEngine {
             },
             outcome,
         );
-
-        Ok(())
     }
 
     /// Persist these nodes' resident **disk-backed** values now, as the counterpart of
@@ -280,7 +287,6 @@ pub(crate) mod test_internals {
     use crate::exec::compile;
     use crate::exec::compile::compiled_graph::{CompiledGraph, ExecBinding};
     use crate::exec::engine::ExecEngine;
-    use crate::exec::error::ExecResult;
     use crate::exec::idx::NodeIdx;
     use crate::exec::resolve;
     use crate::exec::schedule::NodeState;
@@ -307,11 +313,10 @@ pub(crate) mod test_internals {
         }
 
         /// Prepare the structural plan and cache-aware resolved run without invoking lambdas.
-        pub(crate) async fn prepare_exec(&mut self, seeds: &RunSeeds) -> ExecResult<()> {
+        pub(crate) async fn prepare_exec(&mut self, seeds: &RunSeeds) {
             let compiled: &CompiledGraph = &self.compiled;
-            self.planner.plan(compiled, seeds, &mut self.schedule)?;
+            self.planner.plan(compiled, seeds, &mut self.schedule);
             resolve::sweep(compiled, &mut self.schedule, &mut self.cache).await;
-            Ok(())
         }
 
         /// Where a stable id sits in the installed program; a test naming a node the install does

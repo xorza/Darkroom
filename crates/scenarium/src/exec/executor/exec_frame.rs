@@ -6,6 +6,7 @@ use std::time::Instant;
 use common::ErrorChain;
 
 use crate::containers::col::Col;
+use crate::containers::idx_set::IdxSet;
 use crate::data::const_value::ConstValue;
 use crate::data::data_type::DataType;
 use crate::data::dynamic_value::DynamicValue;
@@ -44,6 +45,7 @@ pub(super) struct ExecFrame<'a, 'r> {
     pub(super) remaining_reads: &'a mut RemainingOutputReads,
     pub(super) scratch: &'a mut Vec<DynamicValue>,
     pub(super) node_outcomes: &'a mut Col<NodeIdx, NodeOutcome>,
+    pub(super) feeds_held: &'a IdxSet<NodeIdx>,
     pub(super) nodes: &'a mut Col<NodeIdx, NodeRuntime>,
     pub(super) ctx: &'a mut CtxManager,
     pub(super) reporter: &'a mut (dyn RunReporter + 'r),
@@ -61,10 +63,11 @@ impl ExecFrame<'_, '_> {
     /// ComfyUI's default cache polls its headroom between nodes
     /// ([startup flags](https://docs.comfy.org/development/comfyui-server/startup-flags)).
     ///
-    /// A value goes by its node's place in the run, not by its readers alone, as a root has none.
-    /// A node not reached yet keeps it where the run will serve from it: a `Reuse`, or a `Run`
-    /// with no digest yet, which a restamp may serve. Any other may lose it. A node already
-    /// reached keeps it while a later reader is owed it.
+    /// A value goes by its node's place in the run, not by its readers alone, as a root has none. A
+    /// node not reached yet keeps it where the run will serve from it: a `Reuse`, or a `Run` with
+    /// no digest yet, which a restamp may serve. Any other may lose it. A node already reached
+    /// keeps it while a later reader is owed it. One wired into a node whose inputs the host keeps
+    /// stays, as dropping it frees nothing and costs a run.
     pub(super) fn relieve(&mut self, ram_headroom: u64, memory: MemoryProbe) {
         let deficit = ram_headroom.saturating_sub((memory.0)());
         if deficit == 0 {
@@ -72,7 +75,11 @@ impl ExecFrame<'_, '_> {
         }
         let (program, schedule) = (self.program, self.schedule);
         let (outcomes, reads) = (&*self.node_outcomes, &*self.remaining_reads);
+        let feeds_held = self.feeds_held;
         self.cache.relieve(program, deficit, |node_idx, slot| {
+            if feeds_held.contains(node_idx) {
+                return false;
+            }
             match outcomes[node_idx] {
                 NodeOutcome::Pending => match schedule.states[node_idx] {
                     NodeState::Reuse => false,

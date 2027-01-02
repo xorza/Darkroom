@@ -264,7 +264,12 @@ fn a_loop_is_refused_and_a_load_breaks_it_at_one_instance() {
     let (one, two) = (set.digest(s(1)), set.digest(s(2)));
     assert_ne!(one, two);
     assert_eq!(set.digest(s(1)), one);
-    assert_eq!(set.placed_first(s(1)), [s(2), s(1)]);
+    assert_eq!(set.placed_first([s(1)]), [s(2), s(1)]);
+    assert_eq!(
+        set.placed_first([s(2), s(1), s(9)]),
+        [s(2), s(1)],
+        "each once, and none the set lacks"
+    );
 }
 
 /// A compound that places itself live, as an unreconciled library file may hold, ends the walks a
@@ -275,7 +280,7 @@ fn a_compound_that_places_itself_ends_every_walk() {
     set.insert_compound(s(1), empty("one"));
     place(&mut set, GraphId::Compound(s(1)), n(11), s(1));
 
-    assert_eq!(set.placed_first(s(1)), [s(1)]);
+    assert_eq!(set.placed_first([s(1)]), [s(1)]);
     assert_eq!(set.digest(s(1)), set.digest(s(1)));
 }
 
@@ -1005,6 +1010,10 @@ fn a_constant_is_read_through_the_instances_that_pass_it() {
     main.set_input_binding(input(n(6), 1), Binding::wire(n(5), PortId::new(1)));
 
     let at = |path: &[NodeId], port| set.constant_at(InstancePath::new(path), port);
+    let home = |path: &[NodeId], port| {
+        let home = set.constant_home(InstancePath::new(path), port)?;
+        Some((home.path, home.input))
+    };
     let config = input(n(1), 1);
     assert_eq!(at(&[], input(n(2), 1)), Some(&ConstValue::Int(5)));
     assert_eq!(at(&[n(2)], config), Some(&ConstValue::Int(5)));
@@ -1012,6 +1021,19 @@ fn a_constant_is_read_through_the_instances_that_pass_it() {
     assert_eq!(at(&[n(4), n(20)], config), None, "unbound");
     assert_eq!(at(&[], input(n(6), 1)), None, "computed");
     assert_eq!(at(&[n(5)], config), None, "no instance");
+
+    let main = InstancePath::MAIN;
+    assert_eq!(home(&[n(2)], config), Some((main, input(n(2), 1))));
+    assert_eq!(home(&[n(3), n(20)], config), Some((main, input(n(3), 2))));
+    let unbound = (main, input(n(4), 2));
+    assert_eq!(
+        home(&[n(4), n(20)], config),
+        Some(unbound),
+        "where one goes"
+    );
+    assert_eq!(home(&[], input(n(6), 1)), None, "computed");
+    assert_eq!(home(&[n(5)], config), None, "no instance");
+    assert_eq!(home(&[], input(n(9), 1)), None, "no node");
 }
 
 /// An instance path names the graph it ends in through each instance on it, and none once one is

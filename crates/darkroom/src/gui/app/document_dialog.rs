@@ -1,13 +1,14 @@
 //! [`DocumentDialog`]: the dialog over the open document.
 
-use crate::gui::ui_action::Ui;
-
+use crate::core::edit::replace_plan::ReplacePlan;
 use crate::gui::app::conflict_dialog::ConflictPrompt;
-use crate::gui::app::discard_dialog::DiscardPrompt;
+use crate::gui::app::discard_dialog;
 use crate::gui::app::export_dialog::ExportDialog;
-use crate::gui::app::replace_dialog::ReplaceDialog;
+use crate::gui::app::replace_dialog;
+use crate::gui::app::waiting::Waiting;
 use crate::gui::frame::dialog_choice::DialogTick;
 use crate::gui::theme::Theme;
+use crate::gui::ui_action::Ui;
 
 /// The dialog over the open document: one at a time, held by its
 /// [`Session`](crate::gui::app::session::Session), so gone with the document it asks about, and a
@@ -17,11 +18,11 @@ use crate::gui::theme::Theme;
 /// again and which let an export outlive its document.
 #[derive(Debug)]
 pub(super) enum DocumentDialog {
-    Discard(DiscardPrompt),
+    Discard(Waiting),
     /// The file changed on disk since it was opened.
     Conflict(ConflictPrompt),
     Export(ExportDialog),
-    Replace(ReplaceDialog),
+    Replace(ReplacePlan),
 }
 
 impl DocumentDialog {
@@ -29,19 +30,17 @@ impl DocumentDialog {
     /// `file_name`, `None` for one never saved.
     pub(super) fn record(&self, ui: &mut Ui, theme: &Theme, file_name: Option<&str>) {
         match self {
-            Self::Discard(prompt) => prompt.record(ui, theme, file_name),
+            Self::Discard(waiting) => discard_dialog::record(waiting, ui, theme, file_name),
             Self::Conflict(prompt) => prompt.record(ui, theme),
             Self::Export(dialog) => dialog.record(ui, theme),
-            Self::Replace(dialog) => dialog.record(ui, theme),
+            Self::Replace(plan) => replace_dialog::record(plan, ui, theme),
         }
     }
 
     /// Hold `tick` for the answer, where it is this dialog's.
     pub(super) fn tick(&mut self, tick: DialogTick) {
         match (self, tick) {
-            (Self::Discard(prompt), DialogTick::DontAskAgain(on)) => {
-                prompt.waiting.dont_ask_again = on;
-            }
+            (Self::Discard(waiting), DialogTick::DontAskAgain(on)) => waiting.dont_ask_again = on,
             (Self::Export(dialog), DialogTick::Bundle { idx, on }) => dialog.bundle(idx, on),
             _ => {}
         }
@@ -62,10 +61,9 @@ mod tests {
     use crate::core::document::internals::insert_compound;
     use crate::core::edit::replace_plan::ReplacePlan;
     use crate::gui::app::conflict_dialog::ConflictPrompt;
-    use crate::gui::app::discard_dialog::{DiscardPrompt, PendingTransition};
     use crate::gui::app::document_dialog::DocumentDialog;
     use crate::gui::app::export_dialog::ExportDialog;
-    use crate::gui::app::replace_dialog::ReplaceDialog;
+    use crate::gui::app::waiting::{PendingTransition, Waiting};
     use crate::gui::frame::app_command::AppCommand;
     use crate::gui::frame::dialog_choice::{
         ConflictChoice, DialogChoice, DiscardChoice, ExportChoice, ReplaceChoice,
@@ -81,13 +79,13 @@ mod tests {
             Compound::new("Calibrate", Interface::default()),
         );
         [
-            DocumentDialog::Discard(DiscardPrompt::new(PendingTransition::Quit)),
+            DocumentDialog::Discard(Waiting::new(PendingTransition::Quit)),
             DocumentDialog::Conflict(ConflictPrompt {
                 path: PathBuf::from("/p/a.darkroom"),
                 then: None,
             }),
             DocumentDialog::Export(ExportDialog::new(&document, compound, &Library::default())),
-            DocumentDialog::Replace(ReplaceDialog::new(ReplacePlan {
+            DocumentDialog::Replace(ReplacePlan {
                 graph: GraphId::Main,
                 node_id: NodeId::from_u128(1),
                 with: Node::instance(compound),
@@ -95,7 +93,7 @@ mod tests {
                 from_name: "Denoise".to_owned(),
                 to_name: "Median".to_owned(),
                 ports: Vec::new(),
-            })),
+            }),
         ]
     }
 

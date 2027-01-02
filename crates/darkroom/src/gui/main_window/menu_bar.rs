@@ -1,24 +1,16 @@
 //! The window's menus, at the left of the top bar.
 
-use palantir::{Align, Configure, MenuBar, MenuItem, MenuSeparator, Sizing, WidgetId, fmt};
+use palantir::{Align, Configure, MenuBar, Sizing, WidgetId};
 
-use crate::core::io::preferences::recent_documents::RecentDocuments;
-use crate::gui::command_menu::{self, MENU_BAR, MenuRow, Unavailable};
-use crate::gui::frame::app_command::AppCommand;
+use crate::gui::command_menu::{self, MENU_BAR, Unavailable};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::support;
 
 pub(super) const WID: WidgetId = WidgetId::named("darkroom.menu_bar");
 
 /// [`MENU_BAR`]'s menus, each row a [`Command`](crate::gui::command::Command) raised against
-/// `active`, the active graph.
-pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, recent: &RecentDocuments) {
-    let rows = |ui: &mut Ui, rows: &[MenuRow]| {
-        command_menu::record(ui, rows, active, Unavailable::Greyed, |command, _| {
-            UiAction::Command { command, at: None }
-        });
-    };
+/// `active`, the active graph, or a recent document.
+pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>) {
     MenuBar::new()
         .id(WID)
         .width(Sizing::HUG)
@@ -26,44 +18,13 @@ pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, recent: &RecentDocuments) 
         .show(ui, |bar| {
             for spec in &MENU_BAR {
                 bar.menu(spec.title, |ui| {
-                    // The rows around each recent-documents marker, the list between.
-                    let mut parts = spec
-                        .rows
-                        .split(|row| matches!(row, MenuRow::RecentDocuments));
-                    let first = parts.next().expect("a split yields a first part");
-                    rows(ui, first);
-                    for rest in parts {
-                        MenuSeparator::new().show(ui);
-                        if recent_rows(ui, recent) {
-                            MenuSeparator::new().show(ui);
-                        }
-                        rows(ui, rest);
-                    }
+                    let greyed = Unavailable::Greyed;
+                    command_menu::record(ui, spec.rows, active, greyed, |command, _| {
+                        UiAction::Command { command, at: None }
+                    });
                 });
             }
         });
-}
-
-/// One row a recent document, its file's name with its folder as the tooltip; a pick opens it
-/// through the unsaved-changes prompt. Returns whether any was listed.
-fn recent_rows(ui: &mut Ui, recent: &RecentDocuments) -> bool {
-    let mut any = false;
-    for (idx, path) in recent.iter().enumerate() {
-        any = true;
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        let label = fmt!(ui, "{}", name.display());
-        // By its place, as two folders may hold one name.
-        let row = MenuItem::new(label).id_salt(("recent", idx)).show(ui);
-        // Its path rather than its place, as a save can move the list ahead of the pick. A copy a
-        // row while the menu is open.
-        let opened = path.to_path_buf();
-        row.on_click(ui, move |_| {
-            UiAction::App(AppCommand::OpenAt(opened.clone()))
-        });
-        let folder = path.parent().map(|folder| fmt!(ui, "{}", folder.display()));
-        support::tooltip_after(ui, &row, folder);
-    }
-    any
 }
 
 #[cfg(test)]
@@ -82,9 +43,6 @@ mod tests {
     use crate::gui::command::{Availability, Command};
     use crate::gui::command_menu::{MENU_BAR, MenuRow};
     use crate::gui::frame::app_command::AppCommand;
-    use crate::gui::frame::app_ctx::AppCtx;
-    use crate::gui::frame::doc_ctx::DocCtx;
-    use crate::gui::graph_ctx::GraphCtx;
     use crate::gui::main_window::menu_bar::WID;
 
     /// The visible widget whose text starts with `label`: a menu row's text is its label, then
@@ -134,7 +92,7 @@ mod tests {
     /// What two fixtures with ids of their own can be compared by after an edit: node and
     /// selected-item counts of the main graph, its camera, and the open tabs.
     fn shape(h: &SessionHarness) -> (usize, usize, Viewport, Vec<TabRef>) {
-        let document = h.session.open.document();
+        let document = h.shell.session.open.document();
         (
             document.graphs.main().len(),
             document.main_view.selected.len(),
@@ -151,6 +109,7 @@ mod tests {
         let fixture = || {
             let mut h = SessionHarness::new(DocumentFixture::probes(1));
             let node_id = h
+                .shell
                 .session
                 .open
                 .document()
@@ -160,24 +119,14 @@ mod tests {
                 .next()
                 .unwrap()
                 .node_id;
-            h.apply(GraphIntent::SetSelection {
+            h.shell.apply(GraphIntent::SetSelection {
                 to: [ItemId::Node(node_id)].into(),
             });
             h.prime(2);
             h
         };
         let available = |h: &mut SessionHarness, command: Command| {
-            let app = AppCtx::new(
-                &h.theme,
-                &h.library,
-                &h.worker_record,
-                &h.previews,
-                &h.shared,
-                h.preferences.run_mode,
-                None,
-            );
-            let doc = DocCtx::new(app, &h.session.open);
-            let ctx = GraphCtx::of(doc, GraphId::Main);
+            let ctx = h.shell.graph_ctx(GraphId::Main);
             command.availability(ctx) != Availability::Unavailable
         };
         let mut swept = 0;
@@ -209,20 +158,16 @@ mod tests {
                 let mut pressed = fixture();
                 pressed.ui.key(keys);
                 let by_chord = pressed.frame();
-                // An undo by its chord applies in the frame's first phase, and by its row after
-                // the pass, where the harness runs no command: its document is the chord's work.
-                if !matches!(command, Command::Undo) {
-                    assert_eq!(
-                        without_ids(&format!("{by_pick:?}")),
-                        without_ids(&format!("{by_chord:?}")),
-                        "{label}: the row and the chord raise one thing"
-                    );
-                    assert_eq!(
-                        shape(&picked),
-                        shape(&pressed),
-                        "{label}: the row and the chord edit alike"
-                    );
-                }
+                assert_eq!(
+                    without_ids(&format!("{by_pick:?}")),
+                    without_ids(&format!("{by_chord:?}")),
+                    "{label}: the row and the chord raise one thing"
+                );
+                assert_eq!(
+                    shape(&picked),
+                    shape(&pressed),
+                    "{label}: the row and the chord edit alike"
+                );
             }
         }
         // File 8, Edit 11, View 11, Graph 14, Help 1.
@@ -234,10 +179,12 @@ mod tests {
     #[test]
     fn a_recent_document_opens_by_its_row() {
         let mut h = SessionHarness::new(DocumentFixture::probes(1));
-        h.preferences
+        h.shell
+            .preferences
             .recent
             .note(Path::new("/work/a/first.darkroom"));
-        h.preferences
+        h.shell
+            .preferences
             .recent
             .note(Path::new("/work/b/second.darkroom"));
         h.prime(2);
@@ -280,7 +227,7 @@ mod tests {
         h.ui.key(Key::Escape);
         h.frame();
 
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(instance)].into(),
         });
         let commands = pick(&mut h, "Graph", "Export Compound…");
@@ -302,6 +249,7 @@ mod tests {
         assert!(widget(&h, "Delete").disabled, "nothing selected");
 
         let node_id = h
+            .shell
             .session
             .open
             .document()
@@ -311,7 +259,7 @@ mod tests {
             .next()
             .unwrap()
             .node_id;
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(node_id)].into(),
         });
         h.prime(2);

@@ -5,6 +5,12 @@
 //! a [`NodeId`], and for per-port widgets a [`PortRef`]), so any pass, and any action
 //! ahead of it, reads a widget's last layout without threading a cache.
 //!
+//! A graph pane is two nested palantir canvases: an **outer** one that fills the pane, paints the
+//! backdrop, and routes input no node or port captured; and an **inner** one carrying the pan/zoom
+//! [`TranslateScale`](palantir::TranslateScale), under which node bodies, wires and shapes are
+//! recorded. The transform between them is
+//! [`Viewport::to_world`](crate::core::document::viewport::Viewport::to_world).
+//!
 //! A leaf, apart from the modules that record the widgets: the geometry rebuild, gestures, test
 //! harness and inspector all derive ids here for widgets they never record.
 //!
@@ -18,11 +24,25 @@ use scenarium::{EventPort, InputPort};
 use scenarium::{GraphId, NodeId, TriggerPort};
 
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tie::TieId;
 use crate::core::document::wire_key::WireKey;
-use crate::gui::port_ref::PortRef;
 use crate::gui::theme::hover::Hover;
 use crate::gui::ui_action::Ui;
+
+/// The outer (pan-capture) canvas.
+pub(crate) fn outer_canvas(graph: GraphId) -> WidgetId {
+    WidgetId::from_hash(("darkroom.graph.canvas.outer", graph))
+}
+
+pub(super) fn canvas_dots(graph: GraphId) -> WidgetId {
+    WidgetId::from_hash(("darkroom.graph.canvas.dots", graph))
+}
+
+/// The inner (transformed) canvas, the widget seed and the pre-transform origin of wire draws.
+pub(super) fn inner_canvas(graph: GraphId) -> WidgetId {
+    WidgetId::from_hash(("darkroom.graph.canvas.inner", graph))
+}
 
 /// A node-keyed widget id under `tag`, in the pane of `graph`: a copy of a definition keeps its
 /// node ids, so two panes can show a node under one id.
@@ -32,14 +52,7 @@ pub(super) fn of_node(tag: &'static str, graph: GraphId, node_id: NodeId) -> Wid
 
 /// A port-keyed widget id: [`of_node`] keyed by side and port id as well.
 pub(super) fn of_port(tag: &'static str, graph: GraphId, port: PortRef) -> WidgetId {
-    WidgetId::from_hash((
-        "darkroom.graph.node",
-        graph,
-        tag,
-        port.node_id,
-        port.kind as u8,
-        port.port,
-    ))
+    WidgetId::from_hash(("darkroom.graph.node", graph, tag, port))
 }
 
 /// An event-keyed widget id: [`of_node`] keyed by the event's id as well.
@@ -197,9 +210,9 @@ pub(super) fn lit_by_tie(ui: &Ui, graph: GraphId, view: &GraphView, wire: WireKe
 mod tests {
     use scenarium::{CompoundId, GraphId, NodeId, PortId};
 
+    use crate::core::document::port_ref::PortRef;
     use crate::core::document::tie::TieId;
-    use crate::gui::pane::graph_ui::{canvas, wid};
-    use crate::gui::port_ref::PortRef;
+    use crate::gui::pane::graph_ui::wid;
 
     /// A copy of a definition keeps its node ids, so one node id can stand in two panes: each id
     /// derived for a node, port, tie or canvas differs between two graphs and is the same for one
@@ -215,7 +228,7 @@ mod tests {
                 wid::rename(graph, node),
                 wid::port_circle(graph, port),
                 wid::tie_body(graph, tie),
-                canvas::outer_wid(graph),
+                wid::outer_canvas(graph),
             ]
         };
         let (main, sub) = (GraphId::Main, GraphId::Compound(CompoundId::from_u128(1)));

@@ -9,8 +9,8 @@ use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::probe::breaker_probe::CutMarks;
 use crate::gui::pane::graph_ui::probe::scribble::Scribble;
+use crate::gui::pane::graph_ui::probe::stroke_probe::CutMarks;
 use crate::gui::ui_action::Ui;
 
 pub(crate) fn record(scribble: &Scribble, ui: &mut Ui, ctx: DrawCtx<'_>) {

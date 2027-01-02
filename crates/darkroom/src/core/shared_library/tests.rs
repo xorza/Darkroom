@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use common::internals::folder_watch_error;
-use common::{TempDir, fs};
+use common::{CancelToken, TempDir, fs};
 use scenarium::{
     Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, Func, FuncId,
     GhostBinding, GhostSource, GraphId, InputDecl, InputPort, InputState, Interface, Library,
@@ -10,26 +10,29 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
+use crate::core::document::carried::{Carried, CarriedSet};
 use crate::core::document::graph_view::{GraphView, NodePlacement};
 use crate::core::document::internals::{
     DocumentFixture, add_instance, holding, insert_compound, library_file,
 };
 use crate::core::document::navigation::Navigation;
-use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced};
-use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
-use crate::core::edit::compound_intent::{CompoundIntent, Update};
+use crate::core::document::sync_state::{DefinitionDigest, SyncState, Synced, UntouchedDigests};
+use crate::core::document_file;
+use crate::core::document_file::error::LoadCause;
+use crate::core::document_file::internals::save;
+use crate::core::document_file::job_progress::JobProgress;
+use crate::core::document_file::resources::RefusedEntry;
+use crate::core::document_file::saved_paths::SavedPaths;
+use crate::core::edit::bring_in::Entered;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark, Update};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::error::EditRefusal;
+use crate::core::edit::landing::{Landing, Losses};
 use crate::core::edit::plan::Plan;
-use crate::core::io::document;
-use crate::core::io::document::error::DocumentLoadError;
-use crate::core::io::document::internals::save;
-use crate::core::io::document::job_progress::JobProgress;
-use crate::core::io::document::resources::RefusedEntry;
-use crate::core::io::document::saved_paths::SavedPaths;
 use crate::core::open_document::{OpenDocument, Overwrite};
 use crate::core::shared_library::publish::{self, Publish, PublishError, Published, Unlisted};
-use crate::core::shared_library::{Listing, ScanProblem, SharedLibrary, problems_line, scan};
+use crate::core::shared_library::test_internals::scan;
+use crate::core::shared_library::{Listing, ScanProblem, SharedLibrary, problems_line};
 
 /// A scan lists each compound a file shares and not one it holds unshared; an id two files share
 /// with equal digests is one entry, and with differing ones one per file; a file that does not
@@ -85,19 +88,14 @@ fn a_scan_lists_each_shared_definition_once_per_digest() {
     assert!(
         matches!(
             library.problems(),
-            [ScanProblem::File { path, .. }] if *path == dir.join("broken.darkroom")
+            [ScanProblem::File(error)] if error.path == dir.join("broken.darkroom")
         ),
         "{:?}",
         library.problems()
     );
     let carried = library.carried(&library.entries()[0]);
-    assert_eq!(carried.len(), 1);
-    let entered = Entered::parse(
-        carried,
-        CarriedFrom::Library,
-        &Library::default(),
-        &Manifest::default(),
-    );
+    assert_eq!(carried.definitions.len(), 1);
+    let entered = Entered::from_library(carried, &Library::default());
     assert_eq!(
         entered.library_digest(id),
         Some(DefinitionDigest::of(&files[0].1.graphs, id)),
@@ -165,7 +163,7 @@ fn an_update_takes_the_librarys_definition() {
     let mut queue = DocumentQueue::default();
     queue.push_compound(CompoundIntent::Update(Box::new(shared.update(&entry))));
     let report = open.drain_requests(&mut queue, &library);
-    assert_eq!((report.facts.dropped, report.facts.ghosted), (0, 1));
+    assert_eq!((report.losses.dropped, report.losses.ghosted), (0, 1));
     let updated = open.document();
     assert_eq!(updated.graphs.compound(id), Some(theirs.as_ref()));
     assert!(updated.graphs.main().wiring().binding(port).is_none());
@@ -185,7 +183,8 @@ fn an_update_takes_the_librarys_definition() {
         Some(Synced::level(shared.graphs(&entry), id))
     );
     updated.validate().unwrap();
-    let _ = open.undo();
+    let undone = open.undo().report;
+    assert_eq!(undone.losses, Losses::default(), "an undo loses none");
     assert_eq!(open.document(), &before, "one entry takes the update back");
 }
 
@@ -212,7 +211,8 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     let entry = shared.entry(id).unwrap().clone();
     assert_eq!(
         shared
-            .manifest(&entry)
+            .carried(&entry)
+            .manifest
             .func(theirs_only.id())
             .map(|saved| saved.name.as_str()),
         Some("sharpen")
@@ -225,7 +225,7 @@ fn an_update_keeps_a_node_this_library_lacks_as_a_ghost_node() {
     let mut queue = DocumentQueue::default();
     queue.push_compound(CompoundIntent::Update(Box::new(shared.update(&entry))));
     let report = open.drain_requests(&mut queue, &library);
-    assert_eq!(report.facts.entered_ghosts, 1);
+    assert_eq!(report.losses.entered_ghosts, 1);
     let updated = open.document();
     let held = &updated.graphs.compound(id).unwrap().graph;
     assert!(held.find(inside).is_none());
@@ -255,12 +255,12 @@ fn a_compound_with_no_side_in_a_library_file_is_carried_at_the_origin() {
     file.sides.get_mut(&outer).unwrap().marks.shared = true;
     file.sides.remove(&inner);
     // Written by hand, as a save refuses a document with a compound and no side.
-    document::test_internals::write_unchecked(&file, &dir.join("a.darkroom"));
+    document_file::test_internals::write_unchecked(&file, &dir.join("a.darkroom"));
 
     let library = scan(dir.path());
     let ids: Vec<CompoundId> = library.entries().iter().map(|entry| entry.id).collect();
     assert_eq!(ids, [outer]);
-    let carried = library.carried(&library.entries()[0]);
+    let carried = library.carried(&library.entries()[0]).definitions;
     let order: Vec<CompoundId> = carried.iter().map(|definition| definition.id).collect();
     assert_eq!(order, [inner, outer], "each after those it places");
     assert_eq!(
@@ -321,7 +321,7 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
     );
 
     let commit = |document: &mut Document, graph, intent: GraphIntent| {
-        intent.commit(document, graph, &library, &mut Vec::new())
+        intent.commit(document, graph, &library, &mut Landing::default())
     };
     let inside = GraphId::Compound(followed);
     let add = GraphIntent::add_node(
@@ -341,40 +341,35 @@ fn a_followed_copy_is_read_only_and_a_scan_updates_it() {
             .collect(),
     };
     commit(&mut document, inside, select).unwrap();
-    let mut steps = Vec::new();
-    CompoundIntent::SetFollows {
+    let mut landing = Landing::default();
+    CompoundIntent::SetMark {
         id: followed,
-        follows: false,
+        to: Mark::Follows(false),
     }
-    .commit(&mut document, &library, &mut steps)
+    .commit(&mut document, &library, &mut landing)
     .unwrap();
     commit(&mut document, inside, add).unwrap();
 
-    CompoundIntent::SetLocked {
+    CompoundIntent::SetMark {
         id: followed,
-        locked: true,
+        to: Mark::Locked(true),
     }
-    .commit(&mut document, &library, &mut steps)
+    .commit(&mut document, &library, &mut landing)
     .unwrap();
     assert_eq!(
         CompoundIntent::Rename {
             id: followed,
             to: "Mine".to_string(),
         }
-        .commit(&mut document, &library, &mut steps),
+        .commit(&mut document, &library, &mut landing),
         Err(IntentError::Refused(EditRefusal::ReadOnly {
             why: ReadOnly::Locked
         }))
     );
 
     let entry = shared.entry(still).unwrap();
-    let placed = Entered::parse(
-        shared.carried(entry),
-        CarriedFrom::Library,
-        &library,
-        shared.manifest(entry),
-    )
-    .bring_into(&Document::default(), [still]);
+    let placed = Entered::from_library(shared.carried(entry), &library)
+        .bring_into(&Document::default(), [still]);
     assert!(
         placed.compounds.iter().all(|new| new.side.marks.locked),
         "the author's lock travels with the copy"
@@ -447,12 +442,7 @@ fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
             broken.display()
         ))
     );
-    let unread = || ScanProblem::File {
-        path: broken.clone(),
-        error: DocumentLoadError::NoDocumentEntry {
-            path: broken.clone(),
-        },
-    };
+    let unread = || ScanProblem::File(LoadCause::NoDocumentEntry.at(&broken));
     assert_eq!(
         problems_line(&[unwatched(), unread()]),
         Some(format!(
@@ -460,6 +450,18 @@ fn a_scan_keeps_a_bundled_file_that_did_not_unpack() {
             broken.display()
         ))
     );
+}
+
+/// A scan stopped as it unpacks gives no library, and one stopped before its first file opens none.
+#[test]
+fn a_scan_told_to_stop_gives_no_library() {
+    let dir = TempDir::new("darkroom-library-stopped");
+    fs::write(dir.join("broken.darkroom"), b"no document").unwrap();
+    let cancel = CancelToken::new();
+    let scanned = SharedLibrary::scan(dir.path(), &cancel).unwrap();
+    assert_eq!(scanned.problems().len(), 1);
+    cancel.cancel();
+    assert!(SharedLibrary::scan(dir.path(), &cancel).is_none());
 }
 
 /// A folder with one library file sharing `compound` under `id`, as a scan reads it.
@@ -479,17 +481,12 @@ fn standing(document: &Document, id: CompoundId, shared: &SharedLibrary) -> Sync
 
 fn place(document: &mut Document, id: CompoundId, shared: &SharedLibrary, library: &Library) {
     let entry = shared.entry(id).unwrap();
-    let brought = Entered::parse(
-        shared.carried(entry),
-        CarriedFrom::Library,
-        library,
-        shared.manifest(entry),
-    )
-    .bring_into(document, [id]);
+    let brought = Entered::from_library(shared.carried(entry), library).bring_into(document, [id]);
     assert_eq!(brought.id(id), id);
     let mut plan = Plan::default();
     plan.bring(brought);
-    plan.commit(document, library, &mut Vec::new()).unwrap();
+    plan.commit(document, library, &mut Landing::default())
+        .unwrap();
 }
 
 fn follow(document: &mut Document, shared: &SharedLibrary, library: &Library) -> usize {
@@ -497,7 +494,7 @@ fn follow(document: &mut Document, shared: &SharedLibrary, library: &Library) ->
     let count = updates.len();
     for update in updates {
         CompoundIntent::Update(Box::new(update))
-            .commit(document, library, &mut Vec::new())
+            .commit(document, library, &mut Landing::default())
             .unwrap();
     }
     count
@@ -605,7 +602,7 @@ fn a_follower_survives_a_save_and_an_open() {
     document.sides.get_mut(&id).unwrap().marks.follows = true;
 
     let archive = dir.join("project.darkroomz");
-    document::save_bundling(
+    document_file::save_bundling(
         &document,
         &document.graphs.manifest(&older),
         &archive,
@@ -685,27 +682,20 @@ fn a_follower_goes_on_following_once_what_it_places_was_shared_alone() {
     let mine = leaf("Inner, mine");
     document.graphs.put_compound(inner, mine);
     assert_eq!(standing(&document, outer, &first), SyncState::ChangedHere);
-    let Published { digests, .. } = publish(&document, inner, &first, &library).unwrap();
-    for (id, digest) in digests {
-        CompoundIntent::Synced {
-            id,
-            library: digest,
-        }
-        .commit(&mut document, &library, &mut Vec::new())
-        .unwrap();
-    }
+    let published = publish(&document, inner, &first, &library).unwrap();
+    record(&mut document, published, &library);
     let published = scan(dir.path());
     assert_eq!(standing(&document, outer, &published), SyncState::InSync);
     assert_eq!(follow(&mut document, &published, &library), 0);
     // As a load does to the path of a file an archive bundles, so the held copy equals neither the
     // library's nor what a place brings.
-    let untouched = document.untouched();
+    let untouched = UntouchedDigests::of(&document);
     let held = document.graphs.graph_mut(GraphId::Compound(outer));
     held.set_input_binding(
         output,
         Binding::Const(ConstValue::FsPath("/unpacked/out.tif".to_owned())),
     );
-    document.settle(&untouched);
+    untouched.settle(&mut document);
     place(&mut document, outer, &published, &library);
     assert_eq!(document.graphs.compounds().len(), 2);
 
@@ -747,11 +737,13 @@ fn an_update_past_a_bound_is_refused_whole() {
         let mut compound = Compound::new("level 7, moved", Interface::default());
         compound.graph.add(Node::instance(ids[7]));
         let deeper = Compound::new("level 8", Interface::default());
-        let carried = vec![carry(ids[7], deeper), carry(ids[6], compound)];
+        let carried = CarriedSet {
+            definitions: vec![carry(ids[7], deeper), carry(ids[6], compound)],
+            manifest: Manifest::default(),
+        };
         Update {
             id: ids[6],
             carried,
-            manifest: Manifest::default(),
         }
     };
     let mut queue = DocumentQueue::default();
@@ -869,7 +861,7 @@ fn a_publish_writes_the_authors_definition_as_it_is() {
     let document = holding(id, mine.clone());
     publish(&document, id, &shared, &newer.1).unwrap();
 
-    let written = document::load(&dir.join("lib.darkroom"))
+    let written = document_file::load(&dir.join("lib.darkroom"))
         .unwrap()
         .document
         .document;
@@ -1040,7 +1032,7 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
         publish::overwritten(document, outer, scanned)
     };
     let written_inner = || {
-        let written = document::load(&path).unwrap().document.document;
+        let written = document_file::load(&path).unwrap().document.document;
         written
             .graphs
             .compound(inner)
@@ -1091,7 +1083,7 @@ fn a_publish_asks_about_each_nested_compound_it_overwrites() {
 
     let update = moved.update(moved.entry(inner).unwrap());
     CompoundIntent::Update(Box::new(update))
-        .commit(&mut document, &library, &mut Vec::new())
+        .commit(&mut document, &library, &mut Landing::default())
         .unwrap();
     assert_eq!(standing(&document, inner, &moved), SyncState::InSync);
     assert_eq!(standing(&document, outer, &moved), SyncState::ChangedHere);
@@ -1127,7 +1119,7 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
     let mut document = holding(inner, reads);
     insert_compound(&mut document, outer, places);
     let archive = dir.join("project.darkroomz");
-    document::save_bundling(
+    document_file::save_bundling(
         &document,
         &document.graphs.manifest(&library),
         &archive,
@@ -1142,32 +1134,31 @@ fn a_published_copy_is_in_sync_with_the_next_scan() {
         let path = folder.join(name);
         let old = library_file(outer, Compound::new("Old", Interface::default()));
         save(&old, &library, &path);
-        let Published {
-            digests, report, ..
-        } = publish(document, outer, &scan(&folder), &library).unwrap();
+        let Published { plan, report, .. } =
+            publish(document, outer, &scan(&folder), &library).unwrap();
         assert_eq!(report.missing, []);
 
         let scanned = scan(&folder);
         assert!(scanned.problems().is_empty(), "{:?}", scanned.problems());
         let written = scanned.file(scanned.entry(outer).unwrap());
+        let mut marked = document.clone();
+        let shares = shares(&plan);
+        plan.commit(&mut marked, &Library::default(), &mut Landing::default())
+            .unwrap();
         assert_eq!(
-            digests,
+            shares,
             [outer, inner]
                 .map(|id| (id, DefinitionDigest::of(&written.graphs, id)))
                 .into(),
             "{name}"
         );
-        for (id, library) in digests {
+        for id in [outer, inner] {
             assert_eq!(
                 written.sides[&id].marks.synced,
                 Some(Synced::level(&written.graphs, id)),
                 "{name}"
             );
             assert_eq!(written.sides[&id].marks.shared, id == outer);
-            let mut marked = document.clone();
-            CompoundIntent::Synced { id, library }
-                .commit(&mut marked, &Library::default(), &mut Vec::new())
-                .unwrap();
             let state = SyncState::of(&marked, id, &written.graphs);
             assert_eq!(state, SyncState::InSync);
         }
@@ -1194,14 +1185,23 @@ fn beside(mut base: Document, id: CompoundId, compound: Compound, shared: bool) 
 
 /// Record what a publish wrote as shared, as the app does.
 fn record(document: &mut Document, published: Published, library: &Library) {
-    for (id, digest) in published.digests {
-        CompoundIntent::Synced {
-            id,
-            library: digest,
-        }
-        .commit(document, library, &mut Vec::new())
+    published
+        .plan
+        .commit(document, library, &mut Landing::default())
         .unwrap();
-    }
+}
+
+/// Each share `plan` records, of the library's definition of which digest.
+fn shares(plan: &Plan) -> BTreeMap<CompoundId, DefinitionDigest> {
+    plan.compound_edits()
+        .map(|edit| match edit {
+            CompoundIntent::SetMark {
+                id,
+                to: Mark::Synced(library),
+            } => (*id, library.clone()),
+            other => panic!("a publish records shares alone, not {other:?}"),
+        })
+        .collect()
 }
 
 /// Outer and Inner are shared by a file each, and Outer's holds an Inner of its own unshared. A publish
@@ -1230,7 +1230,7 @@ fn a_publish_shares_only_what_its_file_lists() {
         document.graphs.put_compound(inner, mine);
 
         let published = publish(&document, outer, &shared, &library).unwrap();
-        let written: Vec<CompoundId> = published.digests.keys().copied().collect();
+        let written: Vec<CompoundId> = shares(&published.plan).into_keys().collect();
         let shares: &[CompoundId] = if listed { &[outer] } else { &[outer, inner] };
         assert_eq!(written, shares);
         record(&mut document, published, &library);
@@ -1417,7 +1417,7 @@ fn an_update_takes_out_the_inner_copies_it_leaves_unused() {
     assert_eq!(follow(&mut document, &next, &library), 0);
     let update = next.update(next.entry(outer).unwrap());
     CompoundIntent::Update(Box::new(update))
-        .commit(&mut document, &library, &mut Vec::new())
+        .commit(&mut document, &library, &mut Landing::default())
         .unwrap();
     assert_eq!(
         names(&document),

@@ -10,181 +10,24 @@ use palantir::{
     Response, RgbaF32, Scroll, Sizing, Spacing, Text, TextEdit, TextStyle, TextWrap, VAlign,
     WidgetId, WidgetsTheme, fmt,
 };
-use scenarium::{
-    Boundary, CompoundDecl, CompoundId, DataType, Func, GraphId, Library, Node, NodeId, Ports,
-    SPECIAL_NODES, SpecialNode, Wiring,
-};
+use scenarium::{DataType, GraphId, NodeId, PortId, Ports, SPECIAL_NODES, Wiring};
 
-use crate::core::document::Document;
-use crate::core::edit::bring_in::{BroughtIn, CarriedFrom, Entered};
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::shared_library::{LibraryEntry, SharedLibrary};
+use crate::core::edit::plan::Plan;
 use crate::gui::frame::canvas_action::PaletteAction;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::palette;
 use crate::gui::pane::graph_ui::palette::Search;
-use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
-use crate::gui::pane::graph_ui::palette::palette_rows::{
-    Listed, Listing, PaletteRow, PaletteSources,
+use crate::gui::pane::graph_ui::palette::dropped_end::DroppedEnd;
+use crate::gui::pane::graph_ui::palette::palette_row::{
+    PaletteEntry, PaletteRow, PaletteSources, Placed,
 };
+use crate::gui::pane::graph_ui::palette::palette_rows::Listing;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::widgets::support;
 
 type Ui = palantir::Ui<PaletteAction>;
-
-/// One row of a category's palette list: a library `Func`, a built-in special node, or one of the
-/// document's compounds. One type lets every source sort into one list.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum PaletteEntry<'a> {
-    Func(&'a Func),
-    Special(SpecialNode),
-    /// Whether a node places it: an unused one is marked, as the library list marks it.
-    Compound {
-        id: CompoundId,
-        compound: &'a CompoundDecl,
-        used: bool,
-    },
-    Library {
-        entry: &'a LibraryEntry,
-        shared: &'a SharedLibrary,
-    },
-    /// Another `Inputs` node, listed in a compound's pane alone.
-    Inputs,
-}
-
-const COMPOUNDS: &str = "Compounds";
-const LIBRARY: &str = "Library";
-const INTERFACE: &str = "Interface";
-static NO_PORTS: Ports = Ports {
-    inputs: Vec::new(),
-    outputs: Vec::new(),
-};
-
-impl<'a> PaletteEntry<'a> {
-    /// Borrowed from the palette's sources rather than `self`, so a name outlives the row.
-    pub(super) fn name(self) -> &'a str {
-        match self {
-            PaletteEntry::Func(f) => f.name(),
-            PaletteEntry::Special(s) => s.func().name(),
-            PaletteEntry::Compound { compound, .. } => &compound.name,
-            PaletteEntry::Library { entry, .. } => &entry.name,
-            PaletteEntry::Inputs => "Inputs",
-        }
-    }
-
-    pub(super) fn category(self) -> &'a str {
-        match self {
-            PaletteEntry::Func(f) => f.category(),
-            PaletteEntry::Special(s) => s.func().category(),
-            PaletteEntry::Compound { .. } => COMPOUNDS,
-            PaletteEntry::Library { .. } => LIBRARY,
-            PaletteEntry::Inputs => INTERFACE,
-        }
-    }
-
-    pub(super) fn description(self) -> Option<&'a str> {
-        match self {
-            PaletteEntry::Func(f) => f.description(),
-            PaletteEntry::Special(s) => s.func().description(),
-            PaletteEntry::Compound { compound, .. } => compound.description.as_deref(),
-            PaletteEntry::Library { entry, shared } => {
-                library_decl(entry, shared).description.as_deref()
-            }
-            PaletteEntry::Inputs => Some("The compound's inputs, read again where they are used."),
-        }
-    }
-
-    /// What the row says beside the name: that no node places a compound, and the file of a library
-    /// entry, which tells it from an entry of another file under the same id.
-    pub(super) fn note(self) -> Option<&'a str> {
-        match self {
-            PaletteEntry::Compound { used: false, .. } => Some("unused"),
-            PaletteEntry::Library { entry, shared } => shared
-                .path(entry)
-                .file_name()
-                .and_then(|name| name.to_str()),
-            PaletteEntry::Func(_)
-            | PaletteEntry::Special(_)
-            | PaletteEntry::Compound { .. }
-            | PaletteEntry::Inputs => None,
-        }
-    }
-
-    pub(super) fn ports(self) -> &'a Ports {
-        match self {
-            PaletteEntry::Func(f) => f.ports(),
-            PaletteEntry::Special(s) => s.func().ports(),
-            PaletteEntry::Compound { compound, .. } => compound.interface.ports(),
-            PaletteEntry::Library { entry, shared } => {
-                library_decl(entry, shared).interface.ports()
-            }
-            PaletteEntry::Inputs => &NO_PORTS,
-        }
-    }
-
-    /// What a pick of this row adds to `document`: the node, and for a library entry the
-    /// definitions it copies in first. A special node's `Func` is hardcoded rather than
-    /// library-registered, so its node comes from the [`SpecialNode`].
-    fn placed(self, document: &Document, library: &Library) -> Placed {
-        let alone = |node| Placed {
-            brought: BroughtIn::default(),
-            node,
-        };
-        match self {
-            PaletteEntry::Func(f) => alone(f.into()),
-            PaletteEntry::Special(s) => alone(s.into()),
-            PaletteEntry::Compound { id, .. } => alone(Node::instance(id)),
-            PaletteEntry::Inputs => alone(Node::from(Boundary::Inputs)),
-            PaletteEntry::Library { entry, shared } => {
-                let entered = Entered::parse(
-                    shared.carried(entry),
-                    CarriedFrom::Library,
-                    library,
-                    shared.manifest(entry),
-                );
-                let brought = entered.bring_into(document, [entry.id]);
-                let node = Node::instance(brought.id(entry.id));
-                Placed { brought, node }
-            }
-        }
-    }
-
-    pub(super) const fn row(self) -> PaletteRow {
-        match self {
-            PaletteEntry::Func(f) => PaletteRow::Func(f.id()),
-            PaletteEntry::Special(s) => PaletteRow::Special(s),
-            PaletteEntry::Compound { id, used, .. } => PaletteRow::Compound { id, used },
-            PaletteEntry::Library { entry, .. } => PaletteRow::Library {
-                id: entry.id,
-                digest: entry.digest,
-            },
-            PaletteEntry::Inputs => PaletteRow::Inputs,
-        }
-    }
-}
-
-fn library_decl<'a>(entry: &LibraryEntry, shared: &'a SharedLibrary) -> &'a CompoundDecl {
-    let compound = shared.graphs(entry).compound(entry.id);
-    compound
-        .expect("an entry names a compound of its file")
-        .decl
-}
-
-#[derive(Debug)]
-struct Placed {
-    brought: BroughtIn,
-    node: Node,
-}
-
-/// What a palette pick raises, in order: the definitions it copies in, the node it adds, and the
-/// dropped wire laid onto the port its row names.
-#[derive(Debug)]
-pub(super) struct PalettePick {
-    pub(super) brought: BroughtIn,
-    pub(super) add: GraphIntent,
-    pub(super) wire: Option<GraphIntent>,
-}
 
 /// Everything one palette open lists, plus where a pick lands and how the frame lays it out, built
 /// once per body so the helpers take one borrow.
@@ -201,56 +44,49 @@ pub(super) struct NodePalette<'a> {
 impl<'a> NodePalette<'a> {
     const fn sources(&self) -> PaletteSources<'a> {
         PaletteSources {
-            library: self.graph_ctx.library(),
+            library: self.graph_ctx.app.library,
             graphs: &self.graph_ctx.document().graphs,
-            shared: self.graph_ctx.shared(),
+            shared: self.graph_ctx.app.shared,
         }
     }
 
-    /// Every row the palette can list, in no particular order: the library's funcs, the
+    /// Every row the palette offers, in no particular order: the library's funcs, the
     /// built-in specials, the document's compounds, and unless it replaces a node the library
     /// folder's and, in a compound's pane, an `Inputs` node.
-    pub(super) fn entries(&self) -> impl Iterator<Item = PaletteEntry<'a>> {
+    pub(super) fn offered(&self) -> impl Iterator<Item = PaletteRow> {
         let sources = self.sources();
         let replacing = self.replacing;
-        let inputs = (!replacing && matches!(self.graph_ctx.graph(), GraphId::Compound(_)))
-            .then_some(PaletteEntry::Inputs);
-        sources
+        let funcs = sources
             .library
             .iter()
-            .map(PaletteEntry::Func)
-            .chain(SPECIAL_NODES.iter().copied().map(PaletteEntry::Special))
-            .chain(
-                sources
-                    .graphs
-                    .compounds()
-                    .map(move |(id, compound)| PaletteEntry::Compound {
-                        id,
-                        compound: compound.decl,
-                        used: sources.graphs.uses(id).next().is_some(),
-                    }),
-            )
-            .chain(
-                sources
-                    .shared
-                    .entries()
-                    .iter()
-                    .filter(move |_| !replacing)
-                    .map(move |entry| PaletteEntry::Library {
-                        entry,
-                        shared: sources.shared,
-                    }),
-            )
+            .map(|func| PaletteRow::Func(func.id()));
+        let specials = SPECIAL_NODES.iter().copied().map(PaletteRow::Special);
+        let graphs = sources.graphs;
+        let compounds = graphs.compounds().map(|(id, _)| PaletteRow::Compound {
+            id,
+            used: graphs.uses(id).next().is_some(),
+        });
+        let listed = sources.shared.entries().iter().filter(move |_| !replacing);
+        let library = listed.map(|entry| PaletteRow::Library {
+            id: entry.id,
+            digest: entry.digest,
+        });
+        let inputs = (!replacing && matches!(self.graph_ctx.graph(), GraphId::Compound(_)))
+            .then_some(PaletteRow::Inputs);
+        funcs
+            .chain(specials)
+            .chain(compounds)
+            .chain(library)
             .chain(inputs)
     }
 }
 
-impl NodePalette<'_> {
+impl<'a> NodePalette<'a> {
     /// Fill the rows of `search` with those its query matches in the category picked.
     pub(super) fn filter(&self, search: &mut Search) {
         search.rows.refilter(
             self.sources(),
-            self.entries(),
+            self.offered(),
             &search.folded,
             search.category.as_deref(),
             self.dropped,
@@ -261,13 +97,13 @@ impl NodePalette<'_> {
     /// The name of the category `search` lists at `idx`; `None` where it is gone.
     pub(super) fn category(&self, search: &Search, idx: usize) -> Option<String> {
         let row = search.rows.categories().get(idx)?;
-        Some(row.entry(self.sources())?.category().to_owned())
+        Some(row.entry(self.sources())?.category.to_owned())
     }
 
     /// Records the search field, the categories beside the rows `search` matches, and the focused
     /// row's description.
     pub(super) fn body(&self, ui: &mut Ui, search: &Search) {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         self.search_row(ui, search);
         MenuSeparator::new().show(ui);
         // The search field holds the focus and its scope takes the arrow keys.
@@ -297,7 +133,7 @@ impl NodePalette<'_> {
 
     /// The field on the lists' left edge, and what the keys do at the right.
     fn search_row(&self, ui: &mut Ui, search: &Search) {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         Panel::hstack()
             .id(palette::SEARCH_ROW_WID)
             .width(Sizing::FILL)
@@ -330,7 +166,7 @@ impl NodePalette<'_> {
 
     /// The categories the query matched, under All.
     fn category_list(&self, ui: &mut Ui, search: &Search) {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         let sources = self.sources();
         let picked = (search.rows.listing() == Listing::OneCategory)
             .then_some(search.category.as_deref())
@@ -340,7 +176,7 @@ impl NodePalette<'_> {
             .categories()
             .iter()
             .enumerate()
-            .filter_map(|(idx, row)| Some((Some(idx), row.entry(sources)?.category())));
+            .filter_map(|(idx, row)| Some((Some(idx), row.entry(sources)?.category)));
         Scroll::vertical()
             .size((CATEGORIES_WIDTH, Sizing::fill(1.0)))
             .show(ui, |ui| {
@@ -355,7 +191,7 @@ impl NodePalette<'_> {
     }
 
     fn results(&self, ui: &mut Ui, search: &Search) {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         let sources = self.sources();
         let results = Scroll::vertical()
             .id(palette::RESULTS_WID)
@@ -367,7 +203,7 @@ impl NodePalette<'_> {
                         && let Some(first) =
                             rows.iter().find_map(|listed| listed.row.entry(sources))
                     {
-                        caption(ui, theme, first.category());
+                        caption(ui, theme, first.category);
                     }
                     // Indexed before the lookup, so a row's index stays the one Enter reads
                     // back through `PaletteRows::get`.
@@ -379,7 +215,7 @@ impl NodePalette<'_> {
                             graph_ctx: self.graph_ctx,
                             entry,
                             landing: landing.zip(self.dropped).map(|(landing, dropped)| {
-                                dropped.landing_name(entry.ports(), landing)
+                                dropped.landing_name(entry.ports, landing)
                             }),
                             idx,
                             focused: idx == search.focused,
@@ -398,12 +234,12 @@ impl NodePalette<'_> {
     /// The focused row's whole description, in a strip of one height, so the rows stay put as the
     /// focus moves; a longer one scrolls.
     fn description(&self, ui: &mut Recorder, search: &Search) {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         let height = theme.text.small.block_height(DESCRIPTION_LINES);
         let focused = search.rows.get(search.focused);
         let text = focused
             .and_then(|listed| listed.row.entry(self.sources()))
-            .and_then(PaletteEntry::description);
+            .and_then(|entry| entry.description);
         Scroll::vertical()
             .id(palette::DESCRIPTION_WID)
             .size((Sizing::fill(1.0), height))
@@ -419,31 +255,34 @@ impl NodePalette<'_> {
             });
     }
 
-    /// What a pick of `listed` raises; `None` where its entry is gone.
-    pub(super) fn pick(&self, listed: Listed) -> Option<PalettePick> {
-        let entry = listed.row.entry(self.sources())?;
-        Some(self.add(entry, listed.landing))
+    /// What a pick of `row` puts in the document; `None` where what it lists is gone.
+    pub(super) fn placed(&self, row: PaletteRow) -> Option<Placed<'a>> {
+        row.placed(self.sources(), self.graph_ctx.document())
     }
 
-    /// What a pick of `entry` raises: the definitions a library entry copies in, then the
-    /// `AddNode` with the entry's port defaults, then the dropped wire onto `landing`. A wire
-    /// whose source an undo took since the drop is laid nowhere.
-    pub(super) fn add(&self, entry: PaletteEntry<'_>, landing: Option<Landing>) -> PalettePick {
-        let node_id = NodeId::unique();
-        let Placed { brought, node } =
-            entry.placed(self.graph_ctx.document(), self.graph_ctx.library());
-        PalettePick {
+    /// The plan that adds `placed`: the definitions it copies in, the `AddNode` with its ports'
+    /// defaults, then the dropped wire onto `landing`. A wire whose source an undo took since the
+    /// drop is laid nowhere.
+    pub(super) fn add(&self, placed: Placed<'_>, landing: Option<PortId>) -> Plan {
+        let Placed {
             brought,
-            add: GraphIntent::AddNode {
-                pos: self.pos,
-                node_id,
-                node,
-                bindings: Wiring::defaults(node_id, entry.ports()),
-            },
-            wire: landing
-                .zip(self.dropped)
-                .map(|(landing, dropped)| dropped.wire(node_id, landing)),
-        }
+            node,
+            ports,
+        } = placed;
+        let node_id = NodeId::unique();
+        let add = GraphIntent::AddNode {
+            pos: self.pos,
+            node_id,
+            node,
+            bindings: Wiring::defaults(node_id, ports),
+        };
+        let wire = landing
+            .zip(self.dropped)
+            .map(|(landing, dropped)| dropped.wire(node_id, landing));
+        let mut plan = Plan::default();
+        plan.bring(brought);
+        plan.graph(self.graph_ctx.graph(), iter::once(add).chain(wire));
+        plan
     }
 }
 
@@ -470,7 +309,7 @@ struct Row<'a> {
 
 impl Row<'_> {
     fn show(self, ui: &mut Recorder) -> Response {
-        let theme = self.graph_ctx.theme();
+        let theme = self.graph_ctx.app.theme;
         let mut chrome = Chrome {
             corners: Corners::all(theme.radius.control),
             ..Chrome::default()
@@ -486,7 +325,7 @@ impl Row<'_> {
         } else {
             theme.text.small_muted
         };
-        let category = self.categorized.then(|| self.entry.category());
+        let category = self.categorized.then_some(self.entry.category);
         Panel::hstack()
             .id(row_wid(self.idx))
             .width(Sizing::FILL)
@@ -514,7 +353,7 @@ impl Row<'_> {
                     .child_align(VAlign::Center)
                     .show(ui, |ui| {
                         Panel::hstack().show(ui, |ui| {
-                            name(ui, theme, self.entry.name(), self.query_lc, self.focused);
+                            name(ui, theme, self.entry.name, self.query_lc, self.focused);
                             if let Some(port) = self.landing {
                                 Text::new(fmt!(ui, " \u{25b8} {port}"))
                                     .style(&theme.text.body)
@@ -522,10 +361,10 @@ impl Row<'_> {
                             }
                         });
                         support::hspacer(ui);
-                        for text in [self.entry.note(), category].into_iter().flatten() {
+                        for text in [self.entry.note, category].into_iter().flatten() {
                             Text::new(text).style(&secondary).show(ui);
                         }
-                        types(ui, self.graph_ctx, self.entry.ports());
+                        types(ui, self.graph_ctx, self.entry.ports);
                     });
             })
     }
@@ -534,7 +373,7 @@ impl Row<'_> {
 /// The types a node of `ports` takes, a dash, and those it gives: a dot for each distinct hue of a
 /// side, in declared order, as its ports paint it.
 fn types(ui: &mut Recorder, graph_ctx: GraphCtx<'_>, ports: &Ports) {
-    let theme = graph_ctx.theme();
+    let theme = graph_ctx.app.theme;
     let taken = ports.inputs.iter().map(|input| input.data_type);
     let given = ports.outputs.iter().map(|output| output.data_type);
     if ports.inputs.is_empty() && ports.outputs.is_empty() {
@@ -560,7 +399,7 @@ fn dots(
     side: &'static str,
     types: impl Iterator<Item = DataType> + Clone,
 ) {
-    let theme = graph_ctx.theme();
+    let theme = graph_ctx.app.theme;
     let hues = types.map(|data_type| graph_ctx.port_color(data_type));
     // The hues are the theme's few, so a scan of the ports before finds one shown already.
     for (idx, hue) in hues.clone().enumerate() {

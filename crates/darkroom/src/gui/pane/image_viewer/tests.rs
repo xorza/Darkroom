@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::sync::Arc;
 use std::{slice, vec};
 
 use super::*;
@@ -7,21 +6,26 @@ use common::USize2;
 use imaginarium::{Channels, ColorFormat};
 use lens::{Choice, DisplayStretch};
 use palantir::{
-    App, ColorScheme, Commands, Frame, FrameReport, Image, WheelDelta, WindowSettings, ZoomFactor,
+    App, ColorScheme, Commands, Frame, FrameReport, WheelDelta, WindowSettings, ZoomFactor,
 };
 use scenarium::{
-    Binding, Compound, CompoundId, GraphId, InputPort, InstancePath, Interface, PortId,
+    Binding, Compound, CompoundId, GraphId, InputDecl, InputPort, InstancePath, Interface,
+    Numbered, PortId, Ports,
 };
 
 use crate::core::document::internals::{self, DocumentFixture};
 use crate::core::document::navigation::Navigation;
 use crate::core::document::tab_ref::TabRef;
-use crate::core::io::preferences::preference_edit::PreferenceEdit;
+use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::preferences::ViewerPreferences;
+use crate::core::preferences::preference_edit::PreferenceEdit;
 use crate::core::preview_func;
 use crate::core::wake;
 use crate::core::worker_record::SkipCause;
+use crate::gui::frame::app_command::AppCommand;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::state::preview_store;
+use crate::gui::state::preview_store::error::DrawablePreviewError;
 use crate::gui::theme::checker::Checker;
 use crate::gui::ui_action::test_internals::{self, Harness};
 
@@ -37,15 +41,20 @@ fn the_facts_and_the_corner_say_what_holds() {
         .expect("a 2x2 checker fits every supported GPU");
     // The texture is the 2×2 checker throughout; `native_size` against
     // `texels` is what says whether the view is capped below its source.
-    let shown = |native_size| DrawableImage {
-        handle: handle.clone(),
+    let ready = |native_size| FullView {
+        handle: &handle,
         texels: UVec2::new(2, 2),
         native_size,
         native_format: ColorFormat::RGBA_U8,
+        is_coming: false,
+    };
+    let coming = |native_size| FullView {
+        is_coming: true,
+        ..ready(native_size)
     };
     let capped = UVec2::new(8192, 4096);
     assert_eq!(
-        toolbar::ImageFacts(&shown(capped)).to_string(),
+        toolbar::ImageFacts(ready(capped)).to_string(),
         "8192 × 4096 · RGBA u8"
     );
     let pixel = Probe {
@@ -53,25 +62,17 @@ fn the_facts_and_the_corner_say_what_holds() {
         sample: PixelSample::U8(Channels::Mono(7)),
     };
     for (view, probe, text) in [
-        (FullView::Ready(shown(UVec2::new(2, 2))), None, ""),
+        (ready(UVec2::new(2, 2)), None, ""),
+        (ready(UVec2::new(2, 2)), Some(pixel), "x 4 y 5 · 7"),
+        (ready(capped), None, "downscaled view"),
+        (coming(UVec2::new(2, 2)), None, "preparing full resolution"),
         (
-            FullView::Ready(shown(UVec2::new(2, 2))),
-            Some(pixel),
-            "x 4 y 5 · 7",
-        ),
-        (FullView::Ready(shown(capped)), None, "downscaled view"),
-        (
-            FullView::Coming(shown(UVec2::new(2, 2))),
-            None,
-            "preparing full resolution",
-        ),
-        (
-            FullView::Coming(shown(capped)),
+            coming(capped),
             Some(pixel),
             "downscaled view · preparing full resolution · x 4 y 5 · 7",
         ),
     ] {
-        let note = CornerNote { view: &view, probe };
+        let note = CornerNote { view, probe };
         assert_eq!(note.to_string(), text);
         assert_eq!(note.is_empty(), text.is_empty(), "{text}");
     }
@@ -117,11 +118,10 @@ impl PaneInputs {
         previews.settle(&mut h.assets());
     }
 
-    const fn look(&self, preferences: ViewerPreferences) -> ViewerLook<'_> {
+    const fn look(&self) -> ViewerLook<'_> {
         ViewerLook {
             over_picture: &self.scene.theme,
             checker: self.checker.tile(),
-            preferences,
         }
     }
 }
@@ -131,9 +131,8 @@ impl PaneInputs {
 struct ViewerFixture {
     h: Harness,
     inputs: PaneInputs,
-    preferences: ViewerPreferences,
     /// What the frames asked for.
-    out: Requests,
+    out: DocumentQueue,
     /// The record passes of the last frame.
     passes: Cell<u32>,
     /// The tab the pin asked for last.
@@ -152,7 +151,7 @@ impl ViewerFixture {
     /// [`Self::new`], its node having published nothing.
     fn empty(surface: UVec2) -> Self {
         let mut fixture = DocumentFixture::default();
-        let node = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+        let node = ProgramId::from(fixture.add(&preview_func::func()));
         let scene = GraphCtxFixture::over(fixture);
         let h = test_internals::mono_harness(surface);
         let checker = Checker::load(&mut h.assets(), &scene.theme);
@@ -164,8 +163,7 @@ impl ViewerFixture {
                 checker,
                 size: surface.as_vec2(),
             },
-            preferences: ViewerPreferences::default(),
-            out: Requests::default(),
+            out: DocumentQueue::default(),
             passes: Cell::new(0),
             pinned: Cell::new(None),
         }
@@ -183,7 +181,6 @@ impl ViewerFixture {
         let Self {
             h,
             inputs,
-            preferences,
             out,
             passes,
             pinned,
@@ -192,7 +189,6 @@ impl ViewerFixture {
         let report = h.frame_app(&mut ViewerFrame {
             viewers,
             inputs,
-            preferences,
             out,
             passes,
             pinned,
@@ -212,9 +208,8 @@ impl ViewerFixture {
 #[derive(Debug)]
 struct ViewerFrame<'a> {
     viewers: &'a mut [ImageViewer],
-    inputs: &'a PaneInputs,
-    preferences: &'a mut ViewerPreferences,
-    out: &'a mut Requests,
+    inputs: &'a mut PaneInputs,
+    out: &'a mut DocumentQueue,
     passes: &'a Cell<u32>,
     pinned: &'a Cell<Option<TabRef>>,
 }
@@ -228,7 +223,6 @@ impl App for ViewerFrame<'_> {
         actions: vec::Drain<'_, UiAction>,
         _: &mut Commands<UiAction>,
     ) {
-        let previews = &self.inputs.scene.previews;
         for action in actions {
             match action {
                 UiAction::Viewer { target, action } => {
@@ -237,21 +231,21 @@ impl App for ViewerFrame<'_> {
                         .iter_mut()
                         .find(|viewer| viewer.target == target);
                     let viewer = viewer.expect("a viewer on screen raised it");
-                    viewer.answer(window, action, previews);
+                    viewer.answer(window, action, &self.inputs.scene.previews);
                 }
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerBg(bg))) => {
-                    self.preferences.bg = bg;
+                    self.inputs.scene.preferences.viewer.bg = bg;
                 }
                 UiAction::App(AppCommand::Prefer(PreferenceEdit::ViewerFilter(to))) => {
-                    self.preferences.mag_filter = to;
+                    self.inputs.scene.preferences.viewer.mag_filter = to;
                 }
-                UiAction::Document(request) => self.out.document.push(request),
+                UiAction::Document(request) => self.out.push(request),
                 UiAction::Pin(tab) => self.pinned.set(Some(tab)),
                 action => panic!("no viewer raises {action:?}"),
             }
         }
         for viewer in &mut *self.viewers {
-            viewer.settle(previews, self.out);
+            viewer.settle(&self.inputs.scene.previews);
         }
     }
 
@@ -267,9 +261,9 @@ impl App for ViewerFrame<'_> {
                         .id_salt(idx)
                         .size(Sizing::FILL)
                         .show(ui, |ui| {
-                            let inputs = self.inputs;
-                            let look = inputs.look(*self.preferences);
-                            viewer.show(ui, inputs.scene.doc_ctx(), look, Some(inputs.size));
+                            let inputs = &*self.inputs;
+                            let ctx = inputs.scene.doc_ctx();
+                            viewer.show(ui, ctx, inputs.look(), Some(inputs.size));
                         });
                 }
             });
@@ -284,7 +278,7 @@ fn a_viewer_refits_only_for_another_size_of_image() {
     let mut viewer = f.viewer();
     let settle = |f: &mut ViewerFixture, viewer: &mut ImageViewer, image: USize2| {
         f.inputs.publish(&f.h, f.inputs.node, image);
-        viewer.settle(&f.inputs.scene.previews, &mut f.out);
+        viewer.settle(&f.inputs.scene.previews);
     };
     let framing = Some(Viewport {
         pan: Vec2::new(4.0, 5.0),
@@ -299,7 +293,7 @@ fn a_viewer_refits_only_for_another_size_of_image() {
     settle(&mut f, &mut viewer, USize2::new(3, 1));
     assert_eq!(viewer.view, None, "another size");
     viewer.view = framing;
-    viewer.settle(&PreviewStore::new(wake::internals::noop()), &mut f.out);
+    viewer.settle(&PreviewStore::new(wake::internals::noop()));
     assert_eq!(viewer.view, None, "no image");
 }
 
@@ -365,14 +359,14 @@ fn resolve_separates_no_entry_from_a_reason_there_is_no_image() {
     );
 
     // A good non-image value is not a failure, and reads as one thing a
-    // viewer can't show rather than as that value's own formatting.
+    // viewer can't show rather than as that value's own formatting, in the ink of an invitation.
     let text = StoredContent::Text("7".to_owned());
     let resolved = ShownSource::resolve(Some(&text));
     assert!(resolved.image().is_none());
-    assert_eq!(
-        resolved.hint(&ExecStatus::None).unwrap().to_string(),
-        "value is not an image"
-    );
+    assert!(matches!(
+        resolved.hint(&ExecStatus::None),
+        Some(PreviewMessage::Text(NOT_AN_IMAGE_HINT))
+    ));
 }
 
 /// The frame that first draws a viewer frames it in one pass against the pane it was handed, at the
@@ -451,11 +445,11 @@ fn a_drag_starts_from_the_fit_and_a_double_click_fits_again() {
         let source = ShownSource::resolve(f.inputs.scene.previews.get(f.inputs.node));
         let view = source.image().expect("an image is stored");
         let framing = viewer
-            .effective_view(ui, view.image(), Some(f.inputs.size))
+            .effective_view(ui, view, Some(f.inputs.size))
             .expect("a pane to fit in");
         let shown = Shown {
             ctx: f.inputs.scene.doc_ctx(),
-            look: f.inputs.look(f.preferences),
+            look: f.inputs.look(),
             size: Some(f.inputs.size),
             view,
         };
@@ -658,12 +652,12 @@ fn each_control_sets_what_it_says() {
         f.frame(&mut viewer);
         f.frame(&mut viewer);
         expected.bg = bg;
-        assert_eq!(f.preferences, expected, "{label}");
+        assert_eq!(f.inputs.scene.preferences.viewer, expected, "{label}");
     }
     for mag_filter in [ImageFilter::Linear, ImageFilter::Nearest] {
         f.click(&mut viewer, "filter");
         expected.mag_filter = mag_filter;
-        assert_eq!(f.preferences, expected);
+        assert_eq!(f.inputs.scene.preferences.viewer, expected);
     }
 
     f.click(&mut viewer, "pin");
@@ -671,25 +665,18 @@ fn each_control_sets_what_it_says() {
     assert_eq!(f.pinned.take(), Some(held));
 }
 
-/// A texture capped below its source draws where the source would: 100 % is one source pixel a
-/// display pixel, so a 200 × 100 source cut to 100 × 50 texels draws 200 × 100.
+/// 100 % is one source pixel a display pixel, whatever texture shows the source: at a scale of 1, a
+/// 200 × 100 source draws 200 × 100.
 #[test]
-fn a_capped_texture_draws_at_its_sources_size() {
+fn a_source_draws_at_its_own_size() {
     let h = test_internals::mono_harness(UVec2::new(800, 600));
-    let image = DrawableImage {
-        handle: h
-            .assets()
-            .load_image(&Image::blank(UVec2::new(100, 50)))
-            .expect("fits every GPU"),
-        texels: UVec2::new(100, 50),
-        native_size: UVec2::new(200, 100),
-        native_format: ColorFormat::RGB_U8,
-    };
-    assert_eq!(logical_size(&image, h.window()), Vec2::new(200.0, 100.0));
+    let drawn = logical_size(UVec2::new(200, 100), h.window());
+    assert_eq!(drawn, Vec2::new(200.0, 100.0));
 }
 
 /// The stretch toggle sets the shown preview's Display, one graph edit on the node's graph: Auto
-/// from Linear, and Linear from Auto; in a graph that takes no edit it asks for none. For a node
+/// from Linear, and Linear from Auto; in a graph that takes no edit it asks for none. A Display
+/// wired from the compound's input is set at the instance, whatever the compound takes. For a node
 /// with no Display it asks for the viewers' own stretch, and edits no graph.
 #[test]
 fn the_stretch_toggle_sets_the_previews_display() {
@@ -698,19 +685,34 @@ fn the_stretch_toggle_sets_the_previews_display() {
 
     let mut f = ViewerFixture::empty(UVec2::new(800, 600));
     let preview = f.inputs.node;
-    let func = preview_func::func(Arc::default());
+    let func = preview_func::func();
     let locked = CompoundId::from_u128(1);
-    let mut compound = Compound::new("Locked", Interface::default());
+    let interface = Interface::new(Ports {
+        inputs: vec![Numbered::new(
+            PortId::new(7),
+            InputDecl::optional("Display", DisplayStretch::DATA_TYPE),
+        )],
+        outputs: vec![],
+    });
+    let mut compound = Compound::new("Locked", interface);
     let inner = compound.graph.add_func_node(&func);
+    let wired = compound.graph.add_func_node(&func);
+    let passed = PortId::new(7);
+    let inputs_node = compound.graph.inputs_node();
+    compound.graph.set_input_binding(
+        InputPort::new(wired, preview_func::DISPLAY_PORT),
+        Binding::wire(inputs_node, passed),
+    );
     let document = f.inputs.scene.open.document_mut();
     internals::insert_compound(document, locked, compound);
     let instance = internals::add_instance(document, locked);
     let side = document.sides.get_mut(&locked).expect("it was inserted");
     side.marks.locked = true;
     let held = ProgramId::of(InstancePath::MAIN.child(instance), inner);
+    let wired = ProgramId::of(InstancePath::MAIN.child(instance), wired);
     // An instance is a node with no Display.
     let plain = ProgramId::from(instance);
-    for node in [preview, held, plain] {
+    for node in [preview, held, wired, plain] {
         f.inputs.publish(&f.h, node, USize2::new(64, 32));
     }
 
@@ -719,7 +721,7 @@ fn the_stretch_toggle_sets_the_previews_display() {
         f.frame(&mut viewer);
         f.frame(&mut viewer);
         f.click(&mut viewer, "stretch");
-        f.out.document.drain().collect::<Vec<_>>()
+        f.out.drain().collect::<Vec<_>>()
     };
     let display = |node: ProgramId| InputPort::new(node.node_id(), preview_func::DISPLAY_PORT);
     for (from, to) in [
@@ -729,9 +731,9 @@ fn the_stretch_toggle_sets_the_previews_display() {
         let document = f.inputs.scene.open.document_mut();
         let holds = Binding::Const(from.to_const());
         let graphs = &mut document.graphs;
-        graphs
-            .main_mut()
-            .set_input_binding(display(preview), holds.clone());
+        for input in [display(preview), InputPort::new(instance, passed)] {
+            graphs.main_mut().set_input_binding(input, holds.clone());
+        }
         let body = graphs.graph_mut(GraphId::Compound(locked));
         body.set_input_binding(display(held), holds);
         document.navigate(Navigation::StretchView {
@@ -739,19 +741,24 @@ fn the_stretch_toggle_sets_the_previews_display() {
             stretch: from,
         });
 
-        let requests = toggle(&mut f, preview);
-        let [
-            DocumentRequest::Graph {
-                graph: GraphId::Main,
-                intent: GraphIntent::SetInput { input, to: binding },
-                ..
-            },
-        ] = requests.as_slice()
-        else {
-            panic!("{from:?}: one input set of the main graph, not {requests:?}");
-        };
-        assert_eq!(*input, display(preview));
-        assert_eq!(*binding, Some(Binding::Const(to.to_const())));
+        for (node, holder) in [
+            (preview, display(preview)),
+            (wired, InputPort::new(instance, passed)),
+        ] {
+            let requests = toggle(&mut f, node);
+            let [
+                DocumentRequest::Graph {
+                    graph: GraphId::Main,
+                    intent: GraphIntent::SetInput { input, to: binding },
+                    ..
+                },
+            ] = requests.as_slice()
+            else {
+                panic!("{from:?}: one input set of the main graph, not {requests:?}");
+            };
+            assert_eq!(*input, holder);
+            assert_eq!(*binding, Some(Binding::Const(to.to_const())));
+        }
         let refused = toggle(&mut f, held);
         assert!(refused.is_empty(), "read-only: {refused:?}");
         let requests = toggle(&mut f, plain);

@@ -8,13 +8,15 @@ pub(crate) mod header;
 mod node_footer;
 mod node_menu;
 pub(super) mod node_record;
+pub(crate) mod port_glyph;
 pub(crate) mod port_row;
 pub(crate) mod preview_row;
 
 use std::mem;
 
 use palantir::{
-    Align, Border, CanvasScope, Configure, Panel, Shadow, Size, Text, TextWrap, Track, Visibility,
+    Align, Border, CanvasScope, Chrome, Configure, Panel, Shadow, Size, Text, TextWrap, Track,
+    Visibility,
 };
 
 use crate::core::document::graph_view::StackedNode;
@@ -24,10 +26,11 @@ use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
-use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
+use crate::gui::pane::graph_ui::probe::stroke_probe::StrokeProbe;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::theme::{CardTier, Theme};
+use crate::gui::pane::node_parts::run_status::RunStatus;
+use crate::gui::theme::Theme;
 use crate::gui::ui_action::Ui;
 
 /// What the recorder of every graph node keeps for the next pass, scratch alone; `draw_all` is the
@@ -50,7 +53,7 @@ impl NodeUi {
         &mut self,
         canvas: &mut CanvasScope<'_, Ui>,
         draw_ctx: DrawCtx<'_>,
-        probe: &mut BreakerProbe<'_>,
+        probe: &mut StrokeProbe<'_>,
     ) {
         // Paint back-to-front, so the last item drawn is frontmost; `GraphIntent::Raise` lifts a
         // clicked item past the rest.
@@ -63,12 +66,12 @@ impl NodeUi {
         //
         // Swapped out for the sweep because each node hands the whole `NodeUi` to its widget.
         let mut order = mem::take(&mut self.paint_order);
-        let graph_ctx = draw_ctx.graph_ctx();
-        let geometry = draw_ctx.geometry();
+        let graph_ctx = draw_ctx.graph_ctx;
+        let geometry = draw_ctx.geometry;
         graph_ctx.paint_order(&mut order);
         for &StackedNode { node_id, placement } in &order {
             let world = geometry.node_world_rect(node_id, placement.pos);
-            if !draw_ctx.cull().keeps_node(world)
+            if !draw_ctx.cull.keeps_node(world)
                 && !canvas
                     .ui()
                     .is_focus_within(wid::body(graph_ctx.graph(), node_id))
@@ -76,8 +79,8 @@ impl NodeUi {
             {
                 // A breaker that panned or zoomed mid-stroke still cuts what it crossed out of
                 // view: culled is unpainted, not unprobed.
-                if world.is_some_and(|rect| probe.crosses_rect(rect)) {
-                    probe.mark_broken_node(node_id);
+                if let Some(body) = world {
+                    probe.cuts_node(node_id, body);
                 }
                 continue;
             }
@@ -97,7 +100,7 @@ impl NodeUi {
         ui: &mut Ui,
         node_ctx: NodeCtx<'_>,
         draw_ctx: DrawCtx<'_>,
-        probe: &mut BreakerProbe<'_>,
+        probe: &mut StrokeProbe<'_>,
     ) {
         let (theme, node) = (node_ctx.theme(), node_ctx);
         let body = wid::body(node.graph_ctx.graph(), node.node_id);
@@ -113,29 +116,22 @@ impl NodeUi {
         // for deletion on release. The rect is the `node_world_rect` the cull and rubber band test,
         // so all three agree even when the document moved the node under a live gesture. A node
         // never recorded has no size, so the breaker can't catch it until next frame.
-        let world = draw_ctx.geometry().node_world_rect(node.node_id, node.pos);
-        let broken = world.is_some_and(|rect| probe.crosses_rect(rect));
-        if broken {
-            probe.mark_broken_node(node.node_id);
-        }
+        let world = draw_ctx.geometry.node_world_rect(node.node_id, node.pos);
+        let broken = world.is_some_and(|body| probe.cuts_node(node.node_id, body));
         let hover = wid::hover(ui, node.graph_ctx.graph(), node.node_id);
         let selected = draw_ctx.is_selected(ItemId::Node(node_ctx.node_id));
         // The border width is always the selection width so selecting never resizes the node
-        // (stroke folds into padding). Only the color changes: the breaker alarm wins, then the
-        // ghost node's color, then `Theme::card_border`'s selected or resting.
+        // (stroke folds into padding). Only the color changes.
         let border_width = theme.card.border_width;
-        let tier = if broken {
-            CardTier::Broken
-        } else if selected {
-            CardTier::Selected
-        } else {
-            CardTier::Resting
-        };
-        let border = if node.ghost() && tier != CardTier::Broken {
+        let border = if broken {
+            theme.canvas.wire_broken
+        } else if node.ghost() {
             // A ghost node for a node whose func is gone from the library reads as broken but deletable.
             theme.status.error
+        } else if selected {
+            theme.colors.accent
         } else {
-            theme.card_border(tier)
+            theme.card.border
         };
         // One slot: live status outranks the ambient elevation shadow.
         let shadow = node_shadow(theme, node.exec_status());
@@ -165,8 +161,7 @@ impl NodeUi {
             .id(body)
             .visibility(visibility)
             .chrome(
-                theme
-                    .card_chrome()
+                Chrome::rounded(theme.card.fill, theme.radius.card)
                     .with_border(Border::new(border, border_width))
                     .with_shadow(shadow),
             )
@@ -186,7 +181,7 @@ impl NodeUi {
                         }
                         node_footer::show(ui, &record);
                     });
-                if draw_ctx.detail() == DetailLevel::Title
+                if draw_ctx.detail == DetailLevel::Title
                     && let Some(rect) = world
                 {
                     let stroke = 2.0 * border_width;
@@ -233,7 +228,7 @@ fn standing_title(ui: &mut Ui, node: NodeCtx<'_>, size: Size) {
 /// The node body's one shadow: the status frame for a last-run outcome that asks for attention,
 /// in place of the resting shadow every card casts.
 const fn node_shadow(theme: &Theme, status: &ExecStatus) -> Shadow {
-    match theme.exec_frame(status) {
+    match RunStatus::new(status).hue(theme) {
         Some(color) => theme.elevation.frame(color),
         None => theme.elevation.resting,
     }

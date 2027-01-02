@@ -1,14 +1,13 @@
 use std::time::Duration;
 
-use palantir::{CloseShown, SrgbaU8};
-use scenarium::{CustomTypeId, EnumId, PortId};
+use palantir::{Chrome, CloseShown, Corners, Spacing, SrgbaU8};
+use scenarium::{CustomTypeId, EnumId};
 use static_assertions::assert_not_impl_any;
 
 use super::*;
-use crate::core::worker_record::SkipCause;
 use crate::gui::theme::hover::Hover;
+use crate::gui::theme::palette::Palette;
 use crate::gui::theme::themes::Themes;
-use crate::gui::widgets::port_glyph;
 
 assert_not_impl_any!(Theme: Copy);
 assert_not_impl_any!(AppColors: Copy);
@@ -20,7 +19,7 @@ assert_not_impl_any!(TypeColors: Copy);
 assert_not_impl_any!(ConstEditorTheme: Copy);
 
 /// Pin which palette role reaches which field in each scheme, plus the non-trivial palantir tweak,
-/// so a regression in `Theme::build`'s wiring or `palantir_bridge::theme` fails loudly. Checked
+/// so a regression in `SchemeTheme::new`'s wiring or `palantir_bridge::theme` fails loudly. Checked
 /// against the loaded palette, not hex literals: the values are the palette's to choose, but
 /// landing `element_strong` in `canvas.bg` is a bug.
 #[test]
@@ -362,7 +361,6 @@ fn the_accent_is_kept_for_the_selection_and_the_focus() {
         assert_eq!(theme.colors.link, theme.ink.text, "{scheme:?}");
         assert_eq!(palantir.widgets.tabs.cap_focused, theme.ink.muted);
         assert_eq!(theme.colors.accent, p.accent);
-        assert_eq!(theme.card_border(CardTier::Selected), p.accent);
         assert_eq!(palantir_bridge::palette(&p).border_focused, p.accent);
     }
 }
@@ -750,43 +748,6 @@ fn a_tab_chip_and_its_close_button_are_bare() {
     assert_eq!(tabs.close_shown, CloseShown::SelectedOrHovered);
 }
 
-/// Only a status that asks for attention frames the node: one in progress, one the run could
-/// not feed, and the one that failed. A good run, a cache hit and a node a failure stopped keep
-/// the resting shadow and the muted ink: a hue is left for what asks for attention.
-#[test]
-fn only_a_status_that_asks_for_attention_frames_the_node() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let s = &theme.status;
-    let cases = [
-        (ExecStatus::None, None, theme.ink.muted),
-        (ExecStatus::Cached, None, theme.ink.muted),
-        (ExecStatus::Executed(0.5), None, theme.ink.muted),
-        (
-            ExecStatus::Skipped(SkipCause::Upstream),
-            None,
-            theme.ink.muted,
-        ),
-        (
-            ExecStatus::Running {
-                since: std::time::Instant::now(),
-                step: None,
-            },
-            Some(s.busy),
-            s.busy,
-        ),
-        (
-            ExecStatus::MissingInputs(vec![PortId::new(1)]),
-            Some(s.warning),
-            s.warning,
-        ),
-        (ExecStatus::Errored(None), Some(s.error), s.error),
-    ];
-    for (status, frame, ink) in cases {
-        assert_eq!(theme.exec_frame(&status), frame, "{status:?} frame");
-        assert_eq!(theme.exec_ink(&status), ink, "{status:?} ink");
-    }
-}
-
 /// No untyped port takes a hue a run status, an alarm or a data type spends: an event is not the
 /// Bool and error red, and an untyped input is not the String and success green, so a port on a
 /// framed node reads as a port, and an untyped input as no type. Busy is left out: it and the
@@ -851,33 +812,6 @@ fn a_wash_composites_on_the_encoded_values() {
         color::wash(theme.status.error, 0.0, theme.canvas.bg).to_srgba8(),
         SrgbaU8::hex(0x141414)
     );
-}
-
-/// A port glyph hangs on the body's edge and takes no room in its cell, so every label starts at
-/// the column inset, the border plus `space.md`, as the header's title does: the glyph's left
-/// edge sits a radius out from the body's edge, and its margins, width and the cell's gap sum to
-/// zero, for the plain 12 px circle, a required input's bigger one, and on either side.
-#[test]
-fn a_port_glyph_hangs_on_the_edge_and_leaves_its_label_at_the_inset() {
-    let theme = Theme::new(ColorScheme::Dark);
-    let inset = theme.card.border_width + theme.port.col_pad_x;
-    assert_eq!(inset, theme.card.border_width + theme.space.md);
-    // A required input's disc: the 12 px port and a 2 px ring each side, 12 + 2 × 2 = 16.
-    let enlarged = port_glyph::enlarged_diameter(theme.port.size, theme.stroke.line);
-    assert_eq!(enlarged, 16.0);
-    for radius in [theme.port.radius(), enlarged * 0.5] {
-        let input = theme.port_margin(PortKind::Input, radius);
-        let [left, _, right, _] = input.to_array();
-        // From the body's outer edge: the cell starts at the inset, the glyph a margin before it.
-        assert_eq!(inset + left, -radius, "the glyph's center is on the edge");
-        assert_eq!(
-            left + 2.0 * radius + right + theme.space.xs,
-            0.0,
-            "{radius}"
-        );
-        let output = theme.port_margin(PortKind::Output, radius);
-        assert_eq!(output.to_array(), [right, 0.0, left, 0.0], "mirrored");
-    }
 }
 
 /// A wire is never thinner than 2.5 px on screen: at 50 % its world width doubles to 5 so the

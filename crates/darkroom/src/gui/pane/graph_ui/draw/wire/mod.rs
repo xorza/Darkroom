@@ -16,16 +16,15 @@ use glam::Vec2;
 use palantir::{ColorRamp, CubicBezier, Dash, LineCap, RgbaF32, Shape, Stroke};
 use scenarium::GhostSource;
 
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::wire_key::DataWire;
 use crate::core::document::wire_key::WireKey;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
-use crate::gui::pane::graph_ui::probe::breaker_probe::BreakerProbe;
-use crate::gui::pane::graph_ui::probe::tie_probe::TieProbe;
+use crate::gui::pane::graph_ui::probe::stroke_probe::{StrokeProbe, WireHit};
 use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
 use crate::gui::pane::graph_ui::scene::wire::{BEZIER_SAMPLES, Wire, WireForm};
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
 use crate::gui::ui_action::Ui;
@@ -82,28 +81,26 @@ impl From<RgbaF32> for WirePaint {
 }
 
 /// The per-frame inputs both wire renderers need, built once in
-/// [`crate::gui::pane::graph_ui::GraphUi::record_canvas`] and passed by `&mut`, so the breaker
+/// [`crate::gui::pane::graph_ui::GraphUi::record_canvas`] and passed by `&mut`, so the stroke's
 /// probe reborrows into each renderer in turn. The canvas-wide half is [`DrawCtx`], as the wires
 /// record in the same pass as the node bodies.
 #[derive(Debug)]
-pub(crate) struct WirePass<'a, 'p, 't> {
+pub(crate) struct WirePass<'a, 'p> {
     pub(crate) draw_ctx: DrawCtx<'a>,
-    pub(crate) probe: &'a mut BreakerProbe<'p>,
-    pub(crate) tie_line: &'a mut TieProbe<'t>,
+    pub(crate) probe: &'a mut StrokeProbe<'p>,
     /// The wire a hovered entry of a tie's menu names, which paints lit.
     pub(crate) lit: Option<WireKey>,
     pub(crate) emphasis: &'a WireEmphasis,
     pub(crate) ties: &'a TieLayout,
 }
 
-impl WirePass<'_, '_, '_> {
+impl WirePass<'_, '_> {
     fn wire_width(&self) -> f32 {
         self.draw_ctx.theme().canvas.wire_at(self.draw_ctx.zoom())
     }
 
     /// Culls, probes, tiers and paints one committed wire, its `pieces` in order from its output
-    /// end, reporting whether the breaker crossed it. Shared by both renderers so they can't drift
-    /// in culling, emphasis, or alarm color.
+    /// end. Shared by both renderers so they can't drift in culling, emphasis, or alarm color.
     ///
     /// A wire the cull drops is still probed, as a stroke can pan or zoom its crossings out of
     /// view; only its paint is skipped, and with it what its paint alone reads: whether it is
@@ -113,7 +110,7 @@ impl WirePass<'_, '_, '_> {
         ui: &mut Ui,
         pieces: &[Wire],
         ends: WireEnds<impl FnOnce() -> WireTint>,
-    ) -> bool {
+    ) {
         let WireEnds {
             wire: key,
             tint,
@@ -128,14 +125,14 @@ impl WirePass<'_, '_, '_> {
                     .ghost_dash_at(self.draw_ctx.zoom()),
             ),
         };
-        let cull = self.draw_ctx.cull();
+        let cull = self.draw_ctx.cull;
         // Probed whole, off-screen pieces too: a stroke that pans or zooms mid-gesture still cuts
         // what it crossed out of view.
-        let broken = pieces.iter().any(|piece| self.probe.crosses_wire(piece));
-        let crossed = self.tie_line.cross_wire(key, pieces);
+        let hit = self.probe.hit_wire(key, pieces);
         if !pieces.iter().any(|piece| cull.keeps_rect(piece.hull())) {
-            return broken;
+            return;
         }
+        let broken = hit == WireHit::Cut;
         let mark = match (broken, self.hover(ui, key)) {
             (true, _) => WireMark::Broken,
             (false, Hover::Over) => WireMark::EndpointHovered,
@@ -152,7 +149,7 @@ impl WirePass<'_, '_, '_> {
         };
         for (idx, (piece, share)) in pieces.iter().zip(shares(pieces)).enumerate() {
             // The piece a tie line crosses keeps its own paint at the emphasized width.
-            let crossed = crossed.is_some_and(|crossing| crossing.piece == idx);
+            let crossed = hit == WireHit::Tied { piece: idx };
             if !crossed && !cull.keeps_rect(piece.hull()) {
                 continue;
             }
@@ -177,13 +174,12 @@ impl WirePass<'_, '_, '_> {
                     .with_cap(LineCap::Round),
             );
         }
-        broken
     }
 
     /// Whether `wire` reads as hovered: an endpoint glyph or a tie on it is, or a tie's menu names
     /// it.
     fn hover(&self, ui: &Ui, wire: WireKey) -> Hover {
-        let graph_ctx = self.draw_ctx.graph_ctx();
+        let graph_ctx = self.draw_ctx.graph_ctx;
         Hover::from(
             self.draw_ctx.wire_end_hovered(wire)
                 || self.lit == Some(wire)
@@ -193,7 +189,7 @@ impl WirePass<'_, '_, '_> {
 
     /// Paints every committed data wire the cull keeps.
     pub(crate) fn draw_data_wires(&mut self, ui: &mut Ui) {
-        let graph_ctx = self.draw_ctx.graph_ctx();
+        let graph_ctx = self.draw_ctx.graph_ctx;
         for (input, output) in graph_ctx.wires() {
             let key = WireKey::Data(DataWire { output, input });
             self.draw_committed(ui, key, WireForm::Live, || {
@@ -206,7 +202,7 @@ impl WirePass<'_, '_, '_> {
     /// swatch runs the whole curve.
     pub(crate) fn draw_event_wires(&mut self, ui: &mut Ui) {
         let tint = WireTint::flat(self.draw_ctx.theme().port.event);
-        for subscription in self.draw_ctx.graph_ctx().subscriptions() {
+        for subscription in self.draw_ctx.graph_ctx.subscriptions() {
             self.draw_committed(ui, WireKey::Event(subscription), WireForm::Live, || tint);
         }
     }
@@ -215,7 +211,7 @@ impl WirePass<'_, '_, '_> {
     /// ports and ghost ports it names, through the ties it was in. The breaker cuts one as it cuts
     /// a wire.
     pub(crate) fn draw_ghost_wires(&mut self, ui: &mut Ui) {
-        let graph_ctx = self.draw_ctx.graph_ctx();
+        let graph_ctx = self.draw_ctx.graph_ctx;
         let ghosts = graph_ctx.body().ghost_wiring();
         for (input, ghost) in ghosts.bindings() {
             let GhostSource::Wire { output, saved } = &ghost.source else {
@@ -240,8 +236,7 @@ impl WirePass<'_, '_, '_> {
         }
     }
 
-    /// Draws the wire `key` names through its ties, and marks it when the breaker crosses it. One
-    /// with an end not measured yet draws nothing.
+    /// Draws the wire `key` names through its ties. One with an end not measured yet draws nothing.
     fn draw_committed(
         &mut self,
         ui: &mut Ui,
@@ -249,7 +244,7 @@ impl WirePass<'_, '_, '_> {
         form: WireForm,
         tint: impl FnOnce() -> WireTint,
     ) {
-        let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx(), self.draw_ctx.geometry());
+        let (graph_ctx, geometry) = (self.draw_ctx.graph_ctx, self.draw_ctx.geometry);
         let Some(WireSpan { start, end }) = WireSpan::of(geometry, graph_ctx, key, form) else {
             return;
         };
@@ -260,9 +255,7 @@ impl WirePass<'_, '_, '_> {
             tint,
             form,
         };
-        if self.draw_wire(ui, pieces, ends) {
-            self.probe.mark_broken_wire(key);
-        }
+        self.draw_wire(ui, pieces, ends);
     }
 }
 

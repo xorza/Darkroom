@@ -2,11 +2,10 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Shortcut, Spacing,
-    StatefulLook, TextInput, TextStyleOverrides, TextWrap, WidgetId, WidgetLook, fmt,
+    Button, Configure, Rect, Response, RgbaF32, Shortcut, Spacing, TextInput, TextWrap, WidgetId,
+    fmt,
 };
 
-use crate::gui::command::Command;
 use crate::gui::theme::Theme;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::support;
@@ -53,19 +52,10 @@ impl Chip {
         }
     }
 
-    /// A chip that raises `command`: its tooltip is the command's label, then its chord,
-    /// "Run · Ctrl+R".
-    pub(crate) const fn command(wid: WidgetId, command: Command) -> Self {
-        Self {
-            wid,
-            tooltip: command.spec().label,
-            shortcut: command.keys(),
-            selected: false,
-            disabled: false,
-            idle_glyph: None,
-            ink: None,
-            word: None,
-        }
+    /// The chord that does what the chip does, after its tooltip's words: "Run · Ctrl+R".
+    pub(crate) const fn shortcut(mut self, shortcut: Option<Shortcut>) -> Self {
+        self.shortcut = shortcut;
+        self
     }
 
     /// Whether the chip shows its on state: a wash of its ink under a glyph in it. Default `false`.
@@ -117,7 +107,8 @@ impl Chip {
         draw_glyph: impl FnOnce(&mut Recorder, f32, RgbaF32),
     ) -> Response {
         let s = theme.icon.toolbar.side();
-        let style = self.style(theme);
+        let ink = self.ink.unwrap_or(theme.ink.text);
+        let style = support::toggle_looks(theme, ink, theme.radius.card);
         let idle = self.idle_glyph.filter(|_| !self.selected && !self.disabled);
         let button = match self.word {
             None => Button::unlabeled().size(s),
@@ -139,34 +130,5 @@ impl Chip {
         };
         support::tooltip_after(ui, &button, Some(tooltip));
         button
-    }
-
-    /// The chip's looks: off, no fill, lifting under the pointer under the idle glyph; on, the wash of
-    /// its ink under a glyph in it; disabled, either with its glyph in the disabled ink.
-    fn style(&self, theme: &Theme) -> ButtonTheme {
-        let ink = self.ink.unwrap_or(theme.ink.text);
-        let look = |fill: Option<RgbaF32>, glyph: RgbaF32| WidgetLook {
-            chrome: Chrome::rounded(
-                fill.map_or(Brush::TRANSPARENT, Brush::from),
-                theme.radius.card,
-            ),
-            text: TextStyleOverrides::NONE.with_color(glyph),
-        };
-        let rest = look(None, theme.ink.muted);
-        let lit = look(Some(theme.card.lift), ink);
-        let on = look(Some(theme.on_fill(ink, false)), ink);
-        let on_lit = look(Some(theme.on_fill(ink, true)), ink);
-        let off = look(None, theme.ink.disabled);
-        let on_off = look(Some(theme.on_fill(ink, false)), theme.ink.disabled);
-        support::flush_button(
-            StatefulLook {
-                disabled: off,
-                ..support::hover_looks(rest, lit)
-            },
-            StatefulLook {
-                disabled: on_off,
-                ..support::hover_looks(on, on_lit)
-            },
-        )
     }
 }

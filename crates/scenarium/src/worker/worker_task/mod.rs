@@ -14,7 +14,7 @@ use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::run_reporter::RunPhase;
 use crate::exec::report::run_reporter::RunReporter;
 use crate::identity::program_id::ProgramId;
-use crate::runtime::node_step::StepSink;
+use crate::runtime::node_sink::{NodeNews, NodeSink};
 use crate::worker::active_event_loop::ActiveEventLoop;
 use crate::worker::activity::{RunKind, WorkerActivity};
 use crate::worker::batch_intent::{BatchIntent, LoopCommand};
@@ -33,7 +33,7 @@ enum EventLoop {
     #[default]
     Off,
     /// Asked for, but the run that initializes its sources has not ended well: it is in flight, or
-    /// was cancelled or refused, and the next batch runs it again. Each repeat takes another
+    /// was cancelled, and the next batch runs it again. Each repeat takes another
     /// cancel, so no cancel means no repeat.
     Owed,
     Running(ActiveEventLoop),
@@ -83,8 +83,8 @@ enum FlushReporting {
     Sweep,
 }
 
-/// Where the worker's reports go: the host's callback, called in place on the worker task, and for a
-/// node's steps on the thread that reports them. Shared, as such a thread can outlive the task.
+/// Where the worker's reports go: the host's callback, called in place on the worker task, and for
+/// what a node says on the thread that says it. Shared, as such a thread can outlive the task.
 #[derive(Clone)]
 pub(crate) struct ReportSink(Arc<dyn Fn(WorkerReport) + Send + Sync>);
 
@@ -126,11 +126,14 @@ impl Drop for WorkerTask {
 impl WorkerTask {
     pub(crate) fn new(mailbox: Arc<Mailbox>, reports: ReportSink) -> Self {
         let mut engine = ExecEngine::default();
-        let steps = reports.clone();
-        engine.set_step_sink(StepSink::new(move |program_id, step| {
-            steps.publish(WorkerReport::Progress {
-                program_id,
-                phase: RunPhase::Working(step),
+        let nodes = reports.clone();
+        engine.set_node_sink(NodeSink::new(move |program_id, news| {
+            nodes.publish(match news {
+                NodeNews::Step(step) => WorkerReport::Progress {
+                    program_id,
+                    phase: RunPhase::Working(step),
+                },
+                NodeNews::Value(value) => WorkerReport::Published { program_id, value },
             });
         }));
         Self {
@@ -221,10 +224,13 @@ impl WorkerTask {
         let failures = self.engine.prune_store().await;
         if !failures.is_empty() {
             self.reports
-                .publish(WorkerReport::Error(WorkerError::CachePrune { failures }));
+                .publish(WorkerReport::Error(WorkerError::Prune { failures }));
         }
         if let Some(bytes) = self.intent.ram_headroom.take() {
             self.engine.set_ram_headroom(bytes);
+        }
+        if let Some(program_ids) = self.intent.hold.take() {
+            self.engine.hold_values(program_ids);
         }
 
         self.evict_cache().await;
@@ -279,7 +285,7 @@ impl WorkerTask {
         });
         if !failures.is_empty() {
             self.reports
-                .publish(WorkerReport::Error(WorkerError::CacheEviction { failures }));
+                .publish(WorkerReport::Error(WorkerError::Eviction { failures }));
         }
     }
 
@@ -319,15 +325,15 @@ impl WorkerTask {
             return;
         }
         self.reports
-            .publish(WorkerReport::Error(WorkerError::CacheFlush {
+            .publish(WorkerReport::Error(WorkerError::Flush {
                 failures,
                 unsupported,
             }));
     }
 
     /// Run the batch's seeds, which stay in the batch so their buffers come back to the mailbox; a
-    /// `Rebuild` starts the loop over the events the run armed, unless the run was cancelled or
-    /// refused, which leaves the loop owed.
+    /// `Rebuild` starts the loop over the events the run armed, unless the run was cancelled, which
+    /// leaves the loop owed.
     async fn execute(&mut self, transition: EventLoopTransition, kind: RunKind) {
         if self.mailbox.shutting_down() {
             return;
@@ -336,8 +342,7 @@ impl WorkerTask {
         let mut reporter = WorkerRunReporter {
             reports: &self.reports,
         };
-        let result = self
-            .engine
+        self.engine
             .execute(
                 ExecuteRequest {
                     seeds: &self.intent.seeds,
@@ -348,24 +353,15 @@ impl WorkerTask {
             )
             .await;
 
-        match result {
-            Ok(()) => {
-                let armed = mem::take(&mut self.outcome.armed_events);
-                if transition == EventLoopTransition::Rebuild && !self.outcome.cancelled {
-                    let active = ActiveEventLoop::start(armed, &self.mailbox, &self.epoch);
-                    self.event_loop = EventLoop::Running(active);
-                }
-                let activity = self.activity(None);
-                let summary = RunSummary::of(kind, activity, &mut self.outcome);
-                self.reports
-                    .publish(WorkerReport::Completed(Box::new(summary)));
-            }
-            Err(error) => {
-                self.report_activity(None);
-                self.reports
-                    .publish(WorkerReport::Error(WorkerError::Exec { error }));
-            }
+        let armed = mem::take(&mut self.outcome.armed_events);
+        if transition == EventLoopTransition::Rebuild && !self.outcome.cancelled {
+            let active = ActiveEventLoop::start(armed, &self.mailbox, &self.epoch);
+            self.event_loop = EventLoop::Running(active);
         }
+        let activity = self.activity(None);
+        let summary = RunSummary::of(kind, activity, &mut self.outcome);
+        self.reports
+            .publish(WorkerReport::Completed(Box::new(summary)));
     }
 
     /// Turn the loop off and answer whether it was on. A running one's tasks are joined, so none

@@ -28,7 +28,6 @@ use crate::containers::idx_set::IdxSet;
 use crate::data::const_value::ConstValue;
 use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::compile::compiled_graph::{CompiledGraph, ExecBinding, ExecInput};
-use crate::exec::error::{ExecError, ExecResult};
 use crate::exec::idx::{NodeIdx, OutputAddr, OutputIdx};
 use crate::exec::schedule::error::{RunScheduleValidationError, ScheduleCol};
 use crate::exec::seeds::RunSeeds;
@@ -298,12 +297,12 @@ impl RunSchedule {
     /// A [`RunSinks`](SpecialNode::RunSinks) node among a fired event's subscribers is not itself
     /// a root; it promotes the run to include every sink node ("when this event fires, re-run the
     /// whole graph").
-    fn collect_roots(&mut self, program: &CompiledGraph, seeds: &RunSeeds) -> ExecResult<()> {
-        // Node seeds: an id absent from the installed program is inconsistent caller state.
+    fn collect_roots(&mut self, program: &CompiledGraph, seeds: &RunSeeds) {
+        // A program and its seeds are one post, and an install drops the seeds its program lacks.
         for &program_id in &seeds.program_ids {
-            let Some(node_idx) = program.node(program_id) else {
-                return Err(ExecError::NodeSeedNotFound { program_id });
-            };
+            let node_idx = program
+                .node(program_id)
+                .expect("a node seed is in the installed program");
             self.add_root(node_idx, RootFlags::SEEDED);
         }
 
@@ -328,7 +327,7 @@ impl RunSchedule {
         }
 
         if !run_sinks && !seeds.event_sources {
-            return Ok(());
+            return;
         }
         // One sweep for both whole-graph seed kinds: sinks and nodes owning a subscribed event.
         for (node_idx, e_node) in program.e_nodes.iter_indexed() {
@@ -346,7 +345,6 @@ impl RunSchedule {
                 self.add_root(node_idx, RootFlags::EVENT_SOURCE);
             }
         }
-        Ok(())
     }
 
     /// A planned schedule is a unique post-order DFS whose bindings name valid outputs.

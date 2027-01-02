@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use palantir::Image as Raster;
 use scenarium::DynamicValue;
 
-use crate::gui::state::preview_store::preview_converter::Job;
+use crate::gui::state::preview_store::job::Job;
 
 /// Where the store queues jobs. The converter thread's [`Inbox`] ends once it is dropped.
 pub(super) struct Jobs(Arc<Shared>);
@@ -190,8 +190,8 @@ mod tests {
 
     use lens::DisplayStretch;
 
+    use crate::gui::state::preview_store::job::{Job, Ticket, Work};
     use crate::gui::state::preview_store::job_queue::queue;
-    use crate::gui::state::preview_store::preview_converter::{Job, Ticket, Work};
 
     fn job(program_id: ProgramId, ticket: Ticket, work: Work) -> Job {
         Job {

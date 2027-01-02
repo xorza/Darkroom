@@ -12,7 +12,6 @@
 //!   Cost: a loop whose event runs the sinks computes what a viewer shows each time.
 
 use std::mem;
-use std::sync::Arc;
 
 use scenarium::{
     DataType, Func, FuncId, InputDecl, Invocation, Library, NodeDecl, NodeId, OutputTap, PortId,
@@ -20,7 +19,6 @@ use scenarium::{
 };
 
 use crate::core::document::Document;
-use crate::core::worker_outbox::WorkerOutbox;
 
 pub(crate) const TAP_FUNC_ID: FuncId = FuncId::literal("e22ab065-b7ba-4c6e-b6c7-8f6d9877cc87");
 
@@ -29,17 +27,15 @@ const VALUE_PORT: PortId = PortId::new(1);
 /// What a tap's node id differs from its node's by: a random id's bits, so no node has it.
 const TAP_MASK: u128 = NodeId::literal("b9ca0574-2511-4127-9f09-1c1be18278e6").as_u128();
 
-/// The func a tap runs, publishing into `outbox` under the tap's own program node.
-pub(crate) fn func(outbox: Arc<WorkerOutbox>) -> Func {
+/// The func a tap runs, which publishes under the tap's own program node.
+pub(crate) fn func() -> Func {
     Func::builder(
         TAP_FUNC_ID,
         "View",
-        async_lambda!(
-            move |Invocation { ctx, inputs, .. }| { outbox = Arc::clone(&outbox) } => {
-                outbox.publish(ctx.cur_program_id(), mem::take(&mut inputs[0]));
-                Ok(())
-            }
-        ),
+        async_lambda!(|Invocation { ctx, inputs, .. }| {
+            ctx.publish(mem::take(&mut inputs[0]));
+            Ok(())
+        }),
     )
     .sink()
     .pure()

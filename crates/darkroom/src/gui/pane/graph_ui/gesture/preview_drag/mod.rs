@@ -13,12 +13,12 @@ use palantir::Modifiers;
 use scenarium::{NodeId, OutputPort};
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::port_ref::PortRef;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::core::edit::preview_spawn::PreviewSpawn;
 use crate::core::preview_func;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
 use crate::gui::pane::graph_ui::gesture::group_drag::{Grab, GrabStart};
-use crate::gui::port_ref::PortRef;
 
 /// Whether a drag off a port that began with `mods` held spawns a preview of an output, and is not
 /// a wire.
@@ -35,10 +35,10 @@ pub(crate) fn start(ctx: CanvasCtx<'_>, output: OutputPort) -> Option<GrabStart>
     if !graph_ctx.contains(output.node_id) {
         return None;
     }
-    let func = preview_func::registered(graph_ctx.library())?;
+    let func = preview_func::registered(graph_ctx.app.library)?;
     // A port that hasn't measured has no position to start from, so no node is created, rather
     // than stranding a card at the canvas origin.
-    let geometry = ctx.scene().geometry();
+    let geometry = &ctx.scene().geometry;
     let center = geometry.center(graph_ctx.view(), PortRef::from(output))?;
     let node_id = NodeId::unique();
     // A brand-new node is in no selection yet, so it drags alone; started at the port, so it grows

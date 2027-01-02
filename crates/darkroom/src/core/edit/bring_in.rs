@@ -12,66 +12,34 @@
 //!   of what comes out: a node its graph cannot hold here stays a ghost node, so the definition
 //!   travels whole. Refused: taking it in as the other file held it, which leaves the document a
 //!   graph the compile refuses.
+//! - **The nodes of a clip are read the same way, as the main graph that places its definitions**:
+//!   a wire, a constant or a subscription their ports no longer hold stays as a ghost under the
+//!   name the clip's manifest gives its port, and so does the wire that closes a loop. Refused:
+//!   leaving them to the edit gate, which takes a constant on a port that is gone for a broken
+//!   caller, and drops a wire without a word.
 //! - **A definition from another file loses its output paths**, its interface's defaults among
 //!   them, as a write inside a compound is one the receiver did not pick and cannot see; the input
-//!   takes the receiver's library default, as a new node's input does. A node pasted onto the canvas
+//!   takes the receiver's library default, as a new node's input does. So does each ghost that
+//!   holds a path, as nothing says it was no output. A node pasted onto the canvas
 //!   keeps its own, which is in view.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use scenarium::{
-    Binding, Compound, CompoundDigest, CompoundId, Graph, GraphId, GraphSet, InputPort, InputState,
-    Library, Manifest, NodeId, Scope, TypeNames,
+    Binding, CompoundDigest, CompoundId, Graph, GraphId, GraphSet, InputPort, InputState, Library,
+    NodeId, Repair, Scope, TypeNames,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::{CompoundSide, SideMarks};
-use crate::core::document::graph_view::GraphView;
-use crate::core::document::path_use::PathUse;
+use crate::core::document::carried::{Carried, CarriedSet};
+use crate::core::document::path_use::{self, PathUse};
 use crate::core::document::sync_state::{DefinitionDigest, SyncState};
 use crate::core::edit::compound_intent::NewCompound;
 
-/// A definition as it leaves its file, under the id that file holds it under: what of a compound
-/// travels, in a clip, a place from the library and an update.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Carried {
-    pub(crate) id: CompoundId,
-    pub(crate) compound: Compound,
-    pub(crate) view: GraphView,
-    pub(crate) locked: bool,
-}
-
-impl Carried {
-    /// Compound `id` of `graphs`, as it stands, with its side of `sides`; one a file gave none is
-    /// laid out anew.
-    ///
-    /// # Panics
-    /// If `graphs` holds no compound `id`.
-    pub(crate) fn of(
-        graphs: &GraphSet,
-        sides: &BTreeMap<CompoundId, CompoundSide>,
-        id: CompoundId,
-    ) -> Self {
-        let compound: Compound = graphs
-            .compound(id)
-            .expect("a carried compound is in its set")
-            .into();
-        let side = sides.get(&id);
-        Self {
-            id,
-            view: side.map_or_else(|| GraphView::new(&compound.graph), |side| side.view.clone()),
-            compound,
-            locked: side.is_some_and(|side| side.marks.locked),
-        }
-    }
-}
-
 /// What a definition came from. A library's is one a copy can sync with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CarriedFrom {
+enum CarriedFrom {
     Clip,
     Library,
 }
@@ -90,6 +58,15 @@ pub(crate) struct Entered {
     type_names: TypeNames,
     /// How many ghosts entering made of each definition, those with none left out.
     ghosted: HashMap<CompoundId, usize>,
+    /// How many it made of the graph that places them.
+    placing_ghosted: usize,
+}
+
+/// What a clip holds as this library takes it: its definitions, and the graph of its nodes.
+#[derive(Debug)]
+pub(crate) struct EnteredClip {
+    pub(crate) definitions: Entered,
+    pub(crate) placing: Graph,
 }
 
 /// A definition taken out of an [`Entered`], and how many ghosts entering made of it.
@@ -100,27 +77,58 @@ pub(crate) struct Taken {
 }
 
 impl Entered {
-    /// `carried`, in any order and each id once, read against `library` and `manifest`, the one of
-    /// their file. They reconcile together, as each resolves the instances it places against the
-    /// others.
-    pub(crate) fn parse(
-        carried: Vec<Carried>,
+    /// What a file of the library carried, its definitions in any order, read against `library`.
+    pub(crate) fn from_library(carried: CarriedSet, library: &Library) -> Self {
+        Self::parse(carried, Graph::default(), CarriedFrom::Library, library).definitions
+    }
+
+    /// What a clip carried, its definitions in any order, and the graph `placing` of its nodes,
+    /// read against `library`.
+    pub(crate) fn from_clip(carried: CarriedSet, placing: Graph, library: &Library) -> EnteredClip {
+        Self::parse(carried, placing, CarriedFrom::Clip, library)
+    }
+
+    /// They reconcile together, as each resolves the instances it places against the others.
+    fn parse(
+        carried: CarriedSet,
+        placing: Graph,
         from: CarriedFrom,
         library: &Library,
-        manifest: &Manifest,
-    ) -> Self {
+    ) -> EnteredClip {
+        let CarriedSet {
+            definitions: carried,
+            manifest,
+        } = carried;
         let mut set = GraphSet::default();
         for definition in &carried {
             set.insert_compound(definition.id, definition.compound.clone());
         }
         let theirs = set.clone();
+        *set.main_mut() = placing;
         let mut ghosted = HashMap::new();
-        for (graph, repairs) in set.reconcile(library, manifest).repairs {
-            let ghosts = repairs.iter().filter(|repair| repair.ghosts()).count();
-            if let GraphId::Compound(id) = graph
-                && ghosts > 0
-            {
-                ghosted.insert(id, ghosts);
+        let mut placing_ghosted = 0;
+        let repairs = set.reconcile(library, &manifest).repairs;
+        let dropped: HashMap<GraphId, Vec<InputPort>> = carried
+            .iter()
+            .map(|definition| {
+                let graph = GraphId::Compound(definition.id);
+                (graph, path_use::take_ghost_paths(set.graph_mut(graph)))
+            })
+            .collect();
+        for (graph, repairs) in repairs {
+            let stays = |repair: &Repair| match repair {
+                Repair::GhostedBinding { port, .. } => dropped
+                    .get(&graph)
+                    .is_none_or(|taken| !taken.contains(port)),
+                repair => repair.ghosts(),
+            };
+            let ghosts = repairs.iter().filter(|repair| stays(repair)).count();
+            match graph {
+                GraphId::Main => placing_ghosted = ghosts,
+                GraphId::Compound(_) if ghosts == 0 => {}
+                GraphId::Compound(id) => {
+                    ghosted.insert(id, ghosts);
+                }
             }
             for repair in repairs {
                 tracing::warn!(target: "darkroom::edit", "bringing in {graph:?}: {repair}");
@@ -148,7 +156,7 @@ impl Entered {
                 .expect("each carried definition is in the set")
                 .into();
         }
-        Self {
+        let entered = Self {
             digests: definitions
                 .iter()
                 .map(|definition| (definition.id, set.digest(definition.id)))
@@ -158,6 +166,11 @@ impl Entered {
             from,
             type_names: manifest.types().clone(),
             ghosted,
+            placing_ghosted,
+        };
+        EnteredClip {
+            definitions: entered,
+            placing: mem::take(set.main_mut()),
         }
     }
 
@@ -225,24 +238,13 @@ impl Entered {
         let mut brought = BroughtIn {
             compounds: Vec::with_capacity(incoming.len()),
             type_names: mem::take(&mut self.type_names),
+            ghosted: self.placing_ghosted,
             ids,
         };
         for definition in incoming.into_iter().rev() {
-            let Carried {
-                id,
-                mut compound,
-                view,
-                locked,
-            } = definition;
+            let id = definition.id;
+            let (mut compound, side) = definition.into_parts();
             brought.repoint(&mut compound.graph);
-            let side = CompoundSide {
-                view,
-                marks: SideMarks {
-                    locked,
-                    ..SideMarks::default()
-                },
-                ..CompoundSide::new(&compound.graph)
-            };
             brought.compounds.push(NewCompound {
                 id: brought.id(id),
                 compound,
@@ -274,8 +276,8 @@ fn placed_first(set: &GraphSet, carried: Vec<Carried>) -> Vec<Carried> {
         .map(|definition| (definition.id, definition))
         .collect();
     assert_eq!(left.len(), ids.len(), "each definition is carried once");
-    ids.into_iter()
-        .flat_map(|id| set.placed_first(id))
+    set.placed_first(ids)
+        .into_iter()
         .filter_map(|id| left.remove(&id))
         .collect()
 }
@@ -286,6 +288,8 @@ fn placed_first(set: &GraphSet, carried: Vec<Carried>) -> Vec<Carried> {
 pub(crate) struct BroughtIn {
     pub(crate) compounds: Vec<NewCompound>,
     pub(crate) type_names: TypeNames,
+    /// How many ghosts entering made of the nodes that place them, a clip's.
+    pub(crate) ghosted: usize,
     ids: HashMap<CompoundId, CompoundId>,
 }
 
@@ -341,24 +345,26 @@ fn entering_paths(scope: Scope<'_>, graph: &Graph) -> Vec<(InputPort, Option<Bin
 mod tests {
     use scenarium::{
         Binding, Compound, CompoundId, ConstValue, DataType, FileKindId, FileMode, FuncId,
-        InputDecl, InputPort, Interface, Library, Manifest, Node, Numbered, OutputPort, PortId,
-        Ports, internals,
+        GhostBinding, Graph, InputDecl, InputPort, InputState, Interface, Library, Manifest, Node,
+        Numbered, OutputPort, PortId, Ports, internals,
     };
 
     use glam::Vec2;
 
     use crate::core::document::Document;
+    use crate::core::document::carried::{Carried, CarriedSet};
     use crate::core::document::graph_view::GraphView;
     use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::document::route::Route;
     use crate::core::document::tie::{Tie, TieAngle, TieId};
     use crate::core::document::wire_key::{DataWire, WireKey};
-    use crate::core::edit::bring_in::{Carried, CarriedFrom, Entered};
+    use crate::core::edit::bring_in::Entered;
     use crate::core::edit::compound_intent::CompoundIntent;
+    use crate::core::edit::landing::Landing;
 
     /// An entering definition loses the constant on a file-to-write input, an instance's too, and
-    /// its interface's default for one; it keeps those of a file to read, and an empty path input of
-    /// a func takes the library's default.
+    /// its interface's default for one, and each ghost that holds a path; it keeps those of a file
+    /// to read, and an empty path input of a func takes the library's default.
     #[test]
     fn a_definition_that_enters_loses_its_output_paths() {
         let file = |mode| DataType::File {
@@ -403,6 +409,23 @@ mod tests {
         compound
             .graph
             .set_input_binding(instance_write, path("out.tif"));
+        // Each on a port the node lacks: a path and a number, kept as ghosts where they come from,
+        // then the same two live.
+        let gone = [7, 8, 9, 10].map(|port| InputPort::new(node, PortId::new(port)));
+        let number = Binding::Const(ConstValue::Int(7));
+        for (port, binding, live) in [
+            (gone[0], path("old.tif"), false),
+            (gone[1], number.clone(), false),
+            (gone[2], path("old.tif"), true),
+            (gone[3], number.clone(), true),
+        ] {
+            let state = if live {
+                InputState::Live(binding)
+            } else {
+                InputState::Ghost(GhostBinding::from(binding))
+            };
+            compound.graph.set_input_state(port, state);
+        }
         let id = CompoundId::from_u128(1);
         let carried = |id, compound: Compound| Carried {
             id,
@@ -415,12 +438,15 @@ mod tests {
             carried(inner, Compound::new("inner", interface)),
         ];
         let entered = || {
-            Entered::parse(
-                both.clone(),
-                CarriedFrom::Clip,
+            Entered::from_clip(
+                CarriedSet {
+                    definitions: both.clone(),
+                    manifest: Manifest::default(),
+                },
+                Graph::default(),
                 &library,
-                &Manifest::default(),
             )
+            .definitions
         };
         let brought = entered().bring_into(&Document::default(), [id]);
         let [placed, entering_outer] = brought.compounds.as_slice() else {
@@ -453,11 +479,19 @@ mod tests {
             ))),
             "a path input left empty takes the receiver's default"
         );
+        let entered_graph = &entering_outer.compound.graph;
+        let kept = InputState::Ghost(GhostBinding::from(number));
+        assert_eq!(
+            gone.map(|port| entered_graph.input_state(port)),
+            [InputState::Unbound, kept.clone(), InputState::Unbound, kept],
+            "a ghost that holds a path may hold an output"
+        );
+        assert_eq!(entering_outer.ghosted, 1, "the number that came in live");
 
         let mut document = Document::default();
         for new in brought.compounds {
             CompoundIntent::Add(Box::new(new))
-                .commit(&mut document, &library, &mut Vec::new())
+                .commit(&mut document, &library, &mut Landing::default())
                 .unwrap();
         }
         let again = entered().bring_into(&document, [id]);
@@ -498,17 +532,24 @@ mod tests {
             view,
             locked: false,
         };
-        let mut brought = Entered::parse(
-            vec![carried],
-            CarriedFrom::Clip,
+        let mut brought = Entered::from_clip(
+            CarriedSet {
+                definitions: vec![carried],
+                manifest: Manifest::default(),
+            },
+            Graph::default(),
             &fixture.library,
-            &Manifest::default(),
         )
+        .definitions
         .bring_into(&fixture.document, [id]);
         let new = brought.compounds.pop().unwrap();
         assert_eq!(new.side.view, whole);
         CompoundIntent::Add(Box::new(new))
-            .commit(&mut fixture.document, &fixture.library, &mut Vec::new())
+            .commit(
+                &mut fixture.document,
+                &fixture.library,
+                &mut Landing::default(),
+            )
             .unwrap();
         fixture.document.validate().unwrap();
     }
@@ -529,12 +570,15 @@ mod tests {
         };
         let entered = || {
             let both = vec![carried(outer, &enclosing), carried(inner, &theirs)];
-            Entered::parse(
-                both,
-                CarriedFrom::Clip,
+            Entered::from_clip(
+                CarriedSet {
+                    definitions: both,
+                    manifest: Manifest::default(),
+                },
+                Graph::default(),
                 &Library::default(),
-                &Manifest::default(),
             )
+            .definitions
         };
         let mut document = Document::default();
         let own = Compound::new("inner, ours", Interface::default());

@@ -14,15 +14,13 @@ use common::Id;
 use palantir::Window;
 use scenarium::GraphId;
 
-use crate::core::document::graph_revision::GraphRevision;
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::WireKey;
 use crate::core::open_document::OpenDocument;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_bg::CanvasBg;
 use crate::gui::pane::graph_ui::node_ui::NodeUi;
-use crate::gui::pane::graph_ui::probe::breaker_probe::CutMarks;
-use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
+use crate::gui::pane::graph_ui::probe::stroke_probe::{CutMarks, TieMarks};
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::tie_layout::{TieLayout, WireSpan};
 use crate::gui::pane::graph_ui::scene::wire::WireForm;
@@ -40,7 +38,7 @@ impl CanvasScenes {
     /// The scene the last record of `graph_ctx`'s graph left; `None` before its first.
     pub(crate) fn of<'a>(window: &'a Window, graph_ctx: GraphCtx<'_>) -> Option<&'a CanvasScene> {
         let held = window.singleton::<Self>()?;
-        if held.document != Some(graph_ctx.open().id()) {
+        if held.document != Some(graph_ctx.open.id()) {
             return None;
         }
         held.scenes.get(&graph_ctx.graph())
@@ -48,7 +46,7 @@ impl CanvasScenes {
 
     /// The scene a record of `graph_ctx`'s graph draws into.
     pub(crate) fn enter(&mut self, graph_ctx: GraphCtx<'_>) -> &mut CanvasScene {
-        self.belong_to(graph_ctx.open());
+        self.belong_to(graph_ctx.open);
         self.scenes.entry(graph_ctx.graph()).or_default()
     }
 
@@ -72,7 +70,7 @@ impl CanvasScenes {
 pub(crate) struct CanvasScene {
     /// Port centers and node sizes. It outlives what a pass shows: a culled node's ports still
     /// resolve off it.
-    pub(super) geometry: CanvasGeometry,
+    pub(crate) geometry: CanvasGeometry,
     pub(super) ties: TieLayout,
     /// What the strokes in flight cross, as the pass drew them.
     pub(super) cut: CutMarks,
@@ -86,49 +84,23 @@ pub(crate) struct CanvasScene {
     camera: Viewport,
     /// The definition revision the last pass drew, which the rects of the next are laid out from.
     recorded_at: Option<u64>,
-    /// The graph revision the node caches were last swept at; a node leaves only with a step that
-    /// moves it.
-    swept_at: Option<GraphRevision>,
 }
 
 impl CanvasScene {
-    pub(crate) const fn geometry(&self) -> &CanvasGeometry {
-        &self.geometry
-    }
-
-    pub(crate) const fn ties(&self) -> &TieLayout {
-        &self.ties
-    }
-
-    pub(crate) const fn cut(&self) -> &CutMarks {
-        &self.cut
-    }
-
-    pub(crate) const fn tied(&self) -> &TieMarks {
-        &self.tied
-    }
-
     pub(crate) const fn camera(&self) -> Viewport {
         self.camera
     }
 
     /// Whether every node of the document as it is now has a size here.
     pub(crate) fn has_measured(&self, graph_ctx: GraphCtx<'_>) -> bool {
-        self.recorded_at == Some(graph_ctx.open().definition_revision())
+        self.recorded_at == Some(graph_ctx.open.definition_revision())
             && !self.geometry.has_unmeasured()
     }
 
     /// Read the layout of the last pass, ahead of this one.
     pub(super) fn open_pass(&mut self, ui: &Ui, graph_ctx: GraphCtx<'_>) {
-        let (graph, open) = (graph_ctx.graph(), graph_ctx.open());
-        let revision = open.graph_revision(graph);
-        if self.swept_at != Some(revision) {
-            self.geometry
-                .retain_nodes(|node_id| graph_ctx.body().holds(node_id));
-            self.swept_at = Some(revision);
-        }
         self.geometry.rebuild(ui, graph_ctx, self.recorded_at);
-        self.recorded_at = Some(open.definition_revision());
+        self.recorded_at = Some(graph_ctx.open.definition_revision());
         self.cut.clear();
         self.tied.clear();
     }
@@ -154,7 +126,7 @@ mod tests {
     use crate::gui::pane::graph_ui::canvas_scene::{CanvasScene, CanvasScenes};
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
-    /// A canvas's node caches are swept only when its graph's revision moved: a node removed
+    /// A canvas's node caches are swept only when the definition revision moved: a node removed
     /// behind the edit pipeline's back stays cached, and a removal through it sweeps every node
     /// gone by then.
     #[test]

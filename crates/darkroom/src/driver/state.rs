@@ -5,9 +5,9 @@ use palantir::InspectedWidget;
 use palantir::ShownFrame;
 use palantir::{Rect, Sense};
 use scenarium::{
-    Binding, ConstValue, GhostNode, GhostSource, Graph, GraphId, InputPort, NodeDecl, NodeId,
-    NodeTriggers, OutputPort, PortId, ProgramId, SavedEvent, SavedPort, Scope, Subscription,
-    TriggerPort,
+    Binding, ConstValue, GhostSource, GhostSubscription, Graph, GraphId, InputPort, Library,
+    NodeDecl, NodeId, NodeRef, NodeTriggers, OutputPort, PortId, ProgramId, SavedEvent, SavedPort,
+    Scope, ShownTrigger, Subscription, TriggerPort,
 };
 use serde::Serialize;
 
@@ -17,8 +17,8 @@ use crate::core::worker_record::ExecStatus;
 use crate::driver::listed::Listed;
 use crate::driver::locator;
 use crate::gui::app::App;
+use crate::gui::graph_ctx::ghost_port::PortLabel;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::{PortKind, PortRef};
 
 /// The characters of a widget's text a report keeps: a scroll area's text is all its rows.
 pub const TEXT_CUT: usize = 120;
@@ -74,7 +74,7 @@ pub enum Note {
 /// One graph of the document.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GraphSummary {
-    /// `main`, or the compound's name.
+    /// `Main`, or the compound's name.
     pub name: String,
     /// Whether the window's commands act on this graph.
     pub active: bool,
@@ -340,38 +340,36 @@ impl Report<'_> {
         let graph = document.graphs.graph(id);
         let scope = document.graphs.scope(app.library(), id);
         let view = document.view(id);
-        let listed = |name: &str| nodes.is_none_or(|part| name.contains(part));
+        let names = GraphNames::of(document, app.library(), id);
+        let listed = |node_id| nodes.is_none_or(|part| names.node(node_id).contains(part));
         // By name, then id, as a reader looks a node up by its name.
-        let mut matching: Vec<_> = graph
-            .iter()
-            .filter(|node| listed(scope.title(node)))
-            .collect();
-        matching
-            .sort_unstable_by(|a, b| (scope.title(a), a.node_id).cmp(&(scope.title(b), b.node_id)));
+        let mut matching: Vec<_> = graph.iter().filter(|node| listed(node.node_id)).collect();
+        let by_name = |node: &NodeRef<'_>| (names.node(node.node_id), node.node_id);
+        matching.sort_unstable_by(|a, b| by_name(a).cmp(&by_name(b)));
         let selection: Vec<String> = view
             .selected
             .iter()
             .filter_map(|item| item.node())
-            .map(|node_id| node_title(graph, scope, node_id).to_owned())
+            .map(|node_id| names.node(node_id).to_owned())
             .collect();
         let ghost_nodes: Vec<GhostNodeSummary> = graph
             .ghost_nodes()
-            .filter(|(_, ghost)| listed(ghost.title()))
+            .filter(|&(node_id, _)| listed(node_id))
             .map(|(node_id, ghost)| GhostNodeSummary {
-                name: ghost.title().to_owned(),
+                name: names.node(node_id).to_owned(),
                 screen: self.screen(id, node_id),
                 reason: ghost.reason.to_string(),
                 was: ghost.saved.as_ref().map(|saved| saved.name.clone()),
             })
             .collect();
         GraphSummary {
-            name: graph_name(document, id).to_owned(),
+            name: document.graph_name(id).to_owned(),
             active: document.workspace().active() == id,
             nodes: Listed::first(
                 matching.into_iter().map(|node| {
                     let decl = scope.decl(&node);
                     NodeSummary {
-                        name: scope.title(&node).to_owned(),
+                        name: names.node(node.node_id).to_owned(),
                         func: decl.name().to_string(),
                         screen: self.screen(id, node.node_id),
                         details: detailed.then(|| NodeDetails {
@@ -381,11 +379,7 @@ impl Report<'_> {
                                 .iter()
                                 .map(|input| PortSummary {
                                     name: input.name.clone(),
-                                    binding: binding(
-                                        graph,
-                                        scope,
-                                        InputPort::new(node.node_id, input.id),
-                                    ),
+                                    binding: names.binding(InputPort::new(node.node_id, input.id)),
                                 })
                                 .collect(),
                             outputs: decl
@@ -416,13 +410,10 @@ impl Report<'_> {
                 .filter(|item| item.node().is_none())
                 .count(),
             ghost_nodes: Listed::first(ghost_nodes, &mut room.ghost_nodes),
-            ghosts: Listed::first(ghosts(graph, scope, listed), &mut room.ghosts),
+            ghosts: Listed::first(names.ghosts(listed), &mut room.ghosts),
             details: detailed.then(|| GraphDetails {
-                wires: Listed::first(wires(graph, scope, listed), &mut room.wires),
-                event_wires: Listed::first(
-                    event_wires(graph, scope, listed),
-                    &mut room.event_wires,
-                ),
+                wires: Listed::first(names.wires(listed), &mut room.wires),
+                event_wires: Listed::first(names.event_wires(listed), &mut room.event_wires),
                 pan: view.viewport.pan,
                 zoom: view.viewport.zoom,
             }),
@@ -445,21 +436,6 @@ impl Report<'_> {
     }
 }
 
-/// What a report calls the graph `id`: `main`, or the compound's name.
-pub(crate) fn graph_name(document: &Document, id: GraphId) -> &str {
-    match id {
-        GraphId::Main => "main",
-        GraphId::Compound(compound) => {
-            &document
-                .graphs
-                .compound(compound)
-                .expect("the set holds each graph it lists")
-                .decl
-                .name
-        }
-    }
-}
-
 /// The triggers a node of `decl` shows, by id and name.
 pub(crate) fn triggers(decl: NodeDecl<'_>) -> Vec<(PortId, &str)> {
     match decl.triggers() {
@@ -470,18 +446,6 @@ pub(crate) fn triggers(decl: NodeDecl<'_>) -> Vec<(PortId, &str)> {
             .map(|event| (event.id, event.name.as_str()))
             .collect(),
     }
-}
-
-/// Each node `graph` shows a card of, by id and title: the nodes in its order, then the ghost
-/// nodes.
-pub(crate) fn cards<'a>(
-    graph: &'a Graph,
-    scope: Scope<'a>,
-) -> impl Iterator<Item = (NodeId, &'a str)> {
-    let nodes = graph
-        .iter()
-        .map(move |node| (node.node_id, node_title(graph, scope, node.node_id)));
-    nodes.chain(graph.ghost_nodes().map(|(id, ghost)| (id, ghost.title())))
 }
 
 impl From<&InspectedWidget> for UiWidget {
@@ -515,179 +479,155 @@ const fn rect(rect: Rect) -> [f32; 4] {
     [rect.min.x, rect.min.y, rect.size.w, rect.size.h]
 }
 
-/// `<node>.<output>`, by name, of an output a wire of `graph` takes.
-fn output_name(graph: &Graph, scope: Scope<'_>, output: OutputPort) -> String {
-    let node = graph
-        .find(output.node_id)
-        .expect("a wire's producer is in the graph");
-    let port = scope
-        .decl(node)
-        .ports()
-        .output(output.port)
-        .expect("a wire leaves a declared output");
-    format!("{}.{}", scope.title(node), port.name)
+/// What a graph holds as a report and a locator name it: each by what the editor shows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GraphNames<'a> {
+    document: &'a Document,
+    library: &'a Library,
+    id: GraphId,
+    graph: &'a Graph,
+    scope: Scope<'a>,
 }
 
-fn binding(graph: &Graph, scope: Scope<'_>, input: InputPort) -> Option<String> {
-    graph.wiring().binding(input).map(|binding| match binding {
-        Binding::Wire(output) => format!("wire from {}", output_name(graph, scope, *output)),
-        Binding::Const(value) => const_text(value),
-    })
-}
-
-/// A node of `graph` by its title, a ghost node's included.
-fn node_title<'a>(graph: &'a Graph, scope: Scope<'a>, node_id: NodeId) -> &'a str {
-    match graph.find(node_id) {
-        Some(node) => scope.title(node),
-        None => graph.ghost_node(node_id).map_or("?", GhostNode::title),
-    }
-}
-
-/// A port of `graph` by `<node>.<name>`, its name as [`Graph::shown_input`] finds it, else its
-/// number.
-fn ghost_end(graph: &Graph, scope: Scope<'_>, port: PortRef, saved: Option<&SavedPort>) -> String {
-    let shown = match port.kind {
-        PortKind::Input => graph.shown_input(scope, InputPort::new(port.node_id, port.port), saved),
-        PortKind::Output => {
-            graph.shown_output(scope, OutputPort::new(port.node_id, port.port), saved)
+impl<'a> GraphNames<'a> {
+    pub(crate) fn of(document: &'a Document, library: &'a Library, id: GraphId) -> Self {
+        Self {
+            document,
+            library,
+            id,
+            graph: document.graphs.graph(id),
+            scope: document.graphs.scope(library, id),
         }
-    };
-    let title = node_title(graph, scope, port.node_id);
-    match shown {
-        Some(shown) => format!("{title}.{}", shown.name),
-        None => format!("{title}.#{}", port.port),
     }
-}
 
-/// Where a subscription lands, by name: a node's own trigger by the node's title, an `Outputs`
-/// node's as `<node>.<event>`, and one its node does not show as `<node>.#<id>`.
-fn trigger_name(graph: &Graph, scope: Scope<'_>, trigger: TriggerPort) -> String {
-    let title = node_title(graph, scope, trigger.node_id);
-    let shown = graph
-        .find(trigger.node_id)
-        .map_or(NodeTriggers::None, |node| scope.decl(node).triggers());
-    if let NodeTriggers::PerEvent(events) = shown {
-        match events.iter().find(|event| event.id == trigger.trigger) {
-            Some(event) => format!("{title}.{}", event.name),
-            None => format!("{title}.#{}", trigger.trigger),
-        }
-    } else if trigger.trigger == TriggerPort::NODE {
-        title.to_owned()
-    } else {
-        format!("{title}.#{}", trigger.trigger)
+    /// A node or a ghost node the graph holds.
+    fn node(self, node_id: NodeId) -> &'a str {
+        let name = self.document.node_name(self.library, self.id, node_id);
+        name.expect("what a graph names it holds as a node or a ghost node")
     }
-}
 
-/// `<node>.<event> => <trigger>`, the event's name as [`Graph::shown_event`] finds it, else its
-/// number.
-fn event_wire(
-    graph: &Graph,
-    scope: Scope<'_>,
-    subscription: Subscription,
-    saved: Option<&SavedEvent>,
-) -> String {
-    let Subscription { event, trigger } = subscription;
-    let emitter = node_title(graph, scope, event.node_id);
-    let to = trigger_name(graph, scope, trigger);
-    match graph.shown_event(scope, event, saved) {
-        Some(name) => format!("{emitter}.{name} => {to}"),
-        None => format!("{emitter}.#{} => {to}", event.event),
+    /// Each node the graph shows a card of: the nodes in its order, then the ghost nodes.
+    pub(crate) fn cards(self) -> impl Iterator<Item = (NodeId, &'a str)> {
+        let nodes = self.graph.iter().map(|node| node.node_id);
+        let ghosts = self.graph.ghost_nodes().map(|(node_id, _)| node_id);
+        nodes
+            .chain(ghosts)
+            .map(move |node_id| (node_id, self.node(node_id)))
     }
-}
 
-/// The event wires with a node whose name `listed` keeps at either end, sorted by their text.
-fn event_wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut wires: Vec<String> = graph
-        .wiring()
-        .subscriptions()
-        .filter(|Subscription { event, trigger }| {
-            [event.node_id, trigger.node_id]
-                .iter()
-                .any(|&end| listed(node_title(graph, scope, end)))
-        })
-        .map(|subscription| event_wire(graph, scope, subscription, None))
-        .collect();
-    wires.sort_unstable();
-    wires
-}
+    /// `<node>.<input>`, `saved` being the port a ghost on it holds.
+    fn input(self, port: InputPort, saved: Option<&SavedPort>) -> String {
+        let shown = self.graph.shown_input(self.scope, port, saved);
+        let label = PortLabel::of(shown.map(|shown| shown.name), port.port);
+        format!("{}.{label}", self.node(port.node_id))
+    }
 
-/// The ghosts of `graph` with a node whose name `listed` keeps at either end, sorted by their text:
-/// the ghost wires, constants and subscriptions.
-fn ghosts(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<String> {
-    let wiring = graph.ghost_wiring();
-    let named = |node_id| listed(node_title(graph, scope, node_id));
-    let mut ghosts: Vec<String> = wiring
-        .bindings()
-        .filter(|(input, ghost)| {
-            let from = match &ghost.source {
-                GhostSource::Wire { output, .. } => Some(output.node_id),
-                GhostSource::Const(_) => None,
-            };
-            named(input.node_id) || from.is_some_and(named)
+    /// [`Self::input`] for an output.
+    fn output(self, port: OutputPort, saved: Option<&SavedPort>) -> String {
+        let shown = self.graph.shown_output(self.scope, port, saved);
+        let label = PortLabel::of(shown.map(|shown| shown.name), port.port);
+        format!("{}.{label}", self.node(port.node_id))
+    }
+
+    /// Where a subscription lands: a node's own trigger by the node alone, an `Outputs` node's as
+    /// `<node>.<event>`.
+    fn trigger(self, port: TriggerPort, saved: Option<&SavedEvent>) -> String {
+        let node = self.node(port.node_id);
+        let label = match self.graph.shown_trigger(self.scope, port, saved) {
+            Some(ShownTrigger::Own) => return node.to_owned(),
+            Some(ShownTrigger::Event(name)) => PortLabel::Named(name),
+            None => PortLabel::Numbered(port.trigger),
+        };
+        format!("{node}.{label}")
+    }
+
+    /// `<node>.<event> => <trigger>`, `ghost` being what the graph keeps of it as a ghost.
+    fn event_wire(self, subscription: Subscription, ghost: Option<&GhostSubscription>) -> String {
+        let Subscription { event, trigger } = subscription;
+        let saved = ghost.and_then(|ghost| ghost.event.as_ref());
+        let shown = self.graph.shown_event(self.scope, event, saved);
+        format!(
+            "{}.{} => {}",
+            self.node(event.node_id),
+            PortLabel::of(shown, event.event),
+            self.trigger(trigger, ghost.and_then(|ghost| ghost.trigger.as_ref()))
+        )
+    }
+
+    fn binding(self, input: InputPort) -> Option<String> {
+        let binding = self.graph.wiring().binding(input)?;
+        Some(match binding {
+            Binding::Wire(output) => format!("wire from {}", self.output(*output, None)),
+            Binding::Const(value) => const_text(value),
         })
-        .map(|(input, ghost)| {
-            let to = ghost_end(graph, scope, PortRef::from(input), ghost.input.as_ref());
-            match &ghost.source {
-                GhostSource::Wire { output, saved } => format!(
-                    "{} -> {to}",
-                    ghost_end(graph, scope, PortRef::from(*output), saved.as_ref())
-                ),
-                GhostSource::Const(value) => format!("{} -> {to}", const_text(value)),
-            }
-        })
-        .collect();
-    ghosts.extend(
-        wiring
-            .subscriptions()
-            .filter(|(Subscription { event, trigger }, _)| {
-                named(event.node_id) || named(trigger.node_id)
+    }
+
+    /// The wires with a node `listed` keeps at either end, sorted by their text, as a reader reads
+    /// them by name.
+    fn wires(self, listed: impl Fn(NodeId) -> bool) -> Vec<String> {
+        let bindings = self.graph.wiring().bindings();
+        let mut wires: Vec<String> = bindings
+            .filter_map(|(input, binding)| match binding {
+                Binding::Wire(output) => Some((*output, input)),
+                Binding::Const(_) => None,
             })
-            .map(|(subscription, ghost)| {
-                event_wire(graph, scope, subscription, ghost.event.as_ref())
-            }),
-    );
-    ghosts.sort_unstable();
-    ghosts
-}
-
-/// The wires with a node whose name `listed` keeps at either end, sorted by their text, as a reader
-/// reads them by name.
-fn wires(graph: &Graph, scope: Scope<'_>, listed: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut wires = Vec::new();
-    for node in graph.iter() {
-        let ports = scope.decl(&node).ports();
-        for (port, binding) in graph.wiring().bindings_on(node.node_id) {
-            if let Binding::Wire(output) = binding
-                && (listed(scope.title(&node))
-                    || graph
-                        .find(output.node_id)
-                        .is_some_and(|producer| listed(scope.title(producer))))
-            {
-                let input = ports
-                    .input(port.port)
-                    .expect("a wire enters a declared input");
-                wires.push(format!(
-                    "{} -> {}.{}",
-                    output_name(graph, scope, *output),
-                    scope.title(&node),
-                    input.name
-                ));
-            }
-        }
+            .filter(|(output, input)| listed(output.node_id) || listed(input.node_id))
+            .map(|(output, input)| {
+                let (from, to) = (self.output(output, None), self.input(input, None));
+                format!("{from} -> {to}")
+            })
+            .collect();
+        wires.sort_unstable();
+        wires
     }
-    wires.sort_unstable();
-    wires
+
+    /// [`Self::wires`] for the event wires.
+    fn event_wires(self, listed: impl Fn(NodeId) -> bool) -> Vec<String> {
+        let subscriptions = self.graph.wiring().subscriptions();
+        let mut wires: Vec<String> = subscriptions
+            .filter(|subscription| subscription.touches(&listed))
+            .map(|subscription| self.event_wire(subscription, None))
+            .collect();
+        wires.sort_unstable();
+        wires
+    }
+
+    /// [`Self::wires`] for the ghosts: the ghost wires, constants and subscriptions.
+    fn ghosts(self, listed: impl Fn(NodeId) -> bool) -> Vec<String> {
+        let wiring = self.graph.ghost_wiring();
+        let bindings = wiring
+            .bindings()
+            .filter(|&(input, ghost)| ghost.touches(input, &listed));
+        let mut ghosts: Vec<String> = bindings
+            .map(|(input, ghost)| {
+                let from = match &ghost.source {
+                    GhostSource::Wire { output, saved } => self.output(*output, saved.as_ref()),
+                    GhostSource::Const(value) => const_text(value),
+                };
+                format!("{from} -> {}", self.input(input, ghost.input.as_ref()))
+            })
+            .collect();
+        let subscriptions = wiring
+            .subscriptions()
+            .filter(|(subscription, _)| subscription.touches(&listed));
+        ghosts.extend(
+            subscriptions.map(|(subscription, ghost)| self.event_wire(subscription, Some(ghost))),
+        );
+        ghosts.sort_unstable();
+        ghosts
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use scenarium::{GraphId, NodeDecl, PortId};
 
-    use crate::core::document::internals::DocumentFixture;
+    use crate::core::document::Document;
+    use crate::core::document::internals::{DocumentFixture, insert_compound};
     use crate::core::runtime_library::RuntimeLibrary;
     use crate::core::status_log::{StatusFamily, StatusLog};
     use crate::core::worker_record::{ExecStatus, SkipCause};
-    use crate::driver::state::{NodeRun, Note, cut, trigger_name, wires};
+    use crate::driver::state::{GraphNames, NodeRun, Note, cut};
 
     /// A text up to the limit stays whole, and a longer one says how long it is; a character of
     /// several bytes counts as one.
@@ -707,11 +647,10 @@ mod tests {
     #[test]
     fn the_wires_are_sorted_and_filtered_by_either_end() {
         let fixture = DocumentFixture::sample();
-        let graphs = &fixture.document.graphs;
-        let (graph, scope) = (graphs.main(), graphs.scope(&fixture.library, GraphId::Main));
+        let names = GraphNames::of(&fixture.document, &fixture.library, GraphId::Main);
         // The sample wires get_a and get_b into sum, sum and get_b into mult, and mult into Print.
         assert_eq!(
-            wires(graph, scope, |_| true),
+            names.wires(|_| true),
             [
                 "get_a.out0 -> sum.in0",
                 "get_b.out0 -> mult.in1",
@@ -721,7 +660,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            wires(graph, scope, |name| name == "sum"),
+            names.wires(|node_id| names.node(node_id) == "sum"),
             [
                 "get_a.out0 -> sum.in0",
                 "get_b.out0 -> sum.in1",
@@ -778,14 +717,14 @@ mod tests {
     }
 
     /// A subscription's end reads as its node's title on the node's own trigger, with the event's
-    /// name on an `Outputs` node's, whose id 1 is an interface event's, and with the number on an
-    /// id the node lacks.
+    /// name on an `Outputs` node's, whose id 1 is an interface event's, by the name its ghost saved
+    /// on one the interface lost, and with the number where nothing names it.
     #[test]
     fn a_trigger_reads_as_its_node_or_with_its_id() {
         use scenarium::internals::stub_func;
         use scenarium::{
-            Compound, CompoundId, EventDecl, EventPorts, FuncId, GraphSet, Interface, Library,
-            Node, NodeId, Numbered, TriggerPort,
+            Compound, CompoundId, EventDecl, EventPorts, FuncId, Interface, Library, Node, NodeId,
+            Numbered, SavedEvent, TriggerPort,
         };
 
         let probe = stub_func(FuncId::unique(), "probe").sink().build();
@@ -802,17 +741,19 @@ mod tests {
         let sink = NodeId::unique();
         compound.graph.insert(sink, Node::from(&probe));
         let id = CompoundId::from_u128(1);
-        let mut set = GraphSet::default();
-        set.insert_compound(id, compound);
-        let (graph, scope) = (
-            set.graph(GraphId::Compound(id)),
-            set.scope(&library, GraphId::Compound(id)),
-        );
-        let name = |trigger| trigger_name(graph, scope, trigger);
+        let mut document = Document::default();
+        insert_compound(&mut document, id, compound);
+        let names = GraphNames::of(&document, &library, GraphId::Compound(id));
+        let name = |trigger| names.trigger(trigger, None);
         assert_eq!(name(TriggerPort::from(sink)), "probe");
         assert_eq!(name(TriggerPort::new(sink, PortId::new(7))), "probe.#7");
         let outer = |id| name(TriggerPort::new(outputs, PortId::new(id)));
         assert_eq!(outer(1), "Outputs.done");
         assert_eq!(outer(2), "Outputs.#2");
+        let saved = SavedEvent {
+            name: "lost".to_owned(),
+        };
+        let lost = TriggerPort::new(outputs, PortId::new(2));
+        assert_eq!(names.trigger(lost, Some(&saved)), "Outputs.lost");
     }
 }

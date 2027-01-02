@@ -39,6 +39,7 @@ use thiserror::Error;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::reach;
 use crate::core::document::wire_key::WireKey;
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
 use crate::core::edit::fragment;
@@ -257,7 +258,7 @@ pub(crate) fn collapse(
             .node_placements
             .get_mut(&node_id)
             .expect("a new definition places its boundary nodes")
-            .pos = Vec2::new(x, centroid.y);
+            .pos = reach::reachable(Vec2::new(x, centroid.y));
     }
     let instance = Node::instance(id);
 

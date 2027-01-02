@@ -17,8 +17,8 @@ use scenarium::{CompoundId, GraphId, InstancePath, NodeId};
 
 use crate::core::document::compound_side::ReadOnly;
 use crate::core::document::navigation::Navigation;
-use crate::core::document::sync_state::{DefinitionDigest, SyncState};
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::document::sync_state::SyncState;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark};
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::make_unique::MakeUnique;
 use crate::core::edit::plan::Plan;
@@ -72,8 +72,8 @@ impl fmt::Display for Names<'_> {
 
 /// What the library has under `compound`, as the pane's document meets it.
 pub(super) fn listing(graph_ctx: GraphCtx<'_>, compound: CompoundId) -> Listing<'_> {
-    let open = graph_ctx.open().canonical_path();
-    graph_ctx.shared().listing(compound, open)
+    let open = graph_ctx.open.canonical_path();
+    graph_ctx.app.shared.listing(compound, open)
 }
 
 impl LibraryActions {
@@ -86,7 +86,7 @@ impl LibraryActions {
         if self.standing.is_none()
             && let Listing::One(entry) = listing(graph_ctx, compound)
         {
-            let theirs = graph_ctx.shared().graphs(entry);
+            let theirs = graph_ctx.app.shared.graphs(entry);
             let state = SyncState::of(graph_ctx.document(), entry.id, theirs);
             self.standing = Some(Standing { at, state });
         }
@@ -103,7 +103,7 @@ impl LibraryActions {
     /// instance places it; Update, then Publish, which asks before it writes, while it differs from the
     /// library and follows it not; following the library; and the lock.
     pub(super) fn show(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, compound: CompoundId) {
-        let theme = graph_ctx.theme();
+        let theme = graph_ctx.app.theme;
         let document = graph_ctx.document();
         let ask = move |action| UiAction::Library { compound, action };
         if unique_instance(graph_ctx, compound).is_some() {
@@ -131,7 +131,7 @@ impl LibraryActions {
                 self.publish(ui, graph_ctx, entry);
             }
         }
-        if follows || listed.is_some_and(Listed::followable) {
+        if follows || listed.is_some_and(|listed| listed.state.followable()) {
             let tooltip = if follows {
                 "Follows the library \u{2014} click to make this copy local and edit it"
             } else {
@@ -152,9 +152,9 @@ impl LibraryActions {
             .selected(locked)
             .show_icon(ui, theme, compound_mark::read_only_icon(ReadOnly::Locked))
             .on_click(ui, move |_| {
-                UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetLocked {
+                UiAction::Document(DocumentRequest::Compound(CompoundIntent::SetMark {
                     id: compound,
-                    locked: !locked,
+                    to: Mark::Locked(!locked),
                 }))
             });
     }
@@ -165,7 +165,7 @@ impl LibraryActions {
     fn publish(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>, entry: &LibraryEntry) {
         let compound = entry.id;
         let ask = move |action| UiAction::Library { compound, action };
-        let theme = graph_ctx.theme();
+        let theme = graph_ctx.app.theme;
         Chip::new(
             library_wid(compound, "publish"),
             "Publish \u{2014} write this definition into the library file",
@@ -176,7 +176,7 @@ impl LibraryActions {
         let Some(PublishAsk { overwritten, .. }) = &self.publish_ask else {
             return;
         };
-        let path = graph_ctx.shared().path(entry);
+        let path = graph_ctx.app.shared.path(entry);
         // Formatted into the frame's arena, so an armed Publish builds no `String` a frame.
         let file = Path::new(path.file_name().unwrap_or(path.as_os_str())).display();
         let question = if overwritten.is_empty() {
@@ -210,7 +210,7 @@ impl LibraryActions {
     ) {
         let (graph_ctx, out) = (stage.ctx, &mut *stage.out);
         self.settle(graph_ctx, compound);
-        let (document, shared) = (graph_ctx.document(), graph_ctx.shared());
+        let (document, shared) = (graph_ctx.document(), graph_ctx.app.shared);
         match action {
             // The instance the pane is shown through takes a copy of its own, and the pane goes on
             // showing it through that instance.
@@ -237,31 +237,16 @@ impl LibraryActions {
                 }
             }
             LibraryAction::SetFollows(follows) => {
-                // A copy that starts to follow comes to the library's definition with it, as one
-                // edit: the next scan alone would bring it there, and none may come.
-                let mut plan = Plan::default();
                 if follows {
-                    let listed = self.listed(graph_ctx, compound);
-                    let Some(Listed { entry, state }) = listed.filter(|listed| listed.followable())
-                    else {
-                        return;
-                    };
-                    plan.compound(if state == SyncState::UpdateAvailable {
-                        CompoundIntent::Update(Box::new(shared.update(entry)))
-                    } else {
-                        // Level by equality alone, as a copy pasted from another document, it would
-                        // read changed in both at the library's next change.
-                        CompoundIntent::Synced {
-                            id: compound,
-                            library: DefinitionDigest::of(shared.graphs(entry), compound),
-                        }
-                    });
+                    let open = graph_ctx.open.canonical_path();
+                    if let Some(plan) = shared.follow(document, compound, open) {
+                        out.document.push_plan(graph_ctx.graph(), plan);
+                    }
+                } else {
+                    let to = Mark::Follows(false);
+                    out.document
+                        .push_compound(CompoundIntent::SetMark { id: compound, to });
                 }
-                plan.compound(CompoundIntent::SetFollows {
-                    id: compound,
-                    follows,
-                });
-                out.document.push_plan(graph_ctx.graph(), plan);
             }
             LibraryAction::AskPublish => {
                 let listed = self.listed(graph_ctx, compound);
@@ -298,12 +283,6 @@ impl LibraryActions {
 struct Listed<'a> {
     entry: &'a LibraryEntry,
     state: SyncState,
-}
-
-impl Listed<'_> {
-    const fn followable(self) -> bool {
-        matches!(self.state, SyncState::InSync | SyncState::UpdateAvailable)
-    }
 }
 
 /// The instance a compound's pane is shown through, where another places the compound too.

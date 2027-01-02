@@ -6,9 +6,10 @@ use glam::Vec2;
 use scenarium::{
     Binding, BindingRejection, Boundary, CacheMode, Compound, CompoundId, ConstValue, DataType,
     DetachReason, EventDecl, EventPort, FuncId, GhostBinding, GhostNode, GhostSubscription,
-    GraphId, InputDecl, InputPort, InputState, Interface, Library, Node, NodeAddr, NodeId,
-    NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection, PortMap, Ports, ProgramShape,
-    Subscription, SubscriptionRejection, SubscriptionState, Unresolved, Wiring, internals,
+    GraphId, InputDecl, InputPort, InputState, Interface, Library, Manifest, Node, NodeAddr,
+    NodeId, NodeRemap, Numbered, OutputDecl, OutputPort, PlacementRejection, PortMap, Ports,
+    ProgramShape, Subscription, SubscriptionRejection, SubscriptionState, Unresolved, Wiring,
+    internals,
 };
 use scenarium::{PortId, internals::test_graph::TestGraph};
 
@@ -18,10 +19,12 @@ use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
 use crate::core::document::route::Route;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::touched::Touched;
+use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::error::{EditRefusal, IntentError, MalformedIntent, Role};
 use crate::core::edit::graph_intent::click_mode::ClickMode;
@@ -30,15 +33,14 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::graph_intent::{DUPLICATE_OFFSET, GraphIntent};
-use crate::core::edit::step::graph_step::GraphStep;
+use crate::core::edit::landing::Landing;
 use crate::core::edit::step::undo_step::UndoStep;
-use crate::core::edit::step_facts::StepFacts;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 fn main_touched() -> StepFacts {
     StepFacts {
-        saved: true,
+        reach: Reach::Layout,
         touched: Touched::Graph(GraphId::Main),
-        ..StepFacts::NONE
     }
 }
 
@@ -73,13 +75,13 @@ fn commit_all(
     library: &Library,
     intents: impl IntoIterator<Item = GraphIntent>,
 ) -> Vec<UndoStep> {
-    let mut steps = Vec::new();
+    let mut landing = Landing::default();
     for intent in intents {
         intent
-            .commit(document, GraphId::Main, library, &mut steps)
+            .commit(document, GraphId::Main, library, &mut landing)
             .expect("the batch is well formed");
     }
-    steps
+    landing.steps
 }
 
 #[track_caller]
@@ -241,8 +243,7 @@ fn a_removed_node_comes_back_whole() {
     assert!(document.graphs.main().find(a).is_none());
     assert_eq!(document.graphs.main().wiring().binding(edge), None);
 
-    let record = document.graphs.main().snapshot_ghost_node(ghost).unwrap();
-    let ghost_placement = document.main_view.node_placements[&ghost];
+    let before = document.clone();
     let step = GraphIntent::RemoveNode { node_id: ghost }
         .commit_one(&mut document, &fixture.library)
         .unwrap()
@@ -253,15 +254,7 @@ fn a_removed_node_comes_back_whole() {
         .validate()
         .expect("a ghost node's removal leaves a valid document");
     step.revert(&mut document);
-    assert_eq!(
-        document.graphs.main().snapshot_ghost_node(ghost),
-        Some(record)
-    );
-    assert_eq!(document.main_view.node_placements[&ghost], ghost_placement);
-    assert!(
-        document.graphs.main().find(ghost).is_none(),
-        "a ghost node stays out of the graph"
-    );
+    assert_eq!(document, before, "the ghost node comes back as one");
     document
         .validate()
         .expect("an undone ghost node removal leaves a valid document");
@@ -380,17 +373,17 @@ fn select_and_remove_ghosts_reach_every_ghost_of_the_graph() {
         2,
         "the ghost node, which takes the ghost on `a`, and the ghost on `b`: {removals:?}"
     );
-    let mut steps = Vec::new();
+    let mut landing = Landing::default();
     for intent in removals {
         intent
-            .commit(&mut document, GraphId::Main, &library, &mut steps)
+            .commit(&mut document, GraphId::Main, &library, &mut landing)
             .unwrap();
     }
     let graph = document.graphs.main();
     assert_eq!(graph.ghost_nodes().len(), 0);
     assert!(graph.ghost_wiring().is_empty());
     document.validate().unwrap();
-    UndoStep::revert_all(&steps, &mut document);
+    UndoStep::revert_all(&landing.steps, &mut document);
     assert_eq!(document, before);
 }
 
@@ -484,21 +477,10 @@ fn a_wire_that_goes_leaves_its_input_on_its_default() {
         &library,
         [GraphIntent::RemoveNode { node_id: producer }],
     );
-    assert!(
-        matches!(
-            removal.as_slice(),
-            [
-                UndoStep::Graph {
-                    step: GraphStep::Node(_),
-                    ..
-                },
-                UndoStep::Graph {
-                    step: GraphStep::Input(_),
-                    ..
-                },
-            ]
-        ),
-        "the removal, then the one input with a default taking it back: {removal:?}"
+    assert_eq!(
+        removal.len(),
+        1,
+        "the input with a default takes it back in the removal's own step: {removal:?}"
     );
     assert_eq!(bindings(&document), [seven(), None]);
     document
@@ -677,10 +659,10 @@ fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
     } = fixture;
     let graph = GraphId::Compound(id);
     let commit = |document: &mut Document, intent: GraphIntent| {
-        let mut steps = Vec::new();
+        let mut landing = Landing::default();
         intent
-            .commit(document, graph, &library, &mut steps)
-            .map(|()| steps)
+            .commit(document, graph, &library, &mut landing)
+            .map(|()| landing.steps)
     };
 
     for node_id in [inputs, outputs] {
@@ -747,11 +729,11 @@ fn an_edit_inside_a_compound_passes_over_its_boundary_nodes() {
         "no compound inside itself"
     );
     let taken = GraphIntent::add_node(Vec2::ZERO, NodeId::from_u128(51), instance);
-    let mut steps = Vec::new();
+    let mut landing = Landing::default();
     taken
-        .commit(&mut document, GraphId::Main, &library, &mut steps)
+        .commit(&mut document, GraphId::Main, &library, &mut landing)
         .unwrap();
-    assert_eq!(steps.len(), 1);
+    assert_eq!(landing.steps.len(), 1);
     assert!(document.graphs.main().find(NodeId::from_u128(51)).is_some());
     document
         .validate()
@@ -1275,17 +1257,17 @@ fn an_add_past_a_placement_bound_is_refused() {
     insert_compound(&mut document, ids[0], deepest_first);
 
     let refused = NodeId::unique();
-    let mut steps = Vec::new();
+    let mut landing = Landing::default();
     assert_eq!(
         GraphIntent::add_node(Vec2::ZERO, refused, too_deep)
-            .commit(&mut document, GraphId::Main, &fixture.library, &mut steps)
+            .commit(&mut document, GraphId::Main, &fixture.library, &mut landing)
             .unwrap_err(),
         IntentError::Refused(EditRefusal::Placement(PlacementRejection::TooDeep {
             graph: GraphId::Main,
             levels: ProgramShape::MAX_LEVELS + 1,
         }))
     );
-    assert!(steps.is_empty());
+    assert!(landing.steps.is_empty());
     assert!(!document.graphs.main().holds(refused));
     let added = NodeId::unique();
     assert!(
@@ -1316,7 +1298,7 @@ fn a_cache_mode_on_a_node_with_no_body_is_malformed() {
         }
         .commit_one(&mut document, &fixture.library)
         .unwrap_err(),
-        MalformedIntent::NoCacheMode { node_id }
+        IntentError::Malformed(MalformedIntent::NoCacheMode { node_id })
     );
     assert!(
         GraphIntent::SetNodeProperty {
@@ -1406,7 +1388,7 @@ fn assert_refused(
     let before = document.clone();
     assert_eq!(
         intent.commit_one(document, library).map(|_| ()),
-        Err(expected),
+        Err(IntentError::Malformed(expected)),
         "{what}"
     );
     assert_eq!(*document, before, "{what}: a refusal writes nothing");
@@ -1738,13 +1720,13 @@ fn a_kept_wire_the_graph_refuses_lands_as_a_ghost() {
 fn selection_and_move_drop_members_whose_widget_is_gone() {
     // The rubber band and a group drag snapshot identities at gesture start, and undo runs before
     // the gesture input stage, so a member can disappear mid-gesture. Recording it would leave
-    // `selected` naming an absent item: `GraphViewValidationError::MissingSelectedItem`.
+    // `selected` naming an absent item, which the next load drops.
     let mut fixture = DocumentFixture::default();
     let live = fixture.node_at(Vec2::ZERO);
     let mut document = fixture.document;
     let gone = NodeId::unique();
 
-    let step = GraphIntent::SetSelection {
+    GraphIntent::SetSelection {
         to: [
             ItemId::Node(live),
             ItemId::Node(gone),
@@ -1756,22 +1738,15 @@ fn selection_and_move_drop_members_whose_widget_is_gone() {
     .commit_one(&mut document, &fixture.library)
     .unwrap()
     .expect("a selection with one live member commits");
-    let UndoStep::Graph {
-        step: GraphStep::Selection(step),
-        ..
-    } = &step
-    else {
-        panic!("expected a SetSelection step, got {step:?}");
-    };
-    let kept: BTreeSet<ItemId> = [ItemId::Node(live)].into_iter().collect();
     assert_eq!(
-        step.toggled, kept,
+        document.main_view.selected,
+        [ItemId::Node(live)].into(),
         "the vanished node and the tie no view holds are dropped, the live one kept"
     );
-    assert_eq!(document.main_view.selected, kept);
 
     // `live` latched at (1, 2) and sits at the origin now: the step moves it from where it sits
     // to (1, 2) + (4, 4) = (5, 6).
+    let before = document.clone();
     let step = drag(
         &[member(live, Vec2::new(1.0, 2.0)), member(gone, Vec2::ZERO)],
         Vec2::new(4.0, 4.0),
@@ -1779,20 +1754,12 @@ fn selection_and_move_drop_members_whose_widget_is_gone() {
     .commit_one(&mut document, &fixture.library)
     .unwrap()
     .expect("a move with one live member commits");
-    let UndoStep::Graph {
-        step: GraphStep::Poss(step),
-        ..
-    } = &step
-    else {
-        panic!("expected a SetPoss step, got {step:?}");
-    };
-    assert_eq!(step.moves.len(), 1, "only the surviving member is recorded");
-    assert_eq!(step.moves[0].item, ItemId::Node(live));
-    assert_eq!(
-        (step.moves[0].pos.from, step.moves[0].pos.to),
-        (Vec2::ZERO, Vec2::new(5.0, 6.0))
-    );
+    let placements = &document.main_view.node_placements;
+    assert_eq!(placements.len(), 1, "the vanished member gets no place");
+    assert_eq!(placements[&live].pos, Vec2::new(5.0, 6.0));
     document.validate().expect("document stays valid");
+    step.revert(&mut document);
+    assert_eq!(document, before);
 }
 
 /// A wire onto an input its func declares const-only is refused at the gate, on an existing node
@@ -2006,9 +1973,8 @@ fn tied() -> Tied {
     }
 }
 
-/// Each tie edit lands as one `SetTies` step, a tie's move as a `SetPoss`; a revert puts the
-/// document back exactly. A tie edit dirties the document and leaves the node set and the
-/// geometry caches alone.
+/// Each tie edit lands as one step, and a revert puts the document back exactly. A tie edit
+/// dirties the document and leaves the node set and the geometry caches alone.
 #[test]
 fn tie_edits_apply_and_revert() {
     let Tied {
@@ -2130,13 +2096,7 @@ fn tie_edits_apply_and_revert() {
             .commit_one(&mut document, &library)
             .unwrap()
             .unwrap_or_else(|| panic!("{what}: no step"));
-        if let UndoStep::Graph {
-            step: GraphStep::Ties(_),
-            ..
-        } = step
-        {
-            assert_eq!(step.facts(), main_touched(), "{what}");
-        }
+        assert_eq!(step.facts(), main_touched(), "{what}");
         check(&document);
         document
             .validate()
@@ -2602,7 +2562,7 @@ fn a_knob_drags_frames_fold_into_one_step() {
         .commit_one(&mut document, &library)
         .unwrap()
         .unwrap();
-    open.absorb(&next);
+    open.absorb(next).expect("one graph's edits fold");
     assert_eq!(document.main_view.ties[&held].angle, TieAngle::Pinned(20.0));
     open.revert(&mut document);
     assert_eq!(document, before);
@@ -2634,10 +2594,10 @@ fn a_read_only_compound_takes_edits_of_its_view_alone() {
     let graph = GraphId::Compound(id);
     let graphs = document.graphs.clone();
     let mut commit = |intent: GraphIntent| {
-        let mut steps = Vec::new();
+        let mut landing = Landing::default();
         intent
-            .commit(&mut document, graph, &library, &mut steps)
-            .map(|()| steps.len())
+            .commit(&mut document, graph, &library, &mut landing)
+            .map(|()| landing.steps.len())
     };
     let refused = Err(IntentError::Refused(EditRefusal::ReadOnly {
         why: ReadOnly::Locked,
@@ -2857,4 +2817,54 @@ fn a_duplicate_keeps_the_stacking() {
     made.sort_unstable();
     let names: Vec<&str> = made.iter().map(|(_, name)| &name[..2]).collect();
     assert_eq!(names, ["n0", "n1", "n2"]);
+}
+
+/// A node added, moved or tied past 2²⁴ lands at 2²⁴, and a camera panned past it stops there, so
+/// the load that resets what lies past it finds nothing.
+#[test]
+fn an_edit_past_what_a_canvas_reaches_lands_at_its_edge() {
+    const EDGE: f32 = 16_777_216.0;
+    let mut fixture = DocumentFixture::default();
+    let [a, b] = [0.0, 220.0].map(|x| fixture.node_at(Vec2::new(x, 0.0)));
+    let wire = fixture.wire(
+        OutputPort::new(a, PortId::new(1)),
+        InputPort::new(b, PortId::new(1)),
+    );
+    let DocumentFixture {
+        mut document,
+        library,
+    } = fixture;
+    let (added, tie) = (NodeId::unique(), TieId::unique());
+    let func = library.by_id(document.graphs.main().find(a).unwrap().func_id().unwrap());
+    let edits = [
+        GraphIntent::AddNode {
+            pos: Vec2::new(3e7, 5.0),
+            node_id: added,
+            node: Node::from(func.unwrap()),
+            bindings: Wiring::default(),
+        },
+        GraphIntent::TieWires {
+            tie,
+            pos: Vec2::new(0.0, 1e38),
+            wires: vec![RouteInsert { wire, at: 0 }],
+        },
+        drag(&[member(a, Vec2::ZERO)], Vec2::new(-2e7, 7.0)),
+    ];
+    for edit in edits {
+        edit.commit_one(&mut document, &library).unwrap().unwrap();
+    }
+    document.navigate(Navigation::SetViewport {
+        graph: GraphId::Main,
+        to: Viewport {
+            pan: Vec2::new(4e7, -4e7),
+            zoom: 2.0,
+        },
+    });
+    let view = &document.main_view;
+    assert_eq!(view.node_placements[&added].pos, Vec2::new(EDGE, 5.0));
+    assert_eq!(view.ties[&tie].pos, Vec2::new(0.0, EDGE));
+    assert_eq!(view.node_placements[&a].pos, Vec2::new(-EDGE, 7.0));
+    assert_eq!(view.viewport.pan, Vec2::new(EDGE, -EDGE));
+    let report = document.reconcile(&library, &Manifest::default());
+    assert_eq!(report.repairs, []);
 }

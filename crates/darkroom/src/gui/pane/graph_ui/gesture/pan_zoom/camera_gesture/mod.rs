@@ -2,16 +2,19 @@
 
 use common::FloatExt;
 use glam::Vec2;
-use palantir::{Drag, DragPhase, PointerButton, ScrollInput};
+use palantir::{Drag, ScrollInput};
+use scenarium::GraphId;
 
 use crate::core::document::navigation::Navigation;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
+use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
+use crate::gui::pane::graph_ui::canvas_input::CanvasDrag;
 use crate::gui::pane::graph_ui::gesture::pan_zoom;
-use crate::gui::widgets::zoom_range::ScrollFrame;
+use crate::gui::pane::zoom_range::ScrollFrame;
 
 /// The camera's held input: a middle-button pan or a drag of the zoom control, from its press to
 /// its release, the last one pressed. Wheel, touchpad and pinch input has no press to hold. The
@@ -22,30 +25,23 @@ pub(crate) struct CameraGesture {
     held: Option<HeldDrag>,
 }
 
-/// A drag, and the stored camera its last step left.
+/// A drag on the canvas of `graph`, and the stored camera its last step left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeldDrag {
-    drag: Held,
+    graph: GraphId,
+    grip: Grip,
+    from: Anchor,
     left: Viewport,
 }
 
 /// What a drag measures from: the camera where it latched, moved by what was scrolled and zoomed
 /// since.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Held {
+enum Anchor {
     /// A pan, which gives back the pan alone.
     Pan(Vec2),
     /// A drag of the zoom bar's zoom.
     Zoom(Viewport),
-}
-
-impl Held {
-    const fn is_by(self, grip: Grip) -> bool {
-        matches!(
-            (self, grip),
-            (Self::Pan(_), Grip::Canvas(PointerButton::Middle)) | (Self::Zoom(_), Grip::Zoom)
-        )
-    }
 }
 
 impl HeldDrag {
@@ -57,72 +53,74 @@ impl HeldDrag {
         if now == self.left {
             return Some(self);
         }
-        match self.drag {
-            Held::Pan(anchor) => Some(Self {
-                drag: Held::Pan(anchor + now.pan - self.left.pan),
+        match self.from {
+            Anchor::Pan(from) => Some(Self {
+                from: Anchor::Pan(from + now.pan - self.left.pan),
                 left: now,
+                ..self
             }),
-            Held::Zoom(_) => None,
+            Anchor::Zoom(_) => None,
         }
     }
 }
 
 impl CameraGesture {
-    /// Whether a drag of `grip` moves the camera.
-    pub(crate) const fn takes(grip: Grip) -> bool {
-        matches!(grip, Grip::Canvas(PointerButton::Middle) | Grip::Zoom)
+    /// The graph whose camera a drag holds; scroll input never counts.
+    pub(crate) fn graph(&self) -> Option<GraphId> {
+        self.held.map(|held| held.graph)
     }
 
-    pub(crate) const fn reset(&mut self) {
-        self.held = None;
-    }
-
-    /// Whether a drag is latched; scroll input never counts.
-    pub(crate) const fn in_flight(&self) -> bool {
-        self.held.is_some()
+    /// Takes hold of the camera where the drag of `grip` that just latched is one of it: a middle
+    /// one of the bare canvas, or one of the zoom control.
+    pub(crate) fn start(&mut self, grip: Grip, drag: &Drag, graph_ctx: GraphCtx<'_>) {
+        let now = graph_ctx.view().viewport;
+        let from = match grip {
+            Grip::Zoom => Anchor::Zoom(now),
+            Grip::Canvas(button) if CanvasDrag::of(button, drag.mods) == CanvasDrag::Pan => {
+                Anchor::Pan(now.pan)
+            }
+            _ => return,
+        };
+        self.held = Some(HeldDrag {
+            graph: graph_ctx.graph(),
+            grip,
+            from,
+            left: now,
+        });
     }
 
     /// Takes a step of the drag of `grip`: a pan by the way the pointer went since it latched, or a
-    /// zoom about the pane's center ([`pan_zoom::scrub_target`]). A step after another drag took
-    /// over, or after Esc, does nothing.
-    pub(crate) fn drag(
+    /// zoom about the pane's center ([`pan_zoom::scrub_target`]). One of another drag than the
+    /// held, as after another took over or after Esc, does nothing.
+    pub(crate) fn step(
         &mut self,
         grip: Grip,
         drag: &Drag,
         ctx: CanvasCtx<'_>,
         out: &mut DocumentQueue,
     ) {
+        let graph_ctx = ctx.graph_ctx();
         // The stored camera, not the landed one the canvas draws: the input folds onto the exact
         // pan, so a zoom keeps its pivot under the pointer.
-        let now = ctx.graph_ctx().view().viewport;
-        if drag.phase == DragPhase::Started {
-            let anchor = match grip {
-                Grip::Zoom => Held::Zoom(now),
-                _ => Held::Pan(now.pan),
-            };
-            self.held = Some(HeldDrag {
-                drag: anchor,
-                left: now,
-            });
-        }
-        if !self.held.is_some_and(|held| held.drag.is_by(grip)) {
-            return;
-        }
-        self.held = self
+        let now = graph_ctx.view().viewport;
+        let Some(held) = self
             .held
-            .filter(|_| !drag.is_ended())
-            .and_then(|held| held.follow(now));
+            .filter(|held| held.graph == graph_ctx.graph() && held.grip == grip)
+        else {
+            return;
+        };
+        self.held = held.follow(now).filter(|_| !drag.is_ended());
         let Some(held) = &mut self.held else {
             return;
         };
-        let to = match held.drag {
-            Held::Pan(anchor) => Viewport {
-                pan: anchor + drag.travel,
+        let to = match held.from {
+            Anchor::Pan(from) => Viewport {
+                pan: from + drag.travel,
                 zoom: now.zoom,
             },
-            Held::Zoom(anchor) => pan_zoom::scrub_target(anchor, drag.travel, ctx.pane_size()),
+            Anchor::Zoom(from) => pan_zoom::scrub_target(from, drag.travel, ctx.pane_size()),
         };
-        held.left = move_camera(ctx.graph_ctx(), to, out);
+        held.left = move_camera(graph_ctx, to, out);
     }
 
     /// Takes a scroll or a pinch, as [`ScrollFrame`] reads it. A held drag goes on from where it
@@ -141,9 +139,12 @@ impl CameraGesture {
         // A pan follows any mover; a zoom drag's anchor is the camera with the drag's zoom taken
         // back out.
         if let Some(HeldDrag {
-            drag: Held::Zoom(anchor),
+            graph,
+            from: Anchor::Zoom(anchor),
             left: was,
+            ..
         }) = &mut self.held
+            && *graph == ctx.graph_ctx().graph()
             && *was == now
         {
             let back = anchor.zoom / now.zoom;
@@ -154,21 +155,23 @@ impl CameraGesture {
     }
 
     /// Drops the drag in flight and takes back its travel, as Esc does, keeping what was scrolled
-    /// and zoomed meanwhile.
-    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
-        if let Some(to) = self.taken_back(graph_ctx.view().viewport) {
-            out.navigate(Navigation::SetViewport {
-                graph: graph_ctx.graph(),
-                to,
-            });
+    /// and zoomed meanwhile. Returns whether there was one.
+    pub(crate) fn cancel(&mut self, ctx: DocCtx<'_>, out: &mut DocumentQueue) -> bool {
+        let Some(graph) = self.graph() else {
+            return false;
+        };
+        let now = ctx.document().view(graph).viewport;
+        if let Some(to) = self.taken_back(now) {
+            out.navigate(Navigation::SetViewport { graph, to });
         }
+        true
     }
 
     /// The camera `now` without the drag in flight, which ends; `None` with none.
     fn taken_back(&mut self, now: Viewport) -> Option<Viewport> {
-        Some(match self.held.take()?.follow(now)?.drag {
-            Held::Pan(pan) => Viewport { pan, ..now },
-            Held::Zoom(back) => back,
+        Some(match self.held.take()?.follow(now)?.from {
+            Anchor::Pan(pan) => Viewport { pan, ..now },
+            Anchor::Zoom(back) => back,
         })
     }
 }

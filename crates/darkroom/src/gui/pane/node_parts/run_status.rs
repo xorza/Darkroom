@@ -23,7 +23,7 @@ const RUN_TIME_GLYPHS: u8 = 7;
 /// The last run's word on a node, in its status ink: the time when it ran, the spinner, the live time
 /// and the node's own step while it runs, a cross and "Failed" when it failed, and a word for the
 /// rest. One table of words, so the node and the inspector say one thing.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct RunStatus<'a> {
     status: &'a ExecStatus,
 }
@@ -33,9 +33,29 @@ impl<'a> RunStatus<'a> {
         Self { status }
     }
 
+    /// The hue of a status that asks for attention: a run in progress, a node not fed, and the one
+    /// that failed. A good run reads as quietly as one that did not happen, and a failure marks its
+    /// cause alone.
+    pub(crate) const fn hue(self, theme: &Theme) -> Option<RgbaF32> {
+        match self.status {
+            ExecStatus::None
+            | ExecStatus::Skipped(_)
+            | ExecStatus::Cached
+            | ExecStatus::Executed(_) => None,
+            ExecStatus::Running { .. } => Some(theme.status.busy),
+            ExecStatus::MissingInputs(_) => Some(theme.status.warning),
+            ExecStatus::Errored(_) => Some(theme.status.error),
+        }
+    }
+
+    /// The ink of the status's words: its hue, else the muted ink.
+    pub(crate) fn ink(self, theme: &Theme) -> RgbaF32 {
+        self.hue(theme).unwrap_or(theme.ink.muted)
+    }
+
     pub(crate) fn show(self, ui: &mut Ui, theme: &Theme) {
         let Self { status } = self;
-        let color = theme.exec_ink(status);
+        let color = self.ink(theme);
         Panel::hstack()
             .gap(theme.space.xs)
             .child_align(VAlign::Center)
@@ -108,6 +128,8 @@ mod tests {
     use palantir::WidgetId;
 
     use super::*;
+    use scenarium::PortId;
+    use std::time::Instant;
 
     /// Every run time `Elapsed::new` writes, from each unit's smallest to its widest, fits the
     /// floor the label reserves, measured with real shaping in the label's own style.
@@ -144,5 +166,43 @@ mod tests {
             widest = widest.max(width);
         }
         assert_eq!(widest, floor, "the widest run time fills the floor");
+    }
+
+    /// Only a status that asks for attention takes a hue, which frames the node and inks its words:
+    /// one in progress, one the run could not feed, and the one that failed. A good run, a cache
+    /// hit and a node a failure stopped keep the resting shadow and the muted ink: a hue is left
+    /// for what asks for attention.
+    #[test]
+    fn only_a_status_that_asks_for_attention_takes_a_hue() {
+        let theme = Theme::new(ColorScheme::Dark);
+        let s = &theme.status;
+        let cases = [
+            (ExecStatus::None, None, theme.ink.muted),
+            (ExecStatus::Cached, None, theme.ink.muted),
+            (ExecStatus::Executed(0.5), None, theme.ink.muted),
+            (
+                ExecStatus::Skipped(SkipCause::Upstream),
+                None,
+                theme.ink.muted,
+            ),
+            (
+                ExecStatus::Running {
+                    since: Instant::now(),
+                    step: None,
+                },
+                Some(s.busy),
+                s.busy,
+            ),
+            (
+                ExecStatus::MissingInputs(vec![PortId::new(1)]),
+                Some(s.warning),
+                s.warning,
+            ),
+            (ExecStatus::Errored(None), Some(s.error), s.error),
+        ];
+        for (status, hue, ink) in cases {
+            assert_eq!(RunStatus::new(&status).hue(&theme), hue, "{status:?} hue");
+            assert_eq!(RunStatus::new(&status).ink(&theme), ink, "{status:?} ink");
+        }
     }
 }

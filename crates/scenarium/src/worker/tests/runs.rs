@@ -1,6 +1,4 @@
 use super::*;
-use crate::exec::error::ExecError;
-use crate::worker::activity::RunKind;
 
 /// The frame counter advances once per firing, and every firing runs the
 /// whole subscribed cone.
@@ -233,42 +231,4 @@ async fn a_fence_is_answered_once_what_was_asked_before_it_is_over() {
     w.send_many([TestWorker::sinks(), WorkerMessage::Fence(3)]);
     w.worker.cancel();
     assert_eq!(until_fence(&mut w).await.1, 3);
-}
-
-/// A run refused beside a loop's start leaves the loop owed: with no post behind it, the sources
-/// run by themselves.
-#[tokio::test]
-async fn a_refused_run_leaves_the_loop_started_beside_it_owed() {
-    let mut w = TestWorker::frames();
-    let absent = ProgramId::from(NodeId::from_u128(0xdead));
-    let looping = |run| WorkerActivity {
-        run,
-        event_loop: true,
-    };
-    w.send_many([
-        w.update(),
-        WorkerMessage::RunNodes {
-            program_ids: vec![absent],
-        },
-        WorkerMessage::StartEventLoop,
-    ]);
-    let installed = w.report().await;
-    assert!(
-        matches!(installed, WorkerReport::Installed { .. }),
-        "{installed:?}"
-    );
-    assert_eq!(w.activity().await, looping(Some(RunKind::Asked)));
-    assert_eq!(w.activity().await, looping(None));
-    let refused = w.report().await;
-    assert!(
-        matches!(
-            refused,
-            WorkerReport::Error(WorkerError::Exec {
-                error: ExecError::NodeSeedNotFound { program_id }
-            }) if program_id == absent
-        ),
-        "{refused:?}"
-    );
-    assert_eq!(w.activity().await, looping(Some(RunKind::Unasked)));
-    assert_eq!(w.activity().await, looping(None), "the run completed");
 }

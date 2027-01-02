@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use common::internals::alone::alone;
 use common::internals::running_threads;
 use common::{LogRing, TempDir, fs, par, thread as threads};
+use darkroom::driver::action::{Action, Play};
 use darkroom::driver::error::DriverError;
 use darkroom::driver::listed::Listed;
 use darkroom::driver::state::{Detail, NodeRun, Note};
@@ -23,7 +24,7 @@ use crate::mcp::connection::{Connection, UNANSWERED_MAX};
 use crate::mcp::content::{Content, ToolAnswer};
 use crate::mcp::protocol::{Generation, Protocol, Step};
 use crate::mcp::server_end::{ServeUntil, ServerEnd, ServerEnds};
-use crate::mcp::session_thread::{self, Ended, Job, McpSession, SessionThread, ToolError};
+use crate::mcp::session_thread::{self, Ended, SessionThread, ToolError};
 
 const BRIGHTNESS: &str = "Brightness / Contrast";
 
@@ -230,16 +231,12 @@ fn hold(session: &SessionThread) -> Sender<()> {
 
 fn run(
     session: &SessionThread,
-    job: impl FnOnce(&mut McpSession) -> Result<Vec<Content>, ToolError> + Send + 'static,
+    call: impl FnOnce(&mut Driver) -> Result<Vec<Content>, ToolError> + Send + 'static,
 ) -> Receiver<ToolAnswer> {
     let (answer, answered) = mpsc::channel();
     session
         .tasks()
-        .post(move |session| {
-            answer
-                .send(session.run(Job::new(|session, _| job(session)), &|| false))
-                .unwrap();
-        })
+        .post(move |session| answer.send(session.run(call)).unwrap())
         .unwrap();
     answered
 }
@@ -257,7 +254,7 @@ fn only_text(answer: &ToolAnswer) -> &str {
 }
 
 fn ended(session: &SessionThread) -> String {
-    let answer = run(session, |session| session.driver().map(|_| Vec::new()));
+    let answer = run(session, |_| Ok(Vec::new()));
     error_text(&answer.recv().unwrap()).to_owned()
 }
 
@@ -394,7 +391,7 @@ fn an_opened_project_is_driven_through_the_tools() {
             "disabled", "events", "id", "inputs", "outputs", "run", "triggers"
         ]
     );
-    assert_eq!(main["name"], "main");
+    assert_eq!(main["name"], "Main");
     let names: Vec<&str> = main["nodes"]["items"]
         .as_array()
         .unwrap()
@@ -554,7 +551,7 @@ fn a_run_and_a_note_are_written_in_snake_case() {
 
 /// A quit, which an action asks, ends the session and the server, and says so in place of the
 /// actions after it. The calls that wait get the error that says why and every answer is written.
-/// A close after the quit and a panic keep the reason it ended for.
+/// A close after the quit and a later call keep the reason it ended for.
 #[test]
 fn a_quit_ends_the_session_and_answers_the_calls_that_wait() {
     let dir = TempDir::new("darkroom-mcp-quit");
@@ -603,8 +600,27 @@ fn a_quit_ends_the_session_and_answers_the_calls_that_wait() {
 
     session.tasks().close().unwrap();
     assert_eq!(ended(&session), why);
-    let late = run(&session, |_| panic!("late")).recv().unwrap();
-    assert!(error_text(&late).starts_with("the editor panicked: late at "));
+    let late = run(&session, |_| panic!("an ended session runs no call"));
+    assert_eq!(error_text(&late.recv().unwrap()), why);
+
+    // Any other call that meets the quit ends the session too, its answer the driver's error.
+    let Connected {
+        client: _client,
+        session,
+        server,
+    } = connect(Generation::Legacy, DisplayKind::Cpu, None);
+    let met = run(&session, |driver| {
+        let quit = Action::Play(Play::Key("ctrl+q".parse().unwrap()));
+        driver.act(&[quit], &|| false).unwrap_err();
+        driver.state(Detail::Concise, None)?;
+        Ok(Vec::new())
+    });
+    let met = met.recv().unwrap();
+    assert!(error_text(&met).starts_with("the editor quit "), "{met:?}");
+    assert!(matches!(
+        server.join().unwrap(),
+        ServerEnd::Session(Ended::Quit)
+    ));
     assert_eq!(ended(&session), why);
 }
 
@@ -751,8 +767,8 @@ fn a_close_does_not_wait_for_a_client_that_stopped_reading() {
         session,
         server,
     } = connect(Generation::Legacy, DisplayKind::Cpu, None);
-    let session_dir = run(&session, |session| {
-        let dir = session.driver()?.session_dir().display().to_string();
+    let session_dir = run(&session, |driver| {
+        let dir = driver.session_dir().display().to_string();
         Ok(vec![Content::Text(dir)])
     });
     let session_dir = session_dir.recv().unwrap();
@@ -852,8 +868,8 @@ fn the_server_ends_with_its_client() {
     let dir = TempDir::new("darkroom-mcp-left");
     let project = fixture::project(dir.path(), &[BRIGHTNESS]);
     let document = |session: &SessionThread| {
-        let state = run(session, |session| {
-            let state = session.driver()?.state(Detail::Concise, None)?;
+        let state = run(session, |driver| {
+            let state = driver.state(Detail::Concise, None)?;
             Ok(vec![Content::Text(serde_json::to_string(&state).unwrap())])
         });
         let state = state.recv().unwrap();
@@ -971,7 +987,10 @@ fn a_session_that_is_not_made_ends_a_headless_server() {
         "{message}"
     );
     assert_eq!(client.answer(), None);
-    assert!(matches!(server.join().unwrap(), ServerEnd::NotStarted));
+    assert!(matches!(
+        server.join().unwrap(),
+        ServerEnd::Session(Ended::NotStarted(_))
+    ));
 
     let ends = ServerEnds::new();
     let session = SessionThread::start(|| panic!("boom"), ends.sender.clone());

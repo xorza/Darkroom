@@ -26,10 +26,17 @@ pub(crate) enum ViewCaptureError {
 }
 
 /// Why a driver's open, or its new document, left the editor as it was.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DrivenOpenError {
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DrivenOpenError {
     /// The open document, at `document` or unsaved, has edits the open would discard.
+    #[error(
+        "{} has unsaved edits, which an open would discard; save them or undo them first",
+        .document
+            .as_ref()
+            .map_or_else(|| "the new document".into(), |path| path.display().to_string())
+    )]
     Unsaved { document: Option<PathBuf> },
     /// The file at `path` did not load; `line` is what the editor says of it, which names why.
+    #[error("the editor did not open {}: {line}", .path.display())]
     NotOpened { path: PathBuf, line: String },
 }

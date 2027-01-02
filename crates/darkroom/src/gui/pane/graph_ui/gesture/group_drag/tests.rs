@@ -4,6 +4,8 @@ use scenarium::{InputPort, OutputPort, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::navigation::Navigation;
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
 use crate::gui::pane::graph_ui::gesture::group_drag;
@@ -140,7 +142,7 @@ fn a_grab_selects_and_moves_in_one_undo_entry() {
     h.ui.release(PointerButton::Left);
     h.frame_applied();
 
-    let _ = h.ctx.open.undo();
+    let _ = h.shell.session.open.undo();
     assert_eq!(
         (selected(&h), pos(&h)),
         (0, start),
@@ -162,6 +164,9 @@ fn a_grab_selects_and_moves_in_one_undo_entry() {
 #[test]
 fn esc_cancels_a_drag_before_it_deselects() {
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
+    // An Esc would give a filled window back first.
+    h.shell
+        .commit(DocumentRequest::Navigate(Navigation::Fill(None)));
     let dragged = h.node(0);
     h.document_mut().main_view.selected = [dragged].map(ItemId::Node).into_iter().collect();
     h.prime(2);

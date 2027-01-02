@@ -10,7 +10,7 @@ use crate::decl::cache_mode::CacheMode;
 use crate::decl::func::FuncBehavior;
 use crate::decl::func::error::InvokeError;
 use crate::decl::func::func_lambda::{Invocation, OutputDemand};
-use crate::exec::error::{ExecError, RunError};
+use crate::exec::error::RunError;
 use crate::exec::idx::NodeIdx;
 use crate::exec::seeds::RunSeeds;
 use crate::identity::program_id::ProgramId;

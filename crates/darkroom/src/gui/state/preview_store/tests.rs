@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 use std::vec;
 use std::{mem, thread};
@@ -36,7 +36,7 @@ impl PreviewStore {
 /// be built twice. No viewer tab: retention is the node's alone.
 fn document_with_preview(node: ProgramId) -> Document {
     let mut fixture = DocumentFixture::default();
-    let func = preview_func::func(Arc::default());
+    let func = preview_func::func();
     fixture.library.add(func.clone());
     fixture
         .document
@@ -44,6 +44,16 @@ fn document_with_preview(node: ProgramId) -> Document {
         .main_mut()
         .insert(node.node_id(), Node::from(&func));
     fixture.document
+}
+
+/// [`document_with_preview`], a viewer on screen showing `node`.
+fn viewing(node: ProgramId) -> Document {
+    let fixture = DocumentFixture {
+        document: document_with_preview(node),
+        ..DocumentFixture::default()
+    };
+    let tab = TabRef::Viewer(ViewTarget::Node(node));
+    fixture.with_tab(tab).document
 }
 
 /// [`document_with_preview`], its node's Display set to `stretch`.
@@ -167,7 +177,6 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     // The thumbnail caps the longest side at 256 (1024 → 256 is a quarter, so 512 → 128) and
     // reports the source it was cut from.
     assert_eq!(image.preview.handle.size(), UVec2::new(256, 128));
-    assert_eq!(image.preview.texels, UVec2::new(256, 128));
     assert_eq!(image.preview.native_size, UVec2::new(1024, 512));
     assert_eq!(image.preview.native_format, ColorFormat::RGB_F32);
     // Three f32 channels: 12 bytes a pixel.
@@ -180,21 +189,21 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     // A deviceless harness imposes no texture ceiling, so the full texture is the source's own
     // size, and until it lands the thumbnail is drawn there.
     assert_eq!(arena.assets().max_image_dimension(), None);
-    let FullView::Unasked(unasked) = image.full().expect("a valid image converts") else {
-        panic!("no viewer asked yet");
-    };
+    let unasked = image.full().expect("a valid image converts");
+    assert!(unasked.is_coming);
     assert_eq!(unasked.handle.size(), UVec2::new(256, 128));
     assert_eq!(unasked.texels, UVec2::new(1024, 512));
     assert!(!store.in_flight(), "reading the image asks for nothing");
 
-    store.convert_full(node);
-    store.convert_full(ProgramId::from(NodeId::unique()));
+    store.convert_viewed(&document_with_preview(node));
+    assert!(!store.in_flight(), "no viewer shows it");
+    let viewed = viewing(node);
+    store.convert_viewed(&viewed);
     let StoredContent::Image(image) = &store.entries[&node] else {
         panic!("the image stays the same entry");
     };
-    let FullView::Coming(stand_in) = image.full().expect("a valid image converts") else {
-        panic!("the ask queues the conversion");
-    };
+    let stand_in = image.full().expect("a valid image converts");
+    assert!(stand_in.is_coming);
     assert_eq!(stand_in.handle.size(), UVec2::new(256, 128));
     assert_eq!(stand_in.texels, UVec2::new(1024, 512));
     assert!(!image.is_full_ready());
@@ -204,9 +213,8 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     let StoredContent::Image(image) = &store.entries[&node] else {
         panic!("the image stays the same entry");
     };
-    let FullView::Ready(full) = image.full().expect("the conversion landed") else {
-        panic!("a landed raster is ready");
-    };
+    let full = image.full().expect("the conversion landed");
+    assert!(!full.is_coming);
     assert_eq!(full.handle.size(), UVec2::new(1024, 512));
     assert_eq!(full.texels, UVec2::new(1024, 512));
     assert_eq!(
@@ -216,16 +224,8 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     );
     assert!(image.is_full_ready());
 
-    // Asking again answers from the stored texture: only an unasked image converts.
-    store.convert_full(node);
-    assert!(!store.in_flight(), "a texture is not asked for again");
-    let StoredContent::Image(image) = &store.entries[&node] else {
-        panic!("the image stays the same entry");
-    };
-    let FullView::Ready(again) = image.full().expect("still uploaded") else {
-        panic!("a ready texture stays ready");
-    };
-    assert_eq!(again.handle.size(), full.handle.size());
+    store.convert_viewed(&viewed);
+    assert!(!store.in_flight(), "a texture does not convert again");
 
     // Both textures are the store's to release, and a node that has gone retains neither.
     store.reconcile(&document_with_preview(node));
@@ -321,27 +321,27 @@ fn a_previews_value_lives_exactly_as_long_as_its_node() {
     );
 }
 
-/// A frame's news applies in its order: the clear, the evictions, then the values, each of which
-/// converts under its node's Display where the document shows it.
+/// A frame's news applies in its order: the evictions, then the values, each of which converts
+/// under its node's Display where the document shows it.
 #[test]
-fn news_clears_evicts_then_publishes_what_the_document_shows() {
+fn news_evicts_then_publishes_what_the_document_shows() {
     let arena = Harness::builder(UVec2::ONE)
         .shaper(TextShaper::mono())
         .build();
     let [node, held, gone] = [(); 3].map(|()| ProgramId::from(NodeId::unique()));
     let document = document_with_display(node, DisplayStretch::Auto);
-    let news = |cleared, evicted, published: &[ProgramId]| ValueNews {
-        cleared,
+    let news = |evicted, published: &[ProgramId]| ValueNews {
         evicted,
         published: published
             .iter()
             .map(|&id| (id, test_internals::opaque_image_value()))
             .collect(),
+        unshown: Vec::new(),
     };
     let mut store = PreviewStore::new(wake::internals::noop());
     store.seed(held, StoredContent::Text("held".into()));
 
-    store.take(news(false, vec![], &[node, gone]), &document);
+    store.take(news(vec![], &[node, gone]), &document);
     assert_eq!(
         [node, held, gone].map(|id| store.holds(id)),
         [true, true, false]
@@ -350,9 +350,9 @@ fn news_clears_evicts_then_publishes_what_the_document_shows() {
     let stretched = store.get(node).unwrap().stretched().unwrap();
     assert_eq!(stretched.stretch, DisplayStretch::Auto);
 
-    store.take(news(false, vec![node], &[]), &document);
+    store.take(news(vec![node], &[]), &document);
     assert_eq!([node, held].map(|id| store.holds(id)), [false, true]);
-    store.take(news(true, vec![node], &[node]), &document);
+    store.take(news(vec![node, held], &[node]), &document);
     assert_eq!([node, held].map(|id| store.holds(id)), [true, false]);
 }
 
@@ -432,7 +432,7 @@ impl ShownPreviews {
 
     fn new() -> Self {
         let mut fixture = DocumentFixture::default();
-        let func = preview_func::func(Arc::default());
+        let func = preview_func::func();
         let mut nodes = [(); 4].map(|()| ProgramId::from(fixture.add(&func)));
         // The order the store takes previews viewed at one sync in.
         nodes.sort();
@@ -461,7 +461,7 @@ impl ShownPreviews {
             .workspace_mut()
             .set_active_preview(Some(self.nodes[idx]));
         self.sync(bytes_max);
-        self.store.convert_full(self.nodes[idx]);
+        self.store.convert_viewed(&self.document);
         self.store.settle(&mut self.arena.assets());
         self.sync(bytes_max);
     }
@@ -507,9 +507,7 @@ fn the_full_textures_viewed_last_stay_within_the_bound() {
         fixture = fixture.with_tab_beside(TabRef::Viewer(ViewTarget::Node(*node)));
     }
     previews.document = fixture.document;
-    for node in &previews.nodes[..3] {
-        previews.store.convert_full(*node);
-    }
+    previews.store.convert_viewed(&previews.document);
     previews.store.settle(&mut previews.arena.assets());
     previews.sync(two);
     assert_eq!(previews.ready(), [true, true, true, false]);
@@ -527,10 +525,10 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
     let node = previews.nodes[0];
     let full = |previews: &ShownPreviews| match &previews.store.entries[&node] {
         StoredContent::Image(image) => match image.full {
-            FullImage::Unasked => "unasked",
-            FullImage::Converting { .. } => "converting",
-            FullImage::Texture(_) => "texture",
-            FullImage::Failed(_) => "failed",
+            FullTexture::Unasked => "unasked",
+            FullTexture::Converting => "converting",
+            FullTexture::Held(_) => "texture",
+            FullTexture::Failed(_) => "failed",
         },
         other => panic!("{other:?} is no image"),
     };
@@ -539,7 +537,7 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
         .workspace_mut()
         .set_active_preview(Some(node));
     previews.store.reconcile(&previews.document);
-    previews.store.convert_full(node);
+    previews.store.convert_viewed(&previews.document);
     let converted = previews.store.next_converted();
     previews.store.reconcile(&previews.document);
     assert_eq!(full(&previews), "converting", "still viewed");
@@ -603,7 +601,7 @@ impl CustomValue for Gate {
 
 /// No image is freed on the frame that lets it go: the converter thread drops the source of a card
 /// that is replaced, refused, removed, cleared or swept, and of a waiting conversion that a newer
-/// one replaces or a removal drops.
+/// one replaces or a removal drops, and a value that shows nowhere as it comes in.
 #[test]
 fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     type LetGo = fn(&mut PreviewStore, &mut Assets, ProgramId);
@@ -614,7 +612,9 @@ fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     let node = ProgramId::from(NodeId::unique());
     let (dropped, names) = mpsc::channel();
     let kept = || Card::Unstretched {
-        error: DrawablePreviewError::NotAnImage,
+        error: DrawablePreviewError::EdgeTooLong {
+            size: USize2::new(1, 1),
+        },
         source: DynamicValue::from_custom(DropProbe(dropped.clone())),
         stretch: DisplayStretch::Linear,
     };
@@ -650,10 +650,19 @@ fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     store.accept(&mut arena.assets(), refused);
     freed_on("refused");
 
+    let probe = || DynamicValue::from_custom(DropProbe(dropped.clone()));
+    let nowhere = ValueNews {
+        evicted: Vec::new(),
+        published: vec![(node, probe())],
+        unshown: vec![probe()],
+    };
+    store.take(nowhere, &Document::default());
+    freed_on("of a node the document lacks");
+    freed_on("of a program that went");
+
     // The first conversion holds the thread, so the next ones wait.
     let (open, opened) = mpsc::channel();
     let gate = DynamicValue::from_custom(Gate(Mutex::new(opened)));
-    let probe = || DynamicValue::from_custom(DropProbe(dropped.clone()));
     let other = ProgramId::from(NodeId::unique());
     store.publish(node, gate, DisplayStretch::Linear);
     let waiting = |store: &PreviewStore| store.conversions.jobs().waiting();
@@ -673,13 +682,13 @@ fn what_the_store_lets_go_is_freed_on_the_converter_thread() {
     assert!(names.try_recv().is_err());
 }
 
-/// Lands what converted and uploaded, as `App` does once a frame, and asks for `node`'s full
-/// texture, as the viewer that shows it does.
+/// Lands what converted and uploaded, as `App` does once a frame, and starts the full
+/// texture of what `document` views.
 #[derive(Debug)]
 struct StoreApp<'a> {
     assets: Assets,
     store: &'a mut PreviewStore,
-    node: ProgramId,
+    document: &'a Document,
     converted: Option<Converted>,
 }
 
@@ -696,7 +705,7 @@ impl App for StoreApp<'_> {
             self.store.accept(&mut self.assets, converted);
         }
         self.store.land(&mut self.assets);
-        self.store.convert_full(self.node);
+        self.store.convert_viewed(self.document);
     }
 
     fn record(&self, frame: Frame<'_, UiAction>) {
@@ -723,7 +732,8 @@ fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
             DisplayStretch::Linear,
         );
         store.settle(&mut host.assets());
-        store.convert_full(node);
+        let document = viewing(node);
+        store.convert_viewed(&document);
 
         let mut frames = Vec::new();
         for frame in 0..6 {
@@ -737,19 +747,19 @@ fn a_full_texture_uploads_over_several_frames_and_survives_a_lost_device() {
             let converts = !store.conversions.is_empty()
                 || matches!(
                     store.entries[&node].image().unwrap().full,
-                    FullImage::Converting { .. }
+                    FullTexture::Converting
                 );
             let mut app = StoreApp {
                 assets: host.assets(),
                 converted: converts.then(|| store.next_converted()),
                 store: &mut store,
-                node,
+                document: &document,
             };
             host.frame(target.as_target(), &mut app);
             let image = store.entries[&node].image().expect("the image stays");
             let view = image.full().expect("it fits");
-            assert_eq!(view.image().texels, UVec2::new(2048, 2560));
-            let ready = matches!(view, FullView::Ready(_));
+            assert_eq!(view.texels, UVec2::new(2048, 2560));
+            let ready = !view.is_coming;
             assert_eq!(store.in_flight(), !ready, "loss {loss}, frame {frame}");
             frames.push(ready);
         }

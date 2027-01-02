@@ -3,7 +3,7 @@ use std::path::{self, PathBuf};
 
 use common::{TempDir, fs};
 
-use crate::core::io::document::document_format::DocumentFormat;
+use crate::core::document_file::document_format::DocumentFormat;
 use crate::gui::dialogs::dialog_start::DialogStart;
 use crate::gui::dialogs::{
     DialogAnswer, DialogFallback, Dialogs, FileType, NativeDialogFlag, SavedFile,

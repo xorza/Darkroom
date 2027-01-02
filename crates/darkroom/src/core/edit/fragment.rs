@@ -15,11 +15,12 @@
 //!   once a wire. Refused: one intent and one step for all the nodes, a second form of each to add
 //!   and remove them by.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 
 use glam::Vec2;
 use scenarium::{
-    Binding, CompoundId, ConstValue, EventPort, GhostBinding, GhostSource, GhostSubscription,
+    Binding, CompoundId, ConstValue, EventPort, FuncId, GhostSource, GhostWiring,
     Graph as CoreGraph, GraphId, InputPort, InputState, Library, Node, NodeId, OutputPort,
     Subscription, SubscriptionState, TriggerPort, Wiring,
 };
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::document::Document;
 use crate::core::document::item_id::ItemId;
+use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
@@ -34,57 +36,37 @@ use crate::core::edit::graph_intent::incoming_wires::IncomingWires;
 use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::core::edit::unwired;
 
-/// A set of nodes of one graph with the wires, subscriptions and ties among them: [`Self::capture`]
-/// reads them out of the document, [`Self::remap`] gives them fresh ids, and
-/// [`Self::into_intents`] lands them as the edits that add them.
+/// A set of nodes of one graph with the wiring and ties among them: [`Self::capture`] reads them
+/// out of the document, [`Self::remap`] gives them fresh ids, and [`Self::into_intents`] lands them
+/// as the edits that add them.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Fragment {
     /// Back to front, as each lands in front of those before it.
     nodes: Vec<FragmentNode>,
-    /// Each wire from one node of the fragment into another.
-    wires: Vec<DataWire>,
-    /// Each subscription of a node of the fragment that it keeps, in the graph's order: to an
-    /// emitter inside it, or one outside that [`IncomingWires::Keep`] keeps.
-    subscriptions: Vec<Subscription>,
-    /// Each ghost on an input of a node it holds: a constant, a wire from another of its nodes, or
-    /// one from outside that [`IncomingWires::Keep`] keeps.
-    ghost_bindings: Vec<(InputPort, GhostBinding)>,
-    /// Each ghost subscription of a node it holds, as [`Self::subscriptions`] holds the live ones.
-    ghost_subscriptions: Vec<(Subscription, GhostSubscription)>,
-    ties: Vec<FragmentTie>,
-    routes: Vec<FragmentRoute>,
+    /// What its nodes' inputs hold, and each subscription of its nodes: among its nodes, or from a
+    /// node outside them that [`IncomingWires::Keep`] keeps.
+    wiring: Wiring,
+    /// Its nodes' ghosts, likewise.
+    ghost_wiring: GhostWiring,
+    /// Each tie only wires among its nodes run through.
+    ties: BTreeMap<TieId, Tie>,
+    /// The route of each wire through its ties.
+    routes: BTreeMap<WireKey, Route>,
 }
 
-/// A node of a [`Fragment`] with its place and the bindings its inputs start with: each
-/// constant, and each wire from outside as the capture's [`IncomingWires`] left it. No
-/// subscription.
+/// A node of a [`Fragment`] with its place.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FragmentNode {
     node_id: NodeId,
     node: Node,
     pos: Vec2,
-    bindings: Wiring,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FragmentTie {
-    tie: TieId,
-    placed: Tie,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FragmentRoute {
-    wire: WireKey,
-    ties: Vec<TieId>,
 }
 
 /// The nodes of `items` a copy or a collapse takes: `graph`'s nodes, but for a ghost node, as a copy
-/// of a node that cannot run has little use, and a boundary node, as a compound holds one of each
-/// side.
+/// of a node that cannot run has little use, and a boundary node, as it shows the interface of the
+/// compound it stands in.
 pub(crate) fn movable<'a>(
     graph: &'a CoreGraph,
     items: &'a BTreeSet<ItemId>,
@@ -120,100 +102,79 @@ impl Fragment {
         let (held, view) = (document.graphs.graph(graph), document.view(graph));
         let scope = document.graphs.scope(library, graph);
         let inside: BTreeSet<NodeId> = movable(held, items).collect();
-        let mut fragment = Self {
-            nodes: Vec::with_capacity(inside.len()),
-            wires: Vec::new(),
-            subscriptions: Vec::new(),
-            ghost_bindings: Vec::new(),
-            ghost_subscriptions: Vec::new(),
-            ties: Vec::new(),
-            routes: Vec::new(),
-        };
         let placement = |node_id: NodeId| {
             view.node_placements
                 .get(&node_id)
                 .expect("the view places every node the graph holds")
         };
+        let keeps = |node_id: NodeId| incoming == IncomingWires::Keep || inside.contains(&node_id);
         let mut stacked: Vec<NodeId> = inside.iter().copied().collect();
         stacked.sort_unstable_by_key(|&node_id| (placement(node_id).z, node_id));
+        let mut nodes = Vec::with_capacity(inside.len());
+        let mut wiring = Wiring::default();
+        let mut ghost_wiring = GhostWiring::default();
         for node_id in stacked {
-            let node = held.find(node_id).expect("`inside` holds graph nodes");
-            let mut bindings = Wiring::default();
             for (port, binding) in held.wiring().bindings_on(node_id) {
                 let binding = match binding {
-                    Binding::Wire(source) if inside.contains(&source.node_id) => {
-                        fragment.wires.push(DataWire {
-                            output: *source,
-                            input: port,
-                        });
-                        continue;
+                    Binding::Wire(source) if !keeps(source.node_id) => {
+                        unwired::binding(held, scope, port)
                     }
-                    Binding::Wire(source) => match incoming {
-                        IncomingWires::Keep => Some(Binding::Wire(*source)),
-                        IncomingWires::Drop => unwired::binding(held, scope, port),
-                    },
-                    Binding::Const(_) => Some(binding.clone()),
+                    Binding::Wire(_) | Binding::Const(_) => Some(binding.clone()),
                 };
                 if let Some(binding) = binding {
-                    bindings.bind(port, binding);
+                    wiring.bind(port, binding);
                 }
             }
             for (port, ghost) in held.ghost_wiring().bindings_on(node_id) {
-                let dropped = incoming == IncomingWires::Drop
-                    && ghost
-                        .output()
-                        .is_some_and(|source| !inside.contains(&source.node_id));
-                if !dropped {
-                    fragment.ghost_bindings.push((port, ghost.clone()));
+                if ghost.output().is_none_or(|source| keeps(source.node_id)) {
+                    ghost_wiring.bind(port, ghost.clone());
                 } else if let Some(default) = unwired::binding(held, scope, port) {
-                    bindings.bind(port, default);
+                    wiring.bind(port, default);
                 }
             }
-            fragment.nodes.push(FragmentNode {
+            nodes.push(FragmentNode {
                 node_id,
-                node: node.clone(),
+                node: held
+                    .find(node_id)
+                    .expect("`inside` holds graph nodes")
+                    .clone(),
                 pos: placement(node_id).pos,
-                bindings,
             });
         }
         let copied = |subscription: Subscription| {
-            inside.contains(&subscription.trigger.node_id)
-                && (incoming == IncomingWires::Keep || inside.contains(&subscription.event.node_id))
+            inside.contains(&subscription.trigger.node_id) && keeps(subscription.event.node_id)
         };
-        fragment.subscriptions = held
-            .wiring()
-            .subscriptions()
-            .filter(|&subscription| copied(subscription))
-            .collect();
-        fragment.ghost_subscriptions = held
-            .ghost_wiring()
-            .subscriptions()
-            .filter(|&(subscription, _)| copied(subscription))
-            .map(|(subscription, ghost)| (subscription, ghost.clone()))
-            .collect();
-        fragment.ties = view
+        for subscription in held.wiring().subscriptions() {
+            if copied(subscription) {
+                wiring.subscribe(subscription);
+            }
+        }
+        for (subscription, ghost) in held.ghost_wiring().subscriptions() {
+            if copied(subscription) {
+                ghost_wiring.subscribe(subscription, ghost.clone());
+            }
+        }
+        let ties: BTreeMap<TieId, Tie> = view
             .ties_within(|node_id| inside.contains(&node_id))
             .into_iter()
-            .map(|tie| FragmentTie {
-                tie,
-                placed: view.ties[&tie],
-            })
+            .map(|tie| (tie, view.ties[&tie]))
             .collect();
-        let captured: BTreeSet<TieId> = fragment.ties.iter().map(|tie| tie.tie).collect();
         // A tie that also holds a wire leaving the set is not captured, so its step drops out.
-        fragment.routes = view
+        let routes = view
             .routes
             .iter()
             .filter_map(|(&wire, route)| {
-                let ties: Vec<TieId> = route
-                    .iter()
-                    .copied()
-                    .filter(|tie| captured.contains(tie))
-                    .collect();
-                (!ties.is_empty()).then_some(FragmentRoute { wire, ties })
+                let held = route.iter().copied().filter(|tie| ties.contains_key(tie));
+                Some((wire, Route::checked(held).ok()?))
             })
             .collect();
-        fragment
+        Self {
+            nodes,
+            wiring,
+            ghost_wiring,
+            ties,
+            routes,
+        }
     }
 
     pub(crate) fn placed(&self) -> impl Iterator<Item = CompoundId> + '_ {
@@ -222,6 +183,13 @@ impl Fragment {
             .iter()
             .filter_map(|node| node.node.compound())
             .filter(move |&id| seen.insert(id))
+    }
+
+    /// The func each of its nodes is declared by, a built-in's included.
+    pub(crate) fn funcs(&self) -> impl Iterator<Item = FuncId> + '_ {
+        self.nodes
+            .iter()
+            .filter_map(|held| held.node.declared_func())
     }
 
     /// Point each instance at `to`'s answer for the compound it places, as a paste does with a
@@ -234,34 +202,126 @@ impl Fragment {
         }
     }
 
-    /// Whether each of its routes runs through ties it holds, as a capture's do and one from
-    /// outside may not.
+    /// Its nodes and their wiring as a graph, for a library to read them against.
+    ///
+    /// # Panics
+    /// If it is not whole ([`Self::is_whole`]).
+    pub(crate) fn graph(&self) -> CoreGraph {
+        let mut graph = CoreGraph::default();
+        for held in &self.nodes {
+            graph.insert(held.node_id, held.node.clone());
+        }
+        for (port, binding) in self.wiring.bindings() {
+            graph.set_input_state(port, InputState::Live(binding.clone()));
+        }
+        for (port, ghost) in self.ghost_wiring.bindings() {
+            graph.set_input_state(port, InputState::Ghost(ghost.clone()));
+        }
+        for subscription in self.wiring.subscriptions() {
+            graph.set_subscription_state(subscription, SubscriptionState::Live);
+        }
+        for (subscription, ghost) in self.ghost_wiring.subscriptions() {
+            graph.set_subscription_state(subscription, SubscriptionState::Ghost(ghost.clone()));
+        }
+        graph
+    }
+
+    /// Take what a library made of [`Self::graph`]: each node as it reads it, and the wiring. A
+    /// ghost stays one where the library would hold it live, as in every copy, and a node it does
+    /// not resolve stays as it is, for the edit gate to refuse. A route goes with its wire, and a
+    /// tie with its last route.
+    pub(crate) fn enter(&mut self, mut read: CoreGraph) {
+        for held in &mut self.nodes {
+            if let Some(node) = read.find(held.node_id) {
+                held.node = node.clone();
+            }
+        }
+        for (port, ghost) in self.ghost_wiring.bindings() {
+            if read.input_state(port) == InputState::Live(ghost.binding()) {
+                read.set_input_state(port, InputState::Ghost(ghost.clone()));
+            }
+        }
+        for (subscription, ghost) in self.ghost_wiring.subscriptions() {
+            if read.subscription_state(subscription) == SubscriptionState::Live {
+                read.set_subscription_state(subscription, SubscriptionState::Ghost(ghost.clone()));
+            }
+        }
+        self.wiring = read.wiring().clone();
+        self.ghost_wiring = read.ghost_wiring().clone();
+        let mut routes = mem::take(&mut self.routes);
+        routes.retain(|&wire, _| self.holds_wire(wire));
+        let routed: HashSet<TieId> = routes.values().flat_map(Route::iter).copied().collect();
+        self.ties.retain(|tie, _| routed.contains(tie));
+        self.routes = routes;
+    }
+
+    /// Whether it names nothing it lacks, as a capture that drops what comes from outside does and
+    /// text may not: each node under an id of its own, each end of its wiring a node of it, no
+    /// input both live and a ghost, and each route one of a wire it holds, through ties it holds.
     pub(crate) fn is_whole(&self) -> bool {
-        let ties: BTreeSet<TieId> = self.ties.iter().map(|tie| tie.tie).collect();
-        self.routes
-            .iter()
-            .flat_map(|route| &route.ties)
-            .all(|tie| ties.contains(tie))
+        let mut nodes: HashSet<NodeId> = HashSet::new();
+        let ids = self
+            .node_ids()
+            .all(|node_id| !node_id.is_nil() && nodes.insert(node_id));
+        let holds = |node_id: NodeId| nodes.contains(&node_id);
+        let bindings = self.wiring.bindings().all(|(port, binding)| match binding {
+            Binding::Wire(source) => holds(port.node_id) && holds(source.node_id),
+            Binding::Const(_) => holds(port.node_id),
+        });
+        let ghosts = self.ghost_wiring.bindings().all(|(port, ghost)| {
+            holds(port.node_id)
+                && self.wiring.binding(port).is_none()
+                && ghost.output().is_none_or(|source| holds(source.node_id))
+        });
+        let ghost_subscriptions = self.ghost_wiring.subscriptions().map(|(held, _)| held);
+        let subscriptions = self
+            .wiring
+            .subscriptions()
+            .chain(ghost_subscriptions)
+            .all(|held| holds(held.event.node_id) && holds(held.trigger.node_id));
+        let routes = self.routes.iter().all(|(&wire, route)| {
+            self.holds_wire(wire)
+                && route.check().is_ok()
+                && route.iter().all(|tie| self.ties.contains_key(tie))
+        });
+        ids && bindings && ghosts && subscriptions && routes
+    }
+
+    /// Whether `wire` is one of its wires, live or a ghost.
+    fn holds_wire(&self, wire: WireKey) -> bool {
+        match wire {
+            WireKey::Data(DataWire { output, input }) => {
+                let live = self.wiring.binding(input);
+                live == Some(&Binding::Wire(output))
+                    || self
+                        .ghost_wiring
+                        .binding(input)
+                        .is_some_and(|ghost| ghost.output() == Some(output))
+            }
+            WireKey::Event(subscription) => {
+                self.wiring.is_subscribed(subscription)
+                    || self.ghost_wiring.subscription(subscription).is_some()
+            }
+        }
     }
 
     /// Each constant an input of its nodes holds, live or a ghost.
     pub(crate) fn constants(&self) -> impl Iterator<Item = &ConstValue> {
         let live = self
-            .nodes
-            .iter()
-            .flat_map(|node| node.bindings.bindings())
+            .wiring
+            .bindings()
             .filter_map(|(_, binding)| match binding {
                 Binding::Const(value) => Some(value),
                 Binding::Wire(_) => None,
             });
-        live.chain(
-            self.ghost_bindings
-                .iter()
-                .filter_map(|(_, ghost)| match &ghost.source {
-                    GhostSource::Const(value) => Some(value),
-                    GhostSource::Wire { .. } => None,
-                }),
-        )
+        let ghosts = self
+            .ghost_wiring
+            .bindings()
+            .filter_map(|(_, ghost)| match &ghost.source {
+                GhostSource::Const(value) => Some(value),
+                GhostSource::Wire { .. } => None,
+            });
+        live.chain(ghosts)
     }
 
     /// The ids of its nodes, back to front.
@@ -276,7 +336,7 @@ impl Fragment {
 
     /// What a paste of it selects: its nodes and its ties.
     pub(crate) fn items(&self) -> BTreeSet<ItemId> {
-        let ties = self.ties.iter().map(|tie| ItemId::Tie(tie.tie));
+        let ties = self.ties.keys().copied().map(ItemId::Tie);
         self.node_ids().map(ItemId::Node).chain(ties).collect()
     }
 
@@ -300,8 +360,8 @@ impl Fragment {
             .collect();
         let ties: HashMap<TieId, TieId> = self
             .ties
-            .iter()
-            .map(|tie| (tie.tie, TieId::from_u128(fresh())))
+            .keys()
+            .map(|&tie| (tie, TieId::from_u128(fresh())))
             .collect();
         let node = |node_id: NodeId| nodes.get(&node_id).copied().unwrap_or(node_id);
         let input = |port: InputPort| InputPort::new(node(port.node_id), port.port);
@@ -315,67 +375,56 @@ impl Fragment {
                 },
             )
         };
-        let wire = |wire: DataWire| DataWire {
-            output: output(wire.output),
-            input: input(wire.input),
-        };
+        let mut wiring = Wiring::default();
+        for (port, binding) in self.wiring.bindings() {
+            let binding = match binding {
+                Binding::Wire(source) => Binding::Wire(output(*source)),
+                constant @ Binding::Const(_) => constant.clone(),
+            };
+            wiring.bind(input(port), binding);
+        }
+        for held in self.wiring.subscriptions() {
+            wiring.subscribe(subscription(held));
+        }
+        let mut ghost_wiring = GhostWiring::default();
+        for (port, ghost) in self.ghost_wiring.bindings() {
+            let mut ghost = ghost.clone();
+            if let GhostSource::Wire { output: source, .. } = &mut ghost.source {
+                *source = output(*source);
+            }
+            ghost_wiring.bind(input(port), ghost);
+        }
+        for (held, ghost) in self.ghost_wiring.subscriptions() {
+            ghost_wiring.subscribe(subscription(held), ghost.clone());
+        }
         let fragment = Self {
             nodes: self
                 .nodes
                 .into_iter()
-                .map(|fragment_node| FragmentNode {
-                    node_id: node(fragment_node.node_id),
-                    bindings: {
-                        let mut bindings = Wiring::default();
-                        for (port, binding) in fragment_node.bindings.bindings() {
-                            bindings.bind(input(port), binding.clone());
-                        }
-                        bindings
-                    },
-                    ..fragment_node
+                .map(|held| FragmentNode {
+                    node_id: node(held.node_id),
+                    ..held
                 })
                 .collect(),
-            wires: self.wires.into_iter().map(wire).collect(),
-            subscriptions: self.subscriptions.into_iter().map(subscription).collect(),
-            ghost_bindings: self
-                .ghost_bindings
-                .into_iter()
-                .map(|(port, ghost)| {
-                    let source = match ghost.source {
-                        GhostSource::Wire {
-                            output: held,
-                            saved,
-                        } => GhostSource::Wire {
-                            output: output(held),
-                            saved,
-                        },
-                        constant @ GhostSource::Const(_) => constant,
-                    };
-                    (input(port), GhostBinding { source, ..ghost })
-                })
-                .collect(),
-            ghost_subscriptions: self
-                .ghost_subscriptions
-                .into_iter()
-                .map(|(held, ghost)| (subscription(held), ghost))
-                .collect(),
+            wiring,
+            ghost_wiring,
             ties: self
                 .ties
                 .into_iter()
-                .map(|tie| FragmentTie {
-                    tie: ties[&tie.tie],
-                    ..tie
-                })
+                .map(|(tie, placed)| (ties[&tie], placed))
                 .collect(),
             routes: self
                 .routes
                 .into_iter()
-                .map(|route| FragmentRoute {
-                    wire: match route.wire {
-                        WireKey::Data(data) => WireKey::Data(wire(data)),
-                        WireKey::Event(event) => WireKey::Event(subscription(event)),
-                    },
-                    ties: route.ties.iter().map(|tie| ties[tie]).collect(),
+                .map(|(wire, route)| {
+                    let wire = match wire {
+                        WireKey::Data(held) => WireKey::Data(DataWire {
+                            output: output(held.output),
+                            input: input(held.input),
+                        }),
+                        WireKey::Event(held) => WireKey::Event(subscription(held)),
+                    };
+                    (wire, Route::new(route.iter().map(|tie| ties[tie])))
                 })
                 .collect(),
         };
@@ -383,72 +432,76 @@ impl Fragment {
     }
 
     /// The edits that add this fragment `offset` from where it sits, and select it: each node with
-    /// its bindings, then the wires once every node exists, those into a node before those into
-    /// what feeds it, the subscriptions, the ghosts, the ties with their routes, and the selection.
-    /// Empty for a fragment of no node.
+    /// its constants and wires from outside, then the wires once every node exists, those into a
+    /// node before those into what feeds it, the subscriptions, the ghosts, the ties with their
+    /// routes, and the selection. Empty for a fragment of no node.
     pub(crate) fn into_intents(self, offset: Vec2) -> Vec<GraphIntent> {
         if self.nodes.is_empty() {
             return Vec::new();
         }
         let selection = self.items();
-        let binding_order = self.binding_order();
-        let mut wires = self.wires;
-        // A node on a loop, which a clip from outside may hold, has no place: the bind that closes
-        // it is refused.
-        wires.sort_by_key(|wire| {
-            binding_order
-                .get(&wire.input.node_id)
-                .map_or(usize::MAX, |&place| place)
-        });
-        let mut intents: Vec<GraphIntent> = self
-            .nodes
-            .into_iter()
-            .map(|node| GraphIntent::AddNode {
-                pos: node.pos + offset,
-                node_id: node.node_id,
-                node: node.node,
-                bindings: node.bindings,
-            })
-            .collect();
-        intents.extend(wires.into_iter().map(|wire| GraphIntent::SetInput {
-            input: wire.input,
-            to: Some(Binding::Wire(wire.output)),
-        }));
-        intents.extend(self.subscriptions.into_iter().map(|subscription| {
-            GraphIntent::SetSubscription {
-                subscription,
-                to: true,
+        let inside: HashSet<NodeId> = self.node_ids().collect();
+        let mut wires: Vec<DataWire> = Vec::new();
+        let mut intents: Vec<GraphIntent> = Vec::with_capacity(self.nodes.len());
+        for held in self.nodes {
+            let mut bindings = Wiring::default();
+            for (input, binding) in self.wiring.bindings_on(held.node_id) {
+                match *binding {
+                    Binding::Wire(output) if inside.contains(&output.node_id) => {
+                        wires.push(DataWire { output, input });
+                    }
+                    Binding::Wire(_) | Binding::Const(_) => bindings.bind(input, binding.clone()),
+                }
             }
+            intents.push(GraphIntent::AddNode {
+                pos: held.pos + offset,
+                node_id: held.node_id,
+                node: held.node,
+                bindings,
+            });
+        }
+        let binding_order = binding_order(&selection, &wires);
+        wires.sort_by_key(|wire| binding_order[&wire.input.node_id]);
+        intents.extend(wires.into_iter().map(|wire| GraphIntent::KeepInput {
+            input: wire.input,
+            to: InputState::Live(Binding::Wire(wire.output)),
         }));
-        intents.extend(self.ghost_bindings.into_iter().map(|(input, ghost)| {
-            GraphIntent::KeepInput {
-                input,
-                to: InputState::Ghost(ghost),
+        intents.extend(self.wiring.subscriptions().map(|subscription| {
+            GraphIntent::KeepSubscription {
+                subscription,
+                to: SubscriptionState::Live,
             }
         }));
         intents.extend(
-            self.ghost_subscriptions
-                .into_iter()
+            self.ghost_wiring
+                .bindings()
+                .map(|(input, ghost)| GraphIntent::KeepInput {
+                    input,
+                    to: InputState::Ghost(ghost.clone()),
+                }),
+        );
+        intents.extend(
+            self.ghost_wiring
+                .subscriptions()
                 .map(|(subscription, ghost)| GraphIntent::KeepSubscription {
                     subscription,
-                    to: SubscriptionState::Ghost(ghost),
+                    to: SubscriptionState::Ghost(ghost.clone()),
                 }),
         );
         let mut made = BTreeSet::new();
-        for FragmentTie { tie, placed } in self.ties {
+        for (tie, placed) in self.ties {
             // A tie joins each route behind the ties already made on it.
             let wires = self
                 .routes
                 .iter()
-                .filter_map(|route| {
-                    let idx = route.ties.iter().position(|&step| step == tie)?;
-                    Some(RouteInsert {
-                        wire: route.wire,
-                        at: route.ties[..idx]
-                            .iter()
-                            .filter(|step| made.contains(*step))
-                            .count(),
-                    })
+                .filter(|(_, route)| route.contains(tie))
+                .map(|(&wire, route)| RouteInsert {
+                    wire,
+                    at: route
+                        .iter()
+                        .take_while(|&&step| step != tie)
+                        .filter(|step| made.contains(*step))
+                        .count(),
                 })
                 .collect();
             intents.push(GraphIntent::TieWires {
@@ -467,38 +520,40 @@ impl Fragment {
         intents.push(GraphIntent::SetSelection { to: selection });
         intents
     }
+}
 
-    /// The place of each node in an order where it comes before every node that feeds it, as Kahn's
-    /// algorithm finds it. One on a loop of wires, or feeding one, has none.
-    fn binding_order(&self) -> HashMap<NodeId, usize> {
-        let mut unplaced_readers: HashMap<NodeId, usize> = HashMap::new();
-        let mut producers: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-        for wire in &self.wires {
-            *unplaced_readers.entry(wire.output.node_id).or_default() += 1;
-            producers
-                .entry(wire.input.node_id)
-                .or_default()
-                .push(wire.output.node_id);
-        }
-        let mut order: Vec<NodeId> = self
-            .node_ids()
-            .filter(|node_id| !unplaced_readers.contains_key(node_id))
-            .collect();
-        let mut next = 0;
-        while let Some(node_id) = order.get(next) {
-            for &producer in producers.get(node_id).into_iter().flatten() {
-                let readers = unplaced_readers
-                    .get_mut(&producer)
-                    .expect("each producer has a reader");
-                *readers -= 1;
-                if *readers == 0 {
-                    order.push(producer);
-                }
-            }
-            next += 1;
-        }
-        order.into_iter().zip(0..).collect()
+/// The place of each node of `items` in an order where it comes before every node that feeds it by
+/// one of `wires`, as Kahn's algorithm finds it. They close no loop: a document holds none, and a
+/// paste reads a clip's first ([`Entered`](crate::core::edit::bring_in::Entered)).
+fn binding_order(items: &BTreeSet<ItemId>, wires: &[DataWire]) -> HashMap<NodeId, usize> {
+    let mut unplaced_readers: HashMap<NodeId, usize> = HashMap::new();
+    let mut producers: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for wire in wires {
+        *unplaced_readers.entry(wire.output.node_id).or_default() += 1;
+        producers
+            .entry(wire.input.node_id)
+            .or_default()
+            .push(wire.output.node_id);
     }
+    let mut order: Vec<NodeId> = items
+        .iter()
+        .filter_map(|item| item.node())
+        .filter(|node_id| !unplaced_readers.contains_key(node_id))
+        .collect();
+    let mut next = 0;
+    while let Some(node_id) = order.get(next) {
+        for &producer in producers.get(node_id).into_iter().flatten() {
+            let readers = unplaced_readers
+                .get_mut(&producer)
+                .expect("each producer has a reader");
+            *readers -= 1;
+            if *readers == 0 {
+                order.push(producer);
+            }
+        }
+        next += 1;
+    }
+    order.into_iter().zip(0..).collect()
 }
 
 #[cfg(test)]
@@ -506,7 +561,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use glam::Vec2;
-    use scenarium::{Binding, GraphId, InputPort, NodeId, OutputPort, PortId};
+    use scenarium::{Binding, GraphId, InputPort, InputState, NodeId, OutputPort, PortId};
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
@@ -518,8 +573,7 @@ mod tests {
     use crate::core::edit::graph_intent::route_insert::RouteInsert;
 
     /// `a → b → c` and `a → c`, stacked in that order, bind `c`'s inputs before `b`'s, so no bind
-    /// has a producer that is fed yet. With `c → a` on top, as only a clip from outside holds it,
-    /// every wire still comes, for the bind to refuse the one that closes the loop.
+    /// has a producer that is fed yet.
     #[test]
     fn a_node_is_bound_before_what_feeds_it() {
         let mut fixture = DocumentFixture::default();
@@ -528,37 +582,29 @@ mod tests {
             output: OutputPort::new(from, PortId::new(1)),
             input: InputPort::new(to, PortId::new(input)),
         };
-        let (ab, ac, bc, ca) = (wire(a, b, 1), wire(a, c, 1), wire(b, c, 2), wire(c, a, 1));
+        let (ab, ac, bc) = (wire(a, b, 1), wire(a, c, 1), wire(b, c, 2));
         for held in [ab, ac, bc] {
             fixture.wire(held.output, held.input);
         }
-        let capture = || {
-            Fragment::capture(
-                &fixture.document,
-                GraphId::Main,
-                &fixture.library,
-                &[a, b, c].map(ItemId::Node).into(),
-                IncomingWires::Drop,
-            )
-        };
-        let bound = |fragment: Fragment| -> Vec<DataWire> {
-            fragment
-                .into_intents(Vec2::ZERO)
-                .into_iter()
-                .filter_map(|intent| match intent {
-                    GraphIntent::SetInput {
-                        input,
-                        to: Some(Binding::Wire(output)),
-                    } => Some(DataWire { output, input }),
-                    _ => None,
-                })
-                .collect()
-        };
-        assert_eq!(bound(capture()), [ac, bc, ab]);
-
-        let mut looped = capture();
-        looped.wires.insert(0, ca);
-        assert_eq!(bound(looped), [ca, ab, ac, bc]);
+        let fragment = Fragment::capture(
+            &fixture.document,
+            GraphId::Main,
+            &fixture.library,
+            &[a, b, c].map(ItemId::Node).into(),
+            IncomingWires::Drop,
+        );
+        let bound: Vec<DataWire> = fragment
+            .into_intents(Vec2::ZERO)
+            .into_iter()
+            .filter_map(|intent| match intent {
+                GraphIntent::KeepInput {
+                    input,
+                    to: InputState::Live(Binding::Wire(output)),
+                } => Some(DataWire { output, input }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bound, [ac, bc, ab]);
     }
 
     /// Two wired nodes and the tie on their wire, captured, remapped and landed `offset` away:
@@ -609,9 +655,9 @@ mod tests {
         assert!(matches!(
             &intents[2..],
             [
-                GraphIntent::SetInput {
+                GraphIntent::KeepInput {
                     input,
-                    to: Some(Binding::Wire(output)),
+                    to: InputState::Live(Binding::Wire(output)),
                 },
                 GraphIntent::TieWires { tie, pos, wires },
                 GraphIntent::SetSelection { to },

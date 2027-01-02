@@ -9,12 +9,12 @@ use palantir::{
     VAlign, WidgetId, fmt,
 };
 
-use crate::core::io::preferences::recent_documents::RecentDocuments;
 use crate::core::open_document::UNTITLED;
 use crate::gui::format::bytes::Bytes;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::main_window::{menu_bar, run_controls};
+use crate::gui::main_window::menu_bar;
+use crate::gui::main_window::run_controls;
 use crate::gui::ui_action::Ui;
 use crate::gui::widgets::chip::ChipFace;
 use crate::gui::widgets::support;
@@ -33,8 +33,8 @@ const WORDS_W_MIN: f32 = 960.0;
 /// that is too narrow. A grid of a fill, a hug and a fill track (CSS's `1fr auto 1fr`): each fill
 /// keeps its content's floor, so the menus widen theirs and the name moves over. Refused: a name
 /// centered in the window over the menus, which it overlapped in a narrow window.
-pub(super) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments, process_memory: u64) {
-    let theme = ctx.theme();
+pub(super) fn show(ui: &mut Ui, ctx: DocCtx<'_>, process_memory: u64) {
+    let theme = ctx.app.theme;
     let active = GraphCtx::of(ctx, ctx.active());
     let window_w = ui.display().logical_size().w;
     let is_wide = window_w >= WORDS_W_MIN;
@@ -48,7 +48,7 @@ pub(super) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments, proce
         .clip(ClipMode::Rect)
         .chrome(Chrome::new(theme.colors.surround_bg))
         .show(ui, |grid| {
-            grid.cell((0, 0), |ui| menu_bar::show(ui, active, recent));
+            grid.cell((0, 0), |ui| menu_bar::show(ui, active));
             grid.cell((0, 1), |ui| document_name(ui, ctx));
             grid.cell((0, 2), |ui| {
                 Panel::hstack()
@@ -58,7 +58,7 @@ pub(super) fn show(ui: &mut Ui, ctx: DocCtx<'_>, recent: &RecentDocuments, proce
                     .gap(theme.space.xs)
                     .child_align(VAlign::Center)
                     .show(ui, |ui| {
-                        if let Some(job) = ctx.job() {
+                        if let Some(job) = ctx.app.job {
                             Text::new(fmt!(ui, "{job}"))
                                 .style(&theme.text.body_muted)
                                 .show(ui);
@@ -83,7 +83,7 @@ const BYTES_GLYPHS: u8 = 10;
 /// The process's memory, right-aligned in a box of its widest value's width, so the run chips
 /// beside it stand still as its digits change.
 fn memory(ui: &mut Ui, ctx: DocCtx<'_>, process_memory: u64) {
-    let theme = ctx.theme();
+    let theme = ctx.app.theme;
     let width =
         support::figure_width(ui, &theme.text.figure_muted, BYTES_GLYPHS) + 2.0 * theme.space.sm;
     let figure = Text::new(fmt!(ui, "{}", Bytes::new(process_memory)))
@@ -93,7 +93,7 @@ fn memory(ui: &mut Ui, ctx: DocCtx<'_>, process_memory: u64) {
         .width(width)
         .text_align(Align::RIGHT)
         .show(ui);
-    let cached = Bytes::new(ctx.worker_record().cache_ram_bytes() as u64);
+    let cached = Bytes::new(ctx.app.worker_record.cache_ram_bytes() as u64);
     let told = fmt!(ui, "Memory in use \u{b7} {cached} in kept results");
     support::tooltip_after(ui, &figure, Some(told));
 }
@@ -101,7 +101,7 @@ fn memory(ui: &mut Ui, ctx: DocCtx<'_>, process_memory: u64) {
 /// The open document's file name, or [`UNTITLED`] before its first save, with a dot while it has
 /// unsaved edits; its folder is the tooltip.
 fn document_name(ui: &mut Ui, ctx: DocCtx<'_>) {
-    let (open, theme) = (ctx.open(), ctx.theme());
+    let (open, theme) = (ctx.open, ctx.app.theme);
     let path = open.path();
     let name = path
         .and_then(|path| path.file_name())
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn the_name_centers_then_moves_past_the_menus_then_is_cut() {
         let mut h = SessionHarness::new(DocumentFixture::probes(1));
-        h.session.open.set_path(PathBuf::from(
+        h.shell.session.open.set_path(PathBuf::from(
             "/tmp/a-document-name-long-enough-to-cut.darkroom",
         ));
         let mut at = |width: u32| {
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(h.ui.rect(MEMORY_WID), None, "no reading");
         let mut read = |bytes: u64, width: u32| {
             h.ui.resize(UVec2::new(width, 800));
-            h.process_memory = bytes;
+            h.shell.process_memory = bytes;
             h.prime(3);
             (h.ui.rect(MEMORY_WID), h.ui.rect(RUN_CHIP_WID).unwrap())
         };

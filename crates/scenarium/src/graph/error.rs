@@ -13,23 +13,6 @@ use crate::identity::{EventPort, GraphId, InputPort, NodeId, OutputPort};
 
 pub(crate) type ValidationResult<T> = Result<T, GraphValidationError>;
 
-/// Why a [`DetachedNode`](crate::DetachedNode) record was refused.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
-pub enum DetachedNodeError {
-    #[error("a detached node's id must not be nil")]
-    NilNodeId,
-    #[error("binding on {port:?} does not touch the detached node")]
-    ForeignBinding { port: InputPort },
-    #[error("subscription {subscription:?} does not touch the detached node")]
-    ForeignSubscription { subscription: Subscription },
-    #[error("a ghost in the record does not touch the detached node")]
-    ForeignGhost,
-    #[error("input {port:?} holds a binding and a ghost")]
-    GhostOnBoundInput { port: InputPort },
-    #[error("subscription {subscription:?} is made and kept as a ghost")]
-    GhostOfSubscription { subscription: Subscription },
-}
-
 /// Why a node declares nothing in its graph: what [`Scope::resolve`](crate::Scope::resolve)
 /// answers.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

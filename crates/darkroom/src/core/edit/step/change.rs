@@ -21,9 +21,6 @@ impl<T> Change<T> {
 }
 
 impl<T: PartialEq> Change<T> {
-    /// Whether the two halves are the same value; what
-    /// [`Reversible::is_noop`](crate::core::edit::step::reversible::Reversible::is_noop) is for
-    /// all but the kinds that compare with a tolerance.
     pub(super) fn unchanged(&self) -> bool {
         self.from == self.to
     }

@@ -240,9 +240,19 @@ pub(crate) enum RegionParam {
     Node(String),
     /// A rect of the canvas, `[x, y, w, h]` in the coordinates nodes are placed in.
     World([Finite; 4]),
-    /// The match at `index`, from 0, of a region several places have the name of, in the order an
+    /// The match at `index`, from 0, of a pane or a node several have the name of, in the order an
     /// ambiguity error lists them.
-    Nth { of: Box<Self>, index: usize },
+    Nth { of: NamedRegionParam, index: usize },
+}
+
+/// A region of a shot that has a name, which several places can share.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum NamedRegionParam {
+    /// The pane whose visible tab has this name, with its tab strip.
+    Pane(String),
+    /// A node by name or id, with a 24 px margin.
+    Node(String),
 }
 
 /// A number an `f32` holds. JSON's `1e39` reads as infinity there, which no coordinate is.
@@ -407,16 +417,19 @@ impl From<RegionParam> for EditorRegion {
     fn from(region: RegionParam) -> Self {
         match region {
             RegionParam::Window => Self::Window,
-            RegionParam::Pane(name) => Self::Pane(name),
-            RegionParam::Node(node) => Self::Node(node),
+            RegionParam::Pane(name) => Self::Pane { name, nth: None },
+            RegionParam::Node(node) => Self::Node { node, nth: None },
             RegionParam::World(rect) => {
                 let [x, y, w, h] = rect.map(|Finite(v)| v);
                 Self::World(Rect::new(x, y, w, h))
             }
-            RegionParam::Nth { of, index } => Self::Nth {
-                of: Box::new(Self::from(*of)),
-                index,
-            },
+            RegionParam::Nth { of, index } => {
+                let nth = Some(index);
+                match of {
+                    NamedRegionParam::Pane(name) => Self::Pane { name, nth },
+                    NamedRegionParam::Node(node) => Self::Node { node, nth },
+                }
+            }
         }
     }
 }
@@ -619,28 +632,49 @@ mod tests {
         for (written, read) in [
             (json!("window"), EditorRegion::Window),
             (
-                json!({ "pane": "main" }),
-                EditorRegion::Pane("main".to_owned()),
+                json!({ "pane": "Main" }),
+                EditorRegion::Pane {
+                    name: "Main".to_owned(),
+                    nth: None,
+                },
             ),
             (
                 json!({ "node": "Blur" }),
-                EditorRegion::Node("Blur".to_owned()),
+                EditorRegion::Node {
+                    node: "Blur".to_owned(),
+                    nth: None,
+                },
             ),
             (
                 json!({ "world": [1.0, 2.0, 3.0, 4.0] }),
                 EditorRegion::World(Rect::new(1.0, 2.0, 3.0, 4.0)),
             ),
             (
-                json!({ "nth": { "of": { "pane": "main" }, "index": 1 } }),
-                EditorRegion::Nth {
-                    of: Box::new(EditorRegion::Pane("main".to_owned())),
-                    index: 1,
+                json!({ "nth": { "of": { "pane": "Main" }, "index": 1 } }),
+                EditorRegion::Pane {
+                    name: "Main".to_owned(),
+                    nth: Some(1),
+                },
+            ),
+            (
+                json!({ "nth": { "of": { "node": "Blur" }, "index": 0 } }),
+                EditorRegion::Node {
+                    node: "Blur".to_owned(),
+                    nth: Some(0),
                 },
             ),
         ] {
             let param: RegionParam = serde_json::from_value(written).unwrap();
             assert_eq!(EditorRegion::from(param), read);
         }
+        // There is one window and one rect of the canvas, so neither has an index.
+        let window = json!({ "nth": { "of": "window", "index": 0 } });
+        assert_eq!(
+            serde_json::from_value::<RegionParam>(window)
+                .unwrap_err()
+                .to_string(),
+            "unknown variant `window`, expected `pane` or `node`"
+        );
     }
 
     /// `f32::MAX` is about 3.4028e38: each coordinate takes 3e38 and refuses 1e39, which an `f32`

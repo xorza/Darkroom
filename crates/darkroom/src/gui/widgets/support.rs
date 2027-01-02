@@ -53,6 +53,39 @@ pub(crate) fn hover_looks(rest: WidgetLook, lit: WidgetLook) -> StatefulLook {
     }
 }
 
+/// A look of `fill` under `ink`, its corners at `radius`; a `None` fill paints no quad.
+pub(crate) fn look(fill: Option<RgbaF32>, ink: RgbaF32, radius: f32) -> WidgetLook {
+    WidgetLook {
+        chrome: Chrome::rounded(fill.map_or(Brush::TRANSPARENT, Brush::from), radius),
+        text: TextStyleOverrides::NONE.with_color(ink),
+    }
+}
+
+/// The looks of a bare control that can be on, a toolbar's chip or a header's button: off, no fill
+/// under the muted ink, and the hover lift under `ink` under the pointer; on, a wash of `ink` over
+/// the card's fill under `ink`, a step stronger under the pointer; disabled, either in the disabled
+/// ink. A wash, not a solid swatch, since a setting is passive and solid fills belong to live
+/// status.
+pub(crate) fn toggle_looks(theme: &Theme, ink: RgbaF32, radius: f32) -> ButtonTheme {
+    let look = |fill, ink| look(fill, ink, radius);
+    let disabled = theme.ink.disabled;
+    let on = Some(theme.on_fill(ink, false));
+    let on_lit = Some(theme.on_fill(ink, true));
+    flush_button(
+        StatefulLook {
+            disabled: look(None, disabled),
+            ..hover_looks(
+                look(None, theme.ink.muted),
+                look(Some(theme.card.lift), ink),
+            )
+        },
+        StatefulLook {
+            disabled: look(on, disabled),
+            ..hover_looks(look(on, ink), look(on_lit, ink))
+        },
+    )
+}
+
 /// A button that draws its own box: `unselected` while off, `selected` while on, no padding or
 /// margin, and no transition, as darkroom's controls snap.
 pub(crate) const fn flush_button(unselected: StatefulLook, selected: StatefulLook) -> ButtonTheme {

@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use scenarium::{
     Compound, CompoundId, DataType, FuncId, InstancePath, Interface, Node, OutputDecl, PortId,
     ProgramId, internals,
@@ -27,7 +25,7 @@ fn each_viewed_node_that_gives_an_image_takes_one_tap() {
         .build();
     let mut fixture = DocumentFixture::probes(1);
     let number = fixture.node(0);
-    let preview = fixture.add(&preview_func::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func());
     let gives = fixture.add(&source);
     let compound = CompoundId::unique();
     let mut held = Compound::new("held", Interface::default());
@@ -35,7 +33,7 @@ fn each_viewed_node_that_gives_an_image_takes_one_tap() {
     insert_compound(&mut fixture.document, compound, held);
     let instances = [(); 3].map(|()| fixture.add_instance(compound));
 
-    let func = view_tap::func(Arc::default());
+    let func = view_tap::func();
     let tapped = |active: Option<ProgramId>, pinned: &[ProgramId]| {
         let mut document: Document = fixture.document.clone();
         document.workspace_mut().set_active_preview(active);

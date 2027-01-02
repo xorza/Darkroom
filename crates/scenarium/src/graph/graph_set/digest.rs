@@ -44,7 +44,7 @@ impl GraphSet {
     /// The digest of compound `id` and of each it places, in the order of
     /// [`Self::placed_first`], in one walk; none if this set holds no compound `id`.
     pub fn digests(&self, id: CompoundId) -> Vec<(CompoundId, CompoundDigest)> {
-        let placed = self.placed_first(id);
+        let placed = self.placed_first([id]);
         let mut known = HashMap::with_capacity(placed.len());
         placed
             .into_iter()

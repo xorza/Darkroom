@@ -4,8 +4,9 @@ use scenarium::GraphId;
 
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::viewport::Viewport;
+use crate::gui::frame::grip::Grip;
 use crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::{
-    CameraGesture, Held, HeldDrag,
+    Anchor, CameraGesture, HeldDrag,
 };
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
@@ -23,7 +24,9 @@ fn esc_puts_a_held_pan_back_where_it_latched() {
 
     let start = Vec2::new(100.0, 40.0);
     camera.held = Some(HeldDrag {
-        drag: Held::Pan(start),
+        graph: GraphId::Main,
+        grip: Grip::Canvas(PointerButton::Middle),
+        from: Anchor::Pan(start),
         left: now,
     });
     assert_eq!(
@@ -128,7 +131,7 @@ fn a_scroll_during_a_zoom_drag_stays() {
     h.ui.key(Key::Escape);
     h.frame_applied();
     assert_eq!(camera(&h), at(0.0, 80.0, 1.0));
-    assert!(!h.graph_ui.gestures.camera.in_flight());
+    assert!(h.gestures().camera.graph().is_none());
 }
 
 /// A wheel's zoom during a held zoom drag stays, and the drag goes on from it. 200 px down halve the

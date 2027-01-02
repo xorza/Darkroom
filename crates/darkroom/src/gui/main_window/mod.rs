@@ -2,22 +2,22 @@
 //!
 //! # Decisions
 //!
-//! - **A graph pane's state is per graph.** Each open graph has its own `GraphUi`, its gestures and
-//!   menus, and its own `CanvasScene` in the window. One pointer still makes one drag: a gesture
-//!   starts on a canvas while no other holds one.
+//! - **A graph pane's state is per graph, and the pointer's is the window's.** Each open graph has
+//!   its own `GraphUi`, with its menus, and its own `CanvasScene` in the window. One pointer makes
+//!   one drag, so one value holds it ([`Gestures`]) and names the graph it is on.
 
 pub(crate) mod dock_panes;
 pub(crate) mod menu_bar;
 pub(crate) mod notes;
 pub(crate) mod run_controls;
-pub(crate) mod sheet;
 pub(crate) mod start;
 pub(crate) mod top_bar;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use palantir::{
-    Configure, DockTabs, DockView, Panel, Recording, Scroll, Sizing, TabOverflow, WidgetId,
+    Configure, DockTabs, DockView, Panel, Recording, Scroll, Sizing, TabGroup, TabOverflow,
+    WidgetId, Window,
 };
 use scenarium::{CompoundId, GraphId};
 
@@ -36,11 +36,12 @@ use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::main_window::dock_panes::DockPanes;
 use crate::gui::pane::graph_ui::GraphUi;
 use crate::gui::pane::graph_ui::canvas_scene::CanvasScenes;
-use crate::gui::pane::graph_ui::gesture::gestures::PointerClaim;
+use crate::gui::pane::graph_ui::gesture::gestures::Gestures;
 use crate::gui::pane::image_viewer::{ImageViewer, ViewerLook};
 use crate::gui::pane::inspector;
 use crate::gui::stage::Stage;
 use crate::gui::ui_action::{Ui, UiAction};
+use glam::Vec2;
 
 /// Smallest a dock pane can be squeezed on its split axis, in logical px.
 const MIN_PANE: f32 = 220.0;
@@ -53,12 +54,13 @@ const MIN_PANE: f32 = 220.0;
 /// the update's in a [`Stage`], the record's alone.
 #[derive(Default, Debug)]
 pub(crate) struct MainWindow {
+    pub(crate) gestures: Gestures,
     /// One canvas per graph a tab shows, made when the tab first shows and dropped when its last
     /// tab closes.
     pub(crate) graph_panes: BTreeMap<GraphId, GraphUi>,
     /// One image-viewer navigation state per rendered viewer tab ([`TabRef::Viewer`]), keyed by
     /// what the tab shows; the following viewer's is made anew when its preview changes.
-    pub(crate) image_viewers: HashMap<ViewTarget, ImageViewer>,
+    pub(crate) image_viewers: BTreeMap<ViewTarget, ImageViewer>,
 }
 
 impl MainWindow {
@@ -68,10 +70,35 @@ impl MainWindow {
     /// The stack a tab that fills the window is recorded into.
     pub(crate) const FILLED_WID: WidgetId = WidgetId::named("darkroom.filled");
 
+    /// The tab to give the window to: the one on screen under `at` where that gains by it, else
+    /// [`Workspace::fillable`](crate::core::document::workspace::Workspace::fillable). `None` while
+    /// one fills, which gives the window back.
+    pub(crate) fn fill_target(
+        window: &Window,
+        document: &Document,
+        at: Option<Vec2>,
+    ) -> Option<TabRef> {
+        let workspace = document.workspace();
+        if workspace.filled().is_some() {
+            return None;
+        }
+        let under = at.and_then(|at| {
+            let shows_at = |group: &TabGroup<TabRef>| {
+                let pane = DockView::pane_id(Self::DOCK_WID, group.id());
+                window.rect(pane).is_some_and(|pane| pane.contains(at))
+            };
+            let group = workspace.layout().groups().find(|group| shows_at(group));
+            group.map(TabGroup::active_tab)
+        });
+        under
+            .filter(|tab| tab.fills())
+            .or_else(|| workspace.fillable())
+    }
+
     /// Ready the window for the frame's actions: drop what it keeps for a subject the document no
     /// longer holds, and land each framing that waited for the last record's layout.
     pub(crate) fn open_update(&mut self, stage: &mut Stage<'_, DocCtx<'_>>) {
-        self.reconcile(stage.ctx.open());
+        self.reconcile(stage.ctx.open);
         for graph in shown_graphs(stage.ctx.document()) {
             if let Some(pane) = self.graph_panes.get_mut(&graph) {
                 let ctx = GraphCtx::of(stage.ctx, graph);
@@ -81,20 +108,23 @@ impl MainWindow {
     }
 
     /// Follow the document the frame's actions left, ahead of the record: each pane on screen has
-    /// its state, and the canvas a tab hides drops what was held on it, which would resume under a
-    /// pointer that moved on.
+    /// its state, and a canvas or a viewer a tab hides drops what was held on it, which would
+    /// resume under a pointer that moved on.
     pub(crate) fn settle(&mut self, stage: &mut Stage<'_, DocCtx<'_>>) {
         let ctx = stage.ctx;
         let document = ctx.document();
-        for (&graph, pane) in &mut self.graph_panes {
-            if !shown_graphs(document).any(|shown| shown == graph) {
-                pane.gestures.reset();
-            }
-        }
+        self.gestures
+            .settle(stage.window, ctx, &mut stage.out.document);
         for graph in shown_graphs(document) {
             let graph_ctx = GraphCtx::of(ctx, graph);
-            let stage = &mut stage.with(graph_ctx);
-            self.pane(stage).settle(stage);
+            open_pane(&mut self.graph_panes, &mut stage.with(graph_ctx)).settle(graph_ctx);
+        }
+        for (&target, viewer) in &mut self.image_viewers {
+            let (workspace, tab) = (document.workspace(), TabRef::Viewer(target));
+            let shows = workspace.shown_tabs().any(|shown| shown == tab);
+            if !shows || workspace.shown_in(target).is_none() {
+                viewer.let_go();
+            }
         }
         for tab in document.workspace().shown_tabs() {
             let TabRef::Viewer(target) = tab else {
@@ -111,28 +141,26 @@ impl MainWindow {
             if viewer.program_id() != program_id {
                 *viewer = ImageViewer::new(target, program_id);
             }
-            viewer.settle(ctx.previews(), stage.out);
+            viewer.settle(ctx.app.previews);
         }
     }
 
     pub(crate) fn record(&self, ui: &mut Ui, ctx: DocCtx<'_>, parts: WindowParts<'_>) {
         let WindowParts {
-            preferences,
             status,
             process_memory,
             over_picture,
             checker,
         } = parts;
-        ui.with_singleton(|_, scenes: &mut CanvasScenes| scenes.reconcile(ctx.open()));
+        ui.with_singleton(|_, scenes: &mut CanvasScenes| scenes.reconcile(ctx.open));
         let mut panes = DockPanes {
             ctx,
+            gestures: &self.gestures,
             graph_panes: &self.graph_panes,
             image_viewers: &self.image_viewers,
-            recent: &preferences.recent,
             viewer_look: ViewerLook {
                 over_picture,
                 checker,
-                preferences: preferences.viewer,
             },
         };
         Panel::zstack().size(Sizing::FILL).show(ui, |ui| {
@@ -144,7 +172,7 @@ impl MainWindow {
                     .show(ui, |ui| panes.body(ui, tab, size));
             } else {
                 Panel::vstack().size(Sizing::FILL).show(ui, |ui| {
-                    top_bar::show(ui, ctx, &preferences.recent, process_memory);
+                    top_bar::show(ui, ctx, process_memory);
                     DockView::new(ctx.document().workspace().layout())
                         .id(Self::DOCK_WID)
                         .min_pane(MIN_PANE)
@@ -157,18 +185,12 @@ impl MainWindow {
         });
     }
 
-    /// Take back what is held on each canvas on screen, as one Esc does.
-    /// Returns whether there was any.
+    /// Take back what is held on the canvases and the viewers, as one Esc does. Returns whether
+    /// there was any.
     pub(crate) fn cancel(&mut self, stage: &mut Stage<'_, DocCtx<'_>>) -> bool {
-        let mut took = false;
-        for graph in shown_graphs(stage.ctx.document()) {
-            if let Some(pane) = self.graph_panes.get_mut(&graph)
-                && pane.gestures.in_flight()
-            {
-                let ctx = GraphCtx::of(stage.ctx, graph);
-                pane.gestures.cancel(ctx, &mut stage.out.document);
-                took = true;
-            }
+        let mut took = self.gestures.cancel(stage.ctx, &mut stage.out.document);
+        for viewer in self.image_viewers.values_mut() {
+            took |= viewer.take_back();
         }
         took
     }
@@ -181,14 +203,7 @@ impl MainWindow {
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
         debug_assert_eq!(stage.ctx.graph(), GraphId::Compound(compound));
-        self.pane(stage).answer_library(compound, action, stage);
-    }
-
-    /// The pane of the stage's graph, opened where the window keeps none of it yet.
-    fn pane(&mut self, stage: &mut Stage<'_, GraphCtx<'_>>) -> &mut GraphUi {
-        self.graph_panes
-            .entry(stage.ctx.graph())
-            .or_insert_with(|| GraphUi::open(stage))
+        open_pane(&mut self.graph_panes, stage).answer_library(compound, action, stage);
     }
 
     /// Have the pane of the stage's graph answer what a row over its canvas, or a command, asked.
@@ -198,16 +213,7 @@ impl MainWindow {
         action: CanvasAction,
         stage: &mut Stage<'_, GraphCtx<'_>>,
     ) {
-        let graph = stage.ctx.graph();
-        // One pointer makes one drag, over all the panes.
-        let held =
-            |(&other, pane): (&GraphId, &GraphUi)| other != graph && pane.gestures.holds_pointer();
-        let others = if self.graph_panes.iter().any(held) {
-            PointerClaim::Held
-        } else {
-            PointerClaim::Free
-        };
-        self.pane(stage).answer(action, others, stage);
+        open_pane(&mut self.graph_panes, stage).answer(action, &mut self.gestures, stage);
     }
 
     /// Have `target`'s viewer answer what a row over it asked.
@@ -218,7 +224,7 @@ impl MainWindow {
         stage: &Stage<'_, AppCtx<'_>>,
     ) {
         if let Some(viewer) = self.image_viewers.get_mut(&target) {
-            viewer.answer(stage.window, action, stage.ctx.previews());
+            viewer.answer(stage.window, action, stage.ctx.previews);
         }
     }
 
@@ -240,7 +246,9 @@ impl MainWindow {
                 let offset = Scroll::offset(stage.window, inspector::scroll_wid(from));
                 Scroll::set_offset(stage.commands, inspector::scroll_wid(to), offset);
             }
-            _ => unreachable!("a pin keeps the kind of its tab: {from:?} into {to:?}"),
+            (TabRef::Graph(_) | TabRef::Viewer(_) | TabRef::Inspector(_), _) => {
+                unreachable!("a pin keeps the kind of its tab: {from:?} into {to:?}")
+            }
         }
     }
 
@@ -253,6 +261,16 @@ impl MainWindow {
         self.image_viewers
             .retain(|&target, _| layout.all_tabs().any(|tab| tab == TabRef::Viewer(target)));
     }
+}
+
+/// The pane of the stage's graph, opened where the window keeps none of it yet.
+fn open_pane<'a>(
+    panes: &'a mut BTreeMap<GraphId, GraphUi>,
+    stage: &mut Stage<'_, GraphCtx<'_>>,
+) -> &'a mut GraphUi {
+    panes
+        .entry(stage.ctx.graph())
+        .or_insert_with(|| GraphUi::open(stage))
 }
 
 /// The graphs a pane shows now.

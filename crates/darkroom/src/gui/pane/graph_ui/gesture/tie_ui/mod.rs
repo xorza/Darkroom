@@ -16,8 +16,8 @@ use crate::core::edit::graph_intent::route_insert::RouteInsert;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::draw::tie::band::{BandAxes, BandInk, BandLook};
 use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
+use crate::gui::pane::graph_ui::probe::stroke_probe::TieMarks;
 use crate::gui::pane::graph_ui::probe::tie_line::{TieLine, WireCrossing};
-use crate::gui::pane::graph_ui::probe::tie_probe::TieMarks;
 use crate::gui::pane::graph_ui::scene::tie_layout;
 use crate::gui::ui_action::Ui;
 
@@ -58,11 +58,16 @@ fn preview(tied: &TieMarks) -> Option<BandAxes> {
     ))
 }
 
-/// What a released line ties, selecting the tie, of what the last pass drew it across: the wires join the first tie it
-/// crossed, less those it holds already, or tie into a new one at the mean of their crossings. A
+/// What a released line ties, selecting the tie, of what the last pass drew it across and the graph
+/// still holds, as an undo ahead of the release may have taken some: the wires join the first tie
+/// it crossed, less those it holds already, or tie into a new one at the mean of their crossings. A
 /// line across nothing ties nothing.
 pub(crate) fn release(tied: &TieMarks, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
-    let (graph, view) = (graph_ctx.graph(), graph_ctx.view());
+    let (graph, body, view) = (graph_ctx.graph(), graph_ctx.body(), graph_ctx.view());
+    let mut tied = tied.clone();
+    tied.wires.retain(|crossing| crossing.wire.is_held_by(body));
+    tied.ties
+        .retain(|crossing| view.ties.contains_key(&crossing.tie));
     let insert = |crossing: &WireCrossing| RouteInsert {
         wire: crossing.wire,
         at: crossing.piece,

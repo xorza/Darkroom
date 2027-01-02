@@ -11,8 +11,8 @@ use crate::core::document::tie::TieId;
 /// never names a tie twice. `crates/darkroom/AGENTS.md`, "Wire ties", "A route is stored, a
 /// strand's slot is derived", holds the decision.
 ///
-/// A file can hold a route that breaks the rules: the load repairs it, and
-/// [`GraphView::validate`](crate::core::document::graph_view::GraphView::validate) checks it.
+/// A file can hold a route that breaks the rules, which the load repairs
+/// ([`GraphView::repair`](crate::core::document::graph_view::GraphView::repair)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct Route(Vec<TieId>);

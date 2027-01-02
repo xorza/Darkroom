@@ -5,7 +5,6 @@
 
 use crate::containers::idx_set::IdxSet;
 use crate::exec::compile::compiled_graph::CompiledGraph;
-use crate::exec::error::ExecResult;
 use crate::exec::idx::NodeIdx;
 use crate::exec::schedule::{NodeState, RunSchedule};
 use crate::exec::seeds::RunSeeds;
@@ -34,8 +33,7 @@ impl Planner {
         self.entered.reset(program.e_nodes.len());
     }
 
-    /// Builds the schedule from the installed program and the run's `seeds`. Errors on a node
-    /// seed absent from the program.
+    /// Builds the schedule from the installed program and the run's `seeds`, which it holds.
     ///
     /// Leaves `schedule` structurally complete and cache-blind;
     /// [`resolve::sweep`](crate::exec::resolve::sweep) refines it, and running the two out of
@@ -45,15 +43,14 @@ impl Planner {
         program: &CompiledGraph,
         seeds: &RunSeeds,
         schedule: &mut RunSchedule,
-    ) -> ExecResult<()> {
+    ) {
         schedule.reset_for_program(program);
         self.reset_for_program(program);
 
-        schedule.collect_roots(program, seeds)?;
+        schedule.collect_roots(program, seeds);
 
         self.walk_backward_collect_order(program, schedule);
         schedule.validate_debug(program);
-        Ok(())
     }
 
     /// Backward post-order DFS from the roots: builds `process_order` (deps before consumers) and

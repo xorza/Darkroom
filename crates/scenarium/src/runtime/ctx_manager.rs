@@ -1,8 +1,10 @@
 use common::CancelToken;
 
+use crate::data::dynamic_value::DynamicValue;
 use crate::identity::program_id::ProgramId;
 use crate::runtime::log_entry::{LogEntry, LogLevel};
-use crate::runtime::node_step::{StepReporter, StepSink};
+use crate::runtime::node_sink::{NodeNews, NodeSink};
+use crate::runtime::node_step::StepReporter;
 
 #[derive(Debug, Default)]
 pub struct CtxManager {
@@ -14,8 +16,8 @@ pub struct CtxManager {
     /// The run's cooperative cancel token, polled by the executor between nodes; a never-token
     /// outside a cancellable run. See [`Self::cancel_flag`].
     pub(crate) cancel: CancelToken,
-    /// Where a node's steps go; `None` where the engine runs without a worker.
-    pub(crate) step_sink: Option<StepSink>,
+    /// Where a node's steps and published values go; `None` where the engine runs without a worker.
+    pub(crate) node_sink: Option<NodeSink>,
 }
 
 impl CtxManager {
@@ -44,7 +46,20 @@ impl CtxManager {
     /// # Panics
     /// Outside a node invoke, as [`Self::cur_program_id`].
     pub fn steps(&self) -> StepReporter {
-        StepReporter::new(self.cur_program_id(), self.step_sink.clone())
+        StepReporter::new(self.cur_program_id(), self.node_sink.clone())
+    }
+
+    /// Hand `value` to the host as what the running node shows, in place of the one it showed
+    /// ([`WorkerReport::Published`](crate::WorkerReport::Published)); nowhere where the engine runs
+    /// without a worker.
+    ///
+    /// # Panics
+    /// Outside a node invoke, as [`Self::cur_program_id`].
+    pub fn publish(&self, value: DynamicValue) {
+        let program_id = self.cur_program_id();
+        if let Some(sink) = &self.node_sink {
+            sink.send(program_id, NodeNews::Value(value));
+        }
     }
 
     /// Emit a log line attributed to the node currently executing, mirrored to `tracing` so
@@ -91,9 +106,11 @@ impl CtxManager {
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
+    use crate::data::dynamic_value::DynamicValue;
     use crate::identity::program_id::ProgramId;
     use crate::runtime::ctx_manager::CtxManager;
-    use crate::runtime::node_step::{NodeStep, StepSink};
+    use crate::runtime::node_sink::{NodeNews, NodeSink};
+    use crate::runtime::node_step::NodeStep;
 
     impl CtxManager {
         /// Stand in for the executor's per-invoke attribution, to test a lambda that reads
@@ -107,7 +124,23 @@ pub(crate) mod internals {
             &mut self,
             sink: impl Fn(ProgramId, NodeStep) + Send + Sync + 'static,
         ) {
-            self.step_sink = Some(StepSink::new(sink));
+            self.node_sink = Some(NodeSink::new(move |program_id, news| {
+                if let NodeNews::Step(step) = news {
+                    sink(program_id, step);
+                }
+            }));
+        }
+
+        /// Stand in for the worker, to test what values a lambda publishes.
+        pub fn set_value_sink(
+            &mut self,
+            sink: impl Fn(ProgramId, DynamicValue) + Send + Sync + 'static,
+        ) {
+            self.node_sink = Some(NodeSink::new(move |program_id, news| {
+                if let NodeNews::Value(value) = news {
+                    sink(program_id, value);
+                }
+            }));
         }
     }
 }

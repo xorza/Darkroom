@@ -7,12 +7,12 @@ use std::ops::Range;
 use glam::Vec2;
 
 use crate::core::document::graph_view::GraphView;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
 use crate::gui::pane::graph_ui::scene::wire::{Wire, WireForm};
-use crate::gui::port_ref::PortRef;
 
 /// World units between two strands of a band, and the band's length past its outer strands.
 pub(crate) const SLOT_SPACING: f32 = 9.0;

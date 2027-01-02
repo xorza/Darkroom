@@ -4,6 +4,7 @@ use palantir::Visibility;
 use scenarium::Subscription;
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::gui::graph_ctx::GraphCtx;
@@ -12,12 +13,11 @@ use crate::gui::pane::graph_ui::scene::cull_region::CullRegion;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::selection::Selection;
-use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;
 
 /// Read-only context threaded through everything the graph canvas records. `Copy`, so copying it
 /// while a borrow of the scene's node pool is live keeps `draw_all`'s node loop borrow-clean. The
-/// mutable sinks, the request queue and the breaker probe, stay separate params.
+/// mutable sinks, the request queue and the stroke's probe, stay separate params.
 ///
 /// The draw level of the context chain, adding what only the paint pass knows: which nodes read as
 /// selected and what the viewport keeps.
@@ -35,33 +35,17 @@ pub(crate) struct DrawCtx<'a> {
     /// The glyph the wire held would land on.
     pub(super) snapped: Option<Glyph>,
     /// The item recorded whatever the cull says; see
-    /// [`Gestures::held_item`](crate::gui::pane::graph_ui::gesture::gestures::Gestures::held_item).
+    /// [`Held::item`](crate::gui::pane::graph_ui::gesture::gestures::Held::item).
     pub(super) held: Option<ItemId>,
 }
 
 impl<'a> DrawCtx<'a> {
     pub(crate) const fn theme(self) -> &'a Theme {
-        self.graph_ctx.theme()
-    }
-
-    pub(crate) const fn graph_ctx(self) -> GraphCtx<'a> {
-        self.graph_ctx
-    }
-
-    pub(crate) const fn geometry(self) -> &'a CanvasGeometry {
-        self.geometry
-    }
-
-    pub(crate) const fn cull(self) -> CullRegion {
-        self.cull
+        self.graph_ctx.app.theme
     }
 
     pub(crate) const fn zoom(self) -> f32 {
         self.camera.zoom
-    }
-
-    pub(crate) const fn detail(self) -> DetailLevel {
-        self.detail
     }
 
     pub(crate) const fn with_detail(mut self, detail: DetailLevel) -> Self {

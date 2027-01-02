@@ -1,14 +1,11 @@
 //! The ephemeral runtime registry shared by every frontend.
 
-use std::sync::Arc;
-
 use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
 use lumos::OnnxRuntime;
 use scenarium::{Library as ScenariumLibrary, LibraryBuilder};
 use scenarium::{math_library, system_library, worker_events_library};
 
 use crate::core::preview_func;
-use crate::core::worker_outbox::WorkerOutbox;
 
 #[derive(Debug)]
 pub(crate) struct RuntimeLibrary {
@@ -17,19 +14,15 @@ pub(crate) struct RuntimeLibrary {
     model_paths: MlModelPaths,
     /// Kept across recomposes, as a process starts one.
     onnx: OnnxRuntime,
-    /// Where the preview func's lambda publishes. Captured by every recomposed snapshot, so values
-    /// in flight survive a rebuild.
-    outbox: Arc<WorkerOutbox>,
 }
 
 impl RuntimeLibrary {
-    pub(crate) fn new(model_paths: &MlModelPaths, outbox: Arc<WorkerOutbox>) -> Self {
+    pub(crate) fn new(model_paths: &MlModelPaths) -> Self {
         let onnx = OnnxRuntime::default();
         Self {
-            cur: compose(model_paths, &onnx, &outbox),
+            cur: compose(model_paths, &onnx),
             model_paths: model_paths.clone(),
             onnx,
-            outbox,
         }
     }
 
@@ -38,7 +31,7 @@ impl RuntimeLibrary {
             return;
         }
         self.model_paths.clone_from(paths);
-        self.cur = compose(&self.model_paths, &self.onnx, &self.outbox);
+        self.cur = compose(&self.model_paths, &self.onnx);
     }
 
     pub(crate) const fn cur(&self) -> &ScenariumLibrary {
@@ -46,13 +39,9 @@ impl RuntimeLibrary {
     }
 }
 
-fn compose(
-    model_paths: &MlModelPaths,
-    onnx: &OnnxRuntime,
-    outbox: &Arc<WorkerOutbox>,
-) -> ScenariumLibrary {
+fn compose(model_paths: &MlModelPaths, onnx: &OnnxRuntime) -> ScenariumLibrary {
     let mut library = LibraryBuilder::default();
-    preview_func::register(&mut library, Arc::clone(outbox));
+    preview_func::register(&mut library);
     library.merge(math_library());
     library.merge(system_library());
     library.merge(worker_events_library());
@@ -65,16 +54,19 @@ fn compose(
 
 #[cfg(feature = "internals")]
 pub(crate) mod internals {
-    use std::sync::Arc;
-
     use lens::MlModelPaths;
+    use scenarium::Library;
 
     use crate::core::runtime_library::RuntimeLibrary;
 
     impl RuntimeLibrary {
-        /// The editor's library with no model set, whose previews nobody reads.
+        /// The editor's library with no model set.
         pub(crate) fn stock() -> Self {
-            Self::new(&MlModelPaths::default(), Arc::default())
+            Self::new(&MlModelPaths::default())
+        }
+
+        pub(crate) fn into_cur(self) -> Library {
+            self.cur
         }
     }
 }
@@ -82,7 +74,6 @@ pub(crate) mod internals {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     use lens::{MlModelPaths, astro_library, fs_watch_library, image_library, random_library};
     use lumos::OnnxRuntime;
@@ -108,7 +99,7 @@ mod tests {
             image_library(),
             astro_library(&paths, &OnnxRuntime::default()),
         ];
-        let library = compose(&paths, &OnnxRuntime::default(), &Arc::default());
+        let library = compose(&paths, &OnnxRuntime::default());
         let (preview, display) = (1, 1);
         assert_eq!(
             library.iter().count(),
@@ -125,11 +116,7 @@ mod tests {
     /// Checked: built-ins, custom and enum types, and every file kind a port takes.
     #[test]
     fn every_type_name_is_title_case() {
-        let library = compose(
-            &MlModelPaths::default(),
-            &OnnxRuntime::default(),
-            &Arc::default(),
-        );
+        let library = compose(&MlModelPaths::default(), &OnnxRuntime::default());
         let ports = library.iter().flat_map(|func| {
             let inputs = func.inputs().iter().map(|input| input.data_type);
             inputs.chain(func.outputs().iter().map(|output| output.data_type))
@@ -173,11 +160,7 @@ mod tests {
     /// each input of the library.
     #[test]
     fn every_input_takes_the_constant_it_starts_with() {
-        let library = compose(
-            &MlModelPaths::default(),
-            &OnnxRuntime::default(),
-            &Arc::default(),
-        );
+        let library = compose(&MlModelPaths::default(), &OnnxRuntime::default());
         let mut started = 0;
         for func in &library {
             let mut graphs = GraphSet::default();
@@ -210,7 +193,7 @@ mod tests {
     #[test]
     fn a_set_model_path_is_a_default_and_an_unset_one_is_none() {
         let path_defaults = |paths: &MlModelPaths| -> Vec<PathBuf> {
-            let library = compose(paths, &OnnxRuntime::default(), &Arc::default());
+            let library = compose(paths, &OnnxRuntime::default());
             library
                 .iter()
                 .flat_map(|func| func.inputs().iter())

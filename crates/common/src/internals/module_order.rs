@@ -127,12 +127,12 @@ fn rust_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// A bench or a test may import any module wherever its file lies, as a file of its own or a
-/// folder of them.
+/// A bench, a test or a test's helpers may import any module wherever its file lies, as a file of
+/// its own or a folder of them.
 fn ships(parts: &[&str]) -> bool {
     !parts
         .iter()
-        .any(|part| ["tests", "tests.rs", "bench", "bench.rs"].contains(part))
+        .any(|part| ["tests", "test_internals", "bench"].contains(&part.trim_end_matches(".rs")))
 }
 
 /// The name after each `prefix` in the shipped code of `text`, a module's or an item's, and `{` for a
@@ -393,6 +393,7 @@ mod tests {
                 ("left/tests/deep.rs", any),
                 ("left/bench.rs", any),
                 ("left/bench/deep.rs", any),
+                ("left/test_internals.rs", any),
             ])
             .path(),
         );

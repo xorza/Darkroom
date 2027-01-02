@@ -11,15 +11,16 @@ use scenarium::{GraphId, internals::test_graph::TestGraph};
 use crate::core::document::graph_view::NodePlacement;
 use crate::core::document::internals::DocumentFixture;
 use crate::core::document::navigation::Navigation;
+use crate::core::document::port_ref::PortRef;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
+use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
 use crate::gui::pane::graph_ui::node_ui::header::cache_button_wid;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 
 /// Room for the node and the cache menu opened below its header.
 const SURFACE: UVec2 = UVec2::new(1200, 800);
@@ -174,7 +175,7 @@ fn a_running_nodes_progress_is_a_line_under_its_name() {
     assert_eq!(h.ui.rect(line), None, "no line at rest");
     let height = h.node_rect(node_id).size.h;
     let at = Instant::now();
-    h.ctx
+    h.shell
         .progress(ProgramId::from(node_id), RunPhase::Started { at });
     // The spinner's own wakes only paint, so each frame is asked for.
     for _ in 0..2 {
@@ -310,10 +311,7 @@ fn a_drag_on_a_title_moves_the_node_unless_its_field_is_open() {
         let moved = intents
             .iter()
             .any(|intent| matches!(intent, GraphIntent::MoveSelection { .. }));
-        assert_eq!(
-            moved,
-            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_)))
-        );
+        assert_eq!(moved, matches!(h.held(), Some(HeldGesture::Group(_))));
         moved
     };
     assert!(drag_latches(false));
@@ -455,6 +453,7 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
 
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let ids: Vec<NodeId> = h
+        .shell
         .session
         .open
         .document()
@@ -464,7 +463,8 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
         .map(|node| node.node_id)
         .collect();
     let inspectors = |h: &SessionHarness| {
-        h.session
+        h.shell
+            .session
             .open
             .document()
             .workspace()
@@ -483,9 +483,9 @@ fn the_inspect_button_selects_its_node_and_opens_one_inspector() {
                 .center(),
         );
         h.frame();
-        h.drain();
+        h.shell.drain();
         assert_eq!(
-            h.session.open.document().main_view.selected,
+            h.shell.session.open.document().main_view.selected,
             BTreeSet::from([ItemId::Node(node_id)])
         );
         assert_eq!(inspectors(&h), 1, "one inspector tab");
@@ -502,13 +502,11 @@ fn a_node_and_its_pin_show_once_measured() {
 
     let mut h = CanvasHarness::new(TestGraph::source_sink_loose());
     h.prime(2);
-    let sink = h
-        .ctx
-        .graph_ctx()
-        .nodes()
-        .find(|node| node.sink())
-        .expect("the fixture holds a sink")
-        .node_id;
+    let graph_ctx = h.graph_ctx();
+    let mut placed = graph_ctx.view().node_placements.keys().copied();
+    let sink = placed
+        .find(|&node| graph_ctx.node(node).is_some_and(NodeCtx::sink))
+        .expect("the fixture holds a sink");
     let parts = [
         wid::body(GraphId::Main, sink),
         wid::trigger_glyph(GraphId::Main, TriggerPort::from(sink)),
@@ -518,16 +516,16 @@ fn a_node_and_its_pin_show_once_measured() {
     };
     assert_eq!(listed(&h), [true, true], "a measured node shows");
 
-    let _removed = h.ctx.open.commit(
+    let _removed = h.shell.session.open.commit(
         [DocumentRequest::edit(
             GraphId::Main,
             GraphIntent::RemoveNode { node_id: sink },
         )],
-        &h.ctx.library,
+        &h.shell.library,
         EditSource::App,
     );
     h.frame();
-    let _restored = h.ctx.open.undo();
+    let _restored = h.shell.session.open.undo();
     h.frame();
     assert_eq!(
         listed(&h),

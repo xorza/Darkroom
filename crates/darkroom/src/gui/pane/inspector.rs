@@ -20,7 +20,9 @@ use palantir::{
 use scenarium::{LogLevel, NodeAddr};
 
 use crate::core::document::inspect_target::InspectTarget;
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tab_ref::TabRef;
+use crate::core::edit::port_edit::InterfaceSide;
 use crate::core::worker_record::ExecStatus;
 use crate::gui::format::shown_value::{ShownValue, UNSET};
 use crate::gui::format::type_label::TypeLabel;
@@ -33,7 +35,6 @@ use crate::gui::pane::node_parts::const_editor::ConstField;
 use crate::gui::pane::node_parts::input_field::{self, InputField};
 use crate::gui::pane::node_parts::run_status::RunStatus;
 use crate::gui::pane::port_dot::PortDot;
-use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;
 use crate::gui::theme::color;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -46,14 +47,14 @@ const LOG_LINE_CAP: usize = 20;
 
 /// Record the inspector tab showing `target`. Its pin holds the tab on the node.
 pub(crate) fn show(ui: &mut Ui, ctx: GraphCtx<'_>, target: InspectTarget) {
-    let theme = ctx.theme();
+    let theme = ctx.app.theme;
     Scroll::vertical()
         .id(scroll_wid(target))
         .size(Sizing::FILL)
         .show(ui, |ui| {
             Panel::vstack()
                 .width(Sizing::FILL)
-                .padding(theme.pane_padding())
+                .padding(theme.space.lg)
                 .gap(theme.space.lg)
                 .show(ui, |ui| {
                     if let Some(node) = inspected(ctx, target) {
@@ -146,7 +147,10 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
         );
     }
 
-    let (library, graphs) = (node.graph_ctx.library(), &node.graph_ctx.document().graphs);
+    let (library, graphs) = (
+        node.graph_ctx.app.library,
+        &node.graph_ctx.document().graphs,
+    );
     let type_label = |data_type| TypeLabel {
         graphs,
         library,
@@ -163,7 +167,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                     dot: if input.const_only() {
                         PortDot::BLANK
                     } else {
-                        PortDot::of(node.graph_ctx, input.data_type())
+                        PortDot::of(node.graph_ctx, InterfaceSide::Inputs, input.data_type())
                     },
                     type_label: type_label(input.data_type()),
                 }
@@ -182,7 +186,7 @@ fn body(ui: &mut Ui, node: NodeCtx<'_>, target: InspectTarget) {
                 InspectedPort {
                     wid,
                     name: output.name(),
-                    dot: PortDot::of(node.graph_ctx, output.data_type()),
+                    dot: PortDot::of(node.graph_ctx, InterfaceSide::Outputs, output.data_type()),
                     type_label,
                 }
                 .show(ui, theme, |ui| {
@@ -263,7 +267,7 @@ pub(super) fn inspector_wid(target: InspectTarget, node: NodeAddr) -> WidgetId {
 }
 
 fn port_wid(base: WidgetId, port: PortRef) -> WidgetId {
-    base.with(("port", port.kind, port.port))
+    base.with(("port", port))
 }
 
 fn error_message(status: &ExecStatus) -> Option<&str> {
@@ -276,14 +280,15 @@ fn error_message(status: &ExecStatus) -> Option<&str> {
 /// The last run's word on the node as a chip: the node footer's own [`RunStatus`] on a soft wash
 /// of its ink.
 fn status_chip(ui: &mut Ui, theme: &Theme, wid: WidgetId, status: &ExecStatus) {
+    let status = RunStatus::new(status);
     Panel::hstack()
         .id(wid)
         .padding((theme.space.sm, theme.space.xxs))
         .chrome(Chrome::rounded(
-            color::wash(theme.exec_ink(status), theme.tint.soft, theme.canvas.bg),
+            color::wash(status.ink(theme), theme.tint.soft, theme.canvas.bg),
             theme.radius.control,
         ))
-        .show(ui, |ui| RunStatus::new(status).show(ui, theme));
+        .show(ui, |ui| status.show(ui, theme));
 }
 
 /// A failure's message in the body ink on a wash of the error ink, a bar of it at the left: the
@@ -453,8 +458,8 @@ pub(crate) mod test_internals {
     use scenarium::{GraphId, InputPort, NodeAddr};
 
     use crate::core::document::inspect_target::InspectTarget;
+    use crate::core::document::port_ref::PortRef;
     use crate::gui::pane::inspector::{inspector_wid, port_wid};
-    use crate::gui::port_ref::PortRef;
 
     /// The row of `port`, an input of the selected node of the main graph.
     pub(crate) fn input_wid(port: InputPort) -> WidgetId {
@@ -526,7 +531,7 @@ mod tests {
                     .with_tab(TabRef::Inspector(InspectTarget::Selection))
                     .with_tab_beside(TabRef::Inspector(pinned)),
             );
-            h.apply(GraphIntent::SetSelection {
+            h.shell.apply(GraphIntent::SetSelection {
                 to: [ItemId::Node(node)].into(),
             });
             h.prime(3);
@@ -553,10 +558,10 @@ mod tests {
         let three = || Binding::Const(ConstValue::Int(3));
         let ports = nodes.map(|node| InputPort::new(node, PortId::new(1)));
         for port in ports {
-            h.apply(GraphIntent::set_input(port, three()));
+            h.shell.apply(GraphIntent::set_input(port, three()));
         }
         let select = |h: &mut SessionHarness, node| {
-            h.apply(GraphIntent::SetSelection {
+            h.shell.apply(GraphIntent::SetSelection {
                 to: [ItemId::Node(node)].into(),
             });
             h.prime(3);
@@ -569,9 +574,9 @@ mod tests {
         select(&mut h, nodes[1]);
         h.ui.key(Key::Enter);
         h.frame();
-        h.drain();
+        h.shell.drain();
         let states = ports.map(|port| {
-            let main = h.session.open.document().graphs.main();
+            let main = h.shell.session.open.document().graphs.main();
             main.input_state(port)
         });
         let live = |int| InputState::Live(Binding::Const(ConstValue::Int(int)));
@@ -612,11 +617,11 @@ mod tests {
         let mut h =
             SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Selection)));
         let port = InputPort::new(node, PortId::new(1));
-        h.apply(GraphIntent::set_input(
+        h.shell.apply(GraphIntent::set_input(
             port,
             Binding::Const(ConstValue::Int(3)),
         ));
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(node)].into(),
         });
         h.prime(3);
@@ -641,7 +646,7 @@ mod tests {
         h.frame();
         h.ui.click(base(InspectTarget::Selection).with("pin"));
         h.prime(3);
-        let main = h.session.open.document().graphs.main();
+        let main = h.shell.session.open.document().graphs.main();
         let typed = InputState::Live(Binding::Const(ConstValue::Int(7)));
         assert_eq!(main.input_state(port), typed);
         assert_eq!(top(&h, pinned), scrolled);
@@ -661,7 +666,7 @@ mod tests {
             DocumentFixture::probes(1).with_tab(TabRef::Inspector(InspectTarget::Selection));
         let node_id = fixture.node(0);
         let mut h = SessionHarness::new(fixture);
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(node_id)].into(),
         });
         h.prime(3);
@@ -701,13 +706,15 @@ mod tests {
         use crate::gui::pane::graph_ui::wid;
 
         let mut h = SessionHarness::new(DocumentFixture::probes(2));
-        h.requests
+        h.shell
+            .requests
             .document
             .navigate(Navigation::Show(TabRef::Inspector(
                 InspectTarget::Selection,
             )));
-        h.drain();
+        h.shell.drain();
         let nodes: Vec<NodeId> = h
+            .shell
             .session
             .open
             .document()
@@ -717,11 +724,11 @@ mod tests {
             .map(|node| node.node_id)
             .collect();
         let port = InputPort::new(nodes[1], PortId::new(1));
-        h.apply(GraphIntent::set_input(
+        h.shell.apply(GraphIntent::set_input(
             port,
             Binding::Const(ConstValue::Int(3)),
         ));
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(nodes[1])].into(),
         });
         h.prime(3);
@@ -734,8 +741,15 @@ mod tests {
         h.ui.type_text("7");
         h.ui.key(Key::Enter);
         h.frame();
-        h.drain();
-        let state = h.session.open.document().graphs.main().input_state(port);
+        h.shell.drain();
+        let state = h
+            .shell
+            .session
+            .open
+            .document()
+            .graphs
+            .main()
+            .input_state(port);
         assert_eq!(
             format!("{state:?}"),
             format!("{:?}", InputState::Live(Binding::Const(ConstValue::Int(7))))
@@ -753,7 +767,7 @@ mod tests {
             "the node's field shows the inspector's edit"
         );
 
-        h.apply(GraphIntent::set_input(
+        h.shell.apply(GraphIntent::set_input(
             port,
             Binding::wire(nodes[0], PortId::new(1)),
         ));
@@ -773,6 +787,7 @@ mod tests {
             let mut h =
                 SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Selection)));
             let node_id = h
+                .shell
                 .session
                 .open
                 .document()
@@ -782,7 +797,7 @@ mod tests {
                 .next()
                 .unwrap()
                 .node_id;
-            h.apply(GraphIntent::SetSelection {
+            h.shell.apply(GraphIntent::SetSelection {
                 to: [ItemId::Node(node_id)].into(),
             });
             h.prime(3);
@@ -846,7 +861,7 @@ mod tests {
         let mut h =
             SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Selection)));
         let shows_mark = |h: &mut SessionHarness, node| {
-            h.apply(GraphIntent::SetSelection {
+            h.shell.apply(GraphIntent::SetSelection {
                 to: [ItemId::Node(node)].into(),
             });
             h.prime(3);
@@ -858,7 +873,7 @@ mod tests {
     }
 
     /// The callout shows a failure's message, and nothing for a failure without one or any
-    /// other status; the chip's ink is `Theme::exec_ink`'s.
+    /// other status; the chip's ink is [`RunStatus::ink`]'s.
     #[test]
     fn the_callout_shows_a_failures_message_alone() {
         let failed = ExecStatus::Errored(Some("no light frames".to_owned()));

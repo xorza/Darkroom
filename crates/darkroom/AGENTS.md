@@ -119,15 +119,21 @@ desktop for an agent or a test.
 - **`App` holds what opens, saves and ends a document.** Each of those needs the session, the runtime,
   the preferences, the jobs, the notes, the recovery and the dialogs. Refused: a type for them, which
   would borrow all of `App` and be a second one.
+- **The library is the app's, and the runtime is lent it** beside the document, as a load, a save, an
+  edit and an export read it with no run in sight. Refused: a field of the runtime, which each of
+  them would go through.
 - **A dialog about the open document dies with it; the question about a crash does not**, so it is a
   field of `App` and shows while no other is up.
 
 ### The worker
 
-- **The worker's word is one ordered stream**, `WorkerOutbox`: its reports and the values its previews
-  publish, under one lock, so what it lets go takes its value along, and it reports an eviction it
-  made. Refused: a store of values beside the reports, which a clear did not empty; the editor
-  predicting an eviction.
+- **The worker's word is one ordered stream**, its reports in `WorkerOutbox`, a value a node publishes
+  among them, so what it lets go takes its value along, and it reports an eviction it made. Refused:
+  a store of values beside the reports, which a clear did not empty; a func that holds the outbox,
+  which ties the library to one worker; the editor predicting an eviction.
+- **The worker is told whose inputs the editor keeps too**, and short of memory it passes over them:
+  the picture shown holds the same image, so dropping it frees nothing and costs a run. The engine
+  knows of no preview. Refused: a count of a value's holders, which a run in progress raises too.
 
 - **The runtime numbers what it asks and keeps what comes back**: the runs, the clears, the refresh an
   edit owes and the record of the last run. What is asked and what is over then stand in one place, and
@@ -141,7 +147,7 @@ desktop for an agent or a test.
 - **The document file** is RON text in `.darkroom`, or that text zipped in `.darkroomz`, as Inkscape
   writes `.svg` and `.svgz`; a load reads the form the bytes show, and a save in place keeps it,
   whatever the extension says. A `.darkroomz` also carries the files it bundles
-  (`core/io/document/resources` holds why), and either a manifest of what each func declared at the
+  (`core/document_file/resources` holds why), and either a manifest of what each func declared at the
   save, by which a load tells what changed (`scenarium`'s `graph/manifest`).
 - **Paths are absolute in memory and relative inside the document's folder in the file**, never
   with `..`. Refused: relative paths in memory, which an undo after Save As would point at
@@ -227,10 +233,12 @@ run. Refused: a pass-through node, which changes the graph for layout.
   touchpad's pan away everywhere; a setting for it, one more pick; reading the device through platform
   code, as
   [Blender](https://lists.blender.org/pipermail/bf-blender-cvs/2022-May/173122.html) does.
-- **One value is the drag a canvas holds** (`HeldGesture`), so a second button starts nothing beside
-  it and Esc ends it at one place; the camera's drag alone goes on beside any. A held drag takes its
-  last step again as the update ends, where the camera moved under a still pointer. Refused: a state
-  in each controller, which each had to check the others for.
+- **One value is the drag the window's canvases hold** (`Gestures`), and it names the graph it is on,
+  so a second button starts nothing beside it on any canvas and Esc ends it at one place; the
+  camera's drag alone goes on beside any, and is one too. A held drag takes its last step again as
+  the update ends, where the camera moved under a still pointer. Refused: a state in each controller
+  or each pane, which each had to check the others for; a viewer's pan in the same value, as it
+  shares no step with a canvas's.
 - **A stroke cuts and ties what the last record showed it cross.** The record marks the wires and the
   bands a stroke crosses as it draws them, and the release reads the marks. Refused: a hit test of
   its own at the release, a second route that can differ from what was lit.
@@ -348,7 +356,11 @@ run. Refused: a pass-through node, which changes the graph for layout.
 - **A graph or a viewer can fill the window**, by Shift+Space over it or the chip on its bar, and
   Shift+Space, Esc or whatever brings another tab into view gives it back. `Workspace::shown_tabs` is
   the one answer to what is on screen, so a command acts on no graph that a filled pane hides. The
-  arrangement keeps its shape beneath and nothing is saved. Refused: Space alone, which presses the
+  arrangement keeps its shape beneath and nothing is saved. With the focus on a pane that does not
+  fill, it takes the active graph, as VS Code's Toggle Maximize Editor Group acts on the active group
+  wherever the focus is
+  ([`editorActions.ts`](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/browser/parts/editor/editorActions.ts)).
+  Refused: Space alone, which presses the
   focused button; the inspector, which gains nothing by the room.
 - **The viewer measures in the source's pixels**, so 100 % means the image's own scale on every
   device. Refused: the texture's, which a device's limit changes.

@@ -16,7 +16,7 @@ use crate::decl::func::func_lambda::OutputDemand;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::cache::runtime_cache::cache_eviction::CacheEviction;
 use crate::exec::engine::{ExecEngine, ExecuteRequest};
-use crate::exec::error::{ExecResult, RunError};
+use crate::exec::error::RunError;
 use crate::exec::program_event::ProgramEvent;
 use crate::exec::report::exec_outcome::ExecOutcome;
 use crate::exec::report::node_status::{NodeExecStatus, NodeStatus};
@@ -136,14 +136,9 @@ impl TestEngine {
         self.run(RunSeeds::sinks()).await
     }
 
-    /// The general form. Panics if the run is refused, as for a seed naming no node;
-    /// [`try_run`](Self::try_run) is for a test whose subject that is.
+    /// The general form.
     pub(crate) async fn run(&mut self, seeds: RunSeeds) -> RunRecord {
-        self.try_run(seeds).await.expect("the run completes")
-    }
-
-    pub(crate) async fn try_run(&mut self, seeds: RunSeeds) -> ExecResult<RunRecord> {
-        self.try_run_cancellable(seeds, CancelToken::never()).await
+        self.run_cancellable(seeds, CancelToken::never()).await
     }
 
     /// Run every sink, also handing back the live progress the run published.
@@ -151,8 +146,7 @@ impl TestEngine {
         let mut reporter = CollectingReporter::default();
         let run = self
             .execute_with(&mut reporter, RunSeeds::sinks(), CancelToken::never())
-            .await
-            .expect("the run completes");
+            .await;
         let names = NameMap::of(&self.graph);
         ReportedRun {
             progress: reporter
@@ -204,16 +198,6 @@ impl TestEngine {
         seeds: RunSeeds,
         cancel: CancelToken,
     ) -> RunRecord {
-        self.try_run_cancellable(seeds, cancel)
-            .await
-            .expect("the run completes")
-    }
-
-    pub(crate) async fn try_run_cancellable(
-        &mut self,
-        seeds: RunSeeds,
-        cancel: CancelToken,
-    ) -> ExecResult<RunRecord> {
         self.execute_with(&mut DiscardedReports, seeds, cancel)
             .await
     }
@@ -224,7 +208,7 @@ impl TestEngine {
         reporter: &mut dyn RunReporter,
         seeds: RunSeeds,
         cancel: CancelToken,
-    ) -> ExecResult<RunRecord> {
+    ) -> RunRecord {
         let Self {
             graph,
             engine,
@@ -240,8 +224,8 @@ impl TestEngine {
                 },
                 outcome,
             )
-            .await?;
-        Ok(RunRecord::snapshot(graph, engine, outcome))
+            .await;
+        RunRecord::snapshot(graph, engine, outcome)
     }
 
     pub(crate) async fn plan_sinks(&mut self) -> PlanOutcome {
@@ -249,13 +233,8 @@ impl TestEngine {
     }
 
     pub(crate) async fn plan(&mut self, seeds: RunSeeds) -> PlanOutcome {
-        self.try_plan(seeds).await.expect("the fixture graph plans")
-    }
-
-    /// [`plan`](Self::plan), surfacing the refusal a bad seed raises.
-    pub(crate) async fn try_plan(&mut self, seeds: RunSeeds) -> ExecResult<PlanOutcome> {
-        self.engine.prepare_exec(&seeds).await?;
-        Ok(PlanOutcome::snapshot(&self.graph, &self.engine))
+        self.engine.prepare_exec(&seeds).await;
+        PlanOutcome::snapshot(&self.graph, &self.engine)
     }
 
     /// What the last plan or run demands of this node's outputs; the same after `plan_*` as after

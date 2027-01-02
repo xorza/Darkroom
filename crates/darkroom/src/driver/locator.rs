@@ -1,16 +1,20 @@
-//! [`EditorTarget`]: the places only the editor can name, a node, its title, a port and a point
-//! of the canvas, which palantir's [`Locator`] carries beside a widget's text and a window point.
+//! [`EditorTarget`]: the places only the editor can name, a node, its title, a port, a pane
+//! and a point of the canvas, which palantir's [`Locator`] carries beside a widget's text and a
+//! window point.
 
 use glam::Vec2;
 use palantir::ShownFrame;
-use palantir::{Found, InspectedWidget, Locate, LocateMiss, Rect, Sense, WidgetId};
+use palantir::{DockView, Found, InspectedWidget, Locate, LocateMiss, Rect, Sense, WidgetId};
 use scenarium::{EventPort, GraphId, NodeId, TriggerPort};
 
+use crate::core::document::port_ref::PortRef;
+use crate::core::document::tab_ref::TabRef;
 use crate::driver::state;
+use crate::driver::state::GraphNames;
 use crate::gui::app::App;
-use crate::gui::pane::graph_ui::canvas;
+use crate::gui::main_window::{MainWindow, dock_panes};
+use crate::gui::pane::graph_ui::canvas_place::CanvasPlace;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 
 /// A place in the window, by what the editor shows: palantir's locator with the editor's places.
 pub type Locator = palantir::Locator<EditorTarget>;
@@ -33,6 +37,9 @@ pub enum EditorTarget {
         side: Side,
         port: String,
     },
+    /// The pane whose visible tab has this name, with its tab strip: what a picture takes. No press
+    /// aims at it.
+    Pane(String),
     /// A point of the graph canvas, in the canvas's own coordinates, where nodes are placed.
     World(Vec2),
 }
@@ -59,13 +66,11 @@ impl Locate<App> for EditorTarget {
         frame: ShownFrame<'_>,
         out: &mut Vec<Found>,
     ) -> Result<(), LocateMiss> {
-        let document = app.open_document().document();
-        let graph = document.workspace().active();
-        let node = match self {
+        let (node, part) = match self {
             Self::World(point) => {
-                let CanvasPoint { at, canvas } =
-                    canvas_point(app, frame, *point).ok_or(LocateMiss::OffScreen)?;
-                if !canvas.contains(at) {
+                let place = canvas_place(app, frame).ok_or(LocateMiss::OffScreen)?;
+                let at = place.window_point(*point);
+                if !place.pane.contains(at) {
                     return Err(LocateMiss::OffScreen);
                 }
                 out.push(Found {
@@ -74,75 +79,134 @@ impl Locate<App> for EditorTarget {
                 });
                 return Ok(());
             }
-            Self::Node(node)
-            | Self::NodeFrame(node)
-            | Self::NodeHeader(node)
-            | Self::Port { node, .. } => node,
+            Self::Pane(name) => return find_panes(app, frame, name, out),
+            Self::Node(node) => (node, NodePart::Body),
+            Self::NodeFrame(node) => (node, NodePart::Frame),
+            Self::NodeHeader(node) => (node, NodePart::Header),
+            Self::Port { node, side, port } => (node, NodePart::Port { side: *side, port }),
         };
-        let scope = document.graphs.scope(app.library(), graph);
-        let cards = || state::cards(document.graphs.graph(graph), scope);
-        let ids: Vec<NodeId> = cards()
-            .filter(|(id, title)| title == node || id.to_string() == *node)
-            .map(|(id, _)| id)
-            .collect();
-        if ids.is_empty() {
-            return Err(LocateMiss::not_found(node, cards().map(|(_, title)| title)));
-        }
-        let mut widgets = Vec::new();
-        frame.inspect(&mut widgets);
-        let shown = |wid: WidgetId| visible(frame.response_for(wid).rect);
-        let mut covered = false;
-        let mut no_port = None;
-        for id in ids {
-            let (body, rename) = (wid::body(graph, id), wid::rename(graph, id));
-            let places = match self {
-                // Past the footer, the body's middle can land on a port row's field.
-                Self::Node(_) => vec![Place {
-                    rect: shown(body),
-                    points: [wid::footer(graph, id), body].map(shown),
-                    own: [body, rename],
-                }],
-                Self::NodeFrame(_) => {
-                    out.extend(shown(body).map(Found::center_of));
+        find_nodes(app, frame, node, part, out)
+    }
+}
+
+/// What of a node an [`EditorTarget`] names.
+#[derive(Clone, Copy, Debug)]
+enum NodePart<'a> {
+    Body,
+    Frame,
+    Header,
+    Port { side: Side, port: &'a str },
+}
+
+/// Each pane on screen whose visible tab is named `name`, in the order of the dock's groups.
+fn find_panes(
+    app: &App,
+    frame: ShownFrame<'_>,
+    name: &str,
+    out: &mut Vec<Found>,
+) -> Result<(), LocateMiss> {
+    let document = app.open_document().document();
+    let workspace = document.workspace();
+    let label = |tab: TabRef| dock_panes::tab_label(document, app.library(), tab).to_string();
+    let mut named = workspace
+        .layout()
+        .groups()
+        .filter(|group| label(group.active_tab()) == name)
+        .peekable();
+    if named.peek().is_none() {
+        return Err(LocateMiss::not_found(
+            name,
+            workspace.shown_tabs().map(label),
+        ));
+    }
+    out.extend(named.filter_map(|group| {
+        let pane = if workspace.filled() == Some(group.active_tab()) {
+            MainWindow::FILLED_WID
+        } else {
+            DockView::pane_id(MainWindow::DOCK_WID, group.id())
+        };
+        visible(frame.response_for(pane).rect).map(Found::center_of)
+    }));
+    if out.is_empty() {
+        return Err(LocateMiss::OffScreen);
+    }
+    Ok(())
+}
+
+/// The `part` of each node of the active graph named `node`, or of that id.
+fn find_nodes(
+    app: &App,
+    frame: ShownFrame<'_>,
+    node: &str,
+    part: NodePart<'_>,
+    out: &mut Vec<Found>,
+) -> Result<(), LocateMiss> {
+    let document = app.open_document().document();
+    let graph = document.workspace().active();
+    let names = GraphNames::of(document, app.library(), graph);
+    let ids: Vec<NodeId> = names
+        .cards()
+        .filter(|(id, title)| *title == node || id.to_string() == node)
+        .map(|(id, _)| id)
+        .collect();
+    if ids.is_empty() {
+        return Err(LocateMiss::not_found(
+            node,
+            names.cards().map(|(_, title)| title),
+        ));
+    }
+    let mut widgets = Vec::new();
+    frame.inspect(&mut widgets);
+    let shown = |wid: WidgetId| visible(frame.response_for(wid).rect);
+    let mut covered = false;
+    let mut no_port = None;
+    for id in ids {
+        let (body, rename) = (wid::body(graph, id), wid::rename(graph, id));
+        let places = match part {
+            // Past the footer, the body's middle can land on a port row's field.
+            NodePart::Body => vec![Place {
+                rect: shown(body),
+                points: [wid::footer(graph, id), body].map(shown),
+                own: [body, rename],
+            }],
+            NodePart::Frame => {
+                out.extend(shown(body).map(Found::center_of));
+                continue;
+            }
+            NodePart::Header => vec![Place::of(rename, shown(rename))],
+            NodePart::Port { side, port } => match find_ports(app, graph, id, side, port) {
+                Ok(glyphs) => glyphs
+                    .into_iter()
+                    .map(|glyph| Place::of(glyph, shown(glyph)))
+                    .collect(),
+                // Another node of the name may have it.
+                Err(miss) => {
+                    no_port.get_or_insert(miss);
                     continue;
                 }
-                Self::NodeHeader(_) => vec![Place::of(rename, shown(rename))],
-                Self::Port { side, port, .. } => match find_ports(app, graph, id, *side, port) {
-                    Ok(glyphs) => glyphs
-                        .into_iter()
-                        .map(|glyph| Place::of(glyph, shown(glyph)))
-                        .collect(),
-                    // Another node of the name may have it.
-                    Err(miss) => {
-                        no_port.get_or_insert(miss);
-                        continue;
-                    }
-                },
-                Self::World(_) => unreachable!("answered above"),
-            };
-            for Place { rect, points, own } in places {
-                let Some(rect) = rect else { continue };
-                let point = points
-                    .into_iter()
-                    .flatten()
-                    .map(Rect::center)
-                    .find(|&at| reaches(&widgets, at, &own));
-                match point {
-                    Some(point) => out.push(Found { rect, point }),
-                    None => covered = true,
-                }
+            },
+        };
+        for Place { rect, points, own } in places {
+            let Some(rect) = rect else { continue };
+            let point = points
+                .into_iter()
+                .flatten()
+                .map(Rect::center)
+                .find(|&at| reaches(&widgets, at, &own));
+            match point {
+                Some(point) => out.push(Found { rect, point }),
+                None => covered = true,
             }
         }
-        if !out.is_empty() {
-            Ok(())
-        } else if covered {
-            Err(LocateMiss::Refused {
-                reason: "another widget covers it; move that one, or press a screen point"
-                    .to_owned(),
-            })
-        } else {
-            Err(no_port.unwrap_or(LocateMiss::OffScreen))
-        }
+    }
+    if !out.is_empty() {
+        Ok(())
+    } else if covered {
+        Err(LocateMiss::Refused {
+            reason: "another widget covers it; move that one, or press a screen point".to_owned(),
+        })
+    } else {
+        Err(no_port.unwrap_or(LocateMiss::OffScreen))
     }
 }
 
@@ -168,25 +232,14 @@ impl Place {
     }
 }
 
-/// A point of the canvas in the window.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CanvasPoint {
-    pub(crate) at: Vec2,
-    /// The visible canvas, which `at` may lie outside of.
-    pub(crate) canvas: Rect,
-}
-
-/// Where the canvas of the active graph draws `world`, on or off its pane; `None` while the graph
-/// has no pane.
-pub(crate) fn canvas_point(app: &App, frame: ShownFrame<'_>, world: Vec2) -> Option<CanvasPoint> {
+/// Where the canvas of the active graph stands in `frame`; `None` while the graph has no pane.
+pub(crate) fn canvas_place(app: &App, frame: ShownFrame<'_>) -> Option<CanvasPlace> {
     let document = app.open_document().document();
     let graph = document.workspace().active();
-    let canvas = frame.response_for(canvas::outer_wid(graph)).rect?;
-    // The camera the canvas draws through, so a world point lands where it paints.
-    let camera = document.view(graph).viewport.landed(frame.display());
-    Some(CanvasPoint {
-        at: canvas.min + camera.to_local(world),
-        canvas,
+    Some(CanvasPlace {
+        pane: frame.response_for(wid::outer_canvas(graph)).rect?,
+        // The camera the canvas draws through, so a world point lands where it paints.
+        camera: document.view(graph).viewport.landed(frame.display()),
     })
 }
 

@@ -1,6 +1,6 @@
 //! [`PathUse`]: what an input does with the path it holds.
 
-use scenarium::{DataType, FileMode, Graph, InputPort, Scope};
+use scenarium::{DataType, FileMode, GhostSource, Graph, InputPort, InputState, Scope};
 
 /// The one answer a pack, an export and a definition that enters read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,4 +48,25 @@ impl PathUse {
             .expect("a bound input is declared");
         Self::of_type(input.data_type)
     }
+}
+
+/// Take each ghost constant that holds a path out of `graph`, and return its input. It goes whole
+/// as its definition leaves or enters a file: no declaration says what the path was for, so it may
+/// be its author's output, and nothing shows it.
+pub(crate) fn take_ghost_paths(graph: &mut Graph) -> Vec<InputPort> {
+    let taken: Vec<InputPort> = graph
+        .ghost_wiring()
+        .bindings()
+        .filter(|(_, ghost)| match &ghost.source {
+            GhostSource::Const(value) => value
+                .as_fs_paths()
+                .is_some_and(|paths| paths.iter().any(|path| !path.is_empty())),
+            GhostSource::Wire { .. } => false,
+        })
+        .map(|(port, _)| port)
+        .collect();
+    for &port in &taken {
+        graph.set_input_state(port, InputState::Unbound);
+    }
+    taken
 }

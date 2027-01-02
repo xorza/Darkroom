@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use super::*;
 use scenarium::{NodeId, PortId};
 
@@ -11,7 +9,7 @@ use crate::core::edit::preview_spawn::PreviewSpawn;
 fn add_preview_spawns_a_node_already_wired_to_the_port() {
     use scenarium::{InputPort, OutputPort};
 
-    let func = preview_func::func(Arc::default());
+    let func = preview_func::func();
     let producer = NodeId::unique();
     let port = OutputPort::new(producer, PortId::new(3));
     let center = Vec2::new(100.0, 40.0);
@@ -50,9 +48,9 @@ fn double_clicking_a_wired_input_port_circle_clears_its_binding() {
     use scenarium::{Binding, InputPort};
 
     use crate::core::document::internals::DocumentFixture;
+    use crate::core::document::port_ref::PortRef;
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
-    use crate::gui::port_ref::PortRef;
 
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
     let (producer, consumer) = (h.node(0), h.node(1));

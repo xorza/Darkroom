@@ -2,10 +2,9 @@
 //!
 //! # Decisions
 //!
-//! - **An edit says which graph it touched**: none, one, or several. A pane drops what it kept of
-//!   removed nodes for its own graph alone, and an interface edit, which changes ports in every
-//!   graph that places an instance, says several. A relayout is the window's, whichever graph owed
-//!   it.
+//! - **An edit says which graph it touched**: none, one, or several. An undo brings the one it
+//!   touched to the front, and an interface edit, which changes ports in every graph that places an
+//!   instance, says several.
 
 use std::ops::BitOr;
 
@@ -18,17 +17,6 @@ pub(crate) enum Touched {
     Nothing,
     Graph(GraphId),
     Several,
-}
-
-impl Touched {
-    /// Whether an edit of this reach wrote `graph`; `Several` may have.
-    pub(crate) fn reaches(self, graph: GraphId) -> bool {
-        match self {
-            Self::Nothing => false,
-            Self::Graph(touched) => touched == graph,
-            Self::Several => true,
-        }
-    }
 }
 
 impl BitOr for Touched {
@@ -71,9 +59,5 @@ mod tests {
         for (a, b, folded) in cases {
             assert_eq!(a | b, folded, "{a:?} | {b:?}");
         }
-        assert!(main.reaches(GraphId::Main));
-        assert!(!sub.reaches(GraphId::Main));
-        assert!(Touched::Several.reaches(GraphId::Main));
-        assert!(!Touched::Nothing.reaches(GraphId::Main));
     }
 }

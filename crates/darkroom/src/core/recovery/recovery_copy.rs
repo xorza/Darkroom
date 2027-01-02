@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use common::{ErrorChain, FileLock, fs};
 
 use crate::core::document::read_document::ReadDocument;
-use crate::core::io::document;
-use crate::core::io::document::error::DocumentLoadError;
+use crate::core::document_file;
+use crate::core::document_file::error::LoadCause;
 use crate::core::recovery::recovery_file::RecoveryFile;
 
 /// `<id>.ron` and `<id>.lock`: whoever holds the lock alone reads, writes and removes the two.
@@ -31,12 +31,9 @@ impl RecoveryCopy {
         }))
     }
 
-    pub(super) fn load(&self) -> Result<RecoveryFile<ReadDocument>, DocumentLoadError> {
-        let file = fs::open(&self.file).map_err(|source| DocumentLoadError::Open {
-            path: self.file.clone(),
-            source,
-        })?;
-        document::decode_text(&document::read_text(file, &self.file)?, &self.file)
+    pub(super) fn load(&self) -> Result<RecoveryFile<ReadDocument>, LoadCause> {
+        let file = fs::open(&self.file).map_err(LoadCause::Open)?;
+        document_file::decode_text(&document_file::read_text(file)?)
     }
 
     /// Remove the copy and keep the claim.

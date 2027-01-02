@@ -90,19 +90,19 @@ use ::serde::{Deserialize, Serialize};
 
 use crate::data::const_value::ConstValue;
 use crate::decl::ports::error::BindingRejection;
-use crate::decl::saved_decl::{SavedDecl, SavedEvent, SavedPort, ShownPort};
+use crate::decl::saved_decl::{SavedDecl, SavedEvent, SavedPort, ShownPort, ShownTrigger};
 use crate::graph::binding::Binding;
 use crate::graph::detached::{DetachedGhost, DetachedNode};
 use crate::graph::error::{
     BindRejection, DetachReason, GhostSubscriptionRejection, GraphValidationError,
     SubscriptionRejection, ValidationResult,
 };
-use crate::graph::ghost_node::GhostNode;
+use crate::graph::ghost_node::{GhostNode, NodeState};
 use crate::graph::ghost_wiring::{
     GhostBinding, GhostSource, GhostSubscription, GhostWiring, InputState, SubscriptionState,
 };
 use crate::graph::node::{Boundary, Node, NodeKind};
-use crate::graph::node_decl::NodeDecl;
+use crate::graph::node_decl::{NodeDecl, NodeTriggers};
 use crate::graph::node_ref::NodeRef;
 use crate::graph::reconciled::Repair;
 use crate::graph::scope::Scope;
@@ -244,20 +244,43 @@ impl Graph {
         self.ghost_nodes.insert(node_id, ghost);
     }
 
-    /// [`Self::snapshot_node`] for a ghost node: it with each ghost that touches it, or `None`.
-    pub fn snapshot_ghost_node(&self, node_id: NodeId) -> Option<DetachedGhost> {
-        Some(DetachedGhost {
-            node_id,
-            ghost: self.ghost_nodes.get(&node_id)?.clone(),
-            wiring: self.ghost_wiring.touching(&[node_id]),
-        })
+    pub fn node_state(&self, node_id: NodeId) -> NodeState {
+        match (self.nodes.get(&node_id), self.ghost_nodes.get(&node_id)) {
+            (Some(node), _) => NodeState::Live(node.clone()),
+            (None, Some(ghost)) => NodeState::Ghost(ghost.clone()),
+            (None, None) => NodeState::Absent,
+        }
+    }
+
+    /// Makes `node_id` what `state` says in place of what it was, and leaves its wiring, which the
+    /// caller writes through [`Self::set_input_state`] and [`Self::set_subscription_state`]: a
+    /// wire to a node that went makes the graph invalid.
+    ///
+    /// # Panics
+    /// If `node_id` is nil and `state` holds a node.
+    pub fn set_node_state(&mut self, node_id: NodeId, state: NodeState) {
+        assert!(
+            !node_id.is_nil() || state == NodeState::Absent,
+            "a graph holds no node under the nil id"
+        );
+        self.nodes.remove(&node_id);
+        self.ghost_nodes.remove(&node_id);
+        match state {
+            NodeState::Absent => {}
+            NodeState::Live(node) => {
+                self.nodes.insert(node_id, node);
+            }
+            NodeState::Ghost(ghost) => {
+                self.ghost_nodes.insert(node_id, ghost);
+            }
+        }
     }
 
     /// Takes the ghost node `node_id` out with each ghost that touches it.
     ///
     /// # Panics
     /// If this graph keeps no such ghost node.
-    pub fn detach_ghost_node(&mut self, node_id: NodeId) -> DetachedGhost {
+    pub(crate) fn detach_ghost_node(&mut self, node_id: NodeId) -> DetachedGhost {
         let ghost = self
             .ghost_nodes
             .remove(&node_id)
@@ -273,7 +296,7 @@ impl Graph {
     ///
     /// # Panics
     /// If this graph holds the id already, or holds wiring where a ghost goes back.
-    pub fn attach_ghost_node(&mut self, detached: DetachedGhost) {
+    pub(crate) fn attach_ghost_node(&mut self, detached: DetachedGhost) {
         let DetachedGhost {
             node_id,
             ghost,
@@ -701,7 +724,7 @@ impl Graph {
     /// If the graph holds the node's id, as a node or a ghost node, or holds wiring, live or
     /// ghost, where the record's goes back. Every check runs before anything goes in, so a
     /// refused attach leaves the graph as it was.
-    pub fn attach_node(&mut self, detached: DetachedNode) {
+    pub(crate) fn attach_node(&mut self, detached: DetachedNode) {
         assert!(
             !self.holds(detached.node_id),
             "cannot attach a node that is already in the graph"
@@ -1010,6 +1033,26 @@ impl Graph {
                     .event(port.event)
                     .map(|event| event.name.as_str())
             })
+    }
+
+    /// [`Self::shown_event`] for a trigger: the interface event an `Outputs` node lists it by, or a
+    /// node's own, which has no name.
+    pub fn shown_trigger<'a>(
+        &'a self,
+        scope: Scope<'a>,
+        port: TriggerPort,
+        saved: Option<&'a SavedEvent>,
+    ) -> Option<ShownTrigger<'a>> {
+        let node = self.find(port.node_id);
+        let triggers = node.map_or(NodeTriggers::None, |node| scope.decl(node).triggers());
+        let NodeTriggers::PerEvent(events) = triggers else {
+            return (port.trigger == TriggerPort::NODE).then_some(ShownTrigger::Own);
+        };
+        let declared = events.iter().find(|event| event.id == port.trigger);
+        declared
+            .map(|event| event.name.as_str())
+            .or_else(|| saved.map(|saved| saved.name.as_str()))
+            .map(ShownTrigger::Event)
     }
 
     fn ghost_saved(&self, node_id: NodeId) -> Option<&SavedDecl> {

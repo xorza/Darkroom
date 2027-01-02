@@ -6,12 +6,12 @@ use scenarium::{
 };
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tab_ref::TabRef;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::pane::graph_ui::scene::detail_level::DetailLevel;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 use crate::gui::theme::Theme;
 
 /// At the title level a node's words are laid out and not painted, so its body reads the
@@ -100,7 +100,14 @@ fn a_read_only_compounds_nodes_offer_no_edit() {
 
     for locked in [true, false] {
         let cleared = !locked;
-        let side = h.session.open.document_mut().sides.get_mut(&id).unwrap();
+        let side = h
+            .shell
+            .session
+            .open
+            .document_mut()
+            .sides
+            .get_mut(&id)
+            .unwrap();
         side.marks.locked = locked;
         h.prime(3);
         let disabled = |h: &SessionHarness, wid: WidgetId| {
@@ -170,13 +177,13 @@ fn a_read_only_compounds_nodes_offer_no_edit() {
                 h.ui.click(at);
                 reported.extend(h.frame());
             }
-            h.drain();
+            h.shell.drain();
             reported.extend(h.frame());
             assert!(
                 reported.is_empty(),
                 "the gate refused nothing: {reported:?}"
             );
-            let graphs = &h.session.open.document().graphs;
+            let graphs = &h.shell.session.open.document().graphs;
             let state = graphs.graph(graph).input_state(port);
             assert_eq!(state == InputState::Unbound, cleared, "{port:?}");
         }

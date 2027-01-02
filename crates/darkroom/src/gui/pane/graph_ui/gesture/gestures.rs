@@ -1,16 +1,22 @@
-//! [`Gestures`]: what a pointer holds on a graph pane.
+//! [`Gestures`]: what a pointer holds on the canvases.
 
 use std::collections::BTreeSet;
 
-use palantir::{Drag, DragPhase, Modifiers};
+use palantir::{Drag, DragPhase, Modifiers, Window};
+use scenarium::GraphId;
 
 use crate::core::document::item_id::ItemId;
+use crate::core::document::port_ref::PortRef;
+use crate::core::document::tab_ref::TabRef;
 use crate::core::document::viewport::Viewport;
 use crate::core::edit::document_queue::DocumentQueue;
+use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::grip::Grip;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::canvas_ctx::CanvasCtx;
-use crate::gui::pane::graph_ui::canvas_input::CanvasGesture;
+use crate::gui::pane::graph_ui::canvas_input::CanvasDrag;
+use crate::gui::pane::graph_ui::draw::wire::WireSet;
+use crate::gui::pane::graph_ui::draw_ctx::DrawCtx;
 use crate::gui::pane::graph_ui::gesture::breaker_ui;
 use crate::gui::pane::graph_ui::gesture::glyph_drag::GlyphDrag;
 use crate::gui::pane::graph_ui::gesture::group_drag::{self, GroupDrag};
@@ -23,27 +29,31 @@ use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::KnobDrag;
 use crate::gui::pane::graph_ui::gesture::wire_ui::WireUi;
 use crate::gui::pane::graph_ui::palette::{PaletteAsk, Purpose};
 use crate::gui::pane::graph_ui::probe::scribble::Scribble;
+use crate::gui::pane::graph_ui::probe::stroke_probe::{CutMarks, StrokeProbe, TieMarks};
 use crate::gui::pane::graph_ui::probe::tie_line::TieLine;
 use crate::gui::pane::graph_ui::scene::glyph::Glyph;
-use crate::gui::port_ref::{PortKind, PortRef};
+use crate::gui::pane::graph_ui::selection::Selection;
+use crate::gui::ui_action::Ui;
 
-/// The one drag that holds the pointer, and the camera's beside it.
+/// What one pointer does on the canvases of the window: the one drag that holds it, and the
+/// camera's beside it, which can be on another canvas.
 #[derive(Debug, Default)]
 pub(crate) struct Gestures {
     held: Option<Held>,
     pub(crate) camera: CameraGesture,
 }
 
-/// A drag in flight, by what it holds. A step of another grip, or of one that Esc ended, finds
-/// nothing here and does nothing.
+/// A drag in flight, by the canvas it is on and what it holds there. A step of another, or of one
+/// that Esc ended, finds nothing here and does nothing.
 #[derive(Debug)]
-struct Held {
+pub(crate) struct Held {
+    graph: GraphId,
     grip: Grip,
     /// Its last step, taken again where the canvas moves under a still pointer.
     last: Drag,
     /// The camera that step was read through.
     camera: Viewport,
-    gesture: HeldGesture,
+    pub(crate) gesture: HeldGesture,
 }
 
 /// What a held drag does.
@@ -58,75 +68,48 @@ pub(crate) enum HeldGesture {
     Knob(KnobDrag),
 }
 
-/// Whether a gesture of another pane holds the pointer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PointerClaim {
-    Free,
-    Held,
-}
-
 impl Gestures {
-    /// Drops every gesture.
-    pub(crate) fn reset(&mut self) {
-        self.held = None;
-        self.camera.reset();
-    }
-
-    /// Whether a gesture is in flight, which Esc cancels before it would deselect. An open menu or
-    /// palette takes the Esc itself.
-    pub(crate) const fn in_flight(&self) -> bool {
-        self.held.is_some() || self.camera.in_flight()
-    }
-
-    /// Whether a gesture holds a pressed button. A second one starts none beside it, but for the
-    /// camera's, which moves the canvas under any.
-    pub(crate) const fn holds_pointer(&self) -> bool {
-        self.held.is_some()
-    }
-
     /// Whether a press or a click may act: a second button starts nothing beside a gesture that
-    /// holds the pointer, in this pane or another, as Pointer Events fire no second `pointerdown`
-    /// for a chorded button ([Pointer Events 3](https://www.w3.org/TR/pointerevents3/)).
-    pub(crate) const fn may_act(&self, others: PointerClaim) -> bool {
-        matches!(others, PointerClaim::Free) && !self.holds_pointer()
+    /// holds the pointer, on any canvas, as Pointer Events fire no second `pointerdown` for a
+    /// chorded button ([Pointer Events 3](https://www.w3.org/TR/pointerevents3/)). The camera's
+    /// moves the canvas under any.
+    pub(crate) const fn may_act(&self) -> bool {
+        self.held.is_none()
     }
 
-    pub(crate) fn held(&self) -> Option<&HeldGesture> {
-        self.held.as_ref().map(|held| &held.gesture)
+    /// The drag held on `graph`'s canvas.
+    pub(crate) fn held(&self, graph: GraphId) -> Option<&Held> {
+        self.held.as_ref().filter(|held| held.graph == graph)
     }
 
-    /// The item whose widget holds the pointer. The canvas records it wherever the camera goes:
-    /// palantir ends the press of a widget that left the tree.
-    pub(crate) fn held_item(&self) -> Option<ItemId> {
-        self.held.as_ref()?.grip.item()
-    }
-
-    /// Takes a step of the drag of `grip`. A wire dropped on the bare canvas asks for the palette.
+    /// Takes a step of the drag of `grip` on the canvas of `ctx`. A wire dropped on the bare canvas
+    /// asks for the palette.
     pub(crate) fn drag(
         &mut self,
         grip: Grip,
         drag: Drag,
-        others: PointerClaim,
         ctx: CanvasCtx<'_>,
         out: &mut DocumentQueue,
     ) -> Option<PaletteAsk> {
-        if CameraGesture::takes(grip) {
-            self.camera.drag(grip, &drag, ctx, out);
-            return None;
+        let graph_ctx = ctx.graph_ctx();
+        let graph = graph_ctx.graph();
+        if drag.phase == DragPhase::Started {
+            self.camera.start(grip, &drag, graph_ctx);
+            if self.may_act() {
+                let gesture = HeldGesture::start(grip, &drag, ctx, out);
+                self.held = gesture.map(|gesture| Held {
+                    graph,
+                    grip,
+                    last: drag,
+                    camera: ctx.camera(),
+                    gesture,
+                });
+            }
         }
-        if drag.phase == DragPhase::Started && self.may_act(others) {
-            let gesture = HeldGesture::start(grip, &drag, ctx, out);
-            self.held = gesture.map(|gesture| Held {
-                grip,
-                last: drag,
-                camera: ctx.camera(),
-                gesture,
-            });
-        }
-        let held = self
-            .held
-            .as_mut()
-            .filter(|held| held.grip == grip && held.gesture.stands(ctx.graph_ctx()))?;
+        self.camera.step(grip, &drag, ctx, out);
+        let held = self.held.as_mut().filter(|held| {
+            held.graph == graph && held.grip == grip && held.gesture.stands(graph_ctx)
+        })?;
         match drag.phase {
             DragPhase::Started | DragPhase::Moved => held.step(drag, ctx, out),
             DragPhase::Stopped => {
@@ -143,48 +126,64 @@ impl Gestures {
         None
     }
 
-    /// Takes back what is held, as Esc does.
-    pub(crate) fn cancel(&mut self, graph_ctx: GraphCtx<'_>, out: &mut DocumentQueue) {
-        self.camera.cancel(graph_ctx, out);
-        if let Some(held) = self.held.take() {
-            held.gesture.cancel(graph_ctx, out);
-        }
-        self.reset();
+    /// Takes back what is held, as Esc does, which then does nothing else. Returns whether anything
+    /// was.
+    pub(crate) fn cancel(&mut self, ctx: DocCtx<'_>, out: &mut DocumentQueue) -> bool {
+        self.end_unshown(ctx);
+        let camera = self.camera.cancel(ctx, out);
+        let Some(held) = self.held.take() else {
+            return camera;
+        };
+        held.gesture.cancel(GraphCtx::of(ctx, held.graph), out);
+        true
     }
 
     /// Ends what the actions before the record took the ground of, and has the rest follow the
-    /// canvas they moved. `ctx` is `None` where the canvas does not show.
-    pub(crate) fn settle(
-        &mut self,
-        graph_ctx: GraphCtx<'_>,
-        ctx: Option<CanvasCtx<'_>>,
-        out: &mut DocumentQueue,
-    ) {
-        self.held = self
-            .held
-            .take()
-            .filter(|held| held.gesture.stands(graph_ctx));
-        let (Some(held), Some(ctx)) = (&mut self.held, ctx) else {
+    /// canvas they moved.
+    pub(crate) fn settle(&mut self, window: &Window, ctx: DocCtx<'_>, out: &mut DocumentQueue) {
+        self.end_unshown(ctx);
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        let graph_ctx = GraphCtx::of(ctx, held.graph);
+        if !held.gesture.stands(graph_ctx) {
+            self.held = None;
+            return;
+        }
+        let Some(canvas) = CanvasCtx::of(window, graph_ctx) else {
             return;
         };
         // A band sweeps the items where they are now, whatever moved them.
         let swept = matches!(held.gesture, HeldGesture::Band(_));
-        if swept || held.camera != ctx.camera() {
-            held.step(held.last, ctx, out);
+        if swept || held.camera != canvas.camera() {
+            held.step(held.last, canvas, out);
         }
     }
 
-    /// The glyph a held wire would land on.
-    pub(crate) fn snapped(&self) -> Option<Glyph> {
-        match self.held()? {
-            HeldGesture::Wire(wire) => wire.snapped(),
-            HeldGesture::Event(wire) => wire.snapped(),
-            _ => None,
+    /// Drops each drag on a canvas no pane shows, which would resume under a pointer that moved on.
+    fn end_unshown(&mut self, ctx: DocCtx<'_>) {
+        let workspace = ctx.document().workspace();
+        let shows = |graph| {
+            workspace
+                .shown_tabs()
+                .any(|tab| tab == TabRef::Graph(graph))
+        };
+        if self.held.as_ref().is_some_and(|held| !shows(held.graph)) {
+            self.held = None;
+        }
+        if self.camera.graph().is_some_and(|graph| !shows(graph)) {
+            self.camera = CameraGesture::default();
         }
     }
 }
 
 impl Held {
+    /// The item whose widget holds the pointer. The canvas records it wherever the camera goes:
+    /// palantir ends the press of a widget that left the tree.
+    pub(crate) const fn item(&self) -> Option<ItemId> {
+        self.grip.item()
+    }
+
     fn step(&mut self, drag: Drag, ctx: CanvasCtx<'_>, out: &mut DocumentQueue) {
         self.last = drag;
         self.camera = ctx.camera();
@@ -193,7 +192,8 @@ impl Held {
 }
 
 impl HeldGesture {
-    /// What the drag of `grip` that just latched does; `None` for one that takes hold of nothing.
+    /// What the drag of `grip` that just latched does; `None` for one that takes hold of nothing,
+    /// or of the camera alone.
     fn start(grip: Grip, drag: &Drag, ctx: CanvasCtx<'_>, out: &mut DocumentQueue) -> Option<Self> {
         let graph_ctx = ctx.graph_ctx();
         let graph = graph_ctx.graph();
@@ -204,10 +204,8 @@ impl HeldGesture {
                 let start = group_drag::grab(graph_ctx, item)?;
                 Self::Group(GroupDrag::start(start, pressed_at, graph, out))
             }
-            Grip::Port(port)
-                if port.kind == PortKind::Output && preview_drag::is_chord(drag.mods) =>
-            {
-                let start = preview_drag::start(ctx, port.output_port()?)?;
+            Grip::Port(PortRef::Output(output)) if preview_drag::is_chord(drag.mods) => {
+                let start = preview_drag::start(ctx, output)?;
                 Self::Group(GroupDrag::start(start, pressed_at, graph, out))
             }
             Grip::Port(port) => Self::Wire(WireUi::new(port, pressed_at)),
@@ -218,8 +216,8 @@ impl HeldGesture {
                 Self::Event(SubscriptionUi::Trigger(GlyphDrag::new(trigger, pressed_at)))
             }
             Grip::Knob(tie) => Self::Knob(KnobDrag::start(tie, pressed_at, ctx, out)?),
-            Grip::Canvas(button) => match CanvasGesture::of_drag(button, drag.mods) {
-                CanvasGesture::Select => {
+            Grip::Canvas(button) => match CanvasDrag::of(button, drag.mods) {
+                CanvasDrag::Select => {
                     let base = if drag.mods.contains(Modifiers::SHIFT) {
                         graph_ctx.selected().clone()
                     } else {
@@ -227,14 +225,85 @@ impl HeldGesture {
                     };
                     Self::Band(SelectionUi::new(pressed_at, base))
                 }
-                CanvasGesture::Breaker(_) => Self::Cut(Scribble::new(pressed_at)),
-                CanvasGesture::Tie(_) => Self::Tie(TieLine::new(pressed_at, ctx.camera().zoom)),
-                CanvasGesture::Pan | CanvasGesture::NewNode | CanvasGesture::Deselect => {
-                    unreachable!("the camera takes a pan, and a click is no drag")
-                }
+                CanvasDrag::Breaker(_) => Self::Cut(Scribble::new(pressed_at)),
+                CanvasDrag::Tie(_) => Self::Tie(TieLine::new(pressed_at, ctx.camera().zoom)),
+                CanvasDrag::Pan => return None,
             },
-            Grip::Zoom => unreachable!("the camera takes the zoom control"),
+            Grip::Zoom => return None,
         })
+    }
+
+    /// What reads as selected under it, where that is not what the document has: a band's sweep
+    /// stays out of it, so no edit is recorded.
+    pub(crate) fn swept(&self) -> Option<Selection<'_>> {
+        match self {
+            Self::Band(band) => Some(Selection::swept(band.preview())),
+            Self::Group(_)
+            | Self::Wire(_)
+            | Self::Event(_)
+            | Self::Cut(_)
+            | Self::Tie(_)
+            | Self::Knob(_) => None,
+        }
+    }
+
+    /// The glyph a held wire would land on.
+    pub(crate) fn snapped(&self) -> Option<Glyph> {
+        match self {
+            Self::Wire(wire) => wire.snapped(),
+            Self::Event(wire) => wire.snapped(),
+            Self::Group(_) | Self::Band(_) | Self::Cut(_) | Self::Tie(_) | Self::Knob(_) => None,
+        }
+    }
+
+    /// How the standing wires show under it: any wire gesture fades them.
+    pub(crate) const fn wire_set(&self) -> WireSet {
+        match self {
+            Self::Wire(_) | Self::Event(_) | Self::Cut(_) | Self::Tie(_) => WireSet::Faded,
+            Self::Group(_) | Self::Band(_) | Self::Knob(_) => WireSet::Standing,
+        }
+    }
+
+    /// What the draws test what they paint against, marking what it crosses.
+    pub(crate) const fn probe<'a>(
+        &'a self,
+        cut: &'a mut CutMarks,
+        tied: &'a mut TieMarks,
+    ) -> StrokeProbe<'a> {
+        match self {
+            Self::Cut(scribble) => StrokeProbe::Cut {
+                scribble,
+                marks: cut,
+            },
+            Self::Tie(line) => StrokeProbe::Tie { line, marks: tied },
+            Self::Group(_) | Self::Wire(_) | Self::Event(_) | Self::Band(_) | Self::Knob(_) => {
+                StrokeProbe::Idle
+            }
+        }
+    }
+
+    /// Paints what of it lies under the wires and the nodes.
+    pub(crate) fn record_under(&self, ui: &mut Ui, ctx: DrawCtx<'_>) {
+        match self {
+            Self::Band(band) => band.record(ui, ctx),
+            Self::Group(_)
+            | Self::Wire(_)
+            | Self::Event(_)
+            | Self::Cut(_)
+            | Self::Tie(_)
+            | Self::Knob(_) => {}
+        }
+    }
+
+    /// Paints what of it lies over the nodes. `tied` is what this pass found a tie line crossing.
+    pub(crate) fn record_over(&self, ui: &mut Ui, tied: &TieMarks, ctx: DrawCtx<'_>) {
+        match self {
+            Self::Cut(scribble) => breaker_ui::record(scribble, ui, ctx),
+            Self::Tie(line) => tie_ui::record(line, tied, ui, ctx),
+            Self::Wire(wire) => wire.record(ui, ctx),
+            Self::Event(wire) => wire.record(ui, ctx),
+            Self::Band(_) | Self::Group(_) | Self::Knob(_) => {}
+        }
     }
 
     /// Whether the graph still holds what the drag started on: an item deleted mid-drag, as by an
@@ -287,8 +356,8 @@ impl HeldGesture {
                 band.step(ctx.world(drag.at), ctx);
                 out.push_graph(graph, band.release());
             }
-            Self::Cut(_) => breaker_ui::release(ctx.scene().cut(), graph_ctx, out),
-            Self::Tie(_) => tie_ui::release(ctx.scene().tied(), graph_ctx, out),
+            Self::Cut(_) => breaker_ui::release(&ctx.scene().cut, graph_ctx, out),
+            Self::Tie(_) => tie_ui::release(&ctx.scene().tied, graph_ctx, out),
             Self::Group(_) | Self::Knob(_) => {}
         }
         None
@@ -306,21 +375,19 @@ impl HeldGesture {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use glam::Vec2;
     use palantir::{Modifiers, PointerButton, WidgetId};
     use scenarium::{EventPort, GraphId, InputPort, NodeId, OutputPort, PortId};
 
     use crate::core::document::internals::DocumentFixture;
     use crate::core::document::item_id::ItemId;
+    use crate::core::document::port_ref::PortRef;
     use crate::core::document::tie::TieId;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::preview_func;
     use crate::gui::pane::graph_ui::gesture::gestures::HeldGesture;
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
-    use crate::gui::port_ref::PortRef;
 
     /// A wire from `node` through a selected `tie`, and a preview func to spawn.
     struct Held {
@@ -338,7 +405,7 @@ mod tests {
 
     fn fixture() -> Held {
         let mut fixture = DocumentFixture::default();
-        fixture.library.add(preview_func::func(Arc::default()));
+        fixture.library.add(preview_func::func());
         let node = fixture.node_at(Vec2::new(40.0, 200.0));
         let to = fixture.node_at(Vec2::new(700.0, 200.0));
         let wire = fixture.wire(
@@ -380,10 +447,7 @@ mod tests {
         h.frame();
         h.ui.drag_to(from + Vec2::new(0.0, 300.0));
         h.frame();
-        assert!(matches!(
-            h.graph_ui.gestures.held(),
-            Some(HeldGesture::Group(_))
-        ));
+        assert!(matches!(h.held(), Some(HeldGesture::Group(_))));
         for at in clicked {
             h.advance_past_double_click();
             h.ui.press(at, PointerButton::Right);
@@ -397,7 +461,6 @@ mod tests {
                 "{at:?}: {raised:?}"
             );
             h.frame();
-            let gestures = &h.graph_ui.gestures;
             assert!(!h.palette_open(), "{at:?}");
             for item in [
                 wid::body(GraphId::Main, node),
@@ -407,10 +470,7 @@ mod tests {
                 assert!(!h.menu_open(item), "{at:?}");
             }
             assert_eq!(menu(&h), 0, "{at:?}");
-            assert!(
-                matches!(gestures.held(), Some(HeldGesture::Group(_))),
-                "{at:?}"
-            );
+            assert!(matches!(h.held(), Some(HeldGesture::Group(_))), "{at:?}");
         }
         let stroke = |h: &mut CanvasHarness| {
             let at = h.screen(Vec2::new(300.0, 700.0));
@@ -418,20 +478,17 @@ mod tests {
             h.frame();
             h.ui.drag_to(at + Vec2::new(40.0, 0.0));
             h.frame();
-            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Cut(_)))
+            matches!(h.held(), Some(HeldGesture::Cut(_)))
         };
         assert!(!stroke(&mut h));
         assert!(
-            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
+            matches!(h.held(), Some(HeldGesture::Group(_))),
             "it goes on"
         );
         h.ui.release(PointerButton::Right);
         h.ui.release(PointerButton::Left);
         h.prime(3);
-        assert!(!matches!(
-            h.graph_ui.gestures.held(),
-            Some(HeldGesture::Group(_))
-        ));
+        assert!(!matches!(h.held(), Some(HeldGesture::Group(_))));
         assert!(stroke(&mut h));
         h.ui.release(PointerButton::Right);
         h.prime(3);
@@ -452,7 +509,7 @@ mod tests {
                 handle: |held| {
                     wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
                 },
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Wire(_))),
             },
             Case {
                 what: "event wire",
@@ -460,13 +517,13 @@ mod tests {
                 handle: |held| {
                     wid::event_glyph(GraphId::Main, EventPort::new(held.node, PortId::new(1)))
                 },
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Event(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Event(_))),
             },
             Case {
                 what: "node",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::footer(GraphId::Main, held.node),
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "preview",
@@ -474,19 +531,19 @@ mod tests {
                 handle: |held| {
                     wid::port_circle(GraphId::Main, PortRef::output(held.node, PortId::new(1)))
                 },
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "tie",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::tie_tile(GraphId::Main, held.tie, 0),
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Group(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Group(_))),
             },
             Case {
                 what: "knob",
                 modifiers: Modifiers::NONE,
                 handle: |held| wid::tie_knob(GraphId::Main, held.tie),
-                in_flight: |h| matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Knob(_))),
+                in_flight: |h| matches!(h.held(), Some(HeldGesture::Knob(_))),
             },
         ];
         for Case {

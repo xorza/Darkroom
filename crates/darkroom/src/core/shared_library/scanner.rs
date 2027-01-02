@@ -7,16 +7,18 @@
 //!   frame or answers late.
 //! - **Every disk call is on the scan's thread**, the watch's making too, as a share can hold one
 //!   for long.
+//! - **A scan nobody waits for stops**, as a folder let go for another may hold archives that take
+//!   minutes to unpack.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use common::{FolderWatch, FolderWatchError, WatchDepth};
+use common::{CancelToken, FolderWatch, FolderWatchError, WatchDepth};
 
 use crate::core::off_frame::OffFrame;
-use crate::core::shared_library::{ScanProblem, SharedLibrary, scan};
+use crate::core::shared_library::{ScanProblem, SharedLibrary};
 use crate::core::wake::Wake;
 
 /// The library folder's scan: the library the last one read, and the folder it follows. One scan
@@ -38,7 +40,21 @@ struct Followed {
     /// `None` until the first scan makes it, while a scan holds it, and where the system gives
     /// none: the folder is then read at start alone.
     watch: Option<FolderWatch>,
-    pending: Option<OffFrame<Landed>>,
+    pending: Option<PendingScan>,
+}
+
+/// A scan on its thread. Dropped, it is told to stop.
+#[derive(Debug)]
+struct PendingScan {
+    /// `None` from one told to stop.
+    landed: OffFrame<Option<Landed>>,
+    cancel: CancelToken,
+}
+
+impl Drop for PendingScan {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// What a scan's thread hands back.
@@ -117,7 +133,10 @@ impl LibraryScanner {
         let Some(followed) = &mut self.followed else {
             return false;
         };
-        let scanned = followed.pending.as_ref().and_then(OffFrame::poll);
+        let pending = followed.pending.as_ref();
+        let scanned = pending
+            .and_then(|scan| scan.landed.poll())
+            .map(|landed| landed.expect("a scan stops once it is dropped"));
         let landed = scanned.is_some();
         if let Some(Landed { mut library, watch }) = scanned {
             library.generation = self.library.generation + 1;
@@ -136,7 +155,7 @@ impl LibraryScanner {
 impl Followed {
     /// Scan the folder off the frame. The watch is there before the scan reads, so no change falls
     /// between them.
-    fn start_scan(&mut self, wake: &Wake) -> OffFrame<Landed> {
+    fn start_scan(&mut self, wake: &Wake) -> PendingScan {
         self.rescan_asked = false;
         let watch = self.watch.take();
         let (folder, changed, on_change) = (
@@ -144,14 +163,17 @@ impl Followed {
             Arc::clone(&self.changed),
             Arc::clone(wake),
         );
-        OffFrame::spawn("library-scan", Arc::clone(wake), move || {
+        let cancel = CancelToken::new();
+        let stop = cancel.clone();
+        let landed = OffFrame::spawn("library-scan", Arc::clone(wake), move || {
             let watch = watch.map_or_else(|| watch_folder(&folder, changed, on_change), Ok);
-            let mut library = scan(&folder);
+            let mut library = SharedLibrary::scan(&folder, &stop)?;
             let watch = watch
                 .map_err(|error| library.problems.push(ScanProblem::Unwatched(error)))
                 .ok();
-            Landed { library, watch }
-        })
+            Some(Landed { library, watch })
+        });
+        PendingScan { landed, cancel }
     }
 }
 
@@ -181,8 +203,8 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     use crate::core::document::internals::{DocumentFixture, library_file};
-    use crate::core::io::document;
-    use crate::core::io::document::internals::save;
+    use crate::core::document_file;
+    use crate::core::document_file::internals::save;
     use crate::core::shared_library::Listing;
     use crate::core::shared_library::scanner::LibraryScanner;
 
@@ -286,7 +308,7 @@ mod tests {
         let ghost = fixture.ghost_node_at(Vec2::ZERO);
         fixture.bind_ghost_node(ghost, ConstValue::FsPaths(vec![name.clone()]));
         let plain = dir.join("plain.darkroom");
-        document::test_internals::write_unchecked(&fixture.document, &plain);
+        document_file::test_internals::write_unchecked(&fixture.document, &plain);
         let text = fs::read(&plain).unwrap();
         let mut zip = ZipWriter::new(fs::create(folder.join("a.darkroomz")).unwrap());
         for (entry, bytes) in [("document.ron", &*text), (&name, b"held")] {
@@ -306,14 +328,18 @@ mod tests {
         }
     }
 
-    /// A scan of a folder no longer followed lands nowhere.
+    /// A scan of a folder no longer followed is told to stop, and lands nowhere.
     #[test]
     fn a_folder_let_go_leaves_the_library_empty() {
         let dir = TempDir::new("darkroom-scanner-gone");
         let (mut scanner, wakes) = scanner();
         scanner.follow(Some(dir.path()));
         assert!(!scanner.poll(), "a scan started has not landed");
+        let pending = scanner.followed.as_ref().unwrap().pending.as_ref();
+        let cancel = pending.unwrap().cancel.clone();
+        assert!(!cancel.is_cancelled());
         scanner.follow(None);
+        assert!(cancel.is_cancelled());
         assert!(!scanner.library().has_folder());
         assert_eq!(scanner.library().generation, 2);
         wakes.recv_timeout(Duration::from_secs(10)).unwrap();

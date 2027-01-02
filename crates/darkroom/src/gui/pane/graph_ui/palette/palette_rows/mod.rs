@@ -4,81 +4,17 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use scenarium::{CompoundDigest, CompoundId, FuncId, GraphSet, Library, SpecialNode};
+use scenarium::PortId;
 
-use crate::core::shared_library::SharedLibrary;
-
-use crate::gui::pane::graph_ui::palette::landing::{DroppedEnd, Landing};
-use crate::gui::pane::graph_ui::palette::node_palette::PaletteEntry;
-
-/// One palette row by identity, so the list outlives the borrow of the library that filled it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PaletteRow {
-    Func(FuncId),
-    Special(SpecialNode),
-    /// `used` as the refilter found it: a scan of the whole graph set.
-    Compound {
-        id: CompoundId,
-        used: bool,
-    },
-    Library {
-        id: CompoundId,
-        digest: CompoundDigest,
-    },
-    Inputs,
-}
+use crate::gui::pane::graph_ui::palette::dropped_end::DroppedEnd;
+use crate::gui::pane::graph_ui::palette::palette_row::{PaletteEntry, PaletteRow, PaletteSources};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
     pub(super) row: PaletteRow,
-    pub(super) landing: Option<Landing>,
+    /// The port of the new node a dropped wire ends on.
+    pub(super) landing: Option<PortId>,
     rank: Rank,
-}
-
-/// What the palette's rows are read from: the library's funcs, the document's compounds and the
-/// library folder's shared ones.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PaletteSources<'a> {
-    pub(super) library: &'a Library,
-    pub(super) graphs: &'a GraphSet,
-    pub(super) shared: &'a SharedLibrary,
-}
-
-impl PaletteRow {
-    /// The row's entry, or `None` for a func or compound that is no longer held.
-    pub(super) fn entry(self, sources: PaletteSources<'_>) -> Option<PaletteEntry<'_>> {
-        match self {
-            Self::Func(id) => sources.library.by_id(id).map(PaletteEntry::Func),
-            Self::Special(special) => Some(PaletteEntry::Special(special)),
-            Self::Compound { id, used } => {
-                let compound = sources.graphs.compound(id)?;
-                Some(PaletteEntry::Compound {
-                    id,
-                    compound: compound.decl,
-                    used,
-                })
-            }
-            Self::Library { id, digest } => sources
-                .shared
-                .entries()
-                .iter()
-                .find(|entry| entry.id == id && entry.digest == digest)
-                .map(|entry| PaletteEntry::Library {
-                    entry,
-                    shared: sources.shared,
-                }),
-            Self::Inputs => Some(PaletteEntry::Inputs),
-        }
-    }
-
-    /// Whether `other` lists the same thing, whatever changed in it since.
-    fn lists(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Compound { id, .. }, Self::Compound { id: other, .. })
-            | (Self::Library { id, .. }, Self::Library { id: other, .. }) => id == other,
-            _ => self == other,
-        }
-    }
 }
 
 /// How the kept rows list.
@@ -124,7 +60,7 @@ pub(super) enum Rank {
 
 impl Rank {
     pub(super) fn of(entry: PaletteEntry<'_>, query_lc: &str) -> Option<Self> {
-        let name = entry.name();
+        let name = entry.name;
         let mentions = |text: Option<&str>| text.is_some_and(|text| name_matches(text, query_lc));
         if folded_starts_with(name, query_lc) {
             Some(Self::NameStart)
@@ -132,9 +68,9 @@ impl Rank {
             Some(Self::WordStart)
         } else if name_matches(name, query_lc) {
             Some(Self::Name)
-        } else if name_matches(entry.category(), query_lc) {
+        } else if name_matches(entry.category, query_lc) {
             Some(Self::Category)
-        } else if mentions(entry.description()) || mentions(entry.note()) {
+        } else if mentions(entry.description) || mentions(entry.note) {
             Some(Self::Description)
         } else {
             None
@@ -143,14 +79,14 @@ impl Rank {
 }
 
 impl PaletteRows {
-    /// Keeps the `entries` that `query_lc` matches, in the order the palette lists them. For a
-    /// `dropped` wire, one row for each port of an entry that takes it, in declared order, and
-    /// none for an entry with no such port, as Blender's link-drag search lists sockets rather
+    /// Keeps the rows of `offered` that `query_lc` matches, in the order the palette lists them.
+    /// For a `dropped` wire, one row for each port of an entry that takes it, in declared order,
+    /// and none for an entry with no such port, as Blender's link-drag search lists sockets rather
     /// than nodes. A `category` keeps its rows alone, or every row where no match falls in it.
-    pub(super) fn refilter<'a>(
+    pub(super) fn refilter(
         &mut self,
-        sources: PaletteSources<'a>,
-        entries: impl Iterator<Item = PaletteEntry<'a>>,
+        sources: PaletteSources<'_>,
+        offered: impl Iterator<Item = PaletteRow>,
         query_lc: &str,
         category: Option<&str>,
         dropped: Option<DroppedEnd<'_>>,
@@ -158,11 +94,15 @@ impl PaletteRows {
         self.rows.clear();
         self.runs.clear();
         self.categories.clear();
-        for entry in entries {
+        let entry_of = |row: PaletteRow| {
+            row.entry(sources)
+                .expect("the palette offers what its sources hold")
+        };
+        for row in offered {
+            let entry = entry_of(row);
             let Some(rank) = Rank::of(entry, query_lc) else {
                 continue;
             };
-            let row = entry.row();
             match dropped {
                 None => self.rows.push(Listed {
                     row,
@@ -170,7 +110,7 @@ impl PaletteRows {
                     rank,
                 }),
                 Some(dropped) => {
-                    let landings = dropped.landings(sources.library, entry.ports());
+                    let landings = dropped.landings(sources.library, entry.ports);
                     self.rows.extend(landings.map(|landing| Listed {
                         row,
                         landing: Some(landing),
@@ -179,27 +119,18 @@ impl PaletteRows {
                 }
             }
         }
-        let entry = |listed: &Listed| {
-            listed
-                .row
-                .entry(sources)
-                .expect("a row just filtered from its sources resolves in them")
-        };
+        let entry = |listed: &Listed| entry_of(listed.row);
         // Case-insensitive by comparison, not by key: a folded key per row would allocate. The
         // raw-order fallback keeps two categories that fold alike in runs of their own.
         self.rows.sort_by(|a, b| {
             a.rank.cmp(&b.rank).then_with(|| {
                 let (a, b) = (entry(a), entry(b));
-                lowercase_cmp(a.category(), b.category())
-                    .then_with(|| lowercase_cmp(a.name(), b.name()))
+                lowercase_cmp(a.category, b.category).then_with(|| lowercase_cmp(a.name, b.name))
             })
         });
-        let category_of = |row: PaletteRow| {
-            let entry = row.entry(sources);
-            entry.expect("a row just filtered resolves").category()
-        };
+        let category_of = |row| entry_of(row).category;
         for listed in &self.rows {
-            let name = entry(listed).category();
+            let name = entry(listed).category;
             // A dozen categories at most, so a scan beats a set.
             if !self.categories.iter().any(|&row| category_of(row) == name) {
                 self.categories.push(listed.row);
@@ -211,7 +142,7 @@ impl PaletteRows {
             category.filter(|&name| self.categories.iter().any(|&row| category_of(row) == name));
         self.listing = match picked {
             Some(name) => {
-                self.rows.retain(|listed| entry(listed).category() == name);
+                self.rows.retain(|listed| entry(listed).category == name);
                 Listing::OneCategory
             }
             None if query_lc.is_empty() => Listing::Grouped,
@@ -226,7 +157,7 @@ impl PaletteRows {
         let mut start = 0;
         for end in 1..=self.rows.len() {
             if end == self.rows.len()
-                || entry(&self.rows[end]).category() != entry(&self.rows[start]).category()
+                || entry(&self.rows[end]).category != entry(&self.rows[start]).category
             {
                 self.runs.push(start..end);
                 start = end;

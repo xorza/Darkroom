@@ -77,7 +77,7 @@ impl Node {
 
     /// The id of the func this node's declaration is, a built-in's included; `None` for a node
     /// with no body.
-    pub(crate) fn declared_func(&self) -> Option<FuncId> {
+    pub fn declared_func(&self) -> Option<FuncId> {
         match self.kind {
             NodeKind::Body {
                 source: BodySource::Func(func_id),

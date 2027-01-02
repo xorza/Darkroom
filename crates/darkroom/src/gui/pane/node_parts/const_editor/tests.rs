@@ -174,28 +174,74 @@ fn escape_drops_the_draft_and_enter_or_blur_commits() {
 #[test]
 fn parse_any_infers_tightest_kind() {
     // Integers before floats: a bare integer is `Int`; the sign is accepted by `i64::from_str`.
-    assert_eq!(parse_any("42"), ConstValue::Int(42));
-    assert_eq!(parse_any("-7"), ConstValue::Int(-7));
-    assert_eq!(parse_any("+3"), ConstValue::Int(3));
+    assert_eq!(inferred("42"), ConstValue::Int(42));
+    assert_eq!(inferred("-7"), ConstValue::Int(-7));
+    assert_eq!(inferred("+3"), ConstValue::Int(3));
     // Decimals / scientific / leading-or-trailing-dot fall through to float.
-    assert_eq!(parse_any("2.5"), ConstValue::Float(2.5));
-    assert_eq!(parse_any(".5"), ConstValue::Float(0.5));
-    assert_eq!(parse_any("5."), ConstValue::Float(5.0));
-    assert_eq!(parse_any("1e3"), ConstValue::Float(1000.0));
+    assert_eq!(inferred("2.5"), ConstValue::Float(2.5));
+    assert_eq!(inferred(".5"), ConstValue::Float(0.5));
+    assert_eq!(inferred("5."), ConstValue::Float(5.0));
+    assert_eq!(inferred("1e3"), ConstValue::Float(1000.0));
     // `true`/`false` in any casing are bools; a non-bool word stays text.
-    assert_eq!(parse_any("true"), ConstValue::Bool(true));
-    assert_eq!(parse_any("false"), ConstValue::Bool(false));
-    assert_eq!(parse_any("True"), ConstValue::Bool(true));
-    assert_eq!(parse_any("TRUE"), ConstValue::Bool(true));
-    assert_eq!(parse_any("False"), ConstValue::Bool(false));
-    assert_eq!(parse_any("yes"), ConstValue::String("yes".into()));
+    assert_eq!(inferred("true"), ConstValue::Bool(true));
+    assert_eq!(inferred("false"), ConstValue::Bool(false));
+    assert_eq!(inferred("True"), ConstValue::Bool(true));
+    assert_eq!(inferred("TRUE"), ConstValue::Bool(true));
+    assert_eq!(inferred("False"), ConstValue::Bool(false));
+    assert_eq!(inferred("yes"), ConstValue::String("yes".into()));
     // Non-finite floats parse as `f64` but stay text.
-    assert_eq!(parse_any("inf"), ConstValue::String("inf".into()));
-    assert_eq!(parse_any("nan"), ConstValue::String("nan".into()));
+    assert_eq!(inferred("inf"), ConstValue::String("inf".into()));
+    assert_eq!(inferred("nan"), ConstValue::String("nan".into()));
     // Empty, and numeric-with-suffix, are plain strings.
-    assert_eq!(parse_any(""), ConstValue::String(String::new()));
-    assert_eq!(parse_any("hello"), ConstValue::String("hello".into()));
-    assert_eq!(parse_any("42x"), ConstValue::String("42x".into()));
+    assert_eq!(inferred(""), ConstValue::String(String::new()));
+    assert_eq!(inferred("hello"), ConstValue::String("hello".into()));
+    assert_eq!(inferred("42x"), ConstValue::String("42x".into()));
+}
+
+fn inferred(text: &str) -> ConstValue {
+    parse_any(text.to_owned(), TextKind::Inferred)
+}
+
+/// A path absolute on the system the test runs on.
+fn absolute(name: &str) -> String {
+    let root = if cfg!(windows) { "C:\\" } else { "/" };
+    format!("{root}{name}")
+}
+
+/// A path typed over is a path, and a value of an enum one of it, as no text says it is either. A
+/// relative path has no folder to be read against, so over a path it reads as any text does.
+#[test]
+fn an_edit_keeps_a_path_and_an_enums_value_what_they_are() {
+    for (kind, text, expected) in [
+        (
+            TextKind::Path,
+            absolute("b.fit"),
+            ConstValue::FsPath(absolute("b.fit")),
+        ),
+        (
+            TextKind::Path,
+            String::new(),
+            ConstValue::FsPath(String::new()),
+        ),
+        (
+            TextKind::Path,
+            "b.fit".to_owned(),
+            ConstValue::String("b.fit".to_owned()),
+        ),
+        (TextKind::Path, "5".to_owned(), ConstValue::Int(5)),
+        (
+            TextKind::Enum,
+            "linear".to_owned(),
+            ConstValue::Enum("linear".to_owned()),
+        ),
+        (
+            TextKind::Inferred,
+            absolute("b.fit"),
+            ConstValue::String(absolute("b.fit")),
+        ),
+    ] {
+        assert_eq!(parse_any(text.clone(), kind), expected, "{kind:?}, {text}");
+    }
 }
 
 fn formatted_any(value: &ConstValue) -> String {
@@ -204,7 +250,7 @@ fn formatted_any(value: &ConstValue) -> String {
 
 #[test]
 fn format_any_round_trips_non_string_kinds() {
-    // Int / Float / Bool survive a format→parse round-trip, with `Float` keeping its `.0`.
+    // Each kind but text survives a format→parse round-trip, with `Float` keeping its `.0`.
     for value in [
         ConstValue::Int(42),
         ConstValue::Float(3.0),
@@ -212,9 +258,12 @@ fn format_any_round_trips_non_string_kinds() {
         ConstValue::Float(1000.0),
         ConstValue::Bool(true),
         ConstValue::Bool(false),
+        ConstValue::Enum("auto".to_owned()),
+        ConstValue::FsPath(String::new()),
+        ConstValue::FsPath(absolute("light.fit")),
     ] {
         assert_eq!(
-            parse_any(&formatted_any(&value)),
+            parse_any(formatted_any(&value), TextKind::of(&value)),
             value,
             "round-trip {value:?}"
         );
@@ -222,7 +271,7 @@ fn format_any_round_trips_non_string_kinds() {
     assert_eq!(formatted_any(&ConstValue::Float(3.0)), "3.0");
     // A numeric-looking string reparses as the number, the accepted ambiguity.
     assert_eq!(
-        parse_any(&formatted_any(&ConstValue::String("42".into()))),
+        inferred(&formatted_any(&ConstValue::String("42".into()))),
         ConstValue::Int(42)
     );
 }

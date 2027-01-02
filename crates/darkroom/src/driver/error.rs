@@ -14,7 +14,7 @@ use crate::gui::app::error::DrivenOpenError;
 /// A driver call that could not do what it was asked.
 #[expect(
     clippy::module_name_repetitions,
-    reason = "an error carries its domain's name, as `ExecError` does"
+    reason = "an error carries its domain's name, as `WorkerError` does"
 )]
 #[derive(Debug, thiserror::Error)]
 pub enum DriverError {
@@ -51,22 +51,12 @@ pub enum DriverError {
         .size.y
     )]
     WindowTooLarge { size: UVec2, limit: u32 },
-    #[error("the GPU device was lost before the picture came back; take the shot again")]
-    DeviceLost,
-    #[error("the GPU did not finish the frame in time and hangs; the shot has no pixels")]
-    GpuTimedOut,
     #[error("no run ended within {seconds} s; darkroom_state says what runs")]
     RunTimeout { seconds: f32 },
     #[error("no run was started since the last wait; start one in a darkroom_act, as with ctrl+r")]
     NoRun,
     #[error("the caller no longer waits for the answer")]
     GivenUp,
-    #[error(
-        "{found:?} is a control character no key types; type a newline or a tab, or press the key"
-    )]
-    Untypable { found: char },
-    #[error("a drag of {travel} px is too short to start a drag and would click; drag farther")]
-    ShortDrag { travel: f32 },
     #[error(
         "the project folder {} is over the copy limit of {} MiB or {} files and folders; open it \
          in place instead",
@@ -90,19 +80,9 @@ pub enum DriverError {
         document: PathBuf,
         paths: Vec<String>,
     },
-    #[error("the editor did not open {}: {line}", .path.display())]
-    NotOpened {
-        path: PathBuf,
-        /// What the editor says of it to a person, which names why.
-        line: String,
-    },
-    #[error(
-        "{} has unsaved edits, which an open would discard; save them or undo them first",
-        .document
-            .as_ref()
-            .map_or_else(|| "the new document".into(), |path| path.display().to_string())
-    )]
-    Unsaved { document: Option<PathBuf> },
+    /// The editor refused the open, in its own words, and is as it was.
+    #[error(transparent)]
+    Open(#[from] DrivenOpenError),
     #[error(
         "the editor waits on a native file dialog, which only the person at the window answers"
     )]
@@ -112,11 +92,6 @@ pub enum DriverError {
          show it"
     )]
     WindowHidden,
-    #[error(
-        "the window ran no frame within {} s; its thread is busy, or hangs",
-        .waited.as_secs_f32()
-    )]
-    NoFrame { waited: Duration },
     #[error("the window is gone, and the session with it")]
     WindowClosed,
     #[error("the GPU display needs an adapter, and none is usable")]
@@ -148,15 +123,6 @@ impl From<LocateError> for DriverError {
     }
 }
 
-impl From<DrivenOpenError> for DriverError {
-    fn from(error: DrivenOpenError) -> Self {
-        match error {
-            DrivenOpenError::Unsaved { document } => Self::Unsaved { document },
-            DrivenOpenError::NotOpened { path, line } => Self::NotOpened { path, line },
-        }
-    }
-}
-
 impl DriverError {
     /// What `error` of palantir's player means to the editor's driver, each case kept with the
     /// driver's own hint, and a failed settle named after `step`, what the driver played.
@@ -171,18 +137,13 @@ impl DriverError {
                 frames_recorded,
                 asked_from,
             },
-            PlayError::Untypable { found } => Self::Untypable { found },
-            PlayError::ShortDrag { travel } => Self::ShortDrag { travel },
             PlayError::EmptyRegion => Self::EmptyRegion {
                 region: "the region".to_string(),
             },
             PlayError::NoPixels | PlayError::NoDevice => Self::NoGpu,
-            PlayError::DeviceLost => Self::DeviceLost,
-            PlayError::GpuTimedOut => Self::GpuTimedOut,
             PlayError::Disconnected => Self::WindowClosed,
             PlayError::Blocked => Self::NativeDialog,
             PlayError::Hidden => Self::WindowHidden,
-            PlayError::NoFrame { waited } => Self::NoFrame { waited },
             PlayError::UnsettledInTime { waited } => Self::UnsettledInTime {
                 step: step.to_string(),
                 waited,

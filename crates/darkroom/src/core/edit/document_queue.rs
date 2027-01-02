@@ -11,9 +11,9 @@ use crate::core::edit::plan::Plan;
 
 /// The requests raised against the open document, in the order raised.
 ///
-/// [`OpenDocument::drain_requests`](crate::core::open_document::OpenDocument::drain_requests)
-/// takes them three times a frame, so a request raised in one phase lands before the next reads
-/// the document. The queue keeps its capacity.
+/// [`OpenDocument::drain_requests`](crate::core::open_document::OpenDocument::drain_requests) takes
+/// them after each action of an update and as its panes settle, so what one asked lands before the
+/// next reads the document. The queue keeps its capacity.
 #[derive(Debug, Default)]
 pub(crate) struct DocumentQueue {
     requests: Vec<DocumentRequest>,

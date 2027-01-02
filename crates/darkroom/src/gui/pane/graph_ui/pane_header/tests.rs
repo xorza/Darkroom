@@ -5,7 +5,7 @@ use crate::core::document::Document;
 use crate::core::document::internals::{DocumentFixture, insert_compound, library_file};
 use crate::core::document::navigation::Navigation;
 use crate::core::document::sync_state::Synced;
-use crate::core::io::document::internals::save;
+use crate::core::document_file::internals::save;
 use crate::gui::pane::graph_ui::pane_header::crumbs::{self, CrumbTarget};
 use crate::gui::pane::graph_ui::pane_header::library_actions::{
     Names, library_wid, make_unique_wid,
@@ -104,14 +104,18 @@ fn the_bands_chips_toggle_the_lock_and_make_unique() {
         commands
     };
 
-    let locked = |h: &SessionHarness| h.session.open.document().sides[&compound].marks.locked;
+    let locked = |h: &SessionHarness| {
+        h.shell.session.open.document().sides[&compound]
+            .marks
+            .locked
+    };
     press(&mut h, library_wid(compound, "lock"));
     assert!(locked(&h), "locked");
     press(&mut h, library_wid(compound, "lock"));
     assert!(!locked(&h), "unlocked");
 
     press(&mut h, make_unique_wid(compound));
-    let document = h.session.open.document();
+    let document = h.shell.session.open.document();
     assert_eq!(document.graphs.uses(compound).count(), 1);
     let GraphId::Compound(copy) = document.workspace().active() else {
         panic!("the pane shows a compound");
@@ -130,7 +134,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     use common::TempDir;
     use scenarium::Library;
 
-    use crate::core::shared_library::scan;
+    use crate::core::shared_library::test_internals::scan;
     use crate::gui::app::session::test_internals::SessionHarness;
     use crate::gui::frame::app_command::AppCommand;
 
@@ -154,7 +158,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
         through: Some(InstancePath::new(&[instance])),
     });
     let mut h = SessionHarness::new(fixture);
-    h.shared = scan(dir.path());
+    h.shell.shared = scan(dir.path());
     h.prime(2);
     let chip = |h: &SessionHarness, part| h.ui.rect(library_wid(compound, part));
     let press = |h: &mut SessionHarness, part| {
@@ -181,7 +185,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert_eq!(published(&press(&mut h, "publish_no")), 0);
     assert!(chip(&h, "publish_yes").is_none(), "disarmed");
     press(&mut h, "publish");
-    h.session.open.touch_definition();
+    h.shell.session.open.touch_definition();
     h.prime(2);
     assert!(
         chip(&h, "publish_yes").is_none(),
@@ -192,7 +196,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert!(chip(&h, "publish_yes").is_none(), "answered");
 
     press(&mut h, "update");
-    let document = h.session.open.document();
+    let document = h.shell.session.open.document();
     assert_eq!(
         document.graphs.compound(compound).unwrap().decl.name,
         "Adjust"
@@ -201,10 +205,10 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     assert!(chip(&h, "publish").is_none(), "in sync");
     // Level by equality alone, as a pasted copy is, it starts to follow from the library's
     // definition of now, so the library's next change is an update to it.
-    let sides = &mut h.session.open.document_mut().sides;
+    let sides = &mut h.shell.session.open.document_mut().sides;
     sides.get_mut(&compound).unwrap().marks.synced = None;
     press(&mut h, "follow");
-    let document = h.session.open.document();
+    let document = h.shell.session.open.document();
     let side = &document.sides[&compound];
     assert!(side.marks.follows);
     assert_eq!(
@@ -214,26 +218,26 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
 
     // The library moves on, so Follow brings its definition with it, one entry to undo.
     press(&mut h, "follow");
-    let document = h.session.open.document().clone();
+    let document = h.shell.session.open.document().clone();
     share(compound, "Adjust more");
     // A header of its own, as a scan made here is no newer than the first.
     let mut h = SessionHarness::new(DocumentFixture {
         document,
         library: Library::default(),
     });
-    h.shared = scan(dir.path());
+    h.shell.shared = scan(dir.path());
     h.prime(2);
     let standing = |h: &SessionHarness| {
-        let document = h.session.open.document();
+        let document = h.shell.session.open.document();
         (
             document.sides[&compound].marks.follows,
-            document.graphs.digest(compound) == h.shared.entry(compound).unwrap().digest,
+            document.graphs.digest(compound) == h.shell.shared.entry(compound).unwrap().digest,
         )
     };
     assert_eq!(standing(&h), (false, false));
     press(&mut h, "follow");
     assert_eq!(standing(&h), (true, true));
-    assert!(h.undo());
+    assert!(h.shell.undo());
     assert_eq!(standing(&h), (false, false), "one entry took both back");
 
     // The library's own file, open here, is no copy: the path says so and offers nothing.
@@ -241,7 +245,7 @@ fn the_library_chips_update_publish_once_asked_and_follow() {
     let own = "this is the library's file";
     assert!(chip(&h, "update").is_some());
     assert!(h.ui.widgets(Some(own)).is_empty());
-    h.session.open.set_path(dir.join("library.darkroom"));
+    h.shell.session.open.set_path(dir.join("library.darkroom"));
     h.prime(2);
     assert!(chip(&h, "update").is_none());
     assert!(chip(&h, "follow").is_none());

@@ -3,13 +3,15 @@
 
 use palantir::{Commands, Window};
 
+use crate::core::status_log::StatusLog;
 use crate::gui::frame::requests::Requests;
 use crate::gui::ui_action::UiAction;
 
 /// What one level of the update takes: what it reads, the editor's in `ctx` and the last record's
-/// in `window`, and where it puts what it asks for, of the editor in `out` and of palantir in
-/// `commands`. A level adds to `ctx` and hands the rest down through [`Self::with`]. The record
-/// asks for nothing but through its rows, so it takes the context alone.
+/// in `window`, where it puts what it asks for, of the editor in `out` and of palantir in
+/// `commands`, and the `status` log, so that an outcome is said where it is known. A level adds to
+/// `ctx` and hands the rest down through [`Self::with`]. The record asks for nothing but through
+/// its rows, so it takes the context alone.
 ///
 /// The fields are public so a function borrows them apart. Refused: `out` and `commands` inside the
 /// `Copy` context chain, which takes `Copy` from every context; an argument for each, which every
@@ -19,6 +21,7 @@ pub(crate) struct Stage<'a, C> {
     pub(crate) ctx: C,
     pub(crate) window: &'a Window,
     pub(crate) out: &'a mut Requests,
+    pub(crate) status: &'a mut StatusLog,
     pub(crate) commands: &'a mut Commands<UiAction>,
 }
 
@@ -29,6 +32,7 @@ impl<C> Stage<'_, C> {
             ctx,
             window: self.window,
             out: &mut *self.out,
+            status: &mut *self.status,
             commands: &mut *self.commands,
         }
     }

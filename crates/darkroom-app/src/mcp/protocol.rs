@@ -15,8 +15,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::mcp::content::{Content, ToolAnswer};
-use crate::mcp::session_thread::Job;
-use crate::mcp::tool::Tool;
+use crate::mcp::tool::{Call, Tool};
 
 const MODERN: &str = "2026-07-28";
 /// The revisions that open with `initialize`, the newest first. The batches 2025-03-26 alone has
@@ -71,7 +70,7 @@ pub(crate) struct Request {
 #[derive(Debug)]
 pub(crate) enum Step {
     Answer(Body),
-    Call { generation: Generation, job: Job },
+    Call { generation: Generation, call: Call },
 }
 
 #[derive(Debug)]
@@ -308,8 +307,8 @@ fn call(generation: Generation, mut params: Map<String, Value>) -> Result<Step, 
             ));
         }
     };
-    Ok(match tool.job(arguments) {
-        Ok(job) => Step::Call { generation, job },
+    Ok(match tool.call(arguments) {
+        Ok(call) => Step::Call { generation, call },
         Err(error) => Step::Answer(Body::Tool {
             generation,
             answer: ToolAnswer::error(format!("the arguments do not read: {error}")),

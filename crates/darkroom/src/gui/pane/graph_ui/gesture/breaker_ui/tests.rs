@@ -114,20 +114,14 @@ fn a_flick_across_a_wire_cuts_it() {
         h.ui.press(middle - Vec2::new(0.0, 40.0), PointerButton::Right);
         h.ui.drag_to(middle + Vec2::new(0.0, 40.0));
         h.frame();
-        assert!(matches!(
-            h.graph_ui.gestures.held(),
-            Some(HeldGesture::Cut(_))
-        ));
+        assert!(matches!(h.held(), Some(HeldGesture::Cut(_))));
     };
     // Another application took the focus: nobody finished the line, so it cuts nothing.
     scribble(&mut h);
     h.ui.on_input(InputEvent::SurfaceFocusLost);
     let cut_off = h.frame();
     assert!(cut_off.is_empty(), "{cut_off:?}");
-    assert!(!matches!(
-        h.graph_ui.gestures.held(),
-        Some(HeldGesture::Cut(_))
-    ));
+    assert!(!matches!(h.held(), Some(HeldGesture::Cut(_))));
 
     scribble(&mut h);
     h.ui.release(PointerButton::Right);
@@ -144,7 +138,7 @@ fn the_breaker_cuts_a_wire_it_crossed_after_a_pan_moves_it_out_of_view() {
     use palantir::PointerButton;
     use scenarium::{Binding, InputPort, PortId};
 
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::probes(2);
     let (producer, consumer) = (fixture.node(0), fixture.node(1));
@@ -196,7 +190,7 @@ fn a_cut_node_takes_the_cuts_of_its_own_inputs() {
     use palantir::PointerButton;
     use scenarium::{Binding, InputPort, PortId};
 
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::probes(2);
     let (producer, consumer) = (fixture.node(0), fixture.node(1));
@@ -333,6 +327,6 @@ fn a_stroke_across_an_event_wire_cuts_it() {
     h.ui.release(PointerButton::Right);
     h.frame_applied();
     assert_eq!(subscriptions(&h), 0);
-    let _facts = h.ctx.open.undo();
+    let _facts = h.shell.session.open.undo();
     assert_eq!(subscriptions(&h), 1);
 }

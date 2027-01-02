@@ -316,11 +316,11 @@ fn read(mut input: impl BufRead, unanswered: &Arc<Unanswered>, tasks: &Tasks) ->
         let pending = Pending { id, permit };
         match protocol.step(&method, params) {
             Step::Answer(body) => pending.answer(|_| body),
-            Step::Call { generation, job } => {
+            Step::Call { generation, call } => {
                 let posted = tasks.post(move |session| {
                     pending.answer(|given_up| Body::Tool {
                         generation,
-                        answer: session.run(job, given_up),
+                        answer: session.run(|driver| call.run(driver, given_up)),
                     });
                 });
                 if posted.is_err() {

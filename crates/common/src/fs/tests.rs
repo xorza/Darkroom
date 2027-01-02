@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use crate::fs::{
-    AtomicFile, PublicationMode, is_stale_temporary, publish, publish_bytes, rename_dir, symlink,
-    symlink_dir, temporary_destination,
+    AtomicFile, PublicationMode, publish, publish_bytes, rename_dir, sweep_stale_temporaries,
+    symlink, symlink_dir, temporary_destination,
 };
 use crate::{FileSystem, TempDir};
 use crate::{internals, platform};
@@ -192,7 +192,7 @@ fn a_durable_publication_keeps_what_a_file_holds_beside_its_bytes() {
 /// A temporary written over a day ago is one a killed process left; one written just under a day
 /// ago may be a write in progress; a file of any other name is none, whatever its age.
 #[test]
-fn a_temporary_is_stale_after_a_day() {
+fn a_sweep_removes_the_temporaries_over_a_day_old() {
     let dir = TempDir::new("common-stale");
     let now = SystemTime::now();
     let day = Duration::from_hours(24);
@@ -211,19 +211,11 @@ fn a_temporary_is_stale_after_a_day() {
             .set_modified(now - age)
             .unwrap();
     }
-    let mut stale: Vec<_> = fs::read_dir(dir.path())
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|entry| is_stale_temporary(entry, now))
-        .map(|entry| entry.file_name().into_string().unwrap())
-        .collect();
-    stale.sort_unstable();
-    let expected: Vec<_> = rows
-        .iter()
-        .filter(|(_, _, stale)| *stale)
-        .map(|(name, _, _)| *name)
-        .collect();
-    assert_eq!(stale, expected);
+    sweep_stale_temporaries(dir.path(), now);
+    for (name, _, stale) in rows {
+        assert_eq!(dir.join(name).exists(), !stale, "{name}");
+    }
+    sweep_stale_temporaries(&dir.join("absent"), now);
 }
 
 /// A temporary's name gives its destination back; a name of any other shape gives none.

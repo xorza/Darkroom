@@ -7,9 +7,10 @@ use std::time::Duration;
 use scenarium::internals::calls::Calls;
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
-    Binding, CompiledGraph, Compiler, ConstValue, EventLambda, EventPort, ExecError, Graph,
-    GraphSet, InputPort, NodeId, PortId, ProgramId, RunKind, RunSummary, WorkerActivity,
-    WorkerError, WorkerMessage, WorkerReport, system_library, worker_events_library,
+    Binding, CacheFlushUnsupported, CompiledGraph, Compiler, ConstValue, CustomTypeId, EventLambda,
+    EventPort, Graph, GraphSet, InputPort, NodeId, PortId, ProgramId, RunKind, RunSummary,
+    WorkerActivity, WorkerError, WorkerMessage, WorkerReport, system_library,
+    worker_events_library,
 };
 
 use crate::core::wake;
@@ -28,10 +29,10 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let (wake, woken) = wake::test_internals::channel();
-        let outbox = Arc::new(WorkerOutbox::default());
+        let bridge = WorkerBridge::new(wake, PATIENCE);
         Self {
-            bridge: WorkerBridge::new(wake, Arc::clone(&outbox), PATIENCE),
-            outbox,
+            outbox: Arc::clone(&bridge.outbox),
+            bridge,
             woken,
         }
     }
@@ -191,11 +192,14 @@ fn a_cancel_stops_the_run_in_flight_and_what_follows_it() {
 #[test]
 fn an_arriving_report_records_its_error_and_its_cancel() {
     let node_id = NodeId::from_u128(2);
+    let type_id = CustomTypeId::from_u128(1);
     let arrivals = [
-        WorkerReport::Error(WorkerError::Exec {
-            error: ExecError::NodeSeedNotFound {
+        WorkerReport::Error(WorkerError::Flush {
+            failures: Vec::new(),
+            unsupported: vec![CacheFlushUnsupported {
                 program_id: ProgramId::from(node_id),
-            },
+                type_id,
+            }],
         }),
         WorkerReport::Completed(Box::new(RunSummary {
             cancelled: true,
@@ -214,8 +218,11 @@ fn an_arriving_report_records_its_error_and_its_cancel() {
         arrivals,
         [
             Some(Arrival::Error(format!(
-                "execution failed: node seed {:?} not found in the compiled program",
-                ProgramId::from(node_id)
+                "cache flush wrote nothing for 1 node(s): {}",
+                CacheFlushUnsupported {
+                    program_id: ProgramId::from(node_id),
+                    type_id,
+                }
             ))),
             Some(Arrival::Cancelled {
                 executed_node_count: 3
@@ -273,11 +280,7 @@ fn a_quit_leaves_a_node_that_does_not_return() {
     let (release, released) = mpsc::channel::<()>();
     let (returned, has_returned) = mpsc::channel();
     let released = Arc::new(Mutex::new(released));
-    let mut bridge = WorkerBridge::new(
-        wake::internals::noop(),
-        Arc::default(),
-        Duration::from_millis(50),
-    );
+    let mut bridge = WorkerBridge::new(wake::internals::noop(), Duration::from_millis(50));
     let mut graph = TestGraph::new();
     graph.add("stuck", |node| {
         node.sink().lambda(scenarium::async_lambda!(

@@ -4,8 +4,8 @@ use scenarium::{GraphId, InputPort, OutputPort, PortId};
 use super::*;
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
-use crate::gui::pane::graph_ui::canvas;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
+use crate::gui::pane::graph_ui::wid;
 
 #[test]
 fn item_bounds_uses_cached_sizes_and_falls_back_to_points() {
@@ -142,7 +142,7 @@ fn the_canvas_draws_a_fractional_pan_on_whole_physical_px() {
     h.prime(2);
 
     let corner =
-        h.ui.rect(canvas::outer_wid(GraphId::Main))
+        h.ui.rect(wid::outer_canvas(GraphId::Main))
             .expect("the canvas shows")
             .min;
     let body = h.node_rect(node);
@@ -156,7 +156,7 @@ fn the_canvas_draws_a_fractional_pan_on_whole_physical_px() {
 
     let display = h.ui.window().display();
     assert_eq!(
-        h.ctx.graph_ctx().view().viewport.landed(display),
+        h.graph_ctx().view().viewport.landed(display),
         Viewport {
             pan: Vec2::new(10.5, 20.5),
             zoom: 1.0,

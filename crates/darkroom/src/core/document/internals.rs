@@ -22,6 +22,7 @@ use palantir::DockOperation;
 use crate::core::document::Document;
 use crate::core::document::compound_side::CompoundSide;
 use crate::core::document::graph_view::{GraphView, NodePlacement};
+use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
 use crate::core::document::route::Route;
 use crate::core::document::sync_state::{DefinitionDigest, Synced};
@@ -137,9 +138,12 @@ pub(crate) struct DocumentFixture {
 }
 
 impl Document {
-    /// Take a node out as its removal's step does.
+    /// Take a node out as its removal does, its wiring dropped.
     pub(crate) fn remove_node(&mut self, graph: GraphId, node_id: NodeId) {
-        self.detach_node(graph, node_id);
+        let slot = self.slot_mut(graph);
+        slot.graph.detach_node(node_id);
+        slot.view.node_placements.remove(&node_id);
+        slot.view.selected.remove(&ItemId::Node(node_id));
         self.prune_views();
     }
 }

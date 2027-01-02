@@ -43,6 +43,22 @@ impl WireKey {
         )
     }
 
+    /// Each wire of `graph` with an end on `node_id`, live or a ghost.
+    pub(crate) fn touching(graph: &CoreGraph, node_id: NodeId) -> impl Iterator<Item = Self> + '_ {
+        let (live, ghosts) = (graph.wiring(), graph.ghost_wiring());
+        let data = live.wires().chain(ghosts.wires());
+        let events = ghosts.subscriptions().map(|(subscription, _)| subscription);
+        let data = data
+            .filter(move |(input, output)| input.node_id == node_id || output.node_id == node_id)
+            .map(|(input, output)| Self::Data(DataWire { output, input }));
+        let events = live
+            .subscriptions()
+            .chain(events)
+            .filter(move |subscription| subscription.touches(|id| id == node_id))
+            .map(Self::Event);
+        data.chain(events)
+    }
+
     pub(crate) const fn ends(self) -> [NodeId; 2] {
         match self {
             Self::Data(DataWire { output, input }) => [output.node_id, input.node_id],

@@ -15,7 +15,7 @@ use crate::core::document::viewport::Viewport;
 use crate::gui::frame::view_framing::{ViewFraming, ZoomStep};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::scene::canvas_geometry::CanvasGeometry;
-use crate::gui::widgets::zoom_range::ZoomRange;
+use crate::gui::pane::zoom_range::ZoomRange;
 
 const CANVAS_ZOOM: ZoomRange = ZoomRange {
     min: Viewport::CANVAS_ZOOM_MIN,
@@ -59,7 +59,7 @@ impl ViewFraming {
 
     /// The camera this framing gives, or `None` when there's nothing to frame: an empty selection,
     /// nothing to fit, or a step past the ladder's end. `pane` is the size of the canvas on screen;
-    /// node extents come from the geometry's cross-frame size cache, positions from `NodeCtx::pos`.
+    /// node extents come from the geometry's cross-frame size cache, positions from the view.
     pub(crate) fn camera(
         self,
         pane: Vec2,
@@ -141,12 +141,14 @@ fn item_bounds(
         size: Size::ZERO,
     };
     let nodes = graph_ctx
-        .nodes()
-        .filter(|n| framed(ItemId::Node(n.node_id)))
-        .map(|n| {
+        .view()
+        .node_placements
+        .iter()
+        .filter(|(node, _)| framed(ItemId::Node(**node)))
+        .map(|(node, placed)| {
             geometry
-                .node_world_rect(n.node_id, n.pos)
-                .unwrap_or_else(|| point(n.pos))
+                .node_world_rect(*node, placed.pos)
+                .unwrap_or_else(|| point(placed.pos))
         });
     let ties = graph_ctx
         .view()

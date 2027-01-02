@@ -16,7 +16,7 @@ use crate::core::status_log::StatusFamily;
 use crate::gui::app::session::test_internals::SessionHarness;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::main_window::notes::{CAUSE_LINK_WID, are_held, close_wid, note_wid};
-use crate::gui::pane::graph_ui::{canvas, wid};
+use crate::gui::pane::graph_ui::wid;
 
 /// A run asked for that missed an input links to its node, and one cancelled does not. With a compound's tab in front, a click brings the main
 /// graph's to the front, makes that graph active, selects the cause in it and frames its pane.
@@ -48,15 +48,15 @@ fn the_runs_link_brings_the_main_graph_forward() {
         }],
         ..RunSummary::default()
     };
-    h.complete(missing(true));
+    h.shell.complete(missing(true));
     h.prime(2);
     assert!(h.ui.rect(CAUSE_LINK_WID).is_none(), "cancelled");
-    h.complete(missing(false));
+    h.shell.complete(missing(false));
     h.prime(2);
-    let document = h.session.open.document();
+    let document = h.shell.session.open.document();
     assert_eq!(document.workspace().active(), GraphId::Compound(id));
     let shown = |h: &SessionHarness, graph| {
-        let layout = h.session.open.document().workspace().layout();
+        let layout = h.shell.session.open.document().workspace().layout();
         layout.active_tabs().any(|tab| tab == TabRef::Graph(graph))
     };
     assert!(
@@ -68,7 +68,7 @@ fn the_runs_link_brings_the_main_graph_forward() {
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");
     assert!(shown(&h, GraphId::Main));
-    let document = h.session.open.document();
+    let document = h.shell.session.open.document();
     assert_eq!(document.workspace().active(), GraphId::Main);
     assert_eq!(
         document.main_view.selected,
@@ -81,6 +81,7 @@ fn the_runs_link_brings_the_main_graph_forward() {
 fn the_runs_link_selects_and_frames_the_cause() {
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let ids: Vec<_> = h
+        .shell
         .session
         .open
         .document()
@@ -90,7 +91,7 @@ fn the_runs_link_selects_and_frames_the_cause() {
         .map(|node| node.node_id)
         .collect();
     let cause = ids[1];
-    h.complete(RunSummary {
+    h.shell.complete(RunSummary {
         nodes: vec![
             NodeStatus {
                 program_id: ProgramId::from(ids[0]),
@@ -109,17 +110,17 @@ fn the_runs_link_selects_and_frames_the_cause() {
     });
     h.prime(2);
     h.ui.click(h.ui.rect(CAUSE_LINK_WID).expect("the link shows").center());
-    let before = h.session.open.document().main_view.viewport;
+    let before = h.shell.session.open.document().main_view.viewport;
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");
-    h.drain();
+    h.shell.drain();
     assert_eq!(
-        h.session.open.document().main_view.selected,
+        h.shell.session.open.document().main_view.selected,
         BTreeSet::from([ItemId::Node(cause)])
     );
 
     assert_ne!(
-        h.session.open.document().main_view.viewport,
+        h.shell.session.open.document().main_view.viewport,
         before,
         "the click framed the selection"
     );
@@ -137,7 +138,7 @@ fn the_runs_link_enters_the_compound_of_its_cause() {
     let instance = fixture.add_instance(id);
     let mut h = SessionHarness::new(fixture);
     let path = InstancePath::new(&[instance]);
-    h.complete(RunSummary {
+    h.shell.complete(RunSummary {
         nodes: vec![NodeStatus {
             program_id: ProgramId::of(path, inside),
             status: Some(NodeExecStatus::Errored {
@@ -152,8 +153,8 @@ fn the_runs_link_enters_the_compound_of_its_cause() {
     let graph = GraphId::Compound(id);
     let commands = h.frame();
     assert!(commands.is_empty(), "{commands:?}");
-    h.drain();
-    let document = h.session.open.document();
+    h.shell.drain();
+    let document = h.shell.session.open.document();
     assert_eq!(document.workspace().active(), graph);
     assert_eq!(document.sides[&id].through, Some(path));
     assert_eq!(
@@ -164,11 +165,11 @@ fn the_runs_link_enters_the_compound_of_its_cause() {
     // The pane was not on screen, so the framing waits for its size and its nodes'.
     for _ in 0..3 {
         h.frame();
-        h.drain();
+        h.shell.drain();
     }
-    let pane = h.ui.rect(canvas::outer_wid(graph)).unwrap().size;
+    let pane = h.ui.rect(wid::outer_canvas(graph)).unwrap().size;
     let node = h.ui.rect(wid::body(graph, inside)).unwrap().size;
-    let view = h.session.open.document().view(graph);
+    let view = h.shell.session.open.document().view(graph);
     let at = view.node_placements[&inside].pos;
     assert_eq!(
         view.viewport,
@@ -191,23 +192,23 @@ fn the_latest_three_stack_at_the_lower_left_and_close_by_their_cross() {
         StatusFamily::View,
     ];
     for family in families {
-        h.status.error(family, format!("{family:?} failed"));
+        h.shell.status.error(family, format!("{family:?} failed"));
     }
     h.prime(2);
     let [oldest, first, second, last] = families.map(|family| h.ui.rect(note_wid(family)));
     assert_eq!(oldest, None);
     let [first, second, last] = [first, second, last].map(|rect| rect.expect("the note shows"));
-    let space = h.theme.space;
+    let space = h.shell.theme.space;
     let window = h.ui.window().display().logical_size();
     assert_eq!(last.min.x, space.md);
     assert_eq!(last.max().y, window.h - space.md);
     assert_eq!(second.max().y + space.sm, last.min.y);
     assert_eq!(first.max().y + space.sm, second.min.y);
 
-    assert!(!are_held(h.ui.window(), &h.status));
+    assert!(!are_held(h.ui.window(), &h.shell.status));
     h.ui.hover(last.min + Vec2::splat(4.0));
     h.prime(2);
-    assert!(are_held(h.ui.window(), &h.status));
+    assert!(are_held(h.ui.window(), &h.shell.status));
 
     h.ui.click(close_wid(StatusFamily::View));
     let commands = h.frame();
@@ -215,7 +216,7 @@ fn the_latest_three_stack_at_the_lower_left_and_close_by_their_cross() {
         matches!(commands[..], [AppCommand::CloseNote(StatusFamily::View)]),
         "{commands:?}"
     );
-    h.status.clear(StatusFamily::View);
+    h.shell.status.clear(StatusFamily::View);
     h.prime(2);
     assert!(h.ui.rect(note_wid(StatusFamily::Document)).is_some());
 }

@@ -3,10 +3,8 @@
 use std::collections::VecDeque;
 use std::mem;
 
-use common::ErrorChain;
-
 use crate::core::edit::document_queue::DocumentQueue;
-use crate::core::open_document::edit_report::EditReport;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 use crate::gui::frame::app_command::AppCommand;
 
 /// A frame's requests, in the order they were raised.
@@ -16,22 +14,15 @@ use crate::gui::frame::app_command::AppCommand;
 /// keep.
 #[derive(Debug, Default)]
 pub(crate) struct Requests {
-    /// What is asked of the open document, drained as each stage of an update ends.
+    /// What is asked of the open document, drained after each action of an update and as its
+    /// panes settle.
     pub(crate) document: DocumentQueue,
     /// What is asked of the shell, which `App` runs after each action, as each needs `&mut App`, a
     /// blocking dialog, or both.
     app: VecDeque<AppCommand>,
-    landed: LandedEdits,
-}
-
-/// What landed since [`Requests::take_landed`] last asked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LandedEdits {
-    /// An edit landed with nothing of its batch refused, which answers a warning about an earlier
-    /// one.
-    pub(crate) edit: bool,
-    /// An edit changed what a run reads.
-    pub(crate) program: bool,
+    /// An edit changed what a run reads; taken before each app command, so a run asked for next
+    /// pays the refresh the edit owes.
+    program_changed: bool,
 }
 
 impl Requests {
@@ -46,46 +37,14 @@ impl Requests {
         self.app.pop_front()
     }
 
-    pub(crate) fn land(&mut self, report: EditReport) {
-        self.note_landed(report);
-        let facts = report.facts;
-        if let Some(refusal) = report.refused {
-            self.push_app(AppCommand::Warn(ErrorChain::new(&refusal).to_string()));
-        }
-        if facts.dropped > 0 {
-            self.push_app(AppCommand::Warn(format!(
-                "the interface edit took out {} binding(s) its ports no longer hold",
-                facts.dropped
-            )));
-        }
-        if facts.ghosted > 0 {
-            self.push_app(AppCommand::Warn(format!(
-                "the update kept {} binding(s) its ports no longer hold as ghosts",
-                facts.ghosted
-            )));
-        }
-        if facts.entered_ghosts > 0 {
-            self.push_app(AppCommand::Warn(format!(
-                "the definitions brought in hold {} node(s), wire(s) or value(s) kept as ghosts",
-                facts.entered_ghosts
-            )));
-        }
+    /// Note what the edits behind `facts` changed of what a run reads.
+    pub(crate) fn note_edit(&mut self, facts: StepFacts) {
+        self.program_changed |= facts.reach == Reach::Program;
     }
 
-    /// Note what the edits of `report` changed, with no word to the person.
-    pub(crate) const fn note_landed(&mut self, report: EditReport) {
-        self.landed.program |= report.facts.program;
-        self.landed.edit |= report.committed && report.refused.is_none();
-    }
-
-    pub(crate) const fn take_landed(&mut self) -> LandedEdits {
-        mem::replace(
-            &mut self.landed,
-            LandedEdits {
-                edit: false,
-                program: false,
-            },
-        )
+    /// Whether an edit changed what a run reads since this was last asked.
+    pub(crate) const fn take_program_changed(&mut self) -> bool {
+        mem::replace(&mut self.program_changed, false)
     }
 }
 

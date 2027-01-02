@@ -13,12 +13,11 @@ use crate::decl::ports::error::BindingRejection;
 use crate::decl::ports::{InputDecl, Numbered};
 use crate::decl::saved_decl::{SavedDecl, SavedEvent, SavedInput, SavedPort, ShownPort};
 use crate::graph::binding::Binding;
-use crate::graph::detached::{DetachedNode, DetachedNodeParts};
 use crate::graph::error::{
-    BindRejection, DetachReason, DetachedNodeError, GhostSubscriptionRejection,
-    GraphValidationError, SubscriptionRejection, Unresolved,
+    BindRejection, DetachReason, GhostSubscriptionRejection, GraphValidationError,
+    SubscriptionRejection, Unresolved,
 };
-use crate::graph::ghost_node::GhostNode;
+use crate::graph::ghost_node::{GhostNode, NodeState};
 use crate::graph::ghost_wiring::{
     GhostBinding, GhostSource, GhostSubscription, GhostWiring, InputState, SubscriptionState,
 };
@@ -444,19 +443,16 @@ fn subscribe_unsubscribe_is_subscribed() {
     assert_eq!(g.graph().wiring().subscriptions().count(), 0);
 }
 
-/// A detached node carries exactly the wiring that touched it, and attaching it
-/// restores the graph. `DetachedNode::new` puts a record from outside in the
-/// graph's order and refuses one that could not have come out of a graph; a
-/// record that could has to meet a graph it fits, or the attach panics with the
-/// graph untouched. A nil id is simply absent from every lookup.
+/// A detached node carries exactly the wiring that touched it, and attaching it restores the
+/// graph. A record has to meet a graph it fits, or the attach panics with the graph untouched. A
+/// nil id is simply absent from every lookup.
 #[test]
-fn a_detached_node_restores_its_wiring_and_malformed_records_are_refused() {
+fn a_detached_node_restores_its_wiring() {
     let mut g = TestGraph::sample();
     assert!(g.graph().find(NodeId::nil()).is_none());
     assert!(g.library.by_id(FuncId::nil()).is_none());
     let sum = g.id("sum");
     let get_a = g.id("get_a");
-    let mult = g.id("mult");
     // A subscription that touches `sum`, so both kinds of wiring travel.
     g.graph_mut()
         .subscribe(EventPort::new(get_a, PortId::new(1)), sum);
@@ -484,93 +480,7 @@ fn a_detached_node_restores_its_wiring_and_malformed_records_are_refused() {
     assert_eq!(detached.wiring().bindings().len(), 3);
     assert_eq!(detached.wiring().subscriptions().len(), 1);
 
-    let rebuild_with = |wiring, ghost_wiring| {
-        DetachedNode::new(DetachedNodeParts {
-            node_id: sum,
-            node: detached.node().clone(),
-            wiring,
-            ghost_wiring,
-        })
-    };
-    let rebuild = |wiring| rebuild_with(wiring, GhostWiring::default());
-    assert_eq!(
-        rebuild(detached.wiring().clone()),
-        Ok(detached.clone()),
-        "a record from outside is taken as it is"
-    );
-
-    let foreign_port = InputPort::new(mult, PortId::new(2));
-    let mut foreign = Wiring::default();
-    foreign.bind(foreign_port, Binding::Const(1i64.into()));
     let (first, _) = detached.wiring().bindings().next().unwrap();
-    let mut bound_first = Wiring::default();
-    bound_first.bind(first, Binding::Const(1i64.into()));
-    let ghost_on = |port| GhostWiring {
-        bindings: [(port, GhostBinding::from(Binding::Const(1i64.into())))].into(),
-        ..GhostWiring::default()
-    };
-    let elsewhere = Subscription::new(EventPort::new(get_a, PortId::new(1)), mult);
-    let mut subscribed_elsewhere = Wiring::default();
-    subscribed_elsewhere.subscribe(elsewhere);
-    let own = detached.wiring().subscriptions().next().unwrap();
-    let mut subscribed_own = Wiring::default();
-    subscribed_own.subscribe(own);
-    let refusals = [
-        (
-            DetachedNode::new(DetachedNodeParts {
-                node_id: NodeId::nil(),
-                node: detached.node().clone(),
-                wiring: Wiring::default(),
-                ghost_wiring: GhostWiring::default(),
-            }),
-            DetachedNodeError::NilNodeId,
-        ),
-        (
-            rebuild(foreign),
-            DetachedNodeError::ForeignBinding { port: foreign_port },
-        ),
-        (
-            rebuild(subscribed_elsewhere),
-            DetachedNodeError::ForeignSubscription {
-                subscription: elsewhere,
-            },
-        ),
-        (
-            rebuild_with(Wiring::default(), ghost_on(foreign_port)),
-            DetachedNodeError::ForeignGhost,
-        ),
-        (
-            rebuild_with(bound_first, ghost_on(first)),
-            DetachedNodeError::GhostOnBoundInput { port: first },
-        ),
-        (
-            rebuild_with(
-                subscribed_own,
-                GhostWiring {
-                    subscriptions: [(own, GhostSubscription::default())].into(),
-                    ..GhostWiring::default()
-                },
-            ),
-            DetachedNodeError::GhostOfSubscription { subscription: own },
-        ),
-    ];
-    for (result, error) in refusals {
-        assert_eq!(result, Err(error));
-    }
-
-    // A record round-trips serialized; a nil id fails to decode.
-    let bytes = SerdeFormat::Bitcode.serialize(&detached).unwrap();
-    let decoded: DetachedNode = SerdeFormat::Bitcode.deserialize(&bytes).unwrap();
-    assert_eq!(decoded, detached);
-    let text = String::from_utf8(SerdeFormat::Ron.serialize(&detached).unwrap()).unwrap();
-    let nil = text.replace(&sum.to_string(), &NodeId::nil().to_string());
-    assert_ne!(nil, text, "the id is spelled in the text");
-    assert!(
-        SerdeFormat::Ron
-            .deserialize::<DetachedNode>(nil.as_bytes())
-            .is_err()
-    );
-
     g.graph_mut().attach_node(detached.clone());
     assert_eq!(*g.graph(), before);
     let attached = g.graph().clone();
@@ -1189,14 +1099,52 @@ fn a_graph_keeps_its_ghosts_beside_its_nodes() {
     assert_eq!(*g.graph(), graph);
 
     let detached = g.graph_mut().detach_ghost_node(sum);
-    assert_eq!(g.graph().snapshot_ghost_node(sum), None);
-    assert_eq!((detached.node_id(), detached.ghost().reason), (sum, reason));
-    assert_eq!(detached.wiring().bindings().len(), 3);
+    assert_eq!((detached.node_id, detached.ghost.reason), (sum, reason));
+    assert_eq!(detached.wiring.bindings().len(), 3);
     assert!(g.graph().ghost_wiring().is_empty());
     assert!(!g.graph().holds(sum));
     g.graph().validate().unwrap();
     g.graph_mut().attach_ghost_node(detached);
     assert_eq!(*g.graph(), graph);
+}
+
+/// An id holds one node, live or ghost: a write of either takes the other's place and leaves the
+/// wiring to its own writes, so what each slot held, put back, is the graph as it was. The nil id
+/// holds none.
+#[test]
+fn an_id_holds_one_node_live_or_ghost() {
+    let mut g = TestGraph::sample();
+    let sum = g.id("sum");
+    let before = g.graph().clone();
+    let NodeState::Live(node) = before.node_state(sum) else {
+        panic!("the sample holds a live `sum`");
+    };
+    let ghost = NodeState::Ghost(GhostNode {
+        node: node.clone(),
+        reason: DetachReason::Recursive,
+        saved: None,
+    });
+    assert_eq!(before.node_state(NodeId::unique()), NodeState::Absent);
+
+    for (state, nodes, ghosts) in [
+        (ghost, before.len() - 1, 1),
+        (NodeState::Absent, before.len() - 1, 0),
+        (NodeState::Live(node.clone()), before.len(), 0),
+    ] {
+        g.graph_mut().set_node_state(sum, state.clone());
+        let graph = g.graph();
+        assert_eq!(graph.node_state(sum), state);
+        assert_eq!(graph.len(), nodes, "{state:?}");
+        assert_eq!(graph.ghost_nodes().len(), ghosts, "{state:?}");
+        assert_eq!(graph.wiring(), before.wiring(), "{state:?}");
+    }
+    assert_eq!(*g.graph(), before);
+
+    let nil = panic::catch_unwind(AssertUnwindSafe(|| {
+        g.graph_mut()
+            .set_node_state(NodeId::nil(), NodeState::Live(node));
+    }));
+    assert!(nil.is_err(), "the nil id takes no node");
 }
 
 /// An input holds one binding, live or ghost: a write of either takes the other's place, and a

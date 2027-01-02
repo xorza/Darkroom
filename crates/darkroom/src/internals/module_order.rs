@@ -26,11 +26,45 @@ fn no_module_of_core_imports_against_the_order() {
             &["document"],
             &["view_tap"],
             &["runtime_library", "worker_record"],
-            &["edit", "io"],
+            &["document_file", "edit"],
             &["clip", "open_document", "runtime_host", "shared_library"],
-            &["recovery"],
+            &["preferences", "recovery"],
         ],
         outside: &[],
+        kept: &[],
+    }
+    .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+}
+
+/// The model itself, `Document`, stands over them all and is read by a few: the order holds the
+/// parts.
+#[test]
+fn no_module_of_the_document_imports_against_the_order() {
+    ModuleOrder {
+        within: "core::document",
+        tiers: &[
+            &[
+                "free_name",
+                "inspect_target",
+                "path_holder",
+                "path_use",
+                "port_ref",
+                "reach",
+                "sync_state",
+                "tie",
+                "touched",
+                "view_target",
+                "wire_key",
+            ],
+            &["item_id", "tab_ref", "viewport"],
+            &["navigation", "reconciled"],
+            &["error", "workspace"],
+            &["route"],
+            &["graph_view"],
+            &["compound_side"],
+            &["carried", "read_document"],
+        ],
+        outside: &["internals", "tests"],
         kept: &[],
     }
     .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
@@ -42,17 +76,31 @@ fn no_module_of_gui_imports_against_the_order() {
         within: "gui",
         tiers: &[
             &["dialogs", "path_type", "state"],
-            &["format", "port_ref"],
+            &["format"],
             &["theme"],
+            &["widgets"],
             &["frame"],
             &["graph_ctx"],
             &["command"],
             &["ui_action"],
             &["command_menu", "stage"],
-            &["widgets"],
             &["pane"],
-            &["main_window"],
+            &["main_window", "sheet"],
             &["app"],
+        ],
+        outside: &[],
+        kept: &[],
+    }
+    .assert_held(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+}
+
+#[test]
+fn no_module_of_the_window_imports_against_the_order() {
+    ModuleOrder {
+        within: "gui::main_window",
+        tiers: &[
+            &["menu_bar", "notes", "run_controls", "start"],
+            &["dock_panes", "top_bar"],
         ],
         outside: &[],
         kept: &[],
@@ -65,13 +113,12 @@ fn no_module_of_the_graph_pane_imports_against_the_order() {
     ModuleOrder {
         within: "gui::pane::graph_ui",
         tiers: &[
-            &["canvas", "canvas_input", "handle", "selection", "wid"],
+            &["canvas_input", "canvas_place", "handle", "selection", "wid"],
             &["canvas_bg", "scene"],
             &["draw_ctx", "probe"],
             &["draw", "node_ui"],
             &["canvas_scene"],
             &["canvas_ctx"],
-            &["aim"],
             &["palette"],
             &["gesture"],
             &["pane_header", "zoom_bar"],
@@ -88,7 +135,7 @@ fn no_module_of_the_panes_imports_against_the_order() {
     ModuleOrder {
         within: "gui::pane",
         tiers: &[
-            &["fill_chip", "node_parts", "port_dot"],
+            &["fill_chip", "node_parts", "port_dot", "zoom_range"],
             &["interface_table"],
             &["graph_ui", "image_viewer", "inspector"],
         ],

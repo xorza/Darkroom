@@ -1,36 +1,36 @@
-//! The runtime services behind the editor: the function library and the evaluation worker. `App`
-//! owns one and adds the frontend orchestration on top.
+//! [`RuntimeHost`]: what the editor asks of the evaluation worker, and what the worker said.
+//! `App` owns one and adds the frontend orchestration on top.
 
+use std::collections::VecDeque;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::SystemMemory;
-use lens::MlModelPaths;
 use scenarium::{
-    CompiledGraph, Compiler, DiskStore, Func, GraphSet, InstancePath, Node, NodeAddr, ProgramId,
-    WorkerError, WorkerMessage, WorkerReport,
+    CompiledGraph, Compiler, DiskStore, Func, FuncId, GraphSet, Library, NodeAddr, ProgramId,
+    ProgramNode, WorkerMessage, WorkerReport,
 };
 
 use crate::core::document::Document;
-use crate::core::io::cache;
-use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::document_file;
 use crate::core::preview_func;
 use crate::core::runtime_host::error::NoCompiledWork;
+use crate::core::runtime_host::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::run_ask::RunAsk;
+use crate::core::runtime_host::run_mode::RunMode;
 use crate::core::runtime_host::value_news::ValueNews;
-use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::view_tap;
 use crate::core::wake::Wake;
 use crate::core::worker_bridge::WorkerBridge;
-use crate::core::worker_outbox::{Drained, WorkerOutbox};
 use crate::core::worker_record::WorkerRecord;
 
 pub(crate) mod error;
+pub(crate) mod memory_headroom;
 pub(crate) mod run_ask;
+pub(crate) mod run_mode;
 pub(crate) mod value_news;
 
 /// How long quitting waits for the running node once it is cancelled. A lambda polls its cancel
@@ -41,7 +41,6 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub(crate) struct RuntimeHost {
-    pub(crate) library: RuntimeLibrary,
     worker: WorkerBridge,
     /// The active disk-store root (`None` = memory-only), so a repeated
     /// [`set_document_cache`](Self::set_document_cache) can tell whether it changed.
@@ -68,65 +67,25 @@ pub(crate) struct RuntimeHost {
     clears_asked: u64,
     record: WorkerRecord,
     /// What the last sync drained, empty between two.
-    drained: Drained,
-}
-
-/// What a [`RuntimeHost::set_document_cache`] call did to the disk-store root, and so what the
-/// worker is told. Only the host knows whether the document kept its identity across a change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CacheRootChange {
-    /// The same root. A plain re-save lands here; rebuilding would cost a header read per
-    /// resident disk-backed node.
-    Unchanged,
-    /// A different root, or none: a document opened, closed, or saved elsewhere. The worker takes
-    /// the new store and writes nothing into it; each location refills lazily, per [`cache::root`].
-    Repointed,
-    /// A document with nowhere to persist gained a root: its first save. **The one transition
-    /// that owes a flush**: values kept in RAM were computed memory-only, and a RAM hit never
-    /// stores, so without one they would silently recompute on reopen.
-    Gained,
-}
-
-impl CacheRootChange {
-    fn of(prev: Option<&Path>, cur: Option<&Path>) -> Self {
-        match (prev, cur) {
-            _ if prev == cur => Self::Unchanged,
-            (None, Some(_)) => Self::Gained,
-            _ => Self::Repointed,
-        }
-    }
-}
-
-/// What a document compiles to for the worker.
-#[derive(Debug)]
-struct Program {
-    compiled: Arc<CompiledGraph>,
-    /// The taps on what the viewers show.
-    taps: Vec<ProgramId>,
+    drained: VecDeque<WorkerReport>,
 }
 
 impl RuntimeHost {
-    /// Assemble the func library, its ML nodes defaulting to `ml_models`, and spin up the
-    /// evaluation worker, woken through `wake`, keeping `headroom` free.
-    pub(crate) fn new(wake: Wake, ml_models: &MlModelPaths, headroom: MemoryHeadroom) -> Self {
-        let outbox = Arc::new(WorkerOutbox::default());
-        let library = RuntimeLibrary::new(ml_models, Arc::clone(&outbox));
-        let view_func = view_tap::func(Arc::clone(&outbox));
-        let worker = WorkerBridge::new(wake, outbox, QUIT_PATIENCE);
+    /// Spin up the evaluation worker, woken through `wake`, keeping `headroom` free.
+    pub(crate) fn new(wake: Wake, headroom: MemoryHeadroom) -> Self {
         let mut host = Self {
-            library,
-            worker,
+            worker: WorkerBridge::new(wake, QUIT_PATIENCE),
             disk_root: None,
             allocatable_at_launch: SystemMemory::available(),
             compiler: Compiler::default(),
-            view_func,
+            view_func: view_tap::func(),
             events_asked: false,
             // For the document the launch opens.
             refresh_owed: true,
             runs_asked: 0,
             clears_asked: 0,
             record: WorkerRecord::default(),
-            drained: Drained::default(),
+            drained: VecDeque::new(),
         };
         // Memory-only until a document has a path; `set_document_cache` repoints the root.
         host.sync_worker_disk_store();
@@ -141,11 +100,6 @@ impl RuntimeHost {
         self.worker.post([WorkerMessage::SetRamHeadroom(bytes)]);
     }
 
-    /// Re-seed the ML nodes' model-path defaults from `ml_models`.
-    pub(crate) fn set_ml_model_paths(&mut self, ml_models: &MlModelPaths) {
-        self.library.set_ml_model_paths(ml_models);
-    }
-
     /// Point the worker's [`DiskStore`] at the current root.
     fn sync_worker_disk_store(&mut self) {
         let store = DiskStore::new(self.disk_root.clone());
@@ -155,13 +109,9 @@ impl RuntimeHost {
     /// Compile `document`, tapped where a viewer shows a node ([`view_tap`]): the one compile of every
     /// command, as what a run published is dropped once a program without its publisher lands. The
     /// document keeps its graphs runnable by the library, so a compile cannot fail.
-    fn compile(&mut self, document: &Document) -> Program {
-        let library = self.library.cur();
+    fn compile(&mut self, library: &Library, document: &Document) -> Arc<CompiledGraph> {
         let taps = view_tap::taps(document, library, &self.view_func);
-        Program {
-            compiled: Arc::new(self.compiler.compile(&document.graphs, library, &taps)),
-            taps: taps.iter().map(|tap| tap.id).collect(),
-        }
+        Arc::new(self.compiler.compile(&document.graphs, library, &taps))
     }
 
     /// The host's half of a document swap, which owes a refresh: end the outgoing document's run, drop
@@ -178,21 +128,26 @@ impl RuntimeHost {
         self.set_document_cache(path);
     }
 
-    /// Point the disk cache at `document_path`'s project-local store (`<stem>.<extension>-cache/`
-    /// beside the file), so disk-backed nodes reload across sessions. `None` is memory-only.
-    /// Explicit-path cache nodes always use their own path. [`CacheRootChange`] decides what the
-    /// worker is told.
+    /// Point the disk cache at `document_path`'s project-local store
+    /// ([`document_file::cache_folder`]), so disk-backed nodes reload across sessions. `None` is
+    /// memory-only. Explicit-path cache nodes always use their own path.
+    ///
+    /// The worker takes another root and writes nothing into it; each location refills lazily.
+    /// Only a first root, the first save of a document that had nowhere to persist, owes a flush:
+    /// the values kept in RAM were computed memory-only, and with no run before the
+    /// editor closes they would silently recompute on reopen. The same root, a plain re-save, is no
+    /// change: a new store would cost a header read per resident disk-backed node.
     pub(crate) fn set_document_cache(&mut self, document_path: Option<&Path>) {
-        let cur = document_path.map(cache::root);
-        let change = CacheRootChange::of(self.disk_root.as_deref(), cur.as_deref());
-        if change == CacheRootChange::Unchanged {
+        let root = document_path.map(document_file::cache_folder);
+        if root == self.disk_root {
             return;
         }
-        self.disk_root = cur;
+        let had_none = self.disk_root.is_none();
+        self.disk_root = root;
         // The attach must lead the flush: both usually reduce into one batch, but the worker can
         // wake between the sends and split them, and the flush would land before its store.
         self.sync_worker_disk_store();
-        if change == CacheRootChange::Gained {
+        if had_none {
             self.worker.post([WorkerMessage::FlushAllCaches]);
         }
     }
@@ -202,12 +157,21 @@ impl RuntimeHost {
         self.refresh_owed = true;
     }
 
-    /// Pay the refresh owed, where no run asked for did, as Run on Change does once the last edit of
-    /// a frame landed: it takes the place of the last refresh, a run asked for goes on. Nothing is
-    /// sent where nothing shows by itself, and such a document is not compiled. `shown` says which
-    /// nodes the editor shows a value for, here and in [`Self::ask`].
-    pub(crate) fn refresh(&mut self, document: &Document, shown: impl Fn(ProgramId) -> bool) {
-        if !mem::take(&mut self.refresh_owed) {
+    /// In On Change, pay the refresh owed, where no run asked for did: bring the previews and a
+    /// running event loop up to the document. Called once the last edit of a frame landed. It takes
+    /// the place of the last refresh, so the last edit's is the one that finishes, and a run the
+    /// person asked for goes on, the refresh behind it. What the last run left stands until the
+    /// refresh lands, so a failure does not blink at each step of a slider. Nothing is sent where
+    /// nothing shows by itself, and such a document is not compiled. `shown` says which nodes the
+    /// editor shows a value for, here and in [`Self::ask`].
+    pub(crate) fn refresh(
+        &mut self,
+        library: &Library,
+        document: &Document,
+        shown: impl Fn(ProgramId) -> bool,
+        mode: RunMode,
+    ) {
+        if mode != RunMode::OnChange || !mem::take(&mut self.refresh_owed) {
             return;
         }
         self.worker.cancel_refresh();
@@ -215,19 +179,13 @@ impl RuntimeHost {
         if !has_live_preview(&document.graphs) && !viewed && !self.events_asked {
             return;
         }
-        let program = self.compile(document);
-        let refresh = refresh_seeds(document, &program);
-        if refresh.is_empty() && !self.events_asked {
+        let compiled = self.compile(library, document);
+        let program_ids = refresh_seeds(&compiled);
+        if program_ids.is_empty() && !self.events_asked {
             return;
         }
-        let unshown = unshown(document, &program, shown);
-        self.send_run(
-            program.compiled,
-            unshown,
-            [WorkerMessage::RefreshNodes {
-                program_ids: refresh,
-            }],
-        );
+        let refresh = WorkerMessage::RefreshNodes { program_ids };
+        self.send_run(compiled, shown, [refresh]);
     }
 
     /// Compile `document` and send it to the worker with the run `ask`, and in On Change with the
@@ -239,6 +197,7 @@ impl RuntimeHost {
     /// refresh stays owed then.
     pub(crate) fn ask(
         &mut self,
+        library: &Library,
         document: &Document,
         shown: impl Fn(ProgramId) -> bool,
         mode: RunMode,
@@ -248,14 +207,19 @@ impl RuntimeHost {
             self.refresh_owed = true;
             return Ok(());
         }
-        let program = self.compile(document);
+        let compiled = self.compile(library, document);
         let mut messages = match ask {
             RunAsk::Sinks => vec![WorkerMessage::RunSinks],
             RunAsk::View(program_id) => {
                 let tap = view_tap::tap(program_id);
-                let publisher = if program.taps.contains(&tap) {
+                let is_preview = || {
+                    compiled
+                        .func_id(program_id)
+                        .is_some_and(preview_func::is_func)
+                };
+                let publisher = if compiled.contains(tap) {
                     tap
-                } else if document.holds_preview_node(program_id) {
+                } else if is_preview() {
                     program_id
                 } else {
                     // A node gone since the press, or one that gives no image, has nothing to show.
@@ -266,12 +230,12 @@ impl RuntimeHost {
                 }]
             }
             RunAsk::Node(program_id) => {
-                if !program.compiled.contains(program_id) {
+                if !compiled.contains(program_id) {
                     return Err(NoCompiledWork);
                 }
                 // A viewer on the node shows what this run gives.
                 let tap = view_tap::tap(program_id);
-                let tapped = program.taps.contains(&tap).then_some(tap);
+                let tapped = compiled.contains(tap).then_some(tap);
                 vec![WorkerMessage::RunNodes {
                     program_ids: [program_id].into_iter().chain(tapped).collect(),
                 }]
@@ -290,13 +254,12 @@ impl RuntimeHost {
                 self.worker.cancel_refresh();
                 self.refresh_owed = false;
                 messages.push(WorkerMessage::RefreshNodes {
-                    program_ids: refresh_seeds(document, &program),
+                    program_ids: refresh_seeds(&compiled),
                 });
             }
             (RunAsk::View(_) | RunAsk::Node(_) | RunAsk::EventLoop, _) => {}
         }
-        let unshown = unshown(document, &program, shown);
-        self.send_run(program.compiled, unshown, messages);
+        self.send_run(compiled, shown, messages);
         Ok(())
     }
 
@@ -308,10 +271,11 @@ impl RuntimeHost {
     /// program holds no work for `addr`, as for a [`RunAsk::Node`].
     pub(crate) fn evict_cache(
         &mut self,
+        library: &Library,
         document: &Document,
         addr: NodeAddr,
     ) -> Result<(), NoCompiledWork> {
-        let compiled = self.compile(document).compiled;
+        let compiled = self.compile(library, document);
         let program_ids = program_nodes(&document.graphs, &compiled, addr)?;
         self.events_asked = false;
         self.worker.post([
@@ -324,16 +288,17 @@ impl RuntimeHost {
 
     /// Compile the current graph and atomically install it with a request to persist the resident
     /// value of every program node of the authored node `addr`, which a node needs the moment its
-    /// cache mode gains the disk bit, since a run that reuses the RAM value never publishes a
-    /// blob. The install travels with it because the worker reads the cache mode off the
-    /// installed program, still the pre-edit one here. Nothing reaches the worker when the
-    /// program holds no work for `addr`.
+    /// cache mode gains the disk bit, since with no run before the editor closes nothing writes its
+    /// blob. The install travels with it because the worker reads the cache mode off the installed
+    /// program, still the pre-edit one here. Nothing reaches the worker when the program holds no
+    /// work for `addr`.
     pub(crate) fn flush_cache(
         &mut self,
+        library: &Library,
         document: &Document,
         addr: NodeAddr,
     ) -> Result<(), NoCompiledWork> {
-        let compiled = self.compile(document).compiled;
+        let compiled = self.compile(library, document);
         let program_ids = program_nodes(&document.graphs, &compiled, addr)?;
         self.worker.post([
             WorkerMessage::Update { compiled },
@@ -364,9 +329,16 @@ impl RuntimeHost {
         self.runs_asked
     }
 
-    /// Install `compiled`, drop what the cache holds of `unshown`, so the run computes them again, and
-    /// send `runs`, answered by [`WorkerReport::Fence`] with the
-    /// count of runs once they are over.
+    /// Install `compiled` and send `runs`, answered by [`WorkerReport::Fence`] with the count of
+    /// runs once they are over.
+    ///
+    /// A publisher publishes as it computes, and one the cache serves publishes nothing, so the run
+    /// drops what the worker keeps of each whose node `shown` denies and it computes again, its
+    /// producers served from the cache. The editor's store is thus the one record of what is shown.
+    /// It holds what the others read, which the worker then keeps, as dropping that frees nothing
+    /// and costs a run. Refused: an impure preview, which pulls its whole cone on every edit,
+    /// against [`RunMode`]; keeping a deleted preview's value for an undo, which
+    /// [`Document::shows_value`] refuses.
     ///
     /// One worker commit, so a live event loop is rebuilt once, by the run asked for. Refused: a post
     /// for each, which the worker can take apart, so it rebuilds the loop and ends a run at the
@@ -374,12 +346,23 @@ impl RuntimeHost {
     fn send_run(
         &mut self,
         compiled: Arc<CompiledGraph>,
-        unshown: Vec<ProgramId>,
+        shown: impl Fn(ProgramId) -> bool,
         runs: impl IntoIterator<Item = WorkerMessage>,
     ) {
         self.runs_asked += 1;
+        let (mut unshown, mut held) = (Vec::new(), Vec::new());
+        for publisher in publishers(&compiled) {
+            let shown = shown(shown_for(publisher.id, publisher.func));
+            if !shown {
+                unshown.push(publisher.id);
+            }
+            if shown || !publisher.disabled {
+                held.push(publisher.id);
+            }
+        }
         let install = [
             WorkerMessage::Update { compiled },
+            WorkerMessage::HoldValues { program_ids: held },
             WorkerMessage::EvictCache {
                 program_ids: unshown,
             },
@@ -395,17 +378,24 @@ impl RuntimeHost {
         self.take_in(status)
     }
 
-    /// Record what was drained, and answer what it means for the pictures. A tap is taken out here, as
-    /// no one but the host knows of one.
-    ///
-    /// The reports lead, in order, so a value is read against the program installed with it.
+    /// Record what was drained, in order, and answer what it means for the pictures: a value is of
+    /// the program installed last before it. A tap is taken out here, as no one but the host knows
+    /// of one.
     fn take_in(&mut self, status: &mut StatusLog) -> ValueNews {
         let Self {
             record, drained, ..
         } = self;
         let mut news = ValueNews::default();
-        for mut report in drained.reports.drain(..) {
+        for mut report in drained.drain(..) {
             match &mut report {
+                WorkerReport::Published { program_id, value } => {
+                    let value = mem::take(value);
+                    match shown_node(record, *program_id) {
+                        Some(shown) => news.published.push((shown, value)),
+                        None => news.unshown.push(value),
+                    }
+                    continue;
+                }
                 WorkerReport::Progress { program_id, .. } if is_tap(record, *program_id) => {
                     continue;
                 }
@@ -421,16 +411,11 @@ impl RuntimeHost {
                     let shown = program_ids.iter().filter_map(|&id| shown_node(record, id));
                     news.evicted.extend(shown);
                 }
-                WorkerReport::Error(WorkerError::Exec { .. }) => news.cleared = true,
                 _ => {}
             }
             record.apply(report, status);
         }
         record.settle();
-        let published = drained.published.drain();
-        news.published = published
-            .filter_map(|(id, value)| Some((shown_node(record, id)?, value)))
-            .collect();
         news
     }
 
@@ -452,36 +437,27 @@ fn is_tap(record: &WorkerRecord, program_id: ProgramId) -> bool {
     func.is_some_and(view_tap::is_func)
 }
 
-/// The node the value of program node `program_id` is shown for: a tap's is its node's. `None` for one
+/// The node the value of program node `program_id` is shown for, by [`shown_for`]. `None` for one
 /// the program `record` is of lacks, as a picture is of the current program alone.
 fn shown_node(record: &WorkerRecord, program_id: ProgramId) -> Option<ProgramId> {
-    if is_tap(record, program_id) {
-        return Some(view_tap::tap(program_id));
-    }
-    let compiled = record.compiled()?;
-    compiled.contains(program_id).then_some(program_id)
+    let func = record.compiled()?.func_id(program_id)?;
+    Some(shown_for(program_id, func))
 }
 
-/// The preview nodes and taps of `program`, compiled of `document`, whose node `shown` denies.
-///
-/// A preview publishes as it computes, and one the cache serves publishes nothing, so a run drops
-/// what the worker keeps of the unshown ones and they compute again, their producers served from
-/// the cache. The editor's store is thus the one record of what is shown. Refused: an impure
-/// preview, which pulls its whole cone on every edit, against [`RunMode`]; keeping a deleted
-/// preview's value for an undo, which [`Document::shows_value`] refuses.
-fn unshown(
-    document: &Document,
-    program: &Program,
-    shown: impl Fn(ProgramId) -> bool,
-) -> Vec<ProgramId> {
-    let previews = program
-        .compiled
-        .program_ids_within(InstancePath::MAIN)
-        .filter(|&program_id| document.holds_preview_node(program_id) && !shown(program_id));
-    let taps = program.taps.iter().copied();
-    previews
-        .chain(taps.filter(|&tap| !shown(view_tap::tap(tap))))
-        .collect()
+/// The node what `program_id` publishes by `func` is shown for: a tap's is its node's.
+fn shown_for(program_id: ProgramId, func: FuncId) -> ProgramId {
+    if view_tap::is_func(func) {
+        view_tap::tap(program_id)
+    } else {
+        program_id
+    }
+}
+
+/// The nodes of `compiled` that publish what they read: its previews and its taps.
+fn publishers(compiled: &CompiledGraph) -> impl Iterator<Item = ProgramNode> {
+    compiled
+        .nodes()
+        .filter(|node| preview_func::is_func(node.func) || view_tap::is_func(node.func))
 }
 
 /// Each program node of the authored node `addr` that `compiled`, compiled of `graphs`, holds work
@@ -511,34 +487,22 @@ fn program_nodes(
     }
 }
 
-/// Whether Run on Change runs `program_id`: a preview node of `graphs` that is on.
-fn runs_preview(graphs: &GraphSet, program_id: ProgramId) -> bool {
-    graphs
-        .graph_at(program_id.path())
-        .and_then(|graph| graphs.graph(graph).find(program_id.node_id()))
-        .is_some_and(is_live_preview)
-}
-
 /// Whether any graph of `graphs` holds a preview node that is on, placed or not: with none,
-/// [`runs_preview`] is false for every program node.
+/// [`refresh_seeds`] holds the taps alone.
 fn has_live_preview(graphs: &GraphSet) -> bool {
-    graphs
-        .graphs()
-        .any(|(_, graph)| graph.iter().any(|found| is_live_preview(&found)))
+    graphs.graphs().any(|(_, graph)| {
+        graph
+            .iter()
+            .any(|node| !node.disabled && node.func_id().is_some_and(preview_func::is_func))
+    })
 }
 
-fn is_live_preview(node: &Node) -> bool {
-    !node.disabled && node.func_id().is_some_and(preview_func::is_func)
-}
-
-/// What a refresh of `program`, compiled of `document`, runs: each preview that runs by itself and
-/// what the viewers show, with their upstream cones, those alone being seeds.
-fn refresh_seeds(document: &Document, program: &Program) -> Vec<ProgramId> {
-    program
-        .compiled
-        .program_ids_within(InstancePath::MAIN)
-        .filter(|&program_id| runs_preview(&document.graphs, program_id))
-        .chain(program.taps.iter().copied())
+/// What a refresh of `compiled` runs: each preview that runs by itself and what the viewers show,
+/// with their upstream cones, those alone being seeds.
+fn refresh_seeds(compiled: &CompiledGraph) -> Vec<ProgramId> {
+    publishers(compiled)
+        .filter(|publisher| !publisher.disabled)
+        .map(|publisher| publisher.id)
         .collect()
 }
 
@@ -559,7 +523,7 @@ pub(crate) mod test_internals {
 
         /// Run `run` of `compiled`, a program of a test's own funcs.
         pub(crate) fn run_program(&mut self, compiled: Arc<CompiledGraph>, run: WorkerMessage) {
-            self.send_run(compiled, Vec::new(), [run]);
+            self.send_run(compiled, |_| true, [run]);
         }
     }
 }

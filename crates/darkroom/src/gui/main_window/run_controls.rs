@@ -6,12 +6,11 @@
 use palantir::{Click, Menu, WidgetId};
 use scenarium::RunKind;
 
-use crate::core::io::preferences::run_mode::RunMode;
 use crate::gui::command::Command;
 use crate::gui::command_menu::{self, RUN_MENU, Unavailable};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::chip::{Chip, ChipFace};
+use crate::gui::widgets::chip::ChipFace;
 use crate::gui::widgets::icon::Icon;
 
 pub(crate) const RUN_CHIP_WID: WidgetId = WidgetId::named("darkroom.run_controls.run");
@@ -30,9 +29,8 @@ pub(crate) const EVENTS_CHIP_WID: WidgetId = WidgetId::named("darkroom.run_contr
 /// Refused: Run but lit, as a lit chip means "press to cancel"; Cancel Run for any run, by which
 /// the chip and its chord differ. Cost: the chip does not show a long refresh.
 pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, face: ChipFace) {
-    let theme = active.theme();
-    let activity = active.worker_record().activity();
-    let asked = activity.run == Some(RunKind::Asked);
+    let theme = active.app.theme;
+    let asked = active.app.worker_record.activity().run == Some(RunKind::Asked);
     let (run, word) = if asked {
         (Command::CancelRun, "Cancel")
     } else {
@@ -40,7 +38,7 @@ pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, face: ChipFace) {
     };
     let raise = move |command, _: Click| UiAction::Command { command, at: None };
     // Run alone idles with a status-colored glyph; the others sit muted beside it.
-    Chip::command(RUN_CHIP_WID, run)
+    command_menu::chip(active, RUN_CHIP_WID, run)
         .selected(asked)
         .idle_glyph(theme.status.success)
         .ink(theme.status.busy)
@@ -51,13 +49,11 @@ pub(super) fn show(ui: &mut Ui, active: GraphCtx<'_>, face: ChipFace) {
         command_menu::record(ui, RUN_MENU, active, Unavailable::Greyed, raise);
     });
     // A preference, not a run in flight: a toggle's neutral on state.
-    Chip::command(RUN_ON_CHANGE_CHIP_WID, Command::ToggleRunOnChange)
-        .selected(active.run_mode() == RunMode::OnChange)
+    command_menu::chip(active, RUN_ON_CHANGE_CHIP_WID, Command::ToggleRunOnChange)
         .word(face, "On Change")
         .show_icon(ui, theme, Icon::RunOnChange)
         .on_click(ui, move |click| raise(Command::ToggleRunOnChange, click));
-    Chip::command(EVENTS_CHIP_WID, Command::ToggleEvents)
-        .selected(activity.event_loop)
+    command_menu::chip(active, EVENTS_CHIP_WID, Command::ToggleEvents)
         .ink(theme.status.busy)
         .word(face, "Events")
         .show_icon(ui, theme, Icon::RunEvents)

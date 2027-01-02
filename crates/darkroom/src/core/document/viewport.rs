@@ -5,6 +5,8 @@ use palantir::Display;
 use palantir::widget::domain::EPS;
 use serde::{Deserialize, Serialize};
 
+use crate::core::document::reach;
+
 /// An affine 2D camera: `local = pan + zoom * content`. On the graph canvas, `pan` is a
 /// canvas-local pixel offset and `zoom` a world scale factor. In the image viewer, `pan` is the
 /// image's pane-local pixel offset and `zoom` is display pixels per texel.
@@ -46,10 +48,11 @@ impl Viewport {
         }
     }
 
-    /// Whether this is a persistable graph camera, as `GraphViewValidationError::InvalidViewport`
-    /// reports. The image viewer's is rebuilt each session and never validated.
+    /// Whether a graph's canvas takes this camera, and so its file. The image viewer's is rebuilt
+    /// each session and never asked.
     pub(crate) fn is_valid(self) -> bool {
-        self.pan.is_finite() && (Self::CANVAS_ZOOM_MIN..=Self::CANVAS_ZOOM_MAX).contains(&self.zoom)
+        reach::is_reachable(self.pan)
+            && (Self::CANVAS_ZOOM_MIN..=Self::CANVAS_ZOOM_MAX).contains(&self.zoom)
     }
 }
 
@@ -130,9 +133,9 @@ mod tests {
         assert_eq!(camera.to_world(camera.to_local(world)), world);
     }
 
-    /// A graph's camera has a finite pan and a zoom from 0.1 to 5, both ends included.
+    /// A graph's camera has a pan within 2²⁴ and a zoom from 0.1 to 5, every end included.
     #[test]
-    fn a_graph_takes_a_finite_camera_within_its_zooms() {
+    fn a_graph_takes_a_camera_within_its_reach_and_its_zooms() {
         let zoom = |zoom| Viewport {
             pan: Vec2::ZERO,
             zoom,
@@ -140,6 +143,8 @@ mod tests {
         let pan = |pan| Viewport { pan, zoom: 1.0 };
         for (camera, valid) in [
             (pan(Vec2::new(10.0, -20.0)), true),
+            (pan(Vec2::new(0.0, -16_777_216.0)), true),
+            (pan(Vec2::new(0.0, -16_777_218.0)), false),
             (pan(Vec2::new(f32::NAN, 0.0)), false),
             (pan(Vec2::new(0.0, f32::INFINITY)), false),
             (zoom(-1.0), false),

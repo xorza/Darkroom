@@ -61,6 +61,7 @@ use crate::graph::reconciled::{GraphSetReconciled, Repair};
 use crate::graph::scope::Scope;
 use crate::graph::type_names::TypeNames;
 use crate::identity::instance_path::InstancePath;
+use crate::identity::program_id::ProgramId;
 use crate::identity::{CompoundId, FuncId, GraphId, InputPort, NodeAddr, NodeId};
 use crate::library::{Library, UNKNOWN_TYPE};
 
@@ -126,6 +127,13 @@ impl From<Graph> for GraphSet {
             type_names: TypeNames::default(),
         }
     }
+}
+
+/// An input that holds a constant, or may: one of the graph `path` ends in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstHome {
+    pub path: InstancePath,
+    pub input: InputPort,
 }
 
 impl GraphSet {
@@ -306,17 +314,48 @@ impl GraphSet {
         Some(graph)
     }
 
-    /// The constant `input` reads in the graph `path` ends in: its own, or through `Inputs` nodes
-    /// the one its instance holds. `None` where nothing is bound, a node computes it, or an edit
-    /// has since broken `path`.
+    /// Whether the set holds `graph`; the main graph always.
+    pub fn holds(&self, graph: GraphId) -> bool {
+        match graph {
+            GraphId::Main => true,
+            GraphId::Compound(id) => self.compound(id).is_some(),
+        }
+    }
+
+    /// Whether `path` is the main graph's own path or ends in an instance whose expansion is
+    /// `graph`.
+    pub fn expands_to(&self, path: InstancePath, graph: GraphId) -> bool {
+        self.graph_at(path) == Some(graph)
+    }
+
+    /// The node `id` names, in the graph its path ends in. `None` for a path an edit has since
+    /// broken, and for a ghost node, which no program holds.
+    pub fn node_at(&self, id: ProgramId) -> Option<&Node> {
+        self.graph(self.graph_at(id.path())?).find(id.node_id())
+    }
+
+    /// The constant `input` reads in the graph `path` ends in: the one [`Self::constant_home`]
+    /// holds. `None` too where that holds none.
     pub fn constant_at(&self, path: InstancePath, input: InputPort) -> Option<&ConstValue> {
+        let home = self.constant_home(path, input)?;
+        let graph = self.graph(self.graph_at(home.path)?);
+        match graph.wiring().binding(home.input)? {
+            Binding::Const(value) => Some(value),
+            Binding::Wire(_) => unreachable!("a constant's home is not wired"),
+        }
+    }
+
+    /// Where the constant `input` reads in the graph `path` ends in is held, or would be where none
+    /// is: itself, or through `Inputs` nodes its instance's input. `None` where a node computes the
+    /// value, or an edit has since broken `path`.
+    pub fn constant_home(&self, path: InstancePath, input: InputPort) -> Option<ConstHome> {
         let (mut path, mut input) = (path, input);
         // Each turn goes one instance out, so at most `InstancePath::MAX_LEN` of them.
         loop {
             let graph = self.graph(self.graph_at(path)?);
-            let output = match graph.wiring().binding(input)? {
-                Binding::Const(value) => return Some(value),
-                Binding::Wire(output) => *output,
+            graph.find(input.node_id)?;
+            let Some(Binding::Wire(output)) = graph.wiring().binding(input) else {
+                return Some(ConstHome { path, input });
             };
             if graph.find(output.node_id)?.kind != NodeKind::Boundary(Boundary::Inputs) {
                 return None;
@@ -350,14 +389,14 @@ impl GraphSet {
         found
     }
 
-    /// Compound `id` and each compound it places, however deep, each once and after those it
-    /// places, so a copy into another set holds each instance's compound before it. A placed
-    /// compound the set lacks is left out.
-    pub fn placed_first(&self, id: CompoundId) -> Vec<CompoundId> {
-        if self.compound(id).is_none() {
-            return Vec::new();
-        }
-        dfs::back_edges([id], |owner, next| {
+    /// Each compound of `roots` and each one it places, however deep, each once and after those it
+    /// places, so a copy into another set holds each instance's compound before it. A compound the
+    /// set lacks is left out.
+    pub fn placed_first(&self, roots: impl IntoIterator<Item = CompoundId>) -> Vec<CompoundId> {
+        let held = roots
+            .into_iter()
+            .filter(|&root| self.compound(root).is_some());
+        dfs::back_edges(held, |owner, next| {
             next.extend(self.placed_compounds(owner).map(|placed| ((), placed)));
         })
         .post_order

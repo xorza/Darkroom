@@ -5,11 +5,11 @@
 //! a node, which piles tabs up. A viewer borrows its node's texture from the preview store and
 //! keeps only navigation state.
 //!
-//! The store converts the full RGBA8 texture on demand, when a viewer on screen first asks for it. A
-//! viewer behind another tab asks for none until activated; one just activated frames itself at full
-//! size at once, the thumbnail standing in until the texture lands. The store keeps the textures
-//! last viewed, up to 512 MiB with those on screen, so two previews compared in one viewer flip at
-//! once; an older one converts again when it is viewed again.
+//! The store converts the full RGBA8 texture on demand, for what a viewer on screen shows. A viewer
+//! behind another tab converts none until activated; one just activated frames itself at full size
+//! at once, the thumbnail standing in until the texture lands. The store keeps the textures last
+//! viewed, up to 512 MiB with those on screen, so two previews compared in one viewer flip at once;
+//! an older one converts again when it is viewed again.
 //!
 //! This file is [`ImageViewer`]: the state one viewer tab keeps across frames, and the record pass.
 //!
@@ -34,23 +34,20 @@ use scenarium::{Library, ProgramId};
 use crate::core::document::Document;
 use crate::core::document::view_target::ViewTarget;
 use crate::core::document::viewport::Viewport;
-use crate::core::io::preferences::{ViewerBg, ViewerPreferences};
+use crate::core::preferences::ViewerBg;
 use crate::core::worker_record::ExecStatus;
 use crate::core::worker_record::run_view::RunView;
 use crate::gui::format::shown_value::float_decimals;
-use crate::gui::frame::app_command::{AppCommand, ViewCommand};
 use crate::gui::frame::doc_ctx::DocCtx;
-use crate::gui::frame::requests::Requests;
 use crate::gui::frame::viewer_action::ViewerAction;
 use crate::gui::pane::image_viewer::camera::VIEWER_ZOOM;
 use crate::gui::pane::image_viewer::toolbar::{Readout, Toolbar};
-use crate::gui::state::preview_store::error::DrawablePreviewError;
+use crate::gui::pane::zoom_range::ScrollFrame;
 use crate::gui::state::preview_store::{
-    DrawableImage, FullView, PreviewMessage, PreviewStore, StoredContent,
+    FullView, PreviewMessage, PreviewStore, StoredContent, UnstretchedPreview,
 };
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::zoom_range::ScrollFrame;
 
 /// One image-viewer tab's state: what it shows and how it's framed; never persisted.
 #[derive(Debug)]
@@ -69,12 +66,14 @@ pub(crate) struct ImageViewer {
     downsample: ImageDownsample,
 }
 
-/// The drag that pans: the button that holds it, and the pan where it latched. One at a time, so a
-/// second button pressed meanwhile moves nothing.
+/// The drag that pans. One at a time, so a second button pressed meanwhile moves nothing.
 #[derive(Debug)]
 struct PanDrag {
     button: PointerButton,
+    /// The pan where it latched, moved by what was scrolled and zoomed since.
     anchor: Vec2,
+    /// What Esc puts back: the view without the drag, `None` being the fit it began at.
+    began: Option<Viewport>,
 }
 
 /// Drawn when a viewer's node has published nothing yet and no run has said why. An invitation, not
@@ -94,16 +93,18 @@ const RUNNING_HINT: &str = "Running\u{2026}";
 /// published none.
 const NO_IMAGE_YET_HINT: &str = "The last run has published no image yet.";
 
+/// Drawn for a value no picture is made of, such as a number. Not a fault.
+const NOT_AN_IMAGE_HINT: &str = "This value is not an image.";
+
 /// What [`StoredContent`] means to a viewer: a texture to paint, why there isn't one, or nothing
 /// published yet. Three states, so not a `Result`: "no value yet" is neither a texture nor a
 /// failure.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum ShownSource<'a> {
     Nothing,
-    Image(FullView),
-    /// Why this value has no picture: the reason, not its wording. A good non-image value is
-    /// [`DrawablePreviewError::NotAnImage`].
-    NoImage(&'a DrawablePreviewError),
+    Image(FullView<'a>),
+    /// Why this value has no picture.
+    NoImage(PreviewMessage<'a>),
 }
 
 impl<'a> ShownSource<'a> {
@@ -112,30 +113,28 @@ impl<'a> ShownSource<'a> {
             None => Self::Nothing,
             Some(StoredContent::Image(image)) => match image.full() {
                 Ok(view) => Self::Image(view),
-                Err(error) => Self::NoImage(error),
+                Err(error) => Self::NoImage(PreviewMessage::Failure(error)),
             },
-            Some(content @ (StoredContent::Error(_) | StoredContent::Unstretched(_))) => {
-                let Some(PreviewMessage::Failure(error)) = content.message() else {
-                    unreachable!("a failed value reads as its failure")
-                };
-                Self::NoImage(error)
-            }
+            Some(
+                StoredContent::Error(error)
+                | StoredContent::Unstretched(UnstretchedPreview { error, .. }),
+            ) => Self::NoImage(PreviewMessage::Failure(error)),
             // The preview card shows a non-image value, not a viewer.
-            Some(StoredContent::Text(_)) => Self::NoImage(&DrawablePreviewError::NotAnImage),
+            Some(StoredContent::Text(_)) => Self::NoImage(PreviewMessage::Text(NOT_AN_IMAGE_HINT)),
         }
     }
 
-    const fn image(&self) -> Option<&FullView> {
-        match self {
+    const fn image(&self) -> Option<FullView<'a>> {
+        match *self {
             Self::Image(view) => Some(view),
             Self::Nothing | Self::NoImage(_) => None,
         }
     }
 
-    const fn hint(&self, status: &ExecStatus) -> Option<PreviewMessage<'_>> {
+    const fn hint(&self, status: &ExecStatus) -> Option<PreviewMessage<'a>> {
         match self {
             Self::Image(_) => None,
-            Self::NoImage(error) => Some(PreviewMessage::Failure(error)),
+            Self::NoImage(message) => Some(*message),
             Self::Nothing => Some(PreviewMessage::Text(match status {
                 ExecStatus::None => NOTHING_YET_HINT,
                 ExecStatus::Running { .. } => RUNNING_HINT,
@@ -155,7 +154,6 @@ pub(crate) struct ViewerLook<'a> {
     pub(crate) over_picture: &'a Theme,
     /// The tile of the checkerboard backdrop.
     pub(crate) checker: &'a ImageHandle,
-    pub(crate) preferences: ViewerPreferences,
 }
 
 /// A picture on screen, for what is written over it.
@@ -165,7 +163,7 @@ struct Shown<'a> {
     look: ViewerLook<'a>,
     /// The pane's, as last laid out.
     size: Option<Vec2>,
-    view: &'a FullView,
+    view: FullView<'a>,
 }
 
 impl ImageViewer {
@@ -197,20 +195,29 @@ impl ImageViewer {
     /// view it latched on.
     const fn frame(&mut self, view: Option<Viewport>) {
         self.view = view;
+        self.let_go();
+    }
+
+    /// End a held pan where it is.
+    pub(crate) const fn let_go(&mut self) {
         self.pan = None;
     }
 
+    /// End a held pan and take back its travel, as Esc does, keeping what was scrolled and zoomed
+    /// meanwhile. Returns whether there was one.
+    pub(crate) const fn take_back(&mut self) -> bool {
+        let Some(pan) = self.pan.take() else {
+            return false;
+        };
+        self.view = pan.began;
+        true
+    }
+
     /// Follow what `previews` holds for the node, ahead of the record: another size of image starts
-    /// over at the fit, and a full texture no one asked for is asked for on `out`, which scopes the
-    /// conversion to viewers on screen. The thumbnail stands in until it lands.
-    pub(crate) fn settle(&mut self, previews: &PreviewStore, out: &mut Requests) {
+    /// over at the fit.
+    pub(crate) fn settle(&mut self, previews: &PreviewStore) {
         let source = ShownSource::resolve(previews.get(self.program_id));
-        if let ShownSource::Image(FullView::Unasked(_)) = source {
-            out.push_app(AppCommand::View(ViewCommand::ConvertFull {
-                program_id: self.program_id,
-            }));
-        }
-        let source_size = source.image().map(|view| view.image().native_size);
+        let source_size = source.image().map(|view| view.native_size);
         if source_size != self.source_size {
             self.frame(None);
             self.source_size = source_size;
@@ -230,7 +237,7 @@ impl ImageViewer {
             return;
         }
         let source = ShownSource::resolve(previews.get(self.program_id));
-        let Some(shown) = source.image().map(FullView::image) else {
+        let Some(shown) = source.image() else {
             return;
         };
         let Some(pane) = window.layout_rect(pane_wid(self.target)) else {
@@ -247,8 +254,11 @@ impl ImageViewer {
             }
             ViewerAction::Drag { button, drag } => {
                 if drag.phase == DragPhase::Started && self.pan.is_none() {
-                    let anchor = now.pan;
-                    self.pan = Some(PanDrag { button, anchor });
+                    self.pan = Some(PanDrag {
+                        button,
+                        anchor: now.pan,
+                        began: self.view,
+                    });
                 }
                 let held = self.pan.as_ref().filter(|pan| pan.button == button);
                 if let Some(&PanDrag { anchor, .. }) = held {
@@ -262,11 +272,16 @@ impl ImageViewer {
             ViewerAction::Scroll(scroll) => {
                 let mut to = now;
                 VIEWER_ZOOM.fold_scroll(&mut to, ScrollFrame::new(window, scroll, pane.size));
+                if to == now {
+                    return;
+                }
+                self.view = Some(to);
                 if let Some(held) = &mut self.pan {
                     held.anchor += to.pan - now.pan;
-                }
-                if to != now {
-                    self.view = Some(to);
+                    held.began = Some(Viewport {
+                        pan: held.anchor,
+                        zoom: to.zoom,
+                    });
                 }
             }
         }
@@ -281,11 +296,15 @@ impl ImageViewer {
     fn effective_view(
         &self,
         window: &Window,
-        image: &DrawableImage,
+        image: FullView<'_>,
         pane: Option<Vec2>,
     ) -> Option<Viewport> {
-        self.view
-            .or_else(|| Some(camera::fit_viewport(logical_size(image, window), pane?)))
+        self.view.or_else(|| {
+            Some(camera::fit_viewport(
+                logical_size(image.native_size, window),
+                pane?,
+            ))
+        })
     }
 
     /// Draws the viewer into the whole tab content: the image (or message), header and controls.
@@ -296,13 +315,9 @@ impl ImageViewer {
         look: ViewerLook<'_>,
         size: Option<Vec2>,
     ) {
-        let theme = ctx.theme();
-        let ViewerLook {
-            checker,
-            preferences,
-            ..
-        } = look;
-        let source = ShownSource::resolve(ctx.previews().get(self.program_id));
+        let theme = ctx.app.theme;
+        let preferences = ctx.app.preferences.viewer;
+        let source = ShownSource::resolve(ctx.app.previews.get(self.program_id));
 
         let fill = glyph::flat_fill(theme, preferences.bg).unwrap_or(theme.canvas.bg);
         let surface = Panel::zstack()
@@ -314,17 +329,16 @@ impl ImageViewer {
                 if preferences.bg == ViewerBg::Checker
                     && let Some(pane) = size
                 {
-                    Self::draw_checker(ui, theme, checker.clone(), pane);
+                    Self::draw_checker(ui, theme, look.checker.clone(), pane);
                 }
                 if let Some(view) = source.image() {
-                    let shown = view.image();
-                    let image = ImagePaint::new(shown.handle.clone())
+                    let image = ImagePaint::new(view.handle.clone())
                         .min_filter(ImageFilter::Linear)
                         .mag_filter(preferences.mag_filter)
                         .downsample(self.downsample);
-                    match self.effective_view(ui, shown, size) {
+                    match self.effective_view(ui, view, size) {
                         Some(v) => {
-                            let at = camera::draw_rect(logical_size(shown, ui), v);
+                            let at = camera::draw_rect(logical_size(view.native_size, ui), v);
                             ui.add_shape(Shape::rect().at(at), image.fit(Fit::Fill))
                         }
                         // No framing yet: palantir's own contain draws what the fit would.
@@ -340,7 +354,7 @@ impl ImageViewer {
                     Toolbar {
                         viewer: self,
                         shown,
-                        zoom: self.effective_view(ui, view.image(), size).map(|v| v.zoom),
+                        zoom: self.effective_view(ui, view, size).map(|v| v.zoom),
                     }
                     .show(ui);
                 }
@@ -384,11 +398,11 @@ impl ImageViewer {
 
     /// The node's last run, which says why a viewer with nothing to show has nothing.
     fn run<'a>(&self, ctx: DocCtx<'a>) -> RunView<'a> {
-        let (document, library, id) = (ctx.document(), ctx.library(), self.program_id);
+        let (document, library, id) = (ctx.document(), ctx.app.library, self.program_id);
         document
             .program_decl(library, id)
             .map_or(RunView::None, |decl| {
-                ctx.worker_record().view(document, library, id, decl)
+                ctx.app.worker_record.view(document, library, id, decl)
             })
     }
 
@@ -408,7 +422,7 @@ impl ImageViewer {
     /// its foot, whose width it would move: see [`CornerNote`].
     fn corner(&self, ui: &mut Ui, shown: Shown<'_>) {
         let probe = self
-            .effective_view(ui, shown.view.image(), shown.size)
+            .effective_view(ui, shown.view, shown.size)
             .and_then(|v| self.probe(ui, shown, v));
         let note = CornerNote {
             view: shown.view,
@@ -437,16 +451,13 @@ impl ImageViewer {
         if !pane.pointer_over {
             return None;
         }
-        let image = shown.view.image();
-        let pos = camera::native_pixel(
-            pane.pointer_local?,
-            logical_size(image, ui),
-            v,
-            image.native_size,
-        )?;
+        let native = shown.view.native_size;
+        let at = pane.pointer_local?;
+        let pos = camera::native_pixel(at, logical_size(native, ui), v, native)?;
         let sample = shown
             .ctx
-            .previews()
+            .app
+            .previews
             .get(self.program_id)?
             .image()?
             .sample(pos)?;
@@ -458,22 +469,17 @@ impl ImageViewer {
 /// and the pixel under the pointer, as Nuke's viewer writes it apart from its controls.
 #[derive(Debug)]
 struct CornerNote<'a> {
-    view: &'a FullView,
+    view: FullView<'a>,
     probe: Option<Probe>,
 }
 
 impl CornerNote<'_> {
     fn is_capped(&self) -> bool {
-        let image = self.view.image();
-        image.texels != image.native_size
-    }
-
-    const fn is_coming(&self) -> bool {
-        matches!(self.view, FullView::Coming(_) | FullView::Unasked(_))
+        self.view.texels != self.view.native_size
     }
 
     fn is_empty(&self) -> bool {
-        self.probe.is_none() && !self.is_capped() && !self.is_coming()
+        self.probe.is_none() && !self.is_capped() && !self.view.is_coming
     }
 }
 
@@ -481,7 +487,7 @@ impl Display for CornerNote<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let clauses = [
             self.is_capped().then_some("downscaled view"),
-            self.is_coming().then_some("preparing full resolution"),
+            self.view.is_coming.then_some("preparing full resolution"),
         ];
         let mut sep = "";
         for clause in clauses.into_iter().flatten() {
@@ -569,8 +575,8 @@ pub(crate) fn node_label<'a>(
 /// An image's 1:1 logical footprint on the current display (one source pixel per physical pixel),
 /// the space every viewport in this module is expressed in: the source's, so a texture capped below
 /// it reads the source's zoom.
-fn logical_size(image: &DrawableImage, ui: &Window) -> Vec2 {
-    image.native_size.as_vec2() / ui.display().scale_factor()
+fn logical_size(native_size: UVec2, ui: &Window) -> Vec2 {
+    native_size.as_vec2() / ui.display().scale_factor()
 }
 
 fn corner_wid(target: ViewTarget) -> WidgetId {
@@ -602,6 +608,10 @@ pub(crate) mod test_internals {
         pub(crate) const fn view(&self) -> Option<Viewport> {
             self.view
         }
+    }
+
+    pub(crate) fn pane_wid(target: ViewTarget) -> WidgetId {
+        super::pane_wid(target)
     }
 
     /// The control `key` of the bar of `target`'s viewer.

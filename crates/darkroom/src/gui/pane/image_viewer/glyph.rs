@@ -6,7 +6,7 @@
 use palantir::widget::Recorder;
 use palantir::{Border, Rect, RgbaF32, Shape};
 
-use crate::core::io::preferences::ViewerBg;
+use crate::core::preferences::ViewerBg;
 use crate::gui::theme::Theme;
 
 /// A backdrop's swatch: a square the toolbar icon's size centered in the `s`-sized box, filled with

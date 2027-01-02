@@ -12,7 +12,7 @@
 //! [`App`]: crate::gui::app::App
 
 use glam::Vec2;
-use palantir::{DockView, EditableLabel, Key, Modifiers, TabGroup, TabGroupId};
+use palantir::{EditableLabel, Key, Modifiers};
 use scenarium::{CompoundId, GraphId, Library};
 
 use crate::core::document::navigation::Navigation;
@@ -21,11 +21,12 @@ use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::port_edit::PortEdit;
 use crate::core::edit::preview_spawn::PreviewSpawn;
-use crate::core::open_document::{EditSource, OpenDocument};
+use crate::core::open_document::edit_report::EditReport;
+use crate::core::open_document::{EditSource, OpenDocument, Replay};
+use crate::core::status_log::{StatusFamily, StatusLog};
 use crate::gui::app::document_dialog::DocumentDialog;
 use crate::gui::app::waiting::Awaited;
-use crate::gui::command::{Availability, Command, PaneAsk};
-use crate::gui::frame::app_command::AppCommand;
+use crate::gui::command::{Availability, Command, SessionAsk};
 use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::frame::doc_ctx::DocCtx;
 use crate::gui::frame::requests::Requests;
@@ -44,8 +45,8 @@ pub(crate) struct Session {
     main_window: MainWindow,
     /// What asks the person about the document, gone with it.
     pub(super) dialog: Option<DocumentDialog>,
-    /// The open or the quit that waits for a file job. A document that takes this one's place drops
-    /// it.
+    /// The quit that waits for an export, or the archive that landed and waits for the open edit. A
+    /// document that takes this one's place drops it.
     pub(super) awaited: Option<Awaited>,
 }
 
@@ -61,22 +62,34 @@ impl Session {
 
     /// Ready the window for the frame's actions; see [`MainWindow::open_update`].
     pub(crate) fn open_update(&mut self, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let ctx = DocCtx::new(stage.ctx, &self.open);
+        let ctx = DocCtx {
+            app: stage.ctx,
+            open: &self.open,
+        };
         self.main_window.open_update(&mut stage.with(ctx));
-        self.drain(stage.ctx.library(), stage.out);
+        self.drain(stage.ctx.library, stage.out, stage.status);
     }
 
     /// Have the panes follow the document the frame's actions left, once they and the shell's
     /// commands are done; see [`MainWindow::settle`]. Leaves the app tier queued for the shell.
     pub(crate) fn settle(&mut self, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let ctx = DocCtx::new(stage.ctx, &self.open);
+        let ctx = DocCtx {
+            app: stage.ctx,
+            open: &self.open,
+        };
         self.main_window.settle(&mut stage.with(ctx));
-        self.drain(stage.ctx.library(), stage.out);
+        self.drain(stage.ctx.library, stage.out, stage.status);
     }
 
     /// Take one thing a person asked for on a widget, ahead of the frame's record. Leaves the app
     /// tier queued in the stage's requests for the shell.
     pub(crate) fn answer(&mut self, action: UiAction, stage: &mut Stage<'_, AppCtx<'_>>) {
+        self.take(action, stage);
+        self.drain(stage.ctx.library, stage.out, stage.status);
+    }
+
+    /// Queue what `action` asks for, the document's share in the stage's requests too.
+    fn take(&mut self, action: UiAction, stage: &mut Stage<'_, AppCtx<'_>>) {
         match action {
             UiAction::Command { command, at } => {
                 let active = self.open.document().workspace().active();
@@ -86,20 +99,28 @@ impl Session {
                 self.raise(graph, command, Some(at), stage);
             }
             UiAction::App(command) => stage.out.push_app(command),
+            UiAction::Tick(tick) => {
+                if let Some(dialog) = &mut self.dialog {
+                    dialog.tick(tick);
+                }
+            }
             UiAction::Document(request) => stage.out.document.push(request),
             UiAction::Interface { compound, edit } => {
                 self.edit_interface(compound, edit, stage);
             }
             UiAction::SetConst { target, value } => {
                 let graphs = &self.open.document().graphs;
-                if let Some(request) = target.set(value, graphs, stage.ctx.library()) {
+                if let Some(request) = target.set(value, graphs, stage.ctx.library) {
                     stage.out.document.push(request);
                 }
             }
             UiAction::Library { compound, action } => {
                 let graph = GraphId::Compound(compound);
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
-                    let doc = DocCtx::new(stage.ctx, &self.open);
+                    let doc = DocCtx {
+                        app: stage.ctx,
+                        open: &self.open,
+                    };
                     let ctx = GraphCtx::of(doc, graph);
                     self.main_window
                         .answer_library(compound, action, &mut stage.with(ctx));
@@ -107,7 +128,10 @@ impl Session {
             }
             UiAction::Canvas { graph, action } => {
                 if self.open.document().holds_tab(TabRef::Graph(graph)) {
-                    let doc = DocCtx::new(stage.ctx, &self.open);
+                    let doc = DocCtx {
+                        app: stage.ctx,
+                        open: &self.open,
+                    };
                     let ctx = GraphCtx::of(doc, graph);
                     self.main_window.answer_canvas(action, &mut stage.with(ctx));
                 }
@@ -123,7 +147,7 @@ impl Session {
                 }
             }
             UiAction::AddPreview { graph, output, pos } => {
-                let library = stage.ctx.library();
+                let library = stage.ctx.library;
                 if let Some(plan) = PreviewSpawn::plan(library, graph, output, pos) {
                     stage.out.document.push_plan(graph, plan);
                 }
@@ -142,7 +166,6 @@ impl Session {
                 self.main_window.answer_viewer(target, action, stage);
             }
         }
-        self.drain(stage.ctx.library(), stage.out);
     }
 
     /// Turn the tab `from` into `to` as `turn` says, with what its pane keeps: both or, where the
@@ -165,7 +188,10 @@ impl Session {
     /// modifiers, as those of a held drag are its own; a plain one with nothing held gives the
     /// window back from the tab that fills it, else clears the active graph's selection.
     fn escape(&mut self, mods: Modifiers, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let ctx = DocCtx::new(stage.ctx, &self.open);
+        let ctx = DocCtx {
+            app: stage.ctx,
+            open: &self.open,
+        };
         if self.main_window.cancel(&mut stage.with(ctx)) || mods != Modifiers::NONE {
             return;
         }
@@ -182,28 +208,10 @@ impl Session {
         }
     }
 
-    /// Give the window to the pane under the pointer, `at`, or, where that takes none or a menu
-    /// asked, to the focused one; or give it back, where a tab fills it.
+    /// Give the window to one pane ([`MainWindow::fill_target`]), or give it back, where a tab
+    /// fills it.
     fn fill_window(&self, at: Option<Vec2>, stage: &mut Stage<'_, AppCtx<'_>>) {
-        let document = self.open.document();
-        let layout = document.workspace().layout();
-        let is_under = |id: TabGroupId| {
-            let pane = stage
-                .window
-                .rect(DockView::pane_id(MainWindow::DOCK_WID, id));
-            at.is_some_and(|at| pane.is_some_and(|pane| pane.contains(at)))
-        };
-        let tab = if document.workspace().filled().is_some() {
-            None
-        } else {
-            let under = layout.groups().find(|group| is_under(group.id()));
-            let focused = layout.group(layout.focused());
-            let mut tabs = [under, focused]
-                .into_iter()
-                .flatten()
-                .map(TabGroup::active_tab);
-            tabs.find(|tab| tab.fills())
-        };
+        let tab = MainWindow::fill_target(stage.window, self.open.document(), at);
         stage.out.document.navigate(Navigation::Fill(tab));
     }
 
@@ -214,81 +222,74 @@ impl Session {
         stage: &mut Stage<'_, AppCtx<'_>>,
     ) {
         let graphs = &self.open.document().graphs;
-        if let Some(request) = edit.of(compound, graphs, stage.ctx.library()) {
+        if let Some(request) = edit.of(compound, graphs, stage.ctx.library) {
             stage.out.document.push(request);
         }
     }
 
     /// Apply what was raised against the document.
-    fn drain(&mut self, library: &Library, requests: &mut Requests) {
-        let report = self.open.drain_requests(&mut requests.document, library);
-        requests.land(report);
+    fn drain(&mut self, library: &Library, out: &mut Requests, status: &mut StatusLog) {
+        let report = self.open.drain_requests(&mut out.document, library);
+        landed(&report, out, status);
     }
 
-    /// Apply one edit outside the frame's drain, as a blocking dialog's answer.
-    pub(crate) fn apply_edit(
-        &mut self,
-        graph: GraphId,
-        intent: GraphIntent,
-        library: &Library,
-        requests: &mut Requests,
-    ) {
-        self.apply_edits([DocumentRequest::edit(graph, intent)], library, requests);
-    }
-
-    /// [`Self::apply_edit`] for several edits as one undo entry.
-    pub(crate) fn apply_edits(
+    /// Apply edits outside the frame's drain, as a blocking dialog's answer, as one undo entry.
+    pub(super) fn apply_edits(
         &mut self,
         edits: impl IntoIterator<Item = DocumentRequest>,
         library: &Library,
-        requests: &mut Requests,
+        out: &mut Requests,
+        status: &mut StatusLog,
     ) {
-        requests.land(self.open.commit(edits, library, EditSource::App));
+        let report = self.open.commit(edits, library, EditSource::App);
+        landed(&report, out, status);
     }
 
     /// Take back the last edit. The graph it changed comes to the front, and a note names
     /// one no tab shows.
-    pub(crate) fn undo(&mut self, requests: &mut Requests) {
-        let report = self.open.undo();
-        requests.note_landed(report);
-        let hidden = self.open.bring_forward(report.facts.touched);
-        self.name_hidden_edit("undid", hidden, requests);
+    pub(super) fn undo(&mut self, out: &mut Requests, status: &mut StatusLog) {
+        let replay = self.open.undo();
+        self.replayed(replay, "undid", out, status);
     }
 
     /// The mirror of [`Self::undo`].
-    pub(crate) fn redo(&mut self, requests: &mut Requests) {
-        let report = self.open.redo();
-        requests.note_landed(report);
-        let hidden = self.open.bring_forward(report.facts.touched);
-        self.name_hidden_edit("redid", hidden, requests);
+    fn redo(&mut self, out: &mut Requests, status: &mut StatusLog) {
+        let replay = self.open.redo();
+        self.replayed(replay, "redid", out, status);
     }
 
-    fn name_hidden_edit(&self, verb: &str, hidden: Option<GraphId>, requests: &mut Requests) {
+    fn replayed(&self, replay: Replay, verb: &str, out: &mut Requests, status: &mut StatusLog) {
+        let Replay { report, hidden } = replay;
+        landed(&report, out, status);
         let Some(GraphId::Compound(id)) = hidden else {
             return;
         };
-        let name = &self
-            .open
-            .document()
-            .graphs
-            .compound(id)
+        let compound = self.open.document().graphs.compound(id);
+        let name = &compound
             .expect("an undo writes a graph the document holds")
             .decl
             .name;
-        requests.push_app(AppCommand::Warn(format!(
-            "{verb} an edit in compound {name:?}, which no tab shows"
-        )));
+        status.warn(
+            StatusFamily::Edit,
+            format!("{verb} an edit in compound {name:?}, which no tab shows"),
+        );
     }
 
     /// One record pass against `ctx`: authors the widget tree.
     pub(crate) fn record(&self, ui: &mut Ui, ctx: AppCtx<'_>, parts: WindowParts<'_>) {
         chords(ui);
         ui.on_key(Key::Escape, |press| UiAction::Escape(press.mods));
-        self.main_window
-            .record(ui, DocCtx::new(ctx, &self.open), parts);
+        self.main_window.record(
+            ui,
+            DocCtx {
+                app: ctx,
+                open: &self.open,
+            },
+            parts,
+        );
     }
 
-    /// Raise `command` against `graph`, where it is available there. What it asks of a pane is
+    /// Raise `command` against `graph`, where it is available there. What it asks of the session is
     /// answered here too, ahead of the actions that came after it.
     fn raise(
         &mut self,
@@ -300,18 +301,32 @@ impl Session {
         if !self.open.document().holds_tab(TabRef::Graph(graph)) {
             return;
         }
-        let ctx = GraphCtx::of(DocCtx::new(stage.ctx, &self.open), graph);
+        let ctx = GraphCtx::of(
+            DocCtx {
+                app: stage.ctx,
+                open: &self.open,
+            },
+            graph,
+        );
         if command.availability(ctx) == Availability::Unavailable {
             return;
         }
-        match command.raise(ctx, at, stage.out, stage.commands) {
-            Some(PaneAsk::Canvas(action)) => {
+        match command.raise(ctx, at, stage.out, stage.status, stage.commands) {
+            Some(SessionAsk::Canvas(action)) => {
                 self.main_window.answer_canvas(action, &mut stage.with(ctx));
             }
-            Some(PaneAsk::FillWindow { at }) => self.fill_window(at, stage),
+            Some(SessionAsk::FillWindow { at }) => self.fill_window(at, stage),
+            Some(SessionAsk::Undo) => self.undo(stage.out, stage.status),
+            Some(SessionAsk::Redo) => self.redo(stage.out, stage.status),
             None => {}
         }
     }
+}
+
+/// Say what an edit came to, and owe the run it asks for.
+fn landed(report: &EditReport, out: &mut Requests, status: &mut StatusLog) {
+    report.report(status);
+    out.note_edit(report.facts);
 }
 
 /// Give every command its chord, ahead of the window's widgets, so a dialog over them holds the
@@ -331,6 +346,8 @@ fn chords(ui: &mut Ui) {
 
 #[cfg(feature = "internals")]
 pub(crate) mod bench;
+#[cfg(feature = "internals")]
+pub(crate) mod internals;
 #[cfg(test)]
 pub(crate) mod test_internals;
 

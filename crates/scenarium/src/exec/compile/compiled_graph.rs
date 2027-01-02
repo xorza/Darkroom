@@ -122,6 +122,16 @@ impl Index<InputIdx> for InputNames {
     }
 }
 
+/// One node of a program, as a host reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramNode {
+    pub id: ProgramId,
+    /// A built-in's too.
+    pub func: FuncId,
+    /// It is off, or lies inside an instance that is: no run reaches it but one that names it.
+    pub disabled: bool,
+}
+
 /// The compile artifact: the lowered, immutable program. Self-contained: executing it needs
 /// neither the authoring graph nor the library.
 ///
@@ -168,6 +178,18 @@ impl CompiledGraph {
     /// whether a report naming it belongs to this install.
     pub fn contains(&self, program_id: ProgramId) -> bool {
         self.node(program_id).is_some()
+    }
+
+    /// Every node of the program, in id order.
+    pub fn nodes(&self) -> impl Iterator<Item = ProgramNode> {
+        self.program_ids.iter_indexed().map(|(node_idx, &id)| {
+            let e_node = &self[node_idx];
+            ProgramNode {
+                id,
+                func: e_node.func_ref.id(),
+                disabled: e_node.disabled,
+            }
+        })
     }
 
     /// The func `program_id` runs, a built-in's included; `None` where [`Self::contains`] is false.

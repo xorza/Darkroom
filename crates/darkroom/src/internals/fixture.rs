@@ -12,7 +12,7 @@ use scenarium::{
 };
 
 use crate::core::document::internals::{DocumentFixture, insert_compound};
-use crate::core::io::document::internals::save;
+use crate::core::document_file::internals::save;
 use crate::core::runtime_library::RuntimeLibrary;
 
 /// A project of one node of each func named, from the editor's own library, saved as

@@ -2,14 +2,13 @@
 //! together so one can be handed out from a `&mut` borrow. One level up from [`DocumentFixture`].
 
 use palantir::ColorScheme;
-use scenarium::{GraphId, Library, Node, NodeId, ProgramId, RunPhase, RunSummary};
+use scenarium::{GraphId, Library, Node, NodeId, RunSummary};
 
-use crate::core::document::internals::{self, DocumentFixture};
+use crate::core::document::internals::DocumentFixture;
 use crate::core::document::item_id::ItemId;
-use crate::core::edit::document_queue::DocumentQueue;
-use crate::core::edit::replace_plan::ReplacePlan;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::edit::replace_plan;
 use crate::core::open_document::OpenDocument;
+use crate::core::preferences::Preferences;
 use crate::core::shared_library::SharedLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::wake;
@@ -31,6 +30,7 @@ pub(crate) struct GraphCtxFixture {
     pub(crate) previews: PreviewStore,
     pub(crate) shared: SharedLibrary,
     pub(crate) theme: Theme,
+    pub(crate) preferences: Preferences,
 }
 
 impl Default for GraphCtxFixture {
@@ -42,6 +42,7 @@ impl Default for GraphCtxFixture {
             previews: PreviewStore::new(wake::internals::noop()),
             shared: SharedLibrary::default(),
             theme: Theme::new(ColorScheme::Dark),
+            preferences: Preferences::default(),
         }
     }
 }
@@ -67,11 +68,6 @@ impl GraphCtxFixture {
         self
     }
 
-    /// The `i`th node in placement order, as [`DocumentFixture::node`].
-    pub(crate) fn node(&self, i: usize) -> NodeId {
-        internals::nth_in_paint_order(&self.open.document().main_view, i)
-    }
-
     /// Take in `summary` as the completed run of the document's nodes it names.
     pub(crate) fn complete(&mut self, summary: RunSummary) {
         self.worker_record.complete(
@@ -82,20 +78,9 @@ impl GraphCtxFixture {
         );
     }
 
-    /// Take in `phase` as the worker's report on `node`.
-    pub(crate) fn progress(&mut self, node: ProgramId, phase: RunPhase) {
-        self.worker_record
-            .progress(self.open.document(), &self.library, node, phase);
-    }
-
     /// Put `with` in place of `node_id` of `graph`, as the Replace dialog does.
     pub(crate) fn replace(&mut self, graph: GraphId, node_id: NodeId, with: Node) {
-        let document = self.open.document();
-        let plan = ReplacePlan::propose(document, graph, &self.library, node_id, with)
-            .expect("the graph holds the node and resolves the new one");
-        let mut queue = DocumentQueue::default();
-        queue.push_graph(graph, plan.intent());
-        let _ = self.open.drain_requests(&mut queue, &self.library);
+        replace_plan::test_internals::replace(&mut self.open, &self.library, graph, node_id, with);
     }
 
     /// The context over the main graph, from an [`AppCtx`] at its defaults.
@@ -115,16 +100,17 @@ impl GraphCtxFixture {
             previews,
             shared,
             theme,
+            preferences,
         } = self;
-        let app = AppCtx::new(
+        let app = AppCtx {
             theme,
             library,
             worker_record,
             previews,
             shared,
-            RunMode::default(),
-            None,
-        );
-        DocCtx::new(app, open)
+            preferences,
+            job: None,
+        };
+        DocCtx { app, open }
     }
 }

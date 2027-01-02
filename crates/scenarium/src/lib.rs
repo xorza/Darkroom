@@ -39,7 +39,7 @@ pub use decl::func::{Func, FuncBehavior};
 pub use decl::port_map::{NodeRemap, PortMap, PortMapError};
 pub use decl::ports::error::{BindingRejection, PortList, PortsError};
 pub use decl::ports::{EventDecl, InputDecl, Numbered, OutputDecl, Ports};
-pub use decl::saved_decl::{SavedDecl, SavedEvent, SavedInput, SavedPort, ShownPort};
+pub use decl::saved_decl::{SavedDecl, SavedEvent, SavedInput, SavedPort, ShownPort, ShownTrigger};
 pub use decl::value_domain::ValueDomain;
 pub use decl::value_domain::float_span::FloatSpan;
 pub use decl::value_domain::int_span::IntSpan;
@@ -52,29 +52,28 @@ pub use exec::cache::runtime_cache::error::{
     CacheFlushUnsupported, CacheNodeError, CacheNodeFailure,
 };
 pub use exec::compile::Compiler;
-pub use exec::compile::compiled_graph::CompiledGraph;
+pub use exec::compile::compiled_graph::{CompiledGraph, ProgramNode};
 pub use exec::compile::output_tap::OutputTap;
-pub use exec::error::{ExecError, ExecResult, RunError};
+pub use exec::error::RunError;
 pub use exec::report::node_status::NodeExecStatus;
 pub use exec::report::node_status::NodeStatus;
 pub use exec::report::run_reporter::RunPhase;
 pub use graph::Graph;
 pub use graph::binding::Binding;
 pub use graph::compound::{Compound, CompoundDecl, CompoundRef};
-pub use graph::detached::{DetachedGhost, DetachedNode, DetachedNodeParts};
+pub use graph::detached::DetachedNode;
 pub use graph::error::{
-    BindRejection, DetachReason, DetachedNodeError, GhostSubscriptionRejection,
-    GraphSetValidationError, GraphValidationError, PlacementRejection, SubscriptionRejection,
-    Unresolved,
+    BindRejection, DetachReason, GhostSubscriptionRejection, GraphSetValidationError,
+    GraphValidationError, PlacementRejection, SubscriptionRejection, Unresolved,
 };
-pub use graph::ghost_node::GhostNode;
+pub use graph::ghost_node::{GhostNode, NodeState};
 pub use graph::ghost_wiring::{
     GhostBinding, GhostSource, GhostSubscription, GhostWiring, InputState, SubscriptionState,
 };
-pub use graph::graph_set::GraphSet;
 pub use graph::graph_set::digest::CompoundDigest;
 pub use graph::graph_set::program_shape::ProgramShape;
 pub use graph::graph_set::unknown_type::{InterfacePort, UnknownType};
+pub use graph::graph_set::{ConstHome, GraphSet};
 pub use graph::interface::EventPorts;
 pub use graph::interface::Interface;
 pub use graph::interface_change::{ChangeSide, InterfaceChange, RefusedFate, WiringChange};

@@ -53,7 +53,7 @@ pub(crate) fn are_held(window: &Window, status: &StatusLog) -> bool {
 
 /// Record the notes over the lower left of the stack being recorded.
 pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: &StatusLog) {
-    let theme = ctx.theme();
+    let theme = ctx.app.theme;
     Panel::vstack()
         .align(Align::BOTTOM_LEFT)
         .padding(theme.space.md)
@@ -66,7 +66,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: DocCtx<'_>, status: &StatusLog) {
 }
 
 fn note(ui: &mut Ui, ctx: DocCtx<'_>, message: StatusMessage<'_>) {
-    let theme = ctx.theme();
+    let theme = ctx.app.theme;
     let StatusMessage {
         family,
         severity,
@@ -99,7 +99,7 @@ fn note(ui: &mut Ui, ctx: DocCtx<'_>, message: StatusMessage<'_>) {
 }
 
 fn close_button(ui: &mut Ui, ctx: DocCtx<'_>, family: StatusFamily) -> Response {
-    let theme = ctx.theme();
+    let theme = ctx.app.theme;
     IconButton::press(Icon::Cross, close_wid(family), theme.ink.text, "Close")
         .show(ui, theme)
         .on_click(ui, move |_| UiAction::App(AppCommand::CloseNote(family)))
@@ -113,13 +113,13 @@ fn cause_link(ui: &mut Ui, ctx: DocCtx<'_>, cause: ProgramId) {
     let Some(graph) = document.graphs.graph_at(cause.path()) else {
         return;
     };
-    let Some(name) = document.node_name(ctx.library(), graph, cause.node_id()) else {
+    let Some(name) = document.node_name(ctx.app.library, graph, cause.node_id()) else {
         return;
     };
     let text = fmt!(ui, "Show {name}");
     let (path, node_id) = (cause.path(), cause.node_id());
     Link::new(CAUSE_LINK_WID, text)
-        .show(ui, ctx.theme())
+        .show(ui, ctx.app.theme)
         .on_click(ui, move |_| {
             UiAction::navigate(match graph {
                 GraphId::Compound(compound) => Navigation::Enter {

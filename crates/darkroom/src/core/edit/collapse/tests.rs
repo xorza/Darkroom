@@ -15,6 +15,7 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::collapse::{CollapseRefusal, collapse, expand};
 use crate::core::edit::document_queue::DocumentQueue;
+use crate::core::edit::landing::Landing;
 use crate::core::open_document::OpenDocument;
 
 fn chain() -> DocumentFixture {
@@ -617,7 +618,7 @@ fn a_collapse_orders_its_ports_down_the_canvas() {
     let plan = collapse(&document, GraphId::Main, &library, &selection)
         .unwrap()
         .unwrap();
-    plan.commit(&mut document, &library, &mut Vec::new())
+    plan.commit(&mut document, &library, &mut Landing::default())
         .unwrap();
     let main = document.graphs.main();
     let instance = main.iter().find(|node| node.compound().is_some()).unwrap();

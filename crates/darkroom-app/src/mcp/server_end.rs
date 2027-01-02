@@ -7,9 +7,8 @@ use crate::mcp::session_thread::Ended;
 #[derive(Clone, Debug)]
 pub(crate) enum ServerEnd {
     ClientLeft,
+    /// The session is over, or never was.
     Session(Ended),
-    /// There never was a session.
-    NotStarted,
     /// The window the server runs beside is gone, and the process ends once the answers are written.
     WindowClosed,
 }
@@ -48,7 +47,7 @@ impl ServeUntil {
     pub(crate) const fn ends_at(self, end: &ServerEnd) -> bool {
         match end {
             ServerEnd::ClientLeft | ServerEnd::WindowClosed => true,
-            ServerEnd::Session(_) | ServerEnd::NotStarted => matches!(self, Self::SessionOrClient),
+            ServerEnd::Session(_) => matches!(self, Self::SessionOrClient),
         }
     }
 }

@@ -48,7 +48,7 @@ pub(crate) fn serve_headless(
         ServerEnd::ClientLeft
         | ServerEnd::WindowClosed
         | ServerEnd::Session(Ended::Quit | Ended::Closed) => ExitCode::SUCCESS,
-        ServerEnd::NotStarted | ServerEnd::Session(Ended::Panic(_)) => ExitCode::FAILURE,
+        ServerEnd::Session(Ended::NotStarted(_) | Ended::Panic(_)) => ExitCode::FAILURE,
     }
 }
 

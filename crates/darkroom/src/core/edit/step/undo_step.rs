@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::document::Document;
 use crate::core::document::touched::Touched;
 use crate::core::edit::step::change::Direction;
-use crate::core::edit::step::graph_step::GraphStep;
+use crate::core::edit::step::graph_patch::GraphPatch;
 use crate::core::edit::step::set_compound::SetCompound;
 use crate::core::edit::step::set_compound_name::SetCompoundName;
 use crate::core::edit::step::set_definition::SetDefinition;
@@ -28,7 +28,7 @@ use crate::core::edit::step_facts::StepFacts;
 pub(crate) enum UndoStep {
     Graph {
         graph: GraphId,
-        step: GraphStep,
+        patch: GraphPatch,
     },
     /// Boxed: a whole definition is several times the size of every other step.
     Compound(Box<SetCompound>),
@@ -45,14 +45,6 @@ impl UndoStep {
         self.write(document, Direction::Forward);
     }
 
-    /// Apply this step to `document` and push it onto `steps`, unless it changes nothing.
-    pub(crate) fn land(self, document: &mut Document, steps: &mut Vec<Self>) {
-        if !self.is_noop() {
-            self.apply(document);
-            steps.push(self);
-        }
-    }
-
     /// Write the "from" half to `document`, restoring the state before [`Self::apply`].
     pub(crate) fn revert(&self, document: &mut Document) {
         self.write(document, Direction::Backward);
@@ -60,7 +52,7 @@ impl UndoStep {
 
     fn write(&self, document: &mut Document, dir: Direction) {
         match self {
-            Self::Graph { graph, step } => step.kind().write(document, *graph, dir),
+            Self::Graph { graph, patch } => patch.write(document, *graph, dir),
             Self::Compound(step) => step.write(document, dir),
             Self::Interface(step) => step.write(document, dir),
             Self::CompoundName(step) => step.write(document, dir),
@@ -71,7 +63,7 @@ impl UndoStep {
 
     pub(crate) fn is_noop(&self) -> bool {
         match self {
-            Self::Graph { step, .. } => step.kind().is_noop(),
+            Self::Graph { patch, .. } => patch.is_noop(),
             // A definition always comes or goes.
             Self::Compound(_) => false,
             Self::Interface(step) => step.is_noop(),
@@ -83,57 +75,35 @@ impl UndoStep {
 
     pub(crate) fn facts(&self) -> StepFacts {
         match self {
-            Self::Graph { graph, step } => StepFacts {
+            Self::Graph { graph, patch } => StepFacts {
+                reach: patch.reach(),
                 touched: Touched::Graph(*graph),
-                ..step.kind().facts()
             },
             Self::Compound(step) => step.facts(),
             Self::Interface(step) => step.facts(),
             Self::CompoundName(step) => step.facts(),
-            // A side holds no node and no port, but the copy's last share.
-            Self::Side(_) => StepFacts {
-                saved: true,
-                definition: true,
-                ..StepFacts::NONE
-            },
+            Self::Side(step) => step.facts(),
             Self::Definition(step) => step.facts(),
         }
     }
 
-    /// Whether `next`, a later step of the same held gesture, is a frame of this one, which
-    /// [`Self::absorb`] folds in: the same kind on the same graph.
-    pub(crate) fn absorbs(&self, next: &Self) -> bool {
-        match (self, next) {
-            (
-                Self::Graph { graph, step },
-                Self::Graph {
-                    graph: next_graph,
-                    step: next,
-                },
-            ) => graph == next_graph && step.absorbs(next),
-            _ => false,
-        }
-    }
-
-    /// Fold `next`, a later frame of the same held gesture, into this step: keep this step's
-    /// "from" half and adopt `next`'s "to" half.
-    ///
-    /// # Panics
-    ///
-    /// If the two are not frames of one gesture on one graph; a mismatch is the caller's bug.
-    pub(crate) fn absorb(&mut self, next: &Self) {
-        let (
-            Self::Graph { graph, step },
-            Self::Graph {
-                graph: next_graph,
-                step: next,
-            },
-        ) = (self, next)
-        else {
-            panic!("a gesture folds frames of one graph's edits");
+    /// Fold `next`, a later edit of the same held gesture, into this step where both edit one
+    /// graph: each thing keeps what it held before this step and takes what `next` leaves. `next`
+    /// back where they do not.
+    pub(crate) fn absorb(&mut self, next: Self) -> Result<(), Self> {
+        let Self::Graph { graph, patch } = self else {
+            return Err(next);
         };
-        assert_eq!(graph, next_graph, "a gesture folds frames of one graph");
-        step.absorb(next);
+        match next {
+            Self::Graph {
+                graph: later,
+                patch: next,
+            } if *graph == later => {
+                patch.absorb(next);
+                Ok(())
+            }
+            next => Err(next),
+        }
     }
 }
 

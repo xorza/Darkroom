@@ -41,6 +41,15 @@ impl<'a> From<&'a SavedPort> for ShownPort<'a> {
     }
 }
 
+/// What a trigger shows by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShownTrigger<'a> {
+    /// Its node alone.
+    Own,
+    /// An event of the interface the node passes out.
+    Event(&'a str),
+}
+
 /// An input as its declaration last showed it, with the default it gave a new node. Flat, as a
 /// file writes one for each input of each func it names.
 ///

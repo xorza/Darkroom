@@ -11,10 +11,12 @@ use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::chip::{Chip, ChipFace};
 use crate::gui::widgets::icon::Icon;
 
-/// Record the chip of `tab`'s pane: Back, in a word, while the pane fills the window, as no tab strip
-/// shows a way out then.
+/// Record the chip of `tab`'s pane: Back, in a word, while the pane fills the window, as no tab
+/// strip shows a way out then. It fills its own pane, where the command picks one, so the command
+/// gives it the words and the chord alone.
 pub(crate) fn show(ui: &mut Ui, theme: &Theme, wid: WidgetId, document: &Document, tab: TabRef) {
-    let chip = Chip::command(wid, Command::FillWindow);
+    let command = Command::FillWindow;
+    let chip = Chip::new(wid, command.spec().label).shortcut(command.keys());
     if document.workspace().filled() == Some(tab) {
         chip.word(ChipFace::IconAndWord, "Back")
             .show_icon(ui, theme, Icon::Shrink)

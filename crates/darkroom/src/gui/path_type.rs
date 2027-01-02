@@ -1,9 +1,6 @@
 //! [`PathType`]: a port type that names a path, as its pick button and dialog take it.
 
-use std::fmt;
-use std::fmt::{Display, Formatter};
-
-use scenarium::{DataType, FileKind, FileKindId, FileMode, GraphSet, Library};
+use scenarium::{DataType, FileKind, FileKindId, FileMode, Library};
 
 /// A port type that names a path: a directory, or a file of a registered kind taken as its mode
 /// says. What the pick button reads and which dialog it opens, parsed once off a [`DataType`].
@@ -54,53 +51,6 @@ impl PathType {
             Self::File { kind, .. } => library.file_kind(kind).map_or(&[], FileKind::extensions),
         }
     }
-
-    pub(crate) const fn label<'a>(
-        self,
-        graphs: &'a GraphSet,
-        library: &'a Library,
-    ) -> PathLabel<'a> {
-        PathLabel {
-            path_type: self,
-            graphs,
-            library,
-        }
-    }
-}
-
-/// A path type as a tooltip names it, rendered on demand: `Directory`, or the kind's name, how
-/// the port takes it and the extensions its dialog lists, as `Image · file (png, tif)`.
-#[derive(Debug)]
-pub(crate) struct PathLabel<'a> {
-    path_type: PathType,
-    graphs: &'a GraphSet,
-    library: &'a Library,
-}
-
-impl Display for PathLabel<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let PathType::File { kind, mode } = self.path_type else {
-            return f.write_str(self.library.type_name(DataType::Dir));
-        };
-        let how = match mode {
-            FileMode::Open => "file",
-            FileMode::OpenMany => "files",
-            FileMode::Save => "save path",
-        };
-        let name = self
-            .graphs
-            .type_name(self.library, DataType::File { kind, mode });
-        write!(f, "{name} · {how}")?;
-        // Written one at a time, not `join`ed, which would build the intermediate string.
-        if let Some((first, rest)) = self.path_type.extensions(self.library).split_first() {
-            write!(f, " ({first}")?;
-            for extension in rest {
-                write!(f, ", {extension}")?;
-            }
-            f.write_str(")")?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -144,33 +94,5 @@ mod tests {
         assert_eq!(open(image).extensions(&library), ["png", "tif"]);
         assert!(open(unknown).extensions(&library).is_empty());
         assert!(PathType::Dir.extensions(&library).is_empty());
-    }
-
-    /// A tooltip names the kind, how the port takes it and the extensions, the separator only
-    /// *between* them; a kind with none, or one the library does not register, lists none.
-    #[test]
-    fn a_label_names_the_kind_its_mode_and_extensions() {
-        let [image, any, unknown] = [1, 2, 3].map(FileKindId::from_u128);
-        let mut library = Library::default();
-        library.add_file_kind(image, FileKind::new("Image", ["fit", "fits", "raf"]));
-        library.add_file_kind(any, FileKind::new("File", Vec::<&str>::new()));
-        let graphs = scenarium::GraphSet::default();
-        let label = |data_type| {
-            PathType::of(data_type)
-                .unwrap()
-                .label(&graphs, &library)
-                .to_string()
-        };
-        let file = |kind, mode| DataType::File { kind, mode };
-        assert_eq!(label(DataType::Dir), "Directory");
-        assert_eq!(
-            label(file(image, FileMode::OpenMany)),
-            "Image · files (fit, fits, raf)"
-        );
-        assert_eq!(label(file(any, FileMode::Open)), "File · file");
-        assert_eq!(
-            label(file(unknown, FileMode::Save)),
-            "Unknown Type · save path"
-        );
     }
 }

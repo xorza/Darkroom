@@ -13,26 +13,27 @@ use crate::gui::pane::fill_chip;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};
-use crate::gui::widgets::chip::Chip;
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::{pill, support};
 
-/// Record the bar over the lower right of the stack being recorded.
-pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-    let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
+/// Record the bar over the lower right of the stack being recorded, `zoom` being the one the canvas
+/// draws at.
+pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>, zoom: f32) {
+    let (graph, theme) = (graph_ctx.graph(), graph_ctx.app.theme);
     let place = Panel::zstack()
         .id(wid::zoom_bar(graph))
         .align(Align::BOTTOM_RIGHT)
         .margin(theme.space.sm);
     pill::show(ui, theme, place, |ui| {
-        Chip::command(wid::zoom_bar(graph).with("fit"), Command::ZoomToFit)
+        let fit = wid::zoom_bar(graph).with("fit");
+        command_menu::chip(graph_ctx, fit, Command::ZoomToFit)
             .show_icon(ui, theme, Icon::Fit)
             .on_click(ui, move |click| UiAction::PaneCommand {
                 graph,
                 command: Command::ZoomToFit,
                 at: click.at,
             });
-        zoom_control(ui, graph_ctx);
+        zoom_control(ui, graph_ctx, zoom);
         let chip = wid::zoom_bar(graph).with("fill");
         fill_chip::show(ui, theme, chip, graph_ctx.document(), TabRef::Graph(graph));
     });
@@ -42,14 +43,14 @@ pub(super) fn show(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
 /// figures, which opens the camera's commands beside itself on a click. A drag on it is
 /// [`CameraGesture`](crate::gui::pane::graph_ui::gesture::pan_zoom::camera_gesture::CameraGesture)'s;
 /// it ends without the click, so it opens no menu.
-fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-    let (graph, theme) = (graph_ctx.graph(), graph_ctx.theme());
+fn zoom_control(ui: &mut Ui, graph_ctx: GraphCtx<'_>, zoom: f32) {
+    let (graph, theme) = (graph_ctx.graph(), graph_ctx.app.theme);
     let wid = wid::zoom_control(graph);
     let label_w = ui
         .probe_text(TextRun::new(WIDEST_ZOOM, theme.text.figure.font()))
         .size()
         .w;
-    let zoom = Percent::new(graph_ctx.view().viewport.zoom);
+    let zoom = Percent::new(zoom);
     let control = Button::new(fmt!(ui, "{zoom}"))
         .id(wid)
         .style(&support::readout_button(theme))
@@ -93,7 +94,6 @@ mod tests {
     use scenarium::GraphId;
 
     use crate::core::document::internals::DocumentFixture;
-    use crate::gui::pane::graph_ui::canvas;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::theme::Theme;
 
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(h.ui.rect(wid::pane_header(GraphId::Main)), None);
         let bar = h.ui.rect(wid::zoom_bar(GraphId::Main)).expect("the bar");
         let canvas =
-            h.ui.rect(canvas::outer_wid(GraphId::Main))
+            h.ui.rect(wid::outer_canvas(GraphId::Main))
                 .expect("the canvas");
         let margin = Theme::new(ColorScheme::Dark).space.sm;
         assert_eq!(bar.max(), canvas.max() - Vec2::splat(margin));
@@ -131,17 +131,17 @@ mod tests {
                 .find(|widget| widget.text.starts_with(label))
                 .expect("the zoom control lists Zoom to Fit");
         h.ui.click(row.id);
-        let before = h.session.open.document().main_view.viewport;
+        let before = h.shell.session.open.document().main_view.viewport;
         h.frame();
-        let fitted = h.session.open.document().main_view.viewport;
+        let fitted = h.shell.session.open.document().main_view.viewport;
         assert_ne!(fitted, before);
 
-        let viewport = &mut h.session.open.document_mut().main_view.viewport;
+        let viewport = &mut h.shell.session.open.document_mut().main_view.viewport;
         viewport.pan += Vec2::new(300.0, 0.0);
         h.prime(2);
         h.ui.click(wid::zoom_bar(GraphId::Main).with("fit"));
         h.prime(2);
-        assert_eq!(h.session.open.document().main_view.viewport, fitted);
+        assert_eq!(h.shell.session.open.document().main_view.viewport, fitted);
     }
 
     /// A drag on the zoom control zooms the camera, 200 px right from 100 % to 200 %, then 400 px
@@ -165,7 +165,7 @@ mod tests {
             h.prime(2);
             h.ui.release(PointerButton::Left);
             h.prime(2);
-            h.session.open.document().main_view.viewport.zoom
+            h.shell.session.open.document().main_view.viewport.zoom
         };
         assert_eq!(drag(&mut h, Vec2::new(200.0, 0.0)), 2.0);
         assert_eq!(drag(&mut h, Vec2::new(0.0, 400.0)), 0.5);
@@ -210,9 +210,9 @@ mod tests {
             .insert(ItemId::Node(node));
         let mut h = SessionHarness::new(fixture);
         h.prime(2);
-        let start = h.session.open.document().main_view.viewport;
+        let start = h.shell.session.open.document().main_view.viewport;
         let view = |h: &SessionHarness| {
-            let view = &h.session.open.document().main_view;
+            let view = &h.shell.session.open.document().main_view;
             (view.viewport, view.selected.contains(&ItemId::Node(node)))
         };
         let at =

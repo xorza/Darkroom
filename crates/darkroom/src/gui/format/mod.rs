@@ -4,7 +4,6 @@
 
 pub(crate) mod bytes;
 pub(crate) mod elapsed;
-pub(crate) mod gesture_keys;
 pub(crate) mod path_preview;
 pub(crate) mod percent;
 pub(crate) mod pixel_size;

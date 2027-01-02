@@ -1,24 +1,23 @@
 //! [`Shot`]: a picture of the window as a user's capture gives it, sized for an agent to read,
 //! with a legend of where each node and port is in it.
 
+use std::fmt::Write as _;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use glam::UVec2;
 use palantir::ShownFrame;
-use palantir::{AgentWindow, DockView, Found, Image, LocateError, PlayError, Rect, Screenshot};
+use palantir::{AgentWindow, Image, LocateError, PlayError, Rect, Screenshot};
 use serde::Serialize;
 
+use crate::core::document::port_ref::PortRef;
 use crate::core::document::tab_ref::TabRef;
 use crate::driver::error::DriverError;
 use crate::driver::locator::{self, EditorTarget, Locator};
 use crate::driver::shot_files::ShotFiles;
-use crate::driver::state;
+use crate::driver::state::GraphNames;
 use crate::gui::app::App;
-use crate::gui::main_window::MainWindow;
-use crate::gui::main_window::dock_panes;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::PortRef;
 
 /// The characters of a region's name a shot's file name keeps: with its number and kind, well
 /// under the 255 bytes a file name may take.
@@ -32,18 +31,20 @@ pub const NODE_MARGIN: f32 = 24.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorRegion {
     Window,
-    /// The pane whose visible tab has this name, with its tab strip.
-    Pane(String),
-    /// A node's body, by its name or its id, and [`NODE_MARGIN`] around it.
-    Node(String),
+    /// The pane whose visible tab is named `name`, with its tab strip, the match at `nth` of
+    /// several.
+    Pane {
+        name: String,
+        nth: Option<usize>,
+    },
+    /// The body of `node`, a node's name or its id, and [`NODE_MARGIN`] around it, the match at
+    /// `nth` of several.
+    Node {
+        node: String,
+        nth: Option<usize>,
+    },
     /// A rect of the graph canvas, in the canvas's own coordinates, where nodes are placed.
     World(Rect),
-    /// The match at `index`, from 0, of a region several places have the name of. Of one inside
-    /// another the outer index counts, as of [`Locator::with_nth`].
-    Nth {
-        of: Box<Self>,
-        index: usize,
-    },
 }
 
 /// A picture of the window.
@@ -59,7 +60,7 @@ pub struct Shot {
 /// Where one node shows in a [`Shot`], a ghost node with no ports.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LegendNode {
-    /// The graph whose pane shows it, `main` or the compound's name; a locator reaches the nodes of
+    /// The graph whose pane shows it, `Main` or the compound's name; a locator reaches the nodes of
     /// the active one.
     pub graph: String,
     pub name: String,
@@ -83,43 +84,29 @@ impl EditorRegion {
         app: &App,
         frame: ShownFrame<'_>,
     ) -> Result<Option<Rect>, DriverError> {
-        self.resolve(app, frame, None)
-    }
-
-    /// [`Self::rect`] of the match at `nth`, or of the only one for none.
-    fn resolve(
-        &self,
-        app: &App,
-        frame: ShownFrame<'_>,
-        nth: Option<usize>,
-    ) -> Result<Option<Rect>, DriverError> {
+        let find = |place, nth: &Option<usize>| {
+            let place = Locator::app(place);
+            let place = match *nth {
+                None => place,
+                Some(nth) => place.with_nth(nth),
+            };
+            place.find(app, frame).map(|found| found.rect)
+        };
         match self {
-            Self::Window => {
-                self.refuse_past_one(nth)?;
-                Ok(None)
+            Self::Window => Ok(None),
+            Self::Pane { name, nth } => Ok(Some(find(EditorTarget::Pane(name.clone()), nth)?)),
+            Self::Node { node, nth } => {
+                let card = find(EditorTarget::NodeFrame(node.clone()), nth)?;
+                Ok(Some(card.inflated(NODE_MARGIN)))
             }
-            Self::Pane(name) => pane(app, frame, name, nth).map(Some),
-            Self::Node(node) => {
-                let card = Locator::app(EditorTarget::NodeFrame(node.clone()));
-                let card = match nth {
-                    None => card,
-                    Some(index) => card.with_nth(index),
-                };
-                Ok(Some(card.find(app, frame)?.rect.inflated(NODE_MARGIN)))
-            }
-            Self::Nth { of, index } => of.resolve(app, frame, Some(nth.unwrap_or(*index))),
             Self::World(world) => {
-                self.refuse_past_one(nth)?;
+                let place =
+                    locator::canvas_place(app, frame).ok_or_else(|| LocateError::OffScreen {
+                        locator: format!("{self:?}"),
+                    })?;
                 // On or off the canvas: the picture is what of the rect shows.
-                let point = |at| {
-                    locator::canvas_point(app, frame, at)
-                        .map(|point| point.at)
-                        .ok_or_else(|| LocateError::OffScreen {
-                            locator: format!("{self:?}"),
-                        })
-                };
-                let min = point(world.min)?;
-                let max = point(world.max())?;
+                let min = place.window_point(world.min);
+                let max = place.window_point(world.max());
                 // Not `from_min_max`: a rect of negative size is a caller's empty region.
                 let size = max - min;
                 // A finite rect of the canvas can overflow under the camera.
@@ -133,21 +120,10 @@ impl EditorRegion {
         }
     }
 
-    /// Refuse an index past the one match this region has.
-    fn refuse_past_one(&self, nth: Option<usize>) -> Result<(), LocateError> {
-        if nth.is_some_and(|index| index > 0) {
-            return Err(LocateError::NoNth {
-                locator: format!("{self:?}"),
-                count: 1,
-            });
-        }
-        Ok(())
-    }
-
     /// The name a shot of this region is written under: lowercase letters, digits and dashes, a
     /// name cut at [`SLUG_NAME_CUT`] characters so the file name fits every file system.
     pub(crate) fn slug(&self) -> String {
-        let named = |kind: &str, name: &str| {
+        let named = |kind: &str, name: &str, nth: &Option<usize>| {
             let mut slug = format!("{kind}-");
             slug.extend(name.chars().take(SLUG_NAME_CUT).map(|c| {
                 if c.is_ascii_alphanumeric() {
@@ -156,64 +132,18 @@ impl EditorRegion {
                     '-'
                 }
             }));
+            if let Some(nth) = nth {
+                write!(slug, "-{nth}").expect("a `String` takes any text");
+            }
             slug
         };
         match self {
             Self::Window => "window".to_string(),
-            Self::Pane(name) => named("pane", name),
-            Self::Node(name) => named("node", name),
+            Self::Pane { name, nth } => named("pane", name, nth),
+            Self::Node { node, nth } => named("node", node, nth),
             Self::World(_) => "world".to_string(),
-            Self::Nth { of, index } => format!("{}-{index}", of.slug()),
         }
     }
-}
-
-/// The pane rect of the group that shows whose visible tab is named `name`: the one at `nth`, or
-/// the only one for none.
-fn pane(
-    app: &App,
-    frame: ShownFrame<'_>,
-    name: &str,
-    nth: Option<usize>,
-) -> Result<Rect, DriverError> {
-    let document = app.open_document().document();
-    let layout = document.workspace().layout();
-    let locator = format!("{:?}", EditorRegion::Pane(name.to_string()));
-    let label = |tab: TabRef| dock_panes::tab_label(document, app.library(), tab).to_string();
-    let mut named = layout
-        .groups()
-        .filter(|group| label(group.active_tab()) == name)
-        .peekable();
-    if named.peek().is_none() {
-        return Err(LocateError::NotFound {
-            locator,
-            nearest: document.workspace().shown_tabs().map(label).collect(),
-        }
-        .into());
-    }
-    let shown: Vec<Rect> = named
-        .filter_map(|group| {
-            let pane = if document.workspace().filled() == Some(group.active_tab()) {
-                MainWindow::FILLED_WID
-            } else {
-                DockView::pane_id(MainWindow::DOCK_WID, group.id())
-            };
-            locator::visible(frame.response_for(pane).rect)
-        })
-        .collect();
-    let found = match (nth, shown.as_slice()) {
-        (_, []) => Err(LocateError::OffScreen { locator }),
-        (None, [one]) => Ok(*one),
-        (None, _) => Err(LocateError::Ambiguous {
-            locator,
-            matches: shown.iter().copied().map(Found::center_of).collect(),
-        }),
-        (Some(index), _) => shown.get(index).copied().ok_or(LocateError::NoNth {
-            locator,
-            count: shown.len(),
-        }),
-    };
-    Ok(found?)
 }
 
 /// A picture of a screenshot, fitted, and the legend of what it shows, which the driver encodes.
@@ -293,7 +223,7 @@ fn legend(
     for id in document.workspace().shown_tabs().filter_map(TabRef::graph) {
         let graph = document.graphs.graph(id);
         let scope = document.graphs.scope(app.library(), id);
-        for (node_id, title) in state::cards(graph, scope) {
+        for (node_id, title) in GraphNames::of(document, app.library(), id).cards() {
             let Some(rect) = place(frame.response_for(wid::body(id, node_id)).rect) else {
                 continue;
             };
@@ -304,7 +234,7 @@ fn legend(
                 })
             };
             let mut node = LegendNode {
-                graph: state::graph_name(document, id).to_owned(),
+                graph: document.graph_name(id).to_owned(),
                 name: title.to_owned(),
                 rect,
                 inputs: Vec::new(),
@@ -338,25 +268,21 @@ mod tests {
     /// and the first 64 characters of a longer name; a region with no name is its kind.
     #[test]
     fn a_slug_names_the_region_in_a_file_name() {
-        let long = "a".repeat(100);
+        let pane = |name: &str, nth| EditorRegion::Pane {
+            name: name.to_owned(),
+            nth,
+        };
+        let node = |node: &str| EditorRegion::Node {
+            node: node.to_owned(),
+            nth: None,
+        };
+        let long = format!("node-{}", "a".repeat(64));
         for (region, slug) in [
-            (EditorRegion::Window, "window".to_string()),
-            (
-                EditorRegion::Node("Brightness / Contrast".to_string()),
-                "node-brightness---contrast".to_string(),
-            ),
-            (
-                EditorRegion::Pane("Graph é".to_string()),
-                "pane-graph--".to_string(),
-            ),
-            (EditorRegion::Node(long), format!("node-{}", "a".repeat(64))),
-            (
-                EditorRegion::Nth {
-                    of: Box::new(EditorRegion::Pane("main".to_string())),
-                    index: 1,
-                },
-                "pane-main-1".to_string(),
-            ),
+            (EditorRegion::Window, "window"),
+            (node("Brightness / Contrast"), "node-brightness---contrast"),
+            (pane("Graph é", None), "pane-graph--"),
+            (node(&"a".repeat(100)), &*long),
+            (pane("Main", Some(1)), "pane-main-1"),
         ] {
             assert_eq!(region.slug(), slug, "{region:?}");
         }

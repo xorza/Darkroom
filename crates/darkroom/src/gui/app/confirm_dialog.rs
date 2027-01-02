@@ -2,8 +2,8 @@
 //! footer of buttons, and the rule that ends it.
 
 use palantir::{
-    Button, Configure, InternedStr, Modal, Panel, Scroll, Sizing, Spacing, Text, TextWrap, VAlign,
-    WidgetId,
+    Button, Chrome, Configure, Corners, InternedStr, Modal, Panel, Scroll, Sizing, Spacing, Text,
+    TextWrap, VAlign, WidgetId,
 };
 
 use crate::gui::frame::app_command::AppCommand;
@@ -94,7 +94,7 @@ impl ConfirmDialog<'_> {
                     .padding((inset, theme.space.lg))
                     .gap(theme.space.sm)
                     .child_align(VAlign::Center)
-                    .chrome(theme.dialog_footer_chrome())
+                    .chrome(footer_chrome(theme))
                     .show(ui, |ui| {
                         leading(ui);
                         support::hspacer(ui);
@@ -136,6 +136,18 @@ fn title_measure(theme: &Theme) -> f32 {
     30.0 * theme.font.title
 }
 
+/// A dialog's footer strip: the surround fill, rounded on its bottom two corners at the float
+/// radius less the panel's hairline, so it seats inside that line. The surround the top bar and the
+/// tab strips sit on, as Fluent's dialog sets its commands on a band of their own
+/// ([ContentDialog](https://learn.microsoft.com/windows/apps/design/controls/dialogs-and-flyouts/dialogs)).
+fn footer_chrome(theme: &Theme) -> Chrome {
+    let radius = (theme.radius.float - theme.stroke.hairline).max(0.0);
+    Chrome::rounded(
+        theme.colors.surround_bg,
+        Corners::new(0.0, 0.0, radius, radius),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use crate::gui::frame::app_command::AppCommand;
@@ -146,7 +158,9 @@ mod tests {
     use palantir::WidgetId;
     use palantir::{Checkbox, Chrome, ColorScheme, Configure as _, Corners, Key, Rect};
 
-    use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, part_wid, title_measure};
+    use crate::gui::app::confirm_dialog::{
+        ConfirmDialog, DialogButton, footer_chrome, part_wid, title_measure,
+    };
     use crate::gui::theme::Theme;
     use crate::gui::theme::themes::SchemeTheme;
 
@@ -255,7 +269,7 @@ mod tests {
             "flush at the bottom"
         );
         assert_eq!(
-            theme.dialog_footer_chrome(),
+            footer_chrome(&theme),
             Chrome::rounded(theme.colors.surround_bg, Corners::new(0.0, 0.0, 13.0, 13.0))
         );
 

@@ -6,7 +6,7 @@ use common::{FileLock, TempDir, fs};
 use scenarium::Library;
 
 use crate::core::document::internals::DocumentFixture;
-use crate::core::io::document::error::DocumentSaveError;
+use crate::core::document_file::error::{DocumentSaveError, SaveCause};
 use crate::core::off_frame::OffFrame;
 use crate::core::open_document::{LoadedDocument, OpenDocument};
 use crate::core::recovery::recovery_file::RecoveryFile;
@@ -275,7 +275,10 @@ fn the_end_of_a_write_wakes_the_window() {
     woken.recv_timeout(patience).unwrap();
     assert!(matches!(
         recovery.tick(&open, &library, at(1)),
-        Some(Err(DocumentSaveError::Publish { .. }))
+        Some(Err(DocumentSaveError {
+            cause: SaveCause::Write(_),
+            ..
+        }))
     ));
     assert_eq!(recovery.due(&open, at(1)), Some(at(29)));
 

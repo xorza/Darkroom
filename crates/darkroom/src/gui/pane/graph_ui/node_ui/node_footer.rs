@@ -125,6 +125,7 @@ mod tests {
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
     use crate::gui::theme::Theme;
+    use crate::gui::theme::themes::SchemeTheme;
 
     /// A failed node's footer is one row: the message's first line, the whole message its tooltip,
     /// one label line tall inside the band's padding, no "Failed".
@@ -140,7 +141,7 @@ mod tests {
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let node_id = h.node(0);
-        h.ctx.complete(RunSummary {
+        h.shell.complete(RunSummary {
             nodes: vec![NodeStatus {
                 program_id: ProgramId::from(node_id),
                 status: Some(NodeExecStatus::Errored {
@@ -186,9 +187,11 @@ mod tests {
         let node_id = h.node(0);
         let program_id = ProgramId::from(node_id);
         // Under any content's width, so the footer sizes the node.
-        h.ctx.theme.card.min_width = 2.0 * h.ctx.theme.card.border_width;
+        let mut theme = SchemeTheme::new(ColorScheme::Dark);
+        theme.own.card.min_width = 2.0 * theme.own.card.border_width;
+        h.shell.wear(theme, &mut h.ui.assets());
         let at = Instant::now();
-        h.ctx.progress(program_id, RunPhase::Started { at });
+        h.shell.progress(program_id, RunPhase::Started { at });
         // The spinner's own wakes only paint, so each frame that is read is asked for.
         let record = |h: &mut CanvasHarness| {
             for _ in 0..2 {
@@ -204,7 +207,7 @@ mod tests {
         );
         let mut widths = Vec::new();
         for (done, count) in [(9, "Registering 9 / 80"), (12, "Registering 12 / 80")] {
-            h.ctx.progress(
+            h.shell.progress(
                 program_id,
                 RunPhase::Working(NodeStep {
                     label: "Registering",
@@ -239,7 +242,7 @@ mod tests {
                 .size
                 .h;
         for ram_bytes in [0, 1024] {
-            h.ctx.complete(RunSummary {
+            h.shell.complete(RunSummary {
                 nodes: vec![NodeStatus {
                     program_id: ProgramId::from(node_id),
                     status: Some(NodeExecStatus::Executed { elapsed_secs: 0.25 }),
@@ -271,25 +274,29 @@ mod tests {
     fn a_node_at_its_minimum_width_fills_it_to_the_right_edge() {
         use scenarium::PortId;
 
-        use crate::gui::port_ref::PortRef;
+        use crate::core::document::port_ref::PortRef;
 
         // A glyph hung on the edge lands a fraction of a pixel past it, as an input's circle on
         // the left edge does.
         const SUBPIXEL: f32 = 0.01;
         const MIN_WIDTH: f32 = 320.0;
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
-        let node_id = h.node(0);
         h.prime(2);
-        let natural = h.node_rect(node_id).size.w;
+        let natural = h.node_rect(h.node(0)).size.w;
         assert!(natural < MIN_WIDTH, "{natural}");
-        h.ctx.theme.card.min_width = MIN_WIDTH;
+
+        let mut h = CanvasHarness::new(DocumentFixture::probes(1));
+        let node_id = h.node(0);
+        let mut theme = SchemeTheme::new(ColorScheme::Dark);
+        theme.own.card.min_width = MIN_WIDTH;
+        h.shell.wear(theme, &mut h.ui.assets());
         h.prime(2);
         let body = h.node_rect(node_id);
         assert_eq!(body.size.w, MIN_WIDTH, "{body:?}");
         let footer =
             h.ui.rect(wid::footer(GraphId::Main, node_id))
                 .expect("an idle node has a footer");
-        let stroke = h.ctx.theme.card.border_width;
+        let stroke = h.shell.theme.card.border_width;
         assert_eq!(footer.min.x, body.min.x + stroke, "{footer:?} in {body:?}");
         assert_eq!(
             footer.max().x,

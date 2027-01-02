@@ -11,10 +11,10 @@
 //!   notes](https://blog.comfy.org/p/subgraph-official-release)). Refused: a copy by default, as
 //!   Nuke's Group, where ten copies of one pipeline are ten graphs to fix.
 
-use scenarium::{Compound, CompoundId, GraphId, NodeId};
+use scenarium::{CompoundId, GraphId, NodeId};
 
 use crate::core::document::Document;
-use crate::core::document::compound_side::{CompoundSide, SideMarks};
+use crate::core::document::carried::Carried;
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
@@ -32,20 +32,10 @@ impl MakeUnique {
     /// `None` when they place none, or more than one.
     pub(crate) fn plan(document: &Document, graph: GraphId, instances: &[NodeId]) -> Option<Self> {
         let id = Self::placed(document, graph, instances)?;
-        let original = document.graphs.compound(id)?;
-        let mut compound = Compound::from(original);
-        compound.decl.name = document.free_compound_name(&original.decl.name, None);
-        let held = &document.sides[&id];
-        // Under an id the library does not list, so it shares nothing and follows nothing; a lock is
-        // for every copy.
-        let side = CompoundSide {
-            view: held.view.clone(),
-            through: None,
-            marks: SideMarks {
-                locked: held.marks.locked,
-                ..SideMarks::default()
-            },
-        };
+        document.graphs.compound(id)?;
+        let original = Carried::of(&document.graphs, &document.sides, id);
+        let (mut compound, side) = original.into_parts();
+        compound.decl.name = document.free_compound_name(&compound.decl.name, None);
         let copy = CompoundId::unique();
         let mut plan = Plan::default();
         plan.compound(CompoundIntent::Add(Box::new(NewCompound {
@@ -94,6 +84,7 @@ mod tests {
     use crate::core::edit::document_queue::DocumentQueue;
     use crate::core::edit::error::{EditRefusal, IntentError};
     use crate::core::edit::graph_intent::GraphIntent;
+    use crate::core::edit::landing::Landing;
     use crate::core::edit::make_unique::MakeUnique;
     use crate::core::open_document::OpenDocument;
 
@@ -172,7 +163,7 @@ mod tests {
             } = fixture;
             let MakeUnique { copy, plan } =
                 MakeUnique::plan(&document, GraphId::Main, &[picked]).unwrap();
-            plan.commit(&mut document, &library, &mut Vec::new())
+            plan.commit(&mut document, &library, &mut Landing::default())
                 .unwrap();
             assert_eq!(document.sides[&id].marks, marks);
             assert_eq!(
@@ -186,7 +177,7 @@ mod tests {
                 &mut document,
                 GraphId::Compound(copy),
                 &library,
-                &mut Vec::new(),
+                &mut Landing::default(),
             );
             let why = ReadOnly::Locked;
             let expected = if locked {

@@ -5,7 +5,7 @@ use palantir::{Canvas, Configure, Mesh, RgbaF32, Shape, Size, Sizing, TranslateS
 
 use crate::core::document::viewport::Viewport;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::Ui;
 
 /// Target on-screen dot spacing range, as a multiple of the theme's base spacing. A power-of-2
@@ -51,7 +51,7 @@ impl CanvasBg {
         pane: Size,
     ) {
         let Viewport { pan, zoom } = camera;
-        let theme = graph_ctx.theme();
+        let theme = graph_ctx.app.theme;
         let spacing = theme.canvas.dot_spacing;
         if zoom <= f32::EPSILON || spacing <= f32::EPSILON {
             return;
@@ -71,7 +71,7 @@ impl CanvasBg {
         }
         let mesh = &self.mesh;
         Canvas::new()
-            .id(canvas::dots_wid(graph_ctx.graph()))
+            .id(wid::canvas_dots(graph_ctx.graph()))
             .size(Sizing::FILL)
             .transform(TranslateScale::new(
                 lattice_origin(pan, spacing * scale),

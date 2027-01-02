@@ -5,7 +5,8 @@
 //!
 //! Supports `Int`, `Float`, `Bool`, `String`, and a path (a pick button summarizing the chosen path
 //! or paths). `Enum` and `Custom` render as a dropdown over the type's variants. `Any` renders as a
-//! text field that infers the literal's kind (see [`parse_any`]). `Int` and `Float` are an editable
+//! text field that infers the literal's kind and keeps a path or an enum's value one (see
+//! [`parse_any`]). `Int` and `Float` are an editable
 //! `DragValue`: drag to scrub, click to type.
 //!
 //! Every editor emits **once per committed gesture**, not per frame (drag release, Enter or blur),
@@ -19,7 +20,7 @@ use palantir::{
     Align, Button, Checkbox, ComboBox, Configure, DragValue, Edit, Numeric, Panel, Response,
     Sizing, Text, TextEdit, TextEvent, TextInput, TextWrap, VAlign, WidgetId, fmt,
 };
-use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, ValueDomain};
+use scenarium::{ConstValue, DataType, FloatSpan, IntSpan, Library, PathForm, ValueDomain};
 
 use crate::core::edit::const_target::ConstTarget;
 use crate::gui::format::path_preview::PathPreview;
@@ -74,15 +75,18 @@ impl ConstEditor<'_> {
         // The widget follows the declared port type, not the stored literal's kind: the next commit
         // stores the declared kind.
         match data_type {
-            // An untyped port infers the literal's kind from the text (see `parse_any`), keyed on
-            // the port type so typing "42" then "hello" flips `Int` → `String`.
+            // Several paths are no one line of text.
+            DataType::Any if matches!(value, ConstValue::FsPaths(_)) => {
+                field.read_only(ui, ShownValue(value));
+            }
             DataType::Any => {
                 let shown = fmt!(ui, "{}", AnyText(value));
+                let kind = TextKind::of(value);
                 field
                     .text(ui, shown)
                     .on_commit(ui, move |text| UiAction::SetConst {
                         target,
-                        value: parse_any(&text),
+                        value: parse_any(text, kind),
                     });
             }
             DataType::Int => {
@@ -186,7 +190,7 @@ impl ConstEditor<'_> {
 }
 
 impl<'a> ConstField<'a> {
-    /// A constant of an unregistered type shown as written.
+    /// A constant no editor takes, shown as written.
     fn read_only(self, ui: &mut Ui, shown: ShownValue<'_>) {
         let text = fmt!(ui, "{shown}");
         self.resting(ui, text);
@@ -287,10 +291,40 @@ impl Display for AnyText<'_> {
     }
 }
 
-/// Infers the tightest [`ConstValue`] from `text`: `true`/`false` (any casing) → `Bool`, an `i64` →
-/// `Int`, a *finite* `f64` → `Float` (so `"nan"`/`"inf"` stay text), else `String`, tried in that
-/// order.
-fn parse_any(text: &str) -> ConstValue {
+/// What the text of an `Any` const says beside itself, as no text tells a path or an enum's value
+/// from a string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextKind {
+    Path,
+    Enum,
+    Inferred,
+}
+
+impl TextKind {
+    const fn of(value: &ConstValue) -> Self {
+        match value {
+            ConstValue::FsPath(_) | ConstValue::FsPaths(_) => Self::Path,
+            ConstValue::Enum(_) => Self::Enum,
+            ConstValue::Float(_)
+            | ConstValue::Int(_)
+            | ConstValue::Bool(_)
+            | ConstValue::String(_) => Self::Inferred,
+        }
+    }
+}
+
+/// The constant `text` is, typed over one of `kind`. A path and an enum's value stay what they
+/// were; a path no longer, once the text is relative, which no folder is known to complete. Else
+/// the tightest kind the text reads as: `true`/`false` (any casing) → `Bool`, an `i64` → `Int`, a
+/// *finite* `f64` → `Float` (so `"nan"`/`"inf"` stay text), else `String`, tried in that order.
+fn parse_any(text: String, kind: TextKind) -> ConstValue {
+    match kind {
+        TextKind::Path if PathForm::of(&text) != PathForm::Relative => {
+            return ConstValue::FsPath(text);
+        }
+        TextKind::Enum => return ConstValue::Enum(text),
+        TextKind::Path | TextKind::Inferred => {}
+    }
     if text.eq_ignore_ascii_case("true") {
         return ConstValue::Bool(true);
     }
@@ -305,7 +339,7 @@ fn parse_any(text: &str) -> ConstValue {
     {
         return ConstValue::Float(float);
     }
-    ConstValue::String(text.to_owned())
+    ConstValue::String(text)
 }
 
 /// Drag speed for a float: 1 % of the value's magnitude per logical pixel, and at least 1 % of a

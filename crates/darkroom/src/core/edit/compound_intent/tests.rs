@@ -12,6 +12,8 @@ use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::compound_intent::{CompoundIntent, NewCompound};
 use crate::core::edit::error::{EditRefusal, IntentError};
+use crate::core::edit::landing::{Landing, Losses};
+use crate::core::edit::plan::Plan;
 use crate::core::edit::step::undo_step::UndoStep;
 
 fn commit(
@@ -19,9 +21,9 @@ fn commit(
     library: &Library,
     intent: CompoundIntent,
 ) -> Result<Vec<UndoStep>, IntentError> {
-    let mut steps = Vec::new();
-    intent.commit(document, library, &mut steps)?;
-    Ok(steps)
+    let mut landing = Landing::default();
+    intent.commit(document, library, &mut landing)?;
+    Ok(landing.steps)
 }
 
 fn input(id: u32, name: &str) -> Numbered<InputDecl> {
@@ -82,6 +84,53 @@ fn a_definition_comes_and_goes_with_its_side_unless_placed() {
     );
     UndoStep::revert_all(&added, &mut document);
     assert_eq!(document, empty);
+}
+
+/// What a definition lost on entering counts with its step: a plan refused after it gives both
+/// back, and leaves what landed before the plan.
+#[test]
+fn a_refused_plan_gives_back_what_it_lost() {
+    let DocumentFixture {
+        mut document,
+        library,
+    } = DocumentFixture::default();
+    let [placed, entering, refused] = [1, 2, 3].map(CompoundId::from_u128);
+    insert_compound(
+        &mut document,
+        placed,
+        Compound::new("placed", Interface::default()),
+    );
+    add_instance(&mut document, placed);
+    let add = |id, ghosted| {
+        let compound = Compound::new("inner", Interface::default());
+        CompoundIntent::Add(Box::new(NewCompound {
+            id,
+            side: CompoundSide::new(&compound.graph),
+            compound,
+            library: None,
+            ghosted,
+        }))
+    };
+    let mut landing = Landing::default();
+    let lost = |entered_ghosts| Losses {
+        entered_ghosts,
+        ..Losses::default()
+    };
+    add(entering, 2)
+        .commit(&mut document, &library, &mut landing)
+        .unwrap();
+    assert_eq!((landing.steps.len(), landing.losses), (1, lost(2)));
+
+    let before = document.clone();
+    let mut plan = Plan::default();
+    plan.compound(add(refused, 3));
+    plan.compound(CompoundIntent::Remove { id: placed });
+    assert_eq!(
+        plan.commit(&mut document, &library, &mut landing),
+        Err(EditRefusal::CompoundInUse { uses: 1 }.into())
+    );
+    assert_eq!((landing.steps.len(), landing.losses), (1, lost(2)));
+    assert_eq!(document, before);
 }
 
 /// A reorder of the interface drops nothing and changes no view. A removed port takes the wire on
@@ -350,7 +399,7 @@ fn a_read_only_compound_keeps_its_interface() {
             to: Box::new(inputs(vec![input(1, "a")])),
         };
         assert_eq!(
-            intent.commit(&mut document, &library, &mut Vec::new()),
+            intent.commit(&mut document, &library, &mut Landing::default()),
             Err(IntentError::Refused(EditRefusal::ReadOnly { why }))
         );
         assert_eq!(document, before, "{why:?}");

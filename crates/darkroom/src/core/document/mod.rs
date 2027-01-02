@@ -39,16 +39,18 @@
 //!   instance, which loses work in Blender unless a fake user is set. Cost: a collapse and an
 //!   expand leave one behind.
 
+pub(crate) mod carried;
 pub(crate) mod compound_side;
 pub(crate) mod error;
 pub(crate) mod free_name;
-pub(crate) mod graph_revision;
 pub(crate) mod graph_view;
 pub(crate) mod inspect_target;
 pub(crate) mod item_id;
 pub(crate) mod navigation;
 pub(crate) mod path_holder;
 pub(crate) mod path_use;
+pub(crate) mod port_ref;
+pub(crate) mod reach;
 pub(crate) mod read_document;
 pub(crate) mod reconciled;
 pub(crate) mod route;
@@ -69,9 +71,9 @@ use common::IntrospectEnum;
 use lens::DisplayStretch;
 use palantir::DockOperation;
 use scenarium::{
-    Compound, CompoundId, ConstValue, DetachedGhost, DetachedNode, Func, FuncId,
-    Graph as CoreGraph, GraphId, GraphSet, InputPort, InstancePath, Library, Manifest, Node,
-    NodeAddr, NodeDecl, NodeId, PathForm, ProgramId,
+    Compound, CompoundId, ConstValue, Func, FuncId, Graph as CoreGraph, GraphId, GraphSet,
+    InputPort, InstancePath, Library, Manifest, Node, NodeAddr, NodeDecl, NodeId, PathForm,
+    ProgramId,
 };
 use serde::Serialize;
 
@@ -79,15 +81,13 @@ use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::error::DocumentValidationError;
 use crate::core::document::free_name::free_name;
 use crate::core::document::graph_view::GraphView;
-use crate::core::document::inspect_target::InspectTarget;
-use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
 use crate::core::document::path_holder::PathHolder;
 use crate::core::document::reconciled::{DocumentRepair, ForeignPath, Reconciled};
-use crate::core::document::sync_state::{DefinitionDigest, OwnUntouched, UntouchedDigests};
+use crate::core::document::sync_state::UntouchedDigests;
 use crate::core::document::tab_ref::TabRef;
 use crate::core::document::touched::Touched;
-use crate::core::document::view_target::ViewTarget;
+use crate::core::document::viewport::Viewport;
 use crate::core::document::workspace::Workspace;
 use crate::core::preview_func;
 
@@ -133,12 +133,15 @@ impl Document {
     /// no longer holds does nothing.
     ///
     /// # Panics
-    /// On a camera that is not [valid](crate::core::document::viewport::Viewport::is_valid).
+    /// On a camera of no finite pan, or of a zoom no canvas takes.
     pub(crate) fn navigate(&mut self, to: Navigation) {
         match to {
             Navigation::SetViewport { graph, to } => {
+                assert!(to.pan.is_finite(), "a canvas has no camera {to:?}");
+                let pan = reach::reachable(to.pan);
+                let to = Viewport { pan, ..to };
                 assert!(to.is_valid(), "a canvas has no camera {to:?}");
-                if holds_graph(&self.graphs, graph) {
+                if self.graphs.holds(graph) {
                     self.slot_mut(graph).view.viewport = to;
                 }
             }
@@ -158,7 +161,7 @@ impl Document {
             Navigation::Enter { compound, through } => {
                 let graph = GraphId::Compound(compound);
                 if let Some(side) = self.sides.get_mut(&compound)
-                    && through.is_none_or(|path| shows(&self.graphs, path, graph))
+                    && through.is_none_or(|path| self.graphs.expands_to(path, graph))
                 {
                     side.through = through;
                     self.workspace.enter(graph);
@@ -333,7 +336,7 @@ impl Document {
         let Touched::Graph(graph) = touched else {
             return None;
         };
-        if !holds_graph(&self.graphs, graph) {
+        if !self.graphs.holds(graph) {
             return None;
         }
         let tab = TabRef::Graph(graph);
@@ -345,43 +348,13 @@ impl Document {
         None
     }
 
-    /// Drop a node of `graph`, its placement and its selection membership. What shows it stays for
-    /// [`Self::prune_views`], as another node may take its place first.
-    pub(crate) fn detach_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedNode {
-        let slot = self.slot_mut(graph);
-        unplace(slot.view, node_id);
-        slot.graph.detach_node(node_id)
-    }
-
-    /// Point instance `node_id` of `graph` at `compound`, then clear each `through` and close each
-    /// tab the change stopped resolving, as Make Unique's re-pointing leaves the original shown
-    /// through it.
-    ///
-    /// # Panics
-    /// If `graph` holds no node `node_id`.
-    pub(crate) fn place_compound(&mut self, graph: GraphId, node_id: NodeId, compound: CompoundId) {
-        self.slot_mut(graph)
-            .graph
-            .find_mut(node_id)
-            .expect("a re-pointed instance is in its graph")
-            .set_compound(compound);
-        self.prune_views();
-    }
-
-    /// [`Self::detach_node`] for a ghost node.
-    pub(crate) fn detach_ghost_node(&mut self, graph: GraphId, node_id: NodeId) -> DetachedGhost {
-        let slot = self.slot_mut(graph);
-        unplace(slot.view, node_id);
-        slot.graph.detach_ghost_node(node_id)
-    }
-
     /// Clear each stale `through`, then what of the workspace shows a graph or a node the document
     /// stopped holding. What it changed.
     pub(crate) fn prune_views(&mut self) -> Vec<DocumentRepair> {
         let mut repairs = Vec::new();
         for (&compound, side) in &mut self.sides {
             if let Some(path) = side.through
-                && !shows(&self.graphs, path, GraphId::Compound(compound))
+                && !self.graphs.expands_to(path, GraphId::Compound(compound))
             {
                 side.through = None;
                 repairs.push(DocumentRepair::ThroughCleared { compound, path });
@@ -393,7 +366,7 @@ impl Document {
 
     /// Whether `tab` may be open.
     pub(crate) fn holds_tab(&self, tab: TabRef) -> bool {
-        holds_tab(&self.graphs, tab)
+        tab.held_by(&self.graphs)
     }
 
     /// Whether the document shows `program_id`'s value: a preview node on its card, any other
@@ -411,14 +384,14 @@ impl Document {
 
     /// Whether `program_id` names a node the document holds, a ghost node not among them.
     pub(crate) fn holds_node(&self, program_id: ProgramId) -> bool {
-        holds_node(&self.graphs, program_id)
+        self.graphs.node_at(program_id).is_some()
     }
 
     /// Whether `program_id` names a preview node the document holds.
     pub(crate) fn holds_preview_node(&self, program_id: ProgramId) -> bool {
-        self.graphs
-            .graph_at(program_id.path())
-            .is_some_and(|graph| is_preview_node(self.graphs.graph(graph), program_id.node_id()))
+        let node = self.graphs.node_at(program_id);
+        node.and_then(Node::func_id)
+            .is_some_and(preview_func::is_func)
     }
 
     /// What the node `id` leads to declares now; `None` for a path an edit broke or a ghost node.
@@ -427,8 +400,8 @@ impl Document {
         library: &'a Library,
         id: ProgramId,
     ) -> Option<NodeDecl<'a>> {
+        let node = self.graphs.node_at(id)?;
         let graph = self.graphs.graph_at(id.path())?;
-        let node = self.graphs.graph(graph).find(id.node_id())?;
         Some(self.graphs.scope(library, graph).decl(node))
     }
 
@@ -436,6 +409,21 @@ impl Document {
     pub(crate) fn program_func(&self, library: &Library, id: ProgramId) -> Option<FuncId> {
         let decl = self.program_decl(library, id)?;
         decl.func().map(Func::id)
+    }
+
+    /// What `graph` is called on every surface that names it: the main graph "Main", a compound by
+    /// its own name.
+    ///
+    /// # Panics
+    /// If the document holds no `graph`.
+    pub(crate) fn graph_name(&self, graph: GraphId) -> &str {
+        match graph {
+            GraphId::Main => "Main",
+            GraphId::Compound(id) => {
+                let compound = self.graphs.compound(id);
+                &compound.expect("a graph that is named is held").decl.name
+            }
+        }
     }
 
     /// What `node_id`, a node or a ghost node of `graph`, is called on every surface that names it:
@@ -482,7 +470,7 @@ impl Document {
     /// `manifest` is what the document's file says each func declared at the save; a document
     /// made in memory has an empty one.
     pub(crate) fn reconcile(&mut self, library: &Library, manifest: &Manifest) -> Reconciled {
-        let untouched = self.untouched();
+        let untouched = UntouchedDigests::of(self);
         let mut repairs: Vec<DocumentRepair> = self
             .graphs
             .reconcile(library, manifest)
@@ -494,6 +482,32 @@ impl Document {
                     .map(move |repair| DocumentRepair::Graph { graph, repair })
             })
             .collect();
+        repairs.extend(self.repair_views());
+        untouched.settle(self);
+        debug_assert!(
+            self.validate().is_ok(),
+            "a reconciled document is consistent: {:?}",
+            self.validate()
+        );
+        let foreign_paths = self
+            .paths()
+            .filter(|(_, path)| PathForm::of(path) == PathForm::Foreign)
+            .map(|(holder, path)| ForeignPath {
+                holder,
+                path: path.to_string(),
+            })
+            .collect();
+        Reconciled {
+            repairs,
+            foreign_paths,
+            unknown_types: self.graphs.unknown_types(library),
+        }
+    }
+
+    /// Make the sides, the views and the panes ones of the graphs, and report each change. None of
+    /// it needs the library, and a second call finds nothing, which is what makes a document valid.
+    fn repair_views(&mut self) -> Vec<DocumentRepair> {
+        let mut repairs = Vec::new();
         let Self {
             graphs,
             main_view,
@@ -523,76 +537,7 @@ impl Document {
             repair(GraphId::Compound(compound), &mut side.view);
         }
         repairs.extend(self.prune_views());
-        self.settle(&untouched);
-        debug_assert!(
-            self.validate().is_ok(),
-            "a reconciled document is consistent: {:?}",
-            self.validate()
-        );
-        let mut foreign_paths = Vec::new();
-        self.for_each_path(|holder, path| {
-            if PathForm::of(path) == PathForm::Foreign {
-                foreign_paths.push(ForeignPath {
-                    holder,
-                    path: path.to_string(),
-                });
-            }
-        });
-        Reconciled {
-            repairs,
-            foreign_paths,
-            unknown_types: self.graphs.unknown_types(library),
-        }
-    }
-
-    /// What is as it last synced with the library. Taken before a change of form that is no edit,
-    /// for [`Self::settle`] after it.
-    pub(crate) fn untouched(&self) -> UntouchedDigests {
-        let mut untouched = UntouchedDigests::default();
-        for (&id, side) in &self.sides {
-            let Some(synced) = &side.marks.synced else {
-                continue;
-            };
-            if self.graphs.compound(id).is_none() {
-                continue;
-            }
-            if self.graphs.digest(id) == synced.local.whole {
-                untouched.whole.push(id);
-            }
-            let shared = synced.local.own.iter();
-            let own = shared.filter(|&(&definition, &digest)| {
-                self.graphs.compound(definition).is_some()
-                    && self.graphs.own_digest(definition) == digest
-            });
-            untouched
-                .own
-                .extend(own.map(|(&definition, _)| OwnUntouched {
-                    holder: id,
-                    definition,
-                }));
-        }
-        untouched
-    }
-
-    /// Take each digest `untouched` names as it now stands for what its compound last synced.
-    pub(crate) fn settle(&mut self, untouched: &UntouchedDigests) {
-        for &id in &untouched.whole {
-            let whole = self.graphs.digest(id);
-            self.last_local(id).whole = whole;
-        }
-        for &OwnUntouched { holder, definition } in &untouched.own {
-            let own = self.graphs.own_digest(definition);
-            self.last_local(holder).own.insert(definition, own);
-        }
-    }
-
-    fn last_local(&mut self, id: CompoundId) -> &mut DefinitionDigest {
-        let side = self
-            .sides
-            .get_mut(&id)
-            .expect("an untouched compound has a side");
-        let synced = side.marks.synced.as_mut();
-        &mut synced.expect("an untouched compound has synced").local
+        repairs
     }
 
     /// Check what [`Self::reconcile`] establishes that needs no library. A debug check: a
@@ -602,45 +547,20 @@ impl Document {
             held.validate()
                 .map_err(|source| DocumentValidationError::Graph { graph, source })?;
         }
-        if let Some(compound) = self
-            .graphs
-            .compounds()
-            .map(|(id, _)| id)
-            .find(|id| !self.sides.contains_key(id))
-            .or_else(|| {
-                self.sides
-                    .keys()
-                    .copied()
-                    .find(|&id| self.graphs.compound(id).is_none())
-            })
-        {
-            return Err(DocumentValidationError::SideMismatch { compound });
+        let repairs = self.clone().repair_views();
+        if !repairs.is_empty() {
+            return Err(DocumentValidationError::Unrepaired { repairs });
         }
-        for (graph, held) in self.graphs.graphs() {
-            self.view(graph)
-                .validate(held)
-                .map_err(|source| DocumentValidationError::View { graph, source })?;
-        }
-        for (&compound, side) in &self.sides {
-            if let Some(path) = side.through
-                && !shows(&self.graphs, path, GraphId::Compound(compound))
-            {
-                return Err(DocumentValidationError::StaleThrough { compound, path });
-            }
-        }
-        self.workspace.validate(&self.graphs)?;
         // A file holds relative paths; memory resolves each where it enters, so a relative one
         // here would be read against the working directory.
-        let mut relative = None;
-        self.for_each_path(|holder, path| {
-            if relative.is_none() && PathForm::of(path) == PathForm::Relative {
-                relative = Some(DocumentValidationError::RelativePath {
-                    holder,
-                    path: path.to_string(),
-                });
-            }
-        });
-        relative.map_or(Ok(()), Err)
+        let mut paths = self.paths();
+        match paths.find(|(_, path)| PathForm::of(path) == PathForm::Relative) {
+            Some((holder, path)) => Err(DocumentValidationError::RelativePath {
+                holder,
+                path: path.to_string(),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Why `graph` takes no edit of its own, if it takes none: a compound that follows the
@@ -652,30 +572,30 @@ impl Document {
         }
     }
 
-    /// Visits each path the document holds: a constant's in any graph, the ghost nodes' included,
-    /// and an interface input's default.
-    pub(crate) fn for_each_path(&self, mut visit: impl FnMut(PathHolder, &str)) {
-        let mut visit_each = |holder, value: &ConstValue| {
-            for path in value.as_fs_paths().into_iter().flatten() {
-                visit(holder, path);
-            }
-        };
-        for (graph, held) in self.graphs.graphs() {
-            for (port, value) in held.constants() {
-                visit_each(PathHolder::Input(NodeAddr::new(graph, port.node_id)), value);
-            }
-        }
-        for (compound, held) in self.graphs.compounds() {
-            for input in held.decl.interface.inputs() {
-                if let Some(value) = &input.default_value {
-                    let port = input.id;
-                    visit_each(PathHolder::InterfaceDefault { compound, port }, value);
-                }
-            }
-        }
+    /// Each path the document holds: a constant's in any graph, the ghost nodes' included, then an
+    /// interface input's default.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = (PathHolder, &str)> {
+        let constants = self.graphs.graphs().flat_map(|(graph, held)| {
+            held.constants().map(move |(port, value)| {
+                let node = NodeAddr::new(graph, port.node_id);
+                (PathHolder::Input(node), value)
+            })
+        });
+        let defaults = self.graphs.compounds().flat_map(|(compound, held)| {
+            let inputs = held.decl.interface.inputs().iter();
+            inputs.filter_map(move |input| {
+                let port = input.id;
+                let holder = PathHolder::InterfaceDefault { compound, port };
+                Some((holder, input.default_value.as_ref()?))
+            })
+        });
+        constants.chain(defaults).flat_map(|(holder, value)| {
+            let paths = value.as_fs_paths().into_iter().flatten();
+            paths.map(move |path| (holder, path.as_str()))
+        })
     }
 
-    /// Replace each path [`Self::for_each_path`] visits with `map`'s answer where it gives one.
+    /// Replace each path of [`Self::paths`] with `map`'s answer where it gives one.
     pub(crate) fn map_paths(&mut self, mut map: impl FnMut(&str) -> Option<String>) {
         let mut map_each = |value: &mut ConstValue| {
             for path in value.as_fs_paths_mut().into_iter().flatten() {
@@ -697,11 +617,6 @@ impl Document {
     }
 }
 
-fn unplace(view: &mut GraphView, node_id: NodeId) {
-    view.node_placements.remove(&node_id);
-    view.selected.remove(&ItemId::Node(node_id));
-}
-
 impl From<GraphSet> for Document {
     fn from(graphs: GraphSet) -> Self {
         let main_view = GraphView::new(graphs.main());
@@ -716,49 +631,6 @@ impl From<GraphSet> for Document {
             workspace: Workspace::default(),
         }
     }
-}
-
-fn holds_graph(graphs: &GraphSet, graph: GraphId) -> bool {
-    match graph {
-        GraphId::Main => true,
-        GraphId::Compound(id) => graphs.compound(id).is_some(),
-    }
-}
-
-/// Whether `path` is the main graph's own path or ends in an instance whose expansion is `graph`.
-fn shows(graphs: &GraphSet, path: InstancePath, graph: GraphId) -> bool {
-    graphs.graph_at(path) == Some(graph)
-}
-
-/// Whether `graphs` hold the node `program_id` names, a ghost node not among them.
-fn holds_node(graphs: &GraphSet, program_id: ProgramId) -> bool {
-    graphs
-        .graph_at(program_id.path())
-        .is_some_and(|graph| graphs.graph(graph).find(program_id.node_id()).is_some())
-}
-
-/// Whether `tab` may be open over `graphs`: the following viewer and the selection's inspector
-/// always, a graph's pane while the set holds the graph, a pinned viewer while its path names a
-/// node, and a pinned inspector while its graph holds its node and its `through` names an instance
-/// of that graph.
-fn holds_tab(graphs: &GraphSet, tab: TabRef) -> bool {
-    match tab {
-        TabRef::Viewer(ViewTarget::Active) | TabRef::Inspector(InspectTarget::Selection) => true,
-        TabRef::Graph(graph) => holds_graph(graphs, graph),
-        TabRef::Viewer(ViewTarget::Node(program_id)) => holds_node(graphs, program_id),
-        TabRef::Inspector(InspectTarget::Node { addr, through }) => {
-            holds_graph(graphs, addr.graph)
-                && graphs.graph(addr.graph).find(addr.node_id).is_some()
-                && through.is_none_or(|path| shows(graphs, path, addr.graph))
-        }
-    }
-}
-
-fn is_preview_node(graph: &CoreGraph, node_id: NodeId) -> bool {
-    graph
-        .find(node_id)
-        .and_then(Node::func_id)
-        .is_some_and(preview_func::is_func)
 }
 
 #[cfg(feature = "internals")]

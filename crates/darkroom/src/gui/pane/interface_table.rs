@@ -13,7 +13,7 @@ use palantir::{
 };
 use scenarium::{CompoundId, DataType, EventDecl, GraphId, InputDecl, Interface, PortId};
 
-use crate::core::edit::compound_intent::CompoundIntent;
+use crate::core::edit::compound_intent::{CompoundIntent, Mark};
 use crate::core::edit::const_target::ConstTarget;
 use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::port_edit::{InterfaceSide, PortEdit, Shift};
@@ -86,7 +86,7 @@ impl<'a> InterfaceTable<'a> {
             graph_ctx,
             compound,
         } = self;
-        let (theme, document) = (graph_ctx.theme(), graph_ctx.document());
+        let (theme, document) = (graph_ctx.app.theme, graph_ctx.document());
         Panel::vstack()
             .id(wid)
             .width(Sizing::FILL)
@@ -124,7 +124,7 @@ impl<'a> InterfaceTable<'a> {
     }
 
     fn heading(self, ui: &mut Ui) {
-        let (theme, id) = (self.graph_ctx.theme(), self.compound);
+        let (theme, id) = (self.graph_ctx.app.theme, self.compound);
         Panel::hstack()
             .width(Sizing::FILL)
             .child_align(VAlign::Center)
@@ -136,14 +136,15 @@ impl<'a> InterfaceTable<'a> {
                     .id(shared_wid(self.wid))
                     .label("Share through the library folder")
                     .show(ui);
-                let tooltip = if self.graph_ctx.shared().has_folder() {
+                let tooltip = if self.graph_ctx.app.shared.has_folder() {
                     "Listed once this document is saved in the library folder"
                 } else {
                     "No library folder is set in Preferences"
                 };
                 support::tooltip_after(ui, &checkbox, Some(tooltip));
                 checkbox.on_change(ui, move |shared| {
-                    let intent = CompoundIntent::SetShared { id, shared };
+                    let to = Mark::Shared(shared);
+                    let intent = CompoundIntent::SetMark { id, to };
                     UiAction::Document(DocumentRequest::Compound(intent))
                 });
             });
@@ -157,7 +158,7 @@ impl<'a> InterfaceTable<'a> {
         side: InterfaceSide,
         rows: impl ExactSizeIterator<Item = PortRow<'a>>,
     ) {
-        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let (theme, compound) = (self.graph_ctx.app.theme, self.compound);
         let (caption, add) = match side {
             InterfaceSide::Inputs => ("Inputs", "+ Input"),
             InterfaceSide::Outputs => ("Outputs", "+ Output"),
@@ -190,12 +191,12 @@ impl<'a> InterfaceTable<'a> {
         let PortRow {
             port, name, side, ..
         } = row;
-        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let (theme, compound) = (self.graph_ctx.app.theme, self.compound);
         let wid = |part| port_wid(self.wid, side, port, part);
         let tools = row_visibility(ui, wid("row"));
         row_panel(theme, wid("row")).show(ui, |ui| {
             let dot = row.data_type.map_or(PortDot::BLANK, |data_type| {
-                PortDot::of(self.graph_ctx, data_type)
+                PortDot::of(self.graph_ctx, side, data_type)
             });
             dot.show(ui, theme, wid("dot"));
             name_field(ui, theme, wid("name"), name).on_commit(ui, move |name| {
@@ -243,7 +244,7 @@ impl<'a> InterfaceTable<'a> {
     }
 
     fn type_picker(self, ui: &mut Ui, row: PortRow<'_>, cur: DataType) {
-        let (library, compound) = (self.graph_ctx.library(), self.compound);
+        let (library, compound) = (self.graph_ctx.app.library, self.compound);
         let graphs = &self.graph_ctx.document().graphs;
         let PortRow { side, port, .. } = row;
         // The choices a port's type picks among: the scalars, then the library's types by name,
@@ -261,7 +262,7 @@ impl<'a> InterfaceTable<'a> {
         };
         ComboBox::new(&cur, types, label)
             .id(port_wid(self.wid, side, port, "type"))
-            .button_style(&self.graph_ctx.theme().const_editor.button)
+            .button_style(&self.graph_ctx.app.theme.const_editor.button)
             .size((TYPE_WIDTH, Sizing::FILL))
             .show(ui)
             .on_change(ui, move |data_type| UiAction::Interface {
@@ -277,7 +278,7 @@ impl<'a> InterfaceTable<'a> {
     /// An input's default in its editor with what clears it, or what sets one where its type has a
     /// constant.
     fn default(self, ui: &mut Ui, row: PortRow<'_>, input: &InputDecl, tools: Visibility) {
-        let (theme, library) = (self.graph_ctx.theme(), self.graph_ctx.library());
+        let (theme, library) = (self.graph_ctx.app.theme, self.graph_ctx.app.library);
         let (compound, port) = (self.compound, row.port);
         let wid = |part| port_wid(self.wid, row.side, port, part);
         let target = ConstTarget::InterfaceDefault { compound, port };
@@ -321,7 +322,7 @@ impl<'a> InterfaceTable<'a> {
 
     /// The trigger's row under its caption, or what adds it.
     fn trigger(self, ui: &mut Ui, trigger: Option<&EventDecl>) {
-        let (theme, compound) = (self.graph_ctx.theme(), self.compound);
+        let (theme, compound) = (self.graph_ctx.app.theme, self.compound);
         let edit = move |edit| UiAction::Interface { compound, edit };
         let wid = |part| trigger_wid(self.wid, part);
         let Some(trigger) = trigger else {
@@ -572,14 +573,14 @@ mod tests {
         h.prime(3);
         let part = |part| port_wid(card, InterfaceSide::Inputs, a, part);
         let inputs = |h: &SessionHarness| -> Vec<Numbered<InputDecl>> {
-            let graphs = &h.session.open.document().graphs;
+            let graphs = &h.shell.session.open.document().graphs;
             let interface = &graphs.compound(id).unwrap().decl.interface;
             interface.inputs().to_vec()
         };
         let mut expected = inputs(&h);
         let settle = |h: &mut SessionHarness| {
             h.frame();
-            h.drain();
+            h.shell.drain();
             h.prime(2);
         };
         let shows = |h: &SessionHarness, wid| h.ui.widgets(None).iter().any(|it| it.id == wid);
@@ -702,10 +703,10 @@ mod tests {
         for side in sides.into_iter().chain(sides) {
             h.ui.click(add_wid(table, side));
             h.frame();
-            h.drain();
+            h.shell.drain();
             h.prime(2);
         }
-        let graphs = &h.session.open.document().graphs;
+        let graphs = &h.shell.session.open.document().graphs;
         let interface = &graphs.compound(id).unwrap().decl.interface;
         let inputs: Vec<&InputDecl> = interface.inputs().iter().map(|input| &**input).collect();
         let any = |name| InputDecl::optional(name, DataType::Any);
@@ -761,7 +762,7 @@ mod tests {
         let instance = fixture.add_instance(id);
         let mut h =
             SessionHarness::new(fixture.with_tab(TabRef::Inspector(InspectTarget::Selection)));
-        h.apply(GraphIntent::SetSelection {
+        h.shell.apply(GraphIntent::SetSelection {
             to: [ItemId::Node(instance)].into(),
         });
         h.prime(3);
@@ -778,8 +779,9 @@ mod tests {
         h.prime(2);
         h.ui.click(remove);
         h.frame();
-        h.drain();
+        h.shell.drain();
         let held = &h
+            .shell
             .session
             .open
             .document()
@@ -795,8 +797,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             [b]
         );
-        assert!(h.undo(), "the edit is one entry");
+        assert!(h.shell.undo(), "the edit is one entry");
         let held = &h
+            .shell
             .session
             .open
             .document()
@@ -808,7 +811,8 @@ mod tests {
         assert_eq!(held.inputs().len(), 2);
 
         let trigger = |h: &SessionHarness| {
-            h.session
+            h.shell
+                .session
                 .open
                 .document()
                 .graphs
@@ -823,7 +827,7 @@ mod tests {
         h.frame();
         h.ui.click(trigger_wid(card, "add"));
         h.frame();
-        h.drain();
+        h.shell.drain();
         assert_eq!(trigger(&h), Some(EventDecl::new("trigger")));
         h.frame();
         assert!(
@@ -834,12 +838,13 @@ mod tests {
         h.prime(2);
         h.ui.click(trigger_wid(card, "remove"));
         h.frame();
-        h.drain();
+        h.shell.drain();
         assert_eq!(trigger(&h), None);
 
         // Locked, its ports take no edit and show disabled; its library mark is no interface
         // edit and stays enabled.
-        h.session
+        h.shell
+            .session
             .open
             .document_mut()
             .sides

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::core::edit::graph_intent::GraphIntent;
 use glam::UVec2;
 use palantir::ColorScheme;
 use palantir::{InputEvent, PointerButton, RgbaF32};
@@ -9,7 +10,10 @@ use scenarium::{DataType, FuncId, Graph, GraphId, Library, PortId, SPECIAL_NODES
 
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
-use crate::gui::pane::graph_ui::wid;
+use crate::gui::theme::themes::SchemeTheme;
+
+/// Canvas an empty graph's ways to start leave bare.
+const BARE: Vec2 = Vec2::new(60.0, 80.0);
 
 fn enlarge(t: &mut palantir::Theme) {
     t.base.text.font_size *= 3.0;
@@ -42,12 +46,12 @@ fn the_palette_shares_its_one_size_among_its_parts() {
             DocumentFixture::with_library(Graph::default(), bulk_library(rows)),
             SURFACE,
         );
-        let mut theme = palantir::Theme::stock(ColorScheme::Dark);
-        restyle(&mut theme);
-        let menu = theme.widgets.menu.clone();
-        h.window.dark = h.ui.assets().load_theme(theme).unwrap();
+        let mut theme = SchemeTheme::new(ColorScheme::Dark);
+        restyle(&mut theme.palantir);
+        let menu = theme.palantir.widgets.menu.clone();
+        h.shell.wear(theme, &mut h.ui.assets());
         h.frame();
-        h.ui.right_click(Vec2::new(500.0, 400.0));
+        h.ui.right_click(BARE);
         h.prime(2);
 
         let [field, results, description] =
@@ -57,7 +61,7 @@ fn the_palette_shares_its_one_size_among_its_parts() {
         // The padding plus the panel's border, which palantir folds into it on every side, and the
         // description's margin of `space.xs` under it.
         let inset = menu.padding.sums().h + 2.0 * menu.panel.paint.border.width;
-        let used = inset + description.max().y + h.ctx.theme.space.xs - field.min.y;
+        let used = inset + description.max().y + h.shell.theme.space.xs - field.min.y;
         assert!((used - POPUP_SIZE.h).abs() <= 0.5, "used {used}");
         results.size.h
     }
@@ -82,8 +86,7 @@ fn a_caret_blink_does_not_read_as_the_canvas_having_been_away() {
         bulk_library(12),
     ));
     h.frame();
-    let anchor = Vec2::new(500.0, 400.0);
-    h.ui.right_click(anchor);
+    h.ui.right_click(BARE);
     // The third settles the hover of the palette that opened under the pointer.
     h.prime(3);
     let opened = h.ui.rect(RESULTS_WID).expect("the palette opened");
@@ -117,9 +120,9 @@ fn a_replace_with_no_pointer_opens_the_palette() {
     });
     h.prime(3);
     assert!(h.palette_open());
-    let pane = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let pane = h.ui.rect(wid::outer_canvas(GraphId::Main)).unwrap();
     let middle = Vec2::new(pane.size.w, pane.size.h) * 0.5;
-    assert_eq!(h.graph_ui.palette.world_pos, middle);
+    assert_eq!(h.graph_ui().palette.world_pos, middle);
     assert!(!h.ui.widgets(Some("replace")).is_empty());
 }
 
@@ -191,11 +194,11 @@ fn a_category_is_picked_and_the_typing_goes_on() {
     h.frame();
     h.ui.right_click(Vec2::new(500.0, 300.0));
     h.prime(3);
-    let listed = |h: &CanvasHarness| h.graph_ui.palette.search.rows.len();
+    let listed = |h: &CanvasHarness| h.graph_ui().palette.search.rows.len();
     let specials = SPECIAL_NODES.len();
     assert_eq!(listed(&h), 3 + specials);
     let image = {
-        let search = &h.graph_ui.palette.search;
+        let search = &h.graph_ui().palette.search;
         // File leads or follows the specials' own category by name; Image is found by its text.
         let texts = h.ui.widgets(Some("Image"));
         assert!(!texts.is_empty());
@@ -221,7 +224,7 @@ fn a_category_is_picked_and_the_typing_goes_on() {
     h.prime(2);
     h.ui.type_text("load");
     h.prime(2);
-    assert_eq!(h.graph_ui.palette.search.focused, 0);
+    assert_eq!(h.graph_ui().palette.search.focused, 0);
     h.ui.key(Key::Enter);
     let raised = h.frame();
     let [GraphIntent::AddNode { node, .. }] = &*raised else {
@@ -241,7 +244,7 @@ fn the_focus_goes_to_the_row_the_pointer_moves_onto() {
     h.frame();
     h.ui.right_click(Vec2::new(500.0, 100.0));
     h.prime(3);
-    let focused = |h: &CanvasHarness| h.graph_ui.palette.search.focused;
+    let focused = |h: &CanvasHarness| h.graph_ui().palette.search.focused;
     assert_eq!(focused(&h), 0, "the pointer that opened it chose none");
     let row = |h: &CanvasHarness, idx| h.ui.rect(node_palette::row_wid(idx)).unwrap().center();
     h.ui.hover(row(&h, 4));
@@ -345,9 +348,9 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
     use scenarium::{Boundary, Compound, CompoundId, GraphId, Interface};
 
     use crate::core::document::internals::insert_compound;
-    use crate::core::edit::graph_intent::GraphIntent;
     use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
-    use crate::gui::pane::graph_ui::palette::node_palette::{NodePalette, PaletteEntry};
+    use crate::gui::pane::graph_ui::palette::node_palette::NodePalette;
+    use crate::gui::pane::graph_ui::palette::palette_row::PaletteRow;
 
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
@@ -365,17 +368,14 @@ fn only_a_compounds_pane_lists_an_inputs_node() {
             dropped: None,
         };
         let inputs: Vec<_> = palette
-            .entries()
-            .filter(|entry| matches!(entry, PaletteEntry::Inputs))
+            .offered()
+            .filter(|row| matches!(row, PaletteRow::Inputs))
             .collect();
-        if let [entry] = inputs.as_slice() {
-            let pick = palette.add(*entry, None);
-            let GraphIntent::AddNode { node, bindings, .. } = pick.add else {
-                panic!("a pick adds a node");
-            };
-            assert_eq!(node.boundary(), Some(Boundary::Inputs));
-            assert!(bindings.is_empty());
-            assert!(pick.brought.compounds.is_empty());
+        if let [row] = inputs.as_slice() {
+            let placed = palette.placed(*row).unwrap();
+            assert_eq!(placed.node.boundary(), Some(Boundary::Inputs));
+            assert!(placed.ports.inputs.is_empty(), "so it takes no binding");
+            assert!(placed.brought.compounds.is_empty());
         }
         inputs.len()
     };
@@ -419,10 +419,10 @@ fn an_open_palette_follows_a_definition_that_changes() {
     h.ui.release(PointerButton::Left);
     h.prime(2);
     let landings = |h: &CanvasHarness| {
-        let search = &h.graph_ui.palette.search;
+        let search = &h.graph_ui().palette.search;
         let ports = (0..search.rows.len())
             .filter_map(|idx| search.rows.get(idx)?.landing)
-            .map(|landing| landing.port.get())
+            .map(PortId::get)
             .collect::<Vec<_>>();
         (ports, search.focused)
     };
@@ -484,14 +484,14 @@ fn the_palette_takes_a_frames_input_in_its_order() {
             bulk_library(3),
         ));
         h.frame();
-        h.ui.right_click(Vec2::new(500.0, 400.0));
+        h.ui.right_click(BARE);
         h.prime(3);
         h.advance_past_double_click();
         for step in steps {
             match step {
                 Enter => _ = h.ui.key(Key::Enter),
                 Escape => _ = h.ui.key(Key::Escape),
-                ClickOutside => _ = h.ui.click(Vec2::new(100.0, 100.0)),
+                ClickOutside => _ = h.ui.click(Vec2::new(1150.0, 750.0)),
             }
         }
         let raised = h.frame();

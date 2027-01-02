@@ -1,41 +1,30 @@
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use common::{TempDir, fs};
-use lens::MlModelPaths;
 use scenarium::{
     Binding, CacheMode, CompiledGraph, Compound, CompoundId, ConstValue, DynamicValue, EventPort,
-    ExecError, FuncId, GraphId, GraphSet, InputPort, InstancePath, Interface, Keep, LogEntry,
+    FuncId, GraphId, GraphSet, InputPort, InstancePath, Interface, Keep, Library, LogEntry,
     LogLevel, Node, NodeAddr, NodeExecStatus, NodeId, NodeStatus, PortId, ProgramId, RunKind,
-    RunPhase, RunSummary, SpecialNode, WorkerActivity, WorkerError, WorkerMessage, WorkerReport,
+    RunPhase, RunSummary, SpecialNode, WorkerActivity, WorkerMessage, WorkerReport,
 };
 
 use crate::core::document::Document;
 use crate::core::document::navigation::Navigation;
-use crate::core::io;
-use crate::core::io::cache;
-use crate::core::io::preferences::memory_headroom::MemoryHeadroom;
-use crate::core::io::preferences::run_mode::RunMode;
+use crate::core::document_file;
 use crate::core::runtime_host::error::NoCompiledWork;
+use crate::core::runtime_host::memory_headroom::MemoryHeadroom;
 use crate::core::runtime_host::run_ask::RunAsk;
-use crate::core::runtime_host::{CacheRootChange, RuntimeHost, has_live_preview, runs_preview};
+use crate::core::runtime_host::run_mode::RunMode;
+use crate::core::runtime_host::{RuntimeHost, has_live_preview, refresh_seeds};
+use crate::core::runtime_library::RuntimeLibrary;
 use crate::core::status_log::StatusLog;
 use crate::core::view_tap;
 use crate::core::wake;
 use crate::core::worker_bridge::test_internals::HeldRun;
-use crate::core::worker_outbox::Drained;
 use crate::core::worker_outbox::test_internals::{PATIENCE, reports_until};
 use crate::internals::fixture;
-
-/// The default value seeded into `func`'s model-path input (index 1), read back through the
-/// published library.
-fn ml_model_default(host: &RuntimeHost, func: &str) -> Option<ConstValue> {
-    host.library.cur().by_name(func).unwrap().inputs()[1]
-        .default_value
-        .clone()
-}
 
 /// An eviction reaches the seed's consumer cone in the program it installs (here the seed alone,
 /// as nothing reads it) and nothing for a node the program holds no work for. A node in a
@@ -43,11 +32,8 @@ fn ml_model_default(host: &RuntimeHost, func: &str) -> Option<ConstValue> {
 #[test]
 fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     let (mut host, woken) = host();
-    let func = host
-        .library
-        .cur()
-        .by_name("ML Denoise")
-        .expect("built-in present");
+    let library = library();
+    let func = library.by_name("ML Denoise").expect("built-in present");
     let mut graphs = GraphSet::default();
     let node = graphs.main_mut().add_func_node(func);
     let compound = CompoundId::unique();
@@ -64,7 +50,7 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     ask(&mut host, &document, RunAsk::Sinks).unwrap();
     let main = |node_id| NodeAddr::new(GraphId::Main, node_id);
     let evicted = |host: &mut RuntimeHost, addr| {
-        host.evict_cache(&document, addr)?;
+        host.evict_cache(&library, &document, addr)?;
         let evicted = |report: &WorkerReport| match report {
             WorkerReport::Evicted { program_ids, .. } => Some(program_ids.clone()),
             _ => None,
@@ -100,7 +86,10 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
         ask(&mut host, &document, RunAsk::Node(ProgramId::from(gone))),
         Err(NoCompiledWork)
     );
-    assert_eq!(host.flush_cache(&document, main(gone)), Err(NoCompiledWork));
+    assert_eq!(
+        host.flush_cache(&library, &document, main(gone)),
+        Err(NoCompiledWork)
+    );
     assert_eq!(
         ask(&mut host, &document, RunAsk::Node(ProgramId::from(node))),
         Ok(())
@@ -111,59 +100,20 @@ fn an_eviction_reaches_the_seed_cone_of_the_installed_program() {
     );
 }
 
+/// The disk cache is memory-only until a document has a path, then repoints as documents open and
+/// the path goes away.
 #[test]
-fn ml_defaults_follow_preferences_and_the_cache_root_follows_the_document() {
+fn the_cache_root_follows_the_document() {
     let dir = TempDir::new("darkroom-runtime-host");
-    // Under the temp dir, so absolute on every platform: a rooted Unix path has no drive on
-    // Windows.
-    let model = |name: &str| dir.join(name).to_str().unwrap().to_owned();
-    let denoise_path = model("host-denoise.onnx");
-    let star_removal_path = model("host-stars.onnx");
-    let mut ml_models = MlModelPaths {
-        denoise: Some(denoise_path.as_str().into()),
-        star_removal: Some(star_removal_path.as_str().into()),
-    };
-    let mut host = RuntimeHost::new(
-        wake::internals::noop(),
-        &ml_models,
-        MemoryHeadroom::default(),
-    );
-
-    // Startup seeds the ML nodes' path inputs from the preferences.
-    assert_eq!(
-        ml_model_default(&host, "ML Denoise"),
-        Some(ConstValue::FsPath(denoise_path))
-    );
-    assert_eq!(
-        ml_model_default(&host, "ML Star Removal"),
-        Some(ConstValue::FsPath(star_removal_path))
-    );
-
-    // A later preferences edit republishes the library with the new paths.
-    let updated_denoise_path = model("updated-denoise.onnx");
-    let updated_star_removal_path = model("updated-stars.onnx");
-    ml_models.denoise = Some(updated_denoise_path.as_str().into());
-    ml_models.star_removal = Some(updated_star_removal_path.as_str().into());
-    host.set_ml_model_paths(&ml_models);
-    assert_eq!(
-        ml_model_default(&host, "ML Denoise"),
-        Some(ConstValue::FsPath(updated_denoise_path))
-    );
-    assert_eq!(
-        ml_model_default(&host, "ML Star Removal"),
-        Some(ConstValue::FsPath(updated_star_removal_path))
-    );
-
-    // The disk cache is memory-only until a document has a path, then repoints as documents open
-    // and the path goes away.
+    let (mut host, _woken) = host();
     let [first, second] = ["first", "second"].map(|name| dir.join(format!("{name}.darkroom")));
     assert_eq!(host.disk_root, None);
     host.set_document_cache(Some(&first));
-    assert_eq!(host.disk_root, Some(cache::root(&first)));
+    assert_eq!(host.disk_root, Some(document_file::cache_folder(&first)));
     host.set_document_cache(None);
     assert_eq!(host.disk_root, None);
     host.swap_document(Some(&second));
-    assert_eq!(host.disk_root, Some(cache::root(&second)));
+    assert_eq!(host.disk_root, Some(document_file::cache_folder(&second)));
 }
 
 /// A swap ends the outgoing document's run: the sink that waits is cancelled, the one that reads it
@@ -201,9 +151,9 @@ fn a_swap_ends_the_outgoing_documents_run() {
 }
 
 /// What a drain means for the pictures, each named by the node it is shown for. A value counts where
-/// the program installed with it holds its node, as the reports lead, and none of a program that went
-/// does. A run that failed takes every picture, and an eviction those of its nodes. Nothing said of a
-/// tap reaches the record.
+/// the program installed last before it holds its node, and none of a program that went does: those
+/// are left to free. An eviction takes the pictures of its nodes. Nothing said of a tap reaches the
+/// record.
 #[test]
 fn a_drain_answers_what_it_means_for_the_pictures() {
     let [shown, other, viewed] = [1, 2, 3].map(|id| ProgramId::from(NodeId::from_u128(id)));
@@ -217,41 +167,38 @@ fn a_drain_answers_what_it_means_for_the_pictures() {
         ])),
         cache_ram_bytes: 0,
     };
+    let empty = || WorkerReport::Installed {
+        compiled: Arc::default(),
+        cache_ram_bytes: 0,
+    };
     let evicted = WorkerReport::Evicted {
         program_ids: vec![shown, tap],
         cache_ram_bytes: 0,
     };
-    let failed = WorkerReport::Error(WorkerError::Exec {
-        error: ExecError::NodeSeedNotFound { program_id: shown },
-    });
     let cases = [
-        (vec![program()], false, vec![], vec![shown, viewed]),
-        (vec![], false, vec![], vec![]),
+        (vec![program()], vec![], vec![shown, viewed], 1),
+        (vec![], vec![], vec![], 3),
+        (vec![program(), empty()], vec![], vec![], 3),
         (
             vec![program(), evicted],
-            false,
             vec![shown, viewed],
             vec![shown, viewed],
+            1,
         ),
-        (vec![program(), failed], true, vec![], vec![shown, viewed]),
     ];
-    for (reports, cleared, evicted, mut published) in cases {
+    for (reports, evicted, published, unshown) in cases {
         let case = format!("{reports:?}");
         let (mut host, _woken) = host();
-        host.drained = Drained {
-            reports: reports.into(),
-            published: [shown, other, tap]
-                .map(|id| (id, DynamicValue::from(5_i64)))
-                .into(),
-        };
+        let values = [shown, other, tap].map(|program_id| WorkerReport::Published {
+            program_id,
+            value: DynamicValue::from(5_i64),
+        });
+        host.drained = reports.into_iter().chain(values).collect();
         let news = host.take_in(&mut StatusLog::default());
-        assert!(host.drained.reports.is_empty());
-        assert!(host.drained.published.is_empty());
-        assert_eq!(news.cleared, cleared, "{case}");
+        assert!(host.drained.is_empty());
         assert_eq!(news.evicted, evicted, "{case}");
-        let mut news: Vec<_> = news.published.into_iter().map(|(id, _)| id).collect();
-        news.sort();
-        published.sort();
+        assert_eq!(news.unshown.len(), unshown, "{case}");
+        let news: Vec<_> = news.published.into_iter().map(|(id, _)| id).collect();
         assert_eq!(news, published, "{case}");
     }
 
@@ -277,7 +224,7 @@ fn a_drain_answers_what_it_means_for_the_pictures() {
         program_id: tap,
         phase: RunPhase::Started { at: Instant::now() },
     };
-    host.drained.reports = [
+    host.drained = [
         program(),
         started,
         WorkerReport::Completed(Box::new(summary)),
@@ -328,21 +275,40 @@ fn a_file_opened_again_during_its_run_shows_nothing_of_it() {
     assert!(host.record.has_row(held.held));
 }
 
-/// Run on Change seeds a preview the graphs hold that is not disabled: not a disabled one, not
-/// another func's node, not a node they lack.
+/// Run on Change runs each preview that is on, in the main graph and in an instance that is on. One
+/// that is off, or lies in an instance that is, asks for nothing, as does another func's node.
 #[test]
-fn run_on_change_runs_the_previews_that_are_not_disabled() {
-    let (host, _woken) = host();
+fn run_on_change_runs_the_previews_that_are_on() {
+    let library = library();
+    let preview = library.by_name("Preview").unwrap();
     let mut graphs = GraphSet::default();
-    let [shown, off, other] = ["Preview", "Preview", "Add"].map(|name| {
-        let func = host.library.cur().by_name(name).unwrap();
-        graphs.main_mut().add_func_node(func)
-    });
-    graphs.main_mut().find_mut(off).unwrap().disabled = true;
-    assert_eq!(
-        [shown, off, other, NodeId::unique()].map(|id| runs_preview(&graphs, ProgramId::from(id))),
-        [true, false, false, false]
-    );
+    let compound = CompoundId::unique();
+    let mut inner = Compound::new("inner", Interface::default());
+    let inside = inner.graph.add_func_node(preview);
+    graphs.insert_compound(compound, inner);
+    let main = graphs.main_mut();
+    main.add_func_node(library.by_name("Add").unwrap());
+    let [on, off] = [(); 2].map(|()| main.add_func_node(preview));
+    let [instance_on, instance_off] = [(); 2].map(|()| main.add(Node::instance(compound)));
+    for node_id in [off, instance_off] {
+        main.find_mut(node_id).unwrap().disabled = true;
+    }
+    let (mut host, _woken) = host();
+    let compiled = host.compile(&library, &Document::from(graphs.clone()));
+    let mut seeds = refresh_seeds(&compiled);
+    seeds.sort_unstable();
+    let inside_on = ProgramId::of(InstancePath::new(&[instance_on]), inside);
+    let mut expected = [ProgramId::from(on), inside_on];
+    expected.sort_unstable();
+    assert_eq!(seeds, expected);
+
+    let main = graphs.main_mut();
+    for node_id in [on, instance_on] {
+        main.find_mut(node_id).unwrap().disabled = true;
+    }
+    let document = Document::from(graphs);
+    host.refresh(&library, &document, |_| true, RunMode::OnChange);
+    assert_eq!(host.runs_asked(), 0, "no preview is on");
 }
 
 /// Run takes the place of a refresh, which would never end here: the refresh is cancelled, and the
@@ -381,11 +347,12 @@ fn a_run_asked_for_takes_the_place_of_a_refresh() {
 /// nothing.
 #[test]
 fn a_refresh_hands_a_running_event_loop_the_edited_document() {
+    let library = library();
     let (mut host, woken) = host();
     let mut document = Document::default();
     let graph = document.graphs.main_mut();
-    let [frame, print] = ["Frame Event", "Print"]
-        .map(|name| graph.add_func_node(host.library.cur().by_name(name).unwrap()));
+    let [frame, print] =
+        ["Frame Event", "Print"].map(|name| graph.add_func_node(library.by_name(name).unwrap()));
     graph.set_input_binding(
         InputPort::new(frame, PortId::new(1)),
         Binding::from(ConstValue::Float(100.0)),
@@ -418,7 +385,7 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
     until_said(&mut host, "1");
     say(&mut document, "2");
     host.owe_refresh();
-    host.refresh(&document, |_| true);
+    host.refresh(&library, &document, |_| true, RunMode::OnChange);
     assert_eq!(host.runs_asked(), 2);
     until_said(&mut host, "2");
 
@@ -429,7 +396,7 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
         |report| matches!(report, WorkerReport::Activity(activity) if *activity == looping(false)),
     );
     host.owe_refresh();
-    host.refresh(&document, |_| true);
+    host.refresh(&library, &document, |_| true, RunMode::OnChange);
     assert_eq!(host.runs_asked(), 2, "nothing shows by itself");
 }
 
@@ -437,11 +404,12 @@ fn a_refresh_hands_a_running_event_loop_the_edited_document() {
 /// compound placed nowhere, for a node that is gone, or with no preview in it at all.
 #[test]
 fn a_document_that_runs_nothing_asks_nothing() {
+    let library = library();
     let (mut host, _woken) = host();
     let mut document = Document::default();
-    kept_on_disk(&host, &mut document);
+    kept_on_disk(&library, &mut document);
     let mut unplaced = Compound::new("unplaced", Interface::default());
-    let preview = host.library.cur().by_name("Preview").unwrap();
+    let preview = library.by_name("Preview").unwrap();
     unplaced.graph.add_func_node(preview);
     let mut with_preview = Document::from(document.graphs.clone());
     with_preview
@@ -452,7 +420,7 @@ fn a_document_that_runs_nothing_asks_nothing() {
 
     for document in [&document, &with_preview] {
         host.owe_refresh();
-        host.refresh(document, |_| true);
+        host.refresh(&library, document, |_| true, RunMode::OnChange);
         let gone = ProgramId::from(NodeId::unique());
         assert_eq!(
             ask(&mut host, document, RunAsk::Node(gone)),
@@ -462,30 +430,36 @@ fn a_document_that_runs_nothing_asks_nothing() {
     assert_eq!(host.runs_asked(), 0);
 }
 
-/// A document's first save writes the values it computed while it had nowhere to keep them: a run
-/// that finds one in RAM stores nothing, so the flush alone can leave the blob beside `.gitignore`.
+/// A document's first save writes the values it computed while it had nowhere to keep them, with no
+/// run asked for after it. Another root after that gets none by itself: a flush there would write a
+/// document's values into the cache of the one that takes its place.
 #[test]
 fn a_first_save_writes_the_values_computed_before_it() {
+    let library = library();
     let dir = TempDir::new("darkroom-runtime-host-flush");
-    let path = dir.join("saved.darkroom");
+    let [first, other] = ["first", "other"].map(|name| dir.join(format!("{name}.darkroom")));
     let (mut host, woken) = host();
     let mut document = Document::default();
-    let node = ProgramId::from(kept_on_disk(&host, &mut document));
-    let run = |host: &mut RuntimeHost| {
-        ask(host, &document, RunAsk::Node(node)).unwrap();
-        let asked = host.runs_asked();
+    let node = ProgramId::from(kept_on_disk(&library, &mut document));
+    let until_fence = |host: &mut RuntimeHost, fence: u64| {
         reports_until(
             &woken,
             |into| host.worker.drain(into),
-            |report| matches!(report, WorkerReport::Fence(over) if *over == asked),
+            |report| matches!(report, WorkerReport::Fence(over) if *over == fence),
         );
     };
-    run(&mut host);
-    host.set_document_cache(Some(&path));
-    // Its fence answers past the flush.
-    run(&mut host);
-    let kept = fs::read_dir(cache::root(&path)).unwrap().count();
+    ask(&mut host, &document, RunAsk::Node(node)).unwrap();
+    until_fence(&mut host, 1);
+    for (path, fence) in [(&first, 2), (&other, 3)] {
+        host.set_document_cache(Some(path));
+        host.worker.post([WorkerMessage::Fence(fence)]);
+        until_fence(&mut host, fence);
+    }
+    let kept = fs::read_dir(document_file::cache_folder(&first))
+        .unwrap()
+        .count();
     assert_eq!(kept, 2, "the folder's .gitignore and the one blob");
+    assert!(!fs::exists(document_file::cache_folder(&other)));
 }
 
 /// The refresh an edit owes goes in the batch of the run asked for after it: in On Change with any
@@ -493,8 +467,7 @@ fn a_first_save_writes_the_values_computed_before_it() {
 /// owes one and sends nothing, and a run of a node that is gone leaves it owed.
 #[test]
 fn a_run_asked_for_pays_the_refresh_owed() {
-    let (host, _woken) = host();
-    let library = host.library.cur();
+    let library = library();
     let mut graphs = GraphSet::default();
     let preview = graphs
         .main_mut()
@@ -513,8 +486,8 @@ fn a_run_asked_for_pays_the_refresh_owed() {
     ];
     for (ask, pays) in cases {
         for (mode, pays) in [RunMode::Manual, RunMode::OnChange].into_iter().zip(pays) {
-            let (mut host, woken) = self::host();
-            let sent = host.ask(&document, |_| true, mode, ask);
+            let (mut host, woken) = host();
+            let sent = host.ask(&library, &document, |_| true, mode, ask);
             let gone = matches!(ask, RunAsk::Node(id) if id != node(other));
             assert_eq!(sent.is_err(), gone);
             let asked = host.runs_asked();
@@ -532,7 +505,7 @@ fn a_run_asked_for_pays_the_refresh_owed() {
                 });
                 assert!(ran, "{ask:?} in {mode:?} runs the preview: {reports:?}");
             }
-            host.refresh(&document, |_| true);
+            host.refresh(&library, &document, |_| true, RunMode::OnChange);
             assert_eq!(
                 host.runs_asked(),
                 asked + u64::from(!pays),
@@ -547,11 +520,11 @@ fn a_run_asked_for_pays_the_refresh_owed() {
 /// each run over owes nothing.
 #[test]
 fn a_run_cancelled_in_manual_owes_the_refresh_again() {
-    let (host, _woken) = host();
+    let library = library();
     let mut graphs = GraphSet::default();
     graphs
         .main_mut()
-        .add_func_node(host.library.cur().by_name("Preview").unwrap());
+        .add_func_node(library.by_name("Preview").unwrap());
     let document = Document::from(graphs);
     let cases = [
         (RunMode::Manual, false, 2),
@@ -560,14 +533,15 @@ fn a_run_cancelled_in_manual_owes_the_refresh_again() {
         (RunMode::OnChange, true, 1),
     ];
     for (mode, over, asked) in cases {
-        let (mut host, woken) = self::host();
-        host.ask(&document, |_| true, mode, RunAsk::Sinks).unwrap();
+        let (mut host, woken) = host();
+        host.ask(&library, &document, |_| true, mode, RunAsk::Sinks)
+            .unwrap();
         while over && !host.runs_are_over() {
             woken.recv_timeout(PATIENCE).unwrap();
             host.sync(&mut StatusLog::default());
         }
         host.cancel_run(mode);
-        host.refresh(&document, |_| true);
+        host.refresh(&library, &document, |_| true, RunMode::OnChange);
         assert_eq!(host.runs_asked(), asked, "{mode:?}, over: {over}");
     }
 }
@@ -576,8 +550,9 @@ fn a_run_cancelled_in_manual_owes_the_refresh_again() {
 /// it, the picture a run published ahead of the command is of a program that went.
 #[test]
 fn a_cache_command_keeps_what_the_viewers_show_in_the_program() {
+    let library = library();
     let (mut host, woken) = host();
-    let load = host.library.cur().by_name("Load Image").unwrap();
+    let load = library.by_name("Load Image").unwrap();
     let mut graphs = GraphSet::default();
     let node = graphs.main_mut().add_func_node(load);
     let addr = NodeAddr::new(GraphId::Main, node);
@@ -586,8 +561,8 @@ fn a_cache_command_keeps_what_the_viewers_show_in_the_program() {
     let tap = view_tap::tap(ProgramId::from(node));
 
     ask(&mut host, &document, RunAsk::View(ProgramId::from(node))).unwrap();
-    host.flush_cache(&document, addr).unwrap();
-    host.evict_cache(&document, addr).unwrap();
+    host.flush_cache(&library, &document, addr).unwrap();
+    host.evict_cache(&library, &document, addr).unwrap();
     let reports = reports_until(
         &woken,
         |into| host.worker.drain(into),
@@ -604,22 +579,50 @@ fn a_cache_command_keeps_what_the_viewers_show_in_the_program() {
     assert!(tapped.iter().all(|&tapped| tapped), "{tapped:?}");
 }
 
+/// Short of memory, a run keeps what a viewer shows, as the editor holds the same image: shown
+/// anew, the picture comes of the kept one, where its node would load its file again.
+#[test]
+fn a_run_short_of_memory_keeps_what_a_viewer_shows() {
+    let dir = TempDir::new("darkroom-runtime-host-held");
+    let library = library();
+    let (mut host, woken) = host();
+    // No machine keeps this much free, so each run is short of it.
+    host.set_memory_headroom(MemoryHeadroom::Gib(u32::MAX));
+    let project = fixture::pictures(dir.path());
+    let mut document = document_file::load(&project).unwrap().document.document;
+    let photo = ProgramId::from(named(&document, "Photo"));
+    document.navigate(Navigation::ViewNode(photo));
+    for run in 1..=2 {
+        let look = RunAsk::View(photo);
+        host.ask(&library, &document, |_| false, RunMode::Manual, look)
+            .unwrap();
+        let reports = reports_until(
+            &woken,
+            |into| host.worker.drain(into),
+            |report| matches!(report, WorkerReport::Fence(over) if *over == run),
+        );
+        let cached = reports.iter().any(|report| {
+            matches!(report, WorkerReport::Completed(run)
+                if run.nodes.iter().any(|row| row.program_id == photo
+                    && matches!(row.status, Some(NodeExecStatus::Cached))))
+        });
+        assert_eq!(cached, run == 2, "run {run}: {reports:?}");
+    }
+}
+
 /// A viewer follows an event that runs the sinks, as a Preview node does, though the node it shows is
 /// no sink: the first run a frame event fires publishes the picture. A loop asked for in Manual gives
 /// none by itself.
 #[test]
 fn a_viewer_follows_an_event_that_runs_the_sinks() {
+    let library = library();
     let dir = TempDir::new("darkroom-runtime-host-viewed-event");
     let (mut host, woken) = host();
     let project = fixture::pictures(dir.path());
-    let mut document = io::document::load(&project).unwrap().document.document;
+    let mut document = document_file::load(&project).unwrap().document.document;
+    let photo = named(&document, "Photo");
     let main = document.graphs.main_mut();
-    let photo = main
-        .iter()
-        .find(|node| node.name.as_deref() == Some("Photo"))
-        .unwrap()
-        .node_id;
-    let frame = main.add_func_node(host.library.cur().by_name("Frame Event").unwrap());
+    let frame = main.add_func_node(library.by_name("Frame Event").unwrap());
     let run_sinks = main.add(Node::from(SpecialNode::RunSinks));
     main.set_input_binding(
         InputPort::new(frame, PortId::new(1)),
@@ -634,7 +637,10 @@ fn a_viewer_follows_an_event_that_runs_the_sinks() {
         &woken,
         |into| {
             host.worker.drain(into);
-            published.extend(into.published.keys().copied());
+            published.extend(into.iter().filter_map(|report| match report {
+                WorkerReport::Published { program_id, .. } => Some(*program_id),
+                _ => None,
+            }));
         },
         |report| {
             matches!(report, WorkerReport::Completed(run)
@@ -647,21 +653,35 @@ fn a_viewer_follows_an_event_that_runs_the_sinks() {
     assert_eq!(published, [view_tap::tap(ProgramId::from(photo))]);
 }
 
+/// The editor's library, which a test reads beside its host.
+fn library() -> Library {
+    RuntimeLibrary::stock().into_cur()
+}
+
 /// Ask `host` for a run of `document` in Manual, with every value shown.
 fn ask(host: &mut RuntimeHost, document: &Document, ask: RunAsk) -> Result<(), NoCompiledWork> {
-    host.ask(document, |_| true, RunMode::Manual, ask)
+    host.ask(&library(), document, |_| true, RunMode::Manual, ask)
 }
 
 /// A host of a test, and the wakes its worker sends.
 fn host() -> (RuntimeHost, Receiver<()>) {
     let (wake, woken) = wake::test_internals::channel();
-    let host = RuntimeHost::new(wake, &MlModelPaths::default(), MemoryHeadroom::default());
+    let host = RuntimeHost::new(wake, MemoryHeadroom::default());
     (host, woken)
 }
 
+/// The node of `document`'s main graph that is named `name`.
+fn named(document: &Document, name: &str) -> NodeId {
+    let main = document.graphs.main();
+    main.iter()
+        .find(|node| node.name.as_deref() == Some(name))
+        .expect("the document holds it")
+        .node_id
+}
+
 /// Add a node to `document` that computes a number and keeps it in RAM and on disk.
-fn kept_on_disk(host: &RuntimeHost, document: &mut Document) -> NodeId {
-    let add = host.library.cur().by_name("Add").expect("built-in present");
+fn kept_on_disk(library: &Library, document: &mut Document) -> NodeId {
+    let add = library.by_name("Add").expect("built-in present");
     let graph = document.graphs.main_mut();
     let node = graph.add_func_node(add);
     for input in add.inputs() {
@@ -675,31 +695,4 @@ fn kept_on_disk(host: &RuntimeHost, document: &mut Document) -> NodeId {
         disk: true,
     };
     node
-}
-
-/// The policy behind what a root change tells the worker. Only the first save of an unsaved
-/// document owes a flush of resident values; a wrong one writes a closed document's values into
-/// the newly opened one's cache.
-#[test]
-fn only_gaining_a_first_root_owes_the_worker_a_flush() {
-    let a = Path::new("/docs/a.darkroom-cache");
-    let b = Path::new("/docs/b.darkroom-cache");
-    for (prev, cur, expected, why) in [
-        (None, None, CacheRootChange::Unchanged, "still unsaved"),
-        (Some(a), Some(a), CacheRootChange::Unchanged, "a re-save"),
-        (None, Some(a), CacheRootChange::Gained, "the first save"),
-        (
-            Some(a),
-            Some(b),
-            CacheRootChange::Repointed,
-            "Save-As / open",
-        ),
-        (Some(a), None, CacheRootChange::Repointed, "File ▸ New"),
-    ] {
-        assert_eq!(
-            CacheRootChange::of(prev, cur),
-            expected,
-            "{why}: {prev:?} -> {cur:?}"
-        );
-    }
 }

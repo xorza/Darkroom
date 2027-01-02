@@ -30,6 +30,8 @@ pub(crate) struct BatchIntent {
     pub(crate) install: Option<Arc<CompiledGraph>>,
     pub(crate) disk_store: Option<DiskStore>,
     pub(crate) ram_headroom: Option<u64>,
+    /// The nodes whose inputs the host keeps too; see [`WorkerMessage::HoldValues`].
+    pub(crate) hold: Option<Vec<ProgramId>>,
     /// Whether this batch owes every installed node a blob — see
     /// [`WorkerMessage::FlushAllCaches`].
     pub(crate) flush_all_caches: bool,
@@ -57,9 +59,8 @@ impl BatchIntent {
     pub(crate) fn push(&mut self, msg: WorkerMessage) {
         match msg {
             // A graph op supersedes the node seeds named before it, which asked about the program
-            // it replaces, so one its program lacks is void. A seed named after the last graph op
-            // still fails the run when absent. The events fired before it wait for the install
-            // ([`Self::push_event`]).
+            // it replaces, so one its program lacks is void. The events fired before it wait for
+            // the install ([`Self::push_event`]).
             WorkerMessage::Update { compiled } => {
                 self.seeds
                     .program_ids
@@ -73,6 +74,7 @@ impl BatchIntent {
                 // this one would read as an edit of that program.
                 self.wind_down();
                 self.install = None;
+                self.hold = None;
                 self.cleared = Some(clear);
             }
             WorkerMessage::EvictCache { program_ids } => {
@@ -84,6 +86,7 @@ impl BatchIntent {
             WorkerMessage::FlushAllCaches => self.flush_all_caches = true,
             WorkerMessage::SetDiskStore(cache) => self.disk_store = Some(cache),
             WorkerMessage::SetRamHeadroom(bytes) => self.ram_headroom = Some(bytes),
+            WorkerMessage::HoldValues { program_ids } => self.hold = Some(program_ids),
             WorkerMessage::RunSinks => self.seeds.sinks = true,
             WorkerMessage::RunNodes { program_ids } => {
                 unique::extend(&mut self.seeds.program_ids, program_ids);
@@ -176,6 +179,7 @@ impl BatchIntent {
             install,
             disk_store,
             ram_headroom,
+            hold,
             flush_all_caches,
             loop_request,
             seeds,
@@ -190,6 +194,7 @@ impl BatchIntent {
             && install.is_none()
             && disk_store.is_none()
             && ram_headroom.is_none()
+            && hold.is_none()
             && !flush_all_caches
             && loop_request.is_none()
             && seeds.is_empty()
@@ -208,6 +213,7 @@ impl BatchIntent {
         self.install = None;
         self.disk_store = None;
         self.ram_headroom = None;
+        self.hold = None;
         self.flush_all_caches = false;
         self.loop_request = None;
         self.void_runs();

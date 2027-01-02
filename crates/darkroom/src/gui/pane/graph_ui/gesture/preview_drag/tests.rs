@@ -5,7 +5,6 @@ use crate::core::document::internals::DocumentFixture;
 use crate::core::preview_func;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 use crate::gui::pane::graph_ui::wid;
-use std::sync::Arc;
 
 /// Ctrl+drag off an output port spawns a preview node already reading it, as one batch. Drives
 /// the real chord through the harness: the modifier exists so `WireUi` and the preview drag can't
@@ -14,11 +13,11 @@ use std::sync::Arc;
 fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
     use palantir::{Modifiers, PointerButton};
 
+    use crate::core::document::port_ref::PortRef;
     use crate::core::edit::graph_intent::GraphIntent;
-    use crate::gui::port_ref::PortRef;
 
     let mut fixture = DocumentFixture::probes(1);
-    fixture.library.add(preview_func::func(Arc::default()));
+    fixture.library.add(preview_func::func());
     let producer = fixture.node(0);
     let out_port = PortRef::output(producer, PortId::new(1));
 
@@ -69,13 +68,13 @@ fn ctrl_drag_off_an_output_spawns_a_preview_wired_to_it() {
 /// chord's Ctrl still held as well as with it let go.
 #[test]
 fn esc_on_a_preview_spawn_takes_the_card_back() {
-    use crate::gui::port_ref::PortRef;
+    use crate::core::document::port_ref::PortRef;
     use palantir::{Key, Modifiers, PointerButton};
 
     let ctrl = Modifiers::CTRL;
     let spawn = |cancel: Option<Modifiers>| {
         let mut fixture = DocumentFixture::probes(1);
-        fixture.library.add(preview_func::func(Arc::default()));
+        fixture.library.add(preview_func::func());
         let out_port = PortRef::output(fixture.node(0), PortId::new(1));
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);
@@ -96,7 +95,10 @@ fn esc_on_a_preview_spawn_takes_the_card_back() {
         }
         h.ui.release(PointerButton::Left);
         h.frame_applied();
-        (h.document().graphs.main().len(), h.ctx.open.can_undo())
+        (
+            h.document().graphs.main().len(),
+            h.shell.session.open.can_undo(),
+        )
     };
     assert_eq!(spawn(None), (2, true), "a placed card stays, undoable");
     for mods in [Modifiers::default(), ctrl] {

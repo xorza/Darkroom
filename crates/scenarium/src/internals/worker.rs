@@ -16,13 +16,11 @@ use crate::builtin::worker_events_library::worker_events_library;
 use crate::data::const_value::ConstValue;
 use crate::exec::cache::disk_store::DiskStore;
 use crate::exec::compile::compiled_graph::CompiledGraph;
-use crate::exec::error::ExecError;
 use crate::identity::program_id::ProgramId;
 use crate::internals::engine::RunRecord;
 use crate::internals::test_graph::TestGraph;
 use crate::worker::Worker;
 use crate::worker::activity::WorkerActivity;
-use crate::worker::error::WorkerError;
 use crate::worker::protocol::{WorkerMessage, WorkerReport};
 
 /// How long a wait here gives the worker before failing the test: generous for a loaded
@@ -166,6 +164,7 @@ impl TestWorker {
             WorkerReport::Evicted { .. }
             | WorkerReport::Activity(_)
             | WorkerReport::Progress { .. }
+            | WorkerReport::Published { .. }
             | WorkerReport::Completed(_)
             | WorkerReport::Fence(_)
             | WorkerReport::Error(_)
@@ -185,14 +184,13 @@ impl TestWorker {
         }
     }
 
-    /// The next finished run, or the error that ended it.
-    pub(crate) async fn finished(&mut self) -> Result<RunRecord, ExecError> {
+    /// The next finished run.
+    pub(crate) async fn run(&mut self) -> RunRecord {
         loop {
             match self.report().await {
                 WorkerReport::Completed(summary) => {
-                    return Ok(RunRecord::published(&self.graph, summary));
+                    return RunRecord::published(&self.graph, summary);
                 }
-                WorkerReport::Error(WorkerError::Exec { error }) => return Err(error),
                 WorkerReport::Ended => panic!("the worker ended with no run finished"),
                 WorkerReport::Installed { .. }
                 | WorkerReport::Cleared(_)
@@ -200,18 +198,10 @@ impl TestWorker {
                 | WorkerReport::Activity(_)
                 | WorkerReport::Progress { .. }
                 | WorkerReport::Fence(_)
-                | WorkerReport::Error(
-                    WorkerError::CacheEviction { .. }
-                    | WorkerError::CachePrune { .. }
-                    | WorkerError::CacheFlush { .. },
-                ) => {}
+                | WorkerReport::Published { .. }
+                | WorkerReport::Error(_) => {}
             }
         }
-    }
-
-    /// [`finished`](Self::finished), for the runs a test expects to succeed.
-    pub(crate) async fn run(&mut self) -> RunRecord {
-        self.finished().await.expect("the run succeeds")
     }
 
     /// The program the stream last reported installed.

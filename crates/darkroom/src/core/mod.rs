@@ -8,10 +8,11 @@
 
 pub(crate) mod clip;
 pub(crate) mod document;
+pub(crate) mod document_file;
 pub(crate) mod edit;
-pub(crate) mod io;
 pub(crate) mod off_frame;
 pub(crate) mod open_document;
+pub(crate) mod preferences;
 pub(crate) mod preview_func;
 pub(crate) mod recovery;
 pub(crate) mod runtime_host;

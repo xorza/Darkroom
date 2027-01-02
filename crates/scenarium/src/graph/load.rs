@@ -518,11 +518,7 @@ impl GraphLoad<'_> {
                         }
                     }
                 };
-                let held = match &ghost.source {
-                    GhostSource::Const(_) => None,
-                    GhostSource::Wire { saved, .. } => saved.as_ref(),
-                };
-                if input != ghost.input || output.as_ref() != held {
+                if input != ghost.input || output.as_ref() != ghost.saved_output() {
                     notes.bindings.push(BindingNote {
                         port,
                         input,

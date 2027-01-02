@@ -1,6 +1,7 @@
 use super::*;
 
 use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use std::io;
 use std::time::Duration;
 
@@ -9,9 +10,10 @@ use scenarium::LogEntry;
 use scenarium::NodeId;
 use scenarium::NodeStatus;
 use scenarium::RunKind;
+use scenarium::WorkerError;
 
 use crate::core::status_log::Severity;
-use crate::core::worker_outbox::{Drained, WorkerOutbox};
+use crate::core::worker_outbox::WorkerOutbox;
 
 /// The func every node of a [`bare`] program runs.
 const FUNC: FuncId = FuncId::from_u128(1);
@@ -82,9 +84,9 @@ fn completed_status(executed: &[(ProgramId, f64)], errored: &[ProgramId]) -> Wor
 }
 
 fn drained(outbox: &WorkerOutbox) -> Vec<WorkerReport> {
-    let mut drained = Drained::default();
+    let mut drained = VecDeque::new();
     outbox.drain(&mut drained);
-    drained.reports.into()
+    drained.into()
 }
 
 fn worker_record(nodes: impl IntoIterator<Item = ProgramId>) -> WorkerRecord {
@@ -167,7 +169,7 @@ fn a_document_that_goes_takes_what_is_said_of_its_nodes() {
         [
             progress(),
             WorkerReport::Completed(Box::new(ended)),
-            run_error(node),
+            flush_wrote_nothing(node),
             WorkerReport::Fence(3),
         ],
         &mut log,
@@ -485,11 +487,10 @@ fn completed_snapshot_replaces_the_previous_run() {
     );
 }
 
-/// A failed run leaves no results to show, so an execution error clears the last run's statuses. A
-/// flush that wrote nothing fails no run, so the last completed run's statuses stand, and what it
+/// A flush that wrote nothing fails no run, so the last completed run's statuses stand, and what it
 /// says stands past the next run.
 #[test]
-fn only_a_failed_run_clears_the_last_run_statuses() {
+fn a_cache_failure_leaves_the_last_run_and_outlives_the_next() {
     let node = node_id(1);
     let mut rs = worker_record([node]);
     let mut log = StatusLog::default();
@@ -501,14 +502,6 @@ fn only_a_failed_run_clears_the_last_run_statuses() {
     assert!(log.cur().is_some(), "a good run says nothing of the cache");
     log.clear(StatusFamily::Cache);
     assert_eq!(log.cur(), None);
-
-    rs.take_in(
-        [WorkerReport::Error(WorkerError::Exec {
-            error: scenarium::ExecError::NodeSeedNotFound { program_id: node },
-        })],
-        &mut log,
-    );
-    assert_eq!(rs.status(node), ExecStatus::None);
 }
 
 /// A node another's failure stopped reads as skipped, not failed, by the kind of the failure, so
@@ -619,15 +612,9 @@ fn event_run(node: ProgramId, end: WorkerReport) -> [WorkerReport; 4] {
     ]
 }
 
-fn run_error(node: ProgramId) -> WorkerReport {
-    WorkerReport::Error(WorkerError::Exec {
-        error: scenarium::ExecError::NodeSeedNotFound { program_id: node },
-    })
-}
-
-/// A worker error that ends no run: a flush that could not persist `node`'s type.
+/// A worker error: a flush that could not persist `node`'s type.
 fn flush_wrote_nothing(node: ProgramId) -> WorkerReport {
-    WorkerReport::Error(WorkerError::CacheFlush {
+    WorkerReport::Error(WorkerError::Flush {
         failures: Vec::new(),
         unsupported: vec![scenarium::CacheFlushUnsupported {
             program_id: node,
@@ -648,21 +635,19 @@ fn installed(nodes: &[ProgramId]) -> WorkerReport {
 fn event_loop_stream([a, b]: [ProgramId; 2]) -> Vec<WorkerReport> {
     let mut stream = vec![installed(&[a, b])];
     stream.extend(event_run(a, completed_status(&[(a, 1.0)], &[])));
-    stream.extend(event_run(b, run_error(b)));
+    stream.extend(event_run(b, completed_status(&[], &[b])));
     stream.extend(event_run(a, completed_status(&[(a, 2.0)], &[b])));
-    stream.extend(event_run(b, run_error(a)));
+    stream.extend(event_run(b, completed_status(&[], &[a])));
     stream.push(flush_wrote_nothing(a));
-    stream.extend(event_run(a, run_error(b)));
+    stream.extend(event_run(a, completed_status(&[], &[b])));
     stream.extend(event_run(b, completed_status(&[(b, 3.0)], &[])));
-    stream.extend(event_run(a, run_error(a)));
+    stream.extend(event_run(a, completed_status(&[], &[a])));
     stream
 }
 
 /// Each prefix of [`event_loop_stream`] folds through the outbox to what folding each of its
-/// reports leaves. The whole stream keeps 8 of its 30 reports: on each side of the barrier, the
-/// last `Completed`, the error after it and the last `Activity`, with the `Installed` and the
-/// barrier: the run 3 `Completed` drops the run 1 one, the run 4 error the run 2 one, and the run 7
-/// error the run 5 one.
+/// reports leaves. The whole stream keeps 6 of its 30 reports: on each side of the barrier the last
+/// `Completed` and the last `Activity`, with the `Installed` and the barrier.
 #[test]
 fn a_merged_report_stream_folds_as_the_whole_stream() {
     let nodes = [1, 2].map(node_id);
@@ -683,7 +668,7 @@ fn a_merged_report_stream_folds_as_the_whole_stream() {
         let mut merged_log = StatusLog::default();
         let kept = drained(&outbox);
         if prefix_len == whole_len {
-            assert_eq!(kept.len(), 8);
+            assert_eq!(kept.len(), 6);
         }
         for report in kept {
             merged.take_in([report], &mut merged_log);

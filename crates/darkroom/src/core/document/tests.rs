@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use glam::Vec2;
 use palantir::{DockDrop, SplitSide, SplitSize};
 use scenarium::{
@@ -8,12 +6,14 @@ use scenarium::{
 
 use super::*;
 use crate::core::document::graph_view::NodePlacement;
+use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
+use crate::core::document::item_id::ItemId;
 use crate::core::document::read_document::ReadDocument;
 use crate::core::document::reconciled::ViewRepair;
 use crate::core::document::route::Route;
 use crate::core::document::tie::{Tie, TieAngle, TieId};
-use crate::core::document::viewport::Viewport;
+use crate::core::document::view_target::ViewTarget;
 use crate::core::document::wire_key::{DataWire, WireKey};
 
 /// Every `NodeId`-keyed cache sweeps against one rule, and its two narrowings are strict subsets,
@@ -21,7 +21,7 @@ use crate::core::document::wire_key::{DataWire, WireKey};
 #[test]
 fn node_liveness_is_one_rule_with_two_declared_narrowings() {
     let mut fixture = DocumentFixture::default();
-    let preview_func = preview_func::func(Arc::default());
+    let preview_func = preview_func::func();
     fixture.library.add(preview_func.clone());
     let preview = fixture
         .document
@@ -78,7 +78,7 @@ fn node_liveness_is_one_rule_with_two_declared_narrowings() {
 #[test]
 fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
     let mut fixture = DocumentFixture::sample();
-    let node_id = fixture.add(&preview_func::func(Arc::default()));
+    let node_id = fixture.add(&preview_func::func());
     let mut document = fixture.document;
     let tabs = [
         TabRef::Viewer(ViewTarget::Node(ProgramId::from(node_id))),
@@ -111,7 +111,7 @@ fn removing_a_node_closes_its_viewer_and_its_pinned_inspector() {
 #[test]
 fn a_preview_is_viewed_by_the_visible_viewers_alone() {
     let mut fixture = DocumentFixture::default();
-    let func = preview_func::func(Arc::default());
+    let func = preview_func::func();
     let [a, b] = [(); 2].map(|()| ProgramId::from(fixture.add(&func)));
     let viewed = |document: &Document| [a, b].map(|id| document.workspace().viewed(id));
     assert_eq!(viewed(&fixture.document), [false, false]);
@@ -137,7 +137,7 @@ fn a_preview_is_viewed_by_the_visible_viewers_alone() {
 #[test]
 fn the_active_preview_goes_with_its_node() {
     let mut fixture = DocumentFixture::sample();
-    let preview = fixture.add(&preview_func::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func());
     let plain = fixture.ghost_node_at(Vec2::ZERO);
     let mut document = fixture.document;
     let following = TabRef::Viewer(ViewTarget::Active);
@@ -165,11 +165,10 @@ fn the_active_preview_goes_with_its_node() {
     document
         .workspace_mut()
         .set_active_preview(Some(ProgramId::from(plain)));
-    let stale = DocumentValidationError::StaleActivePreview {
+    let stale = DocumentRepair::ActivePreviewCleared {
         program_id: ProgramId::from(plain),
     };
-    let error = document.validate().unwrap_err();
-    assert_eq!(error.to_string(), stale.to_string());
+    assert_eq!(unrepaired(&document), [stale]);
     let report = document.reconcile(&DocumentFixture::sample().library, &Manifest::default());
     assert_eq!(document.workspace().shown_in(ViewTarget::Active), None);
     assert!(
@@ -189,7 +188,7 @@ fn the_active_preview_goes_with_its_node() {
 fn a_viewers_stretch_is_kept_per_node() {
     let mut fixture = DocumentFixture::probes(2);
     let [a, b] = [0, 1].map(|i| ProgramId::from(fixture.node(i)));
-    let preview = ProgramId::from(fixture.add(&preview_func::func(Arc::default())));
+    let preview = ProgramId::from(fixture.add(&preview_func::func()));
     let DocumentFixture {
         mut document,
         library,
@@ -231,11 +230,8 @@ fn a_viewers_stretch_is_kept_per_node() {
     });
     assert_eq!(*document.workspace(), kept, "no node to keep it for");
     document.workspace_mut().set_stretch(b, auto);
-    let stale = DocumentValidationError::StaleViewStretch { program_id: b };
-    assert_eq!(
-        document.validate().unwrap_err().to_string(),
-        stale.to_string()
-    );
+    let stale = DocumentRepair::ViewStretchCleared { program_id: b };
+    assert_eq!(unrepaired(&document), [stale]);
     let report = document.reconcile(&library, &Manifest::default());
     assert_eq!(
         report.repairs,
@@ -352,7 +348,7 @@ const FILL_TABS: [TabRef; 4] = [
 /// A document with [`FILL_TABS`] open, and a preview node of its main graph.
 fn filling_document() -> (Document, ProgramId) {
     let mut fixture = DocumentFixture::default();
-    let preview = fixture.add(&preview_func::func(Arc::default()));
+    let preview = fixture.add(&preview_func::func());
     let compound = Compound::new("placed", Interface::default());
     insert_compound(&mut fixture.document, CompoundId::from_u128(1), compound);
     let mut document = fixture.document;
@@ -391,11 +387,19 @@ fn a_camera_the_canvas_does_not_take_is_refused() {
     Document::default().navigate(Navigation::SetViewport { graph, to });
 }
 
+/// What a load would change of `document`, for which it is not valid.
+fn unrepaired(document: &Document) -> Vec<DocumentRepair> {
+    match document.validate().unwrap_err() {
+        DocumentValidationError::Unrepaired { repairs } => repairs,
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Each rule that ties the sides, the panes and the graphs together, broken alone on a document of
-/// one placed compound, is named.
+/// one placed compound, is named by its repair.
 #[test]
 fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
-    type Case<'a> = (&'a dyn Fn(&mut Document), DocumentValidationError);
+    type Case<'a> = (&'a dyn Fn(&mut Document), Vec<DocumentRepair>);
     let [id, absent] = [1, 2].map(CompoundId::from_u128);
     let mut fixture = DocumentFixture::default();
     let compound = Compound::new("placed", Interface::default());
@@ -410,34 +414,38 @@ fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
             &|document| {
                 document.sides.remove(&id);
             },
-            DocumentValidationError::SideMismatch { compound: id },
+            vec![DocumentRepair::SideAdded { compound: id }],
         ),
         (
             &|document| document.sides.get_mut(&id).unwrap().through = Some(nowhere),
-            DocumentValidationError::StaleThrough {
+            vec![DocumentRepair::ThroughCleared {
                 compound: id,
                 path: nowhere,
-            },
+            }],
         ),
         (
             &|document| document.workspace_mut().set_active(GraphId::Compound(id)),
-            DocumentValidationError::ActiveMissing {
+            vec![DocumentRepair::ActiveReset {
                 graph: GraphId::Compound(id),
-            },
+            }],
         ),
         (
             &|document| {
                 let open = DockOperation::OpenTab { tab: missing };
                 document.workspace_mut().arrange(open, None);
             },
-            DocumentValidationError::MissingTab { tab: missing },
+            vec![
+                DocumentRepair::TabClosed { tab: missing },
+                DocumentRepair::ActiveReset {
+                    graph: GraphId::Compound(absent),
+                },
+            ],
         ),
     ];
     for (corrupt, expected) in cases {
         let mut document = valid.clone();
         corrupt(&mut document);
-        let error = document.validate().unwrap_err();
-        assert_eq!(error.to_string(), expected.to_string());
+        assert_eq!(unrepaired(&document), expected);
     }
 }
 
@@ -446,7 +454,7 @@ fn validation_ties_the_sides_and_the_panes_to_the_graphs() {
 #[test]
 fn a_preview_takes_its_stretch_from_the_instance_it_is_shown_through() {
     let mut fixture = DocumentFixture::default();
-    let func = preview_func::func(Arc::default());
+    let func = preview_func::func();
     fixture.library.add(func.clone());
     let display = func
         .inputs()
@@ -830,7 +838,7 @@ fn reconcile_keeps_one_side_per_compound() {
 fn removing_an_instance_clears_what_showed_through_it() {
     let mut fixture = DocumentFixture::default();
     let id = CompoundId::from_u128(1);
-    let preview_func = preview_func::func(Arc::default());
+    let preview_func = preview_func::func();
     fixture.library.add(preview_func.clone());
     let mut compound = Compound::new("inner", Interface::default());
     let preview = compound.graph.add(Node::from(&preview_func));
@@ -1117,9 +1125,8 @@ fn a_compound_path_is_checked_and_mapped() {
             .unwrap(),
         Binding::Const(ConstValue::FsPath("/root/inputs/x.tiff".to_string()))
     );
-    let mut visited = Vec::new();
-    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
-    assert_eq!(visited, [(node_input, "/root/inputs/x.tiff".to_string())]);
+    let held: Vec<(PathHolder, &str)> = document.paths().collect();
+    assert_eq!(held, [(node_input, "/root/inputs/x.tiff")]);
 }
 
 /// The default of an interface input is a path the document holds as a constant is: visited,
@@ -1143,9 +1150,8 @@ fn the_paths_of_a_document_include_the_defaults_of_an_interface() {
             if holder == default && path == "dark.tiff"
     ));
     document.map_paths(|path| Some(format!("/root/{path}")));
-    let mut visited = Vec::new();
-    document.for_each_path(|holder, path| visited.push((holder, path.to_string())));
-    assert_eq!(visited, [(default, "/root/dark.tiff".to_string())]);
+    let held: Vec<(PathHolder, &str)> = document.paths().collect();
+    assert_eq!(held, [(default, "/root/dark.tiff")]);
 }
 
 /// A node's name stands as it is; a cleared one, a ghost node nothing saved a name for included,

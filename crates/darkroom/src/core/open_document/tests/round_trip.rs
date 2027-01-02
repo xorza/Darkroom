@@ -14,6 +14,7 @@ use scenarium::{
 
 use crate::core::clip::Clip;
 use crate::core::document::Document;
+use crate::core::document::carried::{Carried, CarriedSet};
 use crate::core::document::compound_side::{CompoundSide, ReadOnly};
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
@@ -25,9 +26,8 @@ use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::viewport::Viewport;
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::document::workspace::Workspace;
-use crate::core::edit::bring_in::Carried;
 use crate::core::edit::collapse::{collapse, expand};
-use crate::core::edit::compound_intent::{CompoundIntent, NewCompound, Update};
+use crate::core::edit::compound_intent::{CompoundIntent, Mark, NewCompound, Update};
 use crate::core::edit::document_queue::DocumentQueue;
 use crate::core::edit::error::EditRefusal;
 use crate::core::edit::graph_intent::GraphIntent;
@@ -227,11 +227,13 @@ impl Scene {
         };
         CompoundIntent::Update(Box::new(Update {
             id: HELD,
-            carried: vec![
-                carried(LEAF, leaf, self.document().sides[&LEAF].view.clone()),
-                carried(HELD, compound, view),
-            ],
-            manifest: Manifest::default(),
+            carried: CarriedSet {
+                definitions: vec![
+                    carried(LEAF, leaf, self.document().sides[&LEAF].view.clone()),
+                    carried(HELD, compound, view),
+                ],
+                manifest: Manifest::default(),
+            },
         }))
     }
 }
@@ -282,11 +284,13 @@ const fn compound_variant(intent: &CompoundIntent) -> usize {
         CompoundIntent::Remove { .. } => 1,
         CompoundIntent::SetInterface { .. } => 2,
         CompoundIntent::Rename { .. } => 3,
-        CompoundIntent::SetShared { .. } => 4,
-        CompoundIntent::Update(_) => 5,
-        CompoundIntent::Synced { .. } => 6,
-        CompoundIntent::SetFollows { .. } => 7,
-        CompoundIntent::SetLocked { .. } => 8,
+        CompoundIntent::Update(_) => 4,
+        CompoundIntent::SetMark { to, .. } => match to {
+            Mark::Shared(_) => 5,
+            Mark::Synced(_) => 6,
+            Mark::Follows(_) => 7,
+            Mark::Locked(_) => 8,
+        },
     }
 }
 
@@ -407,22 +411,22 @@ fn compound_rows(scene: &Scene) -> Vec<CompoundIntent> {
             id: HELD,
             to: "Renamed".to_owned(),
         },
-        CompoundIntent::SetShared {
+        CompoundIntent::SetMark {
             id: HELD,
-            shared: true,
+            to: Mark::Shared(true),
         },
         scene.update(),
-        CompoundIntent::Synced {
+        CompoundIntent::SetMark {
             id: HELD,
-            library: DefinitionDigest::of(&document.graphs, HELD),
+            to: Mark::Synced(DefinitionDigest::of(&document.graphs, HELD)),
         },
-        CompoundIntent::SetFollows {
+        CompoundIntent::SetMark {
             id: HELD,
-            follows: true,
+            to: Mark::Follows(true),
         },
-        CompoundIntent::SetLocked {
+        CompoundIntent::SetMark {
             id: HELD,
-            locked: true,
+            to: Mark::Locked(true),
         },
     ]
 }
@@ -436,8 +440,7 @@ fn plans(scene: &Scene, graph: GraphId) -> Vec<(&'static str, Plan)> {
     let document = scene.document();
     let pasted = scene
         .paste(graph)
-        .paste(document, GraphId::Main, &scene.library, Vec2::ONE)
-        .expect("the clip fits the document it was copied from");
+        .paste(document, GraphId::Main, &scene.library, Vec2::ONE);
     let mut paste = Plan::default();
     paste.graph(graph, pasted.graph_edits().map(|(_, edit)| edit.clone()));
     vec![
@@ -479,11 +482,10 @@ fn round_trip(what: &str, raise: impl FnOnce(&mut DocumentQueue), scene: &mut Sc
         }
     });
     for (step, expected) in [("undo", &before), ("redo", &after), ("undo", &before)] {
-        let report = match step {
+        let _ = match step {
             "undo" => scene.open.undo(),
             _ => scene.open.redo(),
         };
-        let _ = scene.open.bring_forward(report.facts.touched);
         assert_eq!(
             without_navigation(scene.document()),
             without_navigation(expected),
@@ -584,7 +586,7 @@ fn a_duplicate_of_tied_nodes_holds_one_edit_for_each_of_them() {
     let any = graph_rows(&scene);
     for (intent, count) in any
         .iter()
-        .zip([2, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+        .zip([2, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0])
     {
         expected[graph_variant(intent)] = count;
     }

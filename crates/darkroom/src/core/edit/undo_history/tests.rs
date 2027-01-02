@@ -10,6 +10,8 @@ use crate::core::document::item_id::ItemId;
 use crate::core::document::touched::Touched;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::drag_start::DragStart;
+use crate::core::edit::landing::Landing;
+use crate::core::edit::step_facts::Reach;
 
 /// A document and the history over it, edited only through the real build/apply path.
 #[derive(Debug)]
@@ -59,27 +61,33 @@ impl Harness {
     /// Push several edits as one undo entry, each built against the live document and applied
     /// before the next is built, as `drain_requests` does.
     fn batch(&mut self, intents: impl IntoIterator<Item = GraphIntent>) {
-        let mut steps = Vec::new();
+        let mut landing = Landing::default();
         for intent in intents {
-            self.apply(intent, &mut steps);
+            self.apply(intent, &mut landing);
         }
-        self.history.push(&mut steps, None);
-        assert!(steps.is_empty(), "the history takes the whole batch");
+        self.history.push(&mut landing.steps, None);
+        assert!(
+            landing.steps.is_empty(),
+            "the history takes the whole batch"
+        );
     }
 
     fn frame(&mut self, gesture: GestureId, intent: GraphIntent) {
-        let mut steps = Vec::new();
-        self.apply(intent, &mut steps);
-        assert_eq!(steps.len(), 1, "a frame commits one step");
-        self.history.push(&mut steps, Some(gesture));
+        let mut landing = Landing::default();
+        self.apply(intent, &mut landing);
+        assert_eq!(landing.steps.len(), 1, "a frame commits one step");
+        self.history.push(&mut landing.steps, Some(gesture));
     }
 
-    fn apply(&mut self, intent: GraphIntent, steps: &mut Vec<UndoStep>) {
-        let committed = steps.len();
+    fn apply(&mut self, intent: GraphIntent, landing: &mut Landing) {
+        let committed = landing.steps.len();
         intent
-            .commit(&mut self.document, GraphId::Main, &self.library, steps)
+            .commit(&mut self.document, GraphId::Main, &self.library, landing)
             .expect("the intent is well formed");
-        assert!(steps.len() > committed, "a test commits every intent");
+        assert!(
+            landing.steps.len() > committed,
+            "a test commits every intent"
+        );
     }
 
     fn latch(&mut self, members: &[NodeId]) -> Drag {
@@ -371,9 +379,8 @@ fn a_withdraw_takes_the_open_gesture_back() {
     assert_eq!(
         h.history.withdraw(drag.gesture, &mut h.document),
         Some(StepFacts {
-            saved: true,
+            reach: Reach::Layout,
             touched: Touched::Graph(GraphId::Main),
-            ..StepFacts::NONE
         })
     );
     assert_eq!(h.document, before);

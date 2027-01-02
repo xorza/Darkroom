@@ -2,8 +2,7 @@
 
 use palantir::widget::Recorder;
 use palantir::{
-    Brush, Button, ButtonTheme, Chrome, Configure, Rect, Response, RgbaF32, Sense, StatefulLook,
-    TextStyleOverrides, Visibility, WidgetId, WidgetLook,
+    Button, ButtonTheme, Configure, Rect, Response, RgbaF32, Sense, Visibility, WidgetId,
 };
 
 use crate::gui::theme::Theme;
@@ -119,7 +118,10 @@ impl IconButton {
         };
         let (inset, side) = (fit.inset, fit.icon);
         let (style, sense) = match kind {
-            Kind::Press => (press_style(theme, color), Sense::CLICK),
+            Kind::Press => (
+                support::toggle_looks(theme, color, theme.radius.control),
+                Sense::CLICK,
+            ),
             Kind::Mark => (mark_style(theme, color), Sense::HOVER),
         };
         let button = Button::unlabeled()
@@ -139,43 +141,9 @@ impl IconButton {
     }
 }
 
-/// A look of `fill` under `ink`, control-rounded; a `None` fill paints no quad.
-fn look(theme: &Theme, fill: Option<RgbaF32>, ink: RgbaF32) -> WidgetLook {
-    WidgetLook {
-        chrome: Chrome::rounded(
-            fill.map_or(Brush::TRANSPARENT, Brush::from),
-            theme.radius.control,
-        ),
-        text: TextStyleOverrides::NONE.with_color(ink),
-    }
-}
-
-/// A control's looks: no fill and the muted ink at rest, the hover lift under `color` under the
-/// pointer, and while it is on a wash of its own `color` over the card it sits on, a step
-/// stronger under the pointer. A tint, not a solid swatch, since a setting is passive
-/// configuration and solid fills belong to live status.
-fn press_style(theme: &Theme, color: RgbaF32) -> ButtonTheme {
-    let rest = look(theme, None, theme.ink.muted);
-    let lit = look(theme, Some(theme.card.lift), color);
-    let on = look(theme, Some(theme.on_fill(color, false)), color);
-    let on_lit = look(theme, Some(theme.on_fill(color, true)), color);
-    let off = look(theme, None, theme.ink.disabled);
-    let on_off = look(theme, Some(theme.on_fill(color, false)), theme.ink.disabled);
-    support::flush_button(
-        StatefulLook {
-            disabled: off,
-            ..support::hover_looks(rest, lit)
-        },
-        StatefulLook {
-            disabled: on_off,
-            ..support::hover_looks(on, on_lit)
-        },
-    )
-}
-
 /// A mark's looks: `color` and no fill in every state.
 fn mark_style(theme: &Theme, color: RgbaF32) -> ButtonTheme {
-    let still = look(theme, None, color);
+    let still = support::look(None, color, theme.radius.control);
     let looks = support::hover_looks(still.clone(), still);
     support::flush_button(looks.clone(), looks)
 }
@@ -183,7 +151,7 @@ fn mark_style(theme: &Theme, color: RgbaF32) -> ButtonTheme {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use palantir::ColorScheme;
+    use palantir::{ColorScheme, WidgetLook};
 
     fn fill(look: &WidgetLook) -> RgbaF32 {
         look.chrome.paint.fill.as_solid().expect("a solid fill")
@@ -195,14 +163,15 @@ mod tests {
     #[test]
     fn an_on_button_rests_under_the_hover_lift_and_rises_past_it() {
         let theme = Theme::new(ColorScheme::Dark);
-        let off = press_style(&theme, theme.ink.muted);
+        let looks = |ink| support::toggle_looks(&theme, ink, theme.radius.control);
+        let off = looks(theme.ink.muted);
         let lift = fill(&off.unselected.hovered);
         assert!(
             off.unselected.normal.chrome.paint.fill.is_noop(),
             "a resting button paints no quad"
         );
         for (ink, name) in [(theme.badge.cache, "cache"), (theme.ink.muted, "disable")] {
-            let on = press_style(&theme, ink).selected;
+            let on = looks(ink).selected;
             assert!(
                 fill(&on.normal).luminance() < lift.luminance(),
                 "{name}: on reads as hovered"

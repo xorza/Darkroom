@@ -18,11 +18,12 @@ use scenarium::{CacheMode, GraphId, Keep, NodeId, NodeStep, ProgramId, TriggerPo
 
 use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
+use crate::core::document::port_ref::PortKind;
+use crate::core::document::tab_ref::PaneKind;
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::core::edit::graph_intent::click_mode::ClickMode;
 use crate::core::edit::graph_intent::node_property::NodeProperty;
 use crate::core::worker_record::ExecStatus;
-use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::format;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::app_command::RunCommand;
@@ -32,18 +33,17 @@ use crate::gui::graph_ctx::node_ctx::NodeCtx;
 use crate::gui::pane::graph_ui::handle;
 use crate::gui::pane::graph_ui::node_ui::card;
 use crate::gui::pane::graph_ui::node_ui::node_record::NodeRecord;
+use crate::gui::pane::graph_ui::node_ui::port_glyph::PortGlyph;
 use crate::gui::pane::graph_ui::node_ui::port_row;
 use crate::gui::pane::graph_ui::scene::glyph::Glyph;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::pane::node_parts::compound_mark;
-use crate::gui::port_ref::PortKind;
 use crate::gui::theme::color;
 use crate::gui::theme::hover::Hover;
 use crate::gui::theme::palantir_bridge::PROGRESS_LINE_THICKNESS;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
 use crate::gui::widgets::icon_button::IconButton;
-use crate::gui::widgets::port_glyph::PortGlyph;
 use crate::gui::widgets::support;
 
 /// The title's width floor, so a short name stays an easy double-click target and the editor
@@ -86,7 +86,11 @@ pub(super) fn own_trigger(ui: &mut Ui, record: &NodeRecord<'_>) {
         theme.port.size,
         theme.port.paint(Hover::from(hovered), ink),
     )
-    .margin(theme.port_margin(PortKind::Input, theme.port.radius()))
+    .margin(card::port_margin(
+        theme,
+        PortKind::Input,
+        theme.port.radius(),
+    ))
     .tooltip(tooltip)
     .show(ui, theme);
     if node.has_own_trigger() {

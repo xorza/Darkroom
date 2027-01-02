@@ -14,7 +14,6 @@ use crate::decl::cache_mode::{CacheMode, Keep};
 use crate::decl::func::func_lambda::{FuncLambda, Invocation, OutputDemand, internals};
 use crate::exec::compile::compiled_graph::ExecBinding;
 use crate::exec::idx::OutputIdx;
-use crate::identity::program_id::ProgramId;
 use crate::identity::{FuncId, NodeId};
 use crate::internals::program::ProgramBuilder;
 use common::MutexExt;

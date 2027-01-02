@@ -1,19 +1,26 @@
-//! What holds back a transition of the document: a save ([`Waiting`]), or a file job ([`Awaited`]),
-//! whose open lands as [`Unpacked`]. `crates/darkroom/AGENTS.md`, "The document", "An archive unpacks off the frame".
+//! What holds back a transition of the document: the question about unsaved edits or a save
+//! ([`Waiting`]), then the export or the open edit ([`Awaited`]). `crates/darkroom/AGENTS.md`, "The
+//! document", "An archive unpacks off the frame".
 
 use std::path::PathBuf;
 
-use crate::core::io::document;
-use crate::gui::app::discard_dialog::PendingTransition;
+use crate::core::document_file::LoadedFile;
+use crate::core::document_file::file_jobs::Remember;
 
-/// What the preferences remember of a file once it is the open document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Remember {
-    /// The document the next launch reopens, and the first of the recent ones.
-    AsLast,
-    /// The first of the recent ones alone: a file the command line named leaves the last document
-    /// as it was, until a save of it.
-    AsRecent,
+/// A transition that replaces or discards the open document, held while the prompt is up, then
+/// carried out or dropped by the answer.
+///
+/// [`Self::OpenPicked`] runs the file dialog after the prompt clears, so a cancelled prompt leaves
+/// no file chosen for nothing; [`Self::OpenAt`] holds a path handed in from outside the editor
+/// (Finder, via [`crate::platform`]); [`Self::Adopt`] holds an archive that was unpacked while the
+/// open document took an edit.
+#[derive(Debug)]
+pub(super) enum PendingTransition {
+    Quit,
+    New,
+    OpenPicked,
+    OpenAt(PathBuf),
+    Adopt(Unpacked),
 }
 
 /// A transition that something holds back: the question about unsaved edits, or a save.
@@ -34,40 +41,26 @@ impl Waiting {
     }
 }
 
-/// What the document waits for a file job to do.
+/// A transition past its question, which waits for the export that runs or, as its job landed, for
+/// the open edit to hand over what is typed in it. One at a time: a later one takes its place.
 #[derive(Debug)]
 pub(super) struct Awaited {
-    pub(super) step: AwaitedStep,
-    /// The open document's content revision as the step was asked. Its unsaved edits up to there
-    /// were given up; one made since is asked about.
+    pub(super) waiting: Waiting,
+    /// The open document's content revision as the transition was asked. Its unsaved edits up to
+    /// there were given up; one made since is asked about.
     pub(super) content_revision: u64,
-    /// As [`Waiting::dont_ask_again`].
-    pub(super) dont_ask_again: bool,
-}
-
-/// One at a time: a later one takes its place.
-#[derive(Debug)]
-pub(super) enum AwaitedStep {
-    /// An archive is being unpacked, to take the document's place.
-    Unpack { remember: Remember },
-    /// The export a quit waits for is being written.
-    Export,
-    /// The archive is unpacked: it opens once the open edit handed over what is typed in it.
-    Adopt(Box<Unpacked>),
-    /// The export is written: the editor closes once the open edit handed over what is typed in it.
-    Close,
 }
 
 impl Awaited {
     pub(super) const fn is_quit(&self) -> bool {
-        matches!(self.step, AwaitedStep::Export | AwaitedStep::Close)
+        matches!(self.waiting.transition, PendingTransition::Quit)
     }
 }
 
 /// A file read and unpacked, to become the open document.
 #[derive(Debug)]
 pub(super) struct Unpacked {
-    pub(super) path: PathBuf,
-    pub(super) loaded: document::LoadedFile,
+    /// Boxed: it holds a whole document, and most transitions none.
+    pub(super) loaded: Box<LoadedFile>,
     pub(super) remember: Remember,
 }

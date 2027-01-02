@@ -1,12 +1,12 @@
 //! [`Glyph`]: what a wire ends on.
 
-use scenarium::{EventPort, GraphId, NodeId, TriggerPort};
+use scenarium::{EventPort, GraphId, InputPort, NodeId, OutputPort, TriggerPort};
 
 use palantir::WidgetId;
 
+use crate::core::document::port_ref::PortRef;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::pane::graph_ui::wid;
-use crate::gui::port_ref::{PortKind, PortRef};
 
 /// A glyph of a node that a wire ends on. A typed end converts into its live glyph, as a held wire
 /// starts on and lands on no other.
@@ -33,6 +33,18 @@ impl From<PortRef> for Glyph {
     }
 }
 
+impl From<InputPort> for Glyph {
+    fn from(port: InputPort) -> Self {
+        Self::Port(PortRef::from(port))
+    }
+}
+
+impl From<OutputPort> for Glyph {
+    fn from(port: OutputPort) -> Self {
+        Self::Port(PortRef::from(port))
+    }
+}
+
 impl From<EventPort> for Glyph {
     fn from(event: EventPort) -> Self {
         Self::Event(event)
@@ -48,7 +60,7 @@ impl From<TriggerPort> for Glyph {
 impl Glyph {
     pub(crate) const fn node(self) -> NodeId {
         match self {
-            Self::Port(port) | Self::GhostPort(port) => port.node_id,
+            Self::Port(port) | Self::GhostPort(port) => port.node_id(),
             Self::Event(event) | Self::GhostEvent(event) => event.node_id,
             Self::Trigger(trigger) | Self::GhostTrigger(trigger) => trigger.node_id,
         }
@@ -77,10 +89,8 @@ impl Glyph {
     /// Whether its node declares what it stands for, as no ghost's does.
     pub(crate) fn is_declared(self, graph_ctx: GraphCtx<'_>) -> bool {
         graph_ctx.node(self.node()).is_some_and(|node| match self {
-            Self::Port(port) => match port.kind {
-                PortKind::Input => node.input(port.port).is_some(),
-                PortKind::Output => node.output(port.port).is_some(),
-            },
+            Self::Port(PortRef::Input(port)) => node.input(port.port).is_some(),
+            Self::Port(PortRef::Output(port)) => node.output(port.port).is_some(),
             Self::Event(event) => node.event(event.event).is_some(),
             Self::Trigger(trigger) => node.has_trigger(trigger.trigger),
             Self::GhostPort(_) | Self::GhostEvent(_) | Self::GhostTrigger(_) => false,
@@ -94,8 +104,8 @@ mod tests {
 
     use scenarium::{EventPort, GraphId, NodeId, PortId, TriggerPort};
 
+    use crate::core::document::port_ref::PortRef;
     use crate::gui::pane::graph_ui::scene::glyph::Glyph;
-    use crate::gui::port_ref::PortRef;
 
     /// Each glyph names its node, and its ghost is the same end under a widget of its own: the two
     /// sides, the three kinds and their ghosts share the port id 1 here, and no two an id.

@@ -1,7 +1,7 @@
 //! [`Theme`]: darkroom's visual palette and layout dimensions, plus the
 //! per-widget rosters hanging off it.
 //!
-//! Every color comes from [`Palette`], read out of the scheme's generated
+//! Every color comes from [`Palette`](palette::Palette), read out of the scheme's generated
 //! `assets/ayu-graphite-<scheme>.ron`, and every size from a scale: the type, space, radius and stroke
 //! steps, which palantir's recipes read too, and darkroom's icon, elevation and tint scales.
 //! Each roster owns a file and builds from the palette and the scales it reads. The
@@ -32,15 +32,12 @@ pub(crate) mod viewer_theme;
 
 use palantir::widget::{Lerp, ThemePart, ThemeSlots};
 use palantir::{
-    AnimationSpec, Border, ButtonTheme, Chrome, ColorScheme, Corners, FloatMaterial, Material,
-    Metrics, RadiusSteps, RgbaF32, ShadowGeometry, SpaceSteps, Spacing, StrokeSteps, TextEditTheme,
-    TextSteps,
+    ButtonTheme, ColorScheme, FloatMaterial, Material, RadiusSteps, RgbaF32, SpaceSteps,
+    StrokeSteps, TextEditTheme, TextSteps,
 };
 
 use scenarium::DataType;
 
-use crate::core::worker_record::ExecStatus;
-use crate::gui::port_ref::PortKind;
 use crate::gui::theme::app_colors::AppColors;
 use crate::gui::theme::badge_colors::BadgeColors;
 use crate::gui::theme::bar_theme::BarTheme;
@@ -50,7 +47,6 @@ use crate::gui::theme::const_editor_theme::ConstEditorTheme;
 use crate::gui::theme::elevation_scale::ElevationScale;
 use crate::gui::theme::icon_scale::IconScale;
 use crate::gui::theme::inks::Inks;
-use crate::gui::theme::palette::Palette;
 use crate::gui::theme::port_theme::PortTheme;
 use crate::gui::theme::status_colors::StatusColors;
 use crate::gui::theme::text_tiers::TextTiers;
@@ -64,8 +60,8 @@ use crate::gui::theme::viewer_theme::ViewerTheme;
 /// handed to every UI subtree through [`crate::gui::frame::app_ctx::AppCtx`]. Layout lives here too,
 /// so a theme swap restyles geometry as well as color.
 ///
-/// One per scheme, built at launch from that scheme's baked-in [`Palette`]; there is no theme file.
-/// [`Themes`](themes::Themes) holds the pair.
+/// One per scheme, built at launch from that scheme's baked-in [`Palette`](palette::Palette); there
+/// is no theme file. [`Themes`](themes::Themes) holds the pair.
 #[derive(Clone, Debug, PartialEq, Lerp, ThemeSlots)]
 pub(crate) struct Theme {
     /// Font sizes by hierarchy tier: [`TEXT`].
@@ -129,15 +125,6 @@ pub(crate) struct Theme {
 /// [`Theme::row_height`] in body sizes.
 const ROW_HEIGHT_EM: f32 = 2.0;
 
-/// How a selectable card's outline resolves, highest first: a breaker hit, the selection halo, the
-/// neutral resting border.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CardTier {
-    Broken,
-    Selected,
-    Resting,
-}
-
 /// A window shows darkroom's theme as it shows palantir's own, so a turn of the scheme fades the
 /// canvas with the controls around it.
 impl ThemePart for Theme {
@@ -148,7 +135,7 @@ impl ThemePart for Theme {
 
 impl Theme {
     pub(crate) fn new(scheme: ColorScheme) -> Self {
-        Self::build(&Palette::load(scheme)).own
+        SchemeTheme::new(scheme).own
     }
 
     /// The color a port of `data_type` paints at rest, and the wires touching it; see
@@ -177,75 +164,6 @@ impl Theme {
         hues.ramp[usize::try_from(slot).expect("a slot is below the ramp's length")]
     }
 
-    /// The ink of a node's last-run `status` in its footer and its inspector: a hue only where the
-    /// node asks for attention, so a good run reads as quietly as one that did not happen.
-    pub(crate) const fn exec_ink(&self, status: &ExecStatus) -> RgbaF32 {
-        match status {
-            ExecStatus::None
-            | ExecStatus::Skipped(_)
-            | ExecStatus::Cached
-            | ExecStatus::Executed(_) => self.ink.muted,
-            ExecStatus::Running { .. } => self.status.busy,
-            ExecStatus::MissingInputs(_) => self.status.warning,
-            ExecStatus::Errored(_) => self.status.error,
-        }
-    }
-
-    /// The frame a node's body takes for its last-run `status`, or `None` for its resting shadow.
-    /// Only a status that asks for attention takes one (in progress, not fed, failed), so a good
-    /// run leaves the canvas quiet and a failure frames its cause alone.
-    pub(crate) const fn exec_frame(&self, status: &ExecStatus) -> Option<RgbaF32> {
-        match status {
-            ExecStatus::None
-            | ExecStatus::Cached
-            | ExecStatus::Executed(_)
-            | ExecStatus::Skipped(_) => None,
-            ExecStatus::Running { .. } => Some(self.status.busy),
-            ExecStatus::MissingInputs(_) => Some(self.status.warning),
-            ExecStatus::Errored(_) => Some(self.status.error),
-        }
-    }
-
-    /// How far a port circle of `radius` is pulled out of its column so its center lands on the
-    /// node body's outer edge: past the column inset (`port.col_pad_x`) and the body's stroke
-    /// ([`CardTheme::border_width`], which folds into the body's content padding), then out by
-    /// `radius`. An enlarged port passes its own radius.
-    #[inline]
-    fn port_overhang_for(&self, radius: f32) -> f32 {
-        radius + self.port.col_pad_x + self.card.border_width
-    }
-
-    /// The margin that hangs a port glyph of `radius` on the body's edge on `kind`'s side, its
-    /// center on the edge. It takes back the glyph's width and its cell's `space.xs` gap, so the
-    /// label beside it starts at the column inset whatever the glyph's size, and where a row has no
-    /// glyph.
-    pub(crate) fn port_margin(&self, kind: PortKind, radius: f32) -> Spacing {
-        let overhang = self.port_overhang_for(radius);
-        let back = overhang - 2.0 * radius - self.space.xs;
-        match kind {
-            PortKind::Input => Spacing::new(-overhang, 0.0, back, 0.0),
-            PortKind::Output => Spacing::new(back, 0.0, -overhang, 0.0),
-        }
-    }
-
-    /// A card's chrome at rest: its fill, the card radius and the resting shadow. A node adds its
-    /// border and trades the shadow for a status frame.
-    pub(crate) fn card_chrome(&self) -> Chrome {
-        Chrome::rounded(self.card.fill, self.radius.card).with_shadow(self.elevation.resting)
-    }
-
-    /// A dialog's footer strip: the surround fill, rounded on its bottom two corners at the float
-    /// radius less the panel's hairline, so it seats inside that line. The surround the top bar and
-    /// the tab strips sit on, as Fluent's dialog sets its commands on a band of their own
-    /// ([ContentDialog](https://learn.microsoft.com/windows/apps/design/controls/dialogs-and-flyouts/dialogs)).
-    pub(crate) fn dialog_footer_chrome(&self) -> Chrome {
-        let radius = (self.radius.float - self.stroke.hairline).max(0.0);
-        Chrome::rounded(
-            self.colors.surround_bg,
-            Corners::new(0.0, 0.0, radius, radius),
-        )
-    }
-
     /// The fill of a control that is on, an icon button's or a toolbar chip's: a wash of its
     /// `ink` over the card's fill, a step stronger under the pointer.
     pub(crate) fn on_fill(&self, ink: RgbaF32, hovered: bool) -> RgbaF32 {
@@ -257,80 +175,12 @@ impl Theme {
         color::wash(ink, strength, self.card.fill)
     }
 
-    /// The inset of a pane's content from its edges, shared by the inspector and preferences.
-    #[inline]
-    pub(crate) fn pane_padding(&self) -> Spacing {
-        Spacing::all(self.space.lg)
-    }
-
     /// The height of a row that holds a field: a node's port row, an inspector's port row. Two
     /// body lines, which clears the tallest field, the inline text edit, at a line and its
     /// padding, about 1.9 body sizes.
     #[inline]
     pub(crate) fn row_height(&self) -> f32 {
         self.font.body * ROW_HEIGHT_EM
-    }
-
-    /// Border color for a selectable card in `tier`. Its width is [`CardTheme::border_width`] in
-    /// every tier, so selecting or breaking a card never resizes it. A caller with a tier of its
-    /// own (a node body's "missing" ghost state) special-cases it around this call.
-    #[inline]
-    pub(crate) const fn card_border(&self, tier: CardTier) -> RgbaF32 {
-        match tier {
-            CardTier::Broken => self.canvas.wire_broken,
-            CardTier::Selected => self.colors.accent,
-            CardTier::Resting => self.card.border,
-        }
-    }
-
-    /// Assemble the full theme from `p` beside palantir's, which some of its slots are made of, the
-    /// darkroom peer of `palantir::Theme::from_parts`. Dimensions are palette-independent; every
-    /// color and sub-recipe cascades from `p`, so a palette edit reaches the whole app.
-    fn build(p: &Palette) -> SchemeTheme {
-        let colors = AppColors::from_palette(p);
-        let (font, space, radius, stroke) = (TEXT, SPACE, RADIUS, STROKE);
-        let icon = IconScale::new(&font);
-        let elevation = ElevationScale::new(p);
-        let tint = TintScale::DEFAULT;
-        let ink = Inks::from_palette(p);
-        // The palantir half is derived here, not stored on `Palette`: it projects the same roles,
-        // and a second copy could drift from the one the rosters read.
-        let pal = palantir_bridge::palette(p);
-        let card = CardTheme::from_palette(p);
-        let status = StatusColors::from_palette(p);
-        let metrics = metrics(&elevation);
-        let palantir = palantir_bridge::theme(&pal, &metrics, &icon);
-        let primary_button = ButtonTheme::accent(&pal, &metrics);
-        let bar = BarTheme::over(&palantir.widgets.menu);
-        let field_error = error_bordered(&palantir.widgets.text_edit, status.error);
-        let const_editor = ConstEditorTheme::new(&pal, &metrics, &palantir.widgets, &tint);
-        let text = TextTiers::over(palantir.base.text, &font, &ink);
-        let own = Self {
-            canvas: CanvasTheme::from_palette(p, &space),
-            tie: TieTheme::from_palette(p, &tint),
-            viewer: ViewerTheme::new(p, &space, &ink),
-            card,
-            port: PortTheme::from_palette(p, &space),
-            font,
-            text,
-            space,
-            radius,
-            stroke,
-            icon,
-            elevation,
-            tint,
-            status,
-            colors,
-            ink,
-            badge: BadgeColors::from_palette(p),
-            type_colors: p.type_colors.clone(),
-            const_editor,
-            flat_text_edit: palantir.widgets.text_edit.flat(),
-            field_error,
-            bar,
-            primary_button,
-        };
-        SchemeTheme { own, palantir }
     }
 }
 
@@ -373,28 +223,6 @@ const STROKE: StrokeSteps = StrokeSteps {
     line: 2.0,
 };
 
-/// The steps palantir's recipes read, so a palantir control lines up with a darkroom one: a
-/// field and a button beside it share one height, a menu rounds and casts as every floating
-/// surface does. No transition: darkroom's controls snap, so a view saved right after a menu
-/// pick pictures the settled window. Refused: overriding palantir's literals field by field after
-/// it built its derived recipes, which left the drag value on the old button padding.
-const fn metrics(elevation: &ElevationScale) -> Metrics {
-    Metrics {
-        text: TEXT,
-        space: SPACE,
-        radius: RADIUS,
-        stroke: STROKE,
-        float_shadow: ShadowGeometry {
-            offset: elevation.floating.offset,
-            blur: elevation.floating.blur,
-        },
-        // Darkroom frosts its own floats, held for the muted ink, and keeps the modal opaque
-        // under its scrim (`palantir_bridge::theme`).
-        float_material: None,
-        transition: AnimationSpec::SNAP,
-    }
-}
-
 /// The frosted glass the popups and the floating bars wear: its own solid fill at 0.72 alpha over a backdrop
 /// blurred by σ 20 logical px, wide enough that a node's title under it reads as color, not as text, and bound so the
 /// dimmest ink the surface paints keeps its contrast at 4.5:1, as Fluent puts acrylic under
@@ -406,15 +234,6 @@ pub(super) const GLASS: FloatMaterial = FloatMaterial {
     material: Material::frosted(20.0),
     fill_alpha: 0.72,
 };
-
-/// `base` with every state's border in `color`, its width kept.
-fn error_bordered(base: &TextEditTheme, color: RgbaF32) -> TextEditTheme {
-    let mut style = base.clone();
-    for look in style.looks.each_mut() {
-        look.chrome.paint.border = Border::new(color, look.chrome.paint.border.width);
-    }
-    style
-}
 
 #[cfg(test)]
 mod tests;

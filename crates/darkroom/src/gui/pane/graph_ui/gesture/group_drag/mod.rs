@@ -121,12 +121,13 @@ pub(crate) fn grab(graph_ctx: GraphCtx<'_>, item: ItemId) -> Option<GrabStart> {
 /// what moves with a drag that grabbed an already-selected member.
 fn selected_group(graph_ctx: GraphCtx<'_>) -> Rc<[DragStart]> {
     let view = graph_ctx.view();
-    let nodes = graph_ctx
-        .nodes()
-        .filter(|n| graph_ctx.is_selected(ItemId::Node(n.node_id)))
-        .map(|n| DragStart {
-            item: ItemId::Node(n.node_id),
-            pos: n.pos,
+    let nodes = view
+        .node_placements
+        .iter()
+        .filter(|(node, _)| graph_ctx.is_selected(ItemId::Node(**node)))
+        .map(|(node, placed)| DragStart {
+            item: ItemId::Node(*node),
+            pos: placed.pos,
         });
     let ties = view
         .ties

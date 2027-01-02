@@ -77,7 +77,10 @@ mod tests {
     fn the_last_shots_stay() {
         let dir = TempDir::new("darkroom-shot-files");
         let mut files = ShotFiles::new(dir.join("shots"));
-        let region = EditorRegion::Node("Blur".to_owned());
+        let region = EditorRegion::Node {
+            node: "Blur".to_owned(),
+            nth: None,
+        };
         let paths: Vec<_> = (0..=66_u8)
             .map(|idx| {
                 let path = files.write(&region, &[idx]).unwrap();

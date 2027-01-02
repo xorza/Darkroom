@@ -1,28 +1,28 @@
 use glam::Vec2;
-use palantir::DockOperation;
+use palantir::{DockDrop, DockOperation, DockView, SplitSide, SplitSize};
 use scenarium::{
     Binding, Boundary, Compound, CompoundId, ConstValue, GhostBinding, GraphId, InputPort,
     InputState, Interface, Node, NodeId, PortId, RunKind, WorkerActivity,
 };
 
 use crate::core::document::compound_side::ReadOnly;
+use crate::core::document::inspect_target::InspectTarget;
 use crate::core::document::internals::{DocumentFixture, insert_compound};
 use crate::core::document::item_id::ItemId;
 use crate::core::document::navigation::Navigation;
-use crate::core::document::tab_ref::TabRef;
+use crate::core::document::tab_ref::{PaneKind, TabRef};
 use crate::core::document::tie::{Tie, TieAngle, TieId};
 use crate::core::document::view_target::ViewTarget;
+use crate::core::document_file::file_jobs::{JobKind, JobStatus};
+use crate::core::edit::document_request::DocumentRequest;
 use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::io::document::file_jobs::{JobKind, JobStatus};
 use crate::gui::app::session::test_internals::SessionHarness;
-use crate::gui::command::pane_kind::PaneKind;
 use crate::gui::command::{Availability, Command, CommandScope};
-use crate::gui::frame::app_command::{AppCommand, FileCommand};
-use crate::gui::frame::app_ctx::AppCtx;
-use crate::gui::frame::doc_ctx::DocCtx;
+use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::sheet::Sheet;
 use crate::gui::graph_ctx::GraphCtx;
-use crate::gui::pane::graph_ui::canvas;
+use crate::gui::main_window::MainWindow;
+use crate::gui::pane::graph_ui::wid;
 
 /// A command's place in the enum, a pane's once a kind. Exhaustive, so a new command does not
 /// compile until it has a place, which the test below holds [`Command::ALL`] to.
@@ -110,7 +110,8 @@ fn no_two_commands_share_a_chord() {
 }
 
 fn nodes(h: &SessionHarness) -> Vec<NodeId> {
-    h.session
+    h.shell
+        .session
         .open
         .document()
         .graphs
@@ -121,7 +122,7 @@ fn nodes(h: &SessionHarness) -> Vec<NodeId> {
 }
 
 fn select(h: &mut SessionHarness, node_id: NodeId) {
-    h.apply(GraphIntent::SetSelection {
+    h.shell.apply(GraphIntent::SetSelection {
         to: [ItemId::Node(node_id)].into(),
     });
 }
@@ -136,16 +137,8 @@ fn availability_during(
     command: Command,
     job: Option<JobStatus>,
 ) -> Availability {
-    let app = AppCtx::new(
-        &h.theme,
-        &h.library,
-        &h.worker_record,
-        &h.previews,
-        &h.shared,
-        h.preferences.run_mode,
-        job,
-    );
-    let doc = DocCtx::new(app, &h.session.open);
+    let mut doc = h.shell.doc_ctx();
+    doc.app.job = job;
     command.availability(GraphCtx::of(doc, doc.active()))
 }
 
@@ -158,12 +151,13 @@ fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
     let mut h = SessionHarness::new(DocumentFixture::probes(2));
     let before = nodes(&h);
     select(&mut h, before[0]);
-    h.requests
+    h.shell
+        .requests
         .document
         .navigate(Navigation::Arrange(DockOperation::OpenTab {
             tab: TabRef::Viewer(ViewTarget::Active),
         }));
-    h.drain();
+    h.shell.drain();
     h.prime(2);
 
     h.ui.key(Command::Delete.chord_keys());
@@ -172,17 +166,15 @@ fn a_graph_chord_waits_for_a_pane_that_shows_the_graph() {
 
     h.ui.key(Command::SaveDocument.chord_keys());
     let commands = h.frame();
-    assert!(
-        matches!(commands[..], [AppCommand::File(FileCommand::Save)]),
-        "{commands:?}"
-    );
+    assert!(matches!(commands[..], [AppCommand::Save]), "{commands:?}");
 
-    h.requests
+    h.shell
+        .requests
         .document
         .navigate(Navigation::Arrange(DockOperation::ActivateTab {
             tab: TabRef::Graph(GraphId::Main),
         }));
-    h.drain();
+    h.shell.drain();
     h.prime(2);
     h.ui.key(Command::Delete.chord_keys());
     h.frame();
@@ -199,7 +191,7 @@ fn select_all_cut_and_paste() {
 
     h.ui.key(Command::SelectAll.chord_keys());
     h.frame();
-    let selected = &h.session.open.document().main_view.selected;
+    let selected = &h.shell.session.open.document().main_view.selected;
     let all = before.iter().copied().map(ItemId::Node).collect();
     assert_eq!(*selected, all);
 
@@ -216,27 +208,22 @@ fn select_all_cut_and_paste() {
     assert!(!after.contains(&before[1]), "under an id of its own");
 
     // Twice over the canvas, the second 60 px right and 40 up: the camera is at zoom 1.
-    let canvas = h.ui.rect(canvas::outer_wid(GraphId::Main)).unwrap();
+    let canvas = h.ui.rect(wid::outer_canvas(GraphId::Main)).unwrap();
     let mut paste_at = |at: Vec2| {
         let held = nodes(&h);
         h.ui.hover(at);
         h.ui.key(Command::Paste.chord_keys());
         h.frame();
         let new = nodes(&h).into_iter().find(|id| !held.contains(id)).unwrap();
-        h.session
-            .open
-            .document()
-            .main_view
-            .pos(ItemId::Node(new))
-            .unwrap()
+        h.shell.session.open.document().main_view.node_placements[&new].pos
     };
     let first = paste_at(canvas.min + Vec2::new(200.0, 300.0));
     let second = paste_at(canvas.min + Vec2::new(260.0, 260.0));
     assert_eq!(second - first, Vec2::new(60.0, -40.0), "at the pointer");
 }
 
-/// A pane's row is checked while its tab is open, and Close Tab closes the focused group's
-/// visible tab, the pinned main graph's excepted.
+/// A pane's row is checked while its tab is open, and Close Tab closes the tab in front, the pinned
+/// main graph's excepted: the one that fills the window, whichever pane has the focus beneath it.
 #[test]
 fn a_pane_shows_checked_and_close_tab_closes_it() {
     let mut h = SessionHarness::new(DocumentFixture::probes(1));
@@ -249,15 +236,17 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
         "the main graph's tab is pinned"
     );
 
-    h.requests
+    h.shell
+        .requests
         .document
         .navigate(Navigation::Arrange(DockOperation::OpenTab {
             tab: TabRef::Viewer(ViewTarget::Active),
         }));
-    h.drain();
+    h.shell.drain();
     h.frame();
     let tabs = |h: &SessionHarness| -> Vec<TabRef> {
-        h.session
+        h.shell
+            .session
             .open
             .document()
             .workspace()
@@ -274,6 +263,113 @@ fn a_pane_shows_checked_and_close_tab_closes_it() {
     h.ui.key(Command::CloseTab.chord_keys());
     h.frame();
     assert_eq!(tabs(&h), [TabRef::Graph(GraphId::Main)]);
+
+    let (main, viewer) = (
+        TabRef::Graph(GraphId::Main),
+        TabRef::Viewer(ViewTarget::Active),
+    );
+    let layout = |h: &SessionHarness| h.shell.session.open.document().workspace().layout().clone();
+    for (filled, left) in [(viewer, vec![main]), (main, vec![main, viewer])] {
+        h.shell
+            .commit(DocumentRequest::Navigate(Navigation::Show(viewer)));
+        let focus = DockOperation::FocusGroup {
+            group: layout(&h)
+                .find_tab(if filled == main { viewer } else { main })
+                .unwrap()
+                .group,
+        };
+        for to in [Navigation::Arrange(focus), Navigation::Fill(Some(filled))] {
+            h.shell.commit(DocumentRequest::Navigate(to));
+        }
+        h.frame();
+        h.ui.key(Command::CloseTab.chord_keys());
+        h.frame();
+        assert_eq!(tabs(&h), left, "{filled:?} fills the window");
+    }
+}
+
+/// Fill the Window takes the pane under the pointer, and where that gains nothing by the window or
+/// nobody points at one, the pane in front, else the active graph's, else the first that gains by
+/// it. With none on screen that does, it is not offered.
+#[test]
+fn fill_the_window_takes_a_pane_that_gains_by_it() {
+    let (main, viewer, inspector) = (
+        TabRef::Graph(GraphId::Main),
+        TabRef::Viewer(ViewTarget::Active),
+        TabRef::Inspector(InspectTarget::Selection),
+    );
+    let mut h = SessionHarness::new(DocumentFixture::probes(1));
+    let navigate = |h: &mut SessionHarness, to| {
+        h.shell.commit(DocumentRequest::Navigate(to));
+    };
+    let workspace = |h: &SessionHarness| h.shell.session.open.document().workspace().clone();
+    let split = |h: &SessionHarness, tab| {
+        Navigation::Arrange(DockOperation::MoveTab {
+            tab,
+            to: DockDrop::Split {
+                group: workspace(h).layout().primary().id(),
+                side: SplitSide::Right,
+                size: SplitSize::HALF,
+            },
+        })
+    };
+    for tab in [viewer, inspector] {
+        navigate(&mut h, Navigation::Show(tab));
+        let to = split(&h, tab);
+        navigate(&mut h, to);
+    }
+    h.prime(2);
+    let group = |h: &SessionHarness, tab| workspace(h).layout().find_tab(tab).unwrap().group;
+    let center = |h: &SessionHarness, tab| {
+        let pane = DockView::pane_id(MainWindow::DOCK_WID, group(h, tab));
+        h.ui.rect(pane).expect("the pane shows").center()
+    };
+    for (focused, under, filled) in [
+        (viewer, None, viewer),
+        (main, None, main),
+        (inspector, None, main),
+        (main, Some(viewer), viewer),
+        (viewer, Some(inspector), viewer),
+        (inspector, Some(inspector), main),
+    ] {
+        let focus = DockOperation::FocusGroup {
+            group: group(&h, focused),
+        };
+        navigate(&mut h, Navigation::Arrange(focus));
+        let at = under.map(|under| center(&h, under));
+        let document = h.shell.session.open.document();
+        let target = MainWindow::fill_target(h.ui.window(), document, at);
+        assert_eq!(target, Some(filled), "{focused:?}, {under:?}");
+        assert_eq!(
+            availability(&h, Command::FillWindow),
+            Availability::Available
+        );
+    }
+
+    navigate(&mut h, Navigation::Fill(Some(viewer)));
+    let document = h.shell.session.open.document();
+    assert_eq!(MainWindow::fill_target(h.ui.window(), document, None), None);
+    assert_eq!(availability(&h, Command::FillWindow), Availability::On);
+
+    navigate(
+        &mut h,
+        Navigation::Arrange(DockOperation::CloseTab { tab: viewer }),
+    );
+    let join = DockDrop::Join {
+        group: group(&h, main),
+        idx: 1,
+    };
+    let over = DockOperation::MoveTab {
+        tab: inspector,
+        to: join,
+    };
+    navigate(&mut h, Navigation::Arrange(over));
+    let shown: Vec<TabRef> = workspace(&h).shown_tabs().collect();
+    assert_eq!(shown, [inspector], "premise: it covers the graph");
+    assert_eq!(
+        availability(&h, Command::FillWindow),
+        Availability::Unavailable
+    );
 }
 
 /// A locked or followed compound offers no command that writes its graph; Copy, and a Delete with
@@ -300,7 +396,7 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
     insert_compound(&mut fixture.document, held, compound);
     let graph = GraphId::Compound(held);
     let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
-    h.session.open.document_mut().activate(graph);
+    h.shell.session.open.document_mut().activate(graph);
     // Not in a document a save takes, as no wire runs through it: what a command offers reads the
     // selection alone.
     let lone_tie = Tie {
@@ -329,7 +425,14 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
         ]
     );
     for why in [None, Some(ReadOnly::Locked), Some(ReadOnly::Follows)] {
-        let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
+        let side = h
+            .shell
+            .session
+            .open
+            .document_mut()
+            .sides
+            .get_mut(&held)
+            .unwrap();
         side.marks.locked = why == Some(ReadOnly::Locked);
         side.marks.follows = why == Some(ReadOnly::Follows);
         side.view.selected = [ItemId::Node(picked)].into();
@@ -342,7 +445,14 @@ fn a_read_only_compound_offers_no_command_that_writes_it() {
             assert_eq!(availability(&h, command), offered, "{command:?} {why:?}");
         }
         assert_eq!(availability(&h, Command::Copy), Availability::Available);
-        let side = h.session.open.document_mut().sides.get_mut(&held).unwrap();
+        let side = h
+            .shell
+            .session
+            .open
+            .document_mut()
+            .sides
+            .get_mut(&held)
+            .unwrap();
         side.view.ties.insert(tie, lone_tie);
         side.view.selected = [ItemId::Node(picked), ItemId::Tie(tie)].into();
         assert_eq!(
@@ -367,7 +477,7 @@ fn an_export_waits_for_the_file_job() {
     );
     let graph = GraphId::Compound(held);
     let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
-    h.session.open.document_mut().activate(graph);
+    h.shell.session.open.document_mut().activate(graph);
     let packing = JobStatus {
         kind: JobKind::Pack,
         done: 1,
@@ -380,7 +490,7 @@ fn an_export_waits_for_the_file_job() {
     ] {
         assert_eq!(availability_during(&h, export, job), expected);
     }
-    h.session.open.document_mut().activate(GraphId::Main);
+    h.shell.session.open.document_mut().activate(GraphId::Main);
     assert_eq!(availability(&h, export), Availability::Unavailable);
 }
 
@@ -391,13 +501,13 @@ fn a_cut_leaves_the_ghost_node_it_did_not_copy() {
     let live = fixture.node_at(Vec2::ZERO);
     let ghost = fixture.ghost_node_at(Vec2::new(300.0, 0.0));
     let mut h = SessionHarness::new(fixture);
-    h.apply(GraphIntent::SetSelection {
+    h.shell.apply(GraphIntent::SetSelection {
         to: [live, ghost].map(ItemId::Node).into(),
     });
     h.prime(2);
     h.ui.key(Command::Cut.chord_keys());
     h.frame();
-    let main = h.session.open.document().graphs.main();
+    let main = h.shell.session.open.document().graphs.main();
     assert!(main.find(live).is_none());
     assert!(main.ghost_node(ghost).is_some());
 }
@@ -417,7 +527,7 @@ fn a_boundary_node_alone_is_not_offered_to_copy() {
         insert_compound(&mut fixture.document, held, compound);
         let graph = GraphId::Compound(held);
         let mut h = SessionHarness::new(fixture.with_tab(TabRef::Graph(graph)));
-        let document = h.session.open.document_mut();
+        let document = h.shell.session.open.document_mut();
         document.activate(graph);
         document.sides.get_mut(&held).unwrap().view.selected = [ItemId::Node(inputs)].into();
         for command in [
@@ -454,7 +564,7 @@ fn run_and_its_cancel_follow_who_asked() {
         ),
     ] {
         let activity = WorkerActivity { run, event_loop };
-        h.worker_record.set_activity(activity);
+        h.shell.worker_record.set_activity(activity);
         let shown = commands.map(|command| availability(&h, command));
         assert_eq!(shown, expected, "{activity:?}");
     }

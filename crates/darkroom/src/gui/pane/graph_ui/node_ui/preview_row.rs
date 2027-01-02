@@ -35,13 +35,13 @@ const CONVERTING_LABEL: &str = "Preparing\u{2026}";
 
 /// The value the node's program node published last, if the pane shows an instance that has one.
 fn stored(node: NodeCtx<'_>) -> Option<&StoredContent> {
-    let previews = node.graph_ctx.previews();
+    let previews = node.graph_ctx.app.previews;
     previews.get(node.program_id()?)
 }
 
 /// The words in place of a value: one is on its way, or there is none.
 fn absent_label(node: NodeCtx<'_>) -> &'static str {
-    let previews = node.graph_ctx.previews();
+    let previews = node.graph_ctx.app.previews;
     if node.program_id().is_some_and(|id| previews.converts(id)) {
         CONVERTING_LABEL
     } else {
@@ -161,19 +161,17 @@ pub(super) fn image_facts(ui: &mut Ui, node: NodeCtx<'_>, words: Visibility) {
 #[cfg(test)]
 mod tests {
     use crate::core::document::navigation::Navigation;
-    use std::sync::Arc;
-
     use glam::Vec2;
     use lens::{Choice, DisplayStretch};
     use scenarium::{GraphId, InputPort, LibraryBuilder, ProgramId, TriggerPort};
 
     use crate::core::document::internals::DocumentFixture;
+    use crate::core::document::port_ref::PortRef;
     use crate::core::edit::graph_intent::GraphIntent;
     use crate::core::preview_func;
     use crate::gui::pane::graph_ui::node_ui::preview_row::{CONVERTING_LABEL, EMPTY_LABEL};
     use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
     use crate::gui::pane::graph_ui::wid;
-    use crate::gui::port_ref::PortRef;
     use crate::gui::state::preview_store;
 
     /// A preview says how its last run went, as every node does, and the facts of its image under
@@ -181,7 +179,7 @@ mod tests {
     #[test]
     fn a_preview_shows_its_status_and_keeps_its_height() {
         let mut fixture = DocumentFixture::default();
-        let node = fixture.add(&preview_func::func(Arc::default()));
+        let node = fixture.add(&preview_func::func());
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);
         let body = wid::body(GraphId::Main, node);
@@ -195,12 +193,12 @@ mod tests {
         assert!(text(&h).ends_with("Not run"), "{}", text(&h));
         let height = h.node_rect(node).size.h;
 
-        h.ctx.previews.publish(
+        h.shell.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.previews.settle(&mut h.ui.assets());
+        h.shell.previews.settle(&mut h.ui.assets());
         h.prime(2);
         // 2 × 1 RGB8 is 6 bytes.
         let facts = "Not run 2 \u{d7} 1 RGB u8 Source 6 B";
@@ -216,7 +214,7 @@ mod tests {
     fn a_previews_picture_runs_edge_to_edge_under_its_title_and_input() {
         const SUBPIXEL: f32 = 0.01;
         let mut fixture = DocumentFixture::default();
-        let node = fixture.add(&preview_func::func(Arc::default()));
+        let node = fixture.add(&preview_func::func());
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);
         let rect = |id| h.ui.rect(id).expect("recorded");
@@ -255,7 +253,7 @@ mod tests {
             library: library.build(),
             ..DocumentFixture::default()
         };
-        let node = fixture.add(&preview_func::func(Arc::default()));
+        let node = fixture.add(&preview_func::func());
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);
         let port = InputPort::new(node, preview_func::DISPLAY_PORT);
@@ -293,7 +291,7 @@ mod tests {
     #[test]
     fn a_preview_says_its_picture_is_being_made() {
         let mut fixture = DocumentFixture::default();
-        let node = fixture.add(&preview_func::func(Arc::default()));
+        let node = fixture.add(&preview_func::func());
         let mut h = CanvasHarness::new(fixture);
         h.prime(2);
         let says = |h: &CanvasHarness, label| {
@@ -303,7 +301,7 @@ mod tests {
             body.expect("the body is listed").text.contains(label)
         };
         assert!(says(&h, EMPTY_LABEL));
-        h.ctx.previews.publish(
+        h.shell.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
@@ -311,7 +309,7 @@ mod tests {
         h.ui.request_repaint();
         h.prime(2);
         assert!(says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
-        h.ctx.previews.settle(&mut h.ui.assets());
+        h.shell.previews.settle(&mut h.ui.assets());
         h.ui.request_repaint();
         h.prime(2);
         assert!(!says(&h, CONVERTING_LABEL) && !says(&h, EMPTY_LABEL));
@@ -322,16 +320,16 @@ mod tests {
     #[test]
     fn clicking_a_preview_card_asks_for_its_viewer_tab() {
         let mut fixture = DocumentFixture::default();
-        let node = fixture.add(&preview_func::func(Arc::default()));
+        let node = fixture.add(&preview_func::func());
         let mut h = CanvasHarness::new(fixture);
         // The run projection `App` would have filled from a completed run:
         // without a value the card takes no click.
-        h.ctx.previews.publish(
+        h.shell.previews.publish(
             ProgramId::from(node),
             preview_store::test_internals::opaque_image_value(),
             DisplayStretch::Linear,
         );
-        h.ctx.previews.settle(&mut h.ui.assets());
+        h.shell.previews.settle(&mut h.ui.assets());
         h.prime(2);
         assert!(
             h.navigations.is_empty(),

@@ -2,18 +2,6 @@ use thiserror::Error;
 
 use crate::decl::func::error::InvokeError;
 use crate::decl::func::refused_value::RefusedValue;
-use crate::identity::program_id::ProgramId;
-
-/// A plan or run failure reported by the worker as
-/// [`WorkerError::Exec`](crate::worker::error::WorkerError::Exec). A single node's failure is a
-/// [`RunError`] in its [`NodeStatus`](crate::exec::report::node_status::NodeStatus) row.
-#[derive(Debug, Error)]
-pub enum ExecError {
-    /// An execution-node seed is absent from the installed program; a stale identity fails the
-    /// run rather than being skipped.
-    #[error("node seed {program_id:?} not found in the compiled program")]
-    NodeSeedNotFound { program_id: ProgramId },
-}
 
 /// A **single node's** run-time failure, reported in its
 /// [`NodeStatus`](crate::exec::report::node_status::NodeStatus) row as
@@ -64,5 +52,3 @@ pub enum RunError {
     #[error("cancelled before completing")]
     Cancelled,
 }
-
-pub type ExecResult<T> = Result<T, ExecError>;

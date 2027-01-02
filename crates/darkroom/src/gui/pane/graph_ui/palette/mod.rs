@@ -1,28 +1,25 @@
 //! [`NewNodeUi`]: the right-click / double-click palette that adds a node where the click landed.
 //! The roster it lists is [`NodePalette`].
 
-mod landing;
+mod dropped_end;
 pub(crate) mod node_palette;
+mod palette_row;
 pub(crate) mod palette_rows;
-
-use std::iter;
 
 use glam::Vec2;
 use palantir::{Configure, EditEnd, Key, Menu, Scroll, Size, UiCommands, WidgetId, Window};
 use scenarium::NodeId;
 
-use crate::core::edit::graph_intent::GraphIntent;
-use crate::core::edit::plan::Plan;
+use crate::core::document::port_ref::PortRef;
 use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::canvas_action::{CanvasAction, PaletteAction};
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::graph_ctx::read_at::ReadAt;
-use crate::gui::pane::graph_ui::aim::Aim;
-use crate::gui::pane::graph_ui::canvas;
-use crate::gui::pane::graph_ui::palette::landing::DroppedEnd;
+use crate::gui::pane::graph_ui::canvas_ctx::Aim;
+use crate::gui::pane::graph_ui::palette::dropped_end::DroppedEnd;
 use crate::gui::pane::graph_ui::palette::node_palette::NodePalette;
 use crate::gui::pane::graph_ui::palette::palette_rows::PaletteRows;
-use crate::gui::port_ref::PortRef;
+use crate::gui::pane::graph_ui::wid;
 use crate::gui::stage::Stage;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -121,7 +118,7 @@ impl NewNodeUi {
     pub(crate) fn open(&mut self, purpose: Purpose, aim: Aim, stage: &mut Stage<'_, GraphCtx<'_>>) {
         self.world_pos = aim.world;
         self.purpose = purpose;
-        let canvas = canvas::outer_wid(stage.ctx.graph());
+        let canvas = wid::outer_canvas(stage.ctx.graph());
         Menu::open_at(stage.commands, canvas, aim.window);
         self.search.text.clear();
         self.search.folded.clear();
@@ -206,19 +203,19 @@ impl NewNodeUi {
     /// Pick the focused row, which closes the palette.
     fn submit(&self, stage: &mut Stage<'_, GraphCtx<'_>>) {
         if self.pick(self.search.focused, stage) {
-            Menu::close(stage.commands, canvas::outer_wid(stage.ctx.graph()));
+            Menu::close(stage.commands, wid::outer_canvas(stage.ctx.graph()));
         }
     }
 
     /// Records the palette while open.
     pub(crate) fn record(&self, ui: &mut Ui, graph_ctx: GraphCtx<'_>) {
-        let size = popup_size(graph_ctx.theme(), ui.display().logical_rect().size);
+        let size = popup_size(graph_ctx.app.theme, ui.display().logical_rect().size);
         let graph = graph_ctx.graph();
         let in_palette = move |action| UiAction::Canvas {
             graph,
             action: CanvasAction::Palette(action),
         };
-        Menu::for_id(canvas::outer_wid(graph))
+        Menu::for_id(wid::outer_canvas(graph))
             .size((size.w, size.h))
             .show(ui, |ui| {
                 ui.map(in_palette, |ui| {
@@ -242,34 +239,32 @@ impl NewNodeUi {
         }
     }
 
-    /// Raises what a pick of the row listed at `idx` means: the `AddNode` with the wire whose drop
-    /// opened the palette laid onto the port the row names, or the Replace dialog. `false` where the
-    /// row's entry is gone.
+    /// Raises what a pick of the row listed at `idx` means: its node added, with the wire whose
+    /// drop opened the palette laid onto the port the row names, or the Replace dialog. `false`
+    /// where what the row lists is gone.
     fn pick(&self, idx: usize, stage: &mut Stage<'_, GraphCtx<'_>>) -> bool {
         let palette = self.palette(stage.ctx);
-        let Some(picked) = self.search.rows.get(idx).and_then(|row| palette.pick(row)) else {
+        let Some(listed) = self.search.rows.get(idx) else {
+            return false;
+        };
+        let Some(placed) = palette.placed(listed.row) else {
             return false;
         };
         let graph = stage.ctx.graph();
         if let Purpose::Replace(node_id) = self.purpose {
-            let GraphIntent::AddNode { node, .. } = picked.add else {
-                unreachable!("a palette pick adds a node");
-            };
             debug_assert!(
-                picked.brought.compounds.is_empty(),
+                placed.brought.compounds.is_empty(),
                 "a replace lists no library entry"
             );
             stage.out.push_app(AppCommand::ProposeReplace {
                 graph,
                 node_id,
-                with: Box::new(node),
+                with: Box::new(placed.node),
             });
-            return true;
+        } else {
+            let plan = palette.add(placed, listed.landing);
+            stage.out.document.push_plan(graph, plan);
         }
-        let mut plan = Plan::default();
-        plan.bring(picked.brought);
-        plan.graph(graph, iter::once(picked.add).chain(picked.wire));
-        stage.out.document.push_plan(graph, plan);
         true
     }
 }

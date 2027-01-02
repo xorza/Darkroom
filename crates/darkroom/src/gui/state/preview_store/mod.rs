@@ -1,20 +1,18 @@
 //! Runtime presentation resources for the values preview nodes publish.
 //!
 //! The store is the sole owner of preview-card and viewer textures. A published value is converted
-//! on the [`PreviewConverter`]'s thread and lands on a later frame: an image as a small thumbnail,
+//! on the thread of its [`Conversions`] and lands on a later frame: an image as a small thumbnail,
 //! its source kept for the image's life so a viewer's full texture and a lost device's textures
 //! convert from it; a non-image as formatted text. Until then the card shows what it showed before.
 //!
-//! The store changes only through `&mut`. A viewer that finds its full texture unasked raises a
-//! command the app applies in its next update. Refused: a `RefCell` and a job sender in each
-//! image, which let the record pass change the store it reads.
-//!
-//! [`PreviewConverter`]: preview_converter::PreviewConverter
+//! The store changes only through `&mut`, in an update, which starts the full texture of each image
+//! a viewer on screen shows. Refused: a `RefCell` and a job sender in each image, which let the
+//! record pass change the store it reads.
 
 mod conversions;
 pub(crate) mod error;
+pub(crate) mod job;
 mod job_queue;
-pub(crate) mod preview_converter;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -32,10 +30,10 @@ use crate::core::runtime_host::value_news::ValueNews;
 use crate::core::wake::Wake;
 use crate::gui::state::preview_store::conversions::Conversions;
 use crate::gui::state::preview_store::error::DrawablePreviewError;
-use crate::gui::state::preview_store::job_queue::Retired;
-use crate::gui::state::preview_store::preview_converter::{
+use crate::gui::state::preview_store::job::{
     Card, Converted, Job, Outcome, Thumbnail, Ticket, Work,
 };
+use crate::gui::state::preview_store::job_queue::Retired;
 
 /// Longest edge of a preview card's thumbnail. A viewer's texture takes the source's own size,
 /// capped only by the device's texture limit.
@@ -73,7 +71,7 @@ struct Stretched<'a> {
 /// An image with no picture under the stretch it was converted under.
 #[derive(Debug)]
 pub(crate) struct UnstretchedPreview {
-    error: DrawablePreviewError,
+    pub(crate) error: DrawablePreviewError,
     source: DynamicValue,
     stretch: DisplayStretch,
 }
@@ -147,7 +145,7 @@ impl fmt::Display for PreviewMessage<'_> {
 pub(crate) struct DrawablePreview {
     /// The card's thumbnail; holds the native metadata the full texture shares.
     pub(crate) preview: DrawableImage,
-    full: FullImage,
+    full: FullTexture,
     /// The size of the full texture, which the device's texture limit caps. A device that replaces
     /// a lost one lands the image again, at its own limit.
     full_texels: UVec2,
@@ -166,43 +164,34 @@ pub(crate) struct DrawablePreview {
     ticket: Ticket,
 }
 
-/// What a stored image holds for a viewer: nothing until one asks for it at full resolution, the
-/// raster being converted at `texels`, the texture its raster goes to over several frames, or why
-/// there will never be one. A texture let go is unasked again.
+/// An image's full-resolution texture: nothing until a viewer shows the image, its raster being
+/// converted, the texture the raster goes to over several frames, or why there will never be one. A
+/// texture let go is unasked again.
 #[derive(Debug)]
-enum FullImage {
+enum FullTexture {
     Unasked,
-    Converting { texels: UVec2 },
-    Texture(ImageHandle),
+    Converting,
+    Held(ImageHandle),
     Failed(DrawablePreviewError),
 }
 
-/// What a viewer draws for a stored image: the full-resolution texture, or, until that lands,
-/// the thumbnail at the same `texels`, so the framing does not move when it arrives.
-#[derive(Clone, Debug)]
-pub(crate) enum FullView {
-    Ready(DrawableImage),
-    /// The full texture converts or uploads.
-    Coming(DrawableImage),
-    /// No viewer asked yet: the one that draws this asks through [`PreviewStore::convert_full`].
-    Unasked(DrawableImage),
-}
-
-impl FullView {
-    pub(crate) const fn image(&self) -> &DrawableImage {
-        match self {
-            Self::Ready(image) | Self::Coming(image) | Self::Unasked(image) => image,
-        }
-    }
+/// What a viewer draws for a stored image: the full-resolution texture, or, until that lands, the
+/// thumbnail at the same `texels`, so the framing does not move when it arrives.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FullView<'a> {
+    pub(crate) handle: &'a ImageHandle,
+    /// The size of the full texture, which the thumbnail draws at too.
+    pub(crate) texels: UVec2,
+    pub(crate) native_size: UVec2,
+    pub(crate) native_format: ColorFormat,
+    /// Whether the full texture is still on its way.
+    pub(crate) is_coming: bool,
 }
 
 /// A registered texture plus its source's size and format before the downscale.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct DrawableImage {
     pub(crate) handle: ImageHandle,
-    /// The size of the texture this draws: the handle's own, or the coming full texture's for the
-    /// thumbnail standing in.
-    pub(crate) texels: UVec2,
     pub(crate) native_size: UVec2,
     pub(crate) native_format: ColorFormat,
 }
@@ -212,9 +201,9 @@ impl PreviewStore {
         !self.conversions.is_empty()
             || self.entries.values().any(|content| {
                 content.image().is_some_and(|image| match &image.full {
-                    FullImage::Converting { .. } => true,
-                    FullImage::Texture(full) => full.state() == ImageState::Streaming,
-                    FullImage::Unasked | FullImage::Failed(_) => false,
+                    FullTexture::Converting => true,
+                    FullTexture::Held(full) => full.state() == ImageState::Streaming,
+                    FullTexture::Unasked | FullTexture::Failed(_) => false,
                 })
             })
     }
@@ -241,25 +230,28 @@ impl PreviewStore {
         self.conversions.holds(program_id)
     }
 
-    /// Take in what the worker's word did to the values. One of a node `document` lost since, or that
-    /// no viewer shows any more, shows nothing, so it converts for none.
+    /// Take in what the worker's word did to the values. One of a node `document` lost since, or
+    /// that no viewer shows any more, shows nothing, so it converts for none, and is freed off the
+    /// frame.
     pub(crate) fn take(&mut self, news: ValueNews, document: &Document) {
         let ValueNews {
-            cleared,
             evicted,
             published,
+            unshown,
         } = news;
-        if cleared {
-            self.clear();
-        }
         for program_id in evicted {
             self.remove(program_id);
         }
+        let mut released = unshown;
         for (program_id, value) in published {
             if document.shows_value(program_id) {
                 self.publish(program_id, value, document.preview_stretch(program_id));
+            } else {
+                released.push(value);
             }
         }
+        let released = released.into_iter().map(Retired::Source);
+        self.conversions.jobs().retire(released);
     }
 
     /// Queue a preview node's published value for conversion under `stretch`, its node's Display.
@@ -281,8 +273,8 @@ impl PreviewStore {
     ///
     /// First, an image whose thumbnail a lost device took publishes its source again. The thumbnail
     /// answers for both textures, as it is there before the full one. Its full texture comes back
-    /// unasked, so a viewer asks again at the new device's texture limit. An image whose node
-    /// already converts waits for that conversion.
+    /// unasked, so one on screen converts it again at the new device's texture limit. An image
+    /// whose node already converts waits for that conversion.
     pub(crate) fn land(&mut self, assets: &mut Assets) {
         #[expect(
             clippy::iter_over_hash_type,
@@ -314,8 +306,7 @@ impl PreviewStore {
             Outcome::Card(card) => self.land_card(assets, program_id, ticket, card),
             Outcome::Full(raster) => match self.entries.get_mut(&program_id) {
                 Some(StoredContent::Image(image))
-                    if image.ticket == ticket
-                        && matches!(image.full, FullImage::Converting { .. }) =>
+                    if image.ticket == ticket && matches!(image.full, FullTexture::Converting) =>
                 {
                     image.land_full(assets, raster);
                 }
@@ -366,14 +357,13 @@ impl PreviewStore {
                 match assets.load_image(&raster) {
                     Ok(handle) => StoredContent::Image(DrawablePreview {
                         preview: DrawableImage {
-                            texels: handle.size(),
                             handle,
                             native_size,
                             native_format,
                         },
                         source_bytes: source.ram_bytes(),
                         full_texels: capped_target(native_size, assets.max_image_dimension()),
-                        full: FullImage::Unasked,
+                        full: FullTexture::Unasked,
                         last_viewed: 0,
                         source,
                         stretch,
@@ -390,48 +380,53 @@ impl PreviewStore {
         jobs.retire(replaced.and_then(StoredContent::into_retired));
     }
 
-    /// Queue the full-resolution conversion of `program_id`'s image, its longest edge capped to
-    /// what a texture holds, as a viewer asks for one it found [`FullView::Unasked`]. Does nothing
-    /// for an image asked already, or a value that is no image or is gone.
+    /// Start the full texture of each image a viewer on screen shows and none was started for, its
+    /// longest edge capped to what a texture holds. The thumbnail stands in until it lands.
     ///
-    /// Lazy because the full raster is the source's own resolution (hundreds of MiB of RGBA8 for a
-    /// full-sensor frame).
-    pub(crate) fn convert_full(&mut self, program_id: ProgramId) {
-        let Some(StoredContent::Image(image)) = self.entries.get_mut(&program_id) else {
-            return;
-        };
-        if !matches!(image.full, FullImage::Unasked) {
-            return;
+    /// Only for what is on screen, as the full raster is the source's own resolution (hundreds of
+    /// MiB of RGBA8 for a full-sensor frame).
+    pub(crate) fn convert_viewed(&mut self, document: &Document) {
+        let Self {
+            entries,
+            conversions,
+            syncs,
+        } = self;
+        for (program_id, image) in images_mut(entries) {
+            if !matches!(image.full, FullTexture::Unasked)
+                || !document.workspace().viewed(program_id)
+            {
+                continue;
+            }
+            image.full = FullTexture::Converting;
+            image.last_viewed = *syncs;
+            conversions.jobs().send(Job {
+                program_id,
+                ticket: image.ticket,
+                stretch: image.stretch,
+                work: Work::Full {
+                    source: image.source.clone(),
+                    texels: image.full_texels,
+                },
+            });
         }
-        let texels = image.full_texels;
-        image.full = FullImage::Converting { texels };
-        self.conversions.jobs().send(Job {
-            program_id,
-            ticket: image.ticket,
-            stretch: image.stretch,
-            work: Work::Full {
-                source: image.source.clone(),
-                texels,
-            },
-        });
     }
 
     /// Drop `program_id`'s value, and void its conversions in flight.
     pub(crate) fn remove(&mut self, program_id: ProgramId) {
         let removed = self.entries.remove(&program_id);
         self.conversions.retain(|held| held != program_id);
-        let jobs = self.conversions.jobs();
-        jobs.retire(removed.and_then(StoredContent::into_retired));
-        jobs.retain(|job| job.program_id != program_id);
+        let removed = removed.and_then(StoredContent::into_retired);
+        self.conversions.jobs().retire(removed);
+        self.drop_unwanted_jobs();
     }
 
     /// Drop every value, and every conversion still in flight.
     pub(crate) fn clear(&mut self) {
         self.conversions.retain(|_| false);
-        let jobs = self.conversions.jobs();
         let dropped = self.entries.drain();
-        jobs.retire(dropped.filter_map(|(_, content)| content.into_retired()));
-        jobs.retain(|_| false);
+        let dropped = dropped.filter_map(|(_, content)| content.into_retired());
+        self.conversions.jobs().retire(dropped);
+        self.drop_unwanted_jobs();
     }
 
     /// Release every presentation resource the document no longer retains.
@@ -454,7 +449,7 @@ impl PreviewStore {
             .retain(|program_id| document.shows_value(program_id));
         self.syncs += 1;
         self.note_viewed(document);
-        self.drop_unviewed_jobs();
+        self.drop_unwanted_jobs();
         self.free_full(FULL_BYTES_MAX);
         #[expect(
             clippy::iter_over_hash_type,
@@ -471,28 +466,19 @@ impl PreviewStore {
         }
     }
 
-    fn images_mut(&mut self) -> impl Iterator<Item = (ProgramId, &mut DrawablePreview)> {
-        self.entries
-            .iter_mut()
-            .filter_map(|(&program_id, content)| match content {
-                StoredContent::Image(image) => Some((program_id, image)),
-                _ => None,
-            })
-    }
-
     /// Mark the images a viewer on screen shows as viewed at this sync.
     fn note_viewed(&mut self, document: &Document) {
         let syncs = self.syncs;
-        for (program_id, image) in self.images_mut() {
+        for (program_id, image) in images_mut(&mut self.entries) {
             if document.workspace().viewed(program_id) {
                 image.last_viewed = syncs;
             }
         }
     }
 
-    /// Drop the conversions still waiting that no one will show: a card's whose node is gone, and a
-    /// full raster's no viewer on screen waits for, whose image is unasked again.
-    fn drop_unviewed_jobs(&mut self) {
+    /// Drop the conversions still waiting that no one will show: a card's whose value was voided,
+    /// and a full raster's whose image went or is behind every viewer, which is unasked again.
+    fn drop_unwanted_jobs(&mut self) {
         let Self {
             entries,
             conversions,
@@ -509,7 +495,7 @@ impl PreviewStore {
                 }
                 let viewed = image.last_viewed == *syncs;
                 if !viewed {
-                    image.full = FullImage::Unasked;
+                    image.full = FullTexture::Unasked;
                 }
                 viewed
             }
@@ -520,63 +506,64 @@ impl PreviewStore {
     /// viewed at this sync aside; one on its way counts as its whole.
     fn free_full(&mut self, bytes_max: usize) {
         let syncs = self.syncs;
-        let mut held: usize = self
-            .images_mut()
-            .map(|(_, image)| image.full.byte_count())
+        let mut held: usize = images_mut(&mut self.entries)
+            .map(|(_, image)| image.full_byte_count())
             .sum();
         while held > bytes_max {
-            let Some((_, oldest)) = self
-                .images_mut()
-                .filter(|(_, image)| image.last_viewed != syncs && image.full.byte_count() > 0)
+            let Some((_, oldest)) = images_mut(&mut self.entries)
+                .filter(|(_, image)| image.last_viewed != syncs && image.full_byte_count() > 0)
                 .min_by_key(|(program_id, image)| (image.last_viewed, *program_id))
             else {
                 return;
             };
-            held -= oldest.full.byte_count();
-            oldest.full = FullImage::Unasked;
+            held -= oldest.full_byte_count();
+            oldest.full = FullTexture::Unasked;
         }
     }
 }
 
-impl FullImage {
-    /// What its RGBA8 texture takes on the GPU, its whole while it is on its way.
-    fn byte_count(&self) -> usize {
-        let texels = match self {
-            Self::Unasked | Self::Failed(_) => return 0,
-            Self::Converting { texels } => *texels,
-            Self::Texture(handle) => handle.size(),
-        };
-        4 * texels.x as usize * texels.y as usize
-    }
+fn images_mut(
+    entries: &mut HashMap<ProgramId, StoredContent>,
+) -> impl Iterator<Item = (ProgramId, &mut DrawablePreview)> {
+    entries
+        .iter_mut()
+        .filter_map(|(&program_id, content)| match content {
+            StoredContent::Image(image) => Some((program_id, image)),
+            _ => None,
+        })
 }
 
 impl DrawablePreview {
-    /// What a viewer draws: until the full texture lands, the thumbnail stands in at the full
-    /// texture's size.
+    /// What a viewer draws.
     ///
     /// A failure is stored, so a broken image is diagnosed once, not retried every frame.
-    pub(crate) fn full(&self) -> Result<FullView, &DrawablePreviewError> {
-        match &self.full {
-            FullImage::Unasked => Ok(FullView::Unasked(DrawableImage {
-                texels: self.full_texels,
-                ..self.preview.clone()
-            })),
-            FullImage::Texture(handle) if handle.state() == ImageState::Ready => {
-                Ok(FullView::Ready(DrawableImage {
-                    handle: handle.clone(),
-                    texels: handle.size(),
-                    ..self.preview.clone()
-                }))
+    pub(crate) fn full(&self) -> Result<FullView<'_>, &DrawablePreviewError> {
+        let ready = match &self.full {
+            FullTexture::Failed(error) => return Err(error),
+            FullTexture::Held(handle) => Some(handle).filter(|h| h.state() == ImageState::Ready),
+            FullTexture::Unasked | FullTexture::Converting => None,
+        };
+        let DrawableImage {
+            handle,
+            native_size,
+            native_format,
+        } = &self.preview;
+        Ok(FullView {
+            handle: ready.unwrap_or(handle),
+            texels: self.full_texels,
+            native_size: *native_size,
+            native_format: *native_format,
+            is_coming: ready.is_none(),
+        })
+    }
+
+    /// What the full texture takes on the GPU as RGBA8, its whole while it is on its way.
+    const fn full_byte_count(&self) -> usize {
+        match self.full {
+            FullTexture::Unasked | FullTexture::Failed(_) => 0,
+            FullTexture::Converting | FullTexture::Held(_) => {
+                4 * self.full_texels.x as usize * self.full_texels.y as usize
             }
-            FullImage::Converting { texels } => Ok(FullView::Coming(DrawableImage {
-                texels: *texels,
-                ..self.preview.clone()
-            })),
-            FullImage::Texture(handle) => Ok(FullView::Coming(DrawableImage {
-                texels: handle.size(),
-                ..self.preview.clone()
-            })),
-            FullImage::Failed(error) => Err(error),
         }
     }
 
@@ -591,8 +578,8 @@ impl DrawablePreview {
     /// Upload the raster over the next frames, as a whole one would hold this frame.
     fn land_full(&mut self, assets: &mut Assets, raster: Result<Raster, DrawablePreviewError>) {
         self.full = match raster.and_then(|raster| Ok(assets.stream_image(raster)?)) {
-            Ok(handle) => FullImage::Texture(handle),
-            Err(error) => FullImage::Failed(error),
+            Ok(handle) => FullTexture::Held(handle),
+            Err(error) => FullTexture::Failed(error),
         };
     }
 }
@@ -653,7 +640,7 @@ pub(crate) mod internals {
         pub(crate) fn full_landed(&self, program_id: ProgramId) -> bool {
             matches!(
                 self.entries.get(&program_id),
-                Some(StoredContent::Image(image)) if matches!(image.full(), Ok(FullView::Ready(_)))
+                Some(StoredContent::Image(image)) if matches!(image.full(), Ok(view) if !view.is_coming)
             )
         }
 
@@ -708,7 +695,7 @@ pub(crate) mod test_internals {
 
     impl DrawablePreview {
         pub(crate) fn is_full_ready(&self) -> bool {
-            matches!(self.full(), Ok(FullView::Ready(_)))
+            matches!(self.full(), Ok(view) if !view.is_coming)
         }
     }
 

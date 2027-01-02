@@ -7,10 +7,9 @@ use palantir::{Checkbox, Configure, Panel, Sizing, Text, TextWrap, VAlign, Widge
 use scenarium::{CompoundId, Library};
 
 use crate::core::document::Document;
-use crate::core::io::export::{ExportPath, ExportPathKind, export_paths};
+use crate::core::document_file::export::{ExportPath, ExportPathKind, export_paths};
 use crate::gui::app::confirm_dialog::{ConfirmDialog, DialogButton, scroll_list};
 use crate::gui::format::bytes::Bytes;
-use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::dialog_choice::{DialogChoice, DialogTick, ExportChoice};
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
@@ -48,6 +47,11 @@ impl ExportDialog {
 
     pub(super) const fn compound(&self) -> CompoundId {
         self.compound
+    }
+
+    /// The compound's name as the dialog opened.
+    pub(super) fn name(&self) -> &str {
+        &self.name
     }
 
     pub(super) fn bundled(&self) -> BTreeSet<String> {
@@ -121,9 +125,7 @@ fn path_row(ui: &mut Ui, theme: &Theme, idx: usize, path: &ExportPath, picked: b
                         .id(bundle_wid(idx))
                         .label("bundle")
                         .show(ui)
-                        .on_change(ui, move |on| {
-                            UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx, on }))
-                        });
+                        .on_change(ui, move |on| UiAction::Tick(DialogTick::Bundle { idx, on }));
                 }
                 ExportPathKind::Folder => {
                     Text::new("folder, stripped").style(&muted).show(ui);
@@ -159,7 +161,7 @@ mod tests {
     use glam::UVec2;
     use palantir::ColorScheme;
 
-    use crate::core::io::export::{ExportPath, ExportPathKind};
+    use crate::core::document_file::export::{ExportPath, ExportPathKind};
     use crate::gui::app::confirm_dialog::part_wid;
     use crate::gui::app::export_dialog::{ExportDialog, NAME, bundle_wid};
     use crate::gui::frame::app_command::AppCommand;
@@ -204,8 +206,7 @@ mod tests {
             dialog.record(ui, &theme);
         });
         let ticks = h.take_actions();
-        let [UiAction::App(AppCommand::Tick(DialogTick::Bundle { idx: 1, on: true }))] = ticks[..]
-        else {
+        let [UiAction::Tick(DialogTick::Bundle { idx: 1, on: true })] = ticks[..] else {
             panic!("one tick: {ticks:?}");
         };
         dialog.bundle(1, true);

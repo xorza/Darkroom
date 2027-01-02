@@ -9,20 +9,24 @@
 //! - **Recent documents list in File**, between Open and Save. Refused: a submenu, which palantir
 //!   has none of, for a list of ten.
 
-use palantir::{Click, Configure, MenuItem, MenuSeparator};
+use std::path::Path;
 
-use crate::gui::command::pane_kind::PaneKind;
+use palantir::{Click, Configure, MenuItem, MenuSeparator, WidgetId, fmt};
+
+use crate::core::document::tab_ref::PaneKind;
 use crate::gui::command::{Availability, Command};
+use crate::gui::frame::app_command::AppCommand;
 use crate::gui::frame::sheet::Sheet;
 use crate::gui::graph_ctx::GraphCtx;
 use crate::gui::ui_action::{Ui, UiAction};
+use crate::gui::widgets::chip::Chip;
+use crate::gui::widgets::support;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum MenuRow {
     Command(Command),
     Separator,
-    /// Where the bar lists the recent documents, between two separators of its own, one row each.
-    /// The bar records them, as only it holds the list.
+    /// The recent documents, one row each; nothing where there is none.
     RecentDocuments,
 }
 
@@ -50,7 +54,9 @@ pub(crate) const MENU_BAR: [MenuSpec; 5] = [
         rows: &[
             Row(C::NewDocument),
             Row(C::OpenDocument),
+            Separator,
             MenuRow::RecentDocuments,
+            Separator,
             Row(C::SaveDocument),
             Row(C::SaveDocumentAs),
             Separator,
@@ -169,9 +175,9 @@ pub(crate) const ZOOM_MENU: &[MenuRow] = &[
     Row(C::ZoomToSelection),
 ];
 
-/// Record `rows`, which hold no [`MenuRow::RecentDocuments`], into the open menu, a pick giving
-/// what `action` makes of its command. Each row shows its command's label and chord, greyed or left
-/// out where it is unavailable in `ctx`, the graph the menu acts on, and checked while in effect.
+/// Record `rows` into the open menu, a pick of a command giving what `action` makes of it. Each row
+/// shows its command's label and chord, greyed or left out where it is unavailable in `ctx`, the
+/// graph the menu acts on, and checked while in effect.
 pub(crate) fn record(
     ui: &mut Ui,
     rows: &[MenuRow],
@@ -179,30 +185,27 @@ pub(crate) fn record(
     unavailable: Unavailable,
     action: impl Fn(Command, Click) -> UiAction + Copy + 'static,
 ) {
-    // A separator waits for the row after it, so one never stands first, last or doubled where
-    // rows are left out.
-    let mut separator_owed = false;
-    let mut shown_any = false;
+    let mut separators = Separators::default();
     for row in rows {
         let command = match *row {
             Separator => {
-                separator_owed = shown_any;
+                separators.owe();
+                continue;
+            }
+            MenuRow::RecentDocuments => {
+                for (place, path) in ctx.app.preferences.recent.iter().enumerate() {
+                    separators.settle(ui);
+                    recent_row(ui, place, path);
+                }
                 continue;
             }
             Row(command) => command,
-            MenuRow::RecentDocuments => {
-                unreachable!("the bar records the recent documents itself")
-            }
         };
         let availability = command.availability(ctx);
         if availability == Availability::Unavailable && unavailable == Unavailable::Hidden {
             continue;
         }
-        if separator_owed {
-            MenuSeparator::new().show(ui);
-            separator_owed = false;
-        }
-        shown_any = true;
+        separators.settle(ui);
         let mut item = MenuItem::new(command.spec().label)
             .disabled(availability == Availability::Unavailable)
             .selected(availability == Availability::On);
@@ -212,4 +215,54 @@ pub(crate) fn record(
         item.show(ui)
             .on_click(ui, move |click| action(command, click));
     }
+}
+
+/// The chip that raises `command` against `ctx`: its label and its chord as the tooltip, on and
+/// disabled as its row in a menu is.
+pub(crate) fn chip(ctx: GraphCtx<'_>, wid: WidgetId, command: Command) -> Chip {
+    let availability = command.availability(ctx);
+    Chip::new(wid, command.spec().label)
+        .shortcut(command.keys())
+        .selected(availability == Availability::On)
+        .disabled(availability == Availability::Unavailable)
+}
+
+/// The separators of a menu: each waits for the row after it, so none stands first, last or
+/// doubled where rows are left out.
+#[derive(Debug, Default)]
+struct Separators {
+    shown_any: bool,
+    owed: bool,
+}
+
+impl Separators {
+    const fn owe(&mut self) {
+        self.owed = self.shown_any;
+    }
+
+    /// Draw the one owed, as a row comes after it.
+    fn settle(&mut self, ui: &mut Ui) {
+        if self.owed {
+            MenuSeparator::new().show(ui);
+            self.owed = false;
+        }
+        self.shown_any = true;
+    }
+}
+
+/// A recent document, its file's name with its folder as the tooltip; a pick opens it through the
+/// unsaved-changes prompt.
+fn recent_row(ui: &mut Ui, place: usize, path: &Path) {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let label = fmt!(ui, "{}", name.display());
+    // By its place, as two folders may hold one name.
+    let row = MenuItem::new(label).id_salt(("recent", place)).show(ui);
+    // Its path rather than its place, as a save can move the list ahead of the pick. A copy a
+    // row while the menu is open.
+    let opened = path.to_path_buf();
+    row.on_click(ui, move |_| {
+        UiAction::App(AppCommand::OpenAt(opened.clone()))
+    });
+    let folder = path.parent().map(|folder| fmt!(ui, "{}", folder.display()));
+    support::tooltip_after(ui, &row, folder);
 }

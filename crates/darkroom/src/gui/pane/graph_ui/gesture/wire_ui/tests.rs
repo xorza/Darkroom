@@ -1,50 +1,25 @@
 use super::*;
 use scenarium::internals::test_graph::TestGraph;
-use scenarium::{DataType, InputPort, NodeId, OutputPort, PortId};
+use scenarium::{DataType, NodeId, PortId};
 
 use crate::core::document::internals::DocumentFixture;
 use crate::gui::graph_ctx::test_internals::GraphCtxFixture;
 use crate::gui::pane::graph_ui::HeldGesture;
 use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
 
+/// The snap filter reads the input's type against the output's: an `Any` input takes an `Int`
+/// output, and a `String` input does not.
 #[test]
-#[should_panic(expected = "a wire committed a")]
-fn committing_a_same_kind_pair_is_a_broken_invariant_not_a_silent_drop() {
-    // `snap_target` only offers `start.kind.opposite()`, so a same-kind pair reaching the
-    // commit means that broke upstream; dropping it would show as a wire that refuses to land.
-    let (producer, consumer) = (NodeId::from_u128(1), NodeId::from_u128(2));
-    wire(
-        PortRef::input(consumer, PortId::new(1)),
-        PortRef::input(producer, PortId::new(1)),
-    );
-}
-
-/// The snap filter reads the input's type against the output's, whichever end the drag started
-/// from: an `Any` input takes an `Int` output, and a `String` input does not.
-#[test]
-fn the_snap_type_check_reads_the_input_against_the_output_from_either_end() {
+fn a_wire_lands_where_the_input_takes_the_outputs_type() {
     let mut g = TestGraph::new();
     let producer = g.add("producer", |n| n.output(DataType::Int));
     let any = g.add("any", |n| n.input(DataType::Any));
     let text = g.add("text", |n| n.input(DataType::String));
     let f = GraphCtxFixture::over(g);
-    let graph_ctx = f.graph_ctx();
-    let output = PortRef::output(producer, PortId::new(1));
-
-    for (input, accepted) in [
-        (PortRef::input(any, PortId::new(1)), true),
-        (PortRef::input(text, PortId::new(1)), false),
-    ] {
-        assert_eq!(
-            accepts_wire(graph_ctx, output, input),
-            accepted,
-            "{input:?} from the output"
-        );
-        assert_eq!(
-            accepts_wire(graph_ctx, input, output),
-            accepted,
-            "{input:?} from the input"
-        );
+    let output = OutputPort::new(producer, PortId::new(1));
+    for (node, admitted) in [(any, true), (text, false)] {
+        let input = InputPort::new(node, PortId::new(1));
+        assert_eq!(admits(f.graph_ctx(), DataWire { output, input }), admitted);
     }
 }
 
@@ -66,7 +41,7 @@ fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     h.ui.drag_to(over);
     h.frame();
     assert!(
-        matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+        matches!(h.held(), Some(HeldGesture::Wire(_))),
         "the wire is held"
     );
 
@@ -75,7 +50,7 @@ fn a_wire_drops_when_its_start_node_leaves_the_scene() {
     document.main_view.node_placements.remove(&producer);
     h.frame();
     assert!(
-        !matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
+        !matches!(h.held(), Some(HeldGesture::Wire(_))),
         "a wire from a vanished node drops"
     );
     h.ui.release(PointerButton::Left);
@@ -113,10 +88,7 @@ fn a_wire_that_nobody_released_binds_nothing() {
         h.frame();
         h.ui.drag_to(over);
         h.frame();
-        assert!(
-            matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
-            "{what}"
-        );
+        assert!(matches!(h.held(), Some(HeldGesture::Wire(_))), "{what}");
         match what {
             "its port went" => h.redefine(id, Interface::default()),
             _ => {
@@ -125,57 +97,54 @@ fn a_wire_that_nobody_released_binds_nothing() {
         }
         let ended = h.frame();
         assert!(ended.is_empty(), "{what}: {ended:?}");
-        assert!(
-            !matches!(h.graph_ui.gestures.held(), Some(HeldGesture::Wire(_))),
-            "{what}"
-        );
+        assert!(!matches!(h.held(), Some(HeldGesture::Wire(_))), "{what}");
         h.ui.release(PointerButton::Left);
         let released = h.frame();
         assert!(released.is_empty(), "{what}: {released:?}");
     }
 }
 
-/// A bare drag off an output port onto a compatible input commits the bind. Drives the whole
-/// `GlyphDrag` lifecycle through real input: the latch off the port layer's drag edge, the
-/// per-frame snap target (what lies under the pointer, as palantir hides `hovered` from every widget
-/// but the drag-capture owner), and the release edge, the layer's
+/// A bare drag off a port onto a compatible one of the other side commits the bind, from either
+/// end. Drives the whole `GlyphDrag` lifecycle through real input: the latch off the port layer's
+/// drag edge, the per-frame snap target (what lies under the pointer, as palantir hides `hovered`
+/// from every widget but the drag-capture owner), and the release edge, the layer's
 /// [`Drag::Stopped`](palantir::Drag::Stopped).
 #[test]
 fn a_port_drag_released_over_a_compatible_port_commits_the_binding() {
     use palantir::PointerButton;
 
-    // Two unwired nodes: a producer to leave, a consumer to land on, nothing to trip the cycle
-    // check.
+    // Two unwired nodes: a producer and a consumer, nothing to trip the cycle check.
     let mut h = CanvasHarness::new(DocumentFixture::probes(2));
     let (producer, consumer) = (h.node(0), h.node(1));
     h.prime(2);
-
-    let source = wid::port_circle(GraphId::Main, PortRef::output(producer, PortId::new(1)));
-    let drop_at = h.port_center(PortRef::input(consumer, PortId::new(1)));
-
-    h.ui.press(source, PointerButton::Left);
-    h.frame();
-    h.ui.drag_to(drop_at);
-    let held = h.frame();
-    assert!(
-        held.is_empty(),
-        "a wire still held commits nothing: {held:?}"
-    );
-    let input = PortRef::input(consumer, PortId::new(1));
-    assert_eq!(h.graph_ui.gestures.snapped(), Some(Glyph::Port(input)));
-
-    h.ui.release(PointerButton::Left);
-    let released = h.frame();
-    assert!(
-        matches!(
-            released[..],
-            [GraphIntent::SetInput { input, to: Some(Binding::Wire(src)) }]
-                if input == InputPort::new(consumer, PortId::new(1))
-                    && src.node_id == producer
-                    && src.port == PortId::new(1)
-        ),
-        "the release binds the port it snapped to, and nothing else: {released:?}"
-    );
+    let output = OutputPort::new(producer, PortId::new(1));
+    let input = InputPort::new(consumer, PortId::new(1));
+    for (from, to) in [
+        (PortRef::from(output), PortRef::from(input)),
+        (PortRef::from(input), PortRef::from(output)),
+    ] {
+        h.advance_past_double_click();
+        let drop_at = h.port_center(to);
+        h.ui.press(wid::port_circle(GraphId::Main, from), PointerButton::Left);
+        h.frame();
+        h.ui.drag_to(drop_at);
+        let held = h.frame();
+        assert!(held.is_empty(), "a wire held commits nothing: {held:?}");
+        assert_eq!(
+            h.held().and_then(HeldGesture::snapped),
+            Some(Glyph::Port(to))
+        );
+        h.ui.release(PointerButton::Left);
+        let released = h.frame();
+        assert!(
+            matches!(
+                released[..],
+                [GraphIntent::SetInput { input: bound, to: Some(Binding::Wire(src)) }]
+                    if bound == input && src == output
+            ),
+            "the release binds the port it snapped to, and nothing else: {released:?}"
+        );
+    }
 
     // The same gesture backwards, with the document holding the edge that release just described:
     // consumer.out0 → producer.in0 would close the loop, so the wire must not snap and the release
@@ -218,10 +187,10 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
         for (from, at) in [(output, port), (input, on_body)] {
             let placements = &mut h.document_mut().main_view.node_placements;
             let pos = placements[&consumer].pos;
-            let at_cover = match (covered, from.kind) {
+            let at_cover = match (covered, from) {
                 (false, _) => pos + Vec2::new(0.0, 400.0),
-                (true, PortKind::Output) => pos - Vec2::new(20.0, 50.0),
-                (true, PortKind::Input) => pos + Vec2::new(body.size.w * 0.6, 0.0),
+                (true, PortRef::Output(_)) => pos - Vec2::new(20.0, 50.0),
+                (true, PortRef::Input(_)) => pos + Vec2::new(body.size.w * 0.6, 0.0),
             };
             placements.get_mut(&cover).unwrap().pos = at_cover;
             h.prime(3);
@@ -238,7 +207,7 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
             h.ui.release(PointerButton::Left);
             let released = h.frame();
             let to = InputPort::new(consumer, PortId::new(1));
-            let landed = match (&*released, from.kind) {
+            let landed = match (&*released, from) {
                 ([], _) => false,
                 (
                     [
@@ -247,7 +216,7 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
                             to: Some(Binding::Wire(source)),
                         },
                     ],
-                    PortKind::Output,
+                    PortRef::Output(_),
                 ) => {
                     assert_eq!(*input, to);
                     assert_eq!(*source, OutputPort::new(producer, PortId::new(1)));
@@ -260,7 +229,7 @@ fn a_wire_lands_on_nothing_that_another_node_covers() {
                             to: Some(Binding::Const(_)),
                         },
                     ],
-                    PortKind::Input,
+                    PortRef::Input(_),
                 ) => {
                     assert_eq!(*input, to);
                     true

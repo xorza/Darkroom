@@ -24,10 +24,8 @@ use palantir::{
 use scenarium::{GraphId, GraphSet, ProgramId};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::core::document;
-use crate::core::document::error::DocumentValidationError;
 use crate::core::document::reconciled::DocumentRepair;
-use crate::core::document::tab_ref::{TabHome, TabRef};
+use crate::core::document::tab_ref::{PaneKind, TabRef};
 use crate::core::document::view_target::ViewTarget;
 
 /// How the window shows the document: saved with it, never undone, and no edit of it.
@@ -125,6 +123,25 @@ impl Workspace {
             .filter(|&tab| self.filled.is_none_or(|filled| filled == tab))
     }
 
+    /// The tab in front of the person: the one that fills the window, else the focused pane's.
+    pub(crate) fn front_tab(&self) -> Option<TabRef> {
+        self.filled.or_else(|| {
+            let focused = self.layout.group(self.layout.focused());
+            focused.map(TabGroup::active_tab)
+        })
+    }
+
+    /// The tab Fill the Window gives the window to where nobody points at one: of those on screen
+    /// that gain by it, the one in front, else the active graph's, else the first.
+    pub(crate) fn fillable(&self) -> Option<TabRef> {
+        let active = Some(TabRef::Graph(self.active));
+        let wanted = [self.front_tab(), active].into_iter().flatten();
+        wanted
+            .filter(|&tab| self.shown_tabs().any(|shown| shown == tab))
+            .chain(self.shown_tabs())
+            .find(|tab| tab.fills())
+    }
+
     /// The program node a viewer of `target` shows; `None` for the following one while it shows
     /// none.
     pub(crate) const fn shown_in(&self, target: ViewTarget) -> Option<ProgramId> {
@@ -219,18 +236,19 @@ impl Workspace {
         }
     }
 
-    /// Bring `tab` into view: where it is open, make it its group's visible tab; else open it in
-    /// its [`home`](TabRef::home). The group that had the focus keeps its tab and the focus, so
-    /// an Inspect pressed on a node leaves that node's pane in front.
+    /// Bring `tab` into view: where it is open, make it its group's visible tab; else open a graph
+    /// among the graphs and a [`pane`](TabRef::pane) in the sidebar. The group that had the focus
+    /// keeps its tab and the focus, so an Inspect pressed on a node leaves that node's pane in
+    /// front.
     pub(super) fn show(&mut self, tab: TabRef) {
         self.rearrange(Some(tab), |layout| {
             let shown_before = layout.group(layout.focused()).map(TabGroup::active_tab);
             if layout.find_tab(tab).is_some() {
                 layout.apply(DockOperation::ActivateTab { tab });
             } else {
-                match tab.home() {
-                    TabHome::Graphs => open_in_group_of(layout, tab, layout.pinned()),
-                    TabHome::Sidebar => open_in_sidebar(layout, tab),
+                match tab.pane() {
+                    None => open_in_group_of(layout, tab, layout.pinned()),
+                    Some(kind) => open_in_sidebar(layout, tab, kind),
                 }
             }
             let group_of = |tab| layout.find_tab(tab).map(|at| at.group);
@@ -332,18 +350,23 @@ impl Workspace {
     /// stopped holding, then hand on an active graph no tab shows. What it changed.
     pub(super) fn prune(&mut self, graphs: &GraphSet) -> Vec<DocumentRepair> {
         let mut repairs = Vec::new();
-        if let Some(program_id) = self.stale_preview(graphs) {
+        let held = |program_id: ProgramId| graphs.node_at(program_id).is_some();
+        if let Some(program_id) = self.active_preview.filter(|&shown| !held(shown)) {
             self.active_preview = None;
             repairs.push(DocumentRepair::ActivePreviewCleared { program_id });
         }
         self.auto_viewed.retain(|&program_id| {
-            let held = document::holds_node(graphs, program_id);
-            if !held {
+            let kept = held(program_id);
+            if !kept {
                 repairs.push(DocumentRepair::ViewStretchCleared { program_id });
             }
-            held
+            kept
         });
-        let stale: Vec<TabRef> = self.stale_tabs(graphs).collect();
+        let stale: Vec<TabRef> = self
+            .layout
+            .all_tabs()
+            .filter(|tab| !tab.held_by(graphs))
+            .collect();
         let prev = self.active;
         // `retain_tabs` rebuilds the whole node tree, so it runs only when there is a tab to
         // close.
@@ -361,35 +384,6 @@ impl Workspace {
             repairs.push(DocumentRepair::ActiveReset { graph: prev });
         }
         repairs
-    }
-
-    /// Check what [`Self::prune`] establishes.
-    pub(super) fn validate(&self, graphs: &GraphSet) -> Result<(), DocumentValidationError> {
-        if self.layout.find_tab(TabRef::Graph(self.active)).is_none() {
-            return Err(DocumentValidationError::ActiveMissing { graph: self.active });
-        }
-        if let Some(tab) = self.stale_tabs(graphs).next() {
-            return Err(DocumentValidationError::MissingTab { tab });
-        }
-        if let Some(program_id) = self.stale_preview(graphs) {
-            return Err(DocumentValidationError::StaleActivePreview { program_id });
-        }
-        let mut stretched = self.auto_viewed.iter().copied();
-        if let Some(program_id) = stretched.find(|&id| !document::holds_node(graphs, id)) {
-            return Err(DocumentValidationError::StaleViewStretch { program_id });
-        }
-        Ok(())
-    }
-
-    fn stale_preview(&self, graphs: &GraphSet) -> Option<ProgramId> {
-        self.active_preview
-            .filter(|&program_id| !document::holds_node(graphs, program_id))
-    }
-
-    fn stale_tabs(&self, graphs: &GraphSet) -> impl Iterator<Item = TabRef> {
-        self.layout
-            .all_tabs()
-            .filter(|&tab| !document::holds_tab(graphs, tab))
     }
 }
 
@@ -420,23 +414,20 @@ fn open_in_group_of(layout: &mut DockState<TabRef>, tab: TabRef, beside: TabRef)
     layout.apply(DockOperation::OpenTab { tab });
 }
 
-/// Open sidebar `tab` beside a tab of its kind, else beside the sidebar's other tabs, a viewer
-/// above an inspector, else in a sidebar of its own, split off the right of the main graph's group
-/// at [`SIDEBAR`].
-fn open_in_sidebar(layout: &mut DockState<TabRef>, tab: TabRef) {
+/// Open `tab`, a pane of `kind`, beside a tab of its kind, else beside the sidebar's other tabs, a
+/// viewer above an inspector, else in a sidebar of its own, split off the right of the main graph's
+/// group at [`SIDEBAR`].
+fn open_in_sidebar(layout: &mut DockState<TabRef>, tab: TabRef, kind: PaneKind) {
     let pinned = layout.pinned();
-    let same_kind = |open: &TabRef| {
-        matches!(
-            (tab, *open),
-            (TabRef::Viewer(_), TabRef::Viewer(_)) | (TabRef::Inspector(_), TabRef::Inspector(_))
-        )
-    };
-    let beside = layout.all_tabs().find(same_kind).or_else(|| {
+    let panes = || {
         layout
             .all_tabs()
-            .find(|open| open.home() == TabHome::Sidebar)
-    });
-    let Some(sidebar) = beside else {
+            .filter_map(|open| Some((open, open.pane()?)))
+    };
+    let beside = panes()
+        .find(|&(_, open)| open == kind)
+        .or_else(|| panes().next());
+    let Some((sidebar, beside)) = beside else {
         let group = layout
             .find_tab(pinned)
             .expect("the pinned tab is open")
@@ -458,10 +449,10 @@ fn open_in_sidebar(layout: &mut DockState<TabRef>, tab: TabRef) {
         .group;
     // A viewer goes above an inspector, and an inspector below a viewer, sharing the
     // sidebar's height by ratio; two of a kind share a strip.
-    let side = match (tab, sidebar) {
-        (TabRef::Viewer(_), TabRef::Inspector(_)) => Some(SplitSide::Top),
-        (TabRef::Inspector(_), TabRef::Viewer(_)) => Some(SplitSide::Bottom),
-        _ => None,
+    let side = match (kind, beside) {
+        (PaneKind::Viewer, PaneKind::Inspector) => Some(SplitSide::Top),
+        (PaneKind::Inspector, PaneKind::Viewer) => Some(SplitSide::Bottom),
+        (PaneKind::Viewer, PaneKind::Viewer) | (PaneKind::Inspector, PaneKind::Inspector) => None,
     };
     let can_split = layout.can_split(group);
     open_in_group_of(layout, tab, sidebar);

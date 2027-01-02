@@ -16,21 +16,15 @@ use tokio::task::JoinError;
 
 use crate::exec::cache::disk_store::error::PruneError;
 use crate::exec::cache::runtime_cache::error::{CacheFlushUnsupported, CacheNodeFailure};
-use crate::exec::error::ExecError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
-    #[error("execution failed")]
-    Exec {
-        #[source]
-        error: ExecError,
-    },
     /// The nodes an eviction sweep could not clear, each carrying its own cause; never empty.
     #[error("cache eviction failed for {} node(s): {}", failures.len(), join(failures))]
-    CacheEviction { failures: Vec<CacheNodeFailure> },
+    Eviction { failures: Vec<CacheNodeFailure> },
     /// What a store's prune could not do, each with its own cause; never empty.
     #[error("cache prune failed {} time(s): {}", failures.len(), join_chains(failures))]
-    CachePrune { failures: Vec<PruneError> },
+    Prune { failures: Vec<PruneError> },
     /// What a flush did not leave on disk, kept apart because a failure may pass on the next
     /// write while an unsupported type never will; never both empty. `Display` presents them
     /// together.
@@ -41,7 +35,7 @@ pub enum WorkerError {
         if failures.is_empty() || unsupported.is_empty() { "" } else { "; " },
         join(unsupported),
     )]
-    CacheFlush {
+    Flush {
         failures: Vec<CacheNodeFailure>,
         unsupported: Vec<CacheFlushUnsupported>,
     },

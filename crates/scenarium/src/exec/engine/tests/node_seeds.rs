@@ -94,20 +94,15 @@ async fn node_seed_combines_with_a_sink_run_without_retaining() {
     assert!(run.holding_ram().is_empty());
 }
 
-/// A seed that doesn't resolve against the compiled program (deleted or stale node) fails the run,
-/// as the miss is inconsistent caller state. Every body panics if reached, proving the failure
-/// happens before any fires.
+/// A seed the compiled program lacks is a bug of who asked for the run, met before any body runs,
+/// each of which would panic with words of its own.
 #[tokio::test]
-async fn unresolvable_node_seed_fails_the_run() {
+#[should_panic(expected = "a node seed is in the installed program")]
+async fn a_seed_the_program_lacks_panics_ahead_of_any_body() {
     let mut g = TestGraph::sample();
     g.never_all();
     let mut e = TestEngine::over(g);
 
     let bogus = ProgramId::from(NodeId::from_u128(0xdead_beef));
-    let error = e
-        .try_run(RunSeeds::nodes(vec![bogus]))
-        .await
-        .expect_err("a stale seed fails the run");
-
-    assert!(matches!(error, ExecError::NodeSeedNotFound { program_id } if program_id == bogus));
+    e.run(RunSeeds::nodes(vec![bogus])).await;
 }

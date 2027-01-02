@@ -5,7 +5,7 @@ use std::fmt;
 
 use scenarium::{DataType, EventPort, GhostBinding, PortId, TriggerPort};
 
-use crate::gui::port_ref::PortRef;
+use crate::core::document::port_ref::PortRef;
 
 /// What a port reads by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,9 +16,9 @@ pub(crate) enum PortLabel<'a> {
 }
 
 impl<'a> PortLabel<'a> {
-    /// The label of `port`, whose name a save kept or not.
-    pub(super) fn saved(name: Option<&'a String>, port: PortId) -> Self {
-        name.map_or(Self::Numbered(port), |name| Self::Named(name))
+    /// The label of `port`, whose name something knows or nothing does.
+    pub(crate) fn of(name: Option<&'a str>, port: PortId) -> Self {
+        name.map_or(Self::Numbered(port), Self::Named)
     }
 }
 

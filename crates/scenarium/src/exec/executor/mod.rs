@@ -17,6 +17,7 @@ use common::{CancelToken, SystemMemory};
 use tokio::task;
 
 use crate::containers::col::{Col, Idx};
+use crate::containers::idx_set::IdxSet;
 use crate::data::dynamic_value::DynamicValue;
 use crate::exec::cache::runtime_cache::RuntimeCache;
 use crate::exec::compile::compiled_graph::CompiledGraph;
@@ -30,8 +31,9 @@ use crate::exec::report::node_status::{NodeExecStatus, NodeStatus};
 use crate::exec::report::run_reporter::RunReporter;
 use crate::exec::schedule::{NodeState, RunSchedule};
 use crate::identity::PortId;
+use crate::identity::program_id::ProgramId;
 use crate::runtime::ctx_manager::CtxManager;
-use crate::runtime::node_step::StepSink;
+use crate::runtime::node_sink::NodeSink;
 
 mod exec_frame;
 mod node_runtime;
@@ -76,6 +78,8 @@ pub(crate) struct Executor {
     remaining_reads: RemainingOutputReads,
     /// Drained into the rows by [`collect_outcome`](Self::collect_outcome).
     outcomes: Col<NodeIdx, NodeOutcome>,
+    /// The nodes wired into one the host holds the inputs of: dropping their values frees nothing.
+    feeds_held: IdxSet<NodeIdx>,
     /// Aligned to the installed program by [`reconcile`](Self::reconcile).
     pub(super) nodes: Col<NodeIdx, NodeRuntime>,
 }
@@ -95,6 +99,8 @@ pub(crate) struct RunRequest<'a, 'r> {
     pub(crate) run: u64,
     /// The memory the process keeps free for everything else; zero keeps every value.
     pub(crate) ram_headroom: u64,
+    /// The nodes whose inputs the host keeps too, those `program` lacks among them.
+    pub(crate) held: &'a [ProgramId],
     /// Where the memory the process can still allocate is read.
     pub(crate) memory: MemoryProbe,
 }
@@ -148,8 +154,8 @@ impl Executor {
         self.nodes.clear();
     }
 
-    pub(crate) fn set_step_sink(&mut self, sink: StepSink) {
-        self.ctx_manager.step_sink = Some(sink);
+    pub(crate) fn set_node_sink(&mut self, sink: NodeSink) {
+        self.ctx_manager.node_sink = Some(sink);
     }
 
     /// Walks `schedule.process_order`, giving each node one turn ([`ExecFrame::run_node`]).
@@ -162,6 +168,7 @@ impl Executor {
             cancel,
             run,
             ram_headroom,
+            held,
             memory,
         } = request;
 
@@ -172,6 +179,12 @@ impl Executor {
         self.outcomes
             .reset_with(program.e_nodes.len(), NodeOutcome::default);
         self.remaining_reads.seed(schedule);
+        self.feeds_held.reset(program.e_nodes.len());
+        for node_idx in held.iter().filter_map(|&held| program.node(held)) {
+            for address in program.wires(node_idx) {
+                self.feeds_held.insert(address.node_idx);
+            }
+        }
 
         {
             let mut frame = ExecFrame {
@@ -181,6 +194,7 @@ impl Executor {
                 remaining_reads: &mut self.remaining_reads,
                 scratch: &mut self.scratch,
                 node_outcomes: &mut self.outcomes,
+                feeds_held: &self.feeds_held,
                 nodes: &mut self.nodes,
                 ctx: &mut self.ctx_manager,
                 reporter,

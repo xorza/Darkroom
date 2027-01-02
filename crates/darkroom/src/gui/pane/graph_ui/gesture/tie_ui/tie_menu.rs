@@ -7,10 +7,12 @@ use crate::core::document::tie::{TieAngle, TieId};
 use crate::core::document::wire_key::{DataWire, WireKey};
 use crate::core::edit::graph_intent::GraphIntent;
 use crate::gui::graph_ctx::GraphCtx;
+use crate::gui::graph_ctx::ghost_port::PortLabel;
 use crate::gui::pane::graph_ui::gesture::tie_ui::knob_drag::{AngleSnap, knob_angle};
 use crate::gui::pane::graph_ui::scene::tie_layout::TieLayout;
 use crate::gui::pane::graph_ui::wid;
 use crate::gui::ui_action::{Ui, UiAction};
+use scenarium::GhostBinding;
 
 /// Records the menu of the tie it is open on, if any: release one of its wires, pin or free its
 /// angle, or remove it. Returns the wire whose Release row the pointer is on, which lights its
@@ -68,23 +70,29 @@ fn rows(ui: &mut Ui, graph_ctx: GraphCtx<'_>, ties: &TieLayout, tie: TieId) -> O
 
 /// A Release entry's label: `<producer>.<output> → <consumer>.<input>` for a data wire,
 /// `<emitter>.<event> → <subscriber>` for an event wire. The load holds a routed wire to its end
-/// nodes, live or ghosts; a port it names may be a ghost.
+/// nodes, live or ghosts; a port it names may be a ghost, by the name the wire's own ghost saved.
 fn release_label(ui: &mut Ui, graph_ctx: GraphCtx<'_>, wire: WireKey) -> InternedStr {
     let node = |node_id| {
         graph_ctx
             .node(node_id)
             .expect("a routed wire's end node exists")
     };
+    let (body, scope) = (graph_ctx.body(), graph_ctx.scope());
     match wire {
         WireKey::Data(DataWire { output, input }) => {
             let (from, to) = (node(output.node_id), node(input.node_id));
+            let ghost = body.ghost_wiring().binding(input);
+            let saved_output = ghost.and_then(GhostBinding::saved_output);
+            let saved_input = ghost.and_then(|ghost| ghost.input.as_ref());
+            let output_name = body.shown_output(scope, output, saved_output);
+            let input_name = body.shown_input(scope, input, saved_input);
             fmt!(
                 ui,
                 "Release {}.{} → {}.{}",
                 from.name(),
-                from.shown_output(output.port),
+                PortLabel::of(output_name.map(|shown| shown.name), output.port),
                 to.name(),
-                to.shown_input(input.port),
+                PortLabel::of(input_name.map(|shown| shown.name), input.port),
             )
         }
         WireKey::Event(subscription) => {
@@ -92,11 +100,14 @@ fn release_label(ui: &mut Ui, graph_ctx: GraphCtx<'_>, wire: WireKey) -> Interne
                 node(subscription.event.node_id),
                 node(subscription.trigger.node_id),
             );
+            let event = subscription.event;
+            let ghost = body.ghost_wiring().subscription(subscription);
+            let saved = ghost.and_then(|ghost| ghost.event.as_ref());
             fmt!(
                 ui,
                 "Release {}.{} → {}",
                 from.name(),
-                from.shown_event(subscription.event.event),
+                PortLabel::of(body.shown_event(scope, event, saved), event.event),
                 to.name(),
             )
         }

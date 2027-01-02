@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::core::document::Document;
 use crate::core::document::touched::Touched;
 use crate::core::document::wire_key::WireKey;
+use crate::core::edit::landing::Losses;
 use crate::core::edit::step::change::Direction;
-use crate::core::edit::step::reversible::Reversible;
-use crate::core::edit::step::set_ties::{SetTies, TiesDraft};
-use crate::core::edit::step_facts::StepFacts;
+use crate::core::edit::step::graph_draft::GraphDraft;
+use crate::core::edit::step::graph_patch::GraphPatch;
+use crate::core::edit::step_facts::{Reach, StepFacts};
 
 /// An edit of one compound's interface: scenarium's [`InterfaceChange`], which holds both
 /// interfaces and each binding the new one does not hold in any graph, and in each graph's view
@@ -21,13 +22,14 @@ use crate::core::edit::step_facts::StepFacts;
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SetInterface {
     change: InterfaceChange,
-    views: Vec<ViewTies>,
+    views: Vec<ViewPatch>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct ViewTies {
+struct ViewPatch {
     graph: GraphId,
-    ties: SetTies,
+    /// Routes and ties alone: the wiring is the [`InterfaceChange`]'s.
+    patch: GraphPatch,
 }
 
 impl SetInterface {
@@ -47,11 +49,13 @@ impl SetInterface {
         let mut views = Vec::new();
         if fate == RefusedFate::Drop {
             for (graph, wiring) in change.graphs() {
-                let mut draft = TiesDraft::new(document.view(graph));
-                draft.release(WireKey::of_ghosts(wiring.refused()));
-                let ties = draft.finish();
-                if !ties.is_noop() {
-                    views.push(ViewTies { graph, ties });
+                let mut draft = GraphDraft::new(document, graph);
+                for wire in WireKey::of_ghosts(wiring.refused()) {
+                    draft.end_route(wire);
+                }
+                let patch = draft.finish();
+                if !patch.is_noop() {
+                    views.push(ViewPatch { graph, patch });
                 }
             }
         }
@@ -77,14 +81,21 @@ impl SetInterface {
         };
         document.graphs.write_interface(&self.change, side);
         for view in &self.views {
-            view.ties.write(document, view.graph, dir);
+            view.patch.write(document, view.graph, dir);
         }
     }
 
     /// The ports of every instance and both boundary nodes change, in every graph that places one.
-    /// The ghosts an update makes in the compound's own graph go with it, as the library's
-    /// definition takes its place next, so they are not counted.
-    pub(super) fn facts(&self) -> StepFacts {
+    pub(super) const fn facts(&self) -> StepFacts {
+        StepFacts {
+            reach: Reach::Program,
+            touched: Touched::Several,
+        }
+    }
+
+    /// The bindings the new interface refuses. The ghosts an update makes in the compound's own
+    /// graph go with it, as the library's definition takes its place next, so they are not counted.
+    pub(crate) fn losses(&self) -> Losses {
         let replaced = match self.change.fate() {
             RefusedFate::Drop => None,
             RefusedFate::Ghost => Some(GraphId::Compound(self.change.id())),
@@ -96,18 +107,15 @@ impl SetInterface {
             .map(|(_, wiring)| wiring.refused())
             .map(|refused| refused.bindings().len() + refused.subscriptions().len())
             .sum();
-        let (dropped, ghosted) = match self.change.fate() {
-            RefusedFate::Drop => (count, 0),
-            RefusedFate::Ghost => (0, count),
-        };
-        StepFacts {
-            saved: true,
-            dropped,
-            ghosted,
-            touched: Touched::Several,
-            program: true,
-            definition: true,
-            ..StepFacts::NONE
+        match self.change.fate() {
+            RefusedFate::Drop => Losses {
+                dropped: count,
+                ..Losses::default()
+            },
+            RefusedFate::Ghost => Losses {
+                ghosted: count,
+                ..Losses::default()
+            },
         }
     }
 }

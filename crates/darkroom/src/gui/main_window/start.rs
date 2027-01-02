@@ -10,9 +10,10 @@ use palantir::{
     TextStyle, TextWrap, VAlign, WidgetId, fmt,
 };
 
-use crate::core::io::preferences::recent_documents::RecentDocuments;
+use crate::core::preferences::recent_documents::RecentDocuments;
 use crate::gui::command::Command;
 use crate::gui::frame::app_command::AppCommand;
+use crate::gui::frame::app_ctx::AppCtx;
 use crate::gui::theme::Theme;
 use crate::gui::ui_action::{Ui, UiAction};
 use crate::gui::widgets::icon::Icon;
@@ -32,8 +33,9 @@ const RECENT_MAX: usize = 5;
 const FOLDER_WIDTH_MAX: f32 = 240.0;
 
 /// Record the ways to start at the center of the pane: a picture, a project, a node, and beside them
-/// the projects of `recent`, under them where the pane is narrower.
-pub(super) fn show(ui: &mut Ui, theme: &Theme, recent: &RecentDocuments) {
+/// the recent projects, under them where the pane is narrower.
+pub(super) fn show(ui: &mut Ui, ctx: AppCtx<'_>) {
+    let (theme, recent) = (ctx.theme, &ctx.preferences.recent);
     Panel::zstack()
         .size(Sizing::FILL)
         .child_align(Align::CENTER)
