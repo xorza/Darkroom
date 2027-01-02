@@ -123,7 +123,7 @@ impl GraphUi {
             }
             CanvasAction::PasteText { text, at } => {
                 if let Some(ctx) = canvas {
-                    clip_commands::paste(&text, graph_ctx, Aim::of(ctx, at).world, stage.out);
+                    clip_commands::paste(text, graph_ctx, Aim::of(ctx, at).world, stage.out);
                 }
             }
             CanvasAction::Rename(node_id) => {
@@ -709,14 +709,17 @@ mod tests {
     }
 
     /// A paste lands under the pointer, or at the pane's center with the pointer outside it, read
-    /// through the camera: a place `p` of the pane is `(p - pan) / zoom` of the canvas.
+    /// through the camera: a place `p` of the pane is `(p - pan) / zoom` of the canvas. A clipboard
+    /// with no text pastes nothing, and one that refused the read says so.
     #[test]
     fn a_paste_lands_where_the_pane_is_aimed() {
         use crate::core::clip::Clip;
         use crate::core::document::internals::DocumentFixture;
         use crate::core::document::item_id::ItemId;
+        use crate::gui::frame::app_command::AppCommand;
         use crate::gui::frame::canvas_action::CanvasAction;
         use crate::gui::pane::graph_ui::test_internals::CanvasHarness;
+        use palantir::ClipboardError;
 
         let mut h = CanvasHarness::new(DocumentFixture::probes(1));
         let selection = [ItemId::Node(h.node(0))].into();
@@ -728,7 +731,7 @@ mod tests {
         };
         h.prime(2);
         let pasted = |h: &mut CanvasHarness, at| -> Vec<Vec2> {
-            let text = text.clone();
+            let text = Ok(Some(text.clone()));
             h.asks.push(CanvasAction::PasteText { text, at });
             let raised = h.frame();
             let added = raised.iter().filter_map(|intent| match intent {
@@ -745,5 +748,20 @@ mod tests {
         assert_eq!(pasted(&mut h, Some(over)), [Vec2::new(50.0, 100.0)]);
         let outside = pane.max() + Vec2::ONE;
         assert_eq!(pasted(&mut h, Some(outside)), [center]);
+
+        let refused = ClipboardError.to_string();
+        for (text, warning) in [(Ok(None), None), (Err(ClipboardError), Some(refused))] {
+            h.asks.push(CanvasAction::PasteText { text, at: None });
+            assert!(h.frame().is_empty());
+            let warnings: Vec<_> = h
+                .commands
+                .iter()
+                .map(|command| match command {
+                    AppCommand::Warn(line) => line.clone(),
+                    other => panic!("a paste asks for no {other:?}"),
+                })
+                .collect();
+            assert_eq!(warnings, Vec::from_iter(warning));
+        }
     }
 }

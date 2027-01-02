@@ -1,7 +1,7 @@
 //! [`CanvasAction`]: what a row over a graph's canvas, or a command, asks of its pane.
 
 use glam::Vec2;
-use palantir::{Click, Drag, EditEnd, Key, PointerButton, ScrollInput, WidgetId};
+use palantir::{Click, ClipboardError, Drag, EditEnd, Key, PointerButton, ScrollInput, WidgetId};
 use scenarium::{InputPort, NodeId, OutputPort};
 
 use crate::core::document::item_id::ItemId;
@@ -29,9 +29,9 @@ pub(crate) enum CanvasAction {
     Paste {
         at: Option<Vec2>,
     },
-    /// Paste the clip `text` holds, centered.
+    /// Paste the clip that `text` holds, what the clipboard gave, centered.
     PasteText {
-        text: String,
+        text: Result<Option<String>, ClipboardError>,
         at: Option<Vec2>,
     },
     /// Open the editor of the node's title.

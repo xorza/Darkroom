@@ -97,7 +97,7 @@ fn run_with(
                 native_dialog,
                 app.quit_flag().clone(),
             ));
-            app
+            Ok(app)
         })?;
 
     // Between `build` and `run`: the only point that works on macOS.

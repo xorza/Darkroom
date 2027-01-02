@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use common::ErrorChain;
 use glam::Vec2;
-use palantir::UiCommands;
+use palantir::{ClipboardError, UiCommands};
 
 use crate::core::clip::Clip;
 use crate::core::document::item_id::ItemId;
@@ -23,10 +23,23 @@ pub(crate) fn copy(ctx: GraphCtx<'_>, commands: &mut UiCommands) -> BTreeSet<Ite
     clip.items()
 }
 
-/// Queue a paste of the clip `text` holds into the graph, centered on `at` ([`Clip::paste`]); nothing
-/// when it holds none, and a warning naming why for a clip that does not fit the document.
-pub(crate) fn paste(text: &str, ctx: GraphCtx<'_>, at: Vec2, out: &mut Requests) {
-    let Some(clip) = Clip::parse(text) else {
+/// Queue a paste of the clip that `text` holds, what the clipboard gave, into the graph, centered on
+/// `at` ([`Clip::paste`]); nothing when it holds none, and a warning naming why for a clipboard that
+/// refused the read or a clip that does not fit the document.
+pub(crate) fn paste(
+    text: Result<Option<String>, ClipboardError>,
+    ctx: GraphCtx<'_>,
+    at: Vec2,
+    out: &mut Requests,
+) {
+    let clip = match text {
+        Ok(text) => text.and_then(|text| Clip::parse(&text)),
+        Err(error) => {
+            out.push_app(AppCommand::Warn(ErrorChain::new(&error).to_string()));
+            return;
+        }
+    };
+    let Some(clip) = clip else {
         return;
     };
     match clip.paste(ctx.document(), ctx.graph(), ctx.library(), at) {
