@@ -24,7 +24,7 @@ use common::{ErrorChain, USize2};
 use glam::{USizeVec2, UVec2};
 use imaginarium::{ColorFormat, InterleavedDesc, PixelSample};
 use lens::{DisplayStretch, Image};
-use palantir::{Assets, Image as Raster, ImageHandle};
+use palantir::{Assets, Image as Raster, ImageHandle, ImageState};
 use scenarium::{DynamicValue, ProgramId};
 
 use crate::core::document::Document;
@@ -167,14 +167,13 @@ pub(crate) struct DrawablePreview {
 }
 
 /// What a stored image holds for a viewer: nothing until one asks for it at full resolution, the
-/// raster being converted at `texels`, the texture its raster uploads to over several frames, the
-/// whole texture from then on, or why there will never be one. A texture let go is unasked again.
+/// raster being converted at `texels`, the texture its raster goes to over several frames, or why
+/// there will never be one. A texture let go is unasked again.
 #[derive(Debug)]
 enum FullImage {
     Unasked,
     Converting { texels: UVec2 },
-    Uploading(ImageHandle),
-    Resident(ImageHandle),
+    Texture(ImageHandle),
     Failed(DrawablePreviewError),
 }
 
@@ -212,11 +211,10 @@ impl PreviewStore {
     pub(crate) fn in_flight(&self) -> bool {
         !self.conversions.is_empty()
             || self.entries.values().any(|content| {
-                content.image().is_some_and(|image| {
-                    matches!(
-                        image.full,
-                        FullImage::Converting { .. } | FullImage::Uploading(_)
-                    )
+                content.image().is_some_and(|image| match &image.full {
+                    FullImage::Converting { .. } => true,
+                    FullImage::Texture(full) => full.state() == ImageState::Streaming,
+                    FullImage::Unasked | FullImage::Failed(_) => false,
                 })
             })
     }
@@ -279,11 +277,10 @@ impl PreviewStore {
 
     /// Register every conversion finished since the last frame. A card replaces what the node
     /// showed unless its value was removed since publish; a full raster goes to the image that
-    /// asked for it unless that image was replaced, or let it go, meanwhile. A full texture whose
-    /// upload ended is the image's from here on.
+    /// asked for it unless that image was replaced, or let it go, meanwhile.
     ///
-    /// First, an image a lost device took a texture of publishes its source again, as palantir asks
-    /// of an app whose [`ImageHandle::is_resident`] reads false. Its full texture comes back
+    /// First, an image whose thumbnail a lost device took publishes its source again. The thumbnail
+    /// answers for both textures, as it is there before the full one. Its full texture comes back
     /// unasked, so a viewer asks again at the new device's texture limit. An image whose node
     /// already converts waits for that conversion.
     pub(crate) fn land(&mut self, assets: &mut Assets) {
@@ -291,12 +288,12 @@ impl PreviewStore {
             clippy::iter_over_hash_type,
             reason = "each image publishes under its own node, so the order changes no result"
         )]
-        for (&program_id, content) in &mut self.entries {
+        for (&program_id, content) in &self.entries {
             let StoredContent::Image(image) = content else {
                 continue;
             };
-            image.settle_upload();
-            if image.is_lost() && !self.conversions.holds(program_id) {
+            let is_lost = image.preview.handle.state() == ImageState::Lost;
+            if is_lost && !self.conversions.holds(program_id) {
                 self.conversions
                     .publish(program_id, image.source.clone(), image.stretch);
             }
@@ -547,7 +544,7 @@ impl FullImage {
         let texels = match self {
             Self::Unasked | Self::Failed(_) => return 0,
             Self::Converting { texels } => *texels,
-            Self::Uploading(handle) | Self::Resident(handle) => handle.size(),
+            Self::Texture(handle) => handle.size(),
         };
         4 * texels.x as usize * texels.y as usize
     }
@@ -564,16 +561,18 @@ impl DrawablePreview {
                 texels: self.full_texels,
                 ..self.preview.clone()
             })),
-            FullImage::Resident(handle) => Ok(FullView::Ready(DrawableImage {
-                handle: handle.clone(),
-                texels: handle.size(),
-                ..self.preview.clone()
-            })),
+            FullImage::Texture(handle) if handle.state() == ImageState::Ready => {
+                Ok(FullView::Ready(DrawableImage {
+                    handle: handle.clone(),
+                    texels: handle.size(),
+                    ..self.preview.clone()
+                }))
+            }
             FullImage::Converting { texels } => Ok(FullView::Coming(DrawableImage {
                 texels: *texels,
                 ..self.preview.clone()
             })),
-            FullImage::Uploading(handle) => Ok(FullView::Coming(DrawableImage {
+            FullImage::Texture(handle) => Ok(FullView::Coming(DrawableImage {
                 texels: handle.size(),
                 ..self.preview.clone()
             })),
@@ -589,29 +588,12 @@ impl DrawablePreview {
             .sample(pos)
     }
 
-    /// Whether a lost device took the thumbnail or the landed full texture. One that uploads
-    /// starts again on the next device by itself.
-    fn is_lost(&self) -> bool {
-        !self.preview.handle.is_resident()
-            || matches!(&self.full, FullImage::Resident(full) if !full.is_resident())
-    }
-
     /// Upload the raster over the next frames, as a whole one would hold this frame.
     fn land_full(&mut self, assets: &mut Assets, raster: Result<Raster, DrawablePreviewError>) {
         self.full = match raster.and_then(|raster| Ok(assets.stream_image(raster)?)) {
-            Ok(handle) => FullImage::Uploading(handle),
+            Ok(handle) => FullImage::Texture(handle),
             Err(error) => FullImage::Failed(error),
         };
-        self.settle_upload();
-    }
-
-    /// Take a texture whose last band is written as the image's own.
-    fn settle_upload(&mut self) {
-        if let FullImage::Uploading(handle) = &self.full
-            && handle.is_resident()
-        {
-            self.full = FullImage::Resident(handle.clone());
-        }
     }
 }
 
@@ -671,7 +653,7 @@ pub(crate) mod internals {
         pub(crate) fn full_landed(&self, program_id: ProgramId) -> bool {
             matches!(
                 self.entries.get(&program_id),
-                Some(StoredContent::Image(image)) if matches!(image.full, FullImage::Resident(_))
+                Some(StoredContent::Image(image)) if matches!(image.full(), Ok(FullView::Ready(_)))
             )
         }
 
@@ -725,10 +707,8 @@ pub(crate) mod test_internals {
     }
 
     impl DrawablePreview {
-        /// Whether the full texture has been uploaded; a test can't ask through
-        /// [`DrawablePreview::full`], which queues it.
-        pub(crate) fn is_full_resident(&self) -> bool {
-            matches!(self.full, FullImage::Resident(_))
+        pub(crate) fn is_full_ready(&self) -> bool {
+            matches!(self.full(), Ok(FullView::Ready(_)))
         }
     }
 

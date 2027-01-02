@@ -164,14 +164,14 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     test.previews.settle(&mut test.ui.assets());
     test.prime(2);
 
-    let resident = |test: &SessionHarness| {
+    let ready = |test: &SessionHarness| {
         let Some(StoredContent::Image(image)) = test.previews.get(node) else {
             panic!("the landed image is the node's stored content");
         };
-        image.is_full_resident()
+        image.is_full_ready()
     };
     assert!(
-        !resident(&test),
+        !ready(&test),
         "a card-only preview never uploads its full-resolution source"
     );
 
@@ -191,7 +191,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     assert_ne!(viewer.group, main.group, "in a sidebar of its own");
     assert_eq!(layout.focused(), main.group, "the graph keeps the focus");
     assert!(
-        !resident(&test),
+        !ready(&test),
         "the conversion runs off the frame, so the click frame draws the \
          thumbnail in its place"
     );
@@ -208,7 +208,7 @@ fn a_viewer_opened_by_click_queues_its_full_image_in_that_same_frame() {
     test.previews.convert_full(node);
     test.previews.settle(&mut test.ui.assets());
     assert!(
-        resident(&test),
+        ready(&test),
         "the pass that drew the new tab queued its conversion"
     );
     assert!(

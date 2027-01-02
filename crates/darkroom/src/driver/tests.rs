@@ -13,8 +13,8 @@ use glam::{UVec2, Vec2, vec2};
 use lens::DisplayStretch;
 use palantir::PlayStep as PalantirAction;
 use palantir::{
-    ColorScheme, DockDrop, DockOperation, DockView, Image, LocateError, PlayError, PointerButton,
-    Rect, ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
+    ColorScheme, DockDrop, DockOperation, DockView, Image, ImageState, LocateError, PlayError,
+    PointerButton, Rect, ShortcutMods, SplitSide, SplitSize, SystemScale, WheelDelta, ZoomFactor,
 };
 use scenarium::internals::test_graph::TestGraph;
 use scenarium::{
@@ -1487,7 +1487,7 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
     let nodes = ["Preview Adjusted", "Preview Astro", "Preview Blend"]
         .map(|name| ProgramId::from(node_id(&driver, name)));
     let adjusted = nodes[0];
-    // Each preview: its thumbnail resident, its full texture landed, its source's size.
+    // Each preview: its thumbnail ready, its full texture landed, its source's size.
     let shown = |driver: &Driver| {
         nodes.map(|node| {
             let image = driver
@@ -1497,8 +1497,8 @@ fn a_lost_device_takes_the_previews_and_they_convert_again() {
                 .and_then(StoredContent::image)
                 .expect("each preview shows an image");
             (
-                image.preview.handle.is_resident(),
-                image.is_full_resident(),
+                image.preview.handle.state() == ImageState::Ready,
+                image.is_full_ready(),
                 image.preview.native_size,
             )
         })

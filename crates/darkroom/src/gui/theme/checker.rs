@@ -1,6 +1,6 @@
 //! [`Checker`]: the checkerboard behind a transparent image, as a texture.
 
-use palantir::{Assets, ImageHandle};
+use palantir::{Assets, ImageHandle, ImageState};
 
 use crate::gui::theme::Theme;
 
@@ -27,7 +27,7 @@ impl Checker {
     /// Fill the tile again where a lost device took its texture: `theme` holds its texels, so the
     /// image needs no copy to survive the loss.
     pub(crate) fn refill(&self, assets: &mut Assets, theme: &Theme) {
-        if !self.tile.is_resident() {
+        if self.tile.state() == ImageState::Lost {
             assets
                 .update_image(&self.tile, &theme.viewer.checker())
                 .expect(FITS);
@@ -38,7 +38,7 @@ impl Checker {
 #[cfg(test)]
 mod tests {
     use palantir::internals::{headless_test_gpu, isolated_headless_test_gpu};
-    use palantir::{ColorScheme, OffscreenHost};
+    use palantir::{ColorScheme, ImageState, OffscreenHost};
 
     use crate::gui::theme::Theme;
     use crate::gui::theme::checker::Checker;
@@ -52,13 +52,13 @@ mod tests {
         let mut host = OffscreenHost::builder(first.handles()).build();
         let mut assets = host.assets();
         let checker = Checker::load(&mut assets, &theme);
-        assert!(checker.tile().is_resident());
+        assert_eq!(checker.tile().state(), ImageState::Ready);
 
         let device = headless_test_gpu();
         host.recover(device.handles());
-        assert!(!checker.tile().is_resident());
+        assert_eq!(checker.tile().state(), ImageState::Lost);
 
         checker.refill(&mut assets, &theme);
-        assert!(checker.tile().is_resident());
+        assert_eq!(checker.tile().state(), ImageState::Ready);
     }
 }

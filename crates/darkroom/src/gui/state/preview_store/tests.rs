@@ -173,7 +173,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     // Three f32 channels: 12 bytes a pixel.
     assert_eq!(image.source_bytes, 1024 * 512 * 12);
     assert!(
-        !image.is_full_resident(),
+        !image.is_full_ready(),
         "landing a value uploads the thumbnail and nothing else"
     );
 
@@ -197,7 +197,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
     };
     assert_eq!(stand_in.handle.size(), UVec2::new(256, 128));
     assert_eq!(stand_in.texels, UVec2::new(1024, 512));
-    assert!(!image.is_full_resident());
+    assert!(!image.is_full_ready());
     assert!(store.in_flight());
 
     store.settle(&mut arena.assets());
@@ -205,7 +205,7 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
         panic!("the image stays the same entry");
     };
     let FullView::Ready(full) = image.full().expect("the conversion landed") else {
-        panic!("a landed raster is resident");
+        panic!("a landed raster is ready");
     };
     assert_eq!(full.handle.size(), UVec2::new(1024, 512));
     assert_eq!(full.texels, UVec2::new(1024, 512));
@@ -214,19 +214,16 @@ fn the_full_texture_converts_on_the_first_ask_and_is_reused_after() {
         (image.preview.native_size, image.preview.native_format),
         "both sizes describe the one source, so they report it identically"
     );
-    assert!(image.is_full_resident());
+    assert!(image.is_full_ready());
 
     // Asking again answers from the stored texture: only an unasked image converts.
     store.convert_full(node);
-    assert!(
-        !store.in_flight(),
-        "a resident texture is not asked for again"
-    );
+    assert!(!store.in_flight(), "a texture is not asked for again");
     let StoredContent::Image(image) = &store.entries[&node] else {
         panic!("the image stays the same entry");
     };
     let FullView::Ready(again) = image.full().expect("still uploaded") else {
-        panic!("a resident texture stays resident");
+        panic!("a ready texture stays ready");
     };
     assert_eq!(again.handle.size(), full.handle.size());
 
@@ -474,10 +471,10 @@ impl ShownPreviews {
         self.store.free_full(bytes_max);
     }
 
-    fn resident(&self) -> [bool; 4] {
+    fn ready(&self) -> [bool; 4] {
         self.nodes.map(|node| {
             let image = self.store.entries[&node].image();
-            image.expect("each node shows an image").is_full_resident()
+            image.expect("each node shows an image").is_full_ready()
         })
     }
 }
@@ -487,7 +484,7 @@ impl ShownPreviews {
 #[test]
 fn the_full_textures_viewed_last_stay_within_the_bound() {
     let two = 2 * ShownPreviews::FULL_BYTES;
-    for (shown, bytes_max, resident) in [
+    for (shown, bytes_max, ready) in [
         (&[0, 1][..], two, [true, true, false, false]),
         (&[0, 1], two - 1, [false, true, false, false]),
         (&[0, 1, 2], two, [false, true, true, false]),
@@ -497,7 +494,7 @@ fn the_full_textures_viewed_last_stay_within_the_bound() {
         for &idx in shown {
             previews.show(idx, bytes_max);
         }
-        assert_eq!(previews.resident(), resident, "{shown:?} in {bytes_max}");
+        assert_eq!(previews.ready(), ready, "{shown:?} in {bytes_max}");
     }
 
     // Three on screen all stay past the bound, and go once they are behind.
@@ -515,10 +512,10 @@ fn the_full_textures_viewed_last_stay_within_the_bound() {
     }
     previews.store.settle(&mut previews.arena.assets());
     previews.sync(two);
-    assert_eq!(previews.resident(), [true, true, true, false]);
+    assert_eq!(previews.ready(), [true, true, true, false]);
     *previews.document.workspace_mut() = Workspace::default();
     previews.sync(two);
-    assert_eq!(previews.resident(), [false, true, true, false]);
+    assert_eq!(previews.ready(), [false, true, true, false]);
 }
 
 /// A full raster that converts for a viewer closed meanwhile is dropped where it waits, and one
@@ -532,8 +529,7 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
         StoredContent::Image(image) => match image.full {
             FullImage::Unasked => "unasked",
             FullImage::Converting { .. } => "converting",
-            FullImage::Uploading(_) => "uploading",
-            FullImage::Resident(_) => "resident",
+            FullImage::Texture(_) => "texture",
             FullImage::Failed(_) => "failed",
         },
         other => panic!("{other:?} is no image"),
@@ -559,7 +555,7 @@ fn a_conversion_no_viewer_waits_for_is_dropped() {
     previews.show(0, usize::MAX);
     assert_eq!(
         full(&previews),
-        "resident",
+        "texture",
         "viewed again, it converts again"
     );
 }
